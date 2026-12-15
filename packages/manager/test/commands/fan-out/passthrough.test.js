@@ -14,6 +14,9 @@ const jetpack = require('fs-jetpack');
 const { EventEmitter } = require('node:events');
 const childProcess = require('node:child_process');
 
+// A call that missed its `env` reaches no real `claude` or `gh`, and no real ~/.omega
+require('../../lib/machine-floor.js');
+
 const spawned = [];
 childProcess.spawn = (command, args, options) => {
   spawned.push({ command, args, cwd: options.cwd, env: options.env });

@@ -18,12 +18,11 @@ const { TARGET_ORDER } = require('@omega.js/devkit/verbs');
 // `firebase deploy --only hosting` picks a SERVICE, not a brand target.
 const RETIRED_PICKERS = ['only', 'except'];
 
-// Brand-level flags consumed by the fan-out — everything else forwards to the
-// targets. `_` is the positionals; continue-on-error is the manage-parity bail
-// switch; --target is the target picker. A caller adds the flags IT consumes
-// (verb-fanout's --dry-run) per call. yargs' `$0` went with yargs (#920): the
-// parse mints no such key now.
-const CONSUMED_KEYS = new Set(['_', PICKER_FLAG, 'continue-on-error', 'continueOnError']);
+// Brand-level keys the fan-out consumes; everything else forwards to the
+// targets. `_` is the positionals, and `env` the run's environment: spelled as a
+// flag it would put every secret on a child's command line. A caller adds the
+// flags IT consumes (verb-fanout's --dry-run) per call.
+const CONSUMED_KEYS = new Set(['_', 'env', PICKER_FLAG, 'continue-on-error', 'continueOnError']);
 
 /**
  * Refuse a retired picker (#780), loudly: silently ignoring `--only` would run
@@ -44,13 +43,9 @@ function assertPickerFlags(options = {}) {
 }
 
 /**
- * Refuse a picker token that names nothing (#780). A typo can never quietly
- * narrow the set: on a publishing verb that would under-deploy, and on any
- * verb a green exit would stand for work that never ran. The whole run stops,
- * naming the token and what the brand actually has.
- *
- * The MATCHING is the caller's (a fan-out matches the name, `omega dev`
- * matches the targets that have a dev leg); the refusal is one implementation.
+ * Refuse a picker token that names nothing: a typo that quietly narrowed the
+ * set would leave a green exit standing for work that never ran. The MATCHING
+ * is the caller's; only the refusal lives here.
  *
  * @param {string[]} unknown - the tokens that matched nothing
  * @param {string[]} known - the names a token could have spelled

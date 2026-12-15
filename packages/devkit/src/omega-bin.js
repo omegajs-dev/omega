@@ -40,13 +40,9 @@ const TARGET_SUBDIRS = ['functions', 'dist'];
 const CONTEXTLESS_VERBS = new Set(VERBS.filter((entry) => entry.scope === 'contextless').flatMap(tokensOf));
 
 // The signing box's verbs. A box that hosts the Windows EV signing runner is a
-// MACHINE, not a project: `omega runner` and `omega sign-windows` read their
-// configuration from the runner home and run from any directory. Both belong
-// to @omega.js/desktop, so with no target they go to desktop's CLI — the host
-// when desktop won the bin link (a bare `npm i -g @omega.js/desktop`), else
-// desktop resolved from the cwd (a monorepo checkout, a brand root) — and
-// refuse naming the install when it is nowhere. They scaffold nothing
-// ([#337](https://github.com/Omega-JS-Stack/omega/issues/337)).
+// MACHINE, not a project: these read their configuration from the runner home, run
+// from any directory and scaffold nothing. With no target they go to desktop's CLI,
+// the host or the one resolved from the cwd, else refuse naming the install.
 const BOX_VERBS = new Set(VERBS.filter((entry) => entry.scope === 'box').map((entry) => entry.name));
 const DESKTOP = '@omega.js/desktop';
 
@@ -58,17 +54,11 @@ const MANAGER_VERBS = new Set(VERBS
   .flatMap(tokensOf));
 
 /**
- * The signing-box verb this invocation selects, or null. The ONE reading of
- * "is this the box's", shared by the dispatcher below and by
- * @omega.js/desktop's CLI (which skips the project `.env` cascade for exactly
- * these) — two readings would drift, and the drift is a brand's token reaching
- * the box.
- *
- * Both spellings count: the bare token (`omega runner status`) and the `--`
- * flag desktop's alias table takes (`omega --runner`, `omega --sign-windows
- * --smoke`). `--help` is never one: it prints help, in every spelling. A box
- * verb sitting in an ARGUMENT position is not one either — `omega test runner`
- * runs the test verb — so the first positional has to be the box verb itself.
+ * The signing-box verb this invocation selects, or null. The ONE reading of "is
+ * this the box's", shared with @omega.js/desktop's CLI, which skips the project
+ * `.env` cascade for these: a second reading that drifted would let a brand's
+ * token reach the box. Both spellings count, the bare token and the `--` flag. A
+ * box verb in an ARGUMENT position does not: `omega test runner` runs the test verb.
  *
  * @param {string[]} argv - Arguments after the bin name.
  * @returns {string|null} The box verb's canonical name, or null.
@@ -406,7 +396,7 @@ function monorepoRuns({ root, picked, npmOnly, rest, typed, paths }) {
  * script and refuses naming it.
  * @returns {Promise<number>} The exit code: the first failing package's, else 0
  */
-async function runMonorepoRoot({ root, argv, verb, spawn }) {
+async function runMonorepoRoot({ root, argv, verb }) {
   const entry = findVerb(verb);
   if (!entry || entry.name !== 'test') {
     console.error(`omega: the monorepo root runs only \`npx omega test [--${PICKER_FLAG}=<package>] [paths]\`; for "${verb}" run the root npm script: ${monorepoForm(root, verb, [])}`);
@@ -447,6 +437,8 @@ async function runMonorepoRoot({ root, argv, verb, spawn }) {
   const runs = monorepoRuns({ root, picked, npmOnly: tokens.length === 0 ? npmOnly : [], rest, typed, paths: entry.paths });
   if (runs === null) return 1;
 
+  // Loaded here alone: no other verb the dispatcher routes starts a program itself
+  const { startProgram } = require('./start-program.js');
   for (const { pkg, args } of runs) {
     const { cliPath, error } = tryResolveCli(pkg.manifest.name, pkg.dir);
     if (!cliPath) {
@@ -455,30 +447,17 @@ async function runMonorepoRoot({ root, argv, verb, spawn }) {
     }
 
     console.error(`omega: ${pkg.manifest.name}: omega test ${args.join(' ')}`.trimEnd());
-    const { status } = await spawn(process.execPath, [cliPath, 'test', ...args], {
-      cwd: pkg.dir,
-      stdio: 'inherit',
-    });
-    if (status !== 0) return status;
+    const { code } = await startProgram(process.execPath, [cliPath, 'test', ...args], { cwd: pkg.dir, stdio: 'inherit' }).closed;
+    if (code !== 0) return code;
   }
   return 0;
-}
-
-/**
- * One package's suite to its end, through the one way a program starts. Loaded
- * here alone: no other verb the dispatcher routes starts one itself.
- * @returns {Promise<{status: number}>} Its exit code, a stop's own for one a stop ended.
- */
-async function runToEnd(command, args, options) {
-  const { startProgram } = require('./start-program.js');
-  return { status: (await startProgram(command, args, options).closed).code };
 }
 
 /**
  * Dispatch one invocation to the CLI that owns the cwd's root.
  * @returns {Promise<number|undefined>} The exit code that CLI's run() answers
  */
-async function run({ hostName, hostRun, argv = process.argv.slice(2), spawn = runToEnd }) {
+async function run({ hostName, hostRun, argv = process.argv.slice(2) }) {
   const cwd = process.cwd();
   const target = findTarget(cwd);
   const verb = verbOf(argv);
@@ -501,11 +480,9 @@ async function run({ hostName, hostRun, argv = process.argv.slice(2), spawn = ru
     process.exit(1);
   }
 
-  // No context — the bootstrap case (a verb run in a fresh directory has
-  // no framework dep yet, by definition). Run the INSTALLED @omega.js/manager
-  // when one resolves, else the HOST framework's CLI exactly like the
-  // pre-dispatcher bins did, and say which one so a hoist-winner at a brand
-  // root is never a silent mystery.
+  // No context: the bootstrap case, a fresh directory with no framework dep yet. Run
+  // the INSTALLED @omega.js/manager when one resolves, else the HOST framework's CLI,
+  // and say which, so a hoist-winner is never a silent mystery.
   if (!target || (target.kind === 'monorepo' && rootless)) {
     // …but ONLY for a verb that cannot write. The fallback hands a mutating verb
     // to whichever framework won npm's bin link, and that verb scaffolds its own
@@ -528,14 +505,10 @@ async function run({ hostName, hostRun, argv = process.argv.slice(2), spawn = ru
       process.exit(1);
     }
 
-    // The manager wins a contextless run whenever the install carries one: the
-    // verbs that survive the refusal above are the ones that run where no
-    // target exists yet (onboard, create, new), and those are the manager's own.
-    // Without this, a fresh brand-template clone that installed ONLY
-    // @omega.js/manager still ran the backend, because the manager DEPENDS on
-    // the backend and npm's arbitrary hoist winner linked the backend's bin:
-    // `npx omega onboard` answered `Unknown command`
-    // ([#908](https://github.com/Omega-JS-Stack/omega/issues/908)).
+    // The manager wins a contextless run whenever the install carries one: onboard,
+    // create and new are its own. The host can be any framework: a fresh clone that
+    // installed ONLY the manager may link the bin of the backend it depends on, which
+    // does not know those verbs.
     const manager = tryResolveCli(MANAGER, process.cwd());
     if (manager.cliPath) {
       console.error(`omega: no target context found from ${process.cwd()}: running ${MANAGER}`);
@@ -547,7 +520,7 @@ async function run({ hostName, hostRun, argv = process.argv.slice(2), spawn = ru
   }
 
   // Below the monorepo root every verb refused above, so this is the root, which runs `test` over its packages
-  if (target.kind === 'monorepo') return runMonorepoRoot({ root: target.dir, argv, verb, spawn });
+  if (target.kind === 'monorepo') return runMonorepoRoot({ root: target.dir, argv, verb });
 
   // A brand root — the manager owns brand-level commands (`omega test` fans
   // out over targets/*). Resolve it from the brand root and hand over.
@@ -555,11 +528,9 @@ async function run({ hostName, hostRun, argv = process.argv.slice(2), spawn = ru
     const { cliPath } = tryResolveCli(MANAGER, target.dir);
 
     // Brand-SHAPED is not always a brand: every verb's ensureTarget scaffolds
-    // config/omega.json5 into a standalone project before its framework dep lands
-    // in package.json, so the walk classifies a fresh target as a brand root. With
-    // no manager installed there is no brand-level CLI to hand over to — fall
-    // back to the host framework rather than dead-ending (#194). A real brand
-    // root still dispatches to the manager the moment it exists.
+    // config/omega.json5 into a standalone project before its framework dep lands in
+    // package.json, so a fresh target reads as a brand root. With no manager installed,
+    // fall back to the host framework rather than dead-ending.
     if (!cliPath) {
       // When the HOST is the manager itself (its own bin in a fresh template
       // clone), "install the manager" would name the thing about to run —
@@ -590,11 +561,18 @@ async function run({ hostName, hostRun, argv = process.argv.slice(2), spawn = ru
 
 /**
  * The one write of a bin's exit code: a CLI answers its code, and its entry hands
- * that answer here to become the process's exit code.
+ * that answer here to become the process's exit code. A refusal thrown ahead of any
+ * verb (a typed `--env`) prints its message alone and is 1.
  * @param {Promise<number>|number} answer - The run's exit code
  */
 async function exitWith(answer) {
-  process.exitCode = await answer;
+  try {
+    process.exitCode = await answer;
+  } catch (error) {
+    if (!error?.refusal) throw error;
+    console.error(error.message);
+    process.exitCode = 1;
+  }
 }
 
 /** The bin entry: dispatch, then set the exit code the run answers. */

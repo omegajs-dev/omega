@@ -1,27 +1,11 @@
 /**
- * Test provider — a deterministic, first-class AI provider for test suites
- * (the `test` payment-provider precedent: a real implementation of the
- * provider seam, not a mock injected into callers).
+ * Test provider: a deterministic, first-class AI provider for test suites. It
+ * REFUSES to run in production.
  *
- * REFUSES to run in production — only development/testing environments.
- *
- * Behavior is scripted by directives embedded in the LAST user message. The
- * directives form a SEQUENCE consumed across the turns of a tool loop: call N
- * executes directive N-1 (indexed by how many ctx turns follow the last
- * user turn in options.messages). Directive content must not contain `]]`.
- *
- *   [[tool:check_order {"orderNumber":"123"}]]   — one tool call this step
- *   [[tools:[{"name":"a","arguments":{}},{"name":"b","arguments":{}}]]
- *                                                 — parallel tool calls this step
- *   [[reply:{"message":"done"}]]                  — final reply (JSON or text)
- *   [[delay:500]]                                 — modifier: delay the NEXT step
- *   [[error:boom]]                                — throw at this step
- *
- * No directives (or script exhausted) → echo reply: `Echo: <text>` (wrapped as
- * { message } when options.response === 'json').
- *
- * Returns the same shape as the real providers:
- *   { content, output, tokens, raw, toolCalls, stopReason }
+ * Directives in the LAST user message script it, as a SEQUENCE consumed across the
+ * turns of a tool loop: `[[tool:name {json}]]`, `[[tools:[...]]]`, `[[reply:...]]`,
+ * `[[delay:ms]]`, `[[error:msg]]`. With none left it echoes the message back.
+ * The table and the rules: docs/backend/ai-library.md.
  */
 const JSON5 = require('json5');
 const { isTesting } = require('@omega.js/config/environment');
@@ -52,9 +36,9 @@ function TestProvider(ctx, key) {
 TestProvider.prototype.request = async function (options) {
   const self = this;
 
-  assertAllowedEnvironment(self.omega);
-
   options = options || {};
+
+  assertAllowedEnvironment(self.omega, { env: options.env });
 
   const messages = Array.isArray(options.messages) ? options.messages : [];
   const lastUserMessage = [...messages].reverse().find((m) => m.role === 'user' && typeof m.content === 'string');
@@ -210,7 +194,7 @@ function buildStep(type, value) {
   };
 }
 
-function assertAllowedEnvironment(omega) {
+function assertAllowedEnvironment(omega, { env = process.env } = {}) {
   // The Omega instance's environment detection is the SSOT when in scope
   if (omega && typeof omega.isDevelopment === 'function' && typeof omega.isTesting === 'function') {
     if (omega.isDevelopment() || omega.isTesting()) {
@@ -220,8 +204,9 @@ function assertAllowedEnvironment(omega) {
     throw new Error('AI test provider is only available in development or testing environments');
   }
 
-  // No Omega instance (pure unit tests) — allow only under explicit test/emulator signals
-  if (process.env.FUNCTIONS_EMULATOR || isTesting()) {
+  // No Omega instance (pure unit tests): allow only under explicit test/emulator signals,
+  // read from the request's own `env` (default `process.env`)
+  if (env.FUNCTIONS_EMULATOR || isTesting({ env })) {
     return;
   }
 

@@ -10,16 +10,13 @@
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
-const attachLogFile = require('@omega.js/devkit/attach-log-file');
 const { runScopes } = require('@omega.js/devkit/test/run-kit');
-const { readTestArgs } = require('@omega.js/devkit/test/scope');
+const { openTestRun } = require('@omega.js/devkit/test/open-run');
 const { exitFlushed } = require('@omega.js/devkit/test/exit');
-const { startExtendedMode } = require('@omega.js/devkit/test/extended-mode-warning');
-const { setEnvironment } = require('@omega.js/config/environment');
 const build = require('../build.js');
 const { ensureTarget } = require('./lib/ensure-target.js');
-const { bootFacts, FIXTURE_PROJECT } = require('../test/runners/boot.js');
-const { PACKAGE_ROOT } = require('../utils/package-root.js');
+const { bootFacts, FIXTURE_PROJECT } = require('../test/runners/boot-app.js');
+const { PACKAGE_ROOT, PACKAGE_JSON } = require('../utils/package-root.js');
 
 const logger = build.logger('test');
 
@@ -33,32 +30,23 @@ const EXTENDED_MODE_LINES = [
   'This makes real network calls from the background service worker, popup, and content scripts against live backends.',
 ];
 
-module.exports = async function (options) {
+// `env` comes off first: openTestRun refuses every name a run does not take as a typed flag
+module.exports = async function ({ env = process.env, ...options }) {
   const cwd = process.cwd();
   const manifest = jetpack.read(path.join(cwd, 'package.json'), 'json');
-  const selfTest = Boolean(manifest) && manifest.name === '@omega.js/extension';
+  const selfTest = Boolean(manifest) && manifest.name === PACKAGE_JSON.name;
 
-  // Extension owns no lane runner, so it declares no lane and every one is refused.
-  const { scope, paths, filter, refused } = readTestArgs(options, selfTest ? 'package' : 'target', [], { pool: POOL });
-  if (refused !== null) {
-    logger.error(refused);
-    return exitFlushed(1);
-  }
-
-  // Every suite, the project `_init.js` and the bundles a build case makes read `testing`.
-  setEnvironment('testing');
-
-  attachLogFile(path.join(cwd, 'logs', 'test.log'));
-
-  if (options.extended) startExtendedMode((line) => logger.warn(line), EXTENDED_MODE_LINES);
+  const asked = openTestRun(options, { root: cwd, logger, place: selfTest ? 'package' : 'target', pool: POOL, extendedLines: EXTENDED_MODE_LINES, env });
+  if (asked === null) return exitFlushed(1);
+  const { scope, paths, filter } = asked;
 
   if (selfTest) {
     // The framework has no project extension of its own: boot the bundled fixture.
-    if (!process.env.OMEGA_TEST_BOOT_PROJECT) process.env.OMEGA_TEST_BOOT_PROJECT = FIXTURE_PROJECT;
+    if (!env.OMEGA_TEST_BOOT_PROJECT) env.OMEGA_TEST_BOOT_PROJECT = FIXTURE_PROJECT;
   } else {
-    await ensureTarget({ projectDir: cwd, log: (line) => logger.log(line), warn: (line) => logger.warn(line) });
+    await ensureTarget({ projectDir: cwd, log: (line) => logger.log(line), warn: (line) => logger.warn(line), env });
   }
-  const targetRoot = selfTest ? process.env.OMEGA_TEST_BOOT_PROJECT : cwd;
+  const targetRoot = selfTest ? env.OMEGA_TEST_BOOT_PROJECT : cwd;
 
   exitFlushed(await runScopes({
     scope,
@@ -68,10 +56,11 @@ module.exports = async function (options) {
     paths,
     filter,
     pool: POOL,
+    env,
     log: (line) => logger.log(line),
     error: (line) => logger.error(line),
     prepare: async () => {
-      const { boot } = bootFacts(targetRoot);
+      const { boot } = bootFacts(targetRoot, { env });
       return { facts: { harness: HARNESS_DIR, boot } };
     },
   }));

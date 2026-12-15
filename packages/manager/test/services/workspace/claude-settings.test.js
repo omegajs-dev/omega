@@ -6,11 +6,14 @@
 // it goes live. Only the omega keys are ever touched. Real files, no mocks.
 
 const assert = require('node:assert/strict');
-const { describe, test, after, mkTmp, writeLinkedTree, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, applyEnv, writeLinkedTree, captureConsole } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const { writeJson } = require('@omega.js/devkit/write-json');
+
+// A call that missed its `env` reaches no real `claude` or `gh`, and no real ~/.claude
+require('../../lib/machine-floor.js');
 
 const claudeSettings = require('../../../src/lib/claude-settings.js');
 const claudeSettingsOp = require('../../../src/services/workspace/ensure/claude-settings.js');
@@ -24,7 +27,8 @@ const PATH_MACHINE = createMachine({
   marketplaces: { omega: { source: 'github', repo: 'Omega-JS-Stack/omega' } },
   installed: { 'omega@omega': '999.0.0' },
 });
-after(PATH_MACHINE.activate());
+const { CLAUDE_CONFIG_DIR, PATH } = PATH_MACHINE.claudeOnPath();
+applyEnv({ CLAUDE_CONFIG_DIR, PATH });
 
 const MONOREPO = path.join(__dirname, '..', '..', '..', '..', '..');
 const LOCAL_MANIFEST_PATH = path.join(MONOREPO, '.claude-plugin', 'marketplace.local.json');
@@ -99,10 +103,9 @@ function assertLocalOn(dir, settings) {
 /** Run the op with its console lines captured, against a fake machine for this test. */
 async function opOnMachine(t, seed, options = {}) {
   const machine = createMachine(seed);
-  t.after(machine.activate());
   const dir = liveBrand();
   const lines = captureConsole(t);
-  await claudeSettingsOp({ brandRoot: dir, brand: { id: 'fixture', config: {} }, options });
+  await claudeSettingsOp({ brandRoot: dir, brand: { id: 'fixture', config: {} }, options: { env: machine.claudeOnPath(), ...options } });
   return { machine, dir, lines: lines.join('\n') };
 }
 

@@ -9,7 +9,6 @@
  * ship, the build records it on the asset manifest, and the template reads
  * `assetManifest.brandmarkSvg`.
  */
-const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, writeTree } = require('@omega.js/web/test');
@@ -17,7 +16,7 @@ const jetpack = require('fs-jetpack');
 
 const { resolveStaticDirs, brandmarkSvgUrl } = require('../../dist/static-assets.js');
 const { buildSite, buildWith, miniData, MINI } = require('../lib/build.js');
-const { WEB } = require('../lib/web-target.js');
+const { ownSite } = require('../lib/own-site.js');
 
 const SVG_URL = '/assets/images/brand/brandmark.svg';
 const PNG_URL = '/assets/images/brand/brandmark.png';
@@ -133,14 +132,8 @@ describe('brandmark-svg', () => {
     assert.strictEqual(og[1], `${miniData.url}${PNG_URL}`, 'social cards keep the raster');
   });
 
-  test('a section-data logo.src still outranks both', async (t) => {
-    // The fixture copy lives UNDER cwd: Eleventy matches its `**/_layouts/**`
-    // ignores against cwd-relative paths, and a `../../`-relative input dir
-    // slips past them (the farm gotcha engine.js documents).
-    const root = path.join(WEB, '.omega', `brandmark-override-site-${process.pid}`);
-    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-
-    jetpack.copy(MINI, root, { overwrite: true });
+  test('a section-data logo.src still outranks both', async () => {
+    const root = ownSite(MINI);
     for (const section of ['nav', 'footer']) {
       jetpack.write(
         path.join(root, '_includes', 'frontend', 'sections', `${section}.json`),
@@ -156,14 +149,11 @@ describe('brandmark-svg', () => {
   });
 
   // ─── The one home of the rule ───────────────────────────────────────────────
-  test('the brandmark-src include answers the manifest svg when the build ships one, else the config brandmark', async (t) => {
+  test('the brandmark-src include answers the manifest svg when the build ships one, else the config brandmark', async () => {
     // A consumer page standing in for any template that reads the rule. The
     // include either assigns `brandmark_src` or renders the url, so the
     // probe reads whichever it did.
-    const root = path.join(WEB, '.omega', `brandmark-src-site-${process.pid}`);
-    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-
-    jetpack.copy(MINI, root, { overwrite: true });
+    const root = ownSite(MINI);
     jetpack.write(path.join(root, 'pages', 'brandmark-probe.html'), [
       '---',
       'layout: frontend/core/minimal',

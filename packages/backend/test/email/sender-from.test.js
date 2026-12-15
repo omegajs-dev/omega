@@ -6,12 +6,13 @@
  * a verified sender from it, and `prepare.resolveSender()` builds a send's
  * `from` from it, so the two can never name different addresses.
  *
- * Plain-node: the real constants and prepare modules, no emulator.
+ * Plain-node: the real constants and prepare modules on a real instance, no emulator.
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 const { SENDERS, senderFrom } = require('../../dist/omega/libraries/email/constants.js');
 const { resolveSender } = require('../../dist/omega/libraries/email/prepare.js');
+const { ownOmega } = require('../lib/_own-omega.js');
 
 const BRAND = { id: 'acme', name: 'Acme' };
 const DOMAIN = 'acme.test';
@@ -28,7 +29,7 @@ const ROWS = {
   internal: { email: 'alerts@acme.test', name: 'Acme Alerts', groupId: 7 },
 };
 
-const omega = { config: { marketing: { campaigns: { providers: { sendgrid: { groups: GROUPS } } } } } };
+const omega = ownOmega({ config: { marketing: { campaigns: { providers: { sendgrid: { groups: GROUPS } } } } } });
 
 describe('senderFrom answers every SENDERS row, and resolveSender sends as it', () => {
   test('every row answers its address and name, and resolveSender answers what it did before', () => {

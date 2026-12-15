@@ -8,7 +8,7 @@
  * missingEnvKeys for `publish`. Values are never read here, only names.
  */
 
-const { enabledFormats, formatKeys, FORMATS } = require('@omega.js/config');
+const { enabledFormats, formatKeys, getAtPath, FORMATS } = require('@omega.js/config');
 
 // The ONE walk that collects every ship credential. Named in each refusal, so
 // the fix is a command away instead of a hunt through the env schema.
@@ -59,23 +59,58 @@ function shipKeyRefusal(missing) {
   return `${missing.length} ship credential(s) this brand's declaration requires are empty in the .env cascade (company/brand/target).\n${lines.join('\n')}`;
 }
 
+// What a store's `listing` paths name, by the last word of the path: what each value
+// is called, and how a human gets it.
+const LISTING_VALUES = {
+  id: { name: 'listing id', how: (consoleUrl) => `create the listing at ${consoleUrl}` },
+  publisher: { name: 'publisher ID', how: (consoleUrl) => `copy the publisher ID from Publisher > Settings at ${consoleUrl}` },
+};
+
 /**
- * The step a missing listing id leaves a human. The store assigns the id when
- * somebody creates the listing, so no lane can mint one: the publish attaches
- * the artifact to the release and prints this, and the walk prints it when it
- * had nobody to ask.
+ * What one `listing` path names.
+ *
+ * @param {string} path - A config path ending in a LISTING_VALUES word.
+ * @returns {{ name: string, how: function(string): string }} Its name, and how to
+ *   get it from the store's console page.
+ */
+function listingValue(path) {
+  return LISTING_VALUES[path.split('.').pop()];
+}
+
+/**
+ * A store's `listing` paths, sorted by whether the target declares a value there.
+ *
+ * @param {object} config - A resolved target config, as shipPlan takes it (a brand
+ *   config's `targets.<name>` entry is one).
+ * @param {string} target - The target's NAME.
+ * @param {string[]} listing - The store's `listing` paths.
+ * @returns {{ declared: string[], missing: string[] }} As the brand-config paths a human sets.
+ */
+function listingPaths(config, target, listing) {
+  const pathsWhere = (declared) => listing
+    .filter((path) => Boolean(getAtPath(config, path)) === declared)
+    .map((path) => `targets.${target}.${path}`);
+
+  return { declared: pathsWhere(true), missing: pathsWhere(false) };
+}
+
+/**
+ * The step a store's missing listing values leave a human. The store assigns them,
+ * so no lane can mint one: the publish and the manage walk print this instead.
  *
  * @param {object} store
  * @param {string} store.label - The store's name ('Chrome Web Store').
  * @param {string} store.console - The page the listing is created on.
- * @param {string} store.path - The brand-config path the id lands at.
+ * @param {string[]} store.paths - The brand-config paths still empty.
  * @param {string} [store.asset] - The release asset to upload, when a lane has one.
  * @returns {string} One line.
  */
-function listingManualStep({ label, console: consoleUrl, path, asset }) {
-  const upload = asset ? `, upload ${asset} from the release` : '';
+function listingManualStep({ label, console: consoleUrl, paths, asset }) {
+  const values = paths.map(listingValue);
+  const steps = values.map((value) => value.how(consoleUrl));
+  if (asset && values.includes(LISTING_VALUES.id)) steps.push(`upload ${asset} from the release`);
 
-  return `${label} has no listing id yet: create the listing at ${consoleUrl}${upload}, then set ${path} in config/omega.json5 and re-run.`;
+  return `${label} has no ${values.map((value) => value.name).join(' and no ')} yet: ${steps.join(', ')}, then set ${paths.join(' and ')} in config/omega.json5 and re-run.`;
 }
 
-module.exports = { shipPlan, shipKeyRefusal, listingManualStep, PUBLISHING_WALK };
+module.exports = { shipPlan, shipKeyRefusal, listingValue, listingPaths, listingManualStep, PUBLISHING_WALK };

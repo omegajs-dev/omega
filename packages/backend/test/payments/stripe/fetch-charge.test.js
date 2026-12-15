@@ -2,14 +2,10 @@
  * Test: Stripe fetchResource('charge').
  *
  * The refund of a one-time purchase carries the CHARGE that moved the money back
- * and nothing else, so the pipeline asks the library for a charge. The library
- * knew subscriptions, invoices and sessions only — 'charge' fell straight through
- * to "Unknown resource type", so every REAL Stripe one-time refund failed its
- * lookup instead of reading the charge back.
+ * and nothing else, so the pipeline asks the library for a charge.
  *
- * The SDK is the one thing stubbed here: retrieving a charge needs a live Stripe
- * account. Everything under test runs for real — the branch, the expand, and the
- * metadata a charge inherits from the PaymentIntent that created it.
+ * Only the SDK is stubbed: retrieving a charge needs a live Stripe account. The branch,
+ * the expand, and the metadata a charge inherits from its PaymentIntent run for real.
  */
 const Stripe = require('../../../dist/omega/libraries/payment/providers/stripe.js');
 const assert = require('node:assert/strict');

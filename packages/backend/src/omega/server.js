@@ -6,6 +6,7 @@
 const path = require('path');
 const Context = require('./context.js');
 const pipeline = require('./pipeline.js');
+const { instanceEnv } = require('./libraries/env.js');
 const { FRAMEWORK_ROUTES_DIR, FRAMEWORK_SCHEMAS_DIR } = require('./router.js');
 
 // The HTTP method files a route directory may carry (index.js serves every method)
@@ -125,7 +126,7 @@ function start(omega, options) {
   });
 
   // Run the server!
-  const server = app.listen({ port: process.env.PORT || 3000, host: '0.0.0.0' }, (error) => {
+  const server = app.listen({ port: instanceEnv(omega).PORT || 3000, host: '0.0.0.0' }, (error) => {
     if (error) {
       omega.logger.error(error);
       process.exit(1);

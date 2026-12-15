@@ -5,8 +5,8 @@
  * they have none, and a note POSTed over the real HTTP surface moves the owner's
  * answer alone (the counter src/events/notes/on-create.js keeps).
  *
- * The suite writes notes, so it runs as the two personas test/_init.js declares
- * for the notes suites (`notes-owner`, `notes-other`) and never as a shared one.
+ * The suite writes notes and sets counters, so it runs as two personas of its
+ * own (`mcp-owner`, `mcp-other` in test/_init.js), never as another suite's.
  */
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, steps } = require('@omega.js/backend/test');
@@ -62,7 +62,7 @@ describe('MCP: count_notes answers the calling user\'s own note count', () => {
 
   test('answers-the-callers-own-counter', step(async (t) => {
     const { accounts, config, firestore } = await emulator();
-    const owner = accounts['notes-owner'];
+    const owner = accounts['mcp-owner'];
 
     assert.ok(owner.privateKey, 'the persona carries an API key');
 
@@ -74,7 +74,7 @@ describe('MCP: count_notes answers the calling user\'s own note count', () => {
 
   test('answers-zero-for-a-user-with-none', step(async (t) => {
     const { accounts, config, firestore, admin } = await emulator();
-    const other = accounts['notes-other'];
+    const other = accounts['mcp-other'];
 
     assert.ok(other.privateKey, 'the persona carries an API key');
 
@@ -86,10 +86,10 @@ describe('MCP: count_notes answers the calling user\'s own note count', () => {
 
   test('a-new-note-counts-for-its-owner-only', step(async (t) => {
     const { http, accounts, config } = await emulator();
-    const owner = accounts['notes-owner'];
-    const other = accounts['notes-other'];
+    const owner = accounts['mcp-owner'];
+    const other = accounts['mcp-other'];
 
-    assertSuccess(await http.as('notes-owner').post('notes', { text: 'Counted over MCP' }), 'the owner creates a note');
+    assertSuccess(await http.as('mcp-owner').post('notes', { text: 'Counted over MCP' }), 'the owner creates a note');
 
     // The counter is bumped by the notesOnCreate trigger, after the write
     await t.waitFor(async () => {

@@ -20,6 +20,8 @@ For each dependency of the target's `package.json` (prod + dev, grouped):
 
 Only rows needing attention print; a fully-current tree reports one line. Rows sort prod-first.
 
+**The registry is the one npm is set to**: `npm_config_registry` in the environment, else `registry.npmjs.org`. npm hands a registry set in an `.npmrc` down under that name to everything it starts, `npx omega update` and an npm script included, so a private registry needs no setting of omega's own. The read is the package's whole document, since npm's short form carries no publish dates.
+
 **Quarantine (supply-chain caution, npu's `--min-age` semantics):** a release published < 7 days ago may be a compromised publish, so it is flagged and **excluded from the install**. `--min-age N` changes the window; `--min-age 0` or `--force-fresh` disables it for every package in the run.
 
 **The allowlist:** one list names the packages the quarantine never holds, `QUARANTINE_EXEMPT` in `packages/devkit/src/update.js`, and it is the only place a package is named as exempt. An entry is an exact package name or a `<scope>/*` pattern; today it holds `@omega.js/*`. An exempt package is never `QUARANTINED` in the report and never held at install, whatever its age, while every other package keeps the hold in the same run. One helper, `isHeld`, is the age rule: the report row and the install selection both call it. The report's legend names the exempt set. Unpublished packages (the pre-publish `@omega.js/*` set) report `not on the registry (unpublished?)` instead of a version row.
@@ -77,4 +79,7 @@ Entries print newest first, each title without its issue link. When the old vers
 
 ## Testing
 
-Registry lookups, the clock, npu detection, and exec are all injectable — the devkit suite (`packages/devkit/test/commands/update.test.js`) runs entirely offline against fixture packuments with a frozen clock; the manager fan-out test spawns fake framework bins; framework structure tests pin the wiring. The live path is the thin defaults (native `fetch` of the full packument — the abbreviated form carries no publish times).
+- The devkit suite (`packages/devkit/test/commands/update.test.js`) reads a real registry on a loopback port, `startRegistry` from `@omega.js/devkit/test/loopback-registry`, set through `env` as npm's own is. `install/npm-registry.test.js` beside it proves an `.npmrc` through a real `npm run`.
+- Its publish dates are set relative to now, so the age rule runs on the real clock.
+- Only the install is recorded (`execFn`, `hasNpu`): a real one takes minutes and the network.
+- The manager's fan-out test spawns fixture framework bins, and each framework's own test pins its wiring.

@@ -6,17 +6,19 @@
 
 const path = require('path');
 const fs   = require('fs');
-const os   = require('os');
 const { execFileSync } = require('child_process');
 
 const validateCerts = require(path.join(__dirname, '..', '..', '..', 'dist', 'commands', 'validate-certs.js'));
 const assert = require('node:assert/strict');
-const { describe, test, steps, withEnv, mkTmp } = require('@omega.js/desktop/test');
+const { describe, test, steps, ownEnv, mkTmp } = require('@omega.js/desktop/test');
+
+// The mac credentials, named to remove each from a case's own env.
+const MAC_KEYS = ['CSC_LINK', 'CSC_KEY_PASSWORD', 'APPLE_API_KEY', 'APPLE_API_KEY_ID'];
 
 // A REAL signing certificate: a self-signed cert exported to a .p12 with a
 // password, so the expiry read is the same openssl path a build takes.
 function stageSigningCert({ days = 365 } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-p12-'));
+  const dir = mkTmp('desktop-p12-');
   const keyPath = path.join(dir, 'private.key');
   const certPath = path.join(dir, 'cert.cer');
   const p12Path = path.join(dir, 'dev-id.p12');
@@ -68,14 +70,13 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
   test('the Windows cloud provider is read from platforms.windows, and its env vars are checked', step(() => {
     const config = { platforms: { windows: { signing: { strategy: 'cloud', cloud: { provider: 'azure' } } } } };
     const azure = { AZURE_TENANT_ID: 't', AZURE_CLIENT_ID: 'c', AZURE_CLIENT_SECRET: 's', AZURE_TRUSTED_SIGNING_ENDPOINT: 'e' };
-    const none = Object.fromEntries(Object.keys(azure).map((key) => [key, undefined]));
 
     const configured = [];
-    withEnv(azure, () => validateCerts.checkWindows(configured, 'cloud', config));
+    validateCerts.checkWindows(configured, 'cloud', config, { env: ownEnv(azure) });
     assert.deepStrictEqual(configured, []);
 
     const bare = [];
-    withEnv(none, () => validateCerts.checkWindows(bare, 'cloud', config));
+    validateCerts.checkWindows(bare, 'cloud', config, { env: ownEnv(Object.keys(azure)) });
     assert.strictEqual(bare.length, 1);
     assert.ok(bare[0].message.includes('Missing cloud-signing env vars for azure'), `expected ${JSON.stringify(bare[0].message)} to include ${JSON.stringify('Missing cloud-signing env vars for azure')}`);
   }));
@@ -98,11 +99,11 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
       assert.ok(keys.length > (0));
 
       const bare = [];
-      withEnv(Object.fromEntries(keys.map((key) => [key, undefined])), () => validateCerts.checkWindows(bare, 'cloud', config));
+      validateCerts.checkWindows(bare, 'cloud', config, { env: ownEnv(keys) });
       assert.deepStrictEqual(bare.map((issue) => issue.message), [`Missing cloud-signing env vars for ${provider}: ${keys.join(', ')}`]);
 
       const configured = [];
-      withEnv(Object.fromEntries(keys.map((key) => [key, 'set'])), () => validateCerts.checkWindows(configured, 'cloud', config));
+      validateCerts.checkWindows(configured, 'cloud', config, { env: ownEnv(Object.fromEntries(keys.map((key) => [key, 'set']))) });
       assert.deepStrictEqual(configured, []);
     }
 
@@ -119,68 +120,52 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
   // job decodes the base64 secrets to files), and base64 read as a path throws
   // ENAMETOOLONG out of the precheck.
   test('CSC_LINK carrying an inline base64 cert is reported, not statted', step(() => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-csc-'));
+    const tmpDir = mkTmp('desktop-csc-');
     const inline = 'MIIKvwIBAzCCCn8GCSqGSIb3DQEHAaCCCnAEggpsMIIKaDCCBR8'.repeat(60);
 
-    try {
-      assert.strictEqual(validateCerts.describeCertRef(inline, tmpDir).kind, 'inline');
+    assert.strictEqual(validateCerts.describeCertRef(inline, tmpDir).kind, 'inline');
 
-      const issues = [];
-      withEnv({ CSC_KEY_PASSWORD: 'hunter2' }, () => validateCerts.checkSigningCert(issues, inline, tmpDir));
-      assert.deepStrictEqual(issues, []);
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
+    const issues = [];
+    validateCerts.checkSigningCert(issues, inline, tmpDir, { env: ownEnv({ CSC_KEY_PASSWORD: 'hunter2' }) });
+    assert.deepStrictEqual(issues, []);
   }));
 
   test('CSC_LINK carrying a URL is reported, not statted', step(() => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-csc-'));
+    const tmpDir = mkTmp('desktop-csc-');
     const url = 'https://certs.example.com/dev-id.p12';
 
-    try {
-      assert.strictEqual(validateCerts.describeCertRef(url, tmpDir).kind, 'url');
+    assert.strictEqual(validateCerts.describeCertRef(url, tmpDir).kind, 'url');
 
-      const issues = [];
-      withEnv({ CSC_KEY_PASSWORD: 'hunter2' }, () => validateCerts.checkSigningCert(issues, url, tmpDir));
-      assert.deepStrictEqual(issues, []);
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
+    const issues = [];
+    validateCerts.checkSigningCert(issues, url, tmpDir, { env: ownEnv({ CSC_KEY_PASSWORD: 'hunter2' }) });
+    assert.deepStrictEqual(issues, []);
   }));
 
   test('CSC_LINK naming a missing file is an error', step(() => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-csc-'));
+    const tmpDir = mkTmp('desktop-csc-');
 
-    try {
-      const described = validateCerts.describeCertRef('config/certs/dev-id.p12', tmpDir);
-      assert.strictEqual(described.kind, 'file');
-      assert.strictEqual(described.exists, false);
+    const described = validateCerts.describeCertRef('config/certs/dev-id.p12', tmpDir);
+    assert.strictEqual(described.kind, 'file');
+    assert.strictEqual(described.exists, false);
 
-      const issues = [];
-      withEnv({ CSC_KEY_PASSWORD: 'hunter2' }, () => validateCerts.checkSigningCert(issues, 'config/certs/dev-id.p12', tmpDir));
-      assert.strictEqual(issues.length, 1);
-      assert.strictEqual(issues[0].severity, 'error');
-      assert.ok(issues[0].message.includes('CSC_LINK points to a missing file'), `expected ${JSON.stringify(issues[0].message)} to include ${JSON.stringify('CSC_LINK points to a missing file')}`);
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
+    const issues = [];
+    validateCerts.checkSigningCert(issues, 'config/certs/dev-id.p12', tmpDir, { env: ownEnv({ CSC_KEY_PASSWORD: 'hunter2' }) });
+    assert.strictEqual(issues.length, 1);
+    assert.strictEqual(issues[0].severity, 'error');
+    assert.ok(issues[0].message.includes('CSC_LINK points to a missing file'), `expected ${JSON.stringify(issues[0].message)} to include ${JSON.stringify('CSC_LINK points to a missing file')}`);
   }));
 
   // A certificate nobody can open signs nothing: a warning here would ship
   // an unsigned app.
   test('a cert of any shape without CSC_KEY_PASSWORD is an ERROR', step(() => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-csc-'));
+    const tmpDir = mkTmp('desktop-csc-');
     const inline = 'MIIKvwIBAzCCCn8GCSqGSIb3DQEHAaCCCnAEggpsMIIKaDCCBR8'.repeat(60);
 
-    try {
-      const issues = [];
-      withEnv({ CSC_KEY_PASSWORD: undefined }, () => validateCerts.checkSigningCert(issues, inline, tmpDir));
-      assert.strictEqual(issues.length, 1);
-      assert.strictEqual(issues[0].severity, 'error');
-      assert.ok(issues[0].message.includes('CSC_KEY_PASSWORD'), `expected ${JSON.stringify(issues[0].message)} to include ${JSON.stringify('CSC_KEY_PASSWORD')}`);
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
+    const issues = [];
+    validateCerts.checkSigningCert(issues, inline, tmpDir, { env: ownEnv(['CSC_KEY_PASSWORD']) });
+    assert.strictEqual(issues.length, 1);
+    assert.strictEqual(issues[0].severity, 'error');
+    assert.ok(issues[0].message.includes('CSC_KEY_PASSWORD'), `expected ${JSON.stringify(issues[0].message)} to include ${JSON.stringify('CSC_KEY_PASSWORD')}`);
   }));
 
   // ── The three validity rungs, one rule ──────────────────────────────────
@@ -190,13 +175,9 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
   test('a real .p12 reports its expiry through the shared reader, and a healthy one raises nothing', step(() => {
     const { dir, p12Path, password } = stageSigningCert();
 
-    try {
-      const issues = [];
-      withEnv({ CSC_KEY_PASSWORD: password }, () => validateCerts.checkSigningCert(issues, p12Path, dir));
-      assert.deepStrictEqual(issues, []);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+    const issues = [];
+    validateCerts.checkSigningCert(issues, p12Path, dir, { env: ownEnv({ CSC_KEY_PASSWORD: password }) });
+    assert.deepStrictEqual(issues, []);
   }));
 
   test('under 30 days WARNS, expired ERRORS, and a healthy date says nothing', step(() => {
@@ -226,7 +207,7 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
     const named = [inside, outside].map((file) => {
       fs.writeFileSync(file, 'no certificate');
       const issues = [];
-      withEnv({ CSC_KEY_PASSWORD: 'any' }, () => validateCerts.checkSigningCert(issues, file, projectRoot));
+      validateCerts.checkSigningCert(issues, file, projectRoot, { env: ownEnv({ CSC_KEY_PASSWORD: 'any' }) });
       return issues[0].message.split(': ')[0];
     });
 
@@ -236,87 +217,62 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
   test('a .p12 whose password does not open it is an error, not a silent pass', step(() => {
     const { dir, p12Path } = stageSigningCert();
 
-    try {
-      const issues = [];
-      withEnv({ CSC_KEY_PASSWORD: 'the-wrong-password' }, () => validateCerts.checkSigningCert(issues, p12Path, dir));
-      assert.strictEqual(issues.length, 1);
-      assert.strictEqual(issues[0].severity, 'error');
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+    const issues = [];
+    validateCerts.checkSigningCert(issues, p12Path, dir, { env: ownEnv({ CSC_KEY_PASSWORD: 'the-wrong-password' }) });
+    assert.strictEqual(issues.length, 1);
+    assert.strictEqual(issues[0].severity, 'error');
   }));
 
   test('APPLE_API_KEY carrying an inline base64 key is reported, not statted', step(() => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-key-'));
+    const tmpDir = mkTmp('desktop-key-');
     const inline = 'LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tTUlHVEFnRUFNQk1HQnlxR1NNNDk'.repeat(50);
 
-    try {
-      assert.strictEqual(validateCerts.describeCertRef(inline, tmpDir).kind, 'inline');
+    assert.strictEqual(validateCerts.describeCertRef(inline, tmpDir).kind, 'inline');
 
-      // An inline key has no filename, so the AuthKey_<id>.p8 cross-check has
-      // nothing to read, while the id and issuer are still wanted.
-      const issues = [];
-      withEnv({ APPLE_API_KEY_ID: 'ABCDE12345', APPLE_API_ISSUER: '00000000-0000-0000-0000-000000000000' }, () => {
-        validateCerts.checkNotarizationKey(issues, inline, tmpDir);
-      });
-      assert.deepStrictEqual(issues, []);
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
+    // An inline key has no filename, so the AuthKey_<id>.p8 cross-check has
+    // nothing to read, while the id and issuer are still wanted.
+    const issues = [];
+    const env = ownEnv({ APPLE_API_KEY_ID: 'ABCDE12345', APPLE_API_ISSUER: '00000000-0000-0000-0000-000000000000' });
+    validateCerts.checkNotarizationKey(issues, inline, tmpDir, { env });
+    assert.deepStrictEqual(issues, []);
   }));
 
   test('an inline APPLE_API_KEY still wants its key id and issuer', step(() => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-key-'));
+    const tmpDir = mkTmp('desktop-key-');
     const inline = 'LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tTUlHVEFnRUFNQk1HQnlxR1NNNDk'.repeat(50);
 
-    try {
-      const issues = [];
-      withEnv({ APPLE_API_KEY_ID: undefined, APPLE_API_ISSUER: undefined }, () => {
-        validateCerts.checkNotarizationKey(issues, inline, tmpDir);
-      });
+    const issues = [];
+    validateCerts.checkNotarizationKey(issues, inline, tmpDir, { env: ownEnv(['APPLE_API_KEY_ID', 'APPLE_API_ISSUER']) });
 
-      assert.strictEqual(issues.length, 2);
-      const said = issues.map((issue) => issue.message).join(' ');
-      assert.ok(said.includes('APPLE_API_KEY_ID is missing'), `expected ${JSON.stringify(said)} to include ${JSON.stringify('APPLE_API_KEY_ID is missing')}`);
-      assert.ok(said.includes('APPLE_API_ISSUER is missing'), `expected ${JSON.stringify(said)} to include ${JSON.stringify('APPLE_API_ISSUER is missing')}`);
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
+    assert.strictEqual(issues.length, 2);
+    const said = issues.map((issue) => issue.message).join(' ');
+    assert.ok(said.includes('APPLE_API_KEY_ID is missing'), `expected ${JSON.stringify(said)} to include ${JSON.stringify('APPLE_API_KEY_ID is missing')}`);
+    assert.ok(said.includes('APPLE_API_ISSUER is missing'), `expected ${JSON.stringify(said)} to include ${JSON.stringify('APPLE_API_ISSUER is missing')}`);
   }));
 
   test('APPLE_API_KEY naming a missing file is an error', step(() => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-key-'));
+    const tmpDir = mkTmp('desktop-key-');
 
-    try {
-      const issues = [];
-      withEnv({ APPLE_API_KEY_ID: 'ABCDE12345', APPLE_API_ISSUER: 'x' }, () => {
-        validateCerts.checkNotarizationKey(issues, 'config/certs/AuthKey.p8', tmpDir);
-      });
+    const issues = [];
+    const env = ownEnv({ APPLE_API_KEY_ID: 'ABCDE12345', APPLE_API_ISSUER: 'x' });
+    validateCerts.checkNotarizationKey(issues, 'config/certs/AuthKey.p8', tmpDir, { env });
 
-      assert.strictEqual(issues.length, 1);
-      assert.strictEqual(issues[0].severity, 'error');
-      assert.ok(issues[0].message.includes('APPLE_API_KEY points to a missing file'), `expected ${JSON.stringify(issues[0].message)} to include ${JSON.stringify('APPLE_API_KEY points to a missing file')}`);
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
+    assert.strictEqual(issues.length, 1);
+    assert.strictEqual(issues[0].severity, 'error');
+    assert.ok(issues[0].message.includes('APPLE_API_KEY points to a missing file'), `expected ${JSON.stringify(issues[0].message)} to include ${JSON.stringify('APPLE_API_KEY points to a missing file')}`);
   }));
 
   test('a real AuthKey file still gets the filename/key-id cross-check', step(() => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-key-'));
+    const tmpDir = mkTmp('desktop-key-');
     fs.mkdirSync(path.join(tmpDir, 'config', 'certs'), { recursive: true });
     fs.writeFileSync(path.join(tmpDir, 'config', 'certs', 'AuthKey_ABCDE12345.p8'), 'key');
 
-    try {
-      const issues = [];
-      withEnv({ APPLE_API_KEY_ID: 'ZZZZZ99999', APPLE_API_ISSUER: 'x' }, () => {
-        validateCerts.checkNotarizationKey(issues, 'config/certs/AuthKey_ABCDE12345.p8', tmpDir);
-      });
+    const issues = [];
+    const env = ownEnv({ APPLE_API_KEY_ID: 'ZZZZZ99999', APPLE_API_ISSUER: 'x' });
+    validateCerts.checkNotarizationKey(issues, 'config/certs/AuthKey_ABCDE12345.p8', tmpDir, { env });
 
-      assert.strictEqual(issues.length, 1);
-      assert.ok(issues[0].message.includes('filename suggests key ID "ABCDE12345"'), `expected ${JSON.stringify(issues[0].message)} to include ${JSON.stringify('filename suggests key ID "ABCDE12345"')}`);
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
+    assert.strictEqual(issues.length, 1);
+    assert.ok(issues[0].message.includes('filename suggests key ID "ABCDE12345"'), `expected ${JSON.stringify(issues[0].message)} to include ${JSON.stringify('filename suggests key ID "ABCDE12345"')}`);
   }));
 
   // The boot derives CSC_LINK from the signing tree, so an unset key
@@ -324,7 +280,7 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
   // walk that fills it, and there is no `config/certs/` scan left to
   // contradict the build beside it.
   test('an unset CSC_LINK names the signing tree it looked in, never a certs-dir scan', step(async () => {
-    const brand = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-brand-'));
+    const brand = mkTmp('desktop-brand-');
     fs.mkdirSync(path.join(brand, 'config'), { recursive: true });
     fs.writeFileSync(path.join(brand, 'config', 'omega.json5'), '{ brand: { id: "b" } }');
     const target = path.join(brand, 'targets', 'desktop');
@@ -338,9 +294,9 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
     process.chdir(target);
     try {
       const issues = [];
-      await withPlatform('darwin', () => withEnv({ CSC_LINK: undefined, APPLE_API_KEY: undefined, APPLE_API_KEY_ID: undefined, CSC_KEY_PASSWORD: undefined }, () => (
-        validateCerts.checkMac(issues, { certificates: { providers: { apple: { teamId: 'TEAMTEST12' } } } }, { execFn: () => Promise.resolve('') })
-      )));
+      await withPlatform('darwin', () => (
+        validateCerts.checkMac(issues, { certificates: { providers: { apple: { teamId: 'TEAMTEST12' } } } }, { execFn: () => Promise.resolve(''), env: ownEnv(MAC_KEYS) })
+      ));
 
       const csc = issues.find((issue) => issue.message.includes('CSC_LINK'));
       assert.ok(csc.message.includes('.omega/certificates/apple/certificates/DEVELOPER_ID_APPLICATION_G2.p12'), `expected ${JSON.stringify(csc.message)} to include ${JSON.stringify('.omega/certificates/apple/certificates/DEVELOPER_ID_APPLICATION_G2.p12')}`);
@@ -349,7 +305,6 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
       assert.ok(!said.includes('Found .p12 in config/certs/'), `expected ${JSON.stringify(said)} not to include ${JSON.stringify('Found .p12 in config/certs/')}`);
     } finally {
       process.chdir(cwd);
-      fs.rmSync(brand, { recursive: true, force: true });
     }
   }));
 
@@ -369,24 +324,20 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
 
     try {
       const withCert = [];
-      await withPlatform('darwin', () => withEnv({ CSC_LINK: p12Path, CSC_KEY_PASSWORD: password, APPLE_API_KEY: p12Path, APPLE_API_KEY_ID: 'ABCDE12345', APPLE_API_ISSUER: 'x' }, () => (
-        validateCerts.checkMac(withCert, apple, { execFn })
-      )));
+      const env = ownEnv({ CSC_LINK: p12Path, CSC_KEY_PASSWORD: password, APPLE_API_KEY: p12Path, APPLE_API_KEY_ID: 'ABCDE12345', APPLE_API_ISSUER: 'x' });
+      await withPlatform('darwin', () => validateCerts.checkMac(withCert, apple, { execFn, env }));
 
       assert.deepStrictEqual(queried, []);
       assert.deepStrictEqual(withCert.filter((issue) => issue.severity === 'error'), []);
 
       const without = [];
-      await withPlatform('darwin', () => withEnv({ CSC_LINK: undefined, CSC_KEY_PASSWORD: undefined, APPLE_API_KEY: undefined, APPLE_API_KEY_ID: undefined }, () => (
-        validateCerts.checkMac(without, apple, { execFn })
-      )));
+      await withPlatform('darwin', () => validateCerts.checkMac(without, apple, { execFn, env: ownEnv(MAC_KEYS) }));
 
       const keychain = without.find((issue) => issue.message.includes('macOS Keychain'));
       assert.strictEqual(queried.length, 1);
       assert.strictEqual(keychain.severity, 'error');
     } finally {
       process.chdir(cwd);
-      fs.rmSync(dir, { recursive: true, force: true });
     }
   }));
 
@@ -394,7 +345,7 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
   // that declares no Apple signing owes no credential, so the finding is a
   // note rather than the rung that stops a deploy.
   test('the unsigned findings are ERRORS only when the config declares Apple signing', step(async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-gate-'));
+    const tmpDir = mkTmp('desktop-gate-');
     // The checker reads the config from the process' one cwd, with no seam to hand it a root.
     const cwd = process.cwd();
     process.chdir(tmpDir);
@@ -403,10 +354,11 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
       const declared = [];
       const undeclared = [];
       const execFn = () => Promise.resolve('');
-      await withPlatform('darwin', () => withEnv({ CSC_LINK: undefined, APPLE_API_KEY: undefined, APPLE_API_KEY_ID: undefined }, async () => {
-        await validateCerts.checkMac(declared, { certificates: { providers: { apple: { teamId: 'TEAMTEST12' } } } }, { execFn });
-        await validateCerts.checkMac(undeclared, {}, { execFn });
-      }));
+      const env = ownEnv(MAC_KEYS);
+      await withPlatform('darwin', async () => {
+        await validateCerts.checkMac(declared, { certificates: { providers: { apple: { teamId: 'TEAMTEST12' } } } }, { execFn, env });
+        await validateCerts.checkMac(undeclared, {}, { execFn, env });
+      });
 
       const severityOf = (issues, key) => issues.find((issue) => issue.message.includes(key)).severity;
       assert.strictEqual(severityOf(declared, 'CSC_LINK'), 'error');
@@ -415,7 +367,6 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
       assert.strictEqual(severityOf(undeclared, 'APPLE_API_KEY'), 'warn');
     } finally {
       process.chdir(cwd);
-      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   }));
 
@@ -424,7 +375,7 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
   // rungs there only prints two warnings about material nobody put on that
   // leg. The rungs belong to the leg that ships mac, and to no other.
   test('off darwin the mac rungs do not run at all', step(async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-leg-'));
+    const tmpDir = mkTmp('desktop-leg-');
     // The checker reads the config from the process' one cwd, with no seam to hand it a root.
     const cwd = process.cwd();
     process.chdir(tmpDir);
@@ -435,9 +386,9 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
 
       for (const platform of ['linux', 'win32']) {
         const issues = [];
-        await withPlatform(platform, () => withEnv({ CSC_LINK: undefined, APPLE_API_KEY: undefined, APPLE_API_KEY_ID: undefined, CSC_KEY_PASSWORD: undefined }, () => (
-          validateCerts.checkMac(issues, { certificates: { providers: { apple: { teamId: 'TEAMTEST12' } } } }, { execFn })
-        )));
+        await withPlatform(platform, () => (
+          validateCerts.checkMac(issues, { certificates: { providers: { apple: { teamId: 'TEAMTEST12' } } } }, { execFn, env: ownEnv(MAC_KEYS) })
+        ));
 
         assert.deepStrictEqual(issues, []);
       }
@@ -445,7 +396,6 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
       assert.deepStrictEqual(queried, []);
     } finally {
       process.chdir(cwd);
-      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   }));
 });

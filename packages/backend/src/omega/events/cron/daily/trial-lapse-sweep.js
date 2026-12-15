@@ -7,17 +7,10 @@ import { isNewerThanSweep, resolveTrialOutcomeConversion } from '../helpers/tria
 
 const PROVIDERS_DIR = path.join(import.meta.dirname, '../../../libraries/payment/providers');
 
-// The candidate window, at both edges.
-//
-// GRACE — a trial that ended within the last 24 hours is left alone. Webhook lag at
-// trial end is normal, and PayPal's stored trial expiry is a COMPUTED ESTIMATE
-// (PayPal fires no trial-end event), so acting the minute the stored date passes
-// would cancel subscriptions the provider is about to confirm.
-//
-// FLOOR — a trial that ended more than 30 days ago ages out of the sweep. This is a
-// BACKSTOP for missed webhooks, not the primary path (Stripe and Chargebee fire real
-// events at trial end); without a floor every trial ever claimed is re-examined for
-// the life of the brand.
+// The candidate window. GRACE: webhook lag at trial end is normal and PayPal's stored
+// expiry is an ESTIMATE, so acting at once would cancel a subscription the provider
+// is about to confirm. FLOOR: without one, every trial ever claimed is re-examined
+// for the life of the brand.
 const GRACE_SECONDS = 24 * 60 * 60;
 const FLOOR_SECONDS = 30 * 24 * 60 * 60;
 
@@ -163,14 +156,9 @@ export default async ({ ctx, omega, context }) => {
           },
         };
 
-      // Re-read and write in ONE transaction. The snapshot above is from the top of
-      // the run; a webhook may have written this subscription since, and that write
-      // is the newer truth — the sweep must never clobber it. As a bare read followed
-      // by a separate set, a webhook landing BETWEEN the two was clobbered anyway:
-      // the guard proved freshness at a moment that had already passed by the time
-      // the write went out. A transaction re-runs the whole block when the document
-      // changes under it, so the guard and the write see one state
-      // ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+      // Re-read and write in ONE transaction: the snapshot above is from the top of the
+      // run, and a webhook's write since then is the newer truth the sweep must never
+      // clobber. A separate read and set would miss one landing BETWEEN them.
       const result = await admin.firestore().runTransaction(async (transaction) => {
         const fresh = await transaction.get(doc.ref);
         const freshSub = fresh.data()?.subscription || {};

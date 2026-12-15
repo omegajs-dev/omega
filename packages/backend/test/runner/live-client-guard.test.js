@@ -11,7 +11,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const assert = require('node:assert/strict');
 const admin = require('firebase-admin');
-const { describe, test, withEnv, writeTree } = require('@omega.js/backend/test');
+const { describe, test, applyEnv, ownEnv, writeTree } = require('@omega.js/backend/test');
 const connectTrap = require('../../dist/test/connect-trap.js');
 const { recordAttempts } = require('../lib/_connect-attempts.js');
 const { refuseSpawns } = require('../lib/_spawn-attempts.js');
@@ -25,8 +25,9 @@ const backendPackage = require('../../package.json');
 const { buildDemoServiceAccount } = require('../../dist/cli/commands/setup-tests/service-account.js');
 const { Omega } = require('../../dist/omega/index.js');
 
-// The vars initFirebase points the process with, cleared for each case and put back after it.
-const RUN_ENV = [...Object.keys(emulatorHostsEnv({})), 'GCLOUD_PROJECT'];
+// The vars initFirebase points the process with, off from the start. Its own case
+// sets them for good, so it comes last.
+applyEnv([...Object.keys(emulatorHostsEnv({})), 'GCLOUD_PROJECT']);
 
 // The commands the target checks spawn: a tool's version and the CLI's login, none naming a project.
 const CHECK_SPAWNS = ['firebase projects:list', 'gcloud --version'];
@@ -56,23 +57,6 @@ function target(projectId, files = {}) {
 const deleteApps = () => Promise.all(admin.apps.map((app) => app.delete()));
 
 describe('no test or dev process holds a live firebase-admin client', () => {
-  test('initFirebase with emulator: true replaces a live app opened first with its own on the emulator', async (t) => {
-    connectTrap.install();
-    t.after(deleteApps);
-    const liveId = `real-brand-${suffix()}`;
-    const demoId = `demo-init-${suffix()}`;
-    const root = target(demoId);
-    admin.initializeApp({ projectId: liveId });
-
-    await withEnv(RUN_ENV, async () => {
-      const { admin: given, projectId } = await initFirebase({ firebaseProjectPath: root, emulator: true });
-
-      assert.strictEqual(projectId, demoId, 'the project is the target\'s, never the live app\'s');
-      assert.deepStrictEqual(given.apps.map((app) => app.options.projectId), [demoId], 'the live app is gone, the one app left is the emulator\'s');
-      assertEmulator(given, { firestore: true, auth: true, database: given.database(), ownApp: true });
-    });
-  });
-
   test('no target check opens an app or reads or writes the live project, its service account at hand', async (t) => {
     const attempts = recordAttempts(t);
     t.after(deleteApps);
@@ -85,11 +69,9 @@ describe('no test or dev process holds a live firebase-admin client', () => {
     const checks = getTests({ main, package: main.package, packageJSON: backendPackage, gitignore: main.gitignore, hasContent: helpers.hasContent, loadJSON: helpers.loadJSON });
     const spawned = refuseSpawns(t);
 
-    await withEnv(RUN_ENV, async () => {
-      for (const check of checks) {
-        await check.run().catch((error) => error);
-      }
-    });
+    for (const check of checks) {
+      await check.run().catch((error) => error);
+    }
 
     assert.ok(checks.length > 0, 'the registry built its checks');
     assert.deepStrictEqual(admin.apps.map((app) => app.name), [], 'no firebase-admin app was opened');
@@ -105,19 +87,25 @@ describe('no test or dev process holds a live firebase-admin client', () => {
       'dist/package.json': JSON.stringify({ name: 'live-client-guard-backend', version: '0.0.0' }),
       'dist/service-account.json': JSON.stringify(buildDemoServiceAccount(liveId)),
     });
-    // A suite's process: the run named testing, and no emulator, cloud runtime or ambient credential
-    const suiteEnv = { OMEGA_ENVIRONMENT: 'testing', FUNCTIONS_EMULATOR: undefined, K_SERVICE: undefined, FUNCTION_TARGET: undefined, GOOGLE_APPLICATION_CREDENTIALS: undefined, FIREBASE_CONFIG: undefined };
+    // A suite's env: the run named testing, and no emulator, cloud runtime or ambient credential
+    const env = ownEnv({ OMEGA_ENVIRONMENT: 'testing', FUNCTIONS_EMULATOR: undefined, K_SERVICE: undefined, FUNCTION_TARGET: undefined, GOOGLE_APPLICATION_CREDENTIALS: undefined, FIREBASE_CONFIG: undefined });
 
-    const outcome = withEnv(suiteEnv, () => {
-      try {
-        return new Omega().initialize({ cwd: path.join(root, 'dist'), sentry: false });
-      } catch (error) {
-        return error;
-      }
-    });
-
-    assert.ok(outcome instanceof Error, 'the boot refused');
-    assert.match(outcome.message, /test run never opens the live project/, `the refusal says why: ${outcome.message}`);
+    assert.throws(() => new Omega().initialize({ cwd: path.join(root, 'dist'), sentry: false, env }), { message: /test run never opens the live project/ }, 'the boot refused, saying why');
     assert.deepStrictEqual(admin.apps.map((app) => app.name), [], 'no firebase-admin app was opened');
+  });
+
+  test('initFirebase with emulator: true replaces a live app opened first with its own on the emulator', async (t) => {
+    connectTrap.install();
+    t.after(deleteApps);
+    const liveId = `real-brand-${suffix()}`;
+    const demoId = `demo-init-${suffix()}`;
+    const root = target(demoId);
+    admin.initializeApp({ projectId: liveId });
+
+    const { admin: given, projectId } = await initFirebase({ firebaseProjectPath: root, emulator: true });
+
+    assert.strictEqual(projectId, demoId, 'the project is the target\'s, never the live app\'s');
+    assert.deepStrictEqual(given.apps.map((app) => app.options.projectId), [demoId], 'the live app is gone, the one app left is the emulator\'s');
+    assertEmulator(given, { firestore: true, auth: true, database: given.database(), ownApp: true });
   });
 });

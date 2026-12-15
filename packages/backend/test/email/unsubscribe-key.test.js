@@ -12,12 +12,10 @@ const crypto = require('crypto');
 
 const { buildUnsubscribeUrl } = require('../../dist/omega/libraries/email/prepare.js');
 const assert = require('node:assert/strict');
-const { describe, test, withEnv } = require('@omega.js/backend/test');
+const { describe, test, ownEnv } = require('@omega.js/backend/test');
 
-// Each case forces its own key, or none, for its one body.
-function withKey(value, fn) {
-  return withEnv({ UNSUBSCRIBE_HMAC_KEY: value }, fn);
-}
+// An env of the case's own holding `value` as the key, or no key at all.
+const keyed = (value) => ownEnv({ UNSUBSCRIBE_HMAC_KEY: value });
 
 const LINK = {
   email: 'Customer@Example.com',
@@ -28,25 +26,21 @@ const LINK = {
 
 describe('Email unsubscribe signing key guard (UNSUBSCRIBE_HMAC_KEY)', () => {
   test('an unset UNSUBSCRIBE_HMAC_KEY throws a named error that says the key', () => {
-    withKey(undefined, () => {
-      assert.throws(() => buildUnsubscribeUrl(LINK), (error) => {
-        assert.strictEqual(error.name, 'MissingEnvKeyError');
-        assert.match(error.message, /UNSUBSCRIBE_HMAC_KEY/);
-        // Not node's crypto TypeError: the point of the guard
-        assert.strictEqual(error instanceof TypeError, false);
-        return true;
-      });
+    assert.throws(() => buildUnsubscribeUrl({ ...LINK, env: keyed(undefined) }), (error) => {
+      assert.strictEqual(error.name, 'MissingEnvKeyError');
+      assert.match(error.message, /UNSUBSCRIBE_HMAC_KEY/);
+      // Not node's crypto TypeError: the point of the guard
+      assert.strictEqual(error instanceof TypeError, false);
+      return true;
     });
   });
 
   test('an empty UNSUBSCRIBE_HMAC_KEY is just as missing', () => {
-    withKey('', () => {
-      assert.throws(() => buildUnsubscribeUrl(LINK), { message: /UNSUBSCRIBE_HMAC_KEY/ });
-    });
+    assert.throws(() => buildUnsubscribeUrl({ ...LINK, env: keyed('') }), { message: /UNSUBSCRIBE_HMAC_KEY/ });
   });
 
   test('with the key set, the link carries a lowercase-email signature', () => {
-    const url = withKey('unit-test-key', () => buildUnsubscribeUrl(LINK));
+    const url = buildUnsubscribeUrl({ ...LINK, env: keyed('unit-test-key') });
 
     const expected = crypto.createHmac('sha256', 'unit-test-key').update('customer@example.com').digest('hex');
     assert.ok(url.startsWith('https://brand.dev/portal/email-preferences?'));

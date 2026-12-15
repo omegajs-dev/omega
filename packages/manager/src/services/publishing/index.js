@@ -8,7 +8,7 @@
  * thing a store lets us create, the Snap Store name (ensure/snap-name.js).
  * `certificates` keeps the APPLE material. A run that cannot ask never prompts
  * and never quietly steps aside: a missing key FAILS naming it and this walk,
- * and a missing listing id is warned with the manual step the publish prints.
+ * and a missing listing value is warned with the manual step the publish prints.
  */
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 

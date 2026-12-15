@@ -1,30 +1,12 @@
 /**
- * The client runtime's analytics — a HOST of `@omega.js/analytics`, never a
- * second implementation of it ([#328](https://github.com/Omega-JS-Stack/omega/issues/328),
- * stage E).
- *
- * `omega.analytics.event('<canonical>', params)` resolves through the shared
- * catalog and adapters, exactly like a web page's call sites and the backend's
- * webhook. What differs per runtime is the TRANSPORT, and this module is where
- * each one is injected:
- *
- *   web                    the PAGE's transport — the guarded gtag/fbq/ttq the
- *                          web host wired (`core/js/libs/analytics.js`), which
- *                          also owns the consent gate and the attribution
- *                          context. Nothing is configured here beyond the
- *                          environment: a page's seams are the page's.
- *   electron / extension   the Measurement Protocol, fed by the GA4 descriptor.
- *                          Meta and TikTok resolve and then skip — no pixel
- *                          exists in these runtimes to receive them.
- *   desktop renderer       NO transport at all: the injected IPC bridge
- *                          ([#411](https://github.com/Omega-JS-Stack/omega/issues/411)).
- *                          Events forward to the main process, whose sender
- *                          owns the one device id, the one session id and the
- *                          real engagement time — one install, one GA client.
- *
- * Identity is real here (#159 is closed): `setUserId` / `setUserProperties` SEND
- * on web through the page's gtag instead of storing values only the Measurement
- * Protocol payload ever read.
+ * The client runtime's analytics: a HOST of `@omega.js/analytics`, never a second
+ * implementation (docs/shared/analytics.md). It injects each runtime's transport:
+ * - web: the page's guarded gtag/fbq/ttq. Consent and attribution stay the
+ *   page host's (`core/js/libs/analytics.js`).
+ * - extension, and electron with no bridge: the Measurement Protocol, so GA4
+ *   only. No pixel exists there for Meta and TikTok.
+ * - desktop renderer: NONE. Events cross the injected IPC bridge to the main
+ *   process, the one sender, so one install is one GA client.
  */
 import analytics from '@omega.js/analytics';
 import core from '@omega.js/analytics/core';
@@ -89,12 +71,10 @@ class Analytics {
     return null;
   }
 
-  // Inside desktop's renderer, where the host injected the preload's IPC bridge
-  // to the main process's sender (#411). It outranks every runtime branch
-  // below: an Electron window sets no `config.runtime`, so a desktop renderer
-  // reads as the WEB runtime and the bridge is the only thing that says
-  // otherwise. Bridged means this client NEVER sends — not the Measurement
-  // Protocol, not a page pixel — so it holds no secret and no device id.
+  // Desktop's renderer, where the host injected the IPC bridge to the main
+  // process's sender. It outranks every runtime branch below. Bridged means this
+  // client NEVER sends, by the Measurement Protocol or a page pixel, so it holds
+  // no secret and no device id.
   _isBridged() {
     return !!this.bridge;
   }
@@ -132,11 +112,9 @@ class Analytics {
     this.measurementId = config.measurementId || config.id;
     this.projectId = config.projectId || null;
 
-    // The Measurement Protocol api_secret is never read on web: the page's
-    // gtag is the transport there, and the secret must never reach a page. Nor
-    // is it read in a bridged renderer — and that is the guard behind desktop's
-    // rule that the secret must never be injected into a renderer's config: a
-    // second sender here would split one install into two GA devices (#396).
+    // The Measurement Protocol api_secret must NEVER reach a page, so web never
+    // reads it. Nor does a bridged renderer: a second sender there would split
+    // one install into two GA devices.
     this.secret = (this._isWeb() || this._isBridged()) ? null : config.secret;
 
     // Skip if no measurement ID. Web has none to require, since the gtag
@@ -164,15 +142,10 @@ class Analytics {
       environment: this.devMode ? 'development' : 'production',
     });
 
-    // The transport per runtime. On web it is the package's guarded browser
-    // transport — the same object the page host wires, so a client-fired event
-    // (a vert click, a permission prompt) counts on a page whose own call sites
-    // never loaded. The page keeps the seams only a page can supply: the
-    // consent gate and the attribution context.
-    //
-    // A bridged renderer configures NONE: it never resolves a descriptor at
-    // all, because `event()` hands the canonical name to the bridge and main
-    // walks the catalog on the other side.
+    // On web this is the same transport the page host wires, so a client-fired
+    // event (a vert click) counts on a page whose own call sites never loaded.
+    // A bridged renderer configures NONE: `event()` hands the name to the bridge
+    // and main walks the catalog on the other side.
     if (!this._isBridged()) {
       analytics.configure(this._isWeb()
         ? { transport: analytics.transports.browser }
@@ -188,23 +161,17 @@ class Analytics {
     // Mark as initialized
     this.initialized = true;
 
-    // An extension's session cache lives in chrome.storage (#412) — the only
-    // storage a popup close does not wipe. That read is async while
-    // `_getSessionId()` must stay synchronous for the payload, so it hydrates
-    // ONCE here into the in-memory mirror the getter reads, and every later
-    // update writes through. Null when there is no extension storage to read.
+    // An extension's session cache lives in chrome.storage, the one store a popup
+    // close does not wipe. That read is async and `_getSessionId()` must stay
+    // synchronous, so it hydrates ONCE here into the in-memory mirror the getter
+    // reads. Null when there is no extension storage.
     const storage = this._isExtension() ? this._getExtensionStorage() : null;
     const hydrating = storage ? this._loadSessionFromExtensionStorage(storage) : null;
 
-    // Send initial pageview, never on web: the page's own gtag config
-    // already fired one and a second would double-count. Nor from a bridged
-    // renderer: main fires the launch events for the whole app (app_launch,
-    // once per launch), and a per-window page_view here would be its own
-    // decision to make, not a side effect of wiring the bridge.
-    //
-    // It waits for the hydrate above, because the launch event of a reopened
-    // popup is exactly the one that must carry the session it is rejoining —
-    // minting a new id here is the bug (#412), not a detail.
+    // The initial pageview, never on web (the page's gtag config already fired
+    // one) nor bridged (main fires the app's launch events). It waits for the
+    // hydrate above: a reopened popup's first event must carry the session it
+    // is rejoining, never a new id.
     if (!this._isWeb() && !this._isBridged()) {
       if (hydrating) {
         hydrating.then(() => this.event('page_view'));
@@ -215,11 +182,9 @@ class Analytics {
   }
 
   // Stable per-install device id, hashed into the project namespace so every
-  // event from this browser is the same GA client. The derivation is the
-  // package's ([#396](https://github.com/Omega-JS-Stack/omega/issues/396)) —
-  // all this runtime supplies is where it persists, since a page can read
-  // nothing about the machine to seed from. Without a projectId the raw (still
-  // stable) device id is used as-is.
+  // event from this browser is the same GA client. This runtime only supplies
+  // where it persists. Without a projectId the raw (still stable) device id is
+  // used as-is.
   _getClientId() {
     const deviceId = core.deriveDeviceId({
       get: () => {
@@ -270,12 +235,10 @@ class Analytics {
       return;
     }
 
-    // Bridged (desktop's renderer): the canonical name and the caller's params
-    // cross to main, which resolves the catalog and enriches with ITS identity
-    // — device id, the session id minted once per launch, real engagement time
-    // — and with the app's own page context, which is main's to own and not a
-    // renderer's file:// href. `options` stays behind with the page-pixel
-    // providers it exists to deduplicate: GA4 through main is the one lane here.
+    // Bridged (desktop's renderer): the name and the params cross to main, which
+    // resolves the catalog and adds ITS identity and page context, never a
+    // renderer's file:// href. `options` stays behind: it only deduplicates page
+    // pixels, and there are none here.
     if (this._isBridged()) {
       // The catalog check happens HERE, on the facade's own rule (throw in
       // development, log-and-skip in production): a typo is the CALL SITE's
@@ -494,11 +457,9 @@ class Analytics {
       return;
     }
 
-    // Bridged: identity is main's OWN, and this is the one place the bridge
-    // does not forward — the preload exposes no setUserId, because main's auth
-    // bridge already flips user_id off the same Firebase user (#411). Storing
-    // it here would set a value nothing in this process ever reads, so the
-    // call raises where it was made instead of quietly doing nothing (#480).
+    // Bridged: identity is main's OWN. Its auth bridge already sets user_id off
+    // the same Firebase user, and the preload exposes no setUserId. A value
+    // stored here would never be read, so the call raises where it was made.
     if (this._isBridged()) {
       throw new Error('setUserId() is not a bridged renderer\'s to call — the main process owns identity (its auth bridge sets user_id off the same Firebase user). Call omega.analytics.setUserId(uid) in MAIN to set one by hand');
     }
@@ -530,21 +491,12 @@ class Analytics {
   }
 
   /**
-   * Auth transitions → the catalog's `login` / `logout`.
-   *
-   * The audited asymmetry (#328 inventory gap 8): desktop's main-process
-   * singleton fired these off its auth bridge while web and the extension fired
-   * nothing. The wiring belongs here, in the class every runtime shares — with
-   * ONE owner per surface:
-   *
-   *   web       the auth pages own it (`libs/auth/tracking.js` fires `login`
-   *             with the METHOD the visitor actually used, which an auth-state
-   *             callback cannot know), so this wiring stays out of web's way
-   *             entirely.
-   *   bridged   desktop's main-process singleton owns it: its auth bridge fires
-   *             login/logout off the SAME Firebase user, so forwarding them
-   *             from the renderer would double-count every sign-in (#411).
-   *   other     this is the only owner.
+   * Auth transitions to the catalog's `login` / `logout`, ONE owner per surface:
+   * - web: the auth pages (`libs/auth/tracking.js`), since an auth-state callback
+   *   cannot know the METHOD the visitor used.
+   * - bridged: desktop's main process, off the SAME Firebase user, so a renderer
+   *   that forwarded them would double-count every sign-in.
+   * - other: here.
    *
    * @param {object|null} user - The auth user, or null when signed out.
    * @returns {void}

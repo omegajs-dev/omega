@@ -1,12 +1,7 @@
 /**
- * Unit tests for @omega.js/config's delivery renderer — the ONE place that
- * says HOW a declared env key reaches its consumer.
- *
- * Three deliveries: 'env' (the composed .env the backend artifact ships with),
- * 'ci' (the generated workflow injects it into the runner env for the build
- * step) and 'bake' (the build writes it into the shipped artifact — and the
- * workflow injects it too, so bake IMPLIES ci). Every list here derives from
- * the schema alone: no framework keeps a hand-written secrets list.
+ * Unit tests for @omega.js/config's delivery renderer: the ONE place that says HOW a
+ * declared env key reaches its consumer. The three deliveries ('env', 'ci', 'bake'):
+ * docs/shared/config.md § The env schema.
  *
  * The fixture schema pins the renderer's RULES; the real-schema block pins the
  * inventory those rules produce per target.

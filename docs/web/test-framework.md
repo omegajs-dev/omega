@@ -9,9 +9,9 @@
 
 Web's test surface is a real Eleventy build over real fixture content. **Do not hand-roll fake engines, fake config objects, or a stubbed `site` global**: build a fixture site and assert on the emitted HTML/CSS/JS, the way the framework's own suite does (`test/lib/build.js` is the shared build harness; fixtures live in `test/fixtures/`).
 
-**Pure functions are the ONLY exception.** A function with zero I/O (a merge helper, a path resolver, a frontmatter validator) can be `require`d and called directly with plain inputs. That is not mocking; there is nothing to mock. The moment the code under test touches the engine, the asset pipeline, or the filesystem, it runs for real.
+**A pure function is called directly.** A function with zero I/O (a merge helper, a path resolver, a frontmatter validator) can be `require`d and called directly with plain inputs. That is not mocking; there is nothing to mock. The moment the code under test touches the engine, the asset pipeline, or the filesystem, it runs for real.
 
-The ONLY narrow stub allowed is a side effect that would destroy the test run itself (a process-exit, a destructive clean, a CLI command re-entering the runner): stub that one seam, restore it immediately, comment why.
+What a test may replace is one list, shared by every framework: [Allowed stand-ins](../shared/testing.md#allowed-stand-ins). On web that is mostly a cloud's answer, which a page case gives on a route: Google's sign-in, a payment provider, a pixel's script, the translation provider.
 
 ## Test coverage: every surface gets a test (HARD RULE)
 
@@ -169,8 +169,8 @@ The kit's runner's own rules ([testing.md](../shared/testing.md), the kit's `doc
 - `--extended` sets `TEST_EXTENDED_MODE` for the run and prints the warning lines first.
 - `--lane=<name>` is refused for every name, before the build: web owns no lane runner.
 - `--scope=brand|framework|all` picks the scopes (above); an unknown value is refused naming the three.
-- `--pool=<n>` is how many suite files run at once, handed to the kit.
-- `--cached-only` reaches the build step: it skips cold-cache translation pages instead of translating them live.
+- `--pool=<n>` is how many suite files run at once, handed to the kit: one fewer than the machine's cores when left off.
+- `--cached-only` reaches the build step: a page with no cached translation ships untranslated instead of being translated live.
 - A flag no run takes is refused by name, and nothing runs ([testing.md](../shared/testing.md#the-flags)).
 - At a **brand root** `omega` hands over to `@omega.js/manager`, which runs this target's `npm test`; `npx omega test --target=web` picks it ([docs/shared/testing.md](../shared/testing.md#brand-root-cp94b)).
 
@@ -181,10 +181,10 @@ Every verb scaffolds the target's `test/` ([#818](https://github.com/Omega-JS-St
 | Directory | Runtime | Use for |
 |---|---|---|
 | `test/build/` | Plain Node | Config resolution and the built site in `dist/`: a page renders, carries the right content, links where it should |
-| `test/pages/` | Plain Node | Page modules (`src/assets/js/pages/`): one that imports framework code loads through `loadModule` from `@omega.js/web/test`, with the browser objects it touches passed in |
+| `test/pages/` | Node, with a real Chrome page per case | Page modules (`src/assets/js/pages/`): each runs in its own page through `casePage` from `@omega.js/web/test`, and the case checks in Node ([a page case](../shared/testing.md#a-page-case)) |
 | `<brandRoot>/test/e2e/` | A real browser against the real local stack | End-to-end: the brand's own browser lane, run by `npx omega test` at the brand root before every target ([docs/manager/brand.md](../manager/brand.md)) |
 
-The directory is a convention: every suite is plain Node. OMEGA Playground's website carries one suite of each (`brands/playground-omega/targets/web/test/`) plus the brand lane at `brands/playground-omega/test/e2e/auth-return.serial.test.js`.
+The directory is a convention: every suite runs in Node. OMEGA Playground's website carries one suite of each (`brands/playground-omega/targets/web/test/`) plus the brand lane at `brands/playground-omega/test/e2e/auth-return.serial.test.js`.
 
 A suite is one file per concern, registering its cases with `describe` and `test` from web's test door, `@omega.js/web/test`, and checking with `node:assert/strict` (web's own suites take the same door):
 
@@ -205,14 +205,20 @@ describe('sitemap', () => {
 ```
 
 - `npx omega test` runs the production build **before** your suites, so `dist/` is fresh: assert against it directly. Run `npx omega build` first when calling `node <file>` on one suite; a file run that way runs its own cases.
-- **The door passes on everything `@omega.js/devkit/test` exports**: Node's `describe`, `test`, `before`, `after`, the kit's helpers (`mkTmp`, `run`, a case's `t.waitFor`) and devkit's (`withEnv`, `captureConsole`, the rest: [devkit/index.md](../devkit/index.md#test-modules-srctest)). It adds `require`, `loadModule` and `smokeCases`.
+- **The door passes on everything `@omega.js/devkit/test` exports**: Node's `describe`, `test`, `before`, `after`, the kit's helpers (`mkTmp`, `run`, a case's `t.waitFor`) and devkit's (`ownEnv`, `captureConsole`, the rest: [devkit/index.md](../devkit/index.md#test-modules-srctest)). It adds `require`, `casePage`, `PAGE_CONFIG`, `loadModule` and `smokeCases`.
+- **`casePage(options)`** opens a real Chrome page of the case's own and runs page modules in it: how a page case is written is [testing.md § A page case](../shared/testing.md#a-page-case).
+  - The modules are bundled the way the asset build does it, with `__main_assets__/`, `@omega.js/client` and web's own dependencies resolved as in a build. Web's first-paint script runs ahead of them, as on every page, and `omega` is the real `@omega.js/web/runtime` instance, not yet initialized.
+  - A suite initializes it with the door's `PAGE_CONFIG`, which turns off every service that starts requests or timers of its own: `{ ...PAGE_CONFIG, environment: 'production' }`.
+  - Web's own suites have `brandPage({ config, modules, stubs, ...casePage options })` (`test/lib/brand-page.js`), which opens the page, loads the modules and calls `omega.initialize(config)` when a config is named, as the client's own `clientPage` does.
+  - Chrome is the brand's own puppeteer, which `@omega.js/manager` carries.
 - **The door ships its types**, so an editor completes every word it hands out, with `require` and with `import`.
-  - It checks them too, a wrong argument to `loadModule` an error as you type, in a file with `// @ts-check` on line 1 or a project with `checkJs` on.
+  - It checks them too, a wrong argument to `casePage` or `loadModule` an error as you type, in a file with `// @ts-check` on line 1 or a project with `checkJs` on.
   - Both need `@types/node` 22 or later, whose types the case functions keep.
 - **Web's own run gets its own machine home from the door.** Loaded from the web package's root (web's own `npm test`), the door points `OMEGA_HOME` at a scratch folder for the suite and every child it spawns, so a temp brand's config load never records a line in the developer's `~/.omega/brands.json`. A brand's suites run from their target and keep the real home ([testing.md](../shared/testing.md)).
 - **Check with `node:assert/strict`**, taken from Node itself. A resource a case opens closes in `t.after(fn)` or an `after` hook; a file whose cases are steps of one flow wraps each with `steps()`.
 - **`require(name)`** answers a module from `@omega.js/web`'s own module context, the twin of backend's `omega.require(name)`: `require('@omega.js/web/test').require('esbuild')` is web's copy, whether or not the brand installs one. A name web does not carry throws Node's own `MODULE_NOT_FOUND`.
 - **`loadModule(modulePath, { omega, document, window }, { stubs })`** bundles one module (a page module under `src/assets/js/`, a path absolute or relative to the cwd) the way the asset build does, with `__main_assets__/`, `@omega.js/client` and web's own dependencies resolved as in a build, then evaluates it in-process and resolves to its exports (`default` carries the default export).
+  - A new suite takes `casePage` instead, whose browser is real.
   - `import omega from '@omega.js/web/runtime'` answers the `omega` you pass, and `document` and `window` are your objects. Every key is optional, and every load is fresh.
   - The three stay in place until the test case ends, so work the module starts later (a dynamic `import()`, a timer) sees them too. A second load in the same case replaces the ones it passes.
   - Load inside the case, and await it there. A load in a `before` or `beforeEach` hook is put back when that hook ends, so the module's later work in a case no longer sees your objects. A load still running when its case ends is refused, and sets nothing.
@@ -222,9 +228,9 @@ describe('sitemap', () => {
   - A key is matched as the specifier text, so a relative one such as `'./icons.js'` answers that specifier from every importer in the graph, whatever folder the importer sits in.
   - A module is bundled once per module and stubs in a process; each call evaluates that bundle afresh, so a suite that loads one module per case pays for one bundle.
 - **Name files `*.test.js`**: the suffix is the discovery signal across every OMEGA package ([docs/shared/testing.md](../shared/testing.md)). A `_`-prefixed file or directory is never a suite, and neither is a file without the suffix, so helpers and fixtures under `test/` are safe (`test/_helper.js`, `test/fixtures/data.js`). A suite that holds a fixed port or folder is named `*.serial.test.js` and runs alone.
-- There is no boot harness on web: a browser proof goes in the brand's e2e lane.
+- There is no boot harness on web: one module's browser proof is a `casePage` case, and a whole built page's goes in the brand's e2e lane.
 
-**A brand's test never names a framework dependency; it asks web for it.** A library web carries reaches a page through the framework-deps hook in every bundle web builds, and reaches a suite through `require(name)` on the test door, so the brand declares no copy of its own and never leans on npm happening to hoist web's. A page module that imports framework code loads through `loadModule`, never through an esbuild call and alias list of the brand's own: the aliases live once, in web.
+**A brand's test never names a framework dependency; it asks web for it.** A library web carries reaches a page through the framework-deps hook in every bundle web builds, and reaches a suite through `require(name)` on the test door, so the brand declares no copy of its own and never leans on npm happening to hoist web's. A page module that imports framework code loads through `casePage`, never through an esbuild call and alias list of the brand's own: the aliases live once, in web.
 
 ## `test/_init.js`: pre-test lifecycle hook
 

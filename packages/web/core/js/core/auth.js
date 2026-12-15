@@ -46,11 +46,10 @@ export default function ({ omega }) {
       // Log
       logger.log('state changed:', state);
 
-      // Short-circuit if a reverse-signup is in progress (libs/auth/oauth.js#reverseAccidentalSignup
-      // sets this synchronously before .delete() + signOut()). Without this, the brief
-      // window where Firebase shows user=<about-to-be-deleted-account> would trigger the
-      // policy-based redirect to /account (or returnUrl) BEFORE the user sees the
-      // inline error on /signin. Flag is cleared at the end of reverseAccidentalSignup.
+      // A reverse-signup is in progress (libs/auth/oauth.js#reverseAccidentalSignup
+      // sets and clears the flag). Without this, the account about to be deleted
+      // would trigger the policy redirect BEFORE the user sees the inline error
+      // on /signin.
       if (window.__OMEGA_REVERSING_SIGNUP) {
         logger.warn('Skipping state-change processing — reverse-signup in progress');
         return;
@@ -75,10 +74,9 @@ export default function ({ omega }) {
       }
 
       // The URL check above is not enough: handleAuthSignout (libs/auth/session-params.js)
-      // strips ?authSignout as soon as signOut() resolves, and under load a STALE
-      // signed-in state-change can be processed AFTER that strip — the guard misses,
-      // the policy: 'unauthenticated' branch below sees a user and redirects off the
-      // page (#196). The flag survives the strip, so it decides instead.
+      // strips ?authSignout as soon as signOut() resolves, and a STALE signed-in
+      // state-change processed AFTER that strip would redirect off the page. The
+      // flag survives the strip, so it decides instead.
       if (window.__OMEGA_SIGNOUT_IN_PROGRESS) {
         if (user.authenticated) {
           // Stale signed-in event, signout still propagating — same deal as above.
@@ -96,12 +94,10 @@ export default function ({ omega }) {
       if (user.authenticated) {
         // User is authenticated
 
-        // Rules refused the account read: a REAL failure, and nothing on this
-        // page can trust the account, so sign the user out and say so. It fires
-        // on the explicit denied signal from @omega.js/client and on nothing
-        // else — the deleted consent guard's defect was collapsing "the doc is
-        // not written yet" (the normal state for the seconds after a signup)
-        // into this one ([#700](https://github.com/Omega-JS-Stack/omega/issues/700)).
+        // Rules refused the account read: a REAL failure, so sign the user out and
+        // say so. Only the explicit denied signal from @omega.js/client decides
+        // it, NEVER an empty account: a doc not written yet is the normal state
+        // for the seconds after a signup.
         if (state.denied) {
           logger.warn('Signing out user whose account read was denied');
           await omega.auth.signOut();
@@ -112,24 +108,18 @@ export default function ({ omega }) {
           return;
         }
 
-        // The failed-delete backstop (libs/auth/orphan.js): a reversed accidental
-        // signup whose .delete() never landed left a live consent-less account,
-        // and the browser that failed the delete is the only thing that knows —
-        // so the retry runs here, at auth-ready, on the marked uid and nothing
-        // else ([#703](https://github.com/Omega-JS-Stack/omega/issues/703)). It
-        // returns true once it has handled the user (deleted, or signed out on a
-        // second failure), and a user this page no longer has is not the policy's
-        // business — nor the signup post's.
+        // The failed-delete backstop (libs/auth/orphan.js): only the browser whose
+        // .delete() failed knows about the orphan, so the retry runs here, on the
+        // marked uid alone. True means the user was deleted or signed out, so
+        // neither the policy nor the signup post below may run.
         if (await retryOrphanCleanup(state)) {
           return;
         }
 
         // Send user signup metadata if account is new. Fire and forget: the
-        // redirect below must not sit behind a server round trip, and an
-        // unwritten doc is the normal state here, not something to wait for
-        // ([#700](https://github.com/Omega-JS-Stack/omega/issues/700)). It never
-        // throws — it catches internally — and its in-flight marker is the
-        // failure path: a post that never landed retries on the next page load.
+        // redirect below must not sit behind a server round trip. It never throws,
+        // and its in-flight marker is the failure path: a post that never landed
+        // retries on the next page load.
         sendUserSignupMetadata(omega, user);
 
         // Prompt for push notification subscription (fire-and-forget)
@@ -244,23 +234,15 @@ function updateAuthLinks() {
   });
 }
 
-// The in-flight marker for the post-auth signup request
-// ([#633](https://github.com/Omega-JS-Stack/omega/issues/633)). The account doc's
-// flag cannot hold the gate alone: the route polls for the user doc and infers the
-// contact before it writes the flag, so every page load inside that window reads an
-// unprocessed doc and posts again. It only ever gates a post that IS in flight: a
-// send that failed clears it on the spot (below), and a marker that outlived its
-// window expires (see the TTL). It is held through the client's storage module —
-// under the `temporary.` prefix, because it is transient state and not a
-// preference — which wraps every browser access itself, so private mode needs no
-// guard here.
+// The in-flight marker for the post-auth signup request. The account doc's flag
+// cannot hold the gate alone: the route writes it late, so every page load before
+// then would post again. The client's storage module wraps every browser access
+// itself, so private mode needs no guard here.
 const SIGNUP_METADATA_MARKER = 'temporary.signupMetadata';
 
-// A marker older than this counts as absent. The storage module is backed by
-// localStorage, which outlives the tab that wrote it: without an expiry, a crash
-// between marking the post in flight and hearing back would gate this account for
-// good. Ten minutes is far longer than the route's poll-and-infer window and far
-// shorter than the user is willing to wait for the account it feeds.
+// A marker older than this counts as absent: localStorage outlives the tab, so a
+// crash while the post is in flight would otherwise gate this account for good.
+// Ten minutes is far longer than the route takes to write its flag.
 const SIGNUP_MARKER_TTL_MS = 10 * 60 * 1000;
 
 // The marker is per uid — a shared browser must not let one account's in-flight post
@@ -291,16 +273,11 @@ function readSignupMetadataMarker(omega, key) {
 }
 
 /**
- * Send user metadata to server (affiliate, UTM params, etc.)
- *
- * This is also the request the SERVER half of `sign_up` fires from
- * ([#577](https://github.com/Omega-JS-Stack/omega/issues/577)): it is the only
- * moment the backend hears from the browser that just registered, so its IP, its
- * user agent and the platform cookies below are the entire match quality of
- * every registration the brand reports. Meta scored it around 4/10 while this
- * payload carried no cookies and the fire came off the auth trigger instead.
- *
- * Exported for testing — the payload is a contract with `routes/user/signup`.
+ * Send user metadata to server (affiliate, UTM params, etc.). The SERVER half of
+ * `sign_up` fires from this request, the only moment the backend hears from the
+ * browser that just registered, so its IP, user agent and the platform cookies
+ * below are the whole match quality of every registration. Exported for testing:
+ * the payload is a contract with `routes/user/signup`.
  *
  * @param {object} omega - The web runtime instance.
  * @param {User} user - The signed-in User (its `flags.signupProcessed` gates the post).
@@ -351,11 +328,10 @@ export async function sendUserSignupMetadata(omega, user) {
       return;
     }
 
-    // Get attribution data from storage, plus the platform cookies as they
-    // stand right now. Read FRESH through the ONE reader the checkout intent
-    // uses and never persisted — a stale `_fbc` would match the wrong click —
-    // and carried under `attribution.cookies`, the shape the intent already
-    // sends and `match-data.js` already reads.
+    // Attribution from storage, plus the platform cookies read FRESH and never
+    // persisted: a stale `_fbc` would match the wrong click. They ride under
+    // `attribution.cookies`, the shape the checkout intent sends and the
+    // backend's `match-data.js` reads.
     const storedAttribution = omega.storage.get('attribution', {});
     const cookies = readPlatformCookies();
     const attribution = Object.keys(cookies).length
@@ -398,12 +374,10 @@ export async function sendUserSignupMetadata(omega, user) {
     logger.log('User metadata sent successfully:', response);
   } catch (error) {
     logger.error('Error sending user metadata:', error);
-    // Don't throw - we don't want to block the signup flow. The marker only holds
-    // the gate for a post that DID its work: the server's "already processed" 400
-    // means the doc's flag is landing right behind it, so the marker stays and the
-    // next page load that reads the flag clears it. Every other failure (a dead
-    // network, a 5xx) never processed anything, so the marker is cleared here and
-    // the next page load retries ([#633](https://github.com/Omega-JS-Stack/omega/issues/633)).
+    // Never throw: that would block the signup flow. The server's "already
+    // processed" 400 means the doc's flag is about to land, so the marker stays.
+    // Every other failure processed nothing, so the marker is cleared and the
+    // next page load retries.
     const alreadyProcessed = error?.code === 400 && `${error.message}`.includes('already been processed');
     if (markerKey && !alreadyProcessed) {
       omega.storage.remove(markerKey);

@@ -1,27 +1,19 @@
 /**
  * @omega.js/backend's runtime: the `Omega` class and its ONE instance.
  *
- * The package's main export IS the instance; a consumer never writes `new`:
+ * The package's main export IS the instance; a consumer never writes `new`.
+ * initialize() stays SYNCHRONOUS: Firebase reads a functions entry's exports at
+ * module load. A custom-server backend (projectType `custom`) listens on PORT
+ * instead and exposes `server` ({ app, server }).
  *
- *   const omega = require('@omega.js/backend');
- *
- *   omega.initialize({ ... });
- *
- *   module.exports = omega.functions;
- *
- * initialize() is SYNCHRONOUS (Firebase reads a functions entry's exports at
- * module load) and returns the instance: config, env, logger, the Firebase SDK
- * (`firebase.admin`, `firebase.app`, `firebase.functions`), the process
- * services (utilities, storage, email, ai), and `functions`, the Cloud
- * Functions map the consumer exports. A custom-server backend (projectType
- * `custom`) listens on PORT instead and exposes `server` ({ app, server }).
+ * The consumer entry and every member: docs/backend/index.md.
  */
 const path = require('path');
 const EventEmitter = require('events');
 const { hasOmegaConfig, loadConfig, loadEnv, formatErrors, backendProjectType, envEnvironment, envPort, CLASSIC_PORTS, apiAddress, FUNCTIONS_REGION } = require('@omega.js/config');
 const environment = require('@omega.js/config/environment');
 const { resolvedConfigValues } = require('./helpers/resolved-config.js');
-const env = require('./libraries/env.js');
+const { envReader, guardIsAdvisory, instanceEnv } = require('./libraries/env.js');
 const Context = require('./context.js');
 const pipeline = require('./pipeline.js');
 const router = require('./router.js');
@@ -43,13 +35,14 @@ const CRON_DIR = path.resolve(EVENTS_DIR, './cron');
 let testBannerLogged = false;
 
 /**
- * ONE dev port read for every local URL (#834): the `OMEGA_<NAME>_PORT` map the
+ * ONE dev port read for every local URL: the `OMEGA_<NAME>_PORT` map the
  * booting CLI published, else `CLASSIC_PORTS` (a process booted straight onto
  * `firebase emulators:start` has no map, and its firebase.json IS the classic stack).
  * @param {string} name - the port's name ('functions', 'hosting', 'website').
+ * @param {object} options - { env }: the instance's env object.
  * @returns {number} the published port, else the classic default.
  */
-function devPort(name) {
+function devPort(name, { env }) {
   const classic = CLASSIC_PORTS[name];
 
   // Loud by design: a typo'd name would otherwise compose a URL with `undefined`
@@ -58,26 +51,26 @@ function devPort(name) {
     throw new Error(`[@omega.js/backend:index] No classic port named \`${name}\` in @omega.js/config CLASSIC_PORTS (${Object.keys(CLASSIC_PORTS).join(', ')})`);
   }
 
-  return envPort(name) || classic;
+  return envPort(name, { env }) || classic;
 }
 
 // The emulator boots a FRESH functions worker per invocation (53 worker processes
 // for 92 invocations on one measured seed), so its test-environment boot lines
 // stay silent there and LOUD (once) in a deployed process that resolves test mode.
-function isUnderEmulator() {
-  return process.env.FUNCTIONS_EMULATOR === 'true';
+function isUnderEmulator(env) {
+  return env.FUNCTIONS_EMULATOR === 'true';
 }
 
 // firebase-tools' function scan: it builds this process's environment itself, with
 // no OMEGA_HOME, and the verb that started it has already recorded the brand.
-function isFunctionScan() {
-  return process.env.FUNCTIONS_CONTROL_API === 'true';
+function isFunctionScan(env) {
+  return env.FUNCTIONS_CONTROL_API === 'true';
 }
 
-// Development OR testing (no explicit env) resolves the local URLs: test runs hit
+// Development OR testing (no environment named) resolves the local URLs: test runs hit
 // the local emulator. The parent URLs never do: the parent is a real remote server.
-function isLocal(omega, env) {
-  return env === 'development' || (!env && (omega.isDevelopment() || omega.isTesting()));
+function isLocal(omega, environment) {
+  return environment === 'development' || (!environment && (omega.isDevelopment() || omega.isTesting()));
 }
 
 // The consumer's package.json: the functions dir's first, else the cwd's own
@@ -129,6 +122,7 @@ class Omega extends EventEmitter {
    * @param {object} [options] - projectType, resourceZone, sentry, reportErrorsInDev,
    *   firebaseConfig, serviceAccountPath, checkNodeVersion, uniqueAppName, cwd, projectPackageDirectory,
    *   logSavePath, express.bodyParser, identity, useFirebaseLogger, ctx, runnerHost
+   * @param {object} [options.env] - the env object the instance reads and writes (default `process.env`)
    * @returns {Omega} the instance.
    */
   initialize(options = {}) {
@@ -136,6 +130,8 @@ class Omega extends EventEmitter {
     // no Functions runtime: the Firebase init, the function wiring, the custom
     // server and Sentry stay off
     options.runnerHost = typeof options.runnerHost === 'undefined' ? false : options.runnerHost;
+    // Not enumerable: it carries every secret, and a printed instance or options must not
+    Object.defineProperty(options, 'env', { value: options.env || process.env, enumerable: false, configurable: true });
     options.identity = typeof options.identity === 'undefined' ? true : options.identity;
     options.resourceZone = typeof options.resourceZone === 'undefined' ? FUNCTIONS_REGION : options.resourceZone;
     options.sentry = typeof options.sentry === 'undefined' ? !options.runnerHost : options.sentry;
@@ -152,10 +148,12 @@ class Omega extends EventEmitter {
     options.express.bodyParser.json = options.express.bodyParser.json || { limit: '100kb' };
     options.express.bodyParser.urlencoded = options.express.bodyParser.urlencoded || { limit: '100kb', extended: true };
 
+    const { env } = options;
+
     this.options = options;
     this.cwd = options.cwd;
-    this.env = env;
-    this.project = options.firebaseConfig || JSON.parse(process.env.FIREBASE_CONFIG || '{}');
+    this.env = envReader({ env });
+    this.project = options.firebaseConfig || JSON.parse(env.FIREBASE_CONFIG || '{}');
     this.project.resourceZone = options.resourceZone;
     this.project.serviceAccountPath = path.resolve(this.cwd, options.serviceAccountPath);
     this.package = resolveProjectPackage(options.projectPackageDirectory || this.cwd);
@@ -163,26 +161,26 @@ class Omega extends EventEmitter {
     // Resolve the .env cascade from the functions dir (functions/.env rides the
     // deploy artifact; the brand/company layers exist only in local dev)
     try {
-      loadEnv(this.cwd);
+      loadEnv(this.cwd, { env });
     } catch (e) {
       throw new Error(`Failed to set up environment variables from .env file: ${e.message}`, { cause: e });
     }
 
-    // The environment's ONE input, resolved ONCE per process (#817); a deploy that
+    // The environment's ONE input, resolved ONCE per env object; a deploy that
     // named its own environment already set it, and it is left as it is
-    if (!process.env.OMEGA_ENVIRONMENT) {
-      environment.setEnvironment(envEnvironment());
+    if (!env.OMEGA_ENVIRONMENT) {
+      environment.setEnvironment(envEnvironment({ env }), { env });
     }
 
     // The consumer's config/omega.json5 over the framework defaults; none means
     // defaults only, and an advisory env guard below (the framework fixture, #581)
-    const configDefaults = loadConfig(TEMPLATES_DIR, 'backend', { record: false }).config;
+    const configDefaults = loadConfig(TEMPLATES_DIR, 'backend', { record: false, env }).config;
     delete configDefaults.targets;
 
     const hasConsumerConfig = hasOmegaConfig(this.cwd);
 
     if (hasConsumerConfig) {
-      const { config, errors } = loadConfig(this.cwd, 'backend', { defaults: configDefaults, record: !isFunctionScan() });
+      const { config, errors } = loadConfig(this.cwd, 'backend', { defaults: configDefaults, record: !isFunctionScan(env), env });
       this.config = config;
 
       // Boot warns on schema findings; audit (the target checks) throws
@@ -218,16 +216,16 @@ class Omega extends EventEmitter {
     // Every REQUIRED env key (#581): a brand's backend refuses to boot without one,
     // in every environment; advisory only without a consumer config
     try {
-      env.assertRequired('backend');
+      this.env.assertRequired('backend');
     } catch (e) {
-      if (!env.guardIsAdvisory({ hasConsumerConfig })) { throw e; }
+      if (!guardIsAdvisory({ hasConsumerConfig })) { throw e; }
       console.warn(`[@omega.js/backend:index] ${e.message}`);
     }
 
     // The keys this brand's OWN config made mandatory (#626): production refuses,
     // every other environment warns (a half-configured local loop is normal)
     try {
-      env.assertRules(this.config, 'backend');
+      this.env.assertRules(this.config, 'backend');
     } catch (e) {
       if (this.getEnvironment() === 'production') { throw e; }
       console.warn(`[@omega.js/backend:index] ${e.message}`);
@@ -246,14 +244,14 @@ class Omega extends EventEmitter {
     this.project.apiUrl = this.getApiUrl();
     this.project.websiteUrl = this.getWebsiteUrl();
 
-    process.env.ENVIRONMENT = process.env.ENVIRONMENT || this.getEnvironment();
-    process.env.OMEGA_FUNCTIONS_URL = this.project.functionsUrl;
-    process.env.OMEGA_API_URL = this.project.apiUrl;
-    process.env.OMEGA_WEBSITE_URL = this.project.websiteUrl;
+    env.ENVIRONMENT = env.ENVIRONMENT || this.getEnvironment();
+    env.OMEGA_FUNCTIONS_URL = this.project.functionsUrl;
+    env.OMEGA_API_URL = this.project.apiUrl;
+    env.OMEGA_WEBSITE_URL = this.project.websiteUrl;
 
     // The Firebase logger compat shim, in production only: it routes console to
     // Cloud Logging's structured logger, which local runs have no use for
-    if (process.env.GCLOUD_PROJECT && this.isProduction() && options.useFirebaseLogger) {
+    if (env.GCLOUD_PROJECT && this.isProduction() && options.useFirebaseLogger) {
       require('firebase-functions/logger/compat');
     }
 
@@ -261,12 +259,12 @@ class Omega extends EventEmitter {
     // emulator, see isUnderEmulator), and the test-mode file watcher that lets
     // the test command flip env vars on the running emulator
     if (this.isTesting()) {
-      if (!isUnderEmulator() && !testBannerLogged) {
+      if (!isUnderEmulator(env) && !testBannerLogged) {
         testBannerLogged = true;
         this.logger.log('⚠️⚠️⚠️ Running in TEST environment, some features may be disabled ⚠️⚠️⚠️');
       }
 
-      watchTestMode(path.dirname(this.cwd), this.logger, { quiet: isUnderEmulator() });
+      watchTestMode(path.dirname(this.cwd), this.logger, { quiet: isUnderEmulator(env), env });
     }
 
     if (this.isDevelopment()) {
@@ -276,7 +274,7 @@ class Omega extends EventEmitter {
 
       // firebase-tools overwrites console.log under the emulator, so it goes to stderr
       // https://stackoverflow.com/questions/56026747/firebase-console-log-on-localhost
-      if (process.env.GCLOUD_PROJECT) {
+      if (env.GCLOUD_PROJECT) {
         const logFix = (...args) => console.error(...args);
         console.log = logFix;
         console.info = logFix;
@@ -307,6 +305,7 @@ class Omega extends EventEmitter {
         release:      { id: brandId || this.project.projectId, version: this.package.version },
         isProduction: this.isProduction(),
         allowInDev:   options.reportErrorsInDev,
+        env,
         // Read at capture time: one process serves many invocations
         tags: () => ({
           'function.name': this.logger.meta.name,
@@ -338,9 +337,10 @@ class Omega extends EventEmitter {
   // own identity; a staged service-account.json is ONLY for local scripts
   #initializeFirebase(options) {
     const admin = this.firebase.admin;
-    const onCloudRuntime = !!process.env.K_SERVICE || !!process.env.FUNCTION_TARGET;
+    const env = instanceEnv(this);
+    const onCloudRuntime = !!env.K_SERVICE || !!env.FUNCTION_TARGET;
 
-    if (onCloudRuntime || isUnderEmulator()) {
+    if (onCloudRuntime || isUnderEmulator(env)) {
       this.firebase.app = admin.initializeApp();
       return;
     }
@@ -348,10 +348,10 @@ class Omega extends EventEmitter {
     // A test run's process outside the emulator holds no live credential: its
     // instance boots as a runner host, firebase-admin on the emulator (emulator())
     if (this.isTesting()) {
-      throw new Error(`[@omega.js/backend:index] A test run never opens the live project: boot the instance with runnerHost (emulator() does), not on ${process.env.GOOGLE_APPLICATION_CREDENTIALS || this.project.serviceAccountPath}`);
+      throw new Error(`[@omega.js/backend:index] A test run never opens the live project: boot the instance with runnerHost (emulator() does), not on ${env.GOOGLE_APPLICATION_CREDENTIALS || this.project.serviceAccountPath}`);
     }
 
-    if (process.env.GOOGLE_APPLICATION_CREDENTIALS) {
+    if (env.GOOGLE_APPLICATION_CREDENTIALS) {
       this.firebase.app = admin.initializeApp();
       return;
     }
@@ -441,49 +441,50 @@ class Omega extends EventEmitter {
     return require(name);
   }
 
-  // The environment: @omega.js/config's ONE implementation (#817), reading the
+  // The environment: @omega.js/config's ONE implementation, reading the
   // OMEGA_ENVIRONMENT initialize() resolved. Exactly one is*() is true:
   // isDevelopment() is NOT true in testing, and isProduction() is a real
   // positive check, never `!isDevelopment()`.
   getEnvironment() {
-    return environment.getEnvironment();
+    return environment.getEnvironment({ env: instanceEnv(this) });
   }
 
   isDevelopment() {
-    return environment.isDevelopment();
+    return environment.isDevelopment({ env: instanceEnv(this) });
   }
 
   isProduction() {
-    return environment.isProduction();
+    return environment.isProduction({ env: instanceEnv(this) });
   }
 
   isTesting() {
-    return environment.isTesting();
+    return environment.isTesting({ env: instanceEnv(this) });
   }
 
-  getFunctionsUrl(env) {
-    return isLocal(this, env)
-      ? `http://localhost:${devPort('functions')}/${this.project.projectId}/${this.project.resourceZone}`
+  // The URL getters answer for the running environment; `environment` names another
+  getFunctionsUrl(environment) {
+    return isLocal(this, environment)
+      ? `http://localhost:${devPort('functions', { env: instanceEnv(this) })}/${this.project.projectId}/${this.project.resourceZone}`
       : `https://${this.project.resourceZone}-${this.project.projectId}.cloudfunctions.net`;
   }
 
-  getApiUrl(env) {
-    if (isLocal(this, env)) {
-      const httpsPort = envPort('https');
+  getApiUrl(environment) {
+    if (isLocal(this, environment)) {
+      const httpsPort = envPort('https', { env: instanceEnv(this) });
       return httpsPort
         ? `https://localhost:${httpsPort}`
-        : `http://localhost:${devPort('hosting')}`;
+        : `http://localhost:${devPort('hosting', { env: instanceEnv(this) })}`;
     }
     return apiAddress(this.config.brand?.url || '', this.project.projectId, this.project.resourceZone);
   }
 
-  getWebsiteUrl(env) {
+  getWebsiteUrl(environment) {
     // The scheme follows the local https stack: ONE mkcert install fronts backend
-    // AND web dev, so this process's proxy presence (OMEGA_HTTPS_PORT) is the
+    // AND web dev, so the instance's proxy presence (OMEGA_HTTPS_PORT) is the
     // honest signal for the website's scheme too
-    const websiteScheme = envPort('https') ? 'https' : 'http';
-    return isLocal(this, env)
-      ? `${websiteScheme}://localhost:${devPort('website')}`
+    const websiteScheme = envPort('https', { env: instanceEnv(this) }) ? 'https' : 'http';
+    return isLocal(this, environment)
+      ? `${websiteScheme}://localhost:${devPort('website', { env: instanceEnv(this) })}`
       : this.config.brand?.url || '';
   }
 

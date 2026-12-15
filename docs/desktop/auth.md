@@ -32,7 +32,7 @@ The bridge handles all three.
 
 ### Auth flow: deep-link → all processes signed in
 
-**Consumers never collect credentials.** There is no login form to build: call `omega.openAuthFlow()` (documented in `lib/auth-flow.js`), which opens the brand website's sign-in page in the user's browser and receives the result through the deep link below.
+**Consumers never collect credentials.** There is no login form to build: call `omega.openAuthFlow()` ([environment-detection.md](environment-detection.md)), which opens the brand website's sign-in page in the user's browser and receives the result through the deep link below.
 
 1. User signs in on the website. The website's token page mints a custom token and opens `myapp://auth/token?authToken=XYZ` (deep link).
 2. @omega.js/desktop's deep-link `auth/token` built-in calls `omega.auth.handleToken(token)`.

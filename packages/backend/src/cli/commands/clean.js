@@ -6,7 +6,7 @@ class CleanCommand extends BaseCommand {
     const NPM_CLEAN_SCRIPT = 'rm -fr node_modules && rm -fr package-lock.json && npm cache clean --force && npm install && npm rb';
     
     // Execute
-    await runProgram(NPM_CLEAN_SCRIPT);
+    await runProgram(NPM_CLEAN_SCRIPT, { env: this.env });
   }
 }
 

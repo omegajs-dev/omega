@@ -1,6 +1,8 @@
 import moment from 'moment';
 import _ from 'lodash';
+import { isCapturing } from '../../../libraries/capture-gate.js';
 import { inferContact } from '../../../libraries/infer-contact.js';
+import { instanceEnv } from '../../../libraries/env.js';
 import { trackSignup } from '../../../libraries/analytics/signup.js';
 import { validate as validateEmail, isDisposable, ALL_CHECKS } from '../../../libraries/email/validation.js';
 import account from '../../../helpers/account.js';
@@ -83,17 +85,10 @@ export default async ({ ctx, omega, user, data }) => {
   await admin.firestore().doc(`users/${uid}`)
     .set(userRecord, { merge: true });
 
-  // 5. The SERVER half of `sign_up` (non-blocking)
-  //
-  // THIS is the request that half was waiting for
-  // ([#577](https://github.com/Omega-JS-Stack/omega/issues/577)): the auth
-  // trigger it used to fire from has no HTTP request behind it, so it reached
-  // Meta and TikTok with no IP, no user agent, no `_fbc`/`_fbp`/`_ttp` and an
-  // attribution the browser had not posted yet. Everything it lacked is here —
-  // the request's own pair, and the cookies the client sent inside
-  // `attribution` (the checkout intent's shape). `flags.signupProcessed`, which
-  // this route already refuses a second time, is the once-per-account gate, and
-  // the doc it reads was written a line ago, so there is nothing to race.
+  // 5. The SERVER half of `sign_up` (non-blocking). It fires here and never from the auth
+  // trigger, which has no HTTP request behind it: Meta and TikTok match on the IP, the
+  // user agent and the cookies inside `attribution`. `flags.signupProcessed`, refused
+  // above, is the once-per-account gate.
   trackSignup({
     omega: ctx.omega,
     ctx: ctx,
@@ -109,10 +104,7 @@ export default async ({ ctx, omega, user, data }) => {
   await processAffiliate(ctx, uid, email, data);
 
   // 7. Send emails + marketing (awaited so the function stays alive)
-  // They send INLINE in this request, and that costs the user nothing: NOTHING
-  // client-side awaits this route — the web auth listener fires the POST and
-  // moves straight on to the redirect
-  // ([#700](https://github.com/Omega-JS-Stack/omega/issues/700)).
+  // Sending INLINE costs the user nothing: no client awaits this route.
   // Gate marketing sync on explicit consent — never add a user to marketing lists without it
   if (userRecord.consent?.marketing?.status === 'granted') {
     await syncMarketingContact(ctx, uid, email);
@@ -154,18 +146,11 @@ async function pollForUserDoc(ctx, uid) {
 /**
  * Build the complete user record to write at signup completion.
  *
- * Returns the WHOLE merged document (written without {merge}), layered deepest-first:
- *   1. User full schema shape — guarantees every leaf exists (so a doc created by a
- *      partial path, e.g. onCreate never firing, still ends up schema-complete).
- *   2. the existing doc — real values win over the schema defaults, so we never clobber the
- *      user's api keys, subscription, roles, affiliate.code, or any custom/non-standard fields.
- *   3. the signup data — attribution / trackingConsent / activity / consent / flags / personal
- *      we own at signup land on top.
- *
- * Why a full deep-merge instead of `.set(partial, {merge:true})`: Firestore's merge REPLACES a
- * map field rather than deep-merging it, so writing a partial `attribution` flattened onCreate's
- * full attribution object and the OMEGA migration had to re-add every leaf on every signup.
- * Deep-merging in JS and writing the whole doc avoids that entirely.
+ * Returns the WHOLE merged document, layered deepest-first:
+ *   1. the full User schema shape, so every leaf exists
+ *   2. the existing doc, whose real values win: the user's api keys, subscription, roles
+ *      and custom fields are never clobbered
+ *   3. the data signup owns, on top
  */
 function buildUserRecord(ctx, { data, inferred, uid, email, creationTime, existingDoc }) {
   const omega = ctx.omega;
@@ -239,13 +224,9 @@ function buildUserRecord(ctx, { data, inferred, uid, email, creationTime, existi
  * Client sends: { legal: { granted, text }, marketing: { granted, text } }
  * Server writes: { legal: { status, grantedAt: {...} }, marketing: { status, grantedAt: {...}, revokedAt: {...} } }
  *
- * Server-derived time (not client-supplied) is authoritative — defends against clock
- * manipulation. Uses Auth's creationTime so consent timestamps match metadata.created.
- * IP is captured from request geolocation.
- *
- * Legal is REQUIRED — the client must send legal.granted=true. If missing/false we still
- * record what the client sent, but the route will not have reached this point in practice
- * (the signup-form HTML5-requires the legal checkbox).
+ * The time is the server's, never the client's, so a wrong client clock changes nothing.
+ * Only the signup form enforces the legal checkbox: a missing or false legal.granted is
+ * recorded here, never refused.
  */
 function buildConsentRecord(ctx, clientConsent, creationTime, existingConsent) {
   const consent = clientConsent || {};
@@ -292,12 +273,10 @@ function buildConsentRecord(ctx, clientConsent, creationTime, existingConsent) {
       revokedAt: { timestamp, timestampUNIX, source: 'signup', ip, text: null },
     };
 
-  // Never DOWNGRADE an existing granted consent. A legacy account (signed up before this
-  // flow, flags.signupProcessed never set) re-fires /user/signup on page load with empty
-  // consent — which would compute status 'revoked' above and, on a {merge:true} write, wipe
-  // out the consent they actually granted months ago. If the existing doc already has a
-  // consent granted and the incoming payload doesn't explicitly re-grant it, preserve the
-  // existing record. A genuine new grant or an at-signup decline (no prior grant) still applies.
+  // Never DOWNGRADE an existing granted consent: a legacy account with no
+  // flags.signupProcessed re-fires /user/signup on page load with empty consent, which
+  // computes 'revoked' above and would wipe out the consent it granted. A new grant, or a
+  // decline with no prior grant, still applies.
   if (existingConsent?.legal?.status === 'granted' && legal.status !== 'granted') {
     legal = existingConsent.legal;
   }
@@ -316,7 +295,7 @@ function buildConsentRecord(ctx, clientConsent, creationTime, existingConsent) {
  */
 async function inferUserContact(ctx, email) {
   try {
-    const inferred = await inferContact(email, ctx);
+    const inferred = await inferContact(email, ctx, { env: instanceEnv(ctx.omega) });
 
     if (!inferred?.firstName && !inferred?.lastName && !inferred?.company) {
       ctx.log(`signup(): inferUserContact returned empty result for ${email} (method=${inferred?.method || 'unknown'})`);
@@ -398,15 +377,14 @@ async function processAffiliate(ctx, uid, email, data) {
  */
 async function syncMarketingContact(ctx, uid, email) {
   const omega = ctx.omega;
-  const shouldSend = !ctx.isTesting() || process.env.TEST_EXTENDED_MODE;
 
-  if (!shouldSend) {
+  if (isCapturing(ctx)) {
     ctx.log(`signup(): Skipping marketing sync (OMEGA_ENVIRONMENT=testing, TEST_EXTENDED_MODE not set)`);
     return;
   }
 
   // Validate email before adding to marketing lists (includes mailbox verification via NeverBounce/ZeroBounce)
-  const validation = await validateEmail(email, { checks: ALL_CHECKS });
+  const validation = await validateEmail(email, { checks: ALL_CHECKS, env: instanceEnv(omega) });
 
   if (!validation.valid) {
     ctx.log(`signup(): Skipping marketing sync — email validation failed:`, validation.checks);
@@ -479,20 +457,12 @@ Thank you for choosing **${omega.config.brand.name}**. Here's to new beginnings!
 /**
  * Send discount-nudge email (24 hours after signup)
  *
- * A warm check-in from the brand's team that offers a discount code in exchange for a reply.
- * Scheduled fire-and-forget via sendAt (same pattern as checkup/feedback) — there is
- * intentionally no premium check at send time, so a user who upgrades within 24h may
- * still receive it. The copy is deliberately worded as a friendly thank-you (not "you
- * haven't upgraded") so it reads fine regardless of the recipient's current plan.
+ * Offers a discount code in exchange for a reply, and the reply is the goal: it is a
+ * strong sender-reputation signal. Nothing here answers one or issues the code.
  *
- * The reply itself is the goal: replies are a strong positive sender-reputation signal,
- * and a conversational check-in lands in the Primary tab rather than Promotions. Inbound
- * reply handling (auto-issuing the code) is out of scope here — replies are handled
- * separately.
- *
- * Subject is personalized with the recipient's first name when available, and uses
- * intrigue framing ("something for you 🎁") rather than spam-trigger words ("free",
- * "claim", "bonus") to protect deliverability.
+ * There is no premium check at send time, on purpose, so the copy never says "you haven't
+ * upgraded": it has to read fine on any plan. Keep spam-trigger words ("free", "claim",
+ * "bonus") out of the subject.
  */
 async function sendDiscountNudgeEmail(ctx, uid, firstName) {
   const omega = ctx.omega;
@@ -535,7 +505,7 @@ We read every reply and we're looking forward to hearing from you!`,
 }
 
 /**
- * Send checkup email (7 days after signup)
+ * Send checkup email (5 days after signup)
  */
 async function sendCheckupEmail(ctx, uid, firstName) {
   const omega = ctx.omega;

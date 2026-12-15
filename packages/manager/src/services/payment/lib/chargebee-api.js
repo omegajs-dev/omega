@@ -193,19 +193,15 @@ class ChargebeeAPI {
 
   /**
    * Create an item price
-   *
-   * @param {Object} options
+   * @param {Object} options - The price; `currencyCode` defaults to 'USD'
    * @param {string} options.id - Custom price ID (e.g. 'somiibo-plus-monthly')
    * @param {string} options.itemId - Parent item ID
-   * @param {string} options.name - Display name
+   * @param {string} options.name - Display name; `externalName` is the customer-facing one
    * @param {string} options.pricingModel - 'flat_fee' | 'per_unit' | etc.
    * @param {number} options.price - Price in cents
    * @param {number} [options.period] - Billing period count (e.g. 1)
    * @param {string} [options.periodUnit] - 'month' | 'year' | 'week' | 'day'
-   * @param {number} [options.trialPeriod] - Trial period count
-   * @param {string} [options.trialPeriodUnit] - 'day' | 'month'
-   * @param {string} [options.currencyCode] - Currency (default: 'USD')
-   * @param {string} [options.externalName] - Customer-facing name
+   * @param {number} [options.trialPeriod] - Trial period count, in `trialPeriodUnit` ('day' | 'month')
    */
   async createItemPrice({ id, itemId, name, pricingModel = 'flat_fee', price, period, periodUnit, trialPeriod, trialPeriodUnit, currencyCode = 'USD', externalName }) {
     const params = {

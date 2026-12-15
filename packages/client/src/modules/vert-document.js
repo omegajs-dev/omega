@@ -1,25 +1,12 @@
 /**
- * Vert unit document — the ONE producer of vert unit documents.
+ * The ONE producer of vert unit documents: the backend's /omega/verts/serve route
+ * and the client's promo lane both call it. The document is self-contained,
+ * reports its size and clicks to the host, and NEVER refreshes itself: the host
+ * owns the lifecycle (docs/web/ads-system.md). Its natural height IS the card's,
+ * so the slot preset is a ceiling, never a floor.
  *
- * Every vert unit document in the stack comes from this function: the
- * backend's /omega/verts/serve route calls it for house inventory, and the
- * client's terminal promo lane calls it for the built-in omegajs.dev unit.
- * There is no second template anywhere.
- *
- * The document is self-contained (inline css/js, no external request), it
- * reports its rendered size to the host ('omega-vert:set-dimensions' on load
- * plus a ResizeObserver), it forwards clicks ('omega-vert:click'), and it
- * NEVER refreshes itself — the host owns the lifecycle (docs/web/ads-system.md).
- *
- * The look is one media row: thumbnail left, title with a clamped muted
- * description beside it, a hairline, then a muted label on the left and the
- * accent CTA button on the right. The document is content-sized: its natural
- * height IS the card height, and the host shrinks the frame to the reported
- * height (the slot preset is a ceiling, never a floor).
- *
- * Escaping posture: every text field is escaped. `imageMarkup` is the ONE
- * trusted-markup slot and takes framework constants only (the promo's inline
- * svg mark) — never anything from vert data.
+ * Every text field is escaped. `imageMarkup` is the ONE trusted-markup slot and
+ * takes framework constants only, NEVER anything from vert data.
  */
 
 // Fixed postMessage vocabulary — the host and the document agree here
@@ -67,14 +54,9 @@ export function escapeHtml(input) {
 }
 
 /**
- * Tag a click destination with the vert UTM set — the ONE place either lane
- * builds it (the promo's omegajs.dev link here in the client, a served vert's
- * stored link in the backend's redirect route, which imports this function).
- *
- * Existing params WIN: a key already on the URL is never overwritten, so an
- * advertiser's own tagging survives verbatim. A non-http(s) or unparseable
- * value comes back untouched.
- *
+ * Tag a click destination with the vert UTM set, for the promo lane and the
+ * backend's redirect route alike. A key already on the URL is NEVER overwritten,
+ * and a non-http(s) or unparseable value comes back untouched.
  * @param {string} url - the destination URL
  * @param {object} [params]
  * @param {string} [params.source] - utm_source (the host page's hostname)
@@ -128,27 +110,17 @@ function toPx(value) {
 }
 
 /**
- * Render the vert unit document.
+ * Render the vert unit document. Its script reports the CARD's height: the root's
+ * scrollHeight is never shorter than the frame, so the host would never shrink it.
  * @param {object} options
- * @param {string} [options.id] - unit id echoed in every postMessage
+ * @param {string} [options.id] - echoed in every postMessage, to `targetOrigin` ('*' when unknown)
+ * @param {string} [options.title] - with `description`, `button` and `label` ('Sponsored'), the copy
  * @param {string} [options.href] - the click destination (redirect route / promo url)
- * @param {string} [options.title] - headline text
- * @param {string} [options.description] - one-line pitch under the headline
- * @param {string} [options.button] - CTA button label
- * @param {string} [options.label] - muted bottom-left label (default 'Sponsored')
- * @param {string} [options.imageUrl] - http(s) thumbnail source (escaped)
- * @param {string} [options.imageMarkup] - TRUSTED thumbnail markup (framework constants only)
- * @param {string} [options.theme] - 'light' | 'dark'; anything else follows the OS
- * @param {number|string} [options.width] - slot width hint in px
- * @param {number|string} [options.height] - slot height hint in px
- * @param {object} [options.accent] - { light, lightText, dark, darkText } accent pair
- * @param {string} [options.targetOrigin] - origin every postMessage targets ('*' when unknown)
+ * @param {string} [options.imageUrl] - http(s) thumbnail; `imageMarkup` is TRUSTED markup instead
+ * @param {string} [options.theme] - 'light' | 'dark', else the OS; `accent` is { light, lightText, dark, darkText }
+ * @param {number|string} [options.width] - with `height`, the slot's size hint in px
  * @returns {string} a complete html document
  */
-// The generated script reports the CARD's box as the height, never the root
-// element's: the frame arrives at the slot preset, so documentElement
-// .scrollHeight can never measure shorter than the frame and the host would
-// never shrink. (Kept out of the template literal — srcdoc ships verbatim.)
 export function renderVertDocument(options) {
   options = options || {};
 
@@ -161,11 +133,10 @@ export function renderVertDocument(options) {
   const targetOrigin = options.targetOrigin || '*';
   const id = options.id || '';
 
-  // A short or narrow slot tightens the row instead of wrapping tall; a
-  // skyscraper-shaped slot stacks the thumbnail above the copy. The compact
-  // numbers below (32px thumb, 6px paddings and rule margins) are budgeted so
-  // the whole card lands under the leaderboard ceiling — the shortest preset,
-  // and the one a taller card would get cropped by.
+  // A short or narrow slot tightens the row; a skyscraper-shaped one stacks the
+  // thumbnail above the copy. The compact numbers below (32px thumb, 6px paddings
+  // and rule margins) are budgeted to fit under the leaderboard ceiling, the
+  // shortest preset, which crops a taller card.
   const compact = (height > 0 && height < COMPACT_HEIGHT_UNDER) || (width > 0 && width < COMPACT_WIDTH_UNDER);
   const stacked = width > 0 && height >= width * 2;
   const thumbPx = compact ? 32 : 56;

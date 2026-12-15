@@ -1,20 +1,10 @@
 /**
- * macOS keychain import for the exported .p12 files, kept fully
- * non-interactive:
+ * macOS keychain import for the exported .p12 files, kept fully non-interactive.
+ * A failure prints manual-import guidance, and any other platform skips.
  *
- *   1. .p12 password — Sonoma+ rejects empty-password .p12 with "MAC
- *      verification failed", so exports always carry CSC_KEY_PASSWORD.
- *   2. Trusted tools (-T) — codesign/productbuild/productsign/xcodebuild
- *      are whitelisted so they can use the key without a GUI prompt.
- *   3. Partition list — with APPLE_KEYCHAIN_PASSWORD provided, the
- *      "<tool> wants to use the keychain" prompt is suppressed entirely;
- *      without it, it fires once on first signing then never again.
- *   4. Allowed-types filter — only cert types currently in config import;
- *      .p12 files for deprecated types stay on disk but are skipped.
- *
- * Failures print manual-import guidance (omega-manager auto-opened
- * Keychain Access — the port stays non-interactive). Non-macOS platforms
- * skip entirely.
+ * Only the cert types in `allowedTypes` import: the .p12 of a type config has
+ * dropped stays on disk. With APPLE_KEYCHAIN_PASSWORD the "<tool> wants to use
+ * the keychain" prompt never shows; without it, it fires on the first signing.
  */
 const os = require('node:os');
 const path = require('node:path');
@@ -33,9 +23,10 @@ const LOGIN_KEYCHAIN = path.join(os.homedir(), 'Library/Keychains/login.keychain
  * @param {string} [options.keychainPassword] - Mac login password (unlock + partition list)
  * @param {string} [options.certificatePassword] - Password on the .p12 files
  * @param {string[]} [options.allowedTypes] - Cert types (filename sans .p12) to import
+ * @param {Object} [options.env] - The environment `security` runs in and is found on (default `process.env`)
  * @returns {{ imported: number, skipped: number, failed: number }}
  */
-function importP12Files({ certificatesDir, keychainPassword = null, certificatePassword = '', allowedTypes = null }) {
+function importP12Files({ certificatesDir, keychainPassword = null, certificatePassword = '', allowedTypes = null, env = process.env }) {
   if (process.platform !== 'darwin') {
     console.log(`      ${chalk.dim('⊘ Keychain import skipped (not macOS)')}`);
     return { imported: 0, skipped: 0, failed: 0 };
@@ -67,7 +58,7 @@ function importP12Files({ certificatesDir, keychainPassword = null, certificateP
       execFileSync(
         'security',
         ['unlock-keychain', '-p', keychainPassword, LOGIN_KEYCHAIN],
-        { stdio: 'pipe' },
+        { stdio: 'pipe', env },
       );
     } catch {
       // Continue — failures below print manual guidance.
@@ -91,7 +82,7 @@ function importP12Files({ certificatesDir, keychainPassword = null, certificateP
       execFileSync(
         'security',
         ['import', p12Path, '-k', LOGIN_KEYCHAIN, '-P', certificatePassword, ...tFlags],
-        { stdio: 'pipe' },
+        { stdio: 'pipe', env },
       );
       console.log(`      ${chalk.green('✓')} Imported ${chalk.cyan(certType)} to Keychain`);
       imported++;
@@ -114,7 +105,7 @@ function importP12Files({ certificatesDir, keychainPassword = null, certificateP
       execFileSync(
         'security',
         ['set-key-partition-list', '-S', 'apple-tool:,apple:,codesign:', '-s', '-k', keychainPassword, LOGIN_KEYCHAIN],
-        { stdio: 'pipe' },
+        { stdio: 'pipe', env },
       );
     } catch {
       // Non-fatal — codesign may prompt once on first use.

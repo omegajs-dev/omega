@@ -1,7 +1,5 @@
 /**
- * Brand-root `omega bump`:
- * the brand root package.json `version` is the master and every target follows
- * it, so ONE verb writes them together.
+ * Brand-root `omega bump`: ONE verb writes the root's version and every target's.
  *
  * What these tests hold it to:
  *   - a bare run REPORTS the brand's version and writes nothing;

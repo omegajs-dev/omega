@@ -1,27 +1,19 @@
 /**
- * `omega update` core — the ONE dependency-freshness implementation behind
- * every framework's update verb (npu-outdated semantics, Ian's node-power-user
- * tool): per dependency report installed vs wanted vs latest, classify the
- * jump (patch/minor/major), and QUARANTINE releases younger than --min-age
- * days (default 7 — a brand-new publish may be a compromised one; hold it
- * back unless explicitly forced). A bare run installs the non-quarantined,
- * non-breaking set (majors need the explicit --major opt-in) through
- * `npu install` when npu is on the machine, else plain `npm install` with a
- * loud note; --dry-run reports and installs nothing.
+ * `omega update` core: the ONE dependency-freshness implementation behind every
+ * framework's update verb (docs/shared/updates.md). A release younger than --min-age
+ * days is QUARANTINED: a brand-new publish may be a compromised one. Majors need the
+ * explicit --major opt-in.
  *
- * `file:`/`link:`/git specs have no registry story (the local era's linked
- * @omega.js packages) — they're skipped with a dim note, never updated.
- *
- * Everything effectful is injectable (registry lookup, clock, exec) so the
- * test suite never touches the network; the live path is the thin defaults.
+ * `file:`/`link:`/git specs have no registry story: skipped with a note, never
+ * updated. The registry read is the one npm is set to (npm-registry.js).
  */
 const path = require('node:path');
 const fs = require('node:fs');
 const { execSync } = require('node:child_process');
 const { resolvePackageRealDir } = require('./local.js');
+const { packageUrl } = require('./npm-registry.js');
 const { runProgram } = require('./start-program.js');
 
-const REGISTRY_BASE = 'https://registry.npmjs.org';
 const DEFAULT_MIN_AGE_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -219,6 +211,15 @@ function isHeld({ name, ageDays, minAge }) {
 }
 
 /**
+ * A release's age in whole days.
+ * @param {string} [publishedAt] - its publish time, ISO
+ * @returns {number|null} null when the registry gave no time
+ */
+function ageInDays(publishedAt) {
+  return publishedAt ? Math.floor((Date.now() - new Date(publishedAt).getTime()) / DAY_MS) : null;
+}
+
+/**
  * Find a dependency's physically installed version: the nearest copy
  * `resolvePackageRealDir` finds from dir (npm hoists to the brand root in
  * brand monorepos).
@@ -239,17 +240,14 @@ function findInstalledVersion(name, dir) {
 
 /**
  * Live registry lookup — full packument (the abbreviated form has no publish
- * times). The ONE network call of the verb; tests inject a fixture instead.
+ * times). The ONE network call of the verb.
  * @param {string} name - package name
  * @param {object} [options]
- * @param {function} [options.fetchFn] - injectable fetch
- * @param {string} [options.registryUrl] - registry base URL
+ * @param {object} [options.env] - the environment npm's registry setting is read from (default: process.env)
  * @returns {Promise<{ latest: string|null, versions: string[], time: object }>}
  */
-async function fetchPackument(name, options = {}) {
-  const fetchFn = options.fetchFn || fetch;
-  const base = options.registryUrl || REGISTRY_BASE;
-  const response = await fetchFn(`${base}/${name.replace('/', '%2F')}`, {
+async function fetchPackument(name, options) {
+  const response = await fetch(packageUrl(name, options), {
     headers: { Accept: 'application/json' },
   });
   if (response.status === 404) {
@@ -272,14 +270,13 @@ async function fetchPackument(name, options = {}) {
  * Build the full update report for one target's package.json.
  * @param {object} options
  * @param {string} options.dir - target directory (package.json + node_modules climb)
- * @param {function} options.lookup - async (name) => { latest, versions, time }
- * @param {number} [options.now] - clock (ms epoch; injectable for tests)
+ * @param {string[]} [options.only] - check just these package names
  * @param {number} [options.minAge] - quarantine threshold in days (default 7; 0 disables)
+ * @param {object} [options.env] - the environment npm's registry setting is read from (default: process.env)
  * @returns {Promise<{ project: string, rows: object[], locals: object[] }>}
  */
 async function buildUpdateReport(options) {
-  const dir = options.dir;
-  const now = options.now ?? Date.now();
+  const { dir, env = process.env } = options;
   const minAge = options.minAge ?? DEFAULT_MIN_AGE_DAYS;
 
   const manifestPath = path.join(dir, 'package.json');
@@ -320,7 +317,7 @@ async function buildUpdateReport(options) {
 
     let packument;
     try {
-      packument = await options.lookup(name);
+      packument = await fetchPackument(name, { env });
     } catch (e) {
       row.error = e.message;
       return;
@@ -340,7 +337,7 @@ async function buildUpdateReport(options) {
     const publishedAt = packument.time?.[row.latest];
     if (publishedAt) {
       row.publishedAt = new Date(publishedAt);
-      row.ageDays = Math.floor((now - row.publishedAt.getTime()) / DAY_MS);
+      row.ageDays = ageInDays(publishedAt);
       row.quarantined = isHeld({ name, ageDays: row.ageDays, minAge }) && installed !== row.latest;
     }
   })));
@@ -365,12 +362,10 @@ async function buildUpdateReport(options) {
  * @param {object} [options]
  * @param {boolean} [options.major] - allow breaking jumps to latest
  * @param {number} [options.minAge] - quarantine threshold in days (0 disables)
- * @param {number} [options.now] - clock (injectable)
  * @returns {{ updates: object[], quarantined: object[], majorsHeld: object[] }}
  */
 function selectUpdates(rows, options = {}) {
   const minAge = options.minAge ?? DEFAULT_MIN_AGE_DAYS;
-  const now = options.now ?? Date.now();
 
   const updates = [];
   const quarantined = [];
@@ -389,8 +384,7 @@ function selectUpdates(rows, options = {}) {
     }
 
     // Quarantine the TARGET version by its own publish age
-    const publishedAt = row.time?.[target];
-    const ageDays = publishedAt ? Math.floor((now - new Date(publishedAt).getTime()) / DAY_MS) : null;
+    const ageDays = ageInDays(row.time?.[target]);
     if (isHeld({ name: row.name, ageDays, minAge }) && row.installed !== target) {
       quarantined.push({ name: row.name, from: row.current, to: target, ageDays });
       continue;
@@ -411,12 +405,14 @@ function selectUpdates(rows, options = {}) {
  * on this machine.
  * @param {object} [options]
  * @param {function} [options.execFn] - injectable exec
+ * @param {object} [options.env] - the environment npu is found on (default: process.env)
  * @returns {boolean}
  */
 function detectNpu(options = {}) {
+  const { env = process.env } = options;
   const execFn = options.execFn || ((cmd, opts) => execSync(cmd, opts));
   try {
-    execFn('npu --version', { stdio: ['ignore', 'pipe', 'ignore'] });
+    execFn('npu --version', { stdio: ['ignore', 'pipe', 'ignore'], env });
     return true;
   } catch (e) {
     return false;
@@ -424,16 +420,10 @@ function detectNpu(options = {}) {
 }
 
 /**
- * Build the install command(s) for a selected update set — one per dep group
- * (npm relocates a dev dep to dependencies without --save-dev). Installs run
- * through `npu install` when npu exists (Socket supply-chain firewall);
- * otherwise plain `npm install` (the caller warns loudly).
- *
- * The @omega.js family rides its own command per group, with `--save-exact`
- * (#794): npm's default save-prefix writes `^<version>`, so the one verb that
- * is ALLOWED to move a brand would have un-pinned the family it just moved.
- * Everything else keeps npm's default prefix — the pin is the family's rule,
- * not a rule for the whole dependency tree.
+ * Build the install command(s) for a selected update set, one per dep group (npm
+ * relocates a dev dep to dependencies without --save-dev), through `npu install`
+ * (the Socket firewall) when npu exists. The @omega.js family rides its own command
+ * with `--save-exact`: npm's default `^` prefix would un-pin the family.
  * @param {object[]} updates - selectUpdates().updates
  * @param {object} options
  * @param {boolean} options.hasNpu
@@ -510,31 +500,24 @@ function formatReport(report, options = {}) {
 }
 
 /**
- * The one verb body every wrapper calls: report, then install (default) or
- * stop at the report (--dry-run). Flags mirror npu: --major, --min-age N
- * (default 7, 0 disables), --force-fresh (alias for --min-age 0).
- * @param {object} [options]
+ * The one verb body every wrapper calls: report, then install.
+ * @param {object} [options] - `logger` (log/warn, default console), `env` (what the registry setting is
+ *   read from and the install runs in, default process.env), and the seams (tests): `execFn` and `hasNpu`
  * @param {string} [options.dir] - target directory (default cwd)
- * @param {string[]} [options.only] - check just these package names (#794)
+ * @param {string[]} [options.only] - check just these package names
  * @param {boolean} [options.dryRun] - report only, install nothing
  * @param {boolean} [options.major] - allow breaking jumps
- * @param {number} [options.minAge] - quarantine threshold in days
+ * @param {number} [options.minAge] - quarantine threshold in days (default 7, 0 disables)
  * @param {boolean} [options.forceFresh] - disable the age quarantine
- * @param {object} [options.logger] - logger with log/warn (default console)
- * @param {function} [options.lookup] - injectable registry lookup (tests)
- * @param {function} [options.execFn] - injectable exec (tests)
- * @param {number} [options.now] - injectable clock (tests)
- * @param {boolean} [options.hasNpu] - injectable npu detection (tests)
  * @returns {Promise<{ report: object, selection: object|null, commands: object[] }>}
  */
 async function runUpdate(options = {}) {
   const dir = options.dir || process.cwd();
   const logger = options.logger || console;
-  const now = options.now ?? Date.now();
+  const { env = process.env } = options;
   const minAge = options.forceFresh ? 0 : Number(options.minAge ?? DEFAULT_MIN_AGE_DAYS);
-  const lookup = options.lookup || ((name) => fetchPackument(name));
 
-  const report = await buildUpdateReport({ dir, lookup, now, minAge, only: options.only });
+  const report = await buildUpdateReport({ dir, env, minAge, only: options.only });
   logger.log(`Dependency report for ${report.project}:`);
   for (const line of formatReport(report, { minAge })) logger.log(line);
 
@@ -545,7 +528,7 @@ async function runUpdate(options = {}) {
     return { report, selection: null, commands: [] };
   }
 
-  const selection = selectUpdates(report.rows, { major: options.major, minAge, now });
+  const selection = selectUpdates(report.rows, { major: options.major, minAge });
 
   for (const held of selection.quarantined) {
     logger.warn(`held ${held.name}@${held.to} — published ${held.ageDays}d ago (< ${minAge}d quarantine)`);
@@ -559,7 +542,7 @@ async function runUpdate(options = {}) {
     return { report, selection, commands: [] };
   }
 
-  const hasNpu = options.hasNpu ?? detectNpu({ execFn: options.execFn });
+  const hasNpu = options.hasNpu ?? detectNpu({ execFn: options.execFn, env });
   if (!hasNpu) {
     logger.warn('npu (node-power-user) is NOT on this machine — installing via plain `npm install`, WITHOUT the Socket supply-chain firewall.');
   }
@@ -568,7 +551,7 @@ async function runUpdate(options = {}) {
   const install = options.execFn || runProgram;
   for (const entry of commands) {
     logger.log(`Running: ${entry.command}`);
-    await install(entry.command, { cwd: dir, stdio: 'inherit' });
+    await install(entry.command, { cwd: dir, stdio: 'inherit', env });
   }
 
   logger.log(`Installed ${selection.updates.length} update(s).`);

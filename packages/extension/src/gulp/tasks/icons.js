@@ -12,7 +12,7 @@ const { resolveBrandImage, squareSvg } = require('@omega.js/devkit/brand-image')
 // Load package
 const package = build.getPackage('main');
 const project = build.getPackage('project');
-const config = build.getConfig('project');
+const config = build.getConfig();
 const rootPathPackage = build.getRootPath('main');
 const rootPathProject = build.getRootPath('project');
 
@@ -65,25 +65,6 @@ function icons(complete) {
 
   // Log
   logger.log(`Using ${icon.path} (${icon.from})`);
-
-  // Filter out files that already exist in the destination
-  // const filesToProcess = files.filter(file => {
-  //   const fileName = path.basename(file);
-  //   const destFile = path.join(output, fileName);
-  //   return !jetpack.exists(destFile);
-  // });
-
-  // If there's no files to process, complete
-  // if (filesToProcess.length === 0) {
-  //   // Log
-  //   logger.log('No new images to process');
-
-  //   // Complete
-  //   return complete();
-  // }
-
-  // Log
-  // logger.log(`Processing ${filesToProcess.length} images`, filesToProcess);
 
   // Process images: resize and convert to webp
   // encoding: false — gulp 5 decodes as UTF-8 by default, which corrupts binary

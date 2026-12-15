@@ -15,13 +15,9 @@ const fs = require('node:fs');
 const BASELINE_KNOWLEDGE = fs.readFileSync(join(__dirname, '..', 'data', 'baseline-knowledge.md'), 'utf8').trimEnd();
 
 /**
- * Format what a product promises as a human-readable string
- * ([#647](https://github.com/Omega-JS-Stack/omega/issues/647)).
- *
- * A product's `features` map names only VALUES; the top-level `features`
- * catalog is what says what each id is CALLED, so the agent quotes the brand's
- * own words rather than a raw key. A `false` (or absent) value is not part of
- * the tier and is never mentioned.
+ * Format what a product promises as a human-readable string, in the names the
+ * top-level `features` catalog gives each id. A `false` or absent value is not
+ * part of the tier and is never mentioned.
  *
  * @param {Object} values - the product's `features` map, e.g. { requests: 100, support: true }
  * @param {Object} catalog - the top-level `features` catalog

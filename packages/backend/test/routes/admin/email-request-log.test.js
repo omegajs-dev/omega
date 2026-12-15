@@ -5,28 +5,31 @@
  * never a recipient address or the body, matching the rejection line beside it,
  * which logs field names only.
  *
- * The handler runs for real; the only stand-ins are the ctx it is handed (a recorder)
- * and `ctx.email`, whose `send()` would hit SendGrid.
+ * The handler runs on a real instance; the one stand-in is `ctx.email.send()`, which
+ * would hit SendGrid.
  */
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../dist/omega/routes/admin/email/post.js'));
 const assert = require('node:assert/strict');
-const { describe, test, withEnv } = require('@omega.js/backend/test');
+const { describe, test, applyEnv } = require('@omega.js/backend/test');
+const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
+const { recordingResponse } = require('../../lib/_route-harness.js');
+
+applyEnv({ SENDGRID_API_KEY: 'test-key' });
 
 const ADMIN = { authenticated: true, roles: { admin: true } };
 
-// Run the handler against a recording ctx and return every log line it emitted.
+// Run the handler on a real request and return every log line of it. The mailer, whose own
+// lines are email/send-log-privacy.test.js's, answers without sending.
 async function logLinesFor(settings) {
-  const lines = [];
-  const ctx = {
-    log: (...args) => lines.push(args.map((arg) => (typeof arg === 'string' ? arg : JSON.stringify(arg))).join(' ')),
-    respond: (body) => body,
-    email: { send: async () => ({ status: 'sent' }) },
-  };
+  const omega = ownOmega();
+  const req = { method: 'POST', headers: {}, query: {}, body: {} };
+  const { ctx, logs } = ownContext(omega, { req, res: recordingResponse() });
 
-  await withEnv({ SENDGRID_API_KEY: 'test-key' }, () => handler({ ctx, user: ADMIN, data: settings }));
+  ctx.email.send = async () => ({ status: 'sent' });
+  await handler({ ctx, omega, user: ADMIN, data: settings });
 
-  return lines;
+  return logs;
 }
 
 const SETTINGS = {

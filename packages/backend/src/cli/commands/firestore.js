@@ -21,6 +21,7 @@ class FirestoreCommand extends BaseCommand {
       firebase = await initFirebase({
         firebaseProjectPath: this.firebaseProjectPath,
         emulator: isEmulator,
+        env: this.env,
       });
     } catch (error) {
       this.logError(`Firebase init failed: ${error.message}`);

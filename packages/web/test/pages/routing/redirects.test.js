@@ -1,15 +1,11 @@
 /**
- * Redirects — ONE mechanism in the web build, and one thing it is not:
+ * Redirects have ONE mechanism in the web build: a page sets `redirect.url` on the
+ * `modules/utilities/redirect` layout, and the build emits meta-refresh +
+ * canonical + noindex, so the hop survives with JavaScript off.
  *
- *  1. the redirect PAGE is the whole consumer surface. A page sets
- *     `redirect.url` on the `modules/utilities/redirect` layout and the build
- *     emits meta-refresh + canonical + noindex, so the hop survives with
- *     JavaScript off and search engines are told where the URL really lives.
- *  2. `targets.web.redirects` is GONE. It could only ever be answered
- *     client-side off the built 404 page (static hosting has no server), so a
- *     TEMPLATED redirect — DashQR's printed `/c/<id>` codes — is a Cloudflare
- *     redirect rule the manager's edge service reconciles, and the web build
- *     answers no redirect config at all.
+ * The web build answers no redirect config: static hosting has no server, so a
+ * TEMPLATED redirect (`/c/<id>`) is a Cloudflare rule the manager's edge service
+ * reconciles.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -17,6 +13,7 @@ const assert = require('node:assert/strict');
 const { describe, test, before, mkTmp, escapeRegex } = require('@omega.js/web/test');
 
 const { buildSite, buildWith, miniData, BARE } = require('../../lib/build.js');
+const { ownSite } = require('../../lib/own-site.js');
 const { WEB, CORE_DIR } = require('../../lib/web-target.js');
 
 const bareData = JSON.parse(fs.readFileSync(path.join(BARE, 'site-data.json'), 'utf8'));
@@ -118,12 +115,7 @@ describe('redirects', () => {
     // destination is already absolute, and prefixing the site url would build
     // `https://bare.example.com//cdn.example.com/…`. Only a path (one leading
     // slash) is site-relative.
-
-    // Inside the package, not os.tmpdir (index-posture.test.js): Eleventy matches
-    // its ignores against CWD-relative paths.
-    const consumerDir = path.join(WEB, '.omega', 'redirects-consumer-src');
-    fs.rmSync(consumerDir, { recursive: true, force: true });
-    fs.cpSync(BARE, consumerDir, { recursive: true });
+    const consumerDir = ownSite(BARE);
     fs.writeFileSync(path.join(consumerDir, 'pages', 'whitepaper.html'), [
       '---',
       'layout: modules/utilities/redirect',
@@ -134,16 +126,12 @@ describe('redirects', () => {
       '',
     ].join('\n'));
 
-    try {
-      const built = await buildSite(consumerDir, bareData, {}, 'redirects-consumer');
-      const whitepaper = built.get('/whitepaper');
-      assert.ok(whitepaper, 'the consumer redirect page builds');
+    const built = await buildSite(consumerDir, bareData, {}, 'redirects-consumer');
+    const whitepaper = built.get('/whitepaper');
+    assert.ok(whitepaper, 'the consumer redirect page builds');
 
-      assert.strictEqual(metaRefresh(whitepaper).url, '//cdn.example.com/whitepaper.pdf', 'protocol-relative is already absolute');
-      assert.strictEqual(canonical(whitepaper), '//cdn.example.com/whitepaper.pdf', 'and the canonical says the same thing');
-    } finally {
-      fs.rmSync(consumerDir, { recursive: true, force: true });
-    }
+    assert.strictEqual(metaRefresh(whitepaper).url, '//cdn.example.com/whitepaper.pdf', 'protocol-relative is already absolute');
+    assert.strictEqual(canonical(whitepaper), '//cdn.example.com/whitepaper.pdf', 'and the canonical says the same thing');
   });
 
   test('a page that is not a redirect is canonical to itself and carries no refresh', () => {

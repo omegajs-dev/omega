@@ -12,11 +12,10 @@
  */
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, applyEnv } = require('@omega.js/web/test');
+const { describe, test, ownEnv } = require('@omega.js/web/test');
 
 const { buildWith, miniData, MINI } = require('../lib/build.js');
 const { applyCollectionLimits, readLimits, sampleDocuments, collectionDocuments } = require('../../dist/limit-collections.js');
-const { setEnvironment } = require('../../dist/vendor/config/environment.js');
 
 // The mini fixture's posts, newest first (dated filenames under _posts/).
 const MINI_POSTS = 17;
@@ -94,18 +93,14 @@ describe('limit-collections', () => {
     assert.deepStrictEqual(collectionDocuments(MINI, 'team'), [], 'a collection the brand has no content for is empty, not an error');
   });
 
-  test('a production build validates the key it will never act on', (t) => {
+  test('a production build validates the key it will never act on', () => {
     // The typo has to fail on `omega build` too: production reads the key
     // only to check it, so a bad name cannot hide until someone runs dev.
     const config = { addPreprocessor: () => assert.fail('production must never skip a document') };
+    const env = ownEnv({ OMEGA_ENVIRONMENT: 'production' });
 
-    // The lane NAMES the environment: `omega build` names production for
-    // the whole process, and this gate reads that one input.
-    t.after(applyEnv(['OMEGA_ENVIRONMENT']));
-    setEnvironment('production');
-
-    assert.throws(() => applyCollectionLimits(config, { consumerDir: MINI, limits: { recipes: 5 } }), { message: /not an OMEGA collection/ });
-    assert.strictEqual(applyCollectionLimits(config, { consumerDir: MINI, limits: { posts: 3 } }), null, 'a valid limit samples nothing in production');
+    assert.throws(() => applyCollectionLimits(config, { consumerDir: MINI, limits: { recipes: 5 }, env }), { message: /not an OMEGA collection/ });
+    assert.strictEqual(applyCollectionLimits(config, { consumerDir: MINI, limits: { posts: 3 }, env }), null, 'a valid limit samples nothing in production');
   });
 
   test('a development build ships the sample; production ships the whole collection', async () => {

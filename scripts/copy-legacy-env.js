@@ -1,27 +1,14 @@
 /**
- * copy-legacy-env — copy selected secrets from the legacy omega-manager
- * .env into a brand's .env, without ever displaying a value.
+ * copy-legacy-env: copy selected secrets from the legacy omega-manager .env into a
+ * brand's .env. A human runs it, never an agent, and it prints key names, never values.
  *
- *   node scripts/copy-legacy-env.js                 # core keys → playground
- *   node scripts/copy-legacy-env.js --dry-run       # show the plan only
+ *   node scripts/copy-legacy-env.js --dry-run       # core keys → playground, the plan only
  *   node scripts/copy-legacy-env.js --include=signing,stores
  *   node scripts/copy-legacy-env.js --only=CLOUDFLARE_TOKEN
  *   node scripts/copy-legacy-env.js --brand=brands/other-brand --force
  *
- * Ian runs this himself (credential moves are human-run by policy); the
- * script never prints secret values — only key names and what happened.
- *
- * Key groups (see KEY_GROUPS): `core` is the default — the services the
- * playground exercises next (cloudflare, domain, marketing fields,
- * recaptcha). `signing` (Apple/Windows desktop signing) and `stores`
- * (browser-store publish creds) are opt-in via --include because releases
- * and store publishes are still gated. Payment keys are NEVER copied —
- * live-mode payment stays gated by standing policy.
- *
- * Idempotent: a key the destination already sets to a non-empty value is
- * left alone (--force replaces it in place). Every copied value is rewritten
- * in the one KEY="value" form, on the key's own line or its `# KEY=""`
- * placeholder, appended when the destination has neither.
+ * No key group holds a payment key, on purpose. A key the destination already sets is
+ * left alone unless --force.
  */
 
 // Libraries

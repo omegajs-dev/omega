@@ -1,14 +1,8 @@
 /**
- * Omega API Proxy Worker — for domains whose origin is NOT Firebase Hosting.
- *
- * Firebase-hosted api domains don't need this (hosting rewrites serve /omega
- * directly). This worker is for brands that front a DEDICATED backend on the
- * api domain (proxifly's shape: api.{domain} is its own API server) and still
- * need the omega routes to reach the brand's Firebase Functions: the worker
- * carves /omega out at the Cloudflare edge and proxies it to
- * {FUNCTIONS_REGION}-{FIREBASE_PROJECT_ID}.cloudfunctions.net/omega_api; everything
- * else passes through to the origin untouched. FUNCTIONS_REGION is the binding
- * the edge service puts on every worker, config's Cloud Functions region.
+ * Omega API Proxy Worker, for a brand whose api domain fronts its own backend
+ * instead of Firebase Hosting: /omega goes to the brand's Firebase Functions, and
+ * everything else passes through to the origin untouched. FUNCTIONS_REGION is the
+ * binding the edge service puts on every worker.
  *
  * Attach via edge.providers.cloudflare.workers config, e.g.:
  *   { script: 'omega-api-proxy.js', route: 'api.{ domain }/omega*',

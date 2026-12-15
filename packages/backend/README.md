@@ -145,7 +145,6 @@ Create `config/omega.json5` in your functions directory (the first verb scaffold
   targets: {
     backend: {
       type: 'backend',
-      parent: '',
       marketing: { /* campaigns, newsletter, prune */ },
       reviews: { enabled: true, sites: ['trustpilot.com'] },
     },

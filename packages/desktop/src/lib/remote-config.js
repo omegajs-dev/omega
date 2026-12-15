@@ -1,45 +1,17 @@
-// Remote config (a.k.a. "hot config") — fetches a JSON document from the
-// consumer's brand site so app behavior can be flipped without shipping a new
-// build. Modeled after the legacy somiibo/slapform `data/resources/main.json`
-// pattern.
+// Remote config ("hot config"): a JSON document on the brand's site, so app behavior can be
+// flipped without shipping a build. The URL, the cadence, the API and the gate pattern:
+// docs/desktop/remote-config.md.
 //
-// Source URL:    `${brand.url}/data/resources/main.json`  (override via config.remoteConfig.url)
-// Default cadence: same as auto-update feed-check (auto-updater.feedCheckIntervalMs, 1h)
-// Fetch timeout:  60s — generous; app boot never blocks on this.
-//
-// Stable shape — these defaults are returned by `get()` BEFORE the first fetch
-// completes (and any time fetch fails), so consumer code that reads them at
-// boot never sees `undefined`. Consumers extend with their own fields freely.
+// These defaults are what `get()` returns BEFORE the first fetch completes (and any time a
+// fetch fails with nothing cached), so consumer code at boot never sees `undefined`.
 const DEFAULTS = Object.freeze({
   status:          'online',     // 'online' | 'maintenance' — app gates UI on this
   versionRequired: '0.0.0',      // installed apps below this should force-update
   defaults:        {},           // free-form per-app overrides
 });
-//
-// Lifecycle (the important part):
-//   1. initialize() returns IMMEDIATELY (synchronous) — never blocks app boot.
-//   2. Cached value (if any) from storage becomes the active data right away.
-//      If no cache exists, DEFAULTS become the active data.
-//   3. A background fetch fires. On success: replace _data + persist + emit
-//      'update'. On failure: log a warning, leave _data alone (cache or DEFAULTS),
-//      try again next tick.
-//   4. The periodic timer keeps re-fetching at the auto-updater feed-check
-//      cadence. Every successful fetch fires another 'update' event so consumer
-//      code can re-run its gates (force-update check, maintenance banner, etc.).
-//
-// Re-running a gate on update:
-//   const checkVersion = (cfg) => {
-//     const required = cfg?.versionRequired || '0.0.0';
-//     if (semver.lt(app.getVersion(), required)) showForceUpdateDialog();
-//   };
-//   checkVersion(omega.remoteConfig.get());                  // run at boot with defaults/cache
-//   omega.remoteConfig.on('update', checkVersion);           // re-run on every fresh fetch
-//
-// API:
-//   omega.remoteConfig.get()                   → entire data (defaults | cache | latest fetch)
-//   omega.remoteConfig.get('versionRequired')  → dot-path lookup
-//   omega.remoteConfig.on('update', fn)        → subscribe; returns unsub fn
-//   omega.remoteConfig.refreshNow()            → force a fetch right now (Promise<data | null>)
+// initialize() is synchronous and never blocks app boot: the cached value (else DEFAULTS)
+// is active at once, and the fetch runs behind it. Every successful fetch fires 'update',
+// so a consumer runs its gates at boot AND again on 'update'.
 
 const LoggerLite       = require('./logger-lite.js');
 const fetch            = require('wonderful-fetch');

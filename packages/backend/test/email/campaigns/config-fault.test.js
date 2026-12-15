@@ -6,9 +6,8 @@
  * a provider result (sendCampaign() turns an email throw into { success: false,
  * error, code }), and thrown by the generator pipeline (the AI library's 400s).
  *
- * Firestore is an in-memory stand-in: the fixture brand is fully configured, so
- * the emulator suite (cron-pipeline.test.js, the happy paths) cannot produce a
- * config hole. Everything else is real.
+ * The real cron runs on a real instance over a project of the case's own on the
+ * emulator, so the due campaigns it reads are the case's. The hole is in its config.
  */
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const cron = loadHandler(require.resolve('../../../dist/omega/events/cron/frequent/marketing-campaigns.js'));
@@ -18,7 +17,8 @@ const Marketing = require('../../../dist/omega/libraries/email/marketing/index.j
 const { getNextFutureOccurrence } = require('../../../dist/omega/libraries/email/constants.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
-const { memoryAdmin } = require('../../lib/_campaign-harness.js');
+const { ownFirestore } = require('../../lib/_own-firestore.js');
+const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
 
 // The config-hole message the email library actually throws (prepare.js).
 const EMAIL_CONFIG_HOLE = 'Missing brand.contact.email in config/omega.json5';
@@ -39,8 +39,8 @@ function stamp(now) {
 const COLLECTION = 'marketing-campaigns';
 
 /**
- * Run one cron pass over the seeded campaigns (keyed by id, in the harness's
- * in-memory Firestore) and return the resulting docs as a Map of id to doc.
+ * Run one cron pass over the seeded campaigns (keyed by id) and return the
+ * resulting docs as a Map of id to doc.
  *
  * `sendCampaign` defaults to a throw so an accidental email dispatch on the
  * push cases is loud rather than silently passing; the email cases pass their
@@ -49,28 +49,15 @@ const COLLECTION = 'marketing-campaigns';
  * IS the seam) and is always restored.
  */
 async function runCron(seed, { sendCampaign, generate } = {}) {
-  const { admin, docs } = memoryAdmin(Object.fromEntries(Object.entries(seed).map(([id, doc]) => [`${COLLECTION}/${id}`, doc])));
-  const logs = [];
-  const errors = [];
+  const { admin, all } = await ownFirestore({ docs: Object.fromEntries(Object.entries(seed).map(([id, doc]) => [`${COLLECTION}/${id}`, doc])) });
 
   // The campaigns switch off keeps the recurring campaigns out of the store these cases count
-  const omega = {
-    config: { brand: BRAND_WITHOUT_URL, marketing: { campaigns: { enabled: false } } },
-    firebase: { admin },
-    isProduction: () => false,
-  };
+  const omega = ownOmega({ admin, config: { brand: BRAND_WITHOUT_URL, marketing: { campaigns: { enabled: false } } } });
+  const { ctx, calls } = ownContext(omega);
 
-  // notification.send() reads the brand off ctx.omega, as it does in the
-  // real framework ctx.
-  const ctx = {
-    omega,
-    email: {
-      sendCampaign: sendCampaign
-        || (async () => { throw new Error('sendCampaign() should not be reached'); }),
-    },
-    log: (...args) => logs.push(args.join(' ')),
-    error: (...args) => errors.push(args.join(' ')),
-  };
+  // The send's one door to the providers, which are clouds
+  ctx.email.sendCampaign = sendCampaign
+    || (async () => { throw new Error('sendCampaign() should not be reached'); });
 
   const original = newsletter.generate;
 
@@ -84,11 +71,11 @@ async function runCron(seed, { sendCampaign, generate } = {}) {
     newsletter.generate = original;
   }
 
-  const store = new Map([...docs.entries()]
+  const store = new Map([...await all()]
     .filter(([docPath]) => docPath.startsWith(`${COLLECTION}/`))
     .map(([docPath, doc]) => [docPath.slice(COLLECTION.length + 1), doc]));
 
-  return { store, logs, errors };
+  return { store, errors: calls.filter(({ level }) => level === 'error').map(({ line }) => line) };
 }
 
 /** A due push campaign whose title/body are set — the send reaches buildPayload. */

@@ -58,11 +58,9 @@ function collectLayered(layerDirs, filter) {
 
 /**
  * Resolve the ordered theme layer dirs for an active theme. Consumer-local
- * themes win: `<consumerDir>/themes/<id>` beats the packaged `<themesDir>/<id>`,
- * so a brand ships a FULL theme without forking the framework (C3 tier 2 —
- * tier 1 is a consumer main.scss over the stock theme via `omega:main`).
+ * themes win: `<consumerDir>/themes/<id>` beats the packaged `<themesDir>/<id>`.
  * Every chain ends at `themes/base`, the structural markup layer with the
- * neutral `omega-*` vocabulary (#177); themes are skins over it.
+ * neutral `omega-*` vocabulary; themes are skins over it.
  * @param {object} options
  * @param {string} [options.activeTheme] - theme id (default 'classy')
  * @param {string} [options.consumerDir] - consumer root to probe for local themes

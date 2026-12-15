@@ -1,17 +1,13 @@
 /**
- * AI providers for the translation engine — `claude` (default; rides the
- * locally-installed Claude Code via @anthropic-ai/claude-agent-sdk, so no API
- * key is needed) and `chatgpt` (OpenAI Responses API via native fetch;
- * requires OPENAI_API_KEY). Both expose the same contract:
+ * AI providers for the translation engine: `claude` (default; the local Claude Code
+ * install, no API key) and `chatgpt` (needs OPENAI_API_KEY). Both answer
  *   provider.send({ system, user }) → Promise<{ text, usage }>
  * where usage is { input, output } token counts (zeros when unreported).
  *
- * The Agent SDK is lazy-required, so it is only touched when a claude call
- * actually happens, and devkit itself stays dependency-free here. It resolves
- * from whoever installed it: @omega.js/extension declares it, @omega.js/web
- * does NOT (#37: translation is opt-in and the SDK is heavy, so a web brand
- * that enables translation installs it in the target). When it is absent, the
- * call fails loud with the install command instead of skipping translation.
+ * The Agent SDK is lazy-required and resolves from whoever installed it:
+ * @omega.js/extension declares it, @omega.js/web does NOT (translation is opt-in and
+ * the SDK is heavy), so a web brand installs it in the target. Absent, the call
+ * fails loud with the install command.
  */
 
 const PROVIDERS = ['claude', 'chatgpt'];
@@ -29,10 +25,12 @@ const DEFAULT_MODELS = {
  * @param {string} [options.provider] - 'claude' (default) or 'chatgpt'
  * @param {string} [options.model] - model override (default per provider)
  * @param {Function} [options.fetchFn] - fetch override (tests)
+ * @param {object} [options.env] - what its send reads the key and the timeout from, and runs Claude in (default: process.env)
  * @returns {{ name: string, model: string, send: Function }}
  */
 function resolveProvider(options) {
   options = options || {};
+  const { env = process.env, fetchFn } = options;
   const name = options.provider || 'claude';
 
   if (!PROVIDERS.includes(name)) {
@@ -41,8 +39,8 @@ function resolveProvider(options) {
 
   const model = options.model || DEFAULT_MODELS[name];
   const send = name === 'claude'
-    ? (message) => sendClaude(model, message)
-    : (message) => sendChatgpt(model, message, options.fetchFn);
+    ? (message) => sendClaude(model, message, { env })
+    : (message) => sendChatgpt(model, message, { env, fetchFn });
 
   return { name, model, send };
 }
@@ -51,9 +49,10 @@ function resolveProvider(options) {
  * Send one prompt through the local Claude Code install (Agent SDK).
  * @param {string} model - model name/alias
  * @param {{ system: string, user: string }} message
+ * @param {object} options - `env`, as resolveProvider takes it
  * @returns {Promise<{ text: string, usage: { input: number, output: number } }>}
  */
-async function sendClaude(model, message) {
+async function sendClaude(model, message, { env }) {
   let query;
   try {
     ({ query } = require('@anthropic-ai/claude-agent-sdk'));
@@ -64,17 +63,12 @@ async function sendClaude(model, message) {
   let text = '';
   const usage = { input: 0, output: 0 };
 
-  // Hermetic single-shot: settingSources [] keeps the user's CLAUDE.md/hooks
-  // out of the session (they pollute mechanical output), the system prompt
-  // replaces the CLI persona, and no maxTurns cap — a plain reply already
-  // counts as the final turn and a cap of 1 reports error_max_turns.
-  //
-  // Subscription-only by contract: this provider rides the local Claude
-  // Code install's own login. A stray ANTHROPIC_API_KEY anywhere in the
-  // env cascade would silently flip the SDK to API-credit billing — the
-  // child env hides it so the subscription is the ONLY auth path.
-  const env = { ...process.env };
-  delete env.ANTHROPIC_API_KEY;
+  // Hermetic: settingSources [] keeps the user's CLAUDE.md and hooks out. No maxTurns
+  // cap: a cap of 1 reports error_max_turns on a plain reply. Subscription-only by
+  // contract: a stray ANTHROPIC_API_KEY would silently flip the SDK to API-credit
+  // billing, so the child env hides it.
+  const childEnv = { ...env };
+  delete childEnv.ANTHROPIC_API_KEY;
 
   const consume = async () => {
     for await (const event of query({
@@ -84,7 +78,7 @@ async function sendClaude(model, message) {
         allowedTools: [],
         settingSources: [],
         systemPrompt: message.system,
-        env,
+        env: childEnv,
       },
     })) {
       if (event.type === 'assistant' && event.message?.content) {
@@ -111,19 +105,15 @@ async function sendClaude(model, message) {
 
   // Hard per-call ceiling — a stalled SDK call fails loud and fast instead
   // of hanging the caller (OMEGA_TRANSLATE_TIMEOUT_MS overrides; tests use it)
-  const timeoutMs = Number(process.env.OMEGA_TRANSLATE_TIMEOUT_MS || 240000);
+  const timeoutMs = Number(env.OMEGA_TRANSLATE_TIMEOUT_MS || 240000);
   let timer = null;
   try {
     await Promise.race([
       consume(),
       new Promise((resolve, reject) => {
-        // NOT unref'd on purpose: the finally-clearTimeout already stops a
-        // settled call from holding the process, and an unref'd watchdog
-        // lets a stalled SDK call with no other live handles drain the
-        // event loop and exit SILENTLY before the timer can fire — the
-        // exact opposite of failing loud (and a test-run flake: the
-        // stalled-call test was cancelled whenever nothing else kept the
-        // loop alive for the 80ms window).
+        // NOT unref'd on purpose: with no other live handle, a stalled SDK call would
+        // drain the event loop and exit SILENTLY before the timer can fire. The
+        // finally-clearTimeout already stops a settled call from holding the process.
         timer = setTimeout(() => reject(new Error(`Claude translate call exceeded ${Math.round(timeoutMs / 1000)}s — a stalled SDK call (often the session limit); wait for the window to reset or build with --cached-only.`)), timeoutMs);
       }),
     ]);
@@ -138,11 +128,11 @@ async function sendClaude(model, message) {
  * Send one prompt through the OpenAI Responses API.
  * @param {string} model - model name
  * @param {{ system: string, user: string }} message
- * @param {Function} [fetchFn] - fetch override (tests)
+ * @param {object} options - `env` and `fetchFn`, as resolveProvider takes them
  * @returns {Promise<{ text: string, usage: { input: number, output: number } }>}
  */
-async function sendChatgpt(model, message, fetchFn) {
-  const apiKey = process.env.OPENAI_API_KEY;
+async function sendChatgpt(model, message, { env, fetchFn }) {
+  const apiKey = env.OPENAI_API_KEY;
   if (!apiKey) {
     throw new Error('The chatgpt translation provider requires OPENAI_API_KEY in the environment (.env cascade) — or use the default "claude" provider (local Claude Code, no key).');
   }

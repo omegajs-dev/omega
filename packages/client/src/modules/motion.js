@@ -12,7 +12,7 @@
  */
 
 import { applyStagger } from './reveal-stagger.js';
-import { whenSettled, replaceChildren } from './dom.js';
+import { pageDocument, whenSettled, replaceChildren } from './dom.js';
 
 const REDUCED_QUERY = '(prefers-reduced-motion: reduce)';
 const COUNTUP_DURATION = 1200;
@@ -700,7 +700,7 @@ function createMotion() {
    * Scan the document and observe it for inserted motion targets. Idempotent.
    * @param {Document} [doc] - Defaults to the global document.
    */
-  const start = (doc = typeof document !== 'undefined' ? document : null) => {
+  const start = (doc = pageDocument()) => {
     if (!doc || started) {
       return;
     }

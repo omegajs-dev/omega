@@ -89,7 +89,7 @@ function getTests(context) {
     new LegacyTestsCleanupTest(context),
   ];
 
-  if (!isCustomProject(context.main.firebaseProjectPath)) {
+  if (!isCustomProject(context.main.firebaseProjectPath, { env: context.main.env })) {
     return tests;
   }
 

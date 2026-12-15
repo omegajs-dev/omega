@@ -6,7 +6,7 @@
 const path = require('path');
 const assert = require('node:assert/strict');
 const { describe, inApp } = require('@omega.js/desktop/test');
-const { withEnv } = require('../../../dist/vendor/devkit/test/with-env.js');
+const { ownEnv } = require('../../../dist/vendor/devkit/test/with-env.js');
 
 describe('fontawesome (main)', () => {
   inApp('main', ({ test, steps, omega, scratchDir }) => {
@@ -87,29 +87,27 @@ describe('fontawesome (main)', () => {
       );
 
       const savedRoots = fa._roots;
-      return withEnv({ OMEGA_FONTAWESOME_ROOT: brandRoot }, () => {
-        try {
-          fa._roots = fa._resolveRoots();
-          fa._cache.clear();
-          fa._aliasMap = null;
+      try {
+        fa._roots = fa._resolveRoots({ env: ownEnv({ OMEGA_FONTAWESOME_ROOT: brandRoot }) });
+        fa._cache.clear();
+        fa._aliasMap = null;
 
-          return {
-            firstRoot: fa._roots[0],
-            brandRoot,
-            // the brand-only glyph resolves from the env root...
-            brandGlyph: fa.get('omega-test-glyph').includes('<svg'),
-            // ...while icons the brand set lacks still come from the free floor,
-            // and aliases still resolve (metadata falls through too).
-            freePlay: fa.has('play'),
-            freeAlias: fa.has('search'),
-          };
-        } finally {
-          fa._roots = savedRoots;
-          fa._cache.clear();
-          fa._aliasMap = null;
-          jetpack.remove(brandRoot);
-        }
-      });
+        return {
+          firstRoot: fa._roots[0],
+          brandRoot,
+          // the brand-only glyph resolves from the env root...
+          brandGlyph: fa.get('omega-test-glyph').includes('<svg'),
+          // ...while icons the brand set lacks still come from the free floor,
+          // and aliases still resolve (metadata falls through too).
+          freePlay: fa.has('play'),
+          freeAlias: fa.has('search'),
+        };
+      } finally {
+        fa._roots = savedRoots;
+        fa._cache.clear();
+        fa._aliasMap = null;
+        jetpack.remove(brandRoot);
+      }
     }), ({ firstRoot, brandRoot, brandGlyph, freePlay, freeAlias }) => {
       assert.strictEqual(firstRoot, brandRoot);
       assert.strictEqual(brandGlyph, true);

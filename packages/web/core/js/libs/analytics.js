@@ -1,39 +1,13 @@
 /**
- * The web host of the analytics facade — the ONE way a page counts anything
- * ([#328](https://github.com/Omega-JS-Stack/omega/issues/328), stage E).
+ * The web host of the analytics facade, the ONE way a page counts anything
+ * (docs/shared/analytics.md). It supplies what only a page can: the guarded
+ * transport, the consent record read LIVE, and the captured attribution. A call
+ * site names a CATALOG event, never a provider.
  *
- * `@omega.js/analytics` owns the catalog, the per-provider adapters and the
- * guarded browser transport ([docs/shared/analytics.md](../../../../../docs/shared/analytics.md)).
- * What lives HERE is the part only a page can supply — the host's three seams:
- *
- *   transport  the package's browser transport: the page's own gtag/fbq/ttq,
- *              each guarded, so a blocked provider is a silent no-op (#306)
- *   consent    the banner's record (`libs/tracking-consent.js`), read LIVE, so
- *              a visitor who accepts mid-session is counted from that moment
- *   context    the captured attribution (#384) flattened into what the adapters
- *              read, plus `runtime: 'web'`
- *
- * `environment` is NOT set here: @omega.js/client injects it at init from the
- * brand's own `config.environment`, which is the one seam that knows.
- *
- * The package is reached through @omega.js/client, never as a bare specifier:
- * `@omega.js/analytics` is private and never publishes, so it exists in a
- * consumer install only as the copy vendored into the client's dist — and the
- * client is a real runtime dependency of every framework (HARD RULE 3).
- *
- * Call sites speak CANONICAL and nothing else:
- *
- *   event('add_to_cart', { currency: 'USD', value: 19, items: [...] });
- *
- * The old guarded wrappers (trackGoogle/trackMeta/trackTikTok) are gone with
- * the rewire: a call site that names a provider is a call site that can drift
- * from the catalog.
- *
- * IDENTITY is the one thing that is not an event — it has no catalog entry
- * because it is a setting the events after it inherit — so it stays here, in
- * the one module already allowed to name the page globals, guarded the same way.
- * GA4's `user_id` is the exception: @omega.js/client owns that one key on every
- * runtime, so nothing below writes it (see `identify()`).
+ * Reach the package through @omega.js/client, never as a bare specifier:
+ * `@omega.js/analytics` never publishes, so a consumer install holds it only as
+ * the copy vendored into the client's dist. Identity is a setting, not an event,
+ * so it lives here too; GA4's `user_id` alone is @omega.js/client's.
  */
 import omega from '@omega.js/web/runtime';
 
@@ -50,11 +24,10 @@ const CAMPAIGN_PARAMS = {
   content: 'utm_content',
 };
 
-// The ad platforms' own cookies, and the attribution key each rides under. They
-// are written by the platform pixels, so they are read FRESH at fire time and
-// never persisted — a stale `_fbc` would match the wrong click. The BROWSER
-// only ever sends real cookies; constructing one from a click id is the
-// server's half of the deal (@omega.js/backend's match-data.js).
+// The ad platforms' own cookies, and the attribution key each rides under. Read
+// FRESH at fire time and never persisted: a stale `_fbc` would match the wrong
+// click. The browser only ever sends real cookies; building one from a click id
+// is the server's half (@omega.js/backend's match-data.js).
 export const PLATFORM_COOKIES = { _fbc: 'fbc', _fbp: 'fbp', _ttp: 'ttp' };
 
 let configured = false;
@@ -131,21 +104,12 @@ export function event(name, params = {}, options = {}) {
 /**
  * Attach the signed-in identity to everything counted after it.
  *
- * Not an event: each provider takes an identity SETTING that its later events
- * inherit — GA4's `set`, the Meta Pixel's advanced-matching `init`, TikTok's
- * `identify`. Every call is guarded on its own global, because a blocker takes
- * one provider without touching the others (#306).
- *
- * `external_id` is each platform's own key, matched on their side, and each one
- * takes the shape its spec asks for: Meta the RAW uid, TikTok the SHA-256 of
- * that same uid ([#410](https://github.com/Omega-JS-Stack/omega/issues/410)).
- * GA4's `user_id` is a different contract — one id per person across every
- * surface — and @omega.js/client is its single owner.
+ * Each call is guarded on its own global, because a blocker takes one provider
+ * without touching the others. Never await it in production: an auth transition
+ * must not wait on a digest.
  *
  * @param {object|null} user - The signed-in user (`{ uid, email, phoneNumber }`), or null.
- * @returns {Promise<void>} Resolves once the pixels have been told. Nothing
- *   awaits it in production — an auth transition must never wait on a digest —
- *   and a digest that cannot be computed resolves quietly rather than raising.
+ * @returns {Promise<void>} Resolves once the pixels have been told, even when a digest failed.
  */
 export function identify(user) {
   configureAnalytics();
@@ -159,12 +123,10 @@ export function identify(user) {
 
   const email = user?.email;
 
-  // GA4's `user_id` is NOT set here: @omega.js/client's `setUserId()` owns it
-  // and sends the DERIVED id (`uuidv5(uid, namespace)`) — the same value the
-  // backend's Measurement Protocol and the desktop singleton emit for this
-  // account. Both run on this page off the same auth transition, so a raw uid
-  // written here would simply be the last writer, and GA4 would hold an id no
-  // other surface ever sends. The user PROPERTIES are ours alone.
+  // GA4's `user_id` is NEVER set here: @omega.js/client's `setUserId()` sends the
+  // DERIVED id every other surface sends. Both run off the same auth transition,
+  // so a raw uid written here could win, and GA4 would hold an id no other
+  // surface ever sends.
   if (typeof gtag === 'function') {
     gtag('set', {
       user_properties: {
@@ -177,37 +139,16 @@ export function identify(user) {
 }
 
 /**
- * The pixels' half of the identity: every match key SHA-256, and `external_id`
- * in whichever shape its platform's own spec asks for.
- *
- * The hashing rules are the shared package's (`@omega.js/analytics/identity`),
- * not this file's, so a normalization rule has one home to change. They are PER
- * PROVIDER on purpose: Meta's advanced matching hashes a phone as bare digits,
- * TikTok's pixel hashes E.164 — the same number, two digests, and sending either
- * one's key to the other matches nobody.
- *
- * Against the SERVER's match data (@omega.js/backend's
- * `libraries/analytics/match-data.js`) every digest agrees exactly: the email
- * always did, and the phone converged when the server took each platform's own
- * normalization ([#392](https://github.com/Omega-JS-Stack/omega/issues/392)).
- *
- * `external_id` is per provider too, verified against the live specs
- * ([#410](https://github.com/Omega-JS-Stack/omega/issues/410)). TikTok's Events
- * API REQUIRES it hashed, so this half hashes the same uid the same way the
- * server does and the two still meet. Meta only RECOMMENDS hashing and its own
- * Pixel example passes a bare id, so Meta keeps the raw uid — which is not a
- * leak: it is Meta's own key, matched on their side, and it is the exact string
- * the server sends as `identity.externalId`.
- *
- * Consent needs no gate here: a pixel exists on the page only after a marketing
- * grant loaded it (`core/js/core/analytics-loader.js`), so the `typeof` guards
- * below already carry the visitor's answer.
+ * The pixels' half of the identity. Each key takes the shape its platform asks
+ * for, and the server's match data sends the same values: a phone hashes as bare
+ * digits for Meta and as E.164 for TikTok, and `external_id` is the raw uid for
+ * Meta and its SHA-256 for TikTok. One platform's key sent to the other matches
+ * nobody. No consent gate: a pixel only exists after a marketing grant.
  *
  * @param {string} userId - The raw uid.
  * @param {string} [email] - The account's email address.
  * @param {string} [phone] - Auth's `phoneNumber` (E.164), when the account has one.
- * @returns {Promise<void>} An identity that cannot be HASHED identifies nobody
- *   and says nothing about it, the same silence a blocked global gets (#306).
+ * @returns {Promise<void>} Resolves even when nothing could be hashed.
  */
 async function identifyPixels(userId, email, phone) {
   const { sha256, normalizeEmail, normalizeExternalId, metaPhone, tiktokPhone } = analytics.identity;
@@ -228,19 +169,14 @@ async function identifyPixels(userId, email, phone) {
 
     Object.assign(keys, { emailHash, metaPhoneHash, tiktokPhoneHash, tiktokExternalIdHash });
   } catch (e) {
-    // A digest that REFUSED. The quieter path is the common one and never lands
-    // here: on an insecure origin there is no `crypto.subtle` at all, and the
-    // shared `sha256()` answers null rather than throwing (#306). Both paths
-    // cost the HASHED keys and neither costs the identity — see the `||` on
-    // TikTok's `external_id` below, which covers them together.
+    // A digest that REFUSED. On an insecure origin there is no `crypto.subtle` and
+    // `sha256()` answers null without throwing. Both paths cost only the HASHED
+    // keys: the `||` on TikTok's `external_id` below covers them.
   }
 
-  // A digest that could not be computed, by either path, costs the hashed keys
-  // and nothing more: `external_id` still goes as the raw uid — Meta's own
-  // shape, and one TikTok's pixel documents as accepted ("Unhashed or hashed
-  // SHA-256") — because an identity carrying only external_id is worth more
-  // than one nobody ever sent, the same call the server's match data makes when
-  // it has nothing else to send.
+  // With no digest, `external_id` still goes as the raw uid: Meta's own shape, and
+  // one TikTok's pixel documents as accepted. An identity with only external_id is
+  // worth more than one nobody ever sent.
 
   // Meta's advanced matching is re-`init`ed with the match keys; the pixel id
   // is the same one the consent-gated loader initialized with.

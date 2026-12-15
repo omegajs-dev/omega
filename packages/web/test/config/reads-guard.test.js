@@ -61,12 +61,10 @@ const CONFIG_TIME_MODULES = [
   { file: 'decisions.js', snippets: [] },
   {
     file: 'limit-collections.js',
-    // The ONE module that must keep reading directly: collectionDocuments
-    // walks the brand's content dirs (_posts, _team, …) recursively, and the
-    // helper would record them as config-RESET targets — every post edit
-    // would rebuild the whole config, which is the exact opposite of what a
-    // limited dev build is for. The sample is a boot-time choice; a brand
-    // that adds a document restarts.
+    // The ONE module that must keep reading directly: collectionDocuments walks
+    // the brand's content dirs, and the helper would record them as config-RESET
+    // targets, so every post edit would rebuild the whole config. The sample is a
+    // boot-time choice; a brand that adds a document restarts.
     functions: ['collectionDocuments'],
   },
 ];

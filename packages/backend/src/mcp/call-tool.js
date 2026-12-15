@@ -1,15 +1,9 @@
 /**
- * MCP Tool Call (both transports)
- *
- * Runs one tools/call for handler.js (HTTP) and index.js (stdio), which have
- * already checked the tool exists and is visible to the caller's role:
- * - A consumer handler tool runs in-process with `{ ctx, omega, user, params }`:
- *   the request's Context and the caller it resolved (a `User`)
- * - Every other tool is a route, called over HTTP through the BEMClient built
- *   with the caller's token
- *
- * Either answer becomes the MCP text content; a throw becomes an isError result
- * naming the tool.
+ * MCP tool call, for handler.js (HTTP) and index.js (stdio): the CALLER has already
+ * checked the tool exists and is visible to this role. A consumer handler tool runs
+ * in-process with `{ ctx, omega, user, params }`; every other tool is a route,
+ * called over HTTP with the caller's token. Either answer becomes the MCP text
+ * content, and a throw becomes an isError result naming the tool.
  */
 
 /**

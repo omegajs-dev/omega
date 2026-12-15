@@ -25,9 +25,9 @@ const { ensureTargetOffline } = require('../lib/_ensure-target-offline.js');
 const { stageFunctions } = require('../../dist/cli/utils/stage-functions.js');
 const { getTests } = require('../../dist/cli/commands/setup-tests/index.js');
 require('../../dist/vendor/devkit/test/temp-home.js');
-const { describe, test, mkTmp, withEnv, captureConsole, VERB_TIMEOUT } = require('@omega.js/backend/test');
+const { describe, test, mkTmp, ownEnv, captureConsole, VERB_TIMEOUT, VERB_CASE_TIMEOUT } = require('@omega.js/backend/test');
 const { backendTarget, runVerb } = require('../lib/_backend-target.js');
-const { recordTools } = require('../lib/_recorded-tools.js');
+const { recordTools, NO_RECORDED_TOOLS } = require('../../dist/vendor/devkit/test/recorded-tools.js');
 
 const OMEGA_PATH = require.resolve('../../dist/omega/index.js');
 const Context = require('../../dist/omega/context.js');
@@ -53,12 +53,13 @@ function targetDir({ projectType }) {
   return dir;
 }
 
-/** A `main` shaped like the CLI's, pointed at a fixture target. */
-function fakeMain(dir, argv = {}) {
+/** A `main` shaped like the CLI's, pointed at a fixture target, on an env of the case's own. */
+function fakeMain(dir, argv, env) {
   return {
     firebaseProjectPath: dir,
     argv: { _: [], ...argv },
     options: {},
+    env,
     testCount: 0,
     testTotal: 0,
   };
@@ -67,9 +68,9 @@ function fakeMain(dir, argv = {}) {
 /** Run a command over stand-in cloud tools, with console.log/error captured and what it ran of those tools in `shell`. */
 async function runCommand(t, CommandClass, dir, argv) {
   const lines = captureConsole(t, ['log', 'error']);
-  const ran = recordTools(t);
+  const { env, ran } = recordTools({ firebase: {}, gcloud: {}, gh: {} });
 
-  const exitCode = await new CommandClass(fakeMain(dir, argv)).execute();
+  const exitCode = await new CommandClass(fakeMain(dir, argv, env)).execute();
   return { output: lines.join('\n'), shell: ran(), exitCode };
 }
 
@@ -95,24 +96,22 @@ function setupCheckNames(dir) {
 }
 
 /**
- * Boot a REAL Omega instance against a fixture target, with every required env key
- * present so the boot guard passes. The boot is the test-runner boot
- * (`runnerHost: true`); an option passed in still wins.
+ * Boot a REAL Omega instance against a fixture target, on an env of its own that
+ * holds every required key, so the boot guard passes. The boot is the test-runner
+ * boot (`runnerHost: true`); an option passed in still wins.
  */
 function bootOmega(dir, options = {}) {
   const required = baseMissingKeys({}, { target: 'backend', verb: 'start' })
     .map(({ key }) => [key, process.env[key] || 'fixture-value']);
 
-  return withEnv(Object.fromEntries(required), () => {
-    delete require.cache[OMEGA_PATH];
-    const { Omega } = require(OMEGA_PATH);
+  delete require.cache[OMEGA_PATH];
+  const { Omega } = require(OMEGA_PATH);
 
-    try {
-      return new Omega().initialize({ cwd: dir, runnerHost: true, ...options });
-    } finally {
-      delete require.cache[OMEGA_PATH];
-    }
-  });
+  try {
+    return new Omega().initialize({ cwd: dir, runnerHost: true, env: ownEnv(Object.fromEntries(required)), ...options });
+  } finally {
+    delete require.cache[OMEGA_PATH];
+  }
 }
 
 // The process services a consumer's routes reach for on the instance, and the
@@ -168,7 +167,7 @@ describe("Backend custom-server mode: the config switch, the boot, and the Fireb
     assert.ok(instance.firebase.functions);
   });
 
-  test('omega deploy refuses in custom mode: nothing is staged, nothing reaches firebase', async (t) => {
+  test('omega deploy refuses in custom mode: nothing is staged, nothing reaches firebase', { skip: NO_RECORDED_TOOLS }, async (t) => {
     const dir = targetDir({ projectType: 'custom' });
     const run = await runCommand(t, DeployCommand, dir);
 
@@ -179,7 +178,7 @@ describe("Backend custom-server mode: the config switch, the boot, and the Fireb
     assert.strictEqual(fs.existsSync(path.join(dir, 'dist')), false, 'the refusal comes BEFORE staging');
   });
 
-  test('every Firebase-only verb refuses in custom mode, each naming its replacement lane', async (t) => {
+  test('every Firebase-only verb refuses in custom mode, each naming its replacement lane', { skip: NO_RECORDED_TOOLS }, async (t) => {
     const dir = targetDir({ projectType: 'custom' });
     assert.deepStrictEqual(Object.keys(FIREBASE_ONLY_VERBS).sort(), ['deploy', 'dev', 'emulator', 'serve'], 'the refused verbs live in ONE table');
 
@@ -193,7 +192,7 @@ describe("Backend custom-server mode: the config switch, the boot, and the Fireb
     }
   });
 
-  test('omega test runs the discovered suites with no boot', { timeout: VERB_TIMEOUT }, async () => {
+  test('omega test runs the discovered suites with no boot', { timeout: VERB_CASE_TIMEOUT }, async () => {
     // No emulator, no hosting health check, no seeded accounts: the runner
     // goes straight to the project's suites, which pass or fail on their own
     const dir = backendTarget({
@@ -207,7 +206,7 @@ describe("Backend custom-server mode: the config switch, the boot, and the Fireb
     assert.doesNotMatch(run.output, /rules roles/, 'no account setup');
   });
 
-  test('a project _init.js setup runs once, before the first case, with the runner context', { timeout: VERB_TIMEOUT }, async () => {
+  test('a project _init.js setup runs once, before the first case, with the runner context', { timeout: VERB_CASE_TIMEOUT }, async () => {
     // The setup writes a marker; the case copies what it found to seen.json,
     // so the marker's presence is read at case time, not after the run.
     // Both stay inside the target's own test/ folder.
@@ -248,7 +247,7 @@ describe("Backend custom-server mode: the config switch, the boot, and the Fireb
     assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'test', 'init-marker.json'), 'utf8')).count, 1, 'and once in the whole run');
   });
 
-  test('a project _init.js that throws on load fails the run naming it, and no case runs', { timeout: VERB_TIMEOUT }, async () => {
+  test('a project _init.js that throws on load fails the run naming it, and no case runs', { timeout: VERB_CASE_TIMEOUT }, async () => {
     const dir = backendTarget({
       'test/_init.js': "throw new Error('broken init');\nexport default () => ({});\n",
       'test/probe/never.test.js': [
@@ -350,7 +349,7 @@ describe("Backend custom-server mode: the config switch, the boot, and the Fireb
     }
   });
 
-  test('omega build is unchanged: a custom backend stages src/ into dist/', async (t) => {
+  test('omega build is unchanged: a custom backend stages src/ into dist/', { skip: NO_RECORDED_TOOLS }, async (t) => {
     const dir = targetDir({ projectType: 'custom' });
     const run = await runCommand(t, BuildCommand, dir);
 

@@ -1,14 +1,14 @@
 /**
- * skill-claims tests — the omega plugin's skills are routers: they name repo
+ * skill-claims tests: the omega plugin's skills are routers: they name repo
  * paths, sibling skills, packages, and CLI verbs. Every such name is a CLAIM
  * about the repo, and a claim that no longer holds sends a session to a file
  * that is not there. This checks each claim against the live tree.
  *
  * Two layers: fixture self-tests (synthetic skill text carrying a claim that
- * does NOT hold — the proof the checker can go red), then a live scan over
+ * does NOT hold, the proof the checker can go red), then a live scan over
  * every real SKILL.md.
  *
- * Run: node --test scripts/skill-claims.test.js
+ * Run: npm test -- scripts/skill-claims.test.js
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
@@ -78,10 +78,8 @@ function packageNames() {
 }
 
 // Every framework CLI dispatches to a command file, so the command directories
-// ARE the verb surface: the router frameworks resolve commands/<name>.js, and
-// backend's if-chain instantiates one class per cli/commands/<name>.js. The
-// router frameworks also carry an alias table (`i`, `serve`, `out`), read from
-// the live module rather than scraped from its source.
+// ARE the verb surface. The router frameworks also carry an alias table (`i`,
+// `serve`, `out`), read from the live module rather than scraped from its source.
 const COMMAND_DIRS = [
   path.join(ROOT, 'packages', 'web', 'src', 'commands'),
   path.join(ROOT, 'packages', 'desktop', 'src', 'commands'),

@@ -76,7 +76,7 @@ JSON5: comments, trailing commas, unquoted keys, single quotes all allowed.
                  startup: { mode, openAtLogin: { enabled, mode } },
                  protocol: { singleInstance },   // singleInstance: unset reads as true; false skips the single-instance lock for a CLI-shaped app
                  releases, remoteConfig: { enabled, url }, remoteScripts, restartManager },   // platforms: what this app SHIPS plus each platform's install knobs (#867): `platforms.<mac|windows|linux>.formats.<dmg|nsis|deb|appimage|snap>`, presence = enabled, `false` drops a default, per-format settings inside the format (see "The shipping declaration" below)
-    extension: { type: 'extension', platforms: { chrome, firefox, edge }, categories, listings },   // platforms: the SAME shipping declaration the desktop target carries (#867): `platforms.<chrome|firefox|edge>.formats.<zip|store>`, where the zip rides the release and the store is published to. categories: the AMO slugs a FIRST Firefox publish lists the add-on under (#884), default ['alerts-updates'] and validated against AMO's own set; the Firefox lane sends them with the summary (brand.description, cut to 250) and the target package.json `license` (UNLICENSED lists as all-rights-reserved). listings: per store, the `id` the store knows this extension by (#893: chrome/firefox/edge; the firefox one IS the manifest's gecko id) plus the `url` and `state` the site's /extension page reads (see "The site global" below)
+    extension: { type: 'extension', platforms: { chrome, firefox, edge }, categories, listings },   // platforms: the SAME shipping declaration the desktop target carries (#867): `platforms.<chrome|firefox|edge>.formats.<zip|store>`, where the zip rides the release and the store is published to. categories: the AMO slugs a FIRST Firefox publish lists the add-on under (#884), default ['alerts-updates'] and validated against AMO's own set; the Firefox lane sends them with the summary (brand.description, cut to 250) and the target package.json `license` (UNLICENSED lists as all-rights-reserved). listings: per store, the `id` the store knows this extension by (#893: chrome/firefox/edge; the firefox one IS the manifest's gecko id), chrome's `publisher` (the account that owns the item), plus the `url` and `state` the site's /extension page reads (see "The site global" below)
     mobile:    { type: 'mobile' /* RESERVED: MAM parked */ },
     community: { type: 'web', url: 'https://community.acme.com' },   // a SECOND web target → targets/community
     api:       { type: 'custom' },   // a target no framework owns (#603): the manager drives it entirely through its own package.json scripts; see "Custom targets" below
@@ -330,8 +330,8 @@ targets: {
   format IS (`kind: 'asset'`, a file on the brand's releases repo with an `ext`; or
   `kind: 'store'`, a publish), the env keys it cannot ship without (`requires`) and the
   per-listing config paths a store needs before it can accept an upload (`listing`, the
-  `listings.<browser>.id` of [#893](https://github.com/Omega-JS-Stack/omega/issues/893)),
-  and, for a store, the `label` and `console` page a human creates that listing on.
+  `listings.<browser>.id` of [#893](https://github.com/Omega-JS-Stack/omega/issues/893), and
+  for Chrome `listings.chrome.publisher`), and a store's `label` and `console` page.
   Everything derives from it: the electron-builder target lists, the site's
   `/download/<platform>/<format>` links and their versionless asset names, the manage
   walk's per-brand list of ship credentials and its Enter-to-open ask, and the manual step
@@ -342,6 +342,7 @@ targets: {
   `listings.firefox.id` by the extension's local scaffold (never by a publish, which runs on
   a throwaway checkout). Chrome and Edge assign theirs in a dashboard, so those two are
   the ids the walk asks for, with a "not yet" skip.
+  - Chrome's API addresses an item under the account that owns it, so the walk asks for that publisher ID as well.
 - **`requires` names ENV keys, and the env schema owns them.** A key with a `requiredWhen`
   applies only when that rule holds, so the Windows nsis format asks for the credentials of
   the strategy the brand actually signs with and no other's. The rules read what the target
@@ -599,13 +600,11 @@ over it.
 - **A RELOAD honors edits, because ownership is remembered**
   ([#724](https://github.com/Omega-JS-Stack/omega/issues/724)). After a boot load every key
   is "already set", so presence can no longer tell a shell value from a file value — which
-  is why `loadEnv` alone can never deliver an edit. The first chain load in a process
-  snapshots what `process.env` carried before any file was read (shell-owned, forever) and
-  records what each file layer delivers (file-owned). `reloadEnv(startDir, options?)` drops
-  the file-owned keys, then loads again: a NEW key and an EDITED value both land, a key
-  dropped from the file is dropped from the process, and a shell-set value is never touched.
-  The dev lanes' `.env` watchers ([#681](https://github.com/Omega-JS-Stack/omega/issues/681))
-  are its one caller.
+  is why `loadEnv` alone can never deliver an edit.
+  - The first chain load into an env object snapshots what it carried before any file was read (shell-owned, forever) and records what each file layer delivers (file-owned).
+  - The record is kept per env object, so two loads into two objects (the [`env` option](#the-env-option)) never touch each other's keys.
+  - `reloadEnv(startDir, options?)` drops the file-owned keys, then loads again: a NEW key and an EDITED value both land, a key dropped from the file is dropped from the object, and a shell-set value is never touched.
+  - The dev lanes' `.env` watchers ([#681](https://github.com/Omega-JS-Stack/omega/issues/681)) are its one caller.
 - **Empty file values never claim a key (cp95a, friction #20)**: `KEY=` / `KEY=""` in any
   `.env` FILE means "documented here, value supplied by another layer" — a scaffolded local
   file full of placeholders can't shadow the brand root's real values. Only the shell can
@@ -892,7 +891,7 @@ nothing migrates).
 | Key | Owner | Read by | Asked at |
 |---|---|---|---|
 | `OPENAI_API_KEY` | `backend` | Contact inference, content + newsletter generation, the `chatgpt` translation provider | `manage` — the `ai` service's setup gate |
-| `ANTHROPIC_API_KEY` | `backend` | The backend's Anthropic provider (SVG generation, tool loops) | `manage` — the `ai` service's setup gate |
+| `ANTHROPIC_API_KEY` | `backend` | The backend's Anthropic provider, on any call that names it (no newsletter step does by default) | `manage` — the `ai` service's setup gate |
 
 - **The company-wide fallback is the COMPANY LAYER, never a second key** (Ian
   2026-08-27). The legacy pair (`BACKEND_MANAGER_OPENAI_API_KEY`, then
@@ -929,6 +928,8 @@ framework's `omega` instance and build module. It requires NOTHING, so it is bun
 artifacts (the desktop renderer, every extension bundle) and vendored into
 `@omega.js/client`, which reaches the same four through its own methods.
 
+- All four calls take the [`env` option](#the-env-option): `getEnvironment({ env })` reads that object in place of `process.env`.
+
 **ONE INPUT.** On Node it is `process.env.OMEGA_ENVIRONMENT`. In a browser
 context, which can read neither env nor files, it is `config.environment`, the
 build fact every surface already bakes into `OMEGA_BUILD_JSON.config`
@@ -941,7 +942,7 @@ terminal sniffing.
 environment is how a dev build ships as production and how a production build talks
 to an emulator, and both failures stay silent until a user finds them.
 
-**`setEnvironment(value)` is the only writer in a running process**, so a fourth
+**`setEnvironment(value, { env }?)` is the only writer in a running process**, so a fourth
 word can never reach the variable. A lane that spawns a child names it instead in
 the child env object it builds, as a literal one of the three. Who names it, and
 with what:
@@ -1043,7 +1044,7 @@ byte-identical to the pre-N7 behavior (no bumping, no artifacts).
   at USE time, never cached: the file appears when the backend boots and changes when it
   restarts.
 - **Env channel** — `portsToEnv(ports)` → `OMEGA_<NAME>_PORT` vars injected into spawned
-  children; `envPort(name)` reads one, `envPorts(env)` reads the whole map back out.
+  children; `envPort(name, { env }?)` reads one, `envPorts({ env }?)` reads the whole map back out.
   The name (`envName()`) and the positive-integer check (`parsePort()`) live in the
   browser-safe `src/dev-facts.js`, re-exported here, so the browser chain below reads
   env the same way.
@@ -1088,8 +1089,8 @@ byte-identical to the pre-N7 behavior (no bumping, no artifacts).
   `company.url` is a production concept, and dev deliberately makes no live server
   hits (ratified, Ian 2026-08-03, [#34](https://github.com/Omega-JS-Stack/omega/issues/34)).
 - **The local port chain**: `@omega.js/client/modules/dev-ports.js` is its ONE home,
-  browser-safe and instance-free. It reads `OMEGA_<NAME>_PORT` (Node-side contexts
-  only), then the `dev.ports` map it is given, then throws `devFactMissing()` naming the
+  browser-safe and instance-free. It reads `OMEGA_<NAME>_PORT` (the `env` option, else
+  `process.env` where there is one), then the `dev.ports` map it is given, then throws `devFactMissing()` naming the
   caller's writer, and it builds the local URLs on that port with one host rule: the
   mkcert proxy (`https`) answers `https://localhost:<port>`, the name its certificate
   carries, and every plain-http emulator (the `hosting` API, functions, auth) answers
@@ -1280,6 +1281,18 @@ gate enforces) and **a perk value on a counted feature** (the gate would read it
 so the plan advertises the feature and every call refuses it). It also fails a value on an
 id the catalog does not define, because nothing reads it — the same silence a retired key
 used to buy.
+
+### A product's presentation fields
+
+- Every key here is optional, and only the pricing pages read it (`packages/web/src/pricing.js`):
+
+| Key on `payment.products[]` | What it does |
+|---|---|
+| `tagline` | The short line under the product's name |
+| `popular: true` | The highlight badge on the plan card |
+| `url` | Where the plan's button goes. Unset, a free plan goes to `/signup`, the enterprise tier to `/contact`, and a paid plan gets a checkout button |
+| `enterprise: true` | The "talk to us" tier: its own full-width row, in neither card lane (plans, one-time). No such product, no row |
+| `hidden: true` | On no pricing card, row or page-wide number. Every provider still creates the product, and checkout still sells it by id |
 
 ### What this replaces
 
@@ -1548,8 +1561,8 @@ the strict load, and `omega migrate` names the block it derives from and drops i
 - **Extension listings**: `targets.extension.listings.<store>.{url,state}` for the six
   stores the theme renders (chrome, firefox, edge, opera, safari, brave) —
   schema-declared; url must be http(s). Entries with neither url nor state stay absent.
-  The `id` beside them (#893) is the publish lane's, not the page's: it never
-  reaches the curated view, because a listing with no url has nothing to link.
+  The `id` and Chrome's `publisher` beside them are the publish lane's, not the page's:
+  neither reaches the curated view, because a listing with no url has nothing to link.
 - **Idempotent by contract**: the web build applies `toSiteGlobal` twice (loadSiteData,
   then configureOmega) — a curated `releasesUrl` and its `downloads` survive the second
   pass unchanged.
@@ -1793,6 +1806,10 @@ issue tag, no history (a config test walks every rule and fails on the first two
   and writes nothing.
 - **New subsystems arrive on the next run.** Adding a `default:` to the schema is all it takes for
   every consumer's config to grow the block the next time manage runs.
+- **A framework's own scaffold seeds a whole `config/omega.json5` only in a standalone project.**
+  - Inside a brand monorepo it seeds none: the placeholders would shadow the brand layer.
+  - A seeded file would also come back on every verb after someone deleted it on purpose.
+  - `resolveSeedMode` (`packages/config/src/seed.js`) is the one answer all four frameworks ask.
 
 `marketing.prune.enabled` is the first ruling this carries: pruning is ON by default and lands in
 every brand config as an editable switch (Ian 2026-08-22, closing the
@@ -2220,12 +2237,26 @@ The brand-config `targets` ARRAY's role is absorbed by key presence in the omega
 its Phase-3 cutover (enumerating `SHARED_SECTIONS`, per-surface values into
 `targets.<name>` overrides).
 
+## The `env` option
+
+- **The rule**: every function here that reads or writes an environment variable takes the env object to use as `env`, a key of its last argument, its options object. The default is `process.env`.
+- **It is handed on** to everything the call runs: under `loadConfig(dir, target, { env })`, the company lookup, the parent's own load and the registry line all use that one object.
+- **Who takes it**:
+  - loading: `loadConfig`, `composeTargetConfig`, `resolveHook`, `loadHook`;
+  - the `.env` cascade: `resolveEnvChain`, `loadEnvChain`, `loadEnvRoots`, `loadEnv`, `reloadEnv`, `composeTargetEnv`;
+  - the environment: `envEnvironment`, `getEnvironment`, `isDevelopment`, `isProduction`, `isTesting`, `setEnvironment`, `buildLaneEnvironment`;
+  - the company: `resolveCompany`, `recordBrand`, `readRegistry`, `registryFile`;
+  - ports: `envPort`, `envPorts`, and the five functions of `@omega.js/client/modules/dev-ports.js`.
+- **`resolveCompany(brandRoot, brandConfig, { env })`** keeps the brand's config as its second argument: a caller without one passes `undefined` there.
+- **A function whose SUBJECT is an env** takes it as a required argument with no default: `missingEnvKeys(config, env, options)`, `baseMissingKeys(env, options)`, `formatKeysSet(target, platform, format, env)`.
+- **The main use is a test**: it passes a copy of its own and never changes `process.env`.
+
 ## Package API (quick reference)
 
 ```js
 const {
-  loadConfig,          // (projectDir, target?, { defaults }?) → { config, errors, warnings, enabled, name, files }
-  composeTargetConfig, // (projectDir, target) → { config, files } — company+brand+local frozen into ONE self-contained file (deploy upload boundary, #31)
+  loadConfig,          // (projectDir, target?, { defaults, environment, record, env }?) → { config, errors, warnings, enabled, name, files }
+  composeTargetConfig, // (projectDir, target, { environment, env }?) → { config, files } — company+brand+local frozen into ONE self-contained file (deploy upload boundary, #31)
   hasOmegaConfig,      // (projectDir) → boolean — "is this project migrated?"
   resolveConfigPath,   // (projectDir) → abs path | null
   overlayPath,         // (basePath, environment) → the abs omega.<environment>.json5 beside that base, existing or not: the ONE spelling of an overlay file (the loader and the migrate config pass both name it through here)
@@ -2234,14 +2265,14 @@ const {
   findBrandRoot,       // (projectDir) → brand root | null — CLASSIFIES one target dir (THE hierarchy rule)
   findBrandConfigPath, // (projectDir) → the BRAND layer's omega.json5 | null — the file a target with no local-layer file rides
   resolveBrandRoot,    // (startDir) → brand root | null — SEARCHES upward from anywhere (standalone → itself), bounded at the nearest .git
-  loadEnv,             // (startDir) → { chain, loaded } — resolve + load the .env cascade
+  loadEnv,             // (startDir, { target, environment, env }?) → { chain, loaded } — resolve + load the .env cascade
   reloadEnv,           // (startDir, options?) → same — drops the FILE-owned keys, then loads again, so an EDITED value lands and the shell still wins (#724)
-  resolveEnvChain,     // (startDir) → { local, brand, company } .env paths (no loading)
-  loadEnvChain,        // (paths) → loaded[] — dotenv strongest-first, nulls/missing skip
-  resolveCompany,      // (brandRoot) → { id, name, url, images, credit, cloud: { config }, webhooks, root, dir, file(relPath), config }: the ONE company resolver (#677); a parent on this machine is read through loadConfig
+  resolveEnvChain,     // (startDir, { env }?) → { local, brand, company } .env paths (no loading)
+  loadEnvChain,        // (paths, { env }?) → loaded[] — dotenv strongest-first, nulls/missing skip
+  resolveCompany,      // (brandRoot, brandConfig?, { env }?) → { id, name, url, images, credit, cloud: { config }, webhooks, root, dir, file(relPath), config }: the ONE company resolver (#677); a parent on this machine is read through loadConfig
   companySection,      // (company) → { id, name, url, images, credit, cloud: { config }, webhooks }: the RESOLVED `company` section a config carries, picked from a resolveCompany() answer
-  recordBrand,         // ({ id, root, name, url }) → wrote?: the machine registry line every loadConfig refreshes, unless it is passed `record: false` (`omega status`, a parent company's read, the backend's own templates, a test's temp brand)
-  readRegistry,        // () → { <brand.id>: { root, name, url, updatedAt } }: ~/.omega/brands.json (OMEGA_HOME moves it)
+  recordBrand,         // ({ id, root, name, url }, { env }?) → wrote?: the machine registry line every loadConfig refreshes, unless it is passed `record: false` (`omega status`, a parent company's read, the backend's own templates, a test's temp brand)
+  readRegistry,        // ({ env }?) → { <brand.id>: { root, name, url, updatedAt } }: ~/.omega/brands.json (OMEGA_HOME moves it)
   COMPANY_RESOLVED_FILE, // 'config/company-resolved.json5': the generated layer a deploy hands a runner
   // The brand's logo names (mint-bridge.js): the committed sources, the manager's mint root, the web's brand-image site paths
   MINT_ROOT,           // '.omega/assets': where the manager's assets service mints, brand-root relative
@@ -2249,8 +2280,8 @@ const {
   BRANDMARK_SOURCE,    // 'assets/logo/brandmark.svg': the one source every brand image derives from
   FAVICON_DEST, BRANDMARK_SVG_DEST, BRANDMARK_PNG_DEST, SOCIAL_PNG_DEST, // the site paths the web build ships the brand image at, read by name
   hasLogoSources,      // (brandRoot) → whether BRANDMARK_SOURCE exists: the question the mint asks before it runs
-  resolveHook,         // (startRoot, 'account/password') → hook file | null (brand → company)
-  loadHook,            // (startRoot, hookPath) → { fn, file } | null — broken hooks THROW
+  resolveHook,         // (startRoot, 'account/password', { env }?) → hook file | null (brand → company)
+  loadHook,            // (startRoot, hookPath, { env }?) → { fn, file } | null — broken hooks THROW
   validateConfig,      // (config, { target, decorated }?) → { errors, warnings }; an undeclared path is an error (strict, #859); `decorated` declares a baked config's build facts
   undeclaredPaths,     // (config, { target }?) → the leaf paths no rule declares
   undeclaredAuthoredPaths, // (fileConfig, { target }?) → the same, over one authored file: whole file, then each framework target entry (the migrate pass and the web converter)

@@ -1,12 +1,12 @@
 /**
- * AutomationClient protocol tests — a REAL `ws` client stands in for the
+ * AutomationClient protocol tests: a REAL `ws` client stands in for the
  * Chrome extension (the manager side is the server, so the extension's
  * half of the protocol is fully exercisable in-process): connect
  * handshake, command → result correlation, error propagation with codes,
- * progress messages ignored, command timeout, and disconnect cleanup.
+ * progress messages ignored, both timeouts waited out, and disconnect cleanup.
  * Every test binds an ephemeral port so parallel runs never collide.
  */
-const { describe, test, withEnv, freePort } = require('@omega.js/devkit/test');
+const { describe, test, ownEnv, freePort } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const WebSocket = require('ws');
 
@@ -31,15 +31,20 @@ function connectFakeExtension(port, respond) {
   });
 }
 
+/** A client on `port`, named the way a person moves it: by the env. */
+function clientOn(port) {
+  return new AutomationClient({ env: ownEnv({ OMEGA_EXTENSION_PORT: String(port) }) });
+}
+
 describe('automation-client', () => {
   test('automation-client: resolveExtensionPort defaults to 9876 and honors OMEGA_EXTENSION_PORT', () => {
-    withEnv({ OMEGA_EXTENSION_PORT: undefined }, () => assert.strictEqual(resolveExtensionPort(), DEFAULT_PORT));
-    withEnv({ OMEGA_EXTENSION_PORT: '4242' }, () => assert.strictEqual(resolveExtensionPort(), 4242));
+    assert.strictEqual(resolveExtensionPort({ env: ownEnv(['OMEGA_EXTENSION_PORT']) }), DEFAULT_PORT);
+    assert.strictEqual(resolveExtensionPort({ env: ownEnv({ OMEGA_EXTENSION_PORT: '4242' }) }), 4242);
   });
 
   test('automation-client: command resolves with the extension result', async () => {
     const port = await freePort();
-    const client = new AutomationClient({ port });
+    const client = clientOn(port);
 
     const seen = [];
     const connecting = client.connect();
@@ -67,7 +72,7 @@ describe('automation-client', () => {
 
   test('automation-client: extension errors reject with message + code', async () => {
     const port = await freePort();
-    const client = new AutomationClient({ port });
+    const client = clientOn(port);
 
     const connecting = client.connect();
     const ext = await connectFakeExtension(port, (msg) => ({
@@ -88,7 +93,7 @@ describe('automation-client', () => {
 
   test('automation-client: progress messages are ignored, the result still resolves', async () => {
     const port = await freePort();
-    const client = new AutomationClient({ port });
+    const client = clientOn(port);
 
     const connecting = client.connect();
     const ext = await connectFakeExtension(port, (msg) => {
@@ -110,33 +115,35 @@ describe('automation-client', () => {
     }
   });
 
-  test('automation-client: command times out when the extension never answers', async () => {
-    const port = await freePort();
-    const client = new AutomationClient({ port, commandTimeout: 100 });
+  // Both wait out the client's own limits, 30 s and 15 s, side by side
+  describe('timeouts', { concurrency: true }, () => {
+    test('automation-client: command times out when the extension never answers', async () => {
+      const port = await freePort();
+      const client = clientOn(port);
 
-    const connecting = client.connect();
-    const ext = await connectFakeExtension(port, () => null);
-    await connecting;
+      const connecting = client.connect();
+      const ext = await connectFakeExtension(port, () => null);
+      await connecting;
 
-    try {
-      await assert.rejects(client.read({ selector: 'body' }), { message: /timed out after 100ms/ });
-      assert.strictEqual(client.pending.size, 0); // timed-out entry cleaned up
-    } finally {
-      ext.close();
-      await client.disconnect();
-    }
-  });
+      try {
+        await assert.rejects(client.read({ selector: 'body' }), { message: 'Command "read" timed out after 30000ms' });
+        assert.strictEqual(client.pending.size, 0); // timed-out entry cleaned up
+      } finally {
+        ext.close();
+        await client.disconnect();
+      }
+    });
 
-  test('automation-client: connect times out without an extension', async () => {
-    const port = await freePort();
-    const client = new AutomationClient({ port, connectTimeout: 100 });
+    test('automation-client: connect times out without an extension', async () => {
+      const port = await freePort();
 
-    await assert.rejects(client.connect(), { message: /did not connect/ });
+      await assert.rejects(clientOn(port).connect(), { message: /did not connect/ });
+    });
   });
 
   test('automation-client: extension disconnect rejects in-flight commands', async () => {
     const port = await freePort();
-    const client = new AutomationClient({ port });
+    const client = clientOn(port);
 
     const connecting = client.connect();
     const ext = await connectFakeExtension(port, () => null);

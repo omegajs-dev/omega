@@ -1,30 +1,12 @@
 /**
- * Schema-derived defaults — the ONE home of every config default
- * ([#478](https://github.com/Omega-JS-Stack/omega/issues/478)).
+ * Schema-derived defaults: a schema entry declares its own `default:`, and everything
+ * derives from that. `schemaDefaults(target)` builds the merge chain's LOWEST layer, and
+ * `missingDefaults(config)` names the blocks the manage walk writes into a brand's file.
  *
- * Defaults used to be scattered: a per-framework `options.defaults` blob, the
- * manager's DEFAULTS layer, read-site fallbacks, and prose in the schema
- * descriptions. Now a schema entry declares its own `default:` and everything
- * derives from that:
- *
- *   - `schemaDefaults(target)` builds the merge chain's LOWEST layer
- *     (load.js). A framework still passes `options.defaults` on top, but only
- *     where that framework genuinely differs from the schema answer.
- *   - `missingDefaults(config)` names the blocks a brand's omega.json5 has yet
- *     to materialize — the manage walk writes exactly those, with each block's
- *     schema description as its guiding comment, and never touches a key the
- *     brand already authored (a new subsystem simply appears on the next run).
- *
- * A key with no sane framework answer carries no `default:` and is never
- * materialized: owner decisions, tri-states that mean "ask", ids the services
- * provision, anything secret-shaped (secrets live in .env regardless).
- *
- * A rule may also carry `materialize: false`
- * ([#793](https://github.com/Omega-JS-Stack/omega/issues/793)): its `default:`
- * still RESOLVES (schemaDefaults, so every reader sees the value) but is never
- * WRITTEN into a brand's file. That is for framework facts a brand may override
- * and rarely does — presentation the framework owns — where a copy in every
- * brand config is a copy that drifts from the thing it came from.
+ * A key with no sane framework answer (an owner decision, a tri-state that means "ask",
+ * a provisioned id, anything secret-shaped) carries no `default:`. `materialize: false`
+ * keeps a default resolving but never written, for a framework fact whose copy in every
+ * brand file would drift. The rules: docs/shared/config.md § Defaults & self-healing.
  */
 
 const { isDeepStrictEqual } = require('node:util');
@@ -176,10 +158,8 @@ function collectPlan(incoming, present, prefix, plan) {
  * path that is missing (a brand with no `marketing` at all gets one
  * `marketing` block, not one edit per key inside it).
  *
- * Run against the RAW file contents the heal is about to edit, never a
- * resolved config — resolution already merged the defaults in, so every block
- * would read as present.
- *
+ * Run against the RAW file contents the heal is about to edit, never a resolved
+ * config: resolution already merged the defaults in, so every block reads as present.
  * @param {object} config - Parsed omega.json5 contents.
  * @param {string} [target] - Canonical target name; adds that target's refinements.
  * @returns {Array<{ path: string, value: * }>}

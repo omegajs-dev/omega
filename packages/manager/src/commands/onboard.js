@@ -24,6 +24,7 @@ module.exports = async (options) => {
     dryRun: options.dryRun,
     manage: options.manage,
     dev: options.dev,
+    env: options.env,
   });
 
   const failed = (code) => code != null && code !== 0;

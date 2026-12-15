@@ -19,9 +19,11 @@ const preload = {
 
   /**
    * @param {object} host - the desktop Omega instance: { config }
+   * @param {object} [options]
+   * @param {object} [options.env] - the env object the gates read (default `process.env`)
    */
-  initialize(host) {
-    const { shouldEnable, reason } = resolveConfig(host && host.config && host.config.monitoring, readGates(host));
+  initialize(host, { env } = {}) {
+    const { shouldEnable, reason } = resolveConfig(host && host.config && host.config.monitoring, readGates(host, { env }));
     preload._enabled = shouldEnable;
     if (!shouldEnable) logger.log(`disabled — ${reason}`);
   },

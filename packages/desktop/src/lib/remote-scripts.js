@@ -1,23 +1,10 @@
-// Remote emergency scripts — fetches a single JS file from the brand's website
-// so developers can push hotfixes when the normal update pipeline is broken.
+// Remote emergency scripts: one JS file on the brand's website, for a hotfix when the
+// update pipeline itself is broken. The URL, the cadence, the API and the security model:
+// docs/desktop/remote-scripts.md.
 //
-// OFF BY DEFAULT. This lane executes fetched code in the main process, so a
-// brand must opt in explicitly with config.remoteScripts.enabled = true
-// (Ian 2026-07-24 — resolves the system-review H1 open call).
-//
-// Source URL:     `${brand.url}/data/scripts/main.js` (override via config.remoteScripts.url)
-// Cadence:        matches remote-config (auto-updater feedCheckIntervalMs, ~1h)
-// Fetch timeout:  60s
-//
-// The file is plain JavaScript fetched as text. It runs as an async function
-// body with `omega` and `require` in scope: full main-process access.
-// Dedup is automatic: the script's content hash is stored in electron-store and
-// the same script won't re-execute until the content changes.
-//
-// API:
-//   omega.remoteScripts.refreshNow()    → force-fetch + execute if changed
-//   omega.remoteScripts.getLastRun()    → { hash, timestamp } or null
-//   omega.remoteScripts.clearExecuted() → wipe stored hash (forces re-run next poll)
+// OFF BY DEFAULT: this executes fetched code in the main process with full access, so a
+// brand opts in with config.remoteScripts.enabled = true. The content hash is stored, so
+// the same script never runs twice.
 
 const LoggerLite           = require('./logger-lite.js');
 const fetch                = require('wonderful-fetch');

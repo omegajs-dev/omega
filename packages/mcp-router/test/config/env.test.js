@@ -6,7 +6,7 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, withEnv } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, applyEnv, ownEnv, changedEnvNames } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -25,6 +25,10 @@ function envFixture(body) {
   return file;
 }
 
+// The process names a .env of this file's own, so nothing here opens the machine's
+// real one, and a read that misses the env it was handed shows.
+applyEnv({ MCP_ROUTER_ENV_FILE: envFixture('TOKEN=from-the-process\n') });
+
 describe('env', () => {
   test('.env parsing takes plain, quoted, and spaced forms and ignores the rest', () => {
     const file = envFixture('# a comment\nPLAIN=one\nQUOTED="two"\nSINGLE=\'three\'\n SPACED = four \n\nnot a line\n');
@@ -40,20 +44,22 @@ describe('env', () => {
     assert.deepStrictEqual(loadEnvFile(path.join(mkTmp('mcp-router-env-'), 'nope', '.env')), {});
   });
 
-  test('${NAME} resolves from .env first, then process.env', () => withEnv({ MCP_ROUTER_TEST_SHELL_ONLY: 'from-shell' }, () => {
+  test('${NAME} resolves from .env first, then the env', () => {
     const secrets = { SECRET_TOKEN: 'from-dotenv' };
-    assert.strictEqual(interpolate('--token=${SECRET_TOKEN}', secrets), '--token=from-dotenv');
-    assert.strictEqual(interpolate('--x=${MCP_ROUTER_TEST_SHELL_ONLY}', secrets), '--x=from-shell');
-  }));
+    const env = ownEnv({ SECRET_TOKEN: 'from-shell', MCP_ROUTER_TEST_SHELL_ONLY: 'from-shell' });
+    assert.strictEqual(interpolate('--token=${SECRET_TOKEN}', secrets, {}, { env }), '--token=from-dotenv');
+    assert.strictEqual(interpolate('--x=${MCP_ROUTER_TEST_SHELL_ONLY}', secrets, {}, { env }), '--x=from-shell');
+  });
 
   test('an unresolvable ${NAME} stays literal rather than becoming an empty string', () => {
     assert.strictEqual(interpolate('--token=${NOBODY_DEFINES_THIS}', {}), '--token=${NOBODY_DEFINES_THIS}');
   });
 
-  test('${NAME:-default} takes a set value over its default, from .env or process.env', () => withEnv({ MCP_ROUTER_TEST_SHELL_ONLY: 'from-shell' }, () => {
-    assert.strictEqual(interpolate('--url=http://127.0.0.1:${OMEGA_CDP_PORT:-9222}', { OMEGA_CDP_PORT: '4000' }), '--url=http://127.0.0.1:4000');
-    assert.strictEqual(interpolate('--x=${MCP_ROUTER_TEST_SHELL_ONLY:-fallback}', {}), '--x=from-shell');
-  }));
+  test('${NAME:-default} takes a set value over its default, from .env or the env', () => {
+    const env = ownEnv({ MCP_ROUTER_TEST_SHELL_ONLY: 'from-shell' });
+    assert.strictEqual(interpolate('--url=http://127.0.0.1:${OMEGA_CDP_PORT:-9222}', { OMEGA_CDP_PORT: '4000' }, {}, { env }), '--url=http://127.0.0.1:4000');
+    assert.strictEqual(interpolate('--x=${MCP_ROUTER_TEST_SHELL_ONLY:-fallback}', {}, {}, { env }), '--x=from-shell');
+  });
 
   test('${NAME:-default} falls back to the literal default when nothing defines it', () => {
     assert.strictEqual(interpolate('--url=http://127.0.0.1:${OMEGA_CDP_PORT_NOBODY_SETS:-9222}', {}), '--url=http://127.0.0.1:9222');
@@ -68,31 +74,49 @@ describe('env', () => {
     assert.strictEqual(interpolate('${VAR:+--flag}', { VAR: 'x' }), '${VAR:+--flag}');
   });
 
-  test('${MCP_ROUTER_ROOT} is reserved and wins over .env and process.env', () => withEnv({ MCP_ROUTER_ROOT: '/hijacked' }, () => {
-    assert.strictEqual(interpolate('${MCP_ROUTER_ROOT}/src/launch-cft.js', { MCP_ROUTER_ROOT: '/also-hijacked' }), `${PACKAGE_ROOT}/src/launch-cft.js`);
-  }));
+  test('${MCP_ROUTER_ROOT} is reserved and wins over .env and the env', () => {
+    const env = ownEnv({ MCP_ROUTER_ROOT: '/hijacked' });
+    assert.strictEqual(interpolate('${MCP_ROUTER_ROOT}/src/launch-cft.js', { MCP_ROUTER_ROOT: '/also-hijacked' }, {}, { env }), `${PACKAGE_ROOT}/src/launch-cft.js`);
+  });
 
-  test('resolveSpawn interpolates command, args, and env from the overlay .env', () => withEnv({ MCP_ROUTER_ENV_FILE: envFixture('TOKEN=sekret\n') }, () => {
+  test('resolveSpawn interpolates command, args, and env from the overlay .env', () => {
     const spawn = resolveSpawn({
       command: 'node',
       args: ['${MCP_ROUTER_ROOT}/src/launch-cft.js', '--token=${TOKEN}'],
       env: { API_KEY: '${TOKEN}' },
-    });
+    }, {}, { env: ownEnv({ MCP_ROUTER_ENV_FILE: envFixture('TOKEN=sekret\n') }) });
     assert.strictEqual(spawn.command, process.execPath);
     assert.deepStrictEqual(spawn.args, [path.join(PACKAGE_ROOT, 'src', 'launch-cft.js'), '--token=sekret']);
     assert.deepStrictEqual(spawn.env, { API_KEY: 'sekret' });
-  }));
+  });
+
+  test('resolveSpawn opens the .env its env names and no other, and leaves the process env alone', (t) => {
+    const file = envFixture('TOKEN=sekret\n');
+    const before = { ...process.env };
+    const read = t.mock.method(fs, 'readFileSync');
+
+    const spawn = resolveSpawn({ command: 'node', args: ['--token=${TOKEN}'] }, {}, { env: ownEnv({ MCP_ROUTER_ENV_FILE: file }) });
+
+    assert.deepStrictEqual(read.mock.calls.map((call) => call.arguments[0]), [file]);
+    assert.deepStrictEqual(spawn.args, ['--token=sekret']);
+    assert.deepStrictEqual(changedEnvNames(before), []);
+  });
+
+  test('resolveSpawn with no env reads the .env the process names', () => {
+    assert.deepStrictEqual(resolveSpawn({ command: 'node', args: ['--token=${TOKEN}'] }).args, ['--token=from-the-process']);
+  });
 
   // The .env carries the port too: the override has to beat the ambient
   // sources, the precedence a child shell gives it.
-  test('a session env override reaches the placeholder that names it, and the default answers without one', () => withEnv({ MCP_ROUTER_ENV_FILE: envFixture('OMEGA_CDP_PORT=9500\n') }, () => {
+  test('a session env override reaches the placeholder that names it, and the default answers without one', () => {
+    const env = ownEnv({ MCP_ROUTER_ENV_FILE: envFixture('OMEGA_CDP_PORT=9500\n') });
     const upstream = { command: 'node', args: ['--url=http://127.0.0.1:${OMEGA_CDP_PORT:-9222}'] };
-    assert.deepStrictEqual(resolveSpawn(upstream, { OMEGA_CDP_PORT: '9333' }).args, ['--url=http://127.0.0.1:9333']);
-    assert.deepStrictEqual(resolveSpawn(upstream).args, ['--url=http://127.0.0.1:9500']);
+    assert.deepStrictEqual(resolveSpawn(upstream, { OMEGA_CDP_PORT: '9333' }, { env }).args, ['--url=http://127.0.0.1:9333']);
+    assert.deepStrictEqual(resolveSpawn(upstream, {}, { env }).args, ['--url=http://127.0.0.1:9500']);
 
     const bare = { command: 'node', args: ['--url=http://127.0.0.1:${OMEGA_CDP_PORT_NOBODY_SETS:-9222}'] };
-    assert.deepStrictEqual(resolveSpawn(bare).args, ['--url=http://127.0.0.1:9222']);
-  }));
+    assert.deepStrictEqual(resolveSpawn(bare, {}, { env }).args, ['--url=http://127.0.0.1:9222']);
+  });
 
   test('resolveSpawn tolerates an upstream with no args or env', () => {
     assert.deepStrictEqual(resolveSpawn({ command: 'node' }), { command: process.execPath, args: [], env: {} });

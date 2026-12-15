@@ -73,6 +73,20 @@ describe('page-call', { skip: chromeMissing(__dirname) }, () => {
       assert.deepStrictEqual(answer, { count: 4, kinds: ['line', 'bar'], empty: null });
     });
 
+    test('a page function that navigates still answers its value', async () => {
+      const leaving = await browser.newPage();
+      for (let visit = 0; visit < 20; visit++) {
+        const answer = await callPage(leaving, (next) => { location.href = `about:blank?${next}`; return next; }, visit);
+        assert.strictEqual(answer, visit);
+      }
+      await leaving.close();
+    });
+
+    test('a page function sees no name of the call that carries it', async () => {
+      const seen = await callPage(page, () => ['hold', 'key', 'args', 'held', 'promise'].filter((name) => eval(`typeof ${name}`) !== 'undefined'));
+      assert.deepStrictEqual(seen, []);
+    });
+
     test('once the call has answered, the page holds its promise no more', async () => {
       const answer = await callPage(page, (value) => {
         const promise = new Promise((resolve) => setTimeout(() => resolve(value), 0));

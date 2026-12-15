@@ -2,18 +2,12 @@ const powertools = require('node-powertools');
 
 /**
  * Test plan-switch provider
- * Simulates the Stripe webhook that results from a plan change by writing
- * directly to payments-webhooks/{eventId} with status=pending. The on-write
- * trigger picks it up and runs the full pipeline.
+ * Simulates the Stripe webhook of a plan change by writing it straight to
+ * payments-webhooks/{eventId}; the on-write trigger runs the full pipeline.
  *
- * The event is customer.subscription.updated carrying the NEW product and the NEW
- * billing interval, so the existing plan-changed transition fires naturally — the
- * route needs no pipeline work of its own.
- *
- * It also carries the EXISTING trial forward, exactly as Stripe keeps trial_start
- * and trial_end on a subscription whose item was swapped. Fabricating them as null
- * is what ended a live trial on switch ([#237]) — the unified transform reads
- * `trial.claimed` straight off the event, and the user-doc write is a merge.
+ * The event carries the EXISTING trial forward, as Stripe does when an item is swapped:
+ * null dates would end a live trial, since the unified transform reads `trial.claimed`
+ * off the event.
  *
  * Only available in non-production environments.
  */
@@ -57,11 +51,9 @@ module.exports = {
       cancel_at_period_end: false,
       cancel_at: null,
       canceled_at: null,
-      // While a subscription is trialing, Stripe's current period IS the trial
-      // period — and the cancel providers read that equality (`trial.expires`
-      // === `expires`) to decide a cancellation is immediate. Fabricating a
-      // 30-day period under a live trial would break cancel-immediacy after a
-      // switch and misreport the next billing date.
+      // While a subscription is trialing, Stripe's current period IS the trial period,
+      // and the cancel providers read that equality (`trial.expires` === `expires`) to
+      // cancel a trial immediately: a 30-day period here would break that after a switch
       current_period_end: trialing ? trialEnd : periodEnd,
       current_period_start: trialing ? trialStart : now,
       start_date: startDate,
@@ -91,11 +83,9 @@ module.exports = {
         resourceId: resourceId,
       },
       error: null,
-      // The SAME keys the webhook route writes ([../../webhook/post.js]) — the
-      // pipeline's staleness clock reads `metadata.created.timestampUNIX`, so a
-      // synthetic doc spelling it `received` handed the clock nothing and rode a
-      // now-fallback that made every test-processor event look freshly arrived
-      // ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+      // The SAME keys the webhook route writes (../../webhook/post.js): the pipeline's
+      // staleness clock reads `metadata.created.timestampUNIX`, and a doc without it
+      // always looks freshly arrived
       metadata: {
         created: {
           timestamp: nowTs,

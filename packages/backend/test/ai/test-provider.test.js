@@ -7,8 +7,11 @@
  * no network involved by design.
  */
 const TestProvider = require('../../dist/omega/libraries/ai/providers/test.js');
+const OpenAI = require('../../dist/omega/libraries/ai/providers/openai.js');
 const assert = require('node:assert/strict');
-const { describe, test, withEnv } = require('@omega.js/backend/test');
+const { describe, test, ownEnv } = require('@omega.js/backend/test');
+const { bootOmega } = require('../lib/_boot-omega.js');
+const { productionEnv } = require('../lib/_signal-env.js');
 const { parseScript } = TestProvider._internals;
 
 function makeProvider() {
@@ -17,17 +20,17 @@ function makeProvider() {
   return new TestProvider({});
 }
 
-// Build a no-instance provider and run one plain request under the given
-// environment, off the emulator. Returns the refusal, or null when it answered.
-function attemptUnder(environment) {
-  return withEnv({ OMEGA_ENVIRONMENT: environment, FUNCTIONS_EMULATOR: undefined }, async () => {
-    try {
-      await makeProvider().request({ messages: [{ role: 'user', content: 'hello there' }] });
-      return null;
-    } catch (error) {
-      return error;
-    }
-  });
+// Build a no-instance provider and run one plain request on an env naming the
+// given environment, off the emulator. Returns the refusal, or null when it answered.
+async function attemptUnder(environment) {
+  const env = ownEnv({ OMEGA_ENVIRONMENT: environment, FUNCTIONS_EMULATOR: undefined });
+
+  try {
+    await makeProvider().request({ messages: [{ role: 'user', content: 'hello there' }], env });
+    return null;
+  } catch (error) {
+    return error;
+  }
 }
 
 describe('AI test provider (scripted sequences)', () => {
@@ -43,6 +46,25 @@ describe('AI test provider (scripted sequences)', () => {
 
     assert.ok(refusal, 'development with no FUNCTIONS_EMULATOR refuses the provider');
     assert.match(refusal.message, /AI test provider is only available in development or testing environments/, `the refusal is the environment gate, got: ${refusal.message}`);
+  });
+
+  // ─── The unified door: the env is the test provider's alone ───
+  test('ai-request-on-an-instance-judges-the-test-provider-by-its-env-and-hands-no-env-to-another', async (t) => {
+    const instance = bootOmega(undefined, { env: productionEnv() });
+    const messages = [{ role: 'user', content: 'hello there' }];
+    const handed = [];
+
+    t.mock.method(OpenAI.prototype, 'request', async (options) => {
+      handed.push('env' in options);
+      return { content: 'answered' };
+    });
+
+    await assert.rejects(() => instance.ai.request({ provider: 'test', messages }), { message: /only available in development or testing environments/ }, 'a production instance refuses it, whatever this process is');
+
+    await instance.ai.request({ provider: 'openai', messages });
+    await instance.ai.request({ provider: 'openai', messages, env: productionEnv() });
+
+    assert.deepStrictEqual(handed, [false, false], 'a real provider is handed no env, not even one the caller named');
   });
 
   // ─── Script parsing ───

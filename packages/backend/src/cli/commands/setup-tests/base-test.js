@@ -7,8 +7,11 @@ const { writeJson } = require('@omega.js/devkit/write-json');
  */
 class BaseTest {
   constructor(context) {
-    this.context = context;
-    this.self = context.main;
+    // None is enumerable: a printed check must show no env value, its own or the command's
+    Object.defineProperty(this, 'context', { value: context });
+    Object.defineProperty(this, 'self', { value: context.main });
+    // What a check reads and runs its programs in: the command's own
+    Object.defineProperty(this, 'env', { value: context.main.env || process.env });
   }
 
   /**
@@ -28,7 +31,7 @@ class BaseTest {
    */
   restage() {
     const { stageFunctions } = require('../../utils/stage-functions');
-    stageFunctions({ projectDir: this.self.firebaseProjectPath });
+    stageFunctions({ projectDir: this.self.firebaseProjectPath, env: this.env });
   }
 
   /**

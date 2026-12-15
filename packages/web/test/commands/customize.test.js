@@ -12,37 +12,30 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/web/test');
+const { describe, test, mkTmp, ownEnv } = require('@omega.js/web/test');
 
-// The lane NAMES the environment:
-// the engine reads
-// that ONE input instead of a loose `options.environment`, and a fixture build
-// with no verb above it is a development build, which is what it always was.
-const { setEnvironment } = require('../../dist/vendor/config/environment.js');
 const { configureOmega } = require('../../dist/index.js');
 const { resolveCustomization, materialize, listCustomizable } = require('../../dist/customize.js');
 const { miniData } = require('../lib/build.js');
-const { WEB } = require('../lib/web-target.js');
+const { ownSite } = require('../lib/own-site.js');
 
 const nfData = { ...miniData, theme: { id: 'newsflash' } };
-const SCRATCH = path.join(WEB, '.omega', 'customize-consumer');
 
 /**
  * Build an arbitrary consumer dir through the full engine (lib/build.js
  * shape, but with a caller-owned consumer dir).
  */
-async function buildConsumer(consumerDir, name, siteData = miniData) {
-  setEnvironment('development');
+async function buildConsumer(consumerDir, siteData = miniData) {
   const Eleventy = require('@11ty/eleventy').default;
-  const elev = new Eleventy(consumerDir, path.join(WEB, '.omega', `${name}-out`), {
+  const elev = new Eleventy(consumerDir, mkTmp('omega-customize-out-'), {
     quietMode: true,
     configPath: false,
     config: (eleventyConfig) => {
       eleventyConfig.setUseTemplateCache(false);
       return configureOmega(eleventyConfig, {
+        env: ownEnv({ OMEGA_ENVIRONMENT: 'development' }),
         consumerDir,
         siteData,
-        farmDir: path.join(WEB, '.omega', `${name}-farm`),
         assetManifest: {
           js: { main: '/assets/js/main-TEST.js', pages: {} },
           css: { main: '/assets/css/main-TEST.css', pages: {}, layouts: {} },
@@ -93,9 +86,7 @@ function normalize(url, text) {
 
 describe('customize', () => {
   test('resolver lanes: composition where the theme wraps one, shell elsewhere, theme-honest', () => {
-    const empty = path.join(WEB, '.omega', 'customize-empty');
-    fs.rmSync(empty, { recursive: true, force: true });
-    fs.mkdirSync(empty, { recursive: true });
+    const empty = ownSite();
 
     const home = resolveCustomization({ url: '/', consumerDir: empty, siteData: miniData });
     assert.strictEqual(home.status, 'ok');
@@ -124,9 +115,7 @@ describe('customize', () => {
   });
 
   test('a PAGINATING default page materializes: addressed by its logical URL, permalink byte-identical, default suppressed', async () => {
-    const consumer = path.join(WEB, '.omega', 'customize-paginating');
-    fs.rmSync(consumer, { recursive: true, force: true });
-    fs.mkdirSync(consumer, { recursive: true });
+    const consumer = ownSite();
 
     // The blog hub's permalink is a pagination TEMPLATE, so no URL can equal it:
     // the index addresses it by its logical URL instead of reporting "unknown".
@@ -135,7 +124,7 @@ describe('customize', () => {
     assert.strictEqual(plan.lane, 'shell');
     assert.ok(plan.target.endsWith(path.join('pages', 'blog.md')), `lands at the default's own path: ${plan.target}`);
 
-    const before = await buildConsumer(consumer, 'customize-blog-a');
+    const before = await buildConsumer(consumer);
     assert.ok(before.has('/blog'), 'the packaged default ships the hub before customizing');
 
     // (a) materialized with the permalink copied BYTE-IDENTICAL: the only
@@ -149,7 +138,7 @@ describe('customize', () => {
     assert.ok(written.includes('# Verbatim copy'), 'shell explains itself in frontmatter comments');
 
     // (b) the build suppresses the default: the same page set, one /blog.
-    const after = await buildConsumer(consumer, 'customize-blog-b');
+    const after = await buildConsumer(consumer);
     assert.deepStrictEqual([...after.keys()].sort(), [...before.keys()].sort(), 'same page set: no duplicate hub');
     for (const [url, content] of before) {
       assert.strictEqual(normalize(url, after.get(url)), normalize(url, content), `${url} unchanged by materializing the hub`);
@@ -161,9 +150,7 @@ describe('customize', () => {
     assert.strictEqual(fs.readFileSync(created.target, 'utf8'), written, 'rerun never rewrites the file');
 
     // (c) non-paginating customize is untouched, and no Liquid ever LISTS as a URL.
-    const empty = path.join(WEB, '.omega', 'customize-paginating-empty');
-    fs.rmSync(empty, { recursive: true, force: true });
-    fs.mkdirSync(empty, { recursive: true });
+    const empty = ownSite();
     const pricing = resolveCustomization({ url: '/pricing', consumerDir: empty, siteData: miniData });
     assert.strictEqual(pricing.lane, 'shell');
     assert.ok(pricing.target.endsWith(path.join('pages', 'pricing.md')));
@@ -175,16 +162,15 @@ describe('customize', () => {
   });
 
   test('the {% composition %} guard: a body REPLACES the composition, and `append` is no key', async () => {
-    const consumer = path.join(WEB, '.omega', 'customize-replace');
-    fs.rmSync(consumer, { recursive: true, force: true });
-    fs.mkdirSync(path.join(consumer, 'pages'), { recursive: true });
+    const consumer = ownSite();
+    fs.mkdirSync(path.join(consumer, 'pages'));
 
     // Default: a body REPLACES the composition, no flag
     fs.writeFileSync(
       path.join(consumer, 'pages', 'index.md'),
       '---\nlayout: blueprint/index\npermalink: /\n---\n\n## My replacement home\n',
     );
-    const replaced = (await buildConsumer(consumer, 'customize-replace')).get('/');
+    const replaced = (await buildConsumer(consumer)).get('/');
     assert.ok(replaced.includes('My replacement home'), 'the page body renders');
     assert.ok(replaced.includes('<h2'), 'markdown content formats (parity branch)');
     assert.ok(!replaced.includes('omega-hero'), 'the default composition is REPLACED by default');
@@ -197,27 +183,26 @@ describe('customize', () => {
       path.join(consumer, 'pages', 'index.md'),
       '---\nlayout: blueprint/index\npermalink: /\nappend: true\n---\n\n## My appended prose\n',
     );
-    const appended = (await buildConsumer(consumer, 'customize-append')).get('/');
+    const appended = (await buildConsumer(consumer)).get('/');
     assert.ok(!appended.includes('omega-hero'), '`append: true` no longer keeps the default composition');
     assert.ok(appended.includes('My appended prose'), 'the body still renders: it replaced the composition');
   });
 
   test('materialize-then-build identity, then divergence: args land, bands drop, words keep flowing', async () => {
-    fs.rmSync(SCRATCH, { recursive: true, force: true });
-    fs.mkdirSync(SCRATCH, { recursive: true });
+    const consumer = ownSite();
 
     // A: the bare consumer, full default site
-    const before = await buildConsumer(SCRATCH, 'customize-a');
+    const before = await buildConsumer(consumer);
 
     // Materialize both lanes
-    const home = materialize({ url: '/', consumerDir: SCRATCH, siteData: miniData });
+    const home = materialize({ url: '/', consumerDir: consumer, siteData: miniData });
     assert.strictEqual(home.status, 'created');
     assert.strictEqual(home.lane, 'composition');
     const homeFile = fs.readFileSync(home.target, 'utf8');
     assert.ok(!homeFile.includes('Sarah Johnson'), 'materialized file carries no theme copy');
     assert.ok(!homeFile.includes('composition: true'), 'no flag needed: a body replaces the composition by default');
 
-    const pricing = materialize({ url: '/pricing', consumerDir: SCRATCH, siteData: miniData });
+    const pricing = materialize({ url: '/pricing', consumerDir: consumer, siteData: miniData });
     assert.strictEqual(pricing.status, 'created');
     assert.strictEqual(pricing.lane, 'shell');
     const pricingFile = fs.readFileSync(pricing.target, 'utf8');
@@ -225,12 +210,12 @@ describe('customize', () => {
     assert.ok(pricingFile.includes('# Verbatim copy'), 'shell explains itself in frontmatter comments');
 
     // Idempotent: the URL is now consumer-owned, nothing overwrites
-    const again = materialize({ url: '/', consumerDir: SCRATCH, siteData: miniData });
+    const again = materialize({ url: '/', consumerDir: consumer, siteData: miniData });
     assert.ok(again.status === 'owned' || again.status === 'exists', `no-op on rerun (${again.status})`);
     assert.strictEqual(fs.readFileSync(home.target, 'utf8'), homeFile, 'rerun never rewrites the file');
 
     // B: materialized but untouched, the SAME site
-    const after = await buildConsumer(SCRATCH, 'customize-b');
+    const after = await buildConsumer(consumer);
     assert.deepStrictEqual([...after.keys()].sort(), [...before.keys()].sort(), 'same page set');
     for (const [url, content] of before) {
       assert.strictEqual(normalize(url, after.get(url)), normalize(url, content), `${url} unchanged by materializing`);
@@ -247,7 +232,7 @@ describe('customize', () => {
     assert.notStrictEqual(diverged, homeFile);
     fs.writeFileSync(home.target, diverged);
 
-    const custom = await buildConsumer(SCRATCH, 'customize-c');
+    const custom = await buildConsumer(consumer);
     const customHome = custom.get('/');
     assert.ok(customHome.includes('MiniCo custom close'), 'the call-site arg override lands');
     assert.ok(!customHome.includes('omega-stats'), 'the deleted one-liner drops exactly that band');
@@ -259,9 +244,8 @@ describe('customize', () => {
   });
 
   test('a permalink-less consumer page owns its file-path URL', () => {
-    const consumer = path.join(WEB, '.omega', 'customize-path-owned');
-    fs.rmSync(consumer, { recursive: true, force: true });
-    fs.mkdirSync(path.join(consumer, 'pages'), { recursive: true });
+    const consumer = ownSite();
+    fs.mkdirSync(path.join(consumer, 'pages'));
     const pricing = path.join(consumer, 'pages', 'pricing.md');
     fs.writeFileSync(pricing, '---\nmeta:\n  title: Plans\n---\nour pricing\n');
 
@@ -271,8 +255,7 @@ describe('customize', () => {
   });
 
   test('a generator index page is addressed by its folder, no trailing slash', () => {
-    const consumer = path.join(WEB, '.omega', 'customize-index-owned');
-    fs.rmSync(consumer, { recursive: true, force: true });
+    const consumer = ownSite();
     fs.mkdirSync(path.join(consumer, 'pages', 'blog'), { recursive: true });
     const hub = path.join(consumer, 'pages', 'blog', 'index.md');
     // The packaged blog hub's pagination permalink, so the page is a generator.

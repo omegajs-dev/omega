@@ -1,33 +1,10 @@
 /**
- * Marketing email library — contact syncing + campaign management
- *
- * Pipeline: prepare (shared) → content → audience → render → deliver
- *
- * Usage:
- *   const email = ctx.email;
- *
- *   // Add a new contact (newsletter subscribe, lightweight)
- *   await email.add({ email, firstName, lastName, source });
- *
- *   // Sync a user's full data to every role's provider (all custom fields)
- *   await email.sync(userDoc);
- *
- *   // Remove a contact from all providers
- *   await email.remove('user@example.com');
- *
- *   // Send a marketing campaign (Single Send)
- *   await email.send({ type: 'marketing', name, subject, segments, ... });
- *
- * Used by:
- * - routes/marketing/contact (add)
- * - routes/user/signup (sync on signup — call site also gates on consent to skip the paid mailbox check)
- * - Payment transition handlers (sync on subscription change)
- * - Auth on-delete handler (remove contact)
- * - Campaign cron jobs (send campaigns)
+ * Marketing email library: contact syncing and campaign management, behind `ctx.email`
+ * (docs/backend/email-system.md).
  *
  * Consent gate: add() and sync() skip users whose consent.marketing.status is the
  * literal string 'revoked' and return { blocked: 'consent', email }. Missing consent,
- * null, or any other value proceeds — legacy users have no consent field and must
+ * null, or any other value proceeds: legacy users have no consent field and must
  * keep syncing. remove() is always safe and stays ungated.
  */
 const _ = require('lodash');
@@ -39,7 +16,8 @@ const { errorWithCode } = require('../constants.js');
 const { providerModule } = require('../providers/index.js');
 const { EMAIL_PROVIDERS, emailProviderForRole } = require('@omega.js/config/email-providers');
 const { marketingOn } = require('@omega.js/config/env-when');
-const env = require('../../env.js');
+const { envReader, instanceEnv } = require('../../env.js');
+const { isCapturing } = require('../../capture-gate.js');
 
 // The role words (campaigns, newsletter), one per provider row
 const ROLES = Object.values(EMAIL_PROVIDERS).map((row) => row.role);
@@ -51,7 +29,7 @@ function Marketing(ctx) {
   self.omega = ctx.omega;
   self.admin = self.omega.firebase.admin;
 
-  self.providers = Object.fromEntries(ROLES.map((role) => [role, roleOn(self.omega.config, role)]));
+  self.providers = Object.fromEntries(ROLES.map((role) => [role, roleOn(self.omega.config, role, { env: instanceEnv(self.omega) })]));
 
   return self;
 }
@@ -62,10 +40,12 @@ function Marketing(ctx) {
  *
  * @param {object} config - omega.config
  * @param {string} role - The role word (`campaigns`, `newsletter`)
+ * @param {object} [options]
+ * @param {object} [options.env] - The env object the key is read from (default `process.env`)
  * @returns {boolean}
  */
-function roleOn(config, role) {
-  return marketingOn(role)(config) && env.has(emailProviderForRole(role).envKey);
+function roleOn(config, role, { env } = {}) {
+  return marketingOn(role)(config) && envReader({ env }).has(emailProviderForRole(role).envKey);
 }
 
 /**
@@ -180,14 +160,14 @@ Marketing.prototype.add = async function (options) {
     return { blocked: 'consent', email };
   }
 
-  const validation = await validate(email);
+  const validation = await validate(email, { env: instanceEnv(self.omega) });
   if (!validation.valid) {
     ctx.warn(`Marketing.add(): Validation failed (${failedChecks(validation.checks)}), skipping`);
     ctx.debug('Marketing.add(): Validation failed for:', email, validation.checks);
     return { blocked: 'validation', email, checks: validation.checks };
   }
 
-  if (ctx.isTesting() && !process.env.TEST_EXTENDED_MODE) {
+  if (isCapturing(ctx)) {
     ctx.log('Marketing.add(): Skipping providers (testing mode)');
     return {};
   }
@@ -273,14 +253,14 @@ Marketing.prototype.sync = async function (userDocOrUid) {
     return { blocked: 'consent', email };
   }
 
-  const validation = await validate(email);
+  const validation = await validate(email, { env: instanceEnv(self.omega) });
   if (!validation.valid) {
     ctx.warn(`Marketing.sync(): Validation failed (${failedChecks(validation.checks)}), skipping`);
     ctx.debug('Marketing.sync(): Validation failed for:', email, validation.checks);
     return { blocked: 'validation', email, checks: validation.checks };
   }
 
-  if (ctx.isTesting() && !process.env.TEST_EXTENDED_MODE) {
+  if (isCapturing(ctx)) {
     ctx.log('Marketing.sync(): Skipping providers (testing mode)');
     return {};
   }
@@ -340,17 +320,13 @@ Marketing.prototype.remove = async function (email) {
     return {};
   }
 
-  if (ctx.isTesting() && !process.env.TEST_EXTENDED_MODE) {
+  if (isCapturing(ctx)) {
     ctx.log('Marketing.remove(): Skipping providers (testing mode)');
     return {};
   }
 
-  // The address is this line's PAYLOAD, not its subject: a removal is one step
-  // of the caller's own invocation, which already names whose account it is, and
-  // an address in Cloud Logging sits there for the whole retention window — the
-  // same PII the #657 sweep took off the auth trigger headlines
-  // ([#710](https://github.com/Omega-JS-Stack/omega/issues/710)). What the line
-  // needs is which providers are about to be asked; the address is at debug.
+  // The address is PII that would sit in Cloud Logging for the whole retention
+  // window, so it goes at debug; the log line says which providers are asked.
   ctx.log(`Marketing.remove(): ${enabledProviders(self).join(', ') || 'no providers enabled'}`);
   ctx.debug('Marketing.remove():', { email });
 
@@ -543,13 +519,10 @@ Marketing.prototype.listCampaigns = async function (options) {
 /**
  * Convert a provider throw into the result shape callers read.
  *
- * A CODED error keeps its code: prepare.js's config-hole throws are
- * errorWithCode(..., 400), and swallowing that into a plain { success: false }
- * makes a permanent brand-config hole indistinguishable from a transient
- * provider failure — the campaigns cron needs the difference to finalize the
- * campaign instead of retrying it every occurrence forever. The key is OMITTED
- * when the error has no code: results are persisted on the campaign doc, and
- * Firestore rejects undefined field values.
+ * A CODED error keeps its code: the campaigns cron needs it to tell a permanent
+ * config hole (400) from a transient provider failure, or it would retry the
+ * campaign forever. The key is OMITTED when the error has no code: results are
+ * persisted on the campaign doc, and Firestore rejects undefined field values.
  *
  * @param {Error} error
  * @returns {{ success: false, error: string, code?: number }}
@@ -559,6 +532,14 @@ function providerFailure(error) {
     ? { success: false, error: error.message, code: error.code }
     : { success: false, error: error.message };
 }
+
+/**
+ * Whether a campaign's send counts as a success, and so is stored as `sent`.
+ *
+ * @param {object} results - One result per email role, or `{ push }` from notification.send()
+ * @returns {boolean} True when a role succeeded, or a push token was sent to or captured
+ */
+Marketing.campaignSucceeded = (results) => Object.values(results).some((result) => result.success || result.sent > 0 || result.captured > 0);
 
 /**
  * The campaigns role: prepare → render → create Single Send → schedule.

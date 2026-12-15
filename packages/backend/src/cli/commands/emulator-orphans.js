@@ -1,34 +1,13 @@
 /**
- * The machine-wide orphan reap every emulator boot runs before it claims a port
- * ([#781](https://github.com/Omega-JS-Stack/omega/issues/781)).
+ * The machine-wide orphan reap every emulator boot runs before it claims a port.
+ * firebase-tools puts each emulator in its own process group, so one whose
+ * parent is killed lives on under PID 1 and holds its port; the port reap and
+ * the record reap cannot see another run's.
  *
- * Emulator processes outlive the run that started them whenever the parent is
- * killed by pid, force-killed, or torn down with its shell: firebase-tools puts
- * each emulator in its own process group, so the survivors reparent to PID 1
- * and hold memory and ports until somebody notices. Found on a real machine:
- * ~100 `functionsEmulatorRuntime` workers from a node version that machine no
- * longer runs, plus a hub on a BUMPED port with three java jars, parent gone
- * for hours.
- *
- * The two reapers this file joins could reach none of it. The port-driven one
- * only ever looked at the ports THIS run wants, and the record-driven one only
- * at pids a record still names — a hub on 4402 belonging to a legacy run is
- * outside both by construction.
- *
- * **The verdict is parentage AND a strict family match, both required, and no
- * ownership proof at all.** An orphan of the emulator family is NOBODY's: it is
- * reaped whatever project it names (Ian 2026-09-03, docs/shared/rulings.md),
- * which supersedes the [#293](https://github.com/Omega-JS-Stack/omega/issues/293)
- * line that another brand's orphans stay. The #293 lesson survives as the
- * FAMILY half: a name matching `/emulator|firebase/i` killed another session's
- * reload watcher, so nothing here matches on a name, on a port, or on the words
- * `node`, `java`, `firebase` or `firebase-functions` alone — only on the exact
- * command shapes below: the hub, the functions runtime worker, the functions
- * discovery server, an emulator jar out of the firebase cache, and puppeteer's
- * headless browser.
- *
- * Everything the sweep reads or does goes through a seam, so its verdicts are
- * testable against real `ps` rows without a single live process.
+ * An orphan of the family is NOBODY's and is reaped whatever project it names
+ * (docs/shared/rulings.md). The family match is strict: the exact command shapes
+ * below, never a port or a loose word like `node` or `firebase`, which would
+ * kill another session's reload watcher.
  */
 
 // Libraries
@@ -39,8 +18,9 @@ const { isPortFree } = require('@omega.js/config');
 // so both grant SIGTERM the same grace.
 const { readProcessTableText, readProcessRow, parseProcessTable, endProcesses, STOP_GRACE_MS } = require('@omega.js/devkit/process-tree');
 
-const DEFAULT_PORT_RELEASE_TIMEOUT_MS = 5000;
-const DEFAULT_POLL_INTERVAL_MS = 100;
+// The port wait: how long in total, and how often it looks
+const PORT_RELEASE_TIMEOUT_MS = 5000;
+const POLL_INTERVAL_MS = 100;
 
 // The hub: `firebase emulators:start` (or `:exec`), reached either through the
 // bin on PATH or through firebase-tools' own entry file. The VERB is what makes
@@ -54,14 +34,10 @@ const HUB_VERB = /\bemulators:(start|exec)\b/;
 // came from a node v22 install beside a v24 one.
 const FUNCTIONS_WORKER = /firebase-tools\/lib\/emulator\/functionsEmulatorRuntime\b/;
 
-// The functions DISCOVERY server: firebase-tools runs the functions source's
-// own `firebase-functions` bin to read the manifest off a random port, then
-// asks it to quit — so a hub that dies inside that window leaves it holding the
-// port forever ([#805](https://github.com/Omega-JS-Stack/omega/issues/805)).
-// A node RUNNING one of its two entry paths is the whole match: the words
-// `firebase-functions` in an argv are somebody reading the package, not it. The
-// path is reached from a space as well as a slash — a hub started inside the
-// functions source spawns it with a bare-relative path and nothing before it.
+// The functions DISCOVERY server: a hub that dies while it reads the manifest
+// leaves this one holding a random port. Only a node RUNNING one of its two
+// entry paths matches. A space may precede the path as well as a slash: a hub
+// started inside the functions source spawns it with a bare relative path.
 const NODE_BIN = /(^|\/)node\s/;
 const FUNCTIONS_DISCOVERY_BIN = /(^|[\s/])node_modules\/\.bin\/firebase-functions(\s|$)/;
 const FUNCTIONS_DISCOVERY_ENTRY = /(^|[\s/])firebase-functions\/lib\/bin\/firebase-functions\.js(\s|$)/;
@@ -151,18 +127,11 @@ function describeFamilyMember(command) {
 }
 
 /**
- * Is this row an ORPHANED emulator-family process of THIS user?
- *
- * Three things, all required, and no ownership proof among them:
- *
- *   1. ORPHANED — `ppid === 1`. A live `omega dev`, a hand-run
- *      `firebase emulators:start`, a second brand's stack and another agent
- *      session all keep a live parent, so none of them is ever a candidate.
- *   2. OURS TO SIGNAL — the row's uid is this user's. Missing uid evidence
- *      proves nothing and reads as "not a candidate".
- *   3. FAMILY — one of the exact command shapes above. This is the half that
- *      keeps the reload watcher alive: nodemon runs at PID 1 with a live
- *      session behind it and names firebase paths in its argv.
+ * Is this row an ORPHANED emulator-family process of THIS user? Three things,
+ * all required: `ppid === 1` (every live stack keeps a live parent), this user's
+ * uid (a missing one reads as "not a candidate"), and one of the exact command
+ * shapes above. The shapes keep the reload watcher alive: nodemon runs under
+ * PID 1 with a live session behind it and names firebase paths in its argv.
  * @param {{pid: number|string, ppid: number|string, uid: number|string, command: string}} row - One ps row.
  * @param {number} uid - This user's uid (`process.getuid()`).
  * @returns {boolean}
@@ -253,16 +222,10 @@ function stillRunning(pids, readTable) {
  * @param {number[]} ports - The ports to watch.
  * @param {object} [options]
  * @param {Function} [options.isFree] - The port probe seam.
- * @param {number} [options.timeoutMs] - How long to wait in total.
- * @param {number} [options.pollIntervalMs] - How often to look.
  * @returns {Promise<number[]>} The ports still held when the window closed.
  */
-async function waitForPortsReleased(ports, {
-  isFree = isPortFree,
-  timeoutMs = DEFAULT_PORT_RELEASE_TIMEOUT_MS,
-  pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
-} = {}) {
-  const deadline = Date.now() + timeoutMs;
+async function waitForPortsReleased(ports, { isFree = isPortFree } = {}) {
+  const deadline = Date.now() + PORT_RELEASE_TIMEOUT_MS;
   let held = [...new Set(ports)];
 
   while (held.length > 0 && Date.now() < deadline) {
@@ -270,7 +233,7 @@ async function waitForPortsReleased(ports, {
     held = held.filter((port, index) => !free[index]);
 
     if (held.length > 0) {
-      await powertools.wait(pollIntervalMs);
+      await powertools.wait(POLL_INTERVAL_MS);
     }
   }
 
@@ -296,10 +259,9 @@ function formatReapLine(reaped, killed) {
  * match, the grace, then SIGKILL to a survivor whose row, READ AGAIN, is still
  * one (a number can be handed out again inside the window). Then the ports those
  * rows published are waited on, so the allocator is not racing an unwinding JVM.
- * @param {object} [options] - The seams: `uid`, `readTable` (the `ps -A` snapshot),
+ * @param {object} [options] - `env`, the environment ps runs in (default: process.env), and the seams: `uid`, `readTable` (the `ps -A` snapshot),
  *   `readProcess` (the per-pid `ps`), `kill`, `isFree` (the port probe), `log`
- *   (silent by default), `graceMs` (what a SIGTERM gets before SIGKILL), and
- *   `portReleaseTimeoutMs` and `pollIntervalMs` (the port wait's window and pace).
+ *   (silent by default) and `graceMs` (what a SIGTERM gets before SIGKILL).
  * @returns {Promise<{reaped: Array<{pid: number, label: string}>, killed: number[]}>}
  */
 async function reapMachineOrphans({
@@ -308,14 +270,13 @@ async function reapMachineOrphans({
   // which is the right answer on the one platform these emulators do not
   // reparent to PID 1 on.
   uid = typeof process.getuid === 'function' ? process.getuid() : undefined,
-  readTable = readProcessTableText,
-  readProcess = readProcessRow,
+  env = process.env,
+  readTable = () => readProcessTableText({ env }),
+  readProcess = (pid) => readProcessRow(pid, { env }),
   kill = process.kill,
   isFree = isPortFree,
   log = () => {},
   graceMs = STOP_GRACE_MS,
-  portReleaseTimeoutMs = DEFAULT_PORT_RELEASE_TIMEOUT_MS,
-  pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
 } = {}) {
   let table;
   try {
@@ -358,7 +319,7 @@ async function reapMachineOrphans({
       .filter((target) => !spared.includes(target.pid))
       .flatMap((target) => publishedPorts(target.command));
 
-    await waitForPortsReleased(ports, { isFree: isFree, timeoutMs: portReleaseTimeoutMs, pollIntervalMs: pollIntervalMs });
+    await waitForPortsReleased(ports, { isFree: isFree });
   }
 
   return { reaped: reaped, killed: killed };

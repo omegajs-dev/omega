@@ -1,20 +1,13 @@
 /**
- * Region detection (`core/js/libs/consent-region.js`) — the heuristic
- * that decides whether a visitor is asked BEFORE anything loads (opt-in) or
- * told after (opt-out).
+ * Region detection (`core/js/libs/consent-region.js`): is a visitor asked BEFORE
+ * anything loads (opt-in) or told after (opt-out)?
  *
- * The zone list has to hold on its own, because getting it wrong in the
- * permissive direction means loading a tracker on someone the law protects.
- * The shapes that matter: `Europe/*`, the strict roster's named zones outside
- * that prefix (the four Atlantic ones, then Brazil, China, South Korea), the
- * countries deliberately NOT on it, and everything the runtime cannot place at
- * all — which is opt-in too, on purpose.
- *
- * Browser code behind no aliases, but driven through esbuild like every other
- * core/js suite so the REAL file is what runs.
+ * The zone list has to hold on its own: wrong in the permissive direction, it
+ * loads a tracker on someone the law protects. A zone the runtime cannot place is
+ * opt-in too, on purpose.
  */
 const assert = require('node:assert/strict');
-const { describe, test, loadModule, withEnv } = require('@omega.js/web/test');
+const { describe, test, casePage, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
 const { CORE_DIR } = require('../../lib/web-target.js');
 
@@ -114,16 +107,14 @@ describe('consent-region', () => {
     assert.strictEqual(detectRegion(''), 'opt-in');
   });
 
-  test('with no argument it reads the environment\'s own timezone', async () => {
-    const { requiresOptIn, detectTimeZone } = await load();
+  test('with no argument it reads the browser\'s own timezone', async () => {
+    const page = await casePage({ timeZone: 'Europe/Berlin' });
+    await page.load({ region: ENTRY });
+    const detect = () => page.call(({ region }) => ({ zone: region.detectTimeZone(), optIn: region.requiresOptIn() }));
 
-    withEnv({ TZ: 'Europe/Berlin' }, () => {
-      assert.strictEqual(detectTimeZone(), 'Europe/Berlin');
-      assert.strictEqual(requiresOptIn(), true, 'a Berlin browser is opt-in without being told');
-    });
+    assert.deepStrictEqual(await detect(), { zone: 'Europe/Berlin', optIn: true }, 'a Berlin browser is opt-in without being told');
 
-    withEnv({ TZ: 'America/New_York' }, () => {
-      assert.strictEqual(requiresOptIn(), false, 'a New York browser is opt-out');
-    });
+    await page.page.emulateTimezone('America/New_York');
+    assert.deepStrictEqual(await detect(), { zone: 'America/New_York', optIn: false }, 'a New York browser is opt-out');
   });
 });

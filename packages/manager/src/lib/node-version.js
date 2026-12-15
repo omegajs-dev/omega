@@ -1,23 +1,19 @@
 /**
- * node-version — resolve which Node a target's commands run under, from its
- * own `.nvmrc` (friction #15: one brand spans Node majors — web pins 24,
- * backend functions pin 22 — so the manager drives each target's commands
- * under THAT target's Node instead of whatever it was launched with).
+ * node-version: which Node a target's commands run under, from its own `.nvmrc`,
+ * since one brand spans Node majors.
  *
- * Ported from legacy omega-manager's update-service resolution: the pinned
- * major is matched against nvm's installed versions ($NVM_DIR/versions/node,
- * highest patch wins) and that version's bin dir is prepended to PATH for
- * the spawned command — node, npm, and npx all resolve to it. No .nvmrc →
- * inherited PATH. Pinned major not installed → a hard error naming the
- * `nvm install` to run.
+ * The pinned major is matched against nvm's installed versions (the highest
+ * wins) and its bin dir is prepended to PATH, so node, npm and npx all resolve
+ * to it. No .nvmrc means the inherited PATH; a pinned major that is not
+ * installed is a hard error naming the `nvm install` to run.
  */
 const path = require('node:path');
 const os = require('node:os');
 const jetpack = require('fs-jetpack');
 
-/** nvm's installed-versions dir (resolved per call — tests override NVM_DIR). */
-function nvmVersionsDir() {
-  return path.join(process.env.NVM_DIR || path.join(os.homedir(), '.nvm'), 'versions', 'node');
+/** nvm's installed-versions dir, under the `NVM_DIR` of the env it is handed. */
+function nvmVersionsDir(env) {
+  return path.join(env.NVM_DIR || path.join(os.homedir(), '.nvm'), 'versions', 'node');
 }
 
 /**
@@ -51,10 +47,12 @@ function findNvmrc(targetDir) {
  * Find the highest nvm-installed Node for a major (24 → { version, binDir }).
  *
  * @param {number} major - Required Node major.
+ * @param {object} [options]
+ * @param {object} [options.env] - The environment naming nvm's folder (default: process.env).
  * @returns {{ version: string, binDir: string }|null} Best install, or null.
  */
-function findInstalledNode(major) {
-  const versions = (jetpack.list(nvmVersionsDir()) || [])
+function findInstalledNode(major, { env = process.env } = {}) {
+  const versions = (jetpack.list(nvmVersionsDir(env)) || [])
     .map((name) => {
       const match = name.match(/^v(\d+)\.(\d+)\.(\d+)$/);
       return match ? { name, parts: [Number(match[1]), Number(match[2]), Number(match[3])] } : null;
@@ -68,7 +66,7 @@ function findInstalledNode(major) {
   }
   return {
     version: versions[0].name,
-    binDir: path.join(nvmVersionsDir(), versions[0].name, 'bin'),
+    binDir: path.join(nvmVersionsDir(env), versions[0].name, 'bin'),
   };
 }
 
@@ -76,12 +74,13 @@ function findInstalledNode(major) {
  * Resolve which Node a target's commands should run under.
  *
  * @param {string} targetDir - The directory the command will run in.
+ * @param {object} [options] - `env`, as findInstalledNode takes it.
  * @returns {null|object} null (no/unparseable .nvmrc: inherited PATH),
  *   { major, spec, file, version, binDir } (binDir null when the current
  *   Node already matches), or { major, spec, file, error } (major not
  *   installed in nvm).
  */
-function resolveTargetNode(targetDir) {
+function resolveTargetNode(targetDir, { env = process.env } = {}) {
   const found = findNvmrc(targetDir);
   if (!found) {
     return null;
@@ -97,7 +96,7 @@ function resolveTargetNode(targetDir) {
     return { major, spec: found.spec, file: found.file, version: `v${process.versions.node}`, binDir: null };
   }
 
-  const installed = findInstalledNode(major);
+  const installed = findInstalledNode(major, { env });
   if (!installed) {
     return {
       major,
@@ -115,13 +114,15 @@ function resolveTargetNode(targetDir) {
  * Node ({} when the inherited PATH is already right).
  *
  * @param {object|null} resolved - A resolveTargetNode() result.
+ * @param {object} [options]
+ * @param {object} [options.env] - The environment whose `PATH` it goes ahead of (default: process.env).
  * @returns {object} Env override ({ PATH } or {}).
  */
-function nodeEnvFor(resolved) {
+function nodeEnvFor(resolved, { env = process.env } = {}) {
   if (!resolved?.binDir) {
     return {};
   }
-  return { PATH: `${resolved.binDir}${path.delimiter}${process.env.PATH}` };
+  return { PATH: `${resolved.binDir}${path.delimiter}${env.PATH}` };
 }
 
 module.exports = { parseNvmrcMajor, findInstalledNode, resolveTargetNode, nodeEnvFor };

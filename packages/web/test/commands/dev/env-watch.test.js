@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {
-  describe, test, mkTmp, applyEnv,
+  describe, test, mkTmp, ownEnv,
 } = require('@omega.js/web/test');
 
 const { recordBrand } = require('../../../dist/vendor/config/index.js');
@@ -21,17 +21,16 @@ const { recordBrand } = require('../../../dist/vendor/config/index.js');
 const dev = require('../../../dist/commands/dev.js');
 
 /**
- * A web target inside a brand monorepo whose brand names a company:
- * the company's
- * shared `.env` lives in the company brand's own `company/` tree, and WHERE
- * that brand is comes from the machine registry: pointed at this fixture's
- * own home so the developer's `~/.omega` never sees a line.
+ * A web target inside a brand monorepo whose brand names a company: the
+ * company's shared `.env` lives in the company brand's own `company/` tree, and
+ * WHERE that brand is comes from the machine registry, which `env` points at
+ * this fixture's own home.
  *
  * <root>/parent/company/.env, <root>/brand/.env, <root>/brand/targets/web/.
  */
-function brandFixture(t) {
+function brandFixture() {
   const root = mkTmp('omega-web-env-watch-');
-  t.after(applyEnv({ OMEGA_HOME: path.join(root, 'home') }));
+  const env = ownEnv({ OMEGA_HOME: path.join(root, 'home') });
 
   const companyDir = path.join(root, 'parent', 'company');
   const brandRoot = path.join(root, 'brand');
@@ -43,16 +42,16 @@ function brandFixture(t) {
 
   fs.writeFileSync(path.join(companyDir, '.env'), '');
   fs.writeFileSync(path.join(brandRoot, 'config', 'omega.json5'), '{ brand: { id: "fixture" }, company: { id: "fixture-co" }, targets: { web: { type: "web" } } }');
-  recordBrand({ id: 'fixture-co', root: path.join(root, 'parent'), name: 'Fixture Co' });
+  recordBrand({ id: 'fixture-co', root: path.join(root, 'parent'), name: 'Fixture Co' }, { env });
 
-  return { companyDir, brandRoot, targetDir };
+  return { companyDir, brandRoot, targetDir, env };
 }
 
 describe('dev-env-watch', () => {
   test('the dev watcher lists every layer of the .env chain, overlays included', (t) => {
-    const { companyDir, brandRoot, targetDir } = brandFixture(t);
+    const { companyDir, brandRoot, targetDir, env } = brandFixture();
 
-    const watcher = dev.watchEnvSources(targetDir, { environment: 'development' });
+    const watcher = dev.watchEnvSources(targetDir, { environment: 'development', env });
     t.after(() => watcher.close());
 
     assert.deepStrictEqual(watcher.inputs.map((input) => input.path), [

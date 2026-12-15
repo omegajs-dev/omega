@@ -22,7 +22,9 @@ function resolvedBrandHost(config) {
   }
 
   try {
-    return new URL(url.includes('://') ? url : `https://${url}`).hostname.toLowerCase();
+    const host = new URL(url.includes('://') ? url : `https://${url}`).hostname.toLowerCase();
+    // Chrome escapes a host it cannot read where Node throws, and no real host holds a `%`
+    return host.includes('%') ? '' : host;
   } catch (e) {
     return '';
   }

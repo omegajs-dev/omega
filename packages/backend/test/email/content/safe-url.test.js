@@ -11,31 +11,7 @@
 const { safeUrl } = require('../../../dist/omega/libraries/email/constants.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
-
-// The integration check proves the validation actually reaches the rendered SendGrid
-// payload — a unit test on safeUrl alone would still pass if a template interpolated
-// a raw url again.
-function transactionalBuild(settings) {
-  process.env.UNSUBSCRIBE_HMAC_KEY = process.env.UNSUBSCRIBE_HMAC_KEY || 'test-key';
-
-  const Transactional = require('../../../dist/omega/libraries/email/transactional/index.js');
-  const omega = {
-    config: {
-      brand: { id: 'testbrand', name: 'Test Brand', url: 'https://test.dev', contact: { email: 'hello@test.dev' }, images: {} },
-      // The account's unsubscribe group ids — every send resolves one from config
-      marketing: { campaigns: { providers: { sendgrid: { groups: { orders: 900001, hello: 900002, account: 900003, marketing: 900004, security: 900005, newsletter: 900006, internal: 900007 } } } } },
-    },
-    project: { websiteUrl: 'https://test.dev' },
-    firebase: { admin: {} },
-  };
-  const ctx = { omega, log: () => {}, error: () => {} };
-
-  return new Transactional(ctx).build({
-    to: 'user@test.dev',
-    template: 'card',
-    ...settings,
-  }).then((email) => email.content[0].value);
-}
+const { builtHtml } = require('../../lib/_built-email.js');
 
 describe('Email href scheme validation (safeUrl)', () => {
   // ---------- Dropped schemes ----------
@@ -97,8 +73,9 @@ describe('Email href scheme validation (safeUrl)', () => {
   });
 
   // ---------- Integration: the validation survives the whole transactional build ----------
+  // A unit test on safeUrl alone would still pass if a template interpolated a raw url again
   test('built email: a javascript: CTA never reaches the SendGrid payload', async () => {
-    const html = await transactionalBuild({
+    const html = await builtHtml({
       subject: 'CTA probe',
       data: {
         content: {
@@ -113,7 +90,7 @@ describe('Email href scheme validation (safeUrl)', () => {
   });
 
   test('built email: a legitimate CTA still renders its link', async () => {
-    const html = await transactionalBuild({
+    const html = await builtHtml({
       subject: 'CTA control',
       data: {
         content: {

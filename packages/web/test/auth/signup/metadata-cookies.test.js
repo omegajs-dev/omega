@@ -6,18 +6,11 @@
  * checkout uses (`readPlatformCookies`) and never persisted: a stale value would
  * match the wrong click.
  *
- * The harness drives the REAL file through esbuild; the assertion is the payload
- * the `/user/signup` route would have received.
+ * The assertion is the payload the `/user/signup` route received.
  */
 const assert = require('node:assert/strict');
-const { describe, test, loadModule } = require('@omega.js/web/test');
-const path = require('node:path');
-const { get: _get, set: _set } = require('lodash');
-const { User } = require('../../../dist/vendor/account/index.js');
-const { CORE_DIR } = require('../../lib/web-target.js');
-const { ANALYTICS_STUB } = require('../../lib/client-stubs.js');
-
-const AUTH_ENTRY = path.join(CORE_DIR, 'js', 'core', 'auth.js');
+const { describe, test } = require('@omega.js/web/test');
+const { postSignup } = require('../../lib/signup-post.js');
 
 // The attribution the landing capture wrote before this visitor registered.
 const STORED_ATTRIBUTION = {
@@ -25,95 +18,58 @@ const STORED_ATTRIBUTION = {
   last: { clickIds: { fbclid: 'FB-CLICK' }, referrer: 'https://facebook.com/', url: 'https://brand.test/signup', page: '/signup', timestamp: '2026-08-01T00:00:00.000Z' },
 };
 
-/** Run the REAL post-auth request once with a given cookie jar; hand back the payload. */
-async function sendMetadata({ cookie = '', attribution = STORED_ATTRIBUTION } = {}) {
-  const storage = { attribution: attribution, consent: { legal: { granted: true } }, trackingConsent: { analytics: true, marketing: true } };
-  const requests = [];
+/** Run the real post-auth request once with a given cookie jar; `attribution` is what the route received. */
+async function sendMetadata(cookies = {}) {
+  const posted = await postSignup({ cookies, stored: { attribution: STORED_ATTRIBUTION, consent: { legal: { granted: true } } } });
 
-  globalThis.window = { location: { href: 'https://brand.test/dashboard', search: '' } };
-  globalThis.document = {
-    cookie: cookie,
-    documentElement: { getAttribute: () => '/dashboard' },
-  };
-  const omega = {
-    config: { environment: 'production', analytics: { providers: {} } },
-    isDevelopment: () => false,
-    storage: {
-      get: (keyPath, defaultValue) => _get(storage, keyPath, defaultValue),
-      set: (keyPath, value) => _set(storage, keyPath, value),
-    },
-    utilities: {
-      getContext: () => ({ client: { platform: 'macos' } }),
-      showNotification: () => {},
-    },
-    request: async (url, options) => {
-      requests.push({ url, options });
-      return { signedUp: true };
-    },
-  };
-
-  const auth = await loadModule(AUTH_ENTRY, { omega }, { stubs: ANALYTICS_STUB });
-
-  await auth.sendUserSignupMetadata(omega, new User({ flags: { signupProcessed: false } }));
-
-  return { request: requests.at(-1), payload: requests.at(-1)?.options?.body, storage: storage, omega };
+  return { ...posted, attribution: posted.sent[0].body.attribution };
 }
 
 describe('signup-metadata-cookies', () => {
   test('signup metadata: every present platform cookie rides the post-auth request', async () => {
-    const { request, payload } = await sendMetadata({
-      cookie: '_ga=GA1.1.123; _fbc=fb.1.1754006400000.FB-CLICK; _fbp=fb.1.1754006400000.987654321; _ttp=TTP-COOKIE; session=abc',
+    const { sent, attribution } = await sendMetadata({
+      _ga: 'GA1.1.123', _fbc: 'fb.1.1754006400000.FB-CLICK', _fbp: 'fb.1.1754006400000.987654321', _ttp: 'TTP-COOKIE', session: 'abc',
     });
 
-    assert.strictEqual(request.url, '/omega/user/signup', 'the one request the browser already makes after auth');
-    assert.deepStrictEqual(payload.attribution.cookies, {
+    assert.strictEqual(sent.length, 1, 'the one request the browser already makes after auth');
+    assert.deepStrictEqual(attribution.cookies, {
       fbc: 'fb.1.1754006400000.FB-CLICK',
       fbp: 'fb.1.1754006400000.987654321',
       ttp: 'TTP-COOKIE',
     });
 
-    assert.deepStrictEqual(payload.attribution.first, STORED_ATTRIBUTION.first, 'the captured touches ride unchanged');
-    assert.deepStrictEqual(payload.attribution.last, STORED_ATTRIBUTION.last);
+    assert.deepStrictEqual(attribution.first, STORED_ATTRIBUTION.first, 'the captured touches ride unchanged');
+    assert.deepStrictEqual(attribution.last, STORED_ATTRIBUTION.last);
   });
 
   test('signup metadata: only the cookies that exist are sent', async () => {
-    const { payload } = await sendMetadata({ cookie: '_fbp=fb.1.1754006400000.987654321' });
+    const { attribution } = await sendMetadata({ _fbp: 'fb.1.1754006400000.987654321' });
 
-    assert.deepStrictEqual(payload.attribution.cookies, { fbp: 'fb.1.1754006400000.987654321' });
+    assert.deepStrictEqual(attribution.cookies, { fbp: 'fb.1.1754006400000.987654321' });
   });
 
   test('signup metadata: an empty jar sends no cookies key at all', async () => {
-    const { payload } = await sendMetadata({ cookie: '' });
+    const { attribution } = await sendMetadata();
 
-    assert.strictEqual(Object.hasOwn(payload.attribution, 'cookies'), false, 'no husk when the pixels wrote nothing');
-    assert.deepStrictEqual(payload.attribution, STORED_ATTRIBUTION, 'the stored attribution rides exactly as captured');
+    assert.strictEqual(Object.hasOwn(attribution, 'cookies'), false, 'no husk when the pixels wrote nothing');
+    assert.deepStrictEqual(attribution, STORED_ATTRIBUTION, 'the stored attribution rides exactly as captured');
   });
 
   test('signup metadata: the read is fresh and never persisted', async () => {
-    const { payload, storage } = await sendMetadata({ cookie: '_fbc=fb.1.1754006400000.FB-CLICK' });
+    const { attribution, stored } = await sendMetadata({ _fbc: 'fb.1.1754006400000.FB-CLICK' });
 
-    assert.strictEqual(payload.attribution.cookies.fbc, 'fb.1.1754006400000.FB-CLICK');
-    assert.strictEqual(Object.hasOwn(storage.attribution, 'cookies'), false, 'a stale cookie in storage would match the wrong click next time');
+    assert.strictEqual(attribution.cookies.fbc, 'fb.1.1754006400000.FB-CLICK');
+    assert.strictEqual(Object.hasOwn(stored.attribution, 'cookies'), false, 'a stale cookie in storage would match the wrong click next time');
   });
 
   test('signup metadata: an already-processed account posts nothing', async () => {
-    const { request, omega } = await sendMetadata({ cookie: '_ttp=TTP-COOKIE' });
+    const { sent, again } = await sendMetadata({ _ttp: 'TTP-COOKIE' });
 
-    assert.ok(request, 'precondition: an unprocessed account does post');
+    assert.strictEqual(sent.length, 1, 'precondition: an unprocessed account does post');
 
     // The doc's flag is the single source of truth, and the server half of
     // sign_up fires from this request: a second post would be a second
     // registration.
-    globalThis.document.cookie = '_ttp=TTP-COOKIE';
-    const requests = [];
-    omega.request = async (url, options) => {
-      requests.push({ url, options });
-      return {};
-    };
-
-    const auth = await loadModule(AUTH_ENTRY, { omega }, { stubs: ANALYTICS_STUB });
-    await auth.sendUserSignupMetadata(omega, new User({ flags: { signupProcessed: true } }));
-
-    assert.deepStrictEqual(requests, [], 'a processed account never posts again');
+    assert.strictEqual((await again({ processed: true })).sent.length, 1, 'a processed account never posts again');
   });
 });

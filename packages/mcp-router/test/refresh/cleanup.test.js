@@ -18,7 +18,7 @@ const path = require('node:path');
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
 
-const { writeOverlay, liveChildren } = require('../lib/helpers.js');
+const { writeOverlay, routerEnv, liveChildren } = require('../lib/helpers.js');
 
 const BROKEN_LIST_SERVER = path.join(__dirname, '..', 'fixtures', 'broken-list-server.js');
 const ECHO_SERVER = path.join(__dirname, '..', 'fixtures', 'echo-server.js');
@@ -60,7 +60,7 @@ describe('refresh-cleanup', () => {
     await client.connect(new StdioClientTransport({
       command: process.execPath,
       args: [ROUTER],
-      env: { ...process.env, MCP_ROUTER_SERVERS_DIR: overlayDir },
+      env: routerEnv(overlayDir),
       stderr: 'ignore',
     }));
   });

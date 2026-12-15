@@ -1,17 +1,12 @@
 /**
- * Ensure the web SDK config is fetched into state — and that the brand's
- * omega.json5 `cloud.config` section matches it.
+ * Ensure the brand's omega.json5 `cloud.config` matches the live web SDK config.
  *
- * authDomain is the BRAND host (Ian's ruling 2026-07-23): a first-party
- * authDomain keeps signInWithRedirect working under browser storage
- * partitioning, and the site self-hosts Firebase's /__/auth/* helper files
- * at build time (`omega build` fetches them from
- * {projectId}.firebaseapp.com), so the handler no longer 404s on site
- * domains (the 2026-07-19 live find). The API base derives from brand.url,
- * never authDomain.
- * omega.json5 is the fetched config's ONE home: drift against it is written
- * back into the file key-by-key (comment-preserving), so per-key comments
- * survive. Dry-run prints the paste-able block instead and warns.
+ * authDomain is the BRAND host: a first-party one keeps signInWithRedirect
+ * working under browser storage partitioning, and the site self-hosts Firebase's
+ * /__/auth/* helper files at build time. The API base derives from brand.url,
+ * never from authDomain.
+ *
+ * Drift is written key by key, so per-key comments survive.
  */
 const chalk = require('chalk').default;
 const { writeBrandConfig } = require('../../../lib/config-write.js');

@@ -5,7 +5,7 @@
 
 const path    = require('path');
 const assert = require('node:assert/strict');
-const { describe, test, steps, withEnv } = require('@omega.js/desktop/test');
+const { describe, test, steps, ownEnv } = require('@omega.js/desktop/test');
 
 const GITHUB = path.join(__dirname, '..', '..', '..', '..', 'dist', 'utils', 'github.js');
 
@@ -26,17 +26,13 @@ describe('utils/github: the octokit factory, and only that', () => {
 
   test('getOctokit returns null when GH_TOKEN missing', step(() => {
     const { getOctokit } = require(GITHUB);
-    withEnv(['GH_TOKEN'], () => {
-      assert.strictEqual(getOctokit(), null);
-    });
+    assert.strictEqual(getOctokit({ env: ownEnv(['GH_TOKEN']) }), null);
   }));
 
   test('getOctokit returns a client when GH_TOKEN set', step(() => {
     const { getOctokit } = require(GITHUB);
-    withEnv({ GH_TOKEN: 'ghp_test_fake_token_for_unit_test' }, () => {
-      const client = getOctokit();
-      assert.notStrictEqual(client, undefined);
-      assert.strictEqual(typeof client.rest, 'object');
-    });
+    const client = getOctokit({ env: ownEnv({ GH_TOKEN: 'ghp_test_fake_token_for_unit_test' }) });
+    assert.notStrictEqual(client, undefined);
+    assert.strictEqual(typeof client.rest, 'object');
   }));
 });

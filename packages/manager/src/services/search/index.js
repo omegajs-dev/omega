@@ -1,17 +1,10 @@
 /**
- * Search service (`search.providers.searchConsole`) — the brand's Search
- * Console domain property (`sc-domain:{domain}` covers every subdomain),
- * created and verified via a DNS TXT record written through Cloudflare, plus
- * sitemap submission and the GA-association nudge.
+ * Search service (`search.providers.searchConsole`): the brand's Search Console
+ * domain property (`sc-domain:{domain}` covers every subdomain), verified by a DNS
+ * TXT record written through Cloudflare, plus sitemaps and the GA association.
  *
- * Runs after the edge service (the zone must exist for TXT verification) and
+ * It runs after the edge service (the zone must exist for the TXT record) and
  * after analytics (the GA property is what ga-link associates with).
- *
- * Auth: GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET in the brand .env (OAuth2;
- * tokens cache to the ONE shared .omega/auth/google-tokens.json store
- * (lib/google-auth.js) alongside the firebase and analytics grants — the
- * webmasters + siteverification scopes ride the same file). No credentials →
- * the service skips.
  */
 const { defaultAddressReason } = require('@omega.js/config');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
@@ -43,6 +36,7 @@ module.exports.run = createServiceRunner({
     }
 
     const apexDomain = getApexDomain(domain);
+    const { env = process.env } = context.options || {};
 
     // Tests inject fake clients via context.searchConsoleApi / context.cloudflareApi.
     // Cloudflare is only needed when the property still has to be DNS-verified;
@@ -50,9 +44,10 @@ module.exports.run = createServiceRunner({
     return {
       searchConsoleApi: context.searchConsoleApi || new GoogleSearchConsoleAPI({
         tokenStorePath: googleTokenStorePath(context.brandRoot),
+        env,
       }),
       cloudflareApi: context.cloudflareApi
-        || (process.env.CLOUDFLARE_TOKEN ? new CloudflareAPI() : null),
+        || (env.CLOUDFLARE_TOKEN ? new CloudflareAPI({ env }) : null),
       domain,
       apexDomain,
       propertyUrl: `sc-domain:${domain}`,

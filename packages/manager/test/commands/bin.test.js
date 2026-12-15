@@ -9,16 +9,16 @@
  * Real processes, real bin files: what npm links is exactly what runs here.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, writeLinkedTree, run, runOk, describeRun, withOrigin } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, writeLinkedTree, run, runOk, describeRun, withOrigin, ownEnv } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
 // The machine registry is per-machine state: this file's fixtures record into a temp home.
-require('@omega.js/devkit/test/temp-home');
+require('../lib/machine-floor.js');
 
 const { VERBS } = require('@omega.js/devkit/verbs');
-const { createMachine } = require('../lib/fake-claude.js');
-const { activate: activateGh } = require('../lib/fake-gh.js');
+const { installedMachine } = require('../lib/fake-claude.js');
+const { ghOnPath } = require('../lib/fake-gh.js');
 const { snapshot } = require('../lib/tree-snapshot.js');
 
 const PKG = path.join(__dirname, '..', '..');
@@ -45,7 +45,7 @@ function runBin(name, args, cwd) {
  * @param {object} [env] - The child's env; by default this one with the freshness heal held off.
  * @returns {{ status: number, stdout: string, stderr: string }}
  */
-function spawnBin(name, args, cwd, env = Object.assign({}, process.env, { OMEGA_SKIP_FRESHNESS: '1' })) {
+function spawnBin(name, args, cwd, env = ownEnv({ OMEGA_SKIP_FRESHNESS: '1' })) {
   // The local-dist freshness heal can rebuild and re-exec, a monorepo-dev
   // convenience, not part of this contract. Its documented hatch keeps the
   // run hermetic.
@@ -214,8 +214,7 @@ describe('bin', () => {
     const ghDir = mkTmp('omega-moved-gh-');
     const ghLog = path.join(ghDir, 'calls.log');
     fs.writeFileSync(path.join(ghDir, 'gh'), `#!/bin/sh\necho "$@" >> "${ghLog}"\necho '{"full_name":"moved-owner/acme-omega"}'\n`, { mode: 0o755 });
-    const env = { ...process.env, PATH: [ghDir, process.env.PATH].join(path.delimiter) };
-    delete env.OMEGA_SKIP_FRESHNESS;
+    const env = ownEnv({ PATH: [ghDir, process.env.PATH].join(path.delimiter), OMEGA_SKIP_FRESHNESS: undefined });
     const before = snapshot(scratch);
 
     const { stdout, stderr } = spawnBin('omega', ['status', '--json'], scratch, env);
@@ -237,19 +236,12 @@ describe('bin', () => {
     assert.strictEqual(JSON.parse(stdout).state, 'unrelated', stdout);
   });
 
-  test('`omega onboard` typed inside a target is the manager\'s', (t) => {
+  test('`omega onboard` typed inside a target is the manager\'s', () => {
     // A fake claude and gh, so the wizard's machine checks never reach the real ones
-    const restoreMachine = createMachine({
-      marketplaces: { omega: { source: 'github', repo: 'Omega-JS-Stack/omega' } },
-      installed: { 'omega@omega': MANIFEST.version },
-      published: MANIFEST.version,
-    }).activate();
-    const { restore: restoreGh } = activateGh();
-    // Node runs after functions oldest first, so one function unwinds both PATH edits, newest first.
-    t.after(() => { restoreGh(); restoreMachine(); });
+    const { env } = ghOnPath(installedMachine().claudeOnPath(ownEnv({ OMEGA_SKIP_FRESHNESS: '1' })));
     const { scratch, targetDir } = stageBrandWithTarget('omega-manager-bin-onboard-');
 
-    const result = spawnBin('omega', ['onboard', '--dry-run'], targetDir);
+    const result = spawnBin('omega', ['onboard', '--dry-run'], targetDir, env);
     const { stdout } = result;
 
     assert.strictEqual(result.status, 0, `${stdout}\n${describeRun(result)}`);

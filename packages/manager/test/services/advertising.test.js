@@ -6,7 +6,7 @@
  * deep-link, and dry-run parity (the API has no writes at all).
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, applyEnv, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, applyEnv, captureConsole } = require('@omega.js/devkit/test');
 
 const { setBrowserOpener } = require('@omega.js/devkit/flows');
 const { OPERATIONS, DEFAULTS } = require('../../src/config.js');
@@ -16,7 +16,7 @@ const { openTtyPrompt } = require('../lib/interactive.js');
 const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 
 // Tests must never see real credentials from the shell environment
-after(applyEnv({ GOOGLE_CLIENT_ID: undefined, GOOGLE_CLIENT_SECRET: undefined }));
+applyEnv({ GOOGLE_CLIENT_ID: undefined, GOOGLE_CLIENT_SECRET: undefined });
 
 const DOMAIN = 'fixture-brand.test';
 const ACCOUNT_ID = 'pub-0000000000000000';

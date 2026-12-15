@@ -7,9 +7,9 @@
 const path = require('node:path');
 const { getTestContext } = require('node:test');
 const { bundle } = require('@omega.js/devkit/bundle');
-const { escapeRegex } = require('@omega.js/devkit/escape-regex');
 const { makeTempDir } = require('@omega.js/devkit/temp-dir');
 const { after } = require('@omega.js/devkit/test');
+const { stubsPlugin } = require('@omega.js/devkit/test/page-bundle');
 const { consumerAliasPlugin } = require('../consumer-aliases.js');
 const { PATHS, resolveClientEntry } = require('../paths.js');
 const { PACKAGE_ROOT } = require('../utils/package-root.js');
@@ -26,30 +26,6 @@ const RUNTIME_STUB = { '@omega.js/web/runtime': `export default globalThis.${RUN
 const bundles = new Map();
 // The bundle's file name, written into each call's own temp dir.
 const MODULE_FILE = 'module.js';
-
-/**
- * The plugin answering each stubbed import path with its source. It runs first,
- * so a path the caller names wins over every alias.
- * @param {Object<string, string>} stubs - exact import path to the source it answers
- * @returns {object} the esbuild plugin
- */
-function stubsPlugin(stubs) {
-  const paths = Object.keys(stubs);
-
-  return {
-    name: 'omega-load-module-stubs',
-    setup(build) {
-      build.onResolve({ filter: new RegExp(`^(${paths.map(escapeRegex).join('|')})$`) }, (args) => ({
-        path: args.path,
-        namespace: 'omega-load-module-stub',
-      }));
-      build.onLoad({ filter: /.*/, namespace: 'omega-load-module-stub' }, (args) => ({
-        contents: stubs[args.path],
-        loader: 'js',
-      }));
-    },
-  };
-}
 
 /**
  * The bundle of one module with one set of stubs, built in memory on its first ask.

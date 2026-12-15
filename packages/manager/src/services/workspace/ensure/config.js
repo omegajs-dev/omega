@@ -9,7 +9,7 @@ const chalk = require('chalk').default;
 
 const { loadConfig, hasOmegaConfig } = require('@omega.js/config');
 
-module.exports = async ({ brand, targets }) => {
+module.exports = async ({ brand, targets, options = {} }) => {
   // Brand config failed to LOAD (thrown by @omega.js/config — secrets, parse, targets array)
   if (brand.configError) {
     console.log(`      ${chalk.red('✗')} ${brand.configError}`);
@@ -32,7 +32,7 @@ module.exports = async ({ brand, targets }) => {
     if (!entry.target || !hasOmegaConfig(entry.path)) continue;
 
     try {
-      const { errors } = loadConfig(entry.path, entry.target);
+      const { errors } = loadConfig(entry.path, entry.target, { env: options.env });
       for (const error of errors) {
         findings.push(`${entry.name}: ${error}`);
       }

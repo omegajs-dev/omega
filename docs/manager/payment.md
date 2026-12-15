@@ -3,17 +3,17 @@
 The `payment` service reconciles the brand's payment providers to `payment.products`: Stripe
 (account profile, products + prices, webhook, plus the two Dashboard-only guidance checks),
 PayPal (catalog products + billing plans, webhook), and Chargebee (item family → items → item
-prices, webhook). Product ids are written back into omega.json5 and mirrored in state.
+prices, webhook). Product ids are written back into omega.json5, their one home.
 
 ## What it reconciles
 
 **Stripe** — `stripe-account` (business profile diffed to brand config),
 `stripe-radar` and `stripe-disputes` (Dashboard-only, so: guidance + an interactive confirm),
-`stripe-webhook`, `stripe-products` (config id → state → metadata match → create; stale
+`stripe-webhook`, `stripe-products` (config id → metadata match → create; stale
 prices ARCHIVED, since Stripe cannot delete a price).
 
 **PayPal** — `paypal-account` (an auth probe that also resolves live vs sandbox),
-`paypal-webhook`, `paypal-products` (catalog products + billing plans; plans matched by
+`paypal-webhook`, `paypal-products` (catalog products: config id → exact name → create; billing plans matched by
 interval + amount + trial-cycle presence, duplicates and stale plans deactivated, legacy
 products' active plans deactivated so no new subscription lands on them). A product with
 `trial.days` gets TWO plans per paid interval — the trial twin and the skip-trial twin,

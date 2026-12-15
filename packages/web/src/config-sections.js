@@ -1,53 +1,23 @@
 /**
- * config-sections.js — the three namespaces a template reads from, named once
- * ([#607](https://github.com/Omega-JS-Stack/omega/issues/607)).
+ * config-sections.js: the three namespaces a template reads from, named once
+ * (docs/web/frontmatter.md). The engine, `omega migrate` and the template guard
+ * lane all need the SAME answer to "is this key a config section?".
  *
- * A page overrides omega.json5 under a `config:` parent, so the engine, the
- * `omega migrate` rule that rewrites legacy pages, and the template guard lane
- * all need the SAME answer to "is this key a config section?". That answer
- * lives here:
- *
- *   resolved.config.*  — the brand config with this page's `config:` merged on
- *                        top. Every config key a template reads lives here.
- *   resolved.meta.*    — the meta walk (page `meta:` → layout defaults →
- *                        brand.name/brand.description, head.html's fallback).
- *                        PAGE machinery: omega.json5 carries no meta section
- *                        at all, so meta never exists in two places (Ian
- *                        2026-08-26).
- *   site.*             — BUILD FACTS only: the collections the build indexed,
- *                        the build stamp, the curated targets view. Never config.
- *
- * CONFIG_SECTIONS is EXACTLY the schema's own list (`configSections('web')`),
- * minus the page machinery below. Everything the build processes has a schema
- * home (Ian 2026-09-09): the four schema-less presentation blocks the legacy
- * converter wrote under `targets.web` (`favicon`, `manifest`, `icons`,
- * `currency`) are retired keys now, not a private list this package keeps to
- * let its own guard pass them
- * ([#850](https://github.com/Omega-JS-Stack/omega/issues/850)). It answers the
- * `config:` namespace question in BOTH directions: a section restated bare
- * is a build error, and a key under `config:` that is not a section is one too.
+ * CONFIG_SECTIONS is the schema's own list minus the page machinery below, never
+ * a private list. It answers the `config:` question in BOTH directions: a section
+ * restated bare is a build error, and so is a `config:` key that is no section.
  */
 const { configSections } = require('@omega.js/config/schema');
 
-// `meta` is the ONE schema section that is not a `config:` section on a page.
-// `targets.web.meta.index` is the SITE-WIDE DEFAULT of a page-machinery key
-// (#564, Ian's same-name ruling 2026-09-09): the page spells it `meta.index`
-// bare, exactly as the site spells it one level up, so a second spelling under
-// `config:` would be the very drift the ruling forbids. It is page machinery
-// everywhere a page is concerned: bare on the page, never movable by
-// `omega migrate`, and refused under `config:`.
+// `meta` is the ONE schema section that is not a `config:` section on a page: the
+// page spells `meta.index` bare, exactly as the site default is spelled one level
+// up. So it is never moved by `omega migrate`, and refused under `config:`.
 const PAGE_MACHINERY_SECTIONS = ['meta'];
 
 // The sections that are a REAL config section AND a page-machinery name at
-// `resolved.<key>` ([#858](https://github.com/Omega-JS-Stack/omega/issues/858),
-// Ian 2026-09-13). `translation` is the one: the site's route list is
-// `translation.include` in omega.json5 and a page's own override of it is
-// `translation.include` in frontmatter, which is Ian's 2026-09-09 same-name
-// ruling asking for exactly this collision. Unlike `meta`, the section does not
-// leave the config file, so it stays in CONFIG_SECTIONS (a page may still say
-// `config: { translation: { languages: [...] } }`, reaching
-// `resolved.config.translation`); what it also earns is a LEGAL `resolved.translation`
-// read, which is the page half and not a flat config path.
+// `resolved.<key>`. A page overrides `translation.include` bare, under the name
+// the site uses, so `resolved.translation` is a LEGAL read (the page half) while
+// `config: { translation: … }` still reaches `resolved.config.translation`.
 const PAGE_OVERRIDE_SECTIONS = ['translation'];
 
 // Every top-level key a web build's resolved config can hold, MINUS the page
@@ -56,18 +26,15 @@ const CONFIG_SECTIONS = new Set(
   configSections('web').filter((key) => !PAGE_MACHINERY_SECTIONS.includes(key)),
 );
 
-// The sections a `site.<key>` read is DEAD on: the config ones, plus `meta`.
-// `meta` is not config any more (#607, Ian 2026-08-26) — it is the page's own
-// walk, living at `resolved.meta` — but `site.meta` is exactly as dead as
-// `site.brand` was, renders the same empty string, and `omega migrate`'s
-// config-reads rule rewrites it, so the read census owns it either way.
+// The sections a `site.<key>` read is DEAD on: the config ones, plus `meta`,
+// which is the page's own walk at `resolved.meta`. `site.meta` renders the same
+// empty string and `omega migrate` rewrites it too, so the census owns it.
 const DEAD_SITE_SECTIONS = new Set([...CONFIG_SECTIONS, 'meta']);
 
-// The BUILD FACTS the `site` global carries — these, plus one array per
-// collection the brand declares in `targets.web.collections` (#593), which
-// dynamic-pages' readCollection guard keeps disjoint from this list. Each one
-// is something the BUILD knows and the config cannot say, and the guard lane
-// fails any other `site.<key>` read in the framework's own templates.
+// The BUILD FACTS the `site` global carries: what the BUILD knows and the config
+// cannot say. One array per brand collection joins them, kept disjoint by
+// dynamic-pages' readCollection guard. The guard lane fails any other
+// `site.<key>` read in the framework's own templates.
 const SITE_FACT_KEYS = [
   'targets',      // the curated per-target display view (#85)
   'target',       // WHICH target this build is: `{ name, type }` (#887)
@@ -84,28 +51,10 @@ const SITE_FACT_KEYS = [
   'license',      // the deploy-time license stamp (#320) — gates the attribution
 ];
 
-// ---------------------------------------------------------------------------
-// The census — what counts as a READ (#611)
-//
-// Three consumers need the SAME answer or a build fails where a migration
-// cannot help: the `omega migrate` rule that rewrites the old spellings, the
-// engine's build guard that stops on one it missed, and the static guard lane
-// over the framework's own templates. So the answer lives here, once.
-//
-// A read is `<root>.<key><dotted tail>` for root ∈ { site, resolved } — and
-// only when it is REALLY a read. The blind-verifier walk (2026-08-25) found
-// three shapes that are not, each of which had been failing a build:
-//   - LIQUID CONTEXT is required. A Liquid read exists only inside `{{ … }}`
-//     or `{% … %}`; `https://site.company.com/x` and `subdomain.site.com` are
-//     hostnames, and `/site.webmanifest` is a filename.
-//   - DISPLAY regions are excluded: a fenced code block or a `{% raw %}` body
-//     showing the old spelling is documentation of it, not a call to it (the
-//     #521 doctrine — code display is not markup). Rewriting inside a fence
-//     would make a page's own documentation describe a file that no longer
-//     looks like that.
-//   - NOT_A_READ names the two tokens that survive both filters: a filename
-//     and a hostname CAN appear inside a Liquid string argument.
-// ---------------------------------------------------------------------------
+// The census: what counts as a READ, one answer for `omega migrate`, the engine's
+// build guard and the static guard lane. Only inside Liquid delimiters
+// (`site.company.com` is a hostname), never in a fenced or `{% raw %}` display
+// region; NOT_A_READ names a filename and a hostname tail that survive both.
 const TEMPLATE_READ = /\b(site|resolved)\.([a-zA-Z_][a-zA-Z0-9_]*)((?:\.[a-zA-Z_][a-zA-Z0-9_]*)*)/g;
 const NOT_A_READ = new Set(['webmanifest', 'com']);
 
@@ -196,18 +145,10 @@ function templateReads(source) {
   return found;
 }
 
-// ---------------------------------------------------------------------------
-// The other dead read the census owns: `random_id`
-// ([#595](https://github.com/Omega-JS-Stack/omega/issues/595))
-//
-// A migrated include may read a bare `random_id` to scope repeated markup
-// (Bootstrap accordion ids). OMEGA has no such
-// global: the read renders EMPTY, which is the #611 failure mode exactly — no
-// error, and every accordion on the page collapses into one container. The
-// replacement is an explicit assign of the `omega_random` filter, so what
-// counts as a leftover read is "reads it, never assigns it", and it answers to
-// the same Liquid-context/display-region rules every other read does.
-// ---------------------------------------------------------------------------
+// The other dead read the census owns: a migrated include's bare `random_id`.
+// OMEGA has no such global, so it renders EMPTY with no error and every accordion
+// on the page shares one container id. The fix assigns the `omega_random` filter,
+// so a leftover read is one the file never assigns.
 const RANDOM_ID = /(?<![.\w])random_id\b/g;
 const RANDOM_ID_ASSIGN = /\{%-?\s*assign\s+random_id\s*=/;
 

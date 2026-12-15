@@ -1,16 +1,10 @@
 /**
- * Theme resolution for the build (#261).
+ * Theme resolution for the build.
  *
  * `theme.id` is a SHARED omega.json5 key, but each framework owns its own theme
- * set: a brand whose WEBSITE theme is `studymonkey` hands the extension build an
- * id it ships no stylesheet for. The sass loadPath and the bundler's `__theme__`
- * alias both pointed straight at `dist/assets/themes/<id>`, so the build died on
- * a raw sass `Can't find stylesheet to import` naming neither the config key nor
- * the extension's valid themes.
- *
- * Resolution now happens HERE, at the framework's own resolve site: an id this
- * framework doesn't ship falls back to the default theme with one actionable
- * warning. Per-target override for the real fix: `targets.extension.theme.id`.
+ * set, so a brand's WEBSITE theme can be an id the extension ships no stylesheet
+ * for. Such an id falls back to the default theme with one actionable warning,
+ * never a raw sass error. The real fix is `targets.extension.theme.id`.
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');

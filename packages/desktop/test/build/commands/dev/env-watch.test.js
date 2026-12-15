@@ -4,13 +4,12 @@
 // path resolution only, and the watcher is closed before the case returns.
 
 const path = require('path');
-const fs = require('fs');
 const jetpack = require('fs-jetpack');
 
 const SRC = path.join(__dirname, '..', '..', '..', '..', 'dist');
 const serveTask = require(path.join(SRC, 'gulp', 'tasks', 'serve.js'));
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, applyEnv } = require('@omega.js/desktop/test');
+const { describe, test, mkTmp, ownEnv } = require('@omega.js/desktop/test');
 const { ENV_FILE } = require('../../../../dist/vendor/devkit/env-file.js');
 
 // A desktop target inside a brand monorepo whose brand names a COMPANY:
@@ -29,15 +28,13 @@ function seedBrand() {
   jetpack.write(path.join(root, 'home', 'brands.json'), JSON.stringify({ 'fixture-co': { root: parentRoot } }));
   jetpack.dir(targetDir);
 
-  const restore = applyEnv({ OMEGA_HOME: path.join(root, 'home') });
-
-  return { root, companyRoot, brandRoot, targetDir, restore };
+  return { companyRoot, brandRoot, targetDir, env: ownEnv({ OMEGA_HOME: path.join(root, 'home') }) };
 }
 
 describe('env-watch: the dev lane watches every layer of the .env chain', () => {
   test('the serve watcher lists company, brand and target: overlays included', () => {
-    const { root, companyRoot, brandRoot, targetDir, restore } = seedBrand();
-    const watcher = serveTask.watchEnvSources(targetDir, { environment: 'development' });
+    const { companyRoot, brandRoot, targetDir, env } = seedBrand();
+    const watcher = serveTask.watchEnvSources(targetDir, { environment: 'development', env });
 
     try {
       assert.deepStrictEqual(watcher.inputs.map((input) => input.path), [
@@ -53,8 +50,6 @@ describe('env-watch: the dev lane watches every layer of the .env chain', () => 
       ]);
     } finally {
       watcher.close();
-      restore();
-      fs.rmSync(root, { recursive: true, force: true });
     }
   });
 
@@ -69,7 +64,6 @@ describe('env-watch: the dev lane watches every layer of the .env chain', () => 
       ]);
     } finally {
       watcher.close();
-      fs.rmSync(root, { recursive: true, force: true });
     }
   });
 });

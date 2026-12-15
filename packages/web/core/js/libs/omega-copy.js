@@ -1,24 +1,10 @@
-// Declarative copy-to-clipboard — an element carrying `data-omega-copy` IS a
-// copy control ([#709](https://github.com/Omega-JS-Stack/omega/issues/709)).
-//
-// Every copy button was hand-wired before this: the account page's api-keys
-// section wrote `clipboardCopy` + `showNotification` three times over, and
-// each brand that wanted a copy row wrote the same handler again. Marking the
-// control is now the whole job — no page JS at all.
-//
-// Delegated off `document` (the alert-dismiss lane), registered ONCE from the
-// global module (core/js/main.js), so a row rendered after boot is a copy
-// control too, with nothing to rewire.
-//
-// What gets copied is RESOLVED, in this order:
-//   1. an explicit value — the `omegaCopyValue` property a page module set, or
-//      a `data-omega-copy-value` attribute. Load-bearing, not sugar: a
-//      key-bearing row DISPLAYS a mask and must COPY the real credential, so
-//      display and clipboard are allowed to differ.
-//   2. `data-omega-copy` holding a selector → that target's value (an input)
-//      or its text (a `<pre>` block).
-//   3. the sibling input in the same `.input-group` — the bare
-//      `<input><button data-omega-copy>` row, which needs no value at all.
+// Declarative copy-to-clipboard: an element carrying `data-omega-copy` IS a copy
+// control, with no page JS. Delegated off `document` from core/js/main.js, so a
+// row rendered after boot works too. What gets copied, in this order:
+//   1. the `omegaCopyValue` property or `data-omega-copy-value`. A key-bearing row
+//      DISPLAYS a mask and must COPY the real credential.
+//   2. the value or text of the element `data-omega-copy` selects.
+//   3. the sibling input in the same `.input-group`.
 
 import omega from '@omega.js/web/runtime';
 

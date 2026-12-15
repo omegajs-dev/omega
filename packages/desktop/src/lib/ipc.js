@@ -1,22 +1,8 @@
-// IPC — typed channel bus for main ↔ renderer communication.
+// IPC: typed channel bus for main ↔ renderer communication. The API on both sides:
+// docs/desktop/ipc.md.
 //
-// Main-side API:
-//   ipc.handle(channel, async (payload, evt) => result)   // request/response (renderer → main)
-//   ipc.unhandle(channel)
-//   ipc.on(channel, (payload, evt) => void)               // one-way subscribe (renderer → main)
-//   ipc.off(channel, fn)
-//   ipc.invoke(channel, payload)                          // main-side: call a registered handler locally
-//   ipc.broadcast(channel, payload)                       // main → all renderers
-//   ipc.send(webContents, channel, payload)               // main → one renderer
-//
-// Renderer-side (via preload contextBridge as `window.desktop.ipc`):
-//   window.desktop.ipc.invoke(channel, payload)                // → Promise<result>
-//   window.desktop.ipc.on(channel, fn)                         // returns unsubscribe fn
-//   window.desktop.ipc.send(channel, payload)                  // fire-and-forget renderer → main
-//
-// All framework-internal channels are prefixed `desktop:` (e.g. `desktop:storage:get`);
-// the test harness keeps its own `desktop:__test:*` channels (parked internals, like the OMEGA_TEST_* env vars).
-// Consumers can register their own channels under any namespace they want.
+// Framework channels are prefixed `desktop:`, the test harness's `desktop:__test:`; a
+// consumer's own go under any other namespace.
 
 const LoggerLite = require('./logger-lite.js');
 

@@ -2,16 +2,13 @@
  * Stripe winback provider
  * Applies the save offer to a live subscription as a coupon.
  *
- * The coupon is the SAME object a checkout discount code creates — deterministic
- * id, created once, reused forever (StripeLib.resolveCoupon) — and attaching it
- * to the subscription is what makes the next invoice cheaper. A `once` coupon
- * discounts exactly the next cycle and then falls away on its own; a `forever`
- * one is the permanent cut a brand asked for in config.
- *
- * The subscription is otherwise untouched: same price, same interval, same
- * renewal date. Stripe then sends customer.subscription.updated, which the
- * existing pipeline processes.
+ * The coupon is the SAME object a checkout discount code creates
+ * (StripeLib.resolveCoupon). A `once` coupon discounts exactly the next cycle and then
+ * falls away on its own; a `forever` one is the permanent cut a brand asked for in
+ * config. The subscription is otherwise untouched.
  */
+const { instanceEnv } = require('../../../../libraries/env.js');
+
 module.exports = {
   /**
    * Apply the save offer to a Stripe subscription
@@ -25,7 +22,7 @@ module.exports = {
    */
   async applyOffer({ resourceId, uid, discount, ctx }) {
     const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
-    const stripe = StripeLib.init();
+    const stripe = StripeLib.init({ env: instanceEnv(ctx.omega) });
 
     const couponId = await StripeLib.resolveCoupon(discount, ctx);
 

@@ -17,7 +17,7 @@ const { FIREBASE_ONLY_SETUP_CHECKS } = require('../../dist/cli/utils/project-typ
 const TestCommand = require('../../dist/cli/commands/test.js');
 const { getTests } = require('../../dist/cli/commands/setup-tests/index.js');
 require('../../dist/vendor/devkit/test/temp-home.js');
-const { describe, test, mkTmp, withEnv, captureConsole } = require('@omega.js/backend/test');
+const { describe, test, mkTmp, ownEnv, captureConsole } = require('@omega.js/backend/test');
 
 /** A backend target named `backend` on disk, its project type as given (omitted = firebase). */
 function targetDir({ projectType } = {}) {
@@ -45,7 +45,8 @@ describe('Backend machine tools: the emulator lane refuses on a missing tool, a 
     const line = machineToolLine({ target: 'backend', type: 'backend', name: java.name, why: java.why, install: java.install[process.platform] });
     const printed = captureConsole(t, ['log', 'warn', 'error']);
 
-    const code = (await withEnv({ PATH: mkTmp('omega-empty-path-') }, () => new TestCommand({ firebaseProjectPath: dir, argv: { _: [] }, options: {} }).bootEmulator({}))).exitCode;
+    const command = new TestCommand({ firebaseProjectPath: dir, argv: { _: [] }, options: {}, env: ownEnv({ PATH: mkTmp('omega-empty-path-') }) });
+    const { exitCode: code } = await command.bootEmulator({});
     const output = printed.join('\n');
 
     assert.ok(output.includes(line), `the refusal is the list's one line: ${output}`);

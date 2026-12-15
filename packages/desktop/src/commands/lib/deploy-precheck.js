@@ -1,26 +1,11 @@
 /**
- * deploy-precheck — the NETWORK half `omega setup` used to own
- * ([#675](https://github.com/Omega-JS-Stack/omega/issues/675)).
+ * deploy-precheck: desktop's STEPS for the network check `omega deploy` runs
+ * before its dispatch; the runner is `@omega.js/devkit/deploy-precheck`.
  *
- * Setup's local half now rides every verb (ensure-target.js); what needs the
- * network rides the ONE verb that needs the remote side right —
- * `omega deploy` — as a precheck before the dispatch:
- *
- *   framework freshness  the npm registry's latest vs the installed version
- *   validate-certs       the signing prereqs, STRICT and fatal (#891)
- *   provision-repos      the public releases repo the config names (idempotent)
- *   push-secrets         the composed target env into GitHub Actions repo
- *                        secrets, fatal (#891)
- *
- * The two SIGNING steps are fatal and everything else is soft: a deploy is how
- * a signed, notarized release ships, so material that is missing or expired
- * stops the run here ([#891](https://github.com/Omega-JS-Stack/omega/issues/891))
- * instead of producing a green run with an app Gatekeeper refuses. `--no-secrets`
- * skips the whole precheck — the same opt-out name on web, desktop and
- * extension (parity; desktop's old `--quick` is gone).
- *
- * The RUNNER is `@omega.js/devkit/deploy-precheck` (one copy for every
- * framework); this file is desktop's STEPS.
+ * The two SIGNING steps (validate-certs, push-secrets) are fatal and everything
+ * else is soft: missing or expired material stops the run here, instead of a
+ * green run with an app Gatekeeper refuses. `--no-secrets` skips the whole
+ * precheck, the same opt-out name on every target.
  */
 const build = require('../../build.js');
 const { runDeployPrecheck } = require('@omega.js/devkit/deploy-precheck');
@@ -32,35 +17,22 @@ const { updateManager } = require('./dependencies.js');
 const package = build.getPackage('main');
 
 /**
- * Auto-provision the brand's ONE public releases repo, addressed by
- * @omega.js/config's `releasesRepo` (`<brand.id>-releases` under the brand's
- * owner, #883: no repo name is ever typed). Idempotent: only creates if
- * missing. Config-only, never the git remote: a brand nested in another repo
- * would provision under the enclosing repo's owner (#799).
- *
- * PUBLIC, always: a shipped app polls this feed with no token, and so does a
- * download button on the site. It is created with a first commit (`autoInit`),
- * because a release needs a tag and a tag needs a commit.
- *
- * The repo itself is created by `@omega.js/devkit/github-repo`'s ensureRepo,
- * the ONE home every OMEGA repo is created and reconciled from (#883): the
- * manage walk and the web deploy call the same function.
+ * Create the brand's releases repo if missing. The address is config-only, never
+ * the git remote: a brand nested in another repo would provision under that
+ * repo's owner. PUBLIC, always: a shipped app polls the feed with no token.
  *
  * @param {object} input
- * @param {Function} input.log - Progress line sink.
- * @param {Function} input.warn - Warning sink.
- * @param {object} [input.config] - Injectable resolved config (tests).
- * @param {boolean} [input.dryRun] - Plan only: ensureRepo builds the plan and
- *   creates nothing (#895).
- * @param {Function} [input.execFn] - Injectable `gh` exec (tests).
+ * @param {Function} input.log - Progress line sink, `input.warn` the warning one.
+ * @param {boolean} [input.dryRun] - Plan only, nothing is created.
+ * @param {object} [input.env] - The environment `gh` runs in (default: process.env).
  */
-async function provisionReleaseRepos({ log, warn, config, execFn, dryRun }) {
+async function provisionReleaseRepos({ log, warn, dryRun, env }) {
   const { ensureRepo } = require('@omega.js/devkit/github-repo');
 
-  const resolved = config || build.getConfig() || {};
-  if (resolved.releases?.enabled === false) return;
+  const config = build.getConfig({ env });
+  if (config.releases?.enabled === false) return;
 
-  const releases = releasesRepo(resolved);
+  const releases = releasesRepo(config);
   if (!releases) {
     warn(`provision-repos: could not address the releases repo. ${repoMissing('releases')}`);
     return;
@@ -75,21 +47,18 @@ async function provisionReleaseRepos({ log, warn, config, execFn, dryRun }) {
       private: false,
       description,
       autoInit: true,
-    }, { execFn, dryRun });
+    }, { dryRun, env });
     log(`provision-repos: ✓ ${result.created ? 'created ' : ''}${releases.slug}${result.created ? '' : ' already exists'}: releases (auto-update feed + the site's download links)`);
   } catch (e) {
     warn(`provision-repos: ✗ ${releases.slug} (releases): ${e.message}`);
   }
 }
 
-/**
- * The default steps, in order. Named so a test can hand its own recorder in
- * and read back exactly which ones ran.
- */
+// The steps, in order
 const STEPS = [
   {
     name: 'framework-freshness',
-    run: ({ projectDir, log, warn }) => updateManager({ projectDir, package, log, error: warn }),
+    run: ({ projectDir, log, warn, env }) => updateManager({ projectDir, package, log, error: warn, env }),
   },
   {
     // STRICT, and fatal: a deploy is how a signed release ships, so signing
@@ -97,38 +66,36 @@ const STEPS = [
     // producing a green run with an unsigned app in it (#891).
     name: 'validate-certs',
     fatal: true,
-    run: async () => {
+    run: async ({ env }) => {
       const validateCerts = require('../validate-certs.js');
-      await validateCerts({ strict: true });
+      await validateCerts({ strict: true, env });
     },
   },
   {
     name: 'provision-repos',
-    run: async ({ projectDir, log, warn, dryRun }) => {
-      require('@omega.js/config').loadEnv(projectDir);
+    run: async ({ projectDir, log, warn, dryRun, env }) => {
+      require('@omega.js/config').loadEnv(projectDir, { env });
       // The same token chain the dispatch resolves (`GH_TOKEN` →
       // `GITHUB_TOKEN` → `gh auth token`): a machine signed in with `gh` and
       // no variable exported can provision its repos like any other.
-      if (!resolveToken()) {
+      if (!resolveToken({ env })) {
         return log('(Skipping repo provisioning: no GitHub token. Set GH_TOKEN, or sign in with `gh auth login`.)');
       }
-      await provisionReleaseRepos({ log, warn, dryRun });
+      await provisionReleaseRepos({ log, warn, dryRun, env });
     },
   },
   {
     name: 'push-secrets',
-    // No .env check and no PAT: the keys come from the composed target env (the
-    // brand root's .env, #678) and the transport is `gh`'s own auth session
-    // ([#682](https://github.com/Omega-JS-Stack/omega/issues/682)), the same
-    // one-line call web, backend and the extension make. Fatal: the runner
-    // signs with what this step sends, so a refused or half publish must stop
-    // the deploy instead of handing CI a set it cannot sign with (#891).
+    // No .env check and no PAT: the keys come from the composed target env and
+    // the transport is `gh`'s own session. Fatal: the runner signs with what
+    // this step sends, so a half publish must stop the deploy.
     fatal: true,
-    run: ({ projectDir, log, warn, dryRun }) => publishTargetSecrets({
+    run: ({ projectDir, log, warn, dryRun, env }) => publishTargetSecrets({
       targetDir: projectDir,
       target: 'desktop',
       logger: { log, warn, error: warn },
       dryRun,
+      env,
     }),
   },
 ];
@@ -138,12 +105,12 @@ const STEPS = [
  * @param {string} input.projectDir - The target root.
  * @param {object} input.options - The parsed CLI options (`secrets: false` = opted out).
  * @param {object} input.logger - `{ log, warn, error }`.
- * @param {Array} [input.steps] - Injectable step list (tests).
- * @param {boolean} [input.dryRun] - Plan only; handed to every step (#895).
+ * @param {boolean} [input.dryRun] - Plan only; handed to every step.
+ * @param {object} [input.env] - The environment every step runs in (default: process.env).
  * @returns {Promise<{ skipped: string }|{ ran: string[] }>} The steps that ran, or the opt-out marker.
  */
-function deployPrecheck({ projectDir, options, logger, steps, dryRun }) {
-  return runDeployPrecheck({ projectDir, options, logger, steps: steps || STEPS, dryRun });
+function deployPrecheck({ projectDir, options, logger, dryRun, env = process.env }) {
+  return runDeployPrecheck({ projectDir, options, logger, steps: STEPS, dryRun, env });
 }
 
-module.exports = { deployPrecheck, STEPS, provisionReleaseRepos };
+module.exports = { deployPrecheck, provisionReleaseRepos };

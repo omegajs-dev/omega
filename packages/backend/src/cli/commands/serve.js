@@ -14,13 +14,11 @@ class ServeCommand extends BaseCommand {
     const projectDir = self.firebaseProjectPath;
 
     // Custom-server mode boots its own server, not the emulator suite (#584)
-    if (refuseWhenCustom(projectDir, 'serve')) return 1;
+    if (refuseWhenCustom(projectDir, 'serve', { env: this.env })) return 1;
 
-    // The backend's dev loop → <targetRoot>/logs/dev.log (#197). A SUPERSET of the
-    // firebase CHILD's dist/dev.log wired further down: our own output (port
-    // allocation, proxy, watcher) PLUS every child chunk, because we mirror the
-    // child to our stdout and this tee catches it there. dist/dev.log is the
-    // child-only view — and the one that rolls on each reload.
+    // logs/dev.log holds our own output PLUS every chunk of the firebase child,
+    // mirrored to our stdout. The dist/dev.log wired further down is the
+    // child-only view, and the one that rolls on each reload.
     this.attachVerbLog('dev');
     const { isPortFree, resolvePorts, writePortsFile, clearPortsFile } = require('@omega.js/config');
     const { loadEmulatorPorts } = require('./setup-tests/emulator-config.js');
@@ -57,11 +55,9 @@ class ServeCommand extends BaseCommand {
     // versions. Keeps the project tree clean across runs.
     this.sweepStaleLogs();
 
-    // functions/ is staged output (src/dist pillar): stage fresh + re-stage on
-    // src edits — firebase serve watches the functions dir, so a re-stage IS
-    // the hot reload. Closed when the firebase child exits below.
-    // `development` is PINNED (#586), the same local lane as the emulator: the
-    // composed dist/.env follows the LANE, never the shell's environment.
+    // firebase serve watches the staged tree, so a re-stage on a src edit IS the
+    // hot reload. `development` is pinned, as in the emulator: the composed
+    // dist/.env never follows the shell's environment.
     await this.ensureStaged({ environment: 'development' });
     const stageWatch = this.startStageWatch({ environment: 'development' });
 
@@ -118,13 +114,11 @@ class ServeCommand extends BaseCommand {
 
     this.log(chalk.gray(`  Logs saving to: ${logPath}\n`));
 
-    // demo-* projects are emulator-only by convention: `firebase serve`'s
-    // hosting upstream fetches LIVE site config and 403s (there is no live
-    // project to reach; the serve mechanics themselves are fine).
-    // Functions still serve, so warn-and-continue and point
-    // at the hosting EMULATOR for the full surface.
+    // A demo-* project has no live project, and `firebase serve`'s hosting
+    // fetches LIVE site config, so hosting answers 403. Functions still serve:
+    // warn, go on, and point at the hosting EMULATOR.
     const { resolveProjectId } = require('./firebase-init');
-    const serveProjectId = resolveProjectId(projectDir);
+    const serveProjectId = resolveProjectId(projectDir, { env: this.env });
     if (isDemoProject(serveProjectId)) {
       this.log(chalk.yellow(`  ⚠ ${serveProjectId} is a demo-* (emulator-only) project — the hosting upstream will 403 here.`));
       this.log(chalk.yellow(`    Use ${chalk.cyan('omega emulator')} for demo-* hosting (its hosting emulator serves it fine).\n`));
@@ -133,18 +127,17 @@ class ServeCommand extends BaseCommand {
     // Execute with tee to log file
     const firebasePort = httpsReady ? internalPort : port;
     const firebaseEnv = {
-      ...process.env,
+      ...this.env,
       FORCE_COLOR: '1',
     };
 
     if (httpsReady) {
-      // Internal calls (getApiUrl → BEMClient) loop through the HTTPS proxy
-      // under the local mkcert certificate: the child TRUSTS that root (#795)
-      // instead of switching verification off, so Node prints no warning. A
-      // shell-set value wins verbatim; a host whose mkcert root vanished under
-      // existing certs still takes the old bypass.
+      // The child's calls to its own API loop through the HTTPS proxy, so it
+      // TRUSTS the local mkcert root rather than switching verification off. A
+      // shell-set value wins; only a host whose mkcert root is gone takes the
+      // bypass below.
       const { mkcertCaRootPem } = require('@omega.js/devkit/local-https');
-      const caPem = process.env.NODE_EXTRA_CA_CERTS || mkcertCaRootPem();
+      const caPem = this.env.NODE_EXTRA_CA_CERTS || mkcertCaRootPem({ env: this.env });
 
       if (caPem) {
         firebaseEnv.NODE_EXTRA_CA_CERTS = caPem;
@@ -197,6 +190,7 @@ class ServeCommand extends BaseCommand {
     const certs = await ensureLocalHttpsCerts({
       certsDir: path.join(this.getTempPath(), 'certs'),
       log: (line) => this.log(chalk.gray(`  ${line}`)),
+      env: this.env,
     });
 
     if (!certs) {

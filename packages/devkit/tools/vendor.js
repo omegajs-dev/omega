@@ -1,66 +1,11 @@
-// Vendors private @omega.js workspace packages (devkit, account, ...) into a
-// framework's dist/ so published tarballs are self-contained (the shared packages
-// never ship to npm).
-//
-// Wired as the framework's prepare-package `after` hook:
-//   "preparePackage": { "hooks": { "after": "node -e \"require('@omega.js/devkit/vendor')()\"" } }
-//
-// From the framework's cwd it:
-//   1. Scans dist/ for references to @omega.js packages — CommonJS (require,
-//      require.resolve) AND ESM (import ... from, export ... from, dynamic
-//      import(), side-effect import) — @omega.js/client's dist is ESM. Real host
-//      files only: symlinks are never followed and node_modules never entered
-//      (@omega.js/backend's dist carries a self-test fixture with a circular self-link)
-//   2. Copies ONLY the referenced modules (plus their transitive relative
-//      requires/imports) into <dist>/vendor/<package>/ — selective, so a host
-//      that uses just safe-install doesn't ship the test runner or inherit its
-//      dependency requirements. The closure covers the vendored modules' OWN
-//      cross-package requires too (#739): devkit's license.js requires
-//      @omega.js/config and @omega.js/account, so both land beside it even
-//      when the host references neither
-//   3. Rewrites every @omega.js specifier under dist/ to a relative path into
-//      the matching vendor dir — host files and the vendored trees alike, so a
-//      vendored module reaches its siblings by path (../config/index.js) and a
-//      published tarball needs none of the private packages present
-//   4. Fails if the host doesn't declare a runtime dependency the vendored modules
-//      require — vendored code resolves e.g. chalk from the HOST's node_modules
-//
-// Package convention: every vendorable package's entry is <root>/src/index.js and
-// subpath exports live beside it ('@omega.js/x/foo' → src/foo.js) — the entry's
-// directory is the module root, resolved via require.resolve of the bare name.
-//
-// Non-JS assets (C4): a host can also declare `omega.vendorAssets` in its
-// package.json — [{ package, from, to }] — and each source (a file or dir,
-// package-root-relative) is copied to the dist-relative `to` on every run.
-// This is the cross-target channel for sass sheets/templates that JS
-// reference-scanning can't see (e.g. desktop/extension vendoring the web
-// package's --omega-* token sheet). Same freshness contract as module
-// vendoring: re-copied from the resolved source on every prepare.
-//
-// Docs: the same hook also vendors KNOWLEDGE. tools/vendor-docs.js copies the
-// monorepo's docs/ tree and the Claude plugin into @omega.js/manager, so a
-// brand carries docs that match its version. One lane, two payloads.
-//
-// Notes:
-//   - prepare-package `after` hooks are non-blocking AT THE RUNNER (a failure
-//     warns but doesn't stop prepare — third-party prepare-package behavior).
-//     This tool is therefore TRANSACTIONAL: the dep guard runs before any dist
-//     file is touched, rewrites are computed fully in memory and written last,
-//     and a mid-write failure restores every file already written — a failed
-//     run never leaves a part-rewritten dist. The hard gate is CI's
-//     pack→scratch-install smoke plus its "no @omega.js refs in shipped dist"
-//     check.
-//   - It never CLEARS a vendor dir the dist already imports from (#393). A
-//     prepare wipes the whole output dir before this hook, so a vendor dir
-//     present at scan time can only be a standalone re-run against an
-//     already-vendored dist. Two shapes, both safe: a fully-rewritten dist (zero
-//     seeds) is recognized and left exactly as it is, and a MIXED dist (some
-//     seeds) is vendored OVER THE TOP — the existing modules stay put.
-//   - Watch mode's single-file copies skip hooks, so a freshly-saved file can hold
-//     a raw @omega.js specifier in dist — the mixed dist above. That's fine wherever
-//     dist is consumed from the monorepo (workspace + file: installs resolve the
-//     packages up the tree); a full prepare (npm install / pack / publish) always
-//     re-runs the rewrite.
+// Vendors the private @omega.js workspace packages into a framework's dist/ so its
+// published tarball is self-contained: a prepare-package `after` hook, run from the
+// framework's cwd. It copies ONLY the referenced modules and their closure into
+// <dist>/vendor/<package>/, rewrites every specifier to a relative path, and copies the
+// `omega.vendorAssets` a manifest declares. TRANSACTIONAL: a failed run never leaves a
+// part-rewritten dist. Package convention: the entry's directory is the module root
+// ('@omega.js/x/foo' is src/foo.js). The manager's docs ride along (vendor-docs.js).
+// The contract: docs/devkit/index.md.
 
 const fs = require('fs');
 const path = require('path');
@@ -304,8 +249,8 @@ function vendorPackages(options) {
 
   const vendorRoot = path.join(distPath, 'vendor');
 
-  // The docs tree and the Claude plugin ship inside the manager (a no-op for
-  // any other package), on every prepare, independent of dist.
+  // The docs tree ships inside the manager (a no-op for any other package), on
+  // every prepare, independent of dist. The Claude plugin ships from GitHub.
   const docs = vendorDocs({ cwd });
 
   // Declared cross-package assets copy on every run, independent of whether
@@ -315,21 +260,17 @@ function vendorPackages(options) {
     logger.log(`Vendored ${assets.length} declared asset(s) into ${hostPackage.name}: ${assets.join(', ')}`);
   }
 
-  // The host's OWN name is never a vendor candidate: files that reference the
-  // host by name (boot harnesses, consumer fixtures under src/test/) run in a
-  // CONSUMER context where the name resolves via the consumer's node_modules —
-  // vendoring would fold the host into itself, and rewriting would break that
-  // runtime resolution. Those references survive verbatim.
+  // The host's OWN name is never a vendor candidate: files that reference it (boot
+  // harnesses, consumer fixtures under src/test/) run in a CONSUMER context where it
+  // resolves via the consumer's node_modules. Those references survive verbatim.
   const hostSelfName = (hostPackage.name || '').startsWith('@omega.js/')
     ? hostPackage.name.slice('@omega.js/'.length)
     : null;
 
-  // Published @omega.js RUNTIME deps (dependencies/peer/optional — e.g. desktop's
-  // and extension's @omega.js/client) are never vendor candidates either: they
-  // ship to consumers via npm and must resolve to the installed package, not a
-  // pinned snapshot (client is a shared singleton — a vendored copy duplicates
-  // it and freezes its version). Vendoring is ONLY for the private devDep
-  // workspace packages (devkit, config, account) that never publish.
+  // Published @omega.js RUNTIME deps (desktop's and extension's @omega.js/client) are
+  // never vendor candidates either: client is a shared singleton, and a vendored copy
+  // would duplicate it and freeze its version. Vendoring is ONLY for the private
+  // workspace packages that never publish.
   const publishedNames = new Set(
     Object.keys({
       ...(hostPackage.dependencies || {}),
@@ -351,11 +292,10 @@ function vendorPackages(options) {
     return packageRoots.get(name);
   };
 
-  // 1. Scan dist for @omega.js references: which files need rewriting, which
-  // modules of which packages are used. RAW on purpose (no stripComments):
-  // step 4's rewrite and CI's self-containment grep both read raw text, so a
-  // comment-only reference must still land in filesToRewrite or it would ship
-  // unrewritten and fail the CI gate.
+  // 1. Scan dist for @omega.js references: which files need rewriting, which modules
+  // are used. RAW on purpose (no stripComments): step 4's rewrite and CI's
+  // self-containment check read raw text, so a comment-only reference must still land
+  // in filesToRewrite.
   const seedsByPackage = new Map();
   const addSeed = (name, subpath, abs) => {
     if (neverVendor(name)) return false;
@@ -386,14 +326,10 @@ function vendorPackages(options) {
   // already names relative paths, so it is never rewritten.
   findTestSeeds(hostPackage, cwd, vendorRoot).forEach(({ name, subpath, file }) => addSeed(name, subpath, file));
 
-  // Nothing left to rewrite. Two very different states share that scan result,
-  // and only one of them may touch dist/vendor (#393):
-  //   - an ALREADY-rewritten dist (vendor dir present): its files import FROM
-  //     dist/vendor, so removing it breaks every one of them. A prepare wipes
-  //     the whole output dir before the hook runs, so a vendor dir existing
-  //     HERE can only mean a standalone re-run against a prepared dist — never
-  //     a stale leftover. Leave it exactly as it is.
-  //   - a dist that references no @omega.js package at all: nothing to do.
+  // Nothing left to rewrite: a dist that references no @omega.js package, or an
+  // ALREADY-rewritten one, whose files import FROM dist/vendor. Never remove that dir:
+  // a prepare wipes the whole output dir first, so one existing HERE means a
+  // standalone re-run, not a stale leftover.
   if (seedsByPackage.size === 0) {
     if (jetpack.exists(vendorRoot)) {
       logger.log(`${hostPackage.name} dist is already vendored (no unrewritten @omega.js references) — left intact`);
@@ -403,14 +339,10 @@ function vendorPackages(options) {
     return { rewritten: 0, vendored: {}, assets, docs, vendorRoot };
   }
 
-  // The copy below goes OVER THE TOP of whatever vendor tree is already there —
-  // never a full reset (#393). A vendor dir present at scan time can only mean a
-  // standalone re-run against an already-vendored dist (a prepare wipes the whole
-  // output dir first), and this scan sees only the specifiers that are still RAW:
-  // in a MIXED dist — rewritten files plus one watch-mode single-file copy that
-  // skipped the hook — the seeds cover the new file alone, so wiping first and
-  // re-copying only those would leave every previously-rewritten import dangling.
-  // Copying over the top is safe for the fresh case too: same source, same bytes.
+  // The copy below goes OVER THE TOP of an existing vendor tree, never a full reset. In
+  // a MIXED dist (rewritten files plus one watch-mode copy that skipped the hook) the
+  // scan seeds the still-RAW file alone, so wiping first would leave every rewritten
+  // import dangling.
   const vendorExisted = jetpack.exists(vendorRoot);
 
   // Failure paths roll back only what THIS run could have created: with no
@@ -421,15 +353,10 @@ function vendorPackages(options) {
     if (!vendorExisted) jetpack.remove(vendorRoot);
   };
 
-  // 2. Selective copy per package: seeds + transitive relative deps, nothing else.
-  // The seed set GROWS as the modules being vendored are themselves read (#739):
-  // devkit's license.js requires '@omega.js/config' and '@omega.js/account', so
-  // both ship beside it even when the host names neither — the same closure rule
-  // the host scan applies, run to a fixed point. Seeds come from the STRIPPED
-  // source, a commented-out require being no dependency (#354); step 4's rewrite
-  // still reads raw text, so a specifier inside a comment is rewritten rather
-  // than shipped raw past CI's self-containment grep.
-  // A failure here (e.g. a require of a module that doesn't exist) rolls back.
+  // 2. Selective copy per package: seeds + transitive relative deps, nothing else. The
+  // seed set GROWS as the vendored modules are read, to a fixed point, so a package
+  // only a vendored file needs ships too. Seeds come from the STRIPPED source: a
+  // commented-out require is no dependency. A failure here rolls back.
   const vendored = {};
   try {
     let grew = true;
@@ -504,14 +431,10 @@ function vendorPackages(options) {
     throw new Error(`[devkit vendor] ${hostPackage.name} must declare runtime dependencies used by vendored modules: ${[...missing].join(', ')}`);
   }
 
-  // 4. Rewrite the @omega.js references to relative paths into the vendor dirs —
-  // in the host's files AND inside the vendored trees themselves (#739), where a
-  // surviving cross-package specifier is MODULE_NOT_FOUND on a published install,
-  // the private packages never shipping. Same patterns, same target rule: the
-  // sibling vendored copy, reached relative to the file doing the requiring.
-  // Two-phase so a failure can never leave dist part-rewritten: every updated
-  // file is computed in memory first, then the batch writes — and a mid-batch
-  // write failure restores the originals already written before rethrowing.
+  // 4. Rewrite the @omega.js references to relative paths into the vendor dirs, in the
+  // host's files AND inside the vendored trees, where a surviving specifier is
+  // MODULE_NOT_FOUND on a published install. Every file is computed in memory first;
+  // a mid-batch write failure restores the originals before rethrowing.
   const vendoredFilesToRewrite = Object.entries(vendored)
     .flatMap(([name, files]) => files.map((relative) => path.join(vendorRoot, name, relative)));
 

@@ -1,23 +1,14 @@
 /**
- * TTY-safe interactive prompts — the one wrapper every OMEGA package uses
- * instead of importing @inquirer/prompts directly.
+ * TTY-safe interactive prompts: the one wrapper every OMEGA package uses instead of
+ * importing @inquirer/prompts directly.
  *
- * Semantics:
- * - No TTY (CI, cron, `node --test`, company-mode child processes — always
- *   piped): input/select/checkbox THROW immediately instead of hanging
- *   forever; confirm auto-returns its default (`default ?? true`) unless
- *   the call passes { required: true } — destructive or critical
- *   confirmations must never be auto-accepted.
- * - omega-manager's setParallelMode() global is gone by construction:
- *   parallel execution is company mode, which runs each brand as a child
- *   process with piped stdio, so the TTY check already covers it.
- * - Callers that have a non-prompting fallback (print instructions + warn)
- *   gate on isInteractive() instead of catching the throw.
+ * With no TTY, input/select/checkbox THROW instead of hanging forever, and confirm
+ * returns its default unless the call passes { required: true }: a destructive or
+ * critical confirmation must never be auto-accepted. A caller with a non-prompting
+ * fallback gates on isInteractive(). Each takes `env`, default `process.env`, in its options.
  *
- * Test seam: setPromptStreams({ input, output }) routes the REAL inquirer
- * prompts through the given streams (@inquirer's context argument) — tests
- * drive actual keystrokes, no mocks. An input stream with isTTY = true
- * counts as interactive.
+ * Test seam: setPromptStreams({ input, output }) routes the REAL inquirer prompts
+ * through the given streams; an input with isTTY = true counts as interactive.
  */
 const { input: _input, select: _select, checkbox: _checkbox, confirm: _confirm, password: _password } = require('@inquirer/prompts');
 
@@ -39,9 +30,12 @@ function effectiveInput() {
  * Whether prompts can run: the effective input stream is a TTY, unless
  * OMEGA_NON_INTERACTIVE=1 forces headless (the pipeline command sets it so
  * a child run can never prompt, whatever terminal the parent holds).
+ * @param {object} [options]
+ * @param {object} [options.env] - The environment that names it (default: process.env).
+ * @returns {boolean}
  */
-function isInteractive() {
-  if (process.env.OMEGA_NON_INTERACTIVE === '1') {
+function isInteractive({ env = process.env } = {}) {
+  if (env.OMEGA_NON_INTERACTIVE === '1') {
     return false;
   }
   return Boolean(effectiveInput().isTTY);
@@ -60,8 +54,8 @@ function getPromptStreams() {
   };
 }
 
-function assertInteractive() {
-  if (!isInteractive()) {
+function assertInteractive({ env }) {
+  if (!isInteractive({ env })) {
     throw new Error(
       'Interactive prompt blocked: no TTY available. '
       + 'Run in an interactive terminal to fill in missing config.',
@@ -72,32 +66,32 @@ function assertInteractive() {
 /**
  * Text input. Throws without a TTY.
  */
-function input(opts) {
-  assertInteractive();
+function input({ env, ...opts } = {}) {
+  assertInteractive({ env });
   return _input(opts, _streams || undefined);
 }
 
 /**
  * Masked secret input (echoes nothing). Throws without a TTY.
  */
-function password(opts) {
-  assertInteractive();
+function password({ env, ...opts } = {}) {
+  assertInteractive({ env });
   return _password(opts, _streams || undefined);
 }
 
 /**
  * Single-choice list. Throws without a TTY.
  */
-function select(opts) {
-  assertInteractive();
+function select({ env, ...opts } = {}) {
+  assertInteractive({ env });
   return _select(opts, _streams || undefined);
 }
 
 /**
  * Multi-choice list. Throws without a TTY.
  */
-function checkbox(opts) {
-  assertInteractive();
+function checkbox({ env, ...opts } = {}) {
+  assertInteractive({ env });
   return _checkbox(opts, _streams || undefined);
 }
 
@@ -106,12 +100,12 @@ function checkbox(opts) {
  * their default value; pass { required: true } for confirmations that must
  * never be auto-accepted (those throw instead).
  */
-function confirm(opts) {
-  if (!isInteractive() && !opts?.required) {
-    return Promise.resolve(opts?.default ?? true);
+function confirm({ env, ...opts } = {}) {
+  if (!isInteractive({ env }) && !opts.required) {
+    return Promise.resolve(opts.default ?? true);
   }
 
-  assertInteractive();
+  assertInteractive({ env });
   return _confirm(opts, _streams || undefined);
 }
 
@@ -130,10 +124,10 @@ function openCommand() {
   return 'xdg-open';
 }
 
-function openInBrowser(url) {
+function openInBrowser(url, { env = process.env } = {}) {
   const { spawn } = require('node:child_process');
   try {
-    const child = spawn(openCommand(), [url], { stdio: 'ignore', detached: true, shell: process.platform === 'win32' });
+    const child = spawn(openCommand(), [url], { stdio: 'ignore', detached: true, shell: process.platform === 'win32', env });
     child.unref();
     return true;
   } catch (e) {
@@ -157,17 +151,17 @@ function enterToOpenMessage(label = 'this page') {
  * false so callers know the human never saw a browser. The URL is always
  * printed either way — terminals with link support stay clickable.
  */
-async function pressEnterToOpen(url, label = 'this page') {
+async function pressEnterToOpen(url, label = 'this page', { env } = {}) {
   const output = _streams?.output || process.stdout;
   output.write(`      → ${url}\n`);
 
-  if (!isInteractive()) {
+  if (!isInteractive({ env })) {
     return false;
   }
 
   await _input({ message: enterToOpenMessage(label) }, _streams || undefined);
   // Via module.exports so tests can stub the actual browser launch
-  module.exports.openInBrowser(url);
+  module.exports.openInBrowser(url, { env });
   return true;
 }
 

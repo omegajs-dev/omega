@@ -1,31 +1,14 @@
-// test-stealth — single source of truth for "should @omega.js/desktop keep test-run UI invisible
-// and non-intrusive?".
+// test-stealth: the ONE answer to "should test-run UI stay invisible and never take the
+// focus?". True in Testing mode unless the developer is watching (OMEGA_TEST_SHOW=1).
 //
-// True when the process is in Testing mode AND the developer hasn't opted into
-// watching the run (OMEGA_TEST_SHOW=1). Shared by:
-//   - lib/window-manager.js — stealth window surfacing (showInactive + opacity 0
-//     + click-through)
-//   - main.js — app-level activation suppression on macOS (accessory policy via
-//     app.dock.hide(), so a launching test app never steals keyboard focus)
-//   - test/harness/main-entry.js — same suppression for the spawned harness app,
-//     which initializes its omega instance only after app ready (too late to prevent
-//     the launch activation)
-//
-// Pass the omega instance when you have one: its isTesting() reads the environment
-// its own config was baked with. Without one (the harness, pre-initialize
-// code) the standalone check reads the process's OMEGA_ENVIRONMENT, the one
-// input every lane sets ([#817](https://github.com/Omega-JS-Stack/omega/issues/817));
-// the test runners spawn their children naming `testing`.
-//
-// Usage:
-//   const isTestStealth = require('./utils/test-stealth.js');
-//   if (isTestStealth(omega)) { ... }
+// Pass the omega instance when you have one. Without one (the harness, pre-initialize code)
+// the env's own OMEGA_ENVIRONMENT answers.
 
 const { isTesting } = require('./mode-helpers.js');
 
-function isTestStealth(omega) {
-  const testing = omega ? omega.isTesting() : isTesting();
-  return testing && process.env.OMEGA_TEST_SHOW !== '1';
+function isTestStealth(omega, { env = process.env } = {}) {
+  const testing = omega ? omega.isTesting({ env }) : isTesting({ env });
+  return testing && env.OMEGA_TEST_SHOW !== '1';
 }
 
 module.exports = isTestStealth;

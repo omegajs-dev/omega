@@ -43,7 +43,7 @@ module.exports = async (context, deps = {}) => {
     return null;
   }
 
-  const id = await askCompanyId(deps);
+  const id = await askCompanyId({ env: options.env, ...deps });
   if (!id) {
     console.log(`      ${chalk.dim('• standalone brand — nothing written')}`);
     return null;

@@ -22,10 +22,8 @@ const { projectUserForLog, redactHeadersForLog, redactDataForLog, safeStringify 
 const cors = require('cors')({ origin: true });
 
 // The `test/` route folder is DEVELOPMENT-ONLY: it exists to exercise the
-// framework (echo the settings engine, increment a usage counter, reset a
-// seeded persona), and nothing in it belongs at a production URL. There are
-// no exceptions: the liveness + version probe a PRODUCTION host is checked
-// through is a real route, `routes/health`.
+// framework, and nothing in it belongs at a production URL. There are no
+// exceptions: a production host is probed through a real route, `routes/health`.
 const DEV_ONLY_ROUTE_FOLDER = 'test';
 
 /**

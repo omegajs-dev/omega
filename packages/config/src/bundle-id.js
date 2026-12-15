@@ -1,9 +1,5 @@
 /**
- * Bundle-identifier policy — reverse-DNS ids derived from the brand's web
- * identity (Ian 2026-07-14: the prefix is the reverse domain, autoset at
- * onboarding from the parent company when one exists, else the brand's own
- * url).
- *
+ * Bundle-identifier policy: reverse-DNS ids derived from a web url.
  *   deriveBundleIdPrefix('https://itwcreativeworks.com')   → 'com.itwcreativeworks'
  *   deriveBundleIdPrefix('https://playground.omegajs.dev') → 'dev.omegajs.playground'
  *   composeBundleId('com.itwcreativeworks', 'daily-build')

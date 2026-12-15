@@ -13,48 +13,49 @@ const jetpack = require('fs-jetpack');
 require('@omega.js/devkit/test/temp-home');
 
 const {
-  HOMEPAGE, GIT_CMD, stageBrand, seedDeployRecord, brandConfig, stageWebTarget, fakeFetch, fakeExec, runService,
+  HOMEPAGE, GIT_CMD, stageBrand, seedDeployRecord, brandConfig, stageWebTarget, fakeExec, runService,
 } = require('../../lib/testing-fixtures.js');
+const { liveSite } = require('../../lib/live-site.js');
 
 const FAVICON = 'https://fixture-brand.test/favicon.ico';
 const BRANDMARK = 'https://fixture-brand.test/assets/images/brand/brandmark.png';
 
-/** A deployed web-only brand carrying the given `assets/logo/` files, run against `responses`. */
-async function runAssetProbes({ logo = ['brandmark.svg'], responses = {}, options = {} } = {}) {
+/** A deployed web-only brand carrying the given `assets/logo/` files, its site live and answering `answers`. */
+async function runAssetProbes(t, { logo = ['brandmark.svg'], answers = {}, options = {} } = {}) {
   const root = stageBrand();
   seedDeployRecord(root, 'web');
   for (const file of logo) jetpack.write(join(root, 'assets', 'logo', file), '<svg/>');
-  const fetch = fakeFetch({ [HOMEPAGE]: { status: 200 }, ...responses });
+  const fetch = await liveSite(t, { [HOMEPAGE]: 200, ...answers });
   const exec = fakeExec({ [GIT_CMD]: '' });
   const report = await runService(brandConfig({ targets: { web: { type: 'web' } } }), { root, targets: [stageWebTarget(root)], fetch, exec, options });
   return { report, fetch };
 }
 
 describe('testing-brand-assets', () => {
-  test('testing: a brandmark source → the live favicon and brandmark are probed after the homepage, 200 passes', async () => {
-    const { report, fetch } = await runAssetProbes({ responses: { [FAVICON]: { status: 200 }, [BRANDMARK]: { status: 200 } } });
+  test('testing: a brandmark source → the live favicon and brandmark are probed after the homepage, 200 passes', async (t) => {
+    const { report, fetch } = await runAssetProbes(t, { answers: { [FAVICON]: 200, [BRANDMARK]: 200 } });
 
     assert.strictEqual(report.status, 'success');
     assert.deepStrictEqual([fetch.calls[0], ...fetch.calls.slice(1).sort()], [HOMEPAGE, BRANDMARK, FAVICON], 'the homepage first');
   });
 
-  test('testing: a live brand asset answering 404 fails the service, naming the URL', async () => {
-    const { report } = await runAssetProbes({ responses: { [FAVICON]: { status: 200 }, [BRANDMARK]: { status: 404 } } });
+  test('testing: a live brand asset answering 404 fails the service, naming the URL', async (t) => {
+    const { report } = await runAssetProbes(t, { answers: { [FAVICON]: 200 } });
 
     assert.strictEqual(report.status, 'error');
     const { failed } = report.output.results;
     assert.ok(failed.length === 1 && failed[0].error.includes(BRANDMARK), JSON.stringify(failed));
   });
 
-  test('testing: no logo sources → neither asset is probed', async () => {
-    const { report, fetch } = await runAssetProbes({ logo: [] });
+  test('testing: no logo sources → neither asset is probed', async (t) => {
+    const { report, fetch } = await runAssetProbes(t, { logo: [] });
 
     assert.strictEqual(report.status, 'success');
     assert.deepStrictEqual(fetch.calls, [HOMEPAGE]);
   });
 
-  test('testing: a wordmark with no brandmark source → neither asset is probed', async () => {
-    const { report, fetch } = await runAssetProbes({ logo: ['wordmark.svg'] });
+  test('testing: a wordmark with no brandmark source → neither asset is probed', async (t) => {
+    const { report, fetch } = await runAssetProbes(t, { logo: ['wordmark.svg'] });
 
     assert.strictEqual(report.status, 'success');
     assert.deepStrictEqual(fetch.calls, [HOMEPAGE]);
@@ -62,7 +63,7 @@ describe('testing-brand-assets', () => {
 
   test('testing: dry-run with a brandmark source lists both asset probes and fetches nothing', async (t) => {
     const lines = captureConsole(t);
-    const { fetch } = await runAssetProbes({ options: { dryRun: true } });
+    const { fetch } = await runAssetProbes(t, { options: { dryRun: true } });
 
     assert.deepStrictEqual(fetch.calls, []);
     for (const url of [FAVICON, BRANDMARK]) {

@@ -8,11 +8,14 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { stripVTControlCharacters } = require('node:util');
 const {
-  describe, test, before, marked, totals, mkTmp, start, runOk, verbEnv, runTestVerb, SPAWN_TIMEOUT, VERB_TIMEOUT,
+  describe, test, before, marked, totals, mkTmp, start, runOk, verbEnv, runTestVerb, timedOutOutput, SPAWN_TIMEOUT, VERB_TIMEOUT, VERB_CASE_TIMEOUT, suiteTimeout,
 } = require('@omega.js/web/test');
 const { webTarget, CLI_RUN } = require('../../lib/web-target.js');
 const { ensureTarget } = require('../../../dist/commands/lib/ensure-target.js');
 const { FANOUT_ENV } = require('../../../dist/vendor/devkit/test/scope.js');
+
+// The npm case can wait out three runs of the verb, past the kit's 10 minutes for a file.
+suiteTimeout(900_000);
 
 const SMOKE = [
   'the build wrote pages',
@@ -112,7 +115,7 @@ describe('omega test on a web target', () => {
       envSeen: () => readText(path.join(dir, 'env-seen.txt')),
       initSeen: () => readText(path.join(dir, 'init-seen.txt')),
     };
-  }, { timeout: VERB_TIMEOUT });
+  }, { timeout: VERB_CASE_TIMEOUT });
 
   test('a target builds first, then the kit runs the scaffolded smoke suite and the project suites', () => {
     const { run: result } = green;
@@ -133,7 +136,7 @@ describe('omega test on a web target', () => {
     assert.strictEqual(green.initSeen(), 'setup\n', green.run.output);
   });
 
-  test('a path still builds, then runs only that path\'s suites', { timeout: VERB_TIMEOUT }, async () => {
+  test('a path still builds, then runs only that path\'s suites', { timeout: VERB_CASE_TIMEOUT }, async () => {
     const dir = webTarget({ 'test/build/home.test.js': HOME_SUITE, 'test/pages/other.test.js': OTHER_SUITE });
     const result = await runVerb(dir, ['test/build/home.test.js']);
 
@@ -155,6 +158,7 @@ describe('omega test on a web target', () => {
       ['--fliter=home', ['refuses --fliter', '--filter=<text>']],
       ['--filter home', ['--filter needs a text', '--filter=<text>']],
       ['--filter=home --filter=other', ['--filter is given once']],
+      ['--env=x', ['--env is not a flag']],
     ];
 
     for (const [arg, names] of refused) {
@@ -167,7 +171,7 @@ describe('omega test on a web target', () => {
     }
   });
 
-  test('--pool=2 reaches the kit\'s runner', { skip: process.platform === 'win32' && 'no ps on Windows', timeout: VERB_TIMEOUT }, async () => {
+  test('--pool=2 reaches the kit\'s runner', { skip: process.platform === 'win32' && 'no ps on Windows', timeout: VERB_CASE_TIMEOUT }, async () => {
     const dir = webTarget({ 'test/build/runner.test.js': RUNNER_SUITE });
     const result = await runVerb(dir, ['--pool=2', 'test/build/runner.test.js']);
 
@@ -175,7 +179,7 @@ describe('omega test on a web target', () => {
     assert.ok(readText(path.join(dir, 'runner-seen.txt')).split(' ').includes('--pool=2'), result.output);
   });
 
-  test('through npm, a filtered run writes no package record, its text after = or after a space, where the same target\'s whole run writes one', { skip: noKitShell(), timeout: VERB_TIMEOUT * 3 }, async () => {
+  test('through npm, a filtered run writes no package record, its text after = or after a space, where the same target\'s whole run writes one', { skip: noKitShell(), timeout: VERB_TIMEOUT * 2 + VERB_CASE_TIMEOUT }, async () => {
     const dir = webTarget({ 'test/build/other.test.js': OTHER_SUITE });
     // Scaffolded and in git first, so no run changes the tree it proves.
     ensureTarget({ projectDir: dir, log: () => {}, warn: () => {} });
@@ -188,7 +192,8 @@ describe('omega test on a web target', () => {
     const npmTest = async (args) => {
       const machine = mkTmp('omega-web-kit-machine-');
       const npm = start('npm', ['test', '--', ...args], { cwd: dir, env: verbEnv({ WORKKIT_USER_DIR: machine }), timeout: VERB_TIMEOUT });
-      const { status } = await npm.done;
+      const { status, timedOut } = await npm.done;
+      assert.strictEqual(timedOut, false, timedOutOutput('npm test', VERB_TIMEOUT, npm.output()));
       const recorded = fs.readdirSync(machine, { recursive: true }).some((each) => path.basename(path.dirname(each)) === 'claude-package-marker' || path.basename(each).startsWith('claude-package-marker'));
       return { status, recorded, output: npm.output() };
     };
@@ -206,7 +211,7 @@ describe('omega test on a web target', () => {
     assert.strictEqual(whole.recorded, true, whole.output);
   });
 
-  test('a framework suite typed through node_modules builds, then runs alone with no --scope, never the target\'s own suites', { timeout: VERB_TIMEOUT }, async () => {
+  test('a framework suite typed through node_modules builds, then runs alone with no --scope, never the target\'s own suites', { timeout: VERB_CASE_TIMEOUT }, async () => {
     const dir = webTarget({ 'test/build/home.test.js': HOME_SUITE });
     const result = await runVerb(dir, [FRAMEWORK_SUITE]);
 
@@ -227,7 +232,7 @@ describe('omega test on a web target', () => {
     assert.ok(!fs.existsSync(path.join(dir, 'env-seen.txt')), 'no suite ran');
   });
 
-  test('a path that picks no test file answers 1 before the build, its line naming the right path when the text holds inside test/', { timeout: VERB_TIMEOUT }, async () => {
+  test('a path that picks no test file answers 1 before the build, its line naming the right path when the text holds inside test/', { timeout: VERB_CASE_TIMEOUT }, async () => {
     const dir = webTarget({ 'test/build/home.test.js': HOME_SUITE });
     const misses = [
       [['test/nope.test.js'], 'No test file matches "test/nope.test.js".'],
@@ -253,7 +258,7 @@ describe('omega test on a web target', () => {
     }
   });
 
-  test('under a brand fan-out, a --filter that matches no case builds, then answers the no-match code 3', { timeout: VERB_TIMEOUT }, async () => {
+  test('under a brand fan-out, a --filter that matches no case builds, then answers the no-match code 3', { timeout: VERB_CASE_TIMEOUT }, async () => {
     const dir = webTarget({ 'test/build/home.test.js': HOME_SUITE });
     const result = await runVerb(dir, ['--filter=no such case'], VERB_TIMEOUT, FANOUT);
 
@@ -262,7 +267,7 @@ describe('omega test on a web target', () => {
     assert.strictEqual(result.status, 3, result.output);
   });
 
-  test('--extended warns under the shared headline, and every suite reads TEST_EXTENDED_MODE as true', { timeout: VERB_TIMEOUT }, async () => {
+  test('--extended warns under the shared headline, and every suite reads TEST_EXTENDED_MODE as true', { timeout: VERB_CASE_TIMEOUT }, async () => {
     const dir = webTarget({ 'test/build/extended.test.js': EXTENDED_SUITE });
     const result = await runVerb(dir, ['--extended', 'test/build/extended.test.js']);
 
@@ -272,7 +277,7 @@ describe('omega test on a web target', () => {
     assert.strictEqual(readText(path.join(dir, 'extended-seen.txt')), 'true', result.output);
   });
 
-  test('a project _init.js that throws names the file, runs no case, and exits 1', { timeout: VERB_TIMEOUT }, async () => {
+  test('a project _init.js that throws names the file, runs no case, and exits 1', { timeout: VERB_CASE_TIMEOUT }, async () => {
     const dir = webTarget({
       'test/_init.js': "throw new Error('the init hook exploded');\nexport default () => ({});\n",
       'test/build/home.test.js': HOME_SUITE,
@@ -285,7 +290,7 @@ describe('omega test on a web target', () => {
     assert.strictEqual(result.status, 1, result.output);
   });
 
-  test('a target whose build fails exits 1 and runs no suite', async () => {
+  test('a target whose build fails exits 1 and runs no suite', { timeout: VERB_CASE_TIMEOUT }, async () => {
     const dir = webTarget({
       'config/omega.json5': `{
   brand: { id: 'fixture', name: 'Fixture', url: 'https://fixture.example.com', description: 'A fixture brand.' },

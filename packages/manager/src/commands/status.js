@@ -17,7 +17,7 @@ const GAP_LABELS = [
 ];
 
 module.exports = async (options) => {
-  const report = brandState(process.cwd(), { execFn: options.execFn });
+  const report = brandState(process.cwd(), { execFn: options.execFn, env: options.env });
 
   if (options.json) {
     console.log(JSON.stringify(report, null, 2));

@@ -6,24 +6,13 @@ const { describe, test, emulator } = require('@omega.js/backend/test');
 /**
  * Test: the seeded personas' billing data
  *
- * A persona that HOLDS a paid plan is a persona that BOUGHT one, and a purchase
- * leaves three marks: a price and a cadence the brand actually sells, a term that
- * ends when the billing cycle does, and an order record behind it. A hollow seed
- * (no price, no cadence, an expiry a decade out, an orderId naming a document that
- * was never written) renders as an empty billing panel and answers a cancel with a
- * plan nobody sells.
+ * A persona that HOLDS a paid plan BOUGHT one: a price and a cadence the brand sells, a
+ * term that ends with the billing cycle, and an order record behind it. A hollow seed
+ * renders an empty billing panel and answers a cancel with a plan nobody sells.
  *
- * And every persona is a FULL account,
- * journey ones included: identical in shape AND in substance to a real user, so QA
- * signed in as one sees exactly what a customer sees. The completeness cases below
- * are what stops a persona added tomorrow from arriving half-built — the referrals
- * and the active sessions an established account carries included,
- * because those two
- * lists were the last ones a persona could not fill.
- *
- * PURE: reads the seeder's own definitions against the brand catalog — no emulator,
- * no Firestore. What it pins is the SEED, which is what every payment suite and the
- * dev palette start from.
+ * Every persona is a FULL account, journey ones included, so QA signed in as one sees
+ * what a customer sees. The completeness cases keep a new persona from arriving
+ * half-built. What is pinned is the SEED, read against the brand catalog.
  */
 describe('Seeded personas carry legitimate billing data', () => {
   // A persona holding a paid plan (or carrying a purchase record for one it

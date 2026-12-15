@@ -9,13 +9,19 @@ const ROLE_HIERARCHY = {
 };
 
 /**
+ * Whether a key is the admin key (OMEGA_ADMIN_KEY) of `env`, compared in constant time.
+ */
+function isAdminKey(key, { env = process.env } = {}) {
+  return safeCompare(key, env.OMEGA_ADMIN_KEY);
+}
+
+/**
  * Classify a Bearer token into a role without hitting the database.
  * Actual validation happens at the route level when a tool is called.
+ * `env` is the env object the admin key is read from (default `process.env`).
  */
-function resolveAuthInfo(token) {
-  const configKey = process.env.OMEGA_ADMIN_KEY;
-
-  if (safeCompare(token, configKey)) {
+function resolveAuthInfo(token, { env } = {}) {
+  if (isAdminKey(token, { env })) {
     return { role: 'admin', authType: 'adminKey', token };
   }
 
@@ -119,6 +125,7 @@ function sendJson(res, code, data) {
 }
 
 module.exports = {
+  isAdminKey,
   resolveAuthInfo,
   filterToolsByRole,
   loadConsumerTools,

@@ -11,6 +11,7 @@
 
 const { parseArgs } = require('node:util');
 const { VERBS, findVerb } = require('./verbs.js');
+const { refusal } = require('./scaffold-guard.js');
 
 // The value-less flags of every verb that takes paths, declared for every CLI:
 // one read as taking a value would swallow the path after it.
@@ -67,6 +68,7 @@ function declarationsFor(args, booleans, multiples) {
  * @param {string[]} [declarations.booleans] - The CLI's own value-less flags (`--major`), the only list it owes
  * @param {string[]} [declarations.multiples] - Value flags that accumulate when repeated (`--where`).
  * @returns {object} `{ _: positionals, ...flags }`, each kebab flag under both spellings
+ * @throws {Error} When `--env` is typed ahead of a bare `--`: a refusal, so no verb runs.
  */
 function parseArgv(args, declarations = {}) {
   const { booleans = [], multiples = [] } = declarations;
@@ -87,6 +89,11 @@ function parseArgv(args, declarations = {}) {
 
     parsed[name] = negated ? false : value;
     if (name.includes('-')) parsed[camelCase(name)] = parsed[name];
+  }
+
+  // A verb reads its environment at `options.env`, so a typed word there would replace it
+  if ('env' in parsed) {
+    throw refusal('omega: --env is not a flag: a command reads its environment from the shell and the .env files. Nothing ran.');
   }
 
   return parsed;

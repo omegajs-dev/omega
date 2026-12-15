@@ -6,7 +6,9 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/devkit/test');
-const { takeScratchHome } = require('@omega.js/devkit/test/scratch-home');
+
+// Every load records its brand in the machine registry: keep that off the real one.
+require('@omega.js/devkit/test/temp-home');
 
 const {
   validateConfig,
@@ -35,16 +37,10 @@ function loadStaged(source) {
   const path = require('node:path');
   const { loadConfig } = require('../../src/load.js');
 
-  const giveBack = takeScratchHome();
-
-  try {
-    const root = mkTmp('omega-config-brand-');
-    fs.mkdirSync(path.join(root, 'config'));
-    fs.writeFileSync(path.join(root, 'config', 'omega.json5'), source);
-    return loadConfig(root);
-  } finally {
-    giveBack();
-  }
+  const root = mkTmp('omega-config-brand-');
+  fs.mkdirSync(path.join(root, 'config'));
+  fs.writeFileSync(path.join(root, 'config', 'omega.json5'), source);
+  return loadConfig(root);
 }
 
 describe('validate', () => {
@@ -423,7 +419,7 @@ describe('validate', () => {
     const identified = {
       ...VALID,
       listings: {
-        chrome: { id: 'abcdefghijklmnopabcdefghijklmnop', url: 'https://chromewebstore.google.com/detail/x' },
+        chrome: { id: 'abcdefghijklmnopabcdefghijklmnop', publisher: '11111111-2222-3333-4444-555555555555', url: 'https://chromewebstore.google.com/detail/x' },
         firefox: { id: 'extension@acme.com' },
         edge: { id: '11111111-2222-3333-4444-555555555555' },
       },
@@ -974,19 +970,11 @@ describe('validate', () => {
     const path = require('node:path');
     const { loadConfig } = require('../../src/load.js');
 
-    // Every load records its brand in the machine registry, and a framework's
-    // default file is no brand of this machine: point the home at a temp dir.
-    const giveBack = takeScratchHome();
+    const defaults = path.join(__dirname, '..', '..', '..', 'desktop', 'src', 'defaults');
+    const { errors, warnings } = loadConfig(defaults, 'desktop');
 
-    try {
-      const defaults = path.join(__dirname, '..', '..', '..', 'desktop', 'src', 'defaults');
-      const { errors, warnings } = loadConfig(defaults, 'desktop');
-
-      assert.deepStrictEqual(errors, [], errors.join(' | '));
-      assert.deepStrictEqual(warnings, [], warnings.join(' | '));
-    } finally {
-      giveBack();
-    }
+    assert.deepStrictEqual(errors, [], errors.join(' | '));
+    assert.deepStrictEqual(warnings, [], warnings.join(' | '));
   });
 
   // Every in-repo brand loads clean, whole-file AND through each target's own
@@ -996,24 +984,18 @@ describe('validate', () => {
     const path = require('node:path');
     const { loadConfig } = require('../../src/load.js');
 
-    const giveBack = takeScratchHome();
+    for (const brand of ['naked-brand', 'sandbox-brand', 'playground-omega', 'newsflash-brand']) {
+      const root = path.join(__dirname, '..', '..', '..', '..', 'brands', brand);
+      const whole = loadConfig(root);
+      assert.deepStrictEqual(whole.errors, [], `${brand}: ${whole.errors.join(' | ')}`);
 
-    try {
-      for (const brand of ['naked-brand', 'sandbox-brand', 'playground-omega', 'newsflash-brand']) {
-        const root = path.join(__dirname, '..', '..', '..', '..', 'brands', brand);
-        const whole = loadConfig(root);
-        assert.deepStrictEqual(whole.errors, [], `${brand}: ${whole.errors.join(' | ')}`);
+      for (const [name, entry] of Object.entries(whole.config.targets || {})) {
+        if (!TARGETS.includes(entry.type) || entry.type === 'mobile') continue;
 
-        for (const [name, entry] of Object.entries(whole.config.targets || {})) {
-          if (!TARGETS.includes(entry.type) || entry.type === 'mobile') continue;
-
-          const dir = fs.existsSync(path.join(root, 'targets', name)) ? path.join(root, 'targets', name) : root;
-          const { errors } = loadConfig(dir, entry.type);
-          assert.deepStrictEqual(errors, [], `${brand} targets.${name}: ${errors.join(' | ')}`);
-        }
+        const dir = fs.existsSync(path.join(root, 'targets', name)) ? path.join(root, 'targets', name) : root;
+        const { errors } = loadConfig(dir, entry.type);
+        assert.deepStrictEqual(errors, [], `${brand} targets.${name}: ${errors.join(' | ')}`);
       }
-    } finally {
-      giveBack();
     }
   });
 

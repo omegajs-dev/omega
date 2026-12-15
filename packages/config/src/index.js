@@ -1,22 +1,13 @@
 /**
- * @omega.js/config — the single config format for every OMEGA project type.
+ * @omega.js/config: the single config format for every OMEGA project type.
  *
- * One file, config/omega.json5 (functions/config/omega.json5 for standalone
- * backends), identical shape everywhere: shared sections (brand,
- * cloud, analytics, payment, monitoring, connections, theme) + a `targets`
- * object whose KEY PRESENCE says which targets a brand enables: every key is a
- * target NAME (the folder under targets/), every entry declares its framework
- * `type`, and any shared key inside a target entry overrides the shared value
- * for that surface (one agnostic deep merge).
+ * One file, config/omega.json5, identical shape everywhere: shared sections + a `targets`
+ * object whose KEY PRESENCE says which targets a brand enables. Any shared key inside a
+ * target entry overrides the shared value for that surface. There is NO dual-read of a
+ * legacy file. The format: docs/shared/config.md.
  *
- * Replaces the per-framework legacy config files with NO dual-read: each
- * framework reads omega.json5 outright and legacy brands migrate their file
- * once (docs/shared/config.md has the mapping tables). @omega.js/manager's
- * disperse enumerates SHARED_SECTIONS instead of hardcoding per-target mapping
- * blocks.
- *
- * Private workspace package — vendored/bundled into the published frameworks
- * at prepare time, never published on its own.
+ * Private workspace package: vendored into the published frameworks at prepare time,
+ * never published on its own.
  */
 
 const { TARGETS, CUSTOM_TARGET_TYPE, isCustomTargetEntry, BACKEND_PROJECT_TYPES, backendProjectType, SHARED_SECTIONS, CLIENT_SECTIONS, SHARED_SCHEMA, TARGET_SCHEMAS, BRAND_ID_PATTERN, AMO_CATEGORIES } = require('./schema.js');

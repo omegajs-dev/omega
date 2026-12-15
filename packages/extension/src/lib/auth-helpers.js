@@ -38,12 +38,10 @@ function syncPayload(user) {
  * @param {Object} omega - the page context's Omega instance
  */
 export async function syncWithBackground(omega) {
-  // Warm the backend before the auth wait below. When this sync needs a token,
-  // background answers it by POSTing `/omega/user/token`, the extension's
-  // first backend call, on a function that is cold on the first surface a user
-  // opens. Fire-and-forget and unauthenticated: the backend answers a wakeup
-  // before it loads a route or authenticates
-  // ([#644](https://github.com/Omega-JS-Stack/omega/issues/644)).
+  // Warm the backend before the auth wait below: a sync that needs a token makes
+  // background POST `/omega/user/token`, on a function that may be cold.
+  // Fire-and-forget and unauthenticated: the backend answers a wakeup before it
+  // loads a route or authenticates.
   omega.request(WAKEUP_ROUTE, { wakeup: true });
 
   try {

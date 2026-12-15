@@ -2,7 +2,7 @@
  * The gate hook (PreToolUse Write|Edit + PostToolUse Skill): an edit to a
  * framework surface is refused until the skill owning it was invoked, or
  * recorded through mark.sh.
- * Run: node --test scripts/agent-plugins-gate.test.js
+ * Run: npm test -- scripts/agent-plugins-gate.test.js
  */
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, run, runOk, describeRun } = require('@omega.js/devkit/test');

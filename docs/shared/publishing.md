@@ -76,7 +76,7 @@ ships two payloads: the private packages' MODULES into `dist/vendor/`
 that leave it retargeted. No package carries the Claude plugin: a machine
 fetches it from GitHub. The manager's one-line `AGENTS.md` is tracked and ships
 beside the docs. All of the vendored output is generated and gitignored;
-`node --test scripts/vendor-docs.test.js` packs every publishable for real and
+`npm test -- scripts/vendor-docs.test.js` packs every publishable for real and
 asserts the tarball listings, docs in the manager and nowhere else. A vendor
 failure ABORTS the prepare: every publishable sets `preparePackage.hooks.afterBlocking: true`
 (prepare-package 2.2.0, [#38](https://github.com/Omega-JS-Stack/omega/issues/38)),

@@ -1,16 +1,9 @@
-// Quick local package: produces a runnable .app/.exe-folder/linux-unpacked dir for the host
-// platform + host arch only, with NO DMG, NO universal stitching, NO notarization. ~20-30s
-// vs ~3min for the full `package`. Output: release/<platform>-<arch>/<ProductName>.app|.exe.
+// Quick local package: a runnable app dir for the host platform + arch only, with
+// NO installer, NO universal binary, NO notarization (~30s vs ~3min for the full
+// `package`). Code signing still runs when the cert is available.
 //
-// Trade-offs vs `package`:
-//   - Mac: skips DMG + zip + universal binary (host arch only). Code signing still runs if
-//     the cert is available — the .app launches normally on the dev machine. No notarization.
-//   - Win: skips NSIS installer. Output is `release/win-unpacked/<ProductName>.exe` you run directly.
-//   - Linux: skips deb + AppImage. Output is `release/linux-unpacked/<ProductName>` binary.
-//
-// Why bypass gulp/package: we need to override `mac.target`, `win.target`, `linux.target`,
-// `mac.notarize` for this run only without mutating dist/electron-builder.yml. Cleanest is
-// to programmatically call electron-builder.build() with a config override layered on top.
+// It calls electron-builder.build() itself, so the target overrides hold for this
+// run only and dist/electron-builder.yml is never changed.
 
 const path    = require('path');
 const jetpack = require('fs-jetpack');

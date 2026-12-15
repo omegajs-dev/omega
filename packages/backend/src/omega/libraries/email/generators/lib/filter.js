@@ -15,7 +15,7 @@ const DEFAULT_MODELS = {
   'claude-code': 'claude-opus-4-7',
 };
 
-const DEFAULT_THRESHOLD = 6; // 0-10 scale; only sources scoring >= this make it through
+const FIT_THRESHOLD = 6; // 0-10 scale; only sources scoring >= this make it through
 
 const FILTER_SCHEMA = {
   type: 'object',
@@ -47,20 +47,18 @@ const FILTER_SCHEMA = {
  * @param {object} args.newsletterConfig
  * @param {object} args.ai
  * @param {object} args.ctx
- * @param {number} [args.threshold] - override fit threshold (default 6)
  * @returns {Promise<{kept: object[], scores: object[]}>}
  */
-async function filterSources({ sources, brand, newsletterConfig, ai, ctx, threshold }) {
+async function filterSources({ sources, brand, newsletterConfig, ai, ctx }) {
   if (!sources?.length) {
     return { kept: [], scores: [] };
   }
 
-  const t = typeof threshold === 'number' ? threshold : DEFAULT_THRESHOLD;
   const provider = newsletterConfig?.provider?.filter || 'openai';
   const model = newsletterConfig?.model?.filter || DEFAULT_MODELS[provider];
   const startTime = Date.now();
 
-  ctx.log(`Newsletter filter: scoring ${sources.length} sources (provider=${provider} threshold=${t})`);
+  ctx.log(`Newsletter filter: scoring ${sources.length} sources (provider=${provider} threshold=${FIT_THRESHOLD})`);
 
   const systemPrompt = buildSystemPrompt(brand, newsletterConfig);
   const userPrompt = buildUserPrompt(sources);
@@ -109,10 +107,10 @@ async function filterSources({ sources, brand, newsletterConfig, ai, ctx, thresh
   // Keep sources scoring >= threshold; preserve original order
   const kept = sources.filter((s) => {
     const score = scoreById.get(s.id);
-    return score && score.fit >= t;
+    return score && score.fit >= FIT_THRESHOLD;
   });
 
-  ctx.log(`Newsletter filter: kept ${kept.length}/${sources.length} sources (threshold=${t})`);
+  ctx.log(`Newsletter filter: kept ${kept.length}/${sources.length} sources (threshold=${FIT_THRESHOLD})`);
 
   return {
     kept,
@@ -121,7 +119,7 @@ async function filterSources({ sources, brand, newsletterConfig, ai, ctx, thresh
       provider,
       model,
       durationMs: Date.now() - startTime,
-      threshold: t,
+      threshold: FIT_THRESHOLD,
       sourcesIn: sources.length,
       sourcesKept: kept.length,
       tokens: aiResult?.tokens || null,
@@ -176,4 +174,4 @@ function buildUserPrompt(sources) {
   return `Score these ${sources.length} sources for brand fit. Return EXACTLY one score per source, using the "id" field verbatim from the input.\n\nInput sources:\n${JSON.stringify(payload, null, 2)}`;
 }
 
-module.exports = { filterSources, FILTER_SCHEMA, DEFAULT_THRESHOLD };
+module.exports = { filterSources, FILTER_SCHEMA };

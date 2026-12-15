@@ -24,7 +24,7 @@ const { checkThemeVocabulary } = require('../../dist/theme-vocabulary.js');
 const { buildWith: sharedBuildWith, miniData, MINI } = require('../lib/build.js');
 const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('../lib/web-target.js');
 
-// Namespace this file's Eleventy output dirs (test files run concurrently)
+// This file's builds, by its own name
 const buildWith = (siteData, overrides) => sharedBuildWith(siteData, overrides, 'themes-test');
 
 const THEMING = path.join(__dirname, '..', 'fixtures', 'theming');
@@ -307,7 +307,7 @@ describe('themes', () => {
       sectionRoots: themeRoots,
       themesDir: THEMES_DIR,
       coreDir: CORE_DIR,
-      outDir: path.join(WEB, '.omega', 'themes-test-guard-out'),
+      outDir: mkTmp('omega-theme-guard-'),
       only: 'css',
       warn: (message) => warnings.push(message),
     });

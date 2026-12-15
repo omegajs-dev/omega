@@ -9,6 +9,7 @@
  * No idempotency ledger: the revoke and the cross-provider remove are idempotent,
  * so a provider retry re-runs safely with the same end state.
  */
+const { isCapturing } = require('../../../../libraries/capture-gate.js');
 
 const REVOKE_EVENT_TYPES = new Set([
   'subscription.unsubscribed',
@@ -149,7 +150,7 @@ async function handleEvent({ omega, ctx, parsed }) {
   ctx.log(`beehiiv webhook: revoked consent.marketing for ${uid} (${email}) — eventType=${eventType}`);
 
   // Cross-provider sync: also remove from SendGrid (best-effort, idempotent on 404)
-  const shouldCallExternalAPIs = !ctx.isTesting() || process.env.TEST_EXTENDED_MODE;
+  const shouldCallExternalAPIs = !isCapturing(ctx);
 
   if (shouldCallExternalAPIs) {
     try {

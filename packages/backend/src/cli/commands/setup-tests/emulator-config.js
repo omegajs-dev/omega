@@ -6,13 +6,10 @@ const JSON5 = require('json5');
 const _ = require('lodash');
 const { CLASSIC_PORTS } = require('@omega.js/config');
 
-// The emulators a brand's firebase.json must declare, and their default ports:
-// the names are this file's (firebase.json knows nothing about the website,
-// livereload or cdp entries the map also carries), the NUMBERS are
-// @omega.js/config's `CLASSIC_PORTS`, the ONE home of them
-// ([#834](https://github.com/Omega-JS-Stack/omega/issues/834)). Hand-typed here
-// they were a second copy, free to drift from the allocator that resolves the
-// live stack off the same map.
+// The emulators a brand's firebase.json must declare. Only the names are this
+// file's (`CLASSIC_PORTS` also carries the website, livereload and cdp, which
+// firebase.json knows nothing about); the numbers have ONE home, that map, which
+// the port allocator reads too.
 const EMULATOR_NAMES = ['auth', 'functions', 'firestore', 'database', 'hosting', 'storage', 'pubsub', 'ui'];
 const DEFAULT_EMULATOR_PORTS = Object.fromEntries(EMULATOR_NAMES.map((name) => [name, CLASSIC_PORTS[name]]));
 

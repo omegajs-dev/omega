@@ -1,167 +1,89 @@
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
-require('../lib/setup.js');
-const { getOmega, TEST_CONFIG, setPathPrefix, createOmega, clearStorage, disposeOmega } = require('../lib/helpers.js');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const { describe, test, clientPage, writeTree, PAGE_CONFIG, SPAWN_TIMEOUT } = require('../lib/door.js');
 
-const beforeEachHook = clearStorage;
+// A worker script that does nothing, which a page registers for real.
+const WORKER = { body: 'self.addEventListener("fetch", () => {});' };
 
-// Count the calls the real ServiceWorker module makes into the harness's inert
-// navigator.serviceWorker container — the assertions watch the actual code path.
-function instrumentContainer() {
-  const container = navigator.serviceWorker;
-  const original = {
-    register: container.register,
-    getRegistrations: container.getRegistrations,
-  };
-  const calls = { register: 0, getRegistrations: 0 };
-  const registered = [];
+// The config with the service worker at its defaults.
+const { serviceWorker, ...WITH_WORKER } = PAGE_CONFIG;
 
-  container.register = async (...args) => {
-    calls.register++;
-    registered.push({ url: args[0], options: args[1] });
-    return original.register(...args);
-  };
-  container.getRegistrations = async (...args) => {
-    calls.getRegistrations++;
-    return original.getRegistrations(...args);
-  };
+// Every registration of the page's origin, as the browser holds it.
+const registrationsOf = (call) => call(async () => (await navigator.serviceWorker.getRegistrations()).map((registration) => ({
+  url: (registration.installing || registration.waiting || registration.active).scriptURL,
+  scope: registration.scope,
+  updateViaCache: registration.updateViaCache,
+})));
 
-  return {
-    calls,
-    registered,
-    restore() {
-      Object.assign(container, original);
-    },
-  };
-}
-
-// Swap the page origin: desktop windows load file:// and extension pages load
-// chrome-extension://, both of which ship the API but cannot host a worker.
-function setLocation(protocol, href, origin) {
-  const previous = { ...global.window.location };
-
-  Object.assign(global.window.location, { protocol, href, origin });
-
-  return () => Object.assign(global.window.location, previous);
-}
+// Leave a worker of another project on the page's origin.
+const registerOther = (call) => call(async () => { await navigator.serviceWorker.register('/other/worker.js'); });
+const OTHER = { url: 'https://brand.test/other/worker.js', scope: 'https://brand.test/other/', updateViaCache: 'imports' };
 
 describe('service-worker', () => {
-  before(() => createOmega());
-  after(() => disposeOmega());
+  // Desktop windows load file:// and extension pages load chrome-extension://: both ship the
+  // API but cannot host a worker, and each call into it there fails out loud.
+  for (const [branch, config] of [['registration', WITH_WORKER], ['the disabled-branch sweep', PAGE_CONFIG]]) {
+    test(`Service Worker origin gate > should skip ${branch} entirely on a file:// origin`, async () => {
+      const folder = writeTree({ 'index.html': '<!doctype html><title>Brand</title>' }, 'client-file-origin-');
+      const { call, page } = await clientPage({ url: pathToFileURL(path.join(folder, 'index.html')).href });
+      const printed = [];
+      page.on('console', (message) => printed.push(message.text()));
 
-  {
-    let container;
-    let restoreLocation;
+      const seen = await call(async ({ omega }, given) => {
+        await omega.initialize(given);
+        return { protocol: location.protocol, supported: omega.serviceWorker.isSupported(), state: omega.serviceWorker.getState() };
+      }, config);
 
-    const afterEachHook = () => {
-      container?.restore();
-      restoreLocation?.();
-      container = null;
-      restoreLocation = null;
-    };
-
-    test('Service Worker origin gate > should skip registration entirely on a file:// origin', async (t) => {
-      await beforeEachHook();
-      t.after(afterEachHook);
-      restoreLocation = setLocation('file:', 'file:///Applications/Brand.app/index.html', 'file://');
-      container = instrumentContainer();
-
-      await getOmega().initialize({ ...TEST_CONFIG });
-
-      assert.strictEqual(container.calls.register, 0);
-      assert.strictEqual(container.calls.getRegistrations, 0);
-    });
-
-    test('Service Worker origin gate > should skip the disabled-branch sweep on a chrome-extension:// origin', async (t) => {
-      await beforeEachHook();
-      t.after(afterEachHook);
-      restoreLocation = setLocation('chrome-extension:', 'chrome-extension://abc/popup.html', 'chrome-extension://abc');
-      container = instrumentContainer();
-
-      await getOmega().initialize({ ...TEST_CONFIG, serviceWorker: { enabled: false } });
-
-      assert.strictEqual(container.calls.register, 0);
-      assert.strictEqual(container.calls.getRegistrations, 0);
-    });
-
-    test('Service Worker origin gate > should register on an http(s) origin when enabled', async (t) => {
-      await beforeEachHook();
-      t.after(afterEachHook);
-      container = instrumentContainer();
-
-      await getOmega().initialize({ ...TEST_CONFIG });
-
-      assert.strictEqual(container.calls.register, 1);
-      assert.strictEqual(container.calls.getRegistrations, 0);
-    });
-
-    test('Service Worker origin gate > should sweep the origin on an http(s) origin when disabled', async (t) => {
-      await beforeEachHook();
-      t.after(afterEachHook);
-      container = instrumentContainer();
-
-      await getOmega().initialize({ ...TEST_CONFIG, serviceWorker: { enabled: false } });
-
-      assert.strictEqual(container.calls.register, 0);
-      assert.strictEqual(container.calls.getRegistrations, 1);
+      assert.deepStrictEqual(seen, { protocol: 'file:', supported: true, state: 'none' });
+      assert.deepStrictEqual(printed.filter((line) => /service.?worker/i.test(line)), [], 'nothing asked the browser for a worker');
+      await assert.rejects(call(({ omega }) => omega.serviceWorker.register()), 'where asking is refused');
     });
   }
+
+  test('Service Worker origin gate > should register on an http(s) origin when enabled, and sweep nothing', async (t) => {
+    const { call } = await clientPage({ routes: { '/service-worker.js': WORKER, '/other/worker.js': WORKER } });
+    await registerOther(call);
+
+    await call(async ({ omega }, config) => { await omega.initialize(config); }, WITH_WORKER);
+
+    await t.waitFor(async () => assert.deepStrictEqual(await registrationsOf(call), [
+      OTHER,
+      { url: 'https://brand.test/service-worker.js', scope: 'https://brand.test/', updateViaCache: 'none' },
+    ]), { timeout: SPAWN_TIMEOUT });
+  });
+
+  test('Service Worker origin gate > should sweep the origin on an http(s) origin when disabled', async (t) => {
+    const { call } = await clientPage({ routes: { '/other/worker.js': WORKER } });
+    await registerOther(call);
+    assert.deepStrictEqual(await registrationsOf(call), [OTHER]);
+
+    await call(async ({ omega }, config) => { await omega.initialize(config); }, PAGE_CONFIG);
+
+    await t.waitFor(async () => assert.deepStrictEqual(await registrationsOf(call), []), { timeout: SPAWN_TIMEOUT });
+  });
 
   // a site served under a URL path hosts its worker script at
   // /<prefix>/service-worker.js, which can only claim /<prefix>/. The page reads
   // the stamp the build wrote on <html> and hands the value to the worker on the
   // script URL's query string (a worker has no document to read it from).
-  {
-    let container;
-    let restorePrefix;
-
-    const afterEachHook2 = () => {
-      container?.restore();
-      restorePrefix?.();
-      container = null;
-      restorePrefix = null;
-    };
-
-    test('Service Worker under a URL-path mount > should register the mounted script at the mounted scope, carrying the prefix', async (t) => {
-      await beforeEachHook();
-      t.after(afterEachHook2);
-      restorePrefix = setPathPrefix('/workkit');
-      container = instrumentContainer();
-
-      await getOmega().initialize({ ...TEST_CONFIG });
-
-      assert.deepStrictEqual(container.registered, [{
-        url: '/workkit/service-worker.js?omega-path-prefix=%2Fworkkit',
-        options: { scope: '/workkit/', updateViaCache: 'none' },
-      }]);
-    });
-
-    test('Service Worker under a URL-path mount > should mount an explicitly configured script path too', async (t) => {
-      await beforeEachHook();
-      t.after(afterEachHook2);
-      restorePrefix = setPathPrefix('/workkit');
-      container = instrumentContainer();
-
-      await getOmega().initialize({
-        ...TEST_CONFIG,
-        serviceWorker: { enabled: true, config: { path: '/sw.js' } },
+  for (const [named, script, config] of [
+    ['the default script', '/service-worker.js', WITH_WORKER],
+    ['an explicitly configured script path', '/sw.js', { ...WITH_WORKER, serviceWorker: { enabled: true, config: { path: '/sw.js' } } }],
+  ]) {
+    test(`Service Worker under a URL-path mount > should register ${named} mounted, at the mounted scope, carrying the prefix`, async (t) => {
+      const { call } = await clientPage({
+        url: 'https://brand.test/workkit/pricing',
+        html: '<html data-omega-path-prefix="/workkit">',
+        routes: { [`/workkit${script}`]: WORKER },
+        config,
       });
 
-      assert.strictEqual(container.registered[0].url, '/workkit/sw.js?omega-path-prefix=%2Fworkkit');
-      assert.strictEqual(container.registered[0].options.scope, '/workkit/');
-    });
-
-    test('Service Worker under a URL-path mount > should leave the unprefixed default byte-identical', async (t) => {
-      await beforeEachHook();
-      t.after(afterEachHook2);
-      container = instrumentContainer();
-
-      await getOmega().initialize({ ...TEST_CONFIG });
-
-      assert.deepStrictEqual(container.registered, [{
-        url: '/service-worker.js',
-        options: { scope: '/', updateViaCache: 'none' },
-      }]);
+      await t.waitFor(async () => assert.deepStrictEqual(await registrationsOf(call), [{
+        url: `https://brand.test/workkit${script}?omega-path-prefix=%2Fworkkit`,
+        scope: 'https://brand.test/workkit/',
+        updateViaCache: 'none',
+      }]), { timeout: SPAWN_TIMEOUT });
     });
   }
 
@@ -169,27 +91,17 @@ describe('service-worker', () => {
   // environment surface, the same module every OMEGA target answers from, never
   // off `config.environment` by hand: an artifact that baked no environment fails
   // the registration by name instead of handing the worker `undefined`.
-  {
-    let container;
+  test('Service Worker environment fact > should fail registration by name when the artifact baked no environment', async () => {
+    // Registered by hand, the config resolved and not booted, so the rejection
+    // under test is this call's and not the boot's.
+    const { environment, ...withoutEnvironment } = PAGE_CONFIG;
+    const { call, requests } = await clientPage();
 
-    const afterEachHook3 = () => {
-      container?.restore();
-      container = null;
-    };
-
-    test('Service Worker environment fact > should fail registration by name when the artifact baked no environment', async (t) => {
-      await beforeEachHook();
-      t.after(afterEachHook3);
-      const omega = getOmega();
-      const { environment, ...withoutEnvironment } = TEST_CONFIG;
-
-      // Registered by hand, off a boot whose own SW branch is disabled, so the
-      // rejection under test is this call's and not the boot's.
-      await omega.initialize({ ...withoutEnvironment, serviceWorker: { enabled: false } });
-      container = instrumentContainer();
-
-      await assert.rejects((() => omega.serviceWorker.register({}))(), { message: /OMEGA_ENVIRONMENT/ });
-      assert.strictEqual(container.calls.register, 0, 'nothing was registered on a broken artifact');
-    });
-  }
+    await assert.rejects(call(async ({ omega }, config) => {
+      omega.config = omega._processConfiguration(config);
+      await omega.serviceWorker.register({});
+    }, withoutEnvironment), { message: /OMEGA_ENVIRONMENT/ });
+    assert.deepStrictEqual(await registrationsOf(call), [], 'nothing was registered on a broken artifact');
+    assert.deepStrictEqual(requests(), []);
+  });
 });

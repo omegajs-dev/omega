@@ -7,23 +7,23 @@ const { getEnvironment, isDevelopment, isProduction, isTesting, getVersion } = r
 const { getFunctionsUrl, getApiUrl, getWebsiteUrl, getAuthUrl } = require('../utils/url-helpers.js');
 
 module.exports = {
-  // The environment surface (#817): @omega.js/config's ONE implementation,
-  // reading the process's OMEGA_ENVIRONMENT, then this instance's baked
-  // `config.environment`
-  getEnvironment() {
-    return getEnvironment.call(this);
+  // The environment surface: @omega.js/config's ONE implementation, reading the
+  // OMEGA_ENVIRONMENT of `options.env` (default: the process's own), then this
+  // instance's baked `config.environment`
+  getEnvironment(options) {
+    return getEnvironment.call(this, options);
   },
 
-  isDevelopment() {
-    return isDevelopment.call(this);
+  isDevelopment(options) {
+    return isDevelopment.call(this, options);
   },
 
-  isProduction() {
-    return isProduction.call(this);
+  isProduction(options) {
+    return isProduction.call(this, options);
   },
 
-  isTesting() {
-    return isTesting.call(this);
+  isTesting(options) {
+    return isTesting.call(this, options);
   },
 
   getVersion() {
@@ -32,20 +32,20 @@ module.exports = {
 
   // The backend URL helpers (utils/url-helpers.js): local in development and
   // testing, the brand's hosts in production. `environment` overrides the
-  // running one.
-  getFunctionsUrl(environment) {
-    return getFunctionsUrl(this, environment);
+  // running one, and `options.env` is the env object to read.
+  getFunctionsUrl(environment, options) {
+    return getFunctionsUrl(this, environment, options);
   },
 
-  getApiUrl(environment) {
-    return getApiUrl(this, environment);
+  getApiUrl(environment, options) {
+    return getApiUrl(this, environment, options);
   },
 
-  getWebsiteUrl(environment) {
-    return getWebsiteUrl(this, environment);
+  getWebsiteUrl(environment, options) {
+    return getWebsiteUrl(this, environment, options);
   },
 
-  getAuthUrl(environment, returnUrl) {
-    return getAuthUrl(this, environment, returnUrl);
+  getAuthUrl(environment, returnUrl, options) {
+    return getAuthUrl(this, environment, returnUrl, options);
   },
 };

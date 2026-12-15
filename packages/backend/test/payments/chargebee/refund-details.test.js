@@ -13,6 +13,7 @@
 const Chargebee = require('../../../dist/omega/libraries/payment/providers/chargebee.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
 
 const CREDIT_NOTE_ID = 'cn_test_refund_details';
 const ENDPOINT = `/credit_notes/${CREDIT_NOTE_ID}`;
@@ -133,19 +134,19 @@ describe('Chargebee getRefundDetails() reads the credit note Chargebee answered 
   });
 
   test('an-event-naming-neither-record-reports-no-amount', async () => {
-    const warnings = [];
+    const { ctx, calls: written } = ownContext(ownOmega());
     const calls = [];
     const raw = envelope({});
 
     delete raw.content.credit_note;
 
     const details = await withChargebeeRequest(requestReturning({}, calls), () => {
-      return Chargebee.getRefundDetails(SUBSCRIPTION_RESOURCE, { raw: raw, ctx: { warn: (m) => warnings.push(m) } });
+      return Chargebee.getRefundDetails(SUBSCRIPTION_RESOURCE, { raw: raw, ctx });
     });
 
     assert.strictEqual(calls.length, 0, 'There is nothing to ask Chargebee about');
     assert.strictEqual(details.amount, null, 'The refund is recorded with no amount rather than with the payload\'s');
-    assert.strictEqual(warnings.length, 1, 'And the gap is said out loud');
+    assert.deepStrictEqual(written.map(({ level }) => level), ['warn'], 'And the gap is said out loud');
   });
 
   test('a-failed-credit-note-lookup-throws-rather-than-answering-with-the-payload', async () => {

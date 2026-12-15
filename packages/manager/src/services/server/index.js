@@ -1,16 +1,10 @@
 /**
- * Server service — publishes the brand's registry entry to the company
- * server's Firestore at brands/{brand.id}. The company's parent backend
- * keeps a registry of every brand it serves (webhook fan-out, cross-brand
- * features read it); this service keeps that entry in sync with the brand
- * config.
+ * Server service: publishes the brand's registry entry to the company server's
+ * Firestore at brands/{brand.id}, the registry its parent backend reads for
+ * webhook fan-out and cross-brand features.
  *
- * Auth: SERVER_SERVICE_ACCOUNT in the brand .env — a path to the company
- * server's Firebase service-account JSON (absolute, or relative to the
- * brand root). omega-manager hardcoded the company project
- * ('itw-creative-works') and read its secrets from the company-instance
- * .output/ tree instead; its legacy-brand `_` prefix skip was a
- * company-instance convention and is dropped.
+ * SERVER_SERVICE_ACCOUNT in the brand .env is a path to that server's
+ * service-account JSON, absolute or relative to the brand root.
  */
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 
@@ -23,17 +17,12 @@ module.exports.run = createServiceRunner({
   serviceDir: __dirname,
   enabled: SERVICE_SWITCHES.server,
   setup: async (context) => {
-    // Tests inject a fake client via context.serverDb
-    let db = context.serverDb;
-    if (!db) {
-      // The shared setup contract (#608): a company-server operator provides
-      // the path here; every standalone brand answers Disable once and is
-      // never asked again.
-      const gate = await requestServiceInput(context, serviceInputSpec('server'));
-      if (gate) return gate;
-      db = new FirestoreREST(loadServiceAccount(process.env.SERVER_SERVICE_ACCOUNT, context.brandRoot));
-    }
+    // The shared setup contract: a company-server operator provides the path
+    // here; every standalone brand answers Disable once and is never asked again.
+    const gate = await requestServiceInput(context, serviceInputSpec('server'));
+    if (gate) return gate;
 
-    return { db };
+    const { env = process.env } = context.options || {};
+    return { db: new FirestoreREST(loadServiceAccount(env.SERVER_SERVICE_ACCOUNT, context.brandRoot)) };
   },
 });

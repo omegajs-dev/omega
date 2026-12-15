@@ -3,6 +3,8 @@
 // LOCAL urls in development AND testing through the context's getEnvironment()
 // (src/utils/mode-helpers.js). An explicit `environment` arg is an override,
 // used mainly by tests. Every local answer comes from the client chain below.
+// `options.env` on each is the env object to read (default: the process's own,
+// resolved in the chain, since a renderer has no `process`).
 
 // The local port chain and the local URLs on it (env, then the baked
 // `dev.ports`, then a loud miss) are @omega.js/client's, the one home.
@@ -21,13 +23,13 @@ function bakedPorts(context) {
 }
 
 // One local port by name (`hosting`, `auth`, ...), or null.
-function localPort(context, name) {
-  return chain.localPort(bakedPorts(context), name);
+function localPort(context, name, options) {
+  return chain.localPort(bakedPorts(context), name, options);
 }
 
 // The same read, REQUIRED, naming this surface's writer on a miss.
-function requiredPort(context, name) {
-  return chain.requiredPort(bakedPorts(context), name, DEV_FACT_WRITER);
+function requiredPort(context, name, options) {
+  return chain.requiredPort(bakedPorts(context), name, DEV_FACT_WRITER, options);
 }
 
 /**
@@ -35,10 +37,11 @@ function requiredPort(context, name) {
  * project's cloudfunctions.net host in production.
  * @param {object} context - the instance asking (its `config` and `getEnvironment()`).
  * @param {string} [environment] - an override of the running environment.
+ * @param {object} [options] - `env`, the env object to read.
  * @returns {string} the functions base URL.
  */
-function getFunctionsUrl(context, environment) {
-  const env = environment || context.getEnvironment();
+function getFunctionsUrl(context, environment, options) {
+  const running = environment || context.getEnvironment(options);
   const projectId = context.config?.cloud?.config?.projectId;
 
   if (!projectId) {
@@ -48,8 +51,8 @@ function getFunctionsUrl(context, environment) {
   // Local for development OR testing; production otherwise. The port rides the
   // same chain getApiUrl() walks: the OMEGA_*_PORT env channel (N7), then the
   // baked map, then a loud miss.
-  if (env === 'development' || env === 'testing') {
-    return chain.localFunctionsUrl(bakedPorts(context), projectId, DEV_FACT_WRITER);
+  if (running === 'development' || running === 'testing') {
+    return chain.localFunctionsUrl(bakedPorts(context), projectId, DEV_FACT_WRITER, options);
   }
 
   return `https://${FUNCTIONS_REGION}-${projectId}.cloudfunctions.net`;
@@ -60,15 +63,16 @@ function getFunctionsUrl(context, environment) {
  * `apiAddress` in production (api.<host>, or the functions url on a Pages host).
  * @param {object} context - the instance asking (its `config` and `getEnvironment()`).
  * @param {string} [environment] - an override of the running environment.
+ * @param {object} [options] - `env`, the env object to read.
  * @returns {string} the API base URL.
  */
-function getApiUrl(context, environment) {
-  const env = environment || context.getEnvironment();
+function getApiUrl(context, environment, options) {
+  const running = environment || context.getEnvironment(options);
 
   // Local for development OR testing; production otherwise. The client chain
   // answers the mkcert proxy on localhost, else the hosting emulator on 127.0.0.1.
-  if (env === 'development' || env === 'testing') {
-    return chain.localApiUrl(bakedPorts(context), DEV_FACT_WRITER);
+  if (running === 'development' || running === 'testing') {
+    return chain.localApiUrl(bakedPorts(context), DEV_FACT_WRITER, options);
   }
 
   // Prod: api.<brand host>, or the functions address on a default Pages host.
@@ -90,42 +94,35 @@ function getApiUrl(context, environment) {
 /**
  * The auth emulator's origin, for a testing run's `connectAuthEmulator`.
  * @param {object} context - the instance asking (its baked `config`).
+ * @param {object} [options] - `env`, the env object to read.
  * @returns {string} the auth emulator URL.
  */
-function getAuthEmulatorUrl(context) {
-  return chain.localAuthEmulatorUrl(bakedPorts(context), DEV_FACT_WRITER);
+function getAuthEmulatorUrl(context, options) {
+  return chain.localAuthEmulatorUrl(bakedPorts(context), DEV_FACT_WRITER, options);
 }
 
-// Marketing-site / brand website URL. Dev → the local website's whole ORIGIN, the
-// same answer @omega.js/client's getDevWebsiteOrigin() gives every other surface
-// whenever the website published one
-// ([#262](https://github.com/Omega-JS-Stack/omega/issues/262)): the baked
-// `dev.origin` the live website published (scheme, host AND port, the complete
-// fact) wins, else a port from the usual chain (OMEGA_WEBSITE_PORT, then the baked
-// `dev.ports.website`) composed over https. There is no classic-origin fallback
-// any more (#834): a wrong dev origin fails as a silent connection refusal. The
-// scheme is https because `omega dev` fronts its public port with the mkcert
-// proxy by default, so a port alone can never say it
-// ([#747](https://github.com/Omega-JS-Stack/omega/issues/747)).
-// Prod → `config.brand.url`. Use this whenever app code wants to link out to "the
-// website" (Help → Website tray/menu items, "Open in browser," billing portal
-// landings) so dev runs don't punch out to the real domain.
 /**
+ * The brand website's URL, for every link out to it, so a dev run never opens the real
+ * domain. Dev: the origin the live website published, else a port over https, because
+ * `omega dev` fronts its public port with the mkcert proxy. There is deliberately no
+ * default origin: a wrong one fails as a silent connection refusal.
+ *
  * @param {object} context - the instance asking (its `config` and `getEnvironment()`).
  * @param {string} [environment] - an override of the running environment.
+ * @param {object} [options] - `env`, the env object to read.
  * @returns {string} the website origin (dev) or brand.url (production).
  */
-function getWebsiteUrl(context, environment) {
-  const env = environment || context.getEnvironment();
+function getWebsiteUrl(context, environment, options) {
+  const running = environment || context.getEnvironment(options);
 
   // Local for development OR testing; production otherwise.
-  if (env === 'development' || env === 'testing') {
+  if (running === 'development' || running === 'testing') {
     const origin = context.config?.dev?.origin;
     if (origin) {
       return origin;
     }
 
-    return `https://localhost:${requiredPort(context, 'website')}`;
+    return `https://localhost:${requiredPort(context, 'website', options)}`;
   }
 
   const url = context.config?.brand?.url;
@@ -135,25 +132,20 @@ function getWebsiteUrl(context, environment) {
   return url;
 }
 
-// Sign-in URL that round-trips an auth token back to the app. Points at the brand
-// website's /signin page, chained through its /token page so a successful login
-// mints a Firebase custom token and redirects to `<brand.id>://auth/token` — the
-// deep-link built-in that hands the token to lib/auth.js (signInWithCustomToken).
-// Same env split as getWebsiteUrl: dev/test → the local website, prod → brand.url.
-// The token page redirects with ?authToken=<token> — the ONE modern shape the
-// auth/token route reads (older formats are not read).
-//
-// `returnUrl` overrides the final hop (default: `<brand.id>://auth/token`). Used by
-// lib/auth-flow.js in dev, where the custom scheme isn't OS-registered — the flow
-// returns to a loopback HTTP listener instead (RFC 8252 §7.3).
 /**
+ * The sign-in URL that round-trips an auth token back to the app: the website's /signin,
+ * chained through its /token page, which mints a custom token and redirects to the final
+ * hop with `?authToken=`. lib/auth-flow.js overrides that hop in dev, where the custom
+ * scheme isn't OS-registered.
+ *
  * @param {object} context - the instance asking (its `config` and `getEnvironment()`).
  * @param {string} [environment] - an override of the running environment.
  * @param {string} [returnUrl] - the final hop, `<brand.id>://auth/token` by default.
+ * @param {object} [options] - `env`, the env object to read.
  * @returns {string} the sign-in URL.
  */
-function getAuthUrl(context, environment, returnUrl) {
-  const site = getWebsiteUrl(context, environment);
+function getAuthUrl(context, environment, returnUrl, options) {
+  const site = getWebsiteUrl(context, environment, options);
   const brandId = context.config?.brand?.id;
   if (!brandId) {
     throw new Error('brand.id not set in config/omega.json5');

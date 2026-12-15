@@ -1,64 +1,19 @@
-// Auto-updater — wraps electron-updater with these triggers:
+// Auto-updater: electron-updater behind a startup check, an hourly feed check, a
+// one-minute idle evaluation that decides when to install, and a 30-day gate that forces
+// a pending install. The triggers, the state machine, the dev simulator and the renderer
+// surface: docs/desktop/auto-updater.md.
 //
-//   1. Startup check        — fires `startupDelayMs` after `whenReady` (default 10s, non-blocking).
-//   2. Feed-check timer     — every `feedCheckIntervalMs` (default 1h). HTTP-bound — hits the
-//                             release feed. Hourly to match Discord/Slack/VS Code; running this
-//                             every minute would hammer GitHub at 60× the necessary rate.
-//   3. Idle-eval timer      — every `idleEvalIntervalMs` (default 1m). In-process arithmetic only,
-//                             no HTTP. Decides whether to install an already-downloaded update
-//                             based on user idle time. Frequent so a downloaded update installs
-//                             promptly when the user steps away (rather than waiting up to an
-//                             hour for the next feed-check).
-//   4. 30-day pending gate  — once an update is downloaded, store `downloadedAt`. On every
-//                             feed-check tick + at app start, if (now - downloadedAt) >= maxAgeMs
-//                             (default 30d), force `quitAndInstall()`. Counter is set on the FIRST
-//                             download and not reset by subsequent downloads — first one wins.
-//                             Cleared only when the app actually launches at the
-//                             pendingUpdate.version (i.e. install applied).
-//
-// State machine (broadcast to renderers as `desktop:auto-updater:status`):
-//   idle / checking / available / downloading / downloaded / not-available / error
-//
-// Dev simulation: set `OMEGA_DEV_UPDATE=available|unavailable|error` env var. The updater synthesizes
-// the appropriate event sequence so you can test the UI flow without a real update server.
-// `simulate(scenario)` is the same cascade on demand (View > Developer > Simulate update in the
-// default menu), so a QA pass walks all three outcomes without relaunching per scenario.
-//
-// Renderer surface (added to preload.js as `window.desktop.autoUpdater`):
-//   getStatus()      → { code, version, percent, error?, downloadedAt? }
-//   onStatus(fn)     → unsubscribe fn; called on every state change.
-//   checkNow()       → user-initiated check (shows dialogs on completion).
-//   installNow()     → quitAndInstall() if status === 'downloaded'.
+// The 30-day timer counts from the FIRST download and no later one resets it; it is
+// cleared only when the app launches at the pending version.
 
 const LoggerLite = require('./logger-lite.js');
 const logger = new LoggerLite('auto-updater');
 
 const STORAGE_KEY = 'autoUpdater';
 
-// Idle-aware install constant — hardcoded for now (not config-shaped). Tune here.
-//
-// A downloaded update no longer auto-installs after a flat 5s delay. Instead, the
-// idle-eval timer (every `DEFAULTS.idleEvalIntervalMs`, default 1m) makes the
-// install decision:
-//   1. Any UI activity (mouse / keyboard / wheel / touch / window focus) bumps
-//      `_lastActivityAt = Date.now()`.
-//   2. The idle-eval tick checks `state.code === 'downloaded'`:
-//        - If user idle ≥ IDLE_INSTALL_THRESHOLD_MS → installNow().
-//        - Else if we haven't prompted for this version yet → native dialog (once).
-//   3. Dismissal ("Later") is "not now" — the idle-eval tick keeps polling and the
-//      install fires whenever the user eventually walks away. We never re-prompt
-//      for the same version (tracked via `_promptedForVersion`).
-//
-// Consumer hook: `omega.autoUpdater.markActive()` lets app code force-bump the
-// activity timestamp from anywhere (e.g. just received an auth event, finished a
-// long-running renderer task, etc.). Use sparingly — the built-in signals cover
-// 99% of real activity.
-//
-// Test mode: when `omega.isTesting()` is true, the threshold collapses to 3s so
-// integration tests can drive a real download → idle wait → install in ~5s instead
-// of 15min. Both timers (feed-check + idle-eval) likewise drop to 500ms in tests so
-// the full sequence fires inside a test run. Wired in `_idleThresholdMs()` and the
-// initialize() timer setup based on the omega instance's `isTesting()` helper.
+// How long the user must be idle before a downloaded update installs itself. Hardcoded,
+// not config-shaped: tune here. The test values let a real download, idle wait and
+// install fit inside a test run (docs/desktop/auto-updater.md § Idle-aware install).
 const IDLE_INSTALL_THRESHOLD_MS         = 15 * 60 * 1000;   // 15 min — production
 const IDLE_INSTALL_THRESHOLD_MS_TESTING =      3 * 1000;    // 3 sec  — when isTesting()
 const IDLE_TICK_MS_TESTING              =          500;     // 500ms periodic tick when testing
@@ -72,19 +27,9 @@ const SIMULATION_SCENARIOS = ['available', 'unavailable', 'error'];
 // so an app must never ship a real release at this version.
 const SIMULATED_VERSION = '999.0.0';
 
-// Two separate timers, two different jobs:
-//
-//   feedCheckIntervalMs   — how often to hit the update feed (HTTP request). EXPENSIVE
-//                           (network I/O against a third-party host every running app
-//                           instance). Default 1h matches Discord/Slack/VS Code.
-//   idleEvalIntervalMs    — how often to re-evaluate "is now a good time to install
-//                           the downloaded update?" CHEAP (in-process arithmetic on
-//                           _lastActivityAt + state check). Default 1min so a downloaded
-//                           update installs promptly when the user steps away.
-//
-// They were briefly merged into a single timer in 1.2.38; that was a mistake — running
-// the feed-check at idle-eval cadence (60s) was hammering GitHub at 60× the necessary
-// rate. Restored as separate timers in 1.3.1.
+// Never merge the two timers: the feed check is an HTTP request from every running copy,
+// and at the idle evaluator's cadence (in-process arithmetic) it would hammer GitHub at
+// 60 times the necessary rate.
 const DEFAULTS = {
   enabled:               true,
   startupDelayMs:           10 * 1000,           // 10s after whenReady
@@ -106,6 +51,10 @@ function freshState() {
   };
 }
 
+// The env OMEGA_DEV_UPDATE is read from, live. Never a property of the updater: printing
+// it, or the app that holds it, must not show the shell's secrets.
+let updaterEnv = process.env;
+
 const autoUpdater = {
   _initialized: false,
   _omega:       null,
@@ -124,7 +73,8 @@ const autoUpdater = {
   _promptedForVersion: null,           // version string we've already prompted about — never prompt twice for the same version
   _activityHooksWired: false,          // guard: only wire main-side activity listeners once per process
 
-  async initialize(omega) {
+  async initialize(omega, { env = process.env } = {}) {
+    updaterEnv = env;
     autoUpdater._omega = omega;
     autoUpdater._initialized = true;
     autoUpdater._state = freshState();
@@ -142,7 +92,7 @@ const autoUpdater = {
 
     // 2. Wire the electron-updater instance (or dev simulator).
     if (autoUpdater._isSimulating()) {
-      logger.log(`Dev simulation mode active (OMEGA_DEV_UPDATE=${process.env.OMEGA_DEV_UPDATE})`);
+      logger.log(`Dev simulation mode active (OMEGA_DEV_UPDATE=${env.OMEGA_DEV_UPDATE})`);
       autoUpdater._wireDevSimulator();
     } else {
       autoUpdater._wireElectronUpdater();
@@ -177,19 +127,8 @@ const autoUpdater = {
       autoUpdater.checkNow({ userInitiated: false }).catch((e) => logger.warn(`startup check failed: ${e.message}`));
     }, startupDelay));
 
-    // 5. Schedule TWO independent timers:
-    //
-    //    a) Feed-check timer (EXPENSIVE — HTTP). Hits the GitHub release feed.
-    //       Default 1h cadence. Also enforces the 30-day max-age gate as a safety net
-    //       since this tick is when we'd notice a long-pending update.
-    //
-    //    b) Idle-eval timer (CHEAP — in-process). Re-evaluates whether to install
-    //       a downloaded update based on user idle time. Default 1m cadence so a
-    //       downloaded update installs promptly when the user steps away.
-    //
-    // In tests (`omega.isTesting() === true`) both cadences collapse to
-    // IDLE_TICK_MS_TESTING (500ms) so an integration test sees the full sequence
-    // fire within seconds of a download.
+    // 5. Schedule the two independent timers (why two: DEFAULTS above). The feed-check
+    // tick also enforces the 30-day max-age gate.
     const isTesting = omega.isTesting();
     const feedInterval = isTesting ? IDLE_TICK_MS_TESTING : autoUpdater._options.feedCheckIntervalMs;
     const idleInterval = isTesting ? IDLE_TICK_MS_TESTING : autoUpdater._options.idleEvalIntervalMs;
@@ -234,11 +173,9 @@ const autoUpdater = {
     autoUpdater._state.lastCheckedAt = Date.now();
 
     if (!autoUpdater._readyToCheck()) {
-      // Already mid-check or sitting on a downloaded update — return without mutating
-      // _userInitiated. Otherwise a user clicking "Check for Updates" while a periodic
-      // background check is in flight would flip _userInitiated=true, which then makes
-      // _evaluateIdleInstall() skip the auto-install path (see line ~303). The flag must
-      // only flip when we actually start a new check.
+      // Return without touching _userInitiated, which flips only when a new check really
+      // starts: a click during a background check would otherwise set it, and
+      // _evaluateIdleInstall() would then skip the auto-install.
       logger.log(`Skipping check — current state=${autoUpdater._state.code}`);
       return autoUpdater.getStatus();
     }
@@ -262,12 +199,9 @@ const autoUpdater = {
     return autoUpdater.getStatus();
   },
 
-  // Dev-only runtime trigger for the update simulator, wired to the default menu's
-  // View > Developer > Simulate update items. Runs the same synthetic cascade the
-  // OMEGA_DEV_UPDATE env var drives at boot, except per call, so update UX can be
-  // walked scenario by scenario without relaunching the app (or shipping a release).
-  // Resolves with the status once the cascade is running, exactly like checkNow();
-  // the terminal state arrives over the status broadcast a few hundred ms later.
+  // Dev-only runtime trigger for the update simulator (View > Developer > Simulate update):
+  // the cascade OMEGA_DEV_UPDATE drives at boot, per call. Resolves once the cascade is
+  // RUNNING, like checkNow(); the terminal state arrives over the status broadcast later.
   async simulate(scenario) {
     const name = String(scenario || '').toLowerCase();
     if (!name) {
@@ -293,13 +227,10 @@ const autoUpdater = {
       throw new Error('simulate(): a simulation is already running. Wait for it to finish before starting another.');
     }
 
-    // Swap the real electron-updater instance out for the synthetic one and LEAVE it
-    // swapped for the rest of the session. Swapping back is not safe: the cascade is
-    // async and fire-and-forget (there is no moment we know it ended), and the real
-    // library's listeners are still attached to its singleton, so a feed check landing
-    // mid-cascade would overwrite the synthetic states. A session that has simulated is
-    // a QA session; relaunch to get the real updater back. Idempotent when the boot-time
-    // simulator is already wired.
+    // Swap in the synthetic library and LEAVE it for the rest of the session; relaunch to
+    // get the real updater back. Swapping back is not safe: the cascade is fire-and-forget,
+    // and the real library's listeners are still attached, so a feed check landing
+    // mid-cascade would overwrite the synthetic states.
     autoUpdater._wireDevSimulator();
 
     // Latch the session ON with the swap, never apart from it: the two facts (a
@@ -340,11 +271,8 @@ const autoUpdater = {
       logger.log('Dev mode — skipping real quitAndInstall().');
       return true;
     }
-    // Flip the omega instance's quit flag so the window-manager close handler lets the
-    // close events through instead of trapping them with hide-on-close. Without
-    // this, quitAndInstall() fires before-quit but the BrowserWindow's close
-    // handler (which runs FIRST since it has its own listener) would call
-    // event.preventDefault() and the install would just hide the window.
+    // Let the windows really close: without this flag the window-manager's hide-on-close
+    // handler, which runs FIRST, prevents the close and the install only hides the window.
     if (autoUpdater._omega) {
       autoUpdater._omega._allowQuit = true;
     }
@@ -381,22 +309,12 @@ const autoUpdater = {
 
   // Internals ──────────────────────────────────────────────────────────────────────
 
-  // Auto-updater dev SIMULATION mode — controls whether checkForUpdates() is wired
-  // to electron-updater (real) or our synthetic event sequence (fake). Triggered by
-  // setting OMEGA_DEV_UPDATE=available|unavailable|error. NOT the same as
-  // `omega.isDevelopment()` (which is the runtime "are we packaged" signal); a
-  // packaged production build can absolutely run with OMEGA_DEV_UPDATE set for QA.
-  //
-  // The runtime simulate() latches `_devSimulationSession` for the rest of the process
-  // (cleared by shutdown()). It has to: simulate() leaves the synthetic library wired,
-  // so every LATER trigger drives the simulator too. The feed-check tick would then
-  // produce a fake 'downloaded' that this flag is the only thing keeping out of the
-  // real install path (_evaluateIdleInstall and installNow both bail on it). Reading
-  // only the env var here means a plain dev session could be talked into a native
-  // "restart to update" prompt, `_allowQuit = true`, and a stored pendingUpdate for a
-  // version that does not exist.
+  // NOT the same as `omega.isDevelopment()`: a packaged build can run with
+  // OMEGA_DEV_UPDATE set for QA. The session latch is needed beside the env var because
+  // simulate() leaves the synthetic library wired, and this flag is all that keeps its
+  // fake 'downloaded' out of the real install path.
   _isSimulating() {
-    return !!process.env.OMEGA_DEV_UPDATE || autoUpdater._devSimulationSession;
+    return !!updaterEnv.OMEGA_DEV_UPDATE || autoUpdater._devSimulationSession;
   },
 
   _idleThresholdMs() {
@@ -414,20 +332,12 @@ const autoUpdater = {
     autoUpdater._state = { ...autoUpdater._state, ...patch };
     autoUpdater._broadcastStatus();
 
-    // No post-download install trigger here. All install-decision logic lives in the
-    // idle-eval tick (`_evaluateIdleInstall`). It runs every idleEvalIntervalMs
-    // (default 1m); first evaluation happens on the next tick after download
-    // completes (gives a user who's currently active a chance to reach a natural
-    // pause before any prompt fires).
+    // No install trigger here on purpose: the idle-eval tick (`_evaluateIdleInstall`)
+    // decides, so an active user can reach a natural pause before any prompt fires.
   },
 
-  // Evaluate whether to auto-install or prompt. Called from the idle-eval tick.
-  // The 30-day gate runs on the feed-check tick separately.
-  //   - Only runs when state.code === 'downloaded' (i.e. an update is sitting ready).
-  //   - Skips if the original check was user-initiated (consumer UI handles that path).
-  //   - If user idle ≥ _idleThresholdMs() (15min in prod, 3s in tests) → installNow().
-  //   - Else if we haven't prompted for this version yet → show native dialog.
-  //   - Else: do nothing this tick. Try again next tick.
+  // Auto-install a downloaded update once the user is idle, else prompt once per version.
+  // Called from the idle-eval tick; the 30-day gate runs on the feed-check tick.
   _evaluateIdleInstall() {
     if (autoUpdater._state.code !== 'downloaded') return;
     if (autoUpdater._userInitiated) return;        // user-initiated path — consumer UI owns the install affordance
@@ -455,11 +365,8 @@ const autoUpdater = {
   // Dismissal ("Later") is fine — the watcher keeps polling and will auto-install once
   // the user goes idle.
   async _promptToInstall(version) {
-    // In test mode we short-circuit BEFORE invoking the real native dialog. The
-    // dialog is modal + blocking on a real desktop session and pops a window the
-    // user can't dismiss programmatically — exactly what we don't want firing
-    // during automated runs. Tests that want to assert prompt behavior should
-    // override `_promptToInstall` per-test (see auto-updater.test.js).
+    // BEFORE the native dialog in a test run: it is modal and nothing can dismiss it from
+    // code. A test that asserts the prompt overrides `_promptToInstall` itself.
     if (autoUpdater._omega.isTesting()) {
       logger.log(`Test mode: _promptToInstall(${version}) — skipped native dialog.`);
       return;
@@ -500,17 +407,10 @@ const autoUpdater = {
     }
   },
 
-  // Wire main-process activity hooks. Idempotent — only runs once per process.
-  // Renderer-side activity arrives via the 'desktop:auto-updater:activity' IPC listener
-  // wired in initialize() (mouse/keyboard/wheel/touch/focus debounced in preload).
-  // This method covers main-process signals that don't go through the renderer:
-  //   - browser-window-focus: user alt-tabbed back, clicked a window from elsewhere,
-  //     or surfaced the app via tray click / dock click — any path that gives the
-  //     window focus fires this. Tray/menu clicks that show/focus a window are also
-  //     covered by this transitively.
-  // Deep-link arrivals are a softer signal (the user might have clicked a link in a
-  // browser hours ago and walked away) — we deliberately don't bump activity from
-  // them. If a consumer wants to count something specific, they can call markActive().
+  // Wire the main-process activity signal, window focus, once per process. Renderer
+  // activity comes over IPC from preload. A deep link deliberately does NOT count (the
+  // user may have clicked it and walked away); a consumer that wants one counted calls
+  // markActive().
   _wireActivityHooks() {
     if (autoUpdater._activityHooksWired) return;
     autoUpdater._activityHooksWired = true;
@@ -582,11 +482,9 @@ const autoUpdater = {
     const pending = omega.storage.get(`${STORAGE_KEY}.pendingUpdate`);
     if (!pending || !pending.downloadedAt) return;
 
-    // A simulated record (written by a build from before the simulator stopped
-    // touching this key) can never be applied — nothing ships at the sentinel
-    // version, so the clear-on-apply check below would never match it. Discard
-    // it here, or its fake timestamp gets restored into _state.downloadedAt and
-    // force-installs the first REAL download the moment it lands.
+    // A simulated record (an older build could write one) never matches the clear-on-apply
+    // check below. Discard it here, or its fake timestamp is restored into
+    // _state.downloadedAt and force-installs the first REAL download.
     if (pending.version === SIMULATED_VERSION) {
       logger.log(`Discarding simulated pendingUpdate record (v${pending.version}) — the dev simulator never downloaded anything.`);
       omega.storage.set(`${STORAGE_KEY}.pendingUpdate`, null);
@@ -610,11 +508,9 @@ const autoUpdater = {
   },
 
   _recordDownloadedAt(version) {
-    // The simulator's download is fake, so its record must never reach the
-    // production key: a fake timestamp there outlives the QA session and seeds
-    // the first-download-wins timer for the next REAL download (a fake record
-    // older than maxAgeMs force-installs it on arrival). The in-memory stamp
-    // still happens, so the in-session UI flow reads exactly like a real one.
+    // A simulated record must never reach the production key: its timestamp outlives the
+    // QA session and seeds the first-download-wins timer, so a real download could be
+    // force-installed on arrival. The in-memory stamp still happens, for the UI flow.
     if (autoUpdater._isSimulating()) {
       autoUpdater._state.downloadedAt = Date.now();
       logger.log(`Dev simulation — skipping the pendingUpdate write for v${version}.`);
@@ -709,7 +605,7 @@ const autoUpdater = {
     if (autoUpdater._devSimulating) return;
     autoUpdater._devSimulating = true;
 
-    const name = (scenario || process.env.OMEGA_DEV_UPDATE || 'available').toLowerCase();
+    const name = (scenario || updaterEnv.OMEGA_DEV_UPDATE || 'available').toLowerCase();
     const NEW_VERSION = SIMULATED_VERSION;
 
     autoUpdater._setState({ code: 'checking' });

@@ -949,14 +949,9 @@ const ENV_SCHEMA = [
 ];
 
 /**
- * The entry that governs a name — an exact match first, then the dynamic
- * families' patterns. Undefined for a name the schema does not know.
- *
- * A name no entry governs is the CONSUMER's own key
- * ([#835](https://github.com/Omega-JS-Stack/omega/issues/835)), and the
- * optional `schema` is the same escape every delivery function takes: a caller
- * (the tests) exercises the rules against a fixture, and nobody re-implements
- * the exact-then-pattern lookup.
+ * The entry that governs a name: an exact match first, then the dynamic families'
+ * patterns. Undefined for a name the schema does not know, which is the CONSUMER's own
+ * key. The optional `schema` lets a test run the rules against a fixture.
  *
  * @param {string} name - The env var name.
  * @param {object[]} [schema] - Env schema entries (default: the real schema).

@@ -1,196 +1,135 @@
 /**
  * FormManager module tests: the ONE shared implementation, imported by
- * web/desktop/extension as `@omega.js/client/modules/form-manager.js`. Real
- * import under the test DOM shim plus source-shape pins that keep it shared.
+ * web/desktop/extension as `@omega.js/client/modules/form-manager.js`. Its
+ * behavior runs over a real form; the source-shape pins keep it shared.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
-require('../lib/setup.js');
-const fs = require('fs');
-const path = require('path');
-const { pathToFileURL } = require('url');
-const { getOmega, createOmega, clearStorage, disposeOmega } = require('../lib/helpers.js');
+const fs = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const { describe, test, clientPage, SRC, SPAWN_TIMEOUT } = require('../lib/door.js');
 
-const beforeEachHook = clearStorage;
-
-const SRC_PATH = path.join(__dirname, '..', '..', 'src', 'modules', 'form-manager.js');
-const DIST_PATH = path.join(__dirname, '..', '..', 'dist', 'modules', 'form-manager.js');
+const SRC_PATH = path.join(SRC, 'modules', 'form-manager.js');
+const DIST_PATH = path.join(SRC, '..', 'dist', 'modules', 'form-manager.js');
 const SOURCE = fs.readFileSync(SRC_PATH, 'utf8');
 
+/**
+ * A page with a form of its own and a FormManager on it, armed by the case alone.
+ * `act(method, name?)` calls one and answers the form's state and whether its submit control is held.
+ */
+async function formPage() {
+  const { call } = await clientPage({ html: '<form id="form"><button type="submit">Send</button></form>', modules: { forms: SRC_PATH } });
+  await call(({ omega, forms }) => { window.form = new forms.FormManager(omega, '#form', { autoReady: false }); });
+  return (method, ...args) => call((loaded, name, given) => {
+    window.form[name](...given);
+    return { state: window.form.state, held: document.querySelector('button').disabled };
+  }, method, args);
+}
+
 describe('form-manager', () => {
-  before(() => createOmega());
-  after(() => disposeOmega());
+  test('FormManager Module > ships in dist for consumers (exports map ./modules/*), exporting the FormManager class', async () => {
+    const { FormManager } = await import(pathToFileURL(DIST_PATH));
+    assert.strictEqual(typeof FormManager, 'function');
+    assert.strictEqual(FormManager.name, 'FormManager');
+  });
 
-  {
-    let FormManager;
+  test('FormManager Module > lives on client primitives only: relative imports, no self-name or web-alias refs', () => {
+    assert.ok(SOURCE.includes("from './dom.js'"), 'dom module imported relatively');
+    assert.ok(!SOURCE.includes("from '../index.js'"), 'no instance imported: the form receives omega when built');
+    assert.ok(!SOURCE.includes('@omega.js/client'), 'no self-name imports (pre-publish safe)');
+    assert.ok(!SOURCE.includes('__main_assets__'), 'no web-only alias refs survived the move');
+  });
 
-    let beforeHookRun;
-    const beforeHook = () => (beforeHookRun ||= Promise.resolve().then(() => (async () => {
-      ({ FormManager } = await import(pathToFileURL(DIST_PATH)));
-    })()));
-
-    test('FormManager Module > imports under the client runtime and exports the FormManager class', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      assert.strictEqual(typeof FormManager, 'function');
-      assert.strictEqual(FormManager.name, 'FormManager');
+  test('FormManager Module > a filled honeypot field stops the submission, which reaches its handler without one', async () => {
+    const { call } = await clientPage({
+      html: '<form id="form"><input name="email" value="a@brand.test"><input name="honey"><button type="submit">Send</button></form>',
+      modules: { forms: SRC_PATH, watch: path.join(__dirname, '..', 'lib', 'page', 'watch.js') },
     });
-
-    test('FormManager Module > constructor fails loud when the form is missing', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      try {
-        new FormManager(getOmega(), '#definitely-not-a-form');
-        assert.fail('Should have thrown');
-      } catch (e) {
-        assert.ok(e.message.includes('Form not found'));
-      }
+    const heard = await call(async ({ omega, forms, watch }) => {
+      const form = new forms.FormManager(omega, '#form');
+      const events = [];
+      form.on('honeypot', () => events.push('honeypot'));
+      form.on('submit', ({ data }) => events.push(data));
+      const send = async (honey) => {
+        const before = events.length;
+        document.querySelector('[name="honey"]').value = honey;
+        await watch.until(() => form.state === 'ready');
+        document.querySelector('button').click();
+        await watch.until(() => events.length > before);
+      };
+      await send('a bot was here');
+      await send('');
+      return events;
     });
+    assert.deepStrictEqual(heard, ['honeypot', { email: 'a@brand.test' }], 'and the field itself is no part of the data');
+  });
 
-    test('FormManager Module > lives on client primitives only — relative imports, no self-name or web-alias refs', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      assert.ok(SOURCE.includes("from './dom.js'"), 'dom module imported relatively');
-      assert.ok(!SOURCE.includes("from '../index.js'"), 'no instance imported: the form receives omega when built');
-      assert.ok(!SOURCE.includes('@omega.js/client'), 'no self-name imports (pre-publish safe)');
-      assert.ok(!SOURCE.includes('__main_assets__'), 'no web-only alias refs survived the move');
-    });
+  // Only a page a visitor has typed in may ask before it is left, so the case types.
+  for (const [named, leave] of [
+    ['destroy() lets it go', () => window.form.destroy()],
+    ['a form taken out of the page no longer holds it', () => document.getElementById('form').remove()],
+  ]) {
+    test(`FormManager teardown > a page with unsaved changes asks before it is left, and ${named}`, async (t) => {
+      const { call, page, requests } = await clientPage({
+        html: '<form id="form"><input name="email"><button type="submit">Send</button></form>',
+        modules: { forms: SRC_PATH },
+        routes: { '/next': { body: '' } },
+      });
+      const asked = [];
+      page.on('dialog', (dialog) => {
+        asked.push(dialog.type());
+        dialog.dismiss();
+      });
+      await call(({ omega, forms }) => { window.form = new forms.FormManager(omega, '#form'); });
+      await page.type('[name="email"]', 'a');
 
-    test('FormManager Module > keeps the web-era surface: honeypot guard + unsaved-changes unload guard', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      assert.ok(SOURCE.includes('HONEYPOT_SELECTOR'));
-      assert.ok(SOURCE.includes('warnOnUnsavedChanges'));
-    });
+      await call(() => { location.href = '/next'; });
+      await t.waitFor(() => assert.deepStrictEqual(asked, ['beforeunload']), { timeout: SPAWN_TIMEOUT });
+      assert.deepStrictEqual(requests('/next'), [], 'the visitor stayed');
 
-    test('FormManager Module > ships in dist for consumers (exports map ./modules/*)', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      assert.ok(fs.existsSync(DIST_PATH), 'dist/modules/form-manager.js exists after prepare');
+      await call(leave);
+      await call(() => { location.href = '/next'; });
+      await t.waitFor(() => assert.strictEqual(requests('/next').length, 1), { timeout: SPAWN_TIMEOUT });
+      assert.deepStrictEqual(asked, ['beforeunload'], 'and nothing more was asked');
     });
   }
 
-  {
-    let FormManager;
+  test('FormManager Module > constructor fails loud when the form is missing', async () => {
+    const { call } = await clientPage({ modules: { forms: SRC_PATH } });
+    await assert.rejects(call(({ omega, forms }) => { new forms.FormManager(omega, '#definitely-not-a-form'); }), { message: /Form not found/ });
+  });
 
-    let beforeHook2Run;
-    const beforeHook2 = () => (beforeHook2Run ||= Promise.resolve().then(() => (async () => {
-      ({ FormManager } = await import(pathToFileURL(DIST_PATH)));
-    })()));
+  test('FormManager gates > holds ready() until every gate resolves, with the submit control disabled meanwhile', async () => {
+    const act = await formPage();
+    const held = { state: 'initializing', held: true };
 
-    // The client suite's DOM shim has no parser, so the form is hand-built: the
-    // only surface FormManager touches on it is attributes, listeners and the two
-    // querySelector forms. A submit button is what a gate actually guards.
-    function makeForm() {
-      const attributes = {};
-      const $submit = {
-        type: 'submit',
-        name: '',
-        disabled: false,
-        matches: () => false,
-        addEventListener: () => {},
-      };
+    await act('addGate', 'eligibility');
+    await act('addGate', 'recaptcha');
+    assert.deepStrictEqual(await act('ready'), held, 'a gated ready() leaves the form initializing, its submit control unpressable');
+    assert.deepStrictEqual(await act('resolveGate', 'eligibility'), held, 'one answer is not both answers');
+    assert.deepStrictEqual(await act('resolveGate', 'recaptcha'), { state: 'ready', held: false }, 'the last gate is what arms the form');
+  });
 
-      const $form = {
-        $submit,
-        isConnected: true,
-        setAttribute: (name, value) => { attributes[name] = String(value); },
-        getAttribute: (name) => attributes[name] ?? null,
-        addEventListener: () => {},
-        querySelector: () => null,
-        querySelectorAll: (selector) => (selector.includes('button') ? [$submit] : []),
-      };
+  test('FormManager gates > resolving a gate before ready() is called still leaves the caller in charge of arming', async () => {
+    const act = await formPage();
+    await act('addGate', 'eligibility');
+    assert.strictEqual((await act('resolveGate', 'eligibility')).state, 'initializing', 'no ready() was ever asked for');
+    assert.strictEqual((await act('ready')).state, 'ready', 'and an ungated ready() arms at once');
+  });
 
-      return $form;
-    }
+  test('FormManager gates > resolving a gate nobody opened fails loud', async () => {
+    const act = await formPage();
+    await act('addGate', 'eligibility');
+    await assert.rejects(act('resolveGate', 'recaptcha'), { message: /resolveGate\("recaptcha"\)/ }, 'the error names the call that was wrong and the gate it could not find');
 
-    test('FormManager gates > holds ready() until every gate resolves, with the submit control disabled meanwhile', async () => {
-      await beforeHook2();
-      await beforeEachHook();
-      const $form = makeForm();
-      const formManager = new FormManager(getOmega(), $form, { autoReady: false });
+    // A typo must not have armed the form behind the gate that IS open
+    assert.strictEqual((await act('resolveGate', 'eligibility')).state, 'initializing');
+    await assert.rejects(act('resolveGate', 'eligibility'), { message: /resolveGate/ }, 'a second resolve of the same gate is the same mistake');
+  });
 
-      formManager.addGate('eligibility');
-      formManager.addGate('recaptcha');
-      formManager.ready();
-
-      assert.strictEqual(formManager.state, 'initializing', 'a gated ready() leaves the form initializing');
-      assert.strictEqual($form.$submit.disabled, true, 'and the submit control cannot be pressed');
-
-      formManager.resolveGate('eligibility');
-      assert.strictEqual(formManager.state, 'initializing', 'one answer is not both answers');
-      assert.strictEqual($form.$submit.disabled, true);
-
-      formManager.resolveGate('recaptcha');
-      assert.strictEqual(formManager.state, 'ready', 'the last gate is what arms the form');
-      assert.strictEqual($form.$submit.disabled, false, 'and the submit control arms with it');
-    });
-
-    test('FormManager gates > resolving a gate before ready() is called still leaves the caller in charge of arming', async () => {
-      await beforeHook2();
-      await beforeEachHook();
-      const $form = makeForm();
-      const formManager = new FormManager(getOmega(), $form, { autoReady: false });
-
-      formManager.addGate('eligibility');
-      formManager.resolveGate('eligibility');
-
-      assert.strictEqual(formManager.state, 'initializing', 'no ready() was ever asked for');
-
-      formManager.ready();
-      assert.strictEqual(formManager.state, 'ready', 'and an ungated ready() arms at once');
-    });
-
-    test('FormManager gates > resolving a gate nobody opened fails loud', async () => {
-      await beforeHook2();
-      await beforeEachHook();
-      const $form = makeForm();
-      const formManager = new FormManager(getOmega(), $form, { autoReady: false });
-
-      formManager.addGate('eligibility');
-
-      try {
-        formManager.resolveGate('recaptcha');
-        assert.fail('Should have thrown');
-      } catch (e) {
-        assert.ok(e.message.includes('resolveGate'), 'the error names the call that was wrong');
-        assert.ok(e.message.includes('recaptcha'), 'and the gate it could not find');
-      }
-
-      // A typo must not have armed the form behind the gate that IS open
-      assert.strictEqual(formManager.state, 'initializing');
-
-      formManager.resolveGate('eligibility');
-
-      try {
-        formManager.resolveGate('eligibility');
-        assert.fail('Should have thrown');
-      } catch (e) {
-        assert.ok(e.message.includes('resolveGate'), 'a second resolve of the same gate is the same mistake');
-      }
-    });
-
-    test('FormManager gates > a gate added after the form armed fails loud', async () => {
-      await beforeHook2();
-      await beforeEachHook();
-      const $form = makeForm();
-      const formManager = new FormManager(getOmega(), $form, { autoReady: false });
-
-      formManager.ready();
-
-      try {
-        formManager.addGate('too-late');
-        assert.fail('Should have thrown');
-      } catch (e) {
-        assert.ok(e.message.includes('addGate') && e.message.includes('ready'), 'the error names the call that was wrong and the state it found');
-      }
-    });
-  }
-
-  test('FormManager teardown > ships a destroy() that leaves the shared registry, and the beforeunload handler skips disconnected forms', async () => {
-    await beforeEachHook();
-    assert.ok(SOURCE.includes('destroy()'), 'destroy() method exists');
-    assert.ok(SOURCE.includes('_instances.delete(this)'), 'destroy leaves the shared instance Set');
-    assert.ok(SOURCE.includes('isConnected'), 'shared beforeunload handler skips forms no longer in the DOM');
+  test('FormManager gates > a gate added after the form armed fails loud', async () => {
+    const act = await formPage();
+    await act('ready');
+    await assert.rejects(act('addGate', 'too-late'), { message: /addGate.*ready/ }, 'the error names the call that was wrong and the state it found');
   });
 });

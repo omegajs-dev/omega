@@ -21,6 +21,7 @@ class UpdateCommand extends BaseCommand {
       minAge: argv.minAge ?? argv['min-age'],
       forceFresh: argv.forceFresh || argv['force-fresh'],
       logger: console,
+      env: this.env,
     });
   }
 }

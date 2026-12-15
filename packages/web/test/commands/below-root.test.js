@@ -6,7 +6,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, marked, totals, fileBlock, run, describeRun, verbEnv, runTestVerb, VERB_TIMEOUT } = require('@omega.js/web/test');
+const { describe, test, marked, totals, fileBlock, run, describeRun, verbEnv, runTestVerb, VERB_TIMEOUT, VERB_CASE_TIMEOUT } = require('@omega.js/web/test');
 const { webTarget, WEB } = require('../lib/web-target.js');
 
 const BIN = path.join(WEB, 'bin', 'omega');
@@ -17,7 +17,7 @@ test(${JSON.stringify(name)}, () => {});
 `;
 
 describe('a web target\'s command typed below its root', () => {
-  test('omega test typed in test/ builds and tests the target, and writes nothing where it was typed', { timeout: VERB_TIMEOUT }, async () => {
+  test('omega test typed in test/ builds and tests the target, and writes nothing where it was typed', { timeout: VERB_CASE_TIMEOUT }, async () => {
     const dir = webTarget({ 'test/home.test.js': suite('home'), 'test/build/other.test.js': suite('other') });
     const result = await runTestVerb(BIN, path.join(dir, 'test'), [], { timeout: VERB_TIMEOUT });
 
@@ -28,7 +28,7 @@ describe('a web target\'s command typed below its root', () => {
     assert.ok(fs.existsSync(path.join(dir, 'dist', 'index.html')), result.output);
   });
 
-  test('omega test <file> typed in test/ runs that file, and the run prints it as typed from there', { timeout: VERB_TIMEOUT }, async () => {
+  test('omega test <file> typed in test/ runs that file, and the run prints it as typed from there', { timeout: VERB_CASE_TIMEOUT }, async () => {
     const dir = webTarget({ 'test/home.test.js': suite('home'), 'test/build/other.test.js': suite('other') });
     const result = await runTestVerb(BIN, path.join(dir, 'test'), ['home.test.js'], { timeout: VERB_TIMEOUT });
 

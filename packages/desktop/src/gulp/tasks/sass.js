@@ -1,14 +1,10 @@
-// sass — compile consumer SCSS into dist/assets/css/.
+// sass: compile consumer SCSS into dist/assets/css/.
 //
 //   src/assets/scss/main.scss          -> dist/assets/css/main.bundle.css      (one shared bundle, every page)
 //   src/assets/scss/pages/<name>.scss  -> dist/assets/css/components/<name>.bundle.css   (per-view bundle)
 //
-// loadPaths are configured so the consumer can write `@use 'omega-desktop' as *`:
-//   - <omega-package-root>/dist/assets/css      → resolves bare 'omega-desktop' to omega-desktop.scss
-//   - <omega-package-root>/dist/assets/themes/<active-theme>   → resolves bare 'theme' to <theme>/_theme.scss
-//   - <omega-package-root>/dist/assets/themes   → so themes can reference each other via '../<sibling>'
-//   - <output-root>/assets/scss              → resolves bare 'brand' to the generated _brand.scss (#912)
-//   - <consumer>/src/assets/scss             → consumer's own modules
+// The loadPaths below are what make the bare `@use 'omega-desktop'`, `'theme'` and
+// `'brand'` resolve.
 
 const build = require('../../build.js');
 const logger = build.logger('sass');
@@ -28,11 +24,9 @@ module.exports = function sassTask(done) {
   const config = build.getConfig() || {};
   const themeId = config.theme?.id || 'classy';
 
-  // The brand partial ([#912](https://github.com/Omega-JS-Stack/omega/issues/912)):
-  // `brand.color` is the ONE accent hex, and it reaches the css through a
-  // GENERATED partial rather than a literal a consumer keeps in sync by hand.
-  // Written before every compile (no color resolves to the framework default,
-  // whose one home is the renderer), so a config edit is the only edit.
+  // `brand.color` is the ONE accent hex, and it reaches the css through this
+  // GENERATED partial, written before every compile, never a literal a consumer
+  // keeps in sync by hand. No color resolves to the framework default.
   const brandDir = path.join(outputRoot, 'assets', 'scss');
   jetpack.write(path.join(brandDir, '_brand.scss'), renderBrandScss(composeBrandTokens(config.brand?.color)));
 

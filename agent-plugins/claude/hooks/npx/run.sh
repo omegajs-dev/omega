@@ -1,15 +1,11 @@
 #!/usr/bin/env bash
 # omega:npx: PreToolUse (Bash) hook
-# `npx omega` with no local bin is a REGISTRY FETCH ([#881](https://github.com/Omega-JS-Stack/omega/issues/881)):
-# npx downloads the public package named `omega` (a stranger's project) and runs
-# it with the shell's environment. A human gets npx's "Need to install, ok to
-# proceed?" prompt; an agent's Bash tool has no terminal, so it auto-installs,
-# which is how a runner spent 30 minutes running a stranger's CLI with the
-# workflow secrets in env ([#872](https://github.com/Omega-JS-Stack/omega/issues/872)).
-# So: a command that runs `omega`/`omg`/`mgr` through `npx` or `npm exec` is
-# refused unless `node_modules/.bin/omega` resolves walking up from the working
-# directory to the git root. The monorepo is NOT exempt: an installed tree
-# passes there like anywhere else. Fails open on anything unexpected.
+# `npx omega` with no local bin is a REGISTRY FETCH: npx downloads the public
+# package named `omega` (a stranger's project) and runs it with the shell's
+# environment. An agent's Bash tool has no terminal, so npx never asks first.
+# So `omega`/`omg`/`mgr` through `npx` or `npm exec` is refused unless
+# `node_modules/.bin/omega` resolves from the working directory up to the git
+# root. The monorepo is NOT exempt. Fails open on anything unexpected.
 
 set -euo pipefail
 # The tokenizer below re-splits a command string, and a glob in it must stay

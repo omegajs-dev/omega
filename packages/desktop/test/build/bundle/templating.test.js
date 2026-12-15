@@ -3,22 +3,17 @@
 
 require('../../../dist/vendor/devkit/test/temp-home.js');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const assert = require('node:assert/strict');
-const { describe, test, steps, withEnv } = require('@omega.js/desktop/test');
-
-const DIST = path.join(__dirname, '..', '..', '..', 'dist');
-const HTML_TASK = path.join(DIST, 'gulp', 'tasks', 'html.js');
+const { describe, test, steps, mkTmp, ownEnv } = require('@omega.js/desktop/test');
+const { inProject, endOf } = require('../../lib/_in-project.js');
 
 /**
- * Run the real html task over `views` (relative path to contents) in a staged
- * project. The task and the build module read the project root at REQUIRE
- * time, so each run loads both fresh with cwd pinned to the project.
+ * Run the real html task over `views` (relative path to contents) in a staged project.
  * @returns {Promise<{tmp: string, failure: *}>} the project and what the task completed with.
  */
 async function runHtml(views) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-html-task-'));
+  const tmp = mkTmp('desktop-html-task-');
   fs.writeFileSync(path.join(tmp, 'package.json'), '{ "name": "staged-desktop", "version": "3.1.4" }');
   fs.mkdirSync(path.join(tmp, 'config'));
   fs.writeFileSync(path.join(tmp, 'config', 'omega.json5'), "{ brand: { id: 'staged', name: 'Staged Brand' }, targets: { desktop: { type: 'desktop' } } }");
@@ -27,26 +22,8 @@ async function runHtml(views) {
     fs.writeFileSync(path.join(tmp, relative), contents);
   }
 
-  // The process has one cwd and the task reads it with no root in its place: borrow it, hand it back.
-  const oldCwd = process.cwd();
-  const flush = () => {
-    for (const key of Object.keys(require.cache)) {
-      if (key === HTML_TASK || key === path.join(DIST, 'build.js')) delete require.cache[key];
-    }
-  };
-
-  flush();
-  try {
-    process.chdir(tmp);
-    return await withEnv(['OMEGA_BUILD_OUTPUT'], async () => {
-      const task = require(HTML_TASK);
-      const failure = await new Promise((resolve) => task(resolve));
-      return { tmp, failure };
-    });
-  } finally {
-    process.chdir(oldCwd);
-    flush();
-  }
+  const failure = await inProject(tmp, endOf, 'gulp/tasks/html.js', { env: ownEnv(['OMEGA_BUILD_OUTPUT']) });
+  return { tmp, failure };
 }
 
 describe('templating: render + buildPageVars', () => {
@@ -117,28 +94,20 @@ describe('templating: render + buildPageVars', () => {
     const { tmp, failure } = await runHtml({
       'src/views/orphan/index.html': '<h1>{{ brand.name }}</h1>\n<p>{{ missing }}</p>\n',
     });
-    try {
-      assert.ok(failure instanceof Error);
-      assert.ok(failure.message.includes('src/views/orphan/index.html'), `expected ${JSON.stringify(failure.message)} to include ${JSON.stringify('src/views/orphan/index.html')}`);
-      assert.ok(failure.message.includes('{{ missing }}'), `expected ${JSON.stringify(failure.message)} to include ${JSON.stringify('{{ missing }}')}`);
-      assert.strictEqual(fs.existsSync(path.join(tmp, 'dist', 'views', 'orphan', 'index.html')), false);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    assert.ok(failure instanceof Error);
+    assert.ok(failure.message.includes('src/views/orphan/index.html'), `expected ${JSON.stringify(failure.message)} to include ${JSON.stringify('src/views/orphan/index.html')}`);
+    assert.ok(failure.message.includes('{{ missing }}'), `expected ${JSON.stringify(failure.message)} to include ${JSON.stringify('{{ missing }}')}`);
+    assert.strictEqual(fs.existsSync(path.join(tmp, 'dist', 'views', 'orphan', 'index.html')), false);
   }));
 
   test('html task: a fully resolved view renders into dist/views through the page template', step(async () => {
     const { tmp, failure } = await runHtml({
       'src/views/main/index.html': '<h1>{{ app.productName }}</h1>\n',
     });
-    try {
-      assert.ok(!failure);
-      const page = fs.readFileSync(path.join(tmp, 'dist', 'views', 'main', 'index.html'), 'utf8');
-      assert.ok(page.includes('<h1>Staged Brand</h1>'), `expected ${JSON.stringify(page)} to include ${JSON.stringify('<h1>Staged Brand</h1>')}`);
-      assert.ok(page.includes('main.bundle.js'), `expected ${JSON.stringify(page)} to include ${JSON.stringify('main.bundle.js')}`);
-      assert.ok(!page.includes('{{'), `expected ${JSON.stringify(page)} not to include ${JSON.stringify('{{')}`);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    assert.ok(!failure);
+    const page = fs.readFileSync(path.join(tmp, 'dist', 'views', 'main', 'index.html'), 'utf8');
+    assert.ok(page.includes('<h1>Staged Brand</h1>'), `expected ${JSON.stringify(page)} to include ${JSON.stringify('<h1>Staged Brand</h1>')}`);
+    assert.ok(page.includes('main.bundle.js'), `expected ${JSON.stringify(page)} to include ${JSON.stringify('main.bundle.js')}`);
+    assert.ok(!page.includes('{{'), `expected ${JSON.stringify(page)} not to include ${JSON.stringify('{{')}`);
   }));
 });

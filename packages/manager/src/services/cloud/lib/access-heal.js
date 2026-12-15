@@ -1,17 +1,11 @@
 /**
- * Cloud access self-heal — the identity seam, absorbed into `npm start`
- * (Ian 2026-07-19: "I refuse to run a single command … write it so these
- * fixes are wrapped in that. self healing idempotent"). The manage identity
- * (the brand's Google OAuth token store) can lack a role on the brand's
- * project — e.g. a project minted outside the framework by a different
- * account. The heal lane is the local gcloud install of whoever ran
- * `npm start`: each of its OTHER authenticated accounts is asked, in turn,
- * to grant the manage identity owner on the project
- * (`add-iam-policy-binding` is idempotent — IAM members dedupe), then the
- * probe re-runs through a short IAM-propagation window and the manage run
- * proceeds normally. No local gcloud, no able account, or an unknowable
- * identity → the original diagnostic error stands (it names the acting
- * account and both manual remedies — google-auth.js decorates it).
+ * Cloud access self-heal. The manage identity (the brand's Google OAuth token
+ * store) can lack a role on the brand's project, when another account made it.
+ * Each OTHER account the local gcloud is signed in to is asked, in turn, to
+ * grant the role, then the probe re-runs through a short IAM-propagation window.
+ *
+ * With no local gcloud, no able account or an unknowable identity the original
+ * error stands: it names the acting account and the manual remedies.
  */
 const { execFileSync } = require('node:child_process');
 const chalk = require('chalk').default;
@@ -20,12 +14,10 @@ const chalk = require('chalk').default;
 const PROPAGATION_PROBES = 8;
 const PROPAGATION_DELAY_MS = 4000;
 
-// roles/owner is the ideal grant, but projects OUTSIDE an organization only
-// accept new owners via a console INVITATION — the API rejects the binding
-// (found live 2026-07-19 on omegajs). The fallback pair covers every
-// cloud-service op: editor for the platform surface, firebase.admin for the
-// Firebase products (billing LINK needs more, but a linked project only
-// needs the billing READ, which editor has).
+// roles/owner is the ideal grant, but a project OUTSIDE an organization only
+// takes a new owner by console INVITATION: the API rejects the binding. The
+// fallback pair covers every cloud operation but LINKING billing; a linked
+// project only needs the billing READ, which editor has.
 const ROLE_SETS = [
   ['roles/owner'],
   ['roles/editor', 'roles/firebase.admin'],
@@ -38,25 +30,23 @@ function gcloudReason(error) {
 }
 
 /** Run gcloud with args, returning stdout — throws on any failure. */
-function defaultExec(args) {
-  return execFileSync('gcloud', args, { stdio: ['ignore', 'pipe', 'pipe'] }).toString();
+function gcloud(args, { env = process.env } = {}) {
+  return execFileSync('gcloud', args, { stdio: ['ignore', 'pipe', 'pipe'], env }).toString();
 }
 
 /**
  * Ensure the manage identity can access the project, healing the grant if a
- * local gcloud account is able to. Fakes without the probe surface skip the
- * heal entirely (this module carries its own unit suite; the real
- * FirebaseAPI always exposes probeProjectAccess).
- *
+ * local gcloud account is able to. A test fake with no probe skips the heal.
  * @param {Object} options
  * @param {Object} options.firebaseApi - FirebaseAPI (or test fake)
  * @param {string} options.projectId
+ * @param {Object} [options.env] - the environment gcloud runs in (default `process.env`)
  * @param {Function} [options.exec] - gcloud runner, injectable for tests
  * @param {Function} [options.log] - line logger (default console.log)
  * @param {number} [options.delayMs] - propagation retry delay override
  * @returns {Promise<{healed: boolean, probed?: boolean, grantor?: string, manageEmail?: string}>}
  */
-async function ensureProjectAccess({ firebaseApi, projectId, exec = defaultExec, log = console.log, delayMs = PROPAGATION_DELAY_MS }) {
+async function ensureProjectAccess({ firebaseApi, projectId, env, exec = (args) => gcloud(args, { env }), log = console.log, delayMs = PROPAGATION_DELAY_MS }) {
   if (typeof firebaseApi.probeProjectAccess !== 'function') {
     return { healed: false, probed: false };
   }

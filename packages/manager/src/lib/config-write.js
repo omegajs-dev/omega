@@ -2,8 +2,7 @@
  * Brand-config writeback — the manager side of @omega.js/config's
  * comment-preserving editor. Services resolve IDs against external APIs
  * (SendGrid list, Beehiiv publication, payment product IDs, the Firebase SDK
- * config) and land them in config/omega.json5, their one authoritative home;
- * state keeps the resolved values as a cache/self-heal layer. This helper
+ * config) and land them in config/omega.json5, their one home. This helper
  * gives every service the same dry-run gate and logging.
  */
 

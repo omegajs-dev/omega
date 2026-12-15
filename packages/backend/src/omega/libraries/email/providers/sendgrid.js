@@ -157,18 +157,9 @@ async function getSegmentQuery(segmentId) {
 }
 
 /**
- * Create a temporary brand-scoped segment by combining existing segment queries
- * with a brand_id filter.
- *
- * SendGrid's send_to.segment_ids is a UNION (OR), not an intersection. To achieve
- * AND behavior (e.g. "cancelled users ON THIS BRAND"), we create a single temp
- * segment whose query_dsl ANDs the original conditions with brand_id = '<brand>'.
- *
- * The temp segment is immediately usable in send_to.segment_ids — SendGrid evaluates
- * the query at send dispatch time, not at segment creation time.
- *
- * Ideal solution is per-brand SendGrid subusers (full isolation), but that requires
- * a Pro plan. This is the workaround for shared-account multi-brand setups.
+ * Create a temporary segment that ANDs existing segment queries with a brand_id filter:
+ * SendGrid's send_to.segment_ids is a UNION (OR), never an intersection. Usable at
+ * once, since SendGrid evaluates it at dispatch (docs/backend/marketing-campaigns.md).
  *
  * @param {string[]} segmentIds - Original segment IDs to combine (ANDed together)
  * @param {string} brandId - Brand ID to scope to (injected as AND brand_id = '<brandId>')
@@ -373,74 +364,10 @@ function getListId() {
   return listId;
 }
 
-// LEGACY: Fuzzy-match-by-brand-name fallback. Kept commented out as a backstop
-// in case the config-based approach has an edge case we haven't seen yet.
-// Delete once we've verified the config-based approach works across all brands.
-//
-// async function getListIdByFuzzyMatch() {
-//   const brandName = omega.config.brand?.name;
-//   const brandNameLower = (brandName || '').toLowerCase();
-//   const allLists = [];
-//   let pageToken = '';
-//   const pageSize = 1000;
-//
-//   try {
-//     while (true) {
-//       const url = `${BASE_URL}/marketing/lists?page_size=${pageSize}${pageToken ? `&page_token=${pageToken}` : ''}`;
-//       const data = await fetch(url, {
-//         response: 'json',
-//         headers: headers(),
-//         timeout: SENDGRID_TIMEOUT_MS,
-//       });
-//
-//       if (!data.result || data.result.length === 0) {
-//         break;
-//       }
-//
-//       const matchedList = data.result.find(list =>
-//         list.name.toLowerCase() === brandNameLower
-//         || list.name.toLowerCase().includes(brandNameLower)
-//         || brandNameLower.includes(list.name.toLowerCase())
-//       );
-//
-//       if (matchedList) {
-//         return matchedList.id;
-//       }
-//
-//       allLists.push(...data.result);
-//
-//       if (!data._metadata?.next) {
-//         break;
-//       }
-//
-//       const nextUrl = new URL(data._metadata.next);
-//       pageToken = nextUrl.searchParams.get('page_token');
-//
-//       if (!pageToken) {
-//         break;
-//       }
-//     }
-//
-//     if (allLists.length === 1) {
-//       return allLists[0].id;
-//     }
-//
-//     if (allLists.length > 0) {
-//       console.error(`SendGrid: No list matched brand "${brandName}". Available: ${allLists.map(l => l.name).join(', ')}`);
-//     }
-//   } catch (e) {
-//     console.error('SendGrid list lookup error:', e);
-//   }
-//
-//   return null;
-// }
-
 // --- Single Sends (Campaigns) ---
 
 /**
  * Create a Single Send (marketing campaign).
- * Accepts pre-rendered HTML (from MJML pipeline) as htmlContent.
- *
  * @param {object} options
  * @param {string} options.name - Campaign name
  * @param {string} options.subject - Email subject

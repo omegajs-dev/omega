@@ -619,13 +619,9 @@ function getBrowserFromUserAgent(userAgent) {
   return 'Unknown Browser';
 }
 
-// A stored login record's platform, as a label. The record carries the CLIENT's
-// platform vocabulary (`omega.utilities.getPlatform()` wrote it: mac,
-// windows, linux, ios, android, chromeos), so this is a lookup of those words
-// and not a second ua-sniffing copy of the detector
-// ([#867](https://github.com/Omega-JS-Stack/omega/issues/867)). A word this map
-// does not carry is a record from a platform the detector itself could not
-// name, which is exactly what 'Unknown' says.
+// A stored login record's platform, as a label. The record carries the words
+// `omega.utilities.getPlatform()` wrote, so this is a lookup of those words, never
+// a second copy of the detector.
 const PLATFORM_LABELS = {
   mac: 'macOS',
   windows: 'Windows',

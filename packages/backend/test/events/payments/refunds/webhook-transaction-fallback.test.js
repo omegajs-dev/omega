@@ -7,8 +7,8 @@
  * `GET /transactions/{id}` answers with the amount, so neither the order record nor
  * the customer's refund email is written with `amount: null`.
  *
- * Plain-node: the real trigger module over the in-memory Firestore stand-in
- * (_webhook-harness.js), with Chargebee's credentials and HTTP call stubbed.
+ * The real trigger runs on the emulator (_webhook-harness.js), with Chargebee's
+ * credentials and HTTP call stubbed.
  */
 const { runTrigger } = require('../../../lib/_webhook-harness.js');
 const Chargebee = require('../../../../dist/omega/libraries/payment/providers/chargebee.js');

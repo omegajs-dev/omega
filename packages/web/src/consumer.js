@@ -35,17 +35,14 @@ function consumerPaths(cwd) {
  * shape it as the Jekyll-style site.* global.
  * @param {string} root - consumer project root
  * @param {object} [options]
- * @param {string} [options.environment] - The environment this load is FOR,
- *   which names the `omega.<environment>.json5` overlay that composes
- *   ([#856](https://github.com/Omega-JS-Stack/omega/issues/856)). The
- *   PRODUCTION lanes (`omega build`, both deploy lanes) name it, because the
- *   machine running the build answers `development` and a development override
- *   must never reach a published site. A dev boot omits it and takes that
- *   ambient answer, which is the whole point of it.
+ * @param {string} [options.environment] - which `omega.<environment>.json5`
+ *   overlay composes. A PRODUCTION lane must name it: the machine itself answers
+ *   `development`, and that override must never reach a published site.
+ * @param {object} [options.env] - the environment the config loads under (default: process.env)
  * @returns {object} the site data object, carrying `target` = `{ name, type }` for THIS target
  */
-function loadSiteData(root, options) {
-  const { config, errors, name } = loadConfig(root, 'web', { environment: (options || {}).environment });
+function loadSiteData(root, { environment, env } = {}) {
+  const { config, errors, name } = loadConfig(root, 'web', { environment, env });
 
   if (errors && errors.length) {
     throw new Error(`config/omega.json5 is invalid:\n${formatErrors(errors)}`);
@@ -53,11 +50,9 @@ function loadSiteData(root, options) {
 
   const site = toSiteGlobal(config);
 
-  // WHICH target this build IS ([#887](https://github.com/Omega-JS-Stack/omega/issues/887)):
-  // the loader already resolved the name from the target's folder (#886), and a
-  // brand can run several websites, so a page cannot assume it is `web`. The
-  // engine republishes this as the `site.target` build fact; `site.targets`
-  // stays the MAP of every target the brand declares, a different question.
+  // WHICH target this build IS, by its folder name: a brand can run several
+  // websites, so a page cannot assume `web`. Not `site.targets`, the MAP of every
+  // target the brand declares.
   site.target = { name: name, type: 'web' };
 
   return site;

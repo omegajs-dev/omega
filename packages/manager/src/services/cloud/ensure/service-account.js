@@ -1,16 +1,10 @@
 /**
- * Ensure the Firebase Admin SDK service account exists with the roles @omega.js/backend
- * needs, and its key is downloaded.
+ * Ensure the Firebase Admin SDK service account exists with the roles
+ * @omega.js/backend needs, and its key is downloaded.
  *
- * Google shows service account keys ONCE at creation — they can't be
- * re-downloaded. The key's ONE home is the gitignored path
- * `SERVICE_ACCOUNT_REL` names (@omega.js/devkit/service-account owns every
- * brand secrets path): the backend's stage step (`omega build`, src/dist
- * pillar) reads it from there and carries it into the staged dist/ tree; no
- * per-target copy exists anymore.
- *
- * The IAM role grant diffs the policy first (omega-manager PUT the policy on
- * every run) — a converged account is a zero-mutation no-op.
+ * Google shows a service account key ONCE, at creation: it can't be downloaded
+ * again. Its ONE home is the gitignored path `SERVICE_ACCOUNT_REL` names, which
+ * the backend's stage step carries into dist/; no target keeps a copy.
  */
 const { join } = require('node:path');
 const chalk = require('chalk').default;
@@ -69,18 +63,10 @@ async function ensureRoles(api, projectId, serviceAccountEmail, options) {
 }
 
 /**
- * Grant the account `roles/iam.serviceAccountUser` on the two default runtime
- * service accounts a Cloud Functions deploy acts as (#878): the App Engine
- * default account (gen 1 + the deploy's own preflight) and the compute default
- * account (gen 2). A laptop deploy never needed it, because the developer's own
- * login is Owner; a RUNNER deploys as this key and stops at
- * "Missing permissions required for functions deploy" without it.
- *
- * Reads each account's own policy and writes only when the binding is missing.
- * A read or a write that throws is LOUD: the operation carries a warned status
- * out and the by-hand grant is printed, because a silent skip here surfaces as
- * a red deploy nobody can explain.
- *
+ * Grant `roles/iam.serviceAccountUser` on the two default runtime accounts a
+ * functions deploy acts as: App Engine's (gen 1) and compute's (gen 2). A RUNNER
+ * deploys as this key and stops without it, while a laptop's Owner login hides
+ * the gap, so a failed grant is LOUD and prints the by-hand command.
  * @param {object} api - The FirebaseAPI surface.
  * @param {string} projectId - The brand's project.
  * @param {string} serviceAccountEmail - The deploy account being granted.

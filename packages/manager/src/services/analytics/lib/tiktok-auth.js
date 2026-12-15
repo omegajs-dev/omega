@@ -1,25 +1,13 @@
 /**
- * TikTok pixel authorization (#448, Ian 2026-08-21) — the ONE pass that puts
- * a TikTok Events API token in a brand's hands, as an instance of the shared
- * setup contract (#608, lib/service-input.js): ask when needed, never demand
- * a standing key.
+ * TikTok pixel authorization: the ONE pass that mints a TikTok Events API token,
+ * by an OAuth exchange rather than a paste.
  *
- * Meta's token is minted in a dashboard and pasted, so it rides the generic
- * paste lane. TikTok's is minted by an OAuth exchange, so its acquire is its
- * own flow — and the app secret is a MINT-TIME credential, not a standing one:
+ * The app secret is a MINT-TIME credential: pasted once, masked, and never
+ * persisted, so a re-authorization asks for it again. ONLY the long-lived
+ * TIKTOK_ACCESS_TOKEN reaches the brand .env.
  *
- *   1. the app id is public config (`analytics.providers.tiktok.appId`);
- *   2. the app secret is pasted ONCE, masked, and never persisted anywhere;
- *   3. the portal authorization is OFFERED (Enter-gated open, house rule: ask
- *      permission, never auto-open) and the `auth_code` it lands is pasted back;
- *   4. the exchange runs inline;
- *   5. ONLY the long-lived TIKTOK_ACCESS_TOKEN reaches the brand .env — the
- *      name @omega.js/backend reads.
- *
- * A re-authorization asks for the secret again (a company-level home for it is
- * #446). Nothing here ever fails a walk: a headless run, a declined gate, an
- * empty paste, or a rejected exchange all return false, and the caller keeps
- * its warned where-to-get guidance.
+ * Nothing here ever fails a walk: a headless run, a declined gate, an empty
+ * paste and a rejected exchange all return false (docs/manager/analytics.md).
  */
 const chalk = require('chalk').default;
 
@@ -36,15 +24,15 @@ const { exchangeAuthCode, TIKTOK_APP_URL, TIKTOK_APPS_URL, TIKTOK_AUTH_BASE, isA
  *   `tiktokExchange` is the test seam that replaces the live exchange).
  * @param {Object} spec - The TikTok pixel spec (envVar, label, key).
  * @param {Object} [options]
- * @param {boolean} [options.gate] - false = the caller already ran the
- *   Provide / Skip / Disable gate for this provider.
+ * @param {boolean} [options.gate] - false = the caller already ran this provider's gate.
  * @param {Object} [options.prompt] - Test seam over devkit/prompt members.
- * @returns {Promise<boolean>} Whether the token is now in process.env.
+ * @returns {Promise<boolean>} Whether the token is now in the run's env.
  */
 async function acquireTikTokToken(context, spec, options = {}) {
   const { brandRoot, brandConfig, options: runOptions = {} } = context;
+  const { env = process.env } = runOptions;
 
-  if (process.env[spec.envVar]) {
+  if (env[spec.envVar]) {
     return true;
   }
 
@@ -108,15 +96,16 @@ async function acquireTikTokToken(context, spec, options = {}) {
   await prompt.pressEnterToOpen(
     TIKTOK_APP_URL(appId),
     `the ${spec.label} app page`,
+    { env },
   );
 
   // Mint-time only: masked, held in a local, never written to .env or config
-  const secret = (await prompt.password({ message: 'TikTok app secret (used once, never saved):' }) || '').trim();
+  const secret = (await prompt.password({ message: 'TikTok app secret (used once, never saved):', env }) || '').trim();
   if (!secret) {
     return false;
   }
 
-  const authUrl = (await prompt.input({ message: 'Paste the "Advertiser authorization URL" from the app page:' }) || '').trim();
+  const authUrl = (await prompt.input({ message: 'Paste the "Advertiser authorization URL" from the app page:', env }) || '').trim();
   if (!authUrl) {
     return false;
   }
@@ -125,9 +114,9 @@ async function acquireTikTokToken(context, spec, options = {}) {
     return false;
   }
 
-  await prompt.pressEnterToOpen(authUrl, `the ${spec.label} authorization portal`);
+  await prompt.pressEnterToOpen(authUrl, `the ${spec.label} authorization portal`, { env });
 
-  const authCode = parseAuthCode((await prompt.input({ message: 'Paste the redirect URL (or just the auth_code):' }) || '').trim());
+  const authCode = parseAuthCode((await prompt.input({ message: 'Paste the redirect URL (or just the auth_code):', env }) || '').trim());
   if (!authCode) {
     return false;
   }
@@ -145,7 +134,7 @@ async function acquireTikTokToken(context, spec, options = {}) {
   }
 
   writeEnvValue(brandRoot, spec.envVar, token);
-  process.env[spec.envVar] = token;
+  env[spec.envVar] = token;
   console.log(`      ${chalk.green('✓')} ${spec.envVar} minted and saved to the brand .env`);
   return true;
 }

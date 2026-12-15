@@ -13,8 +13,9 @@
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const onCreate = loadHandler(require.resolve('../../../dist/omega/events/auth/on-create.js'));
 const assert = require('node:assert/strict');
-const { describe, test, emulator, withEnv, captureConsole } = require('@omega.js/backend/test');
+const { describe, test, emulator, ownEnv, captureConsole } = require('@omega.js/backend/test');
 const Context = require('../../../dist/omega/context.js');
+const { omegaOn } = require('../../lib/_staged-omega.js');
 
 // A call as one string, the way it lands in Cloud Logging: an address hides just
 // as well inside a payload ARGUMENT as in the message, so a scan that only reads
@@ -40,19 +41,17 @@ async function assertDocExists({ firestore, user }) {
   assert.strictEqual(!!doc?.auth?.uid, true, `precondition: users/${user.uid} should already exist`);
 }
 
+// The handler on an instance of the case's own, its debug switch at `debug`.
 async function runHandler(t, { omega, user, debug }) {
-  const ctx = new Context(omega, {}, { functionName: 'omega_authOnCreate' });
-  const admin = omega.firebase.admin;
+  const own = omegaOn(omega, ownEnv({ OMEGA_DEBUG: debug }));
+  const ctx = new Context(own, {}, { functionName: 'omega_authOnCreate' });
 
   const calls = captureConsole(t, ['log', 'debug', 'error'], { raw: true });
-  // The debug switch in a known state: the logger reads it live.
-  await withEnv({ OMEGA_DEBUG: debug }, async () => {
-    await onCreate({
-      omega: omega,
-      ctx: ctx,
-      user: user,
-      context: EVENT_CONTEXT,
-    });
+  await onCreate({
+    omega: own,
+    ctx: ctx,
+    user: user,
+    context: EVENT_CONTEXT,
   });
 
   return { calls: calls, headlines: calls.log.filter((args) => args[1] === `onCreate: ${user.uid}`) };

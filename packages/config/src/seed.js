@@ -1,20 +1,12 @@
 /**
- * Layer-aware consumer config seeding (dogfood friction #1).
+ * Layer-aware consumer config seeding: the ONE home of WHETHER a framework's setup seeds
+ * a config/omega.json5.
  *
- * Every framework's setup seeds a consumer config/omega.json5. WHETHER it
- * seeds at all depends on where the target lives:
- *
- *   - inside a brand monorepo ({brand}/targets/{target}) → NO local-layer file: the
- *     brand root's config/omega.json5 owns the shared sections (brand
- *     identity, cloud, payment, …) and its `targets.*` is the per-target
- *     home, so the framework template SKIPS the config entirely (a seed
- *     would shadow the brand layer — the "My Brand ×22" bug — and keep
- *     resurrecting a deliberately deleted local file on every setup).
- *   - standalone consumer → the framework's full template, placeholders and
- *     all (there is no brand layer to inherit from).
- *
- * This module is the ONE home for that decision so the four frameworks can't
- * drift. Standalone templates stay framework-owned.
+ *   - inside a brand monorepo ({brand}/targets/{target}) → no file: a seed would shadow
+ *     the brand layer with placeholders, and resurrect a deliberately deleted local file
+ *     on every setup.
+ *   - standalone consumer → the framework's full template, placeholders and all (there
+ *     is no brand layer to inherit from).
  */
 
 const { findBrandRoot } = require('./load.js');

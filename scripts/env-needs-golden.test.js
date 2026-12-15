@@ -7,11 +7,12 @@
  * Configs are copied (omega*.json5 only) or built into scratch brand trees and
  * every env is built here: no real .env is read. A scratch OMEGA_HOME keeps any
  * company layer from resolving, so no answer depends on the machine.
- * Run: node --test scripts/env-needs-golden.test.js
+ * Run: npm test -- scripts/env-needs-golden.test.js
  */
+// Every brand here loads and records in a scratch machine home
+require('@omega.js/devkit/test/temp-home');
 const assert = require('node:assert/strict');
-const { describe, test, before, after, mkTmp, silenceConsole } = require('@omega.js/devkit/test');
-const { replaceEnv } = require('@omega.js/devkit/test/replace-env');
+const { describe, test, after, mkTmp, ownEnv, silenceConsole } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -20,16 +21,13 @@ const FIXTURE = path.join(__dirname, 'env-needs-golden.json');
 const UPDATE = process.env.UPDATE_GOLDEN === '1';
 const SCRATCH = mkTmp('env-needs-golden-');
 
-// The env the group's setup replaced, restored whole by its cleanup.
-let savedProcessEnv;
-
 const {
   loadConfig, targetEntries, TARGETS, ENV_SCHEMA, generatedEnvKeys, serializeEnv, FORMATS, formatKeys, missingEnvKeys,
 } = require('@omega.js/config');
 const { missingRequiredSecrets } = require('@omega.js/devkit/target-secrets');
 
 const pkg = (...parts) => require(path.join(ROOT, 'packages', ...parts));
-const backendEnv = pkg('backend', 'src', 'omega', 'libraries', 'env.js');
+const { envReader } = pkg('backend', 'src', 'omega', 'libraries', 'env.js');
 const { checkService, readTokenStore } = pkg('manager', 'src', 'lib', 'preflight.js');
 const { REQUIRES, SERVICE_ORDER } = pkg('manager', 'src', 'config.js');
 const { loadBrand } = pkg('manager', 'src', 'lib', 'brand.js');
@@ -45,7 +43,7 @@ const CONFIG_FILE = /^omega(\.[a-z]+)?\.json5$/;
 
 const NAMED = ENV_SCHEMA.filter((entry) => entry.name);
 const SCHEMA_NAMES = new Set(NAMED.map((entry) => entry.name));
-// Every name a schema key can be read under, cleared before each env applies
+// Every name a schema key can be read under, absent from each env but for the values it is given
 const OWNED_NAMES = [...new Set(NAMED.flatMap((entry) => [entry.name, entry.deliverAs].filter(Boolean)))];
 
 const ENVS = {
@@ -156,15 +154,21 @@ function writeBrand(name, config) {
 }
 
 /**
- * Make one env the whole truth: the process env every runtime reader sees and
- * the brand .env every file composer reads, both holding exactly `values`.
+ * The env a caller is handed: production, so no overlay or ambient answer
+ * depends on the shell, and of the schema's names exactly `values`.
+ * @param {object} [values] - Key to value.
+ * @returns {object} An env of its own.
+ */
+function envOf(values = {}) {
+  return { ...ownEnv(OWNED_NAMES), OMEGA_ENVIRONMENT: 'production', ...values };
+}
+
+/**
+ * Write the brand .env every file composer reads, holding exactly `values`.
  * @param {string} brandRoot - The scratch brand root.
  * @param {object} values - Key to value.
  */
-function useEnv(brandRoot, values) {
-  for (const key of OWNED_NAMES) delete process.env[key];
-  Object.assign(process.env, values);
-
+function writeBrandEnv(brandRoot, values) {
   const file = path.join(brandRoot, '.env');
   if (Object.keys(values).length > 0) {
     fs.writeFileSync(file, serializeEnv(values));
@@ -207,10 +211,11 @@ function refusedKeys(call) {
 /**
  * The publishing service's keys step: the ship keys it refuses on.
  * @param {object} config - The manager's brand config.
+ * @param {object} env - The env it reads.
  * @returns {string[]} Sorted key names.
  */
-function publishingKeysAnswer(config) {
-  const result = publishingKeys({ brandConfig: config, shipping: shipTargets(config) });
+function publishingKeysAnswer(config, env) {
+  const result = publishingKeys({ brandConfig: config, shipping: shipTargets(config), options: { env } });
   return sortedUnique(result.status === 'error' ? result.output.keys.missing : []);
 }
 
@@ -222,9 +227,10 @@ function publishingKeysAnswer(config) {
  * @returns {object} The resolved config.
  */
 function targetView(brandRoot, { name, type }) {
-  const options = { environment: 'production' };
+  const env = envOf();
+  const options = { environment: 'production', env };
   if (type === 'backend') {
-    options.defaults = loadConfig(path.join(ROOT, 'packages', 'backend', 'templates'), 'backend').config;
+    options.defaults = loadConfig(path.join(ROOT, 'packages', 'backend', 'templates'), 'backend', { env }).config;
     delete options.defaults.targets;
   }
 
@@ -235,15 +241,16 @@ function targetView(brandRoot, { name, type }) {
  * The manager preflight's answer: per service, the env keys it finds missing.
  * @param {string} brandRoot - The scratch brand root.
  * @param {object} config - The manager's brand config.
+ * @param {object} env - The env it reads.
  * @returns {Object<string, string[]>} Only the services that miss a key.
  */
-function preflightAnswer(brandRoot, config) {
+function preflightAnswer(brandRoot, config, env) {
   const tokenStore = readTokenStore(brandRoot);
   const answer = {};
 
   for (const service of SERVICE_ORDER) {
     if (!REQUIRES[service]) continue;
-    const finding = checkService(service, REQUIRES[service], config, tokenStore);
+    const finding = checkService(service, REQUIRES[service], config, tokenStore, { env });
     if (finding && finding.missingEnv.length > 0) {
       answer[service] = sortedUnique(finding.missingEnv.map((entry) => entry.name));
     }
@@ -257,12 +264,13 @@ function preflightAnswer(brandRoot, config) {
  * @param {string} brandRoot - The scratch brand root.
  * @param {object} config - The manager's brand config.
  * @param {Array<object>} targets - The brand's framework targets, each with its `view`.
+ * @param {object} env - The env every caller reads.
  * @returns {Object<string, *>} Caller to answer.
  */
-function answersFor(brandRoot, config, targets) {
+function answersFor(brandRoot, config, targets, env) {
   const answers = {
-    'manager.runPreflight': preflightAnswer(brandRoot, config),
-    'manager.publishing.keys': publishingKeysAnswer(config),
+    'manager.runPreflight': preflightAnswer(brandRoot, config, env),
+    'manager.publishing.keys': publishingKeysAnswer(config, env),
   };
 
   for (const target of targets) {
@@ -270,23 +278,23 @@ function answersFor(brandRoot, config, targets) {
     const at = (caller) => `${caller}@${name}`;
     const targetDir = path.join(brandRoot, 'targets', name);
 
-    answers[at('devkit.missingRequiredSecrets')] = sortedUnique(missingRequiredSecrets({ targetDir, target: type }).map((entry) => entry.key));
+    answers[at('devkit.missingRequiredSecrets')] = sortedUnique(missingRequiredSecrets({ targetDir, target: type, env }).map((entry) => entry.key));
 
     if (type === 'backend') {
-      answers[at('backend.assertRequired')] = refusedKeys(() => backendEnv.assertRequired('backend'));
-      answers[at('backend.assertRules')] = refusedKeys(() => backendEnv.assertRules(view, 'backend'));
+      answers[at('backend.assertRequired')] = refusedKeys(() => envReader({ env }).assertRequired('backend'));
+      answers[at('backend.assertRules')] = refusedKeys(() => envReader({ env }).assertRules(view, 'backend'));
     }
     if (type === 'desktop') {
-      answers[at('desktop.assertBakeRules')] = refusedKeys(() => bakeDefinitions(process.env, { config: view, mode: { build: true } }));
-      answers[at('desktop.assertShipKeys')] = refusedKeys(() => assertShipKeys({ config: view, env: process.env }));
+      answers[at('desktop.assertBakeRules')] = refusedKeys(() => bakeDefinitions(env, { config: view, mode: { build: true } }));
+      answers[at('desktop.assertShipKeys')] = refusedKeys(() => assertShipKeys({ config: view, env }));
     }
     if (type === 'extension') {
-      answers[at('extension.assertBakeRules')] = refusedKeys(() => readBakedEnv(process.env, { config: view, build: true }));
-      answers[at('extension.storeLanes')] = refusedKeys(() => storeLanes({ config: view, env: process.env, target: name }));
+      answers[at('extension.assertBakeRules')] = refusedKeys(() => readBakedEnv(env, { config: view, build: true }));
+      answers[at('extension.storeLanes')] = refusedKeys(() => storeLanes({ config: view, env, target: name }));
     }
     if (type === 'desktop' || type === 'extension') {
       // The ship-key question's one home now: the `ship` rows for publish
-      const ship = missingEnvKeys(view, process.env, { target: type, verb: 'publish' }).filter((row) => row.need === 'ship');
+      const ship = missingEnvKeys(view, env, { target: type, verb: 'publish' }).filter((row) => row.need === 'ship');
       answers[at('devkit.missingShipKeys')] = sortedUnique(ship.map((row) => row.key));
     }
   }
@@ -317,7 +325,7 @@ function formatKeysAnswer(view, type) {
  * @returns {object} The record.
  */
 function record(brandRoot) {
-  const brand = loadBrand(brandRoot);
+  const brand = loadBrand(brandRoot, { env: envOf() });
   assert.strictEqual(brand.configError, null, `the config at ${brandRoot} must load`);
   assert.deepStrictEqual(brand.configErrors, [], `the config at ${brandRoot} loads clean`);
 
@@ -331,8 +339,8 @@ function record(brandRoot) {
   }
 
   for (const [envName, values] of Object.entries(ENVS)) {
-    useEnv(brandRoot, values);
-    for (const [caller, answer] of Object.entries(answersFor(brandRoot, brand.config, targets))) {
+    writeBrandEnv(brandRoot, values);
+    for (const [caller, answer] of Object.entries(answersFor(brandRoot, brand.config, targets, envOf(values)))) {
       result[caller] = { ...result[caller], [envName]: answer };
     }
   }
@@ -458,20 +466,11 @@ const recorded = {};
 const golden = UPDATE ? null : JSON.parse(fs.readFileSync(FIXTURE, 'utf8'));
 
 describe('env-needs-golden', () => {
-  before(() => {
-    // Set for this group's cases alone (the suites share a process): a scratch
-    // registry, and one fixed environment so no overlay or ambient answer depends on the shell.
-    savedProcessEnv = { ...process.env };
-    process.env.OMEGA_HOME = path.join(SCRATCH, 'omega-home');
-    process.env.OMEGA_ENVIRONMENT = 'production';
-  });
   after(() => {
     // A partial record is never written: a config that failed to record keeps the old fixture
     if (UPDATE && Object.keys(recorded).length === Object.keys(CONFIGS).length) {
       fs.writeFileSync(FIXTURE, `${JSON.stringify(sortKeys(recorded), null, 2)}\n`);
     }
-
-    replaceEnv(savedProcessEnv);
   });
 
   test('the fixture records exactly the configs this file builds', { skip: UPDATE || false }, () => {

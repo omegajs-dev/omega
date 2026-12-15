@@ -7,6 +7,9 @@
 const assert = require('node:assert/strict');
 const { describe, test, captureConsole, stubModule } = require('@omega.js/devkit/test');
 
+// A call that missed its `env` reaches no real `claude` or `gh`, and no real ~/.omega
+require('../lib/machine-floor.js');
+
 const manageCalls = [];
 stubModule(require.resolve('../../src/commands/manage.js'), async (options) => {
   manageCalls.push(options);

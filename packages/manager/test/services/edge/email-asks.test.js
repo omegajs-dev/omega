@@ -6,7 +6,7 @@
  * every answer lands in a real config/omega.json5.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, withEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, ownEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
 const { stripVTControlCharacters } = require('node:util');
 const { setTimeout: delay } = require('node:timers/promises');
 const JSON5 = require('json5');
@@ -25,7 +25,7 @@ const {
 const { openTtyPrompt } = require('../../lib/interactive.js');
 
 // Tests must never see a real token from the shell environment
-after(applyEnv({ CLOUDFLARE_TOKEN: undefined, SENDGRID_API_KEY: undefined }));
+applyEnv({ CLOUDFLARE_TOKEN: undefined, SENDGRID_API_KEY: undefined });
 
 const YES = '\r';
 const SKIP = `${DOWN_ARROW}\r`;
@@ -286,12 +286,10 @@ describe('edge-email-asks', () => {
     // Headless: no terminal to ask in
     const headlessApi = walkApi(brandConfig(), [MAILGUN_MX]);
     const lines = captureConsole(t);
-    await withEnv({ OMEGA_NON_INTERACTIVE: '1' }, async () => {
-      await runService(brandConfig(), headlessApi, {}, makeBrandRoot(EMAIL_ASK_CONFIG));
-      const printed = stripVTControlCharacters(lines.splice(0).join('\n'));
-      assert.strictEqual(printed.match(PROVIDER_LINE)?.length, 1, `one provider line in: ${printed}`);
-      assert.deepStrictEqual(deletedRecordIds(headlessApi), []);
-    });
+    await runService(brandConfig(), headlessApi, { env: ownEnv({ OMEGA_NON_INTERACTIVE: '1' }) }, makeBrandRoot(EMAIL_ASK_CONFIG));
+    const headlessPrinted = stripVTControlCharacters(lines.splice(0).join('\n'));
+    assert.strictEqual(headlessPrinted.match(PROVIDER_LINE)?.length, 1, `one provider line in: ${headlessPrinted}`);
+    assert.deepStrictEqual(deletedRecordIds(headlessApi), []);
 
     // Dry run: a terminal is there, and still nothing is asked
     const dryApi = walkApi(brandConfig(), [MAILGUN_MX]);

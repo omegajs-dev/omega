@@ -1,13 +1,7 @@
 /**
- * Autosize the gallery's embedded variant frames (#463).
- *
- * The ONE home: the section gallery's entry pages and the component gallery
- * (#549) embed the same frame documents, so they measure them the same way.
- * The frames are same-origin, which is what makes this possible at all — each
- * one's own document reports its height. Measure on load and on resize; a
- * cross-origin src (never ours) throws on contentDocument, and the markup's
- * inline min-height is the fallback, so an unmeasured frame scrolls instead of
- * collapsing.
+ * Autosize the embedded variant frames of the section gallery and the component
+ * gallery. It only works because the frames are same-origin. A frame that cannot
+ * be measured keeps the markup's inline min-height and scrolls, never collapses.
  *
  * @param {ParentNode} [$root] - the subtree to scan
  * @returns {void}

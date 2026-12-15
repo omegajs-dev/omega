@@ -126,14 +126,16 @@ async function seedRulesRoles(config, { accounts, extraAccounts }) {
  * of each root once, in this process, the framework's first as every seed reads them.
  * A custom-server backend has no stack to check or seed, so its setups get `accounts: null`.
  * A setup runs under the connect trap, as a suite does.
- * @param {object} config - The run's config, its env already in process.env (runEnv).
+ * @param {object} config - The run's config, its env (runEnv) already published.
  * @param {Array<{dir: string, label: string}>} roots - The chosen scopes' `test/` folders, in run order.
+ * @param {object} [options]
+ * @param {object} [options.env] - The environment the runner host and the connect trap read (default: process.env).
  * @returns {Promise<{accounts: object|null, extraAccounts: object}>} The seeded accounts and the hooks' table.
  * @throws {PreflightError|import('@omega.js/devkit/test/init-hooks').InitHookError} On a failed check or a broken hook.
  */
-async function prepareRun(config, roots) {
+async function prepareRun(config, roots, { env = process.env } = {}) {
   checkInstall();
-  const { admin, omega, ctx } = await bootRunnerHost(config);
+  const { admin, omega, ctx } = await bootRunnerHost(config, { env });
   let seeded = { accounts: null, extraAccounts: {} };
 
   await runInitSetups(frameworkFirst(roots), config.projectDir, {
@@ -144,7 +146,7 @@ async function prepareRun(config, roots) {
         seeded = await seedAccounts(admin, config, hooks);
         await seedRulesRoles(config, seeded);
       }
-      connectTrap.installForPlainRun();
+      connectTrap.installForPlainRun({ env });
       return { admin, config, accounts: seeded.accounts, omega, ctx };
     },
   });

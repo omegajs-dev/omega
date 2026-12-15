@@ -117,7 +117,8 @@ function deadConfigValueRead(node, trail = []) {
  *   `layoutMode` ('virtual' by default, or 'farm' with its `farmDir`). Build facts: `assetManifest` (from the asset build),
  *   `version` and `packageName` (the website target's own), `license` (default: the keyless stamp), `pathPrefix` (default:
  *   the domain root), `sampleAnchor` (YYYY-MM-DD, default: OMEGA_SAMPLE_ANCHOR, then today). `dev` (an object or a
- *   function, `omega dev` only) is the live dev map: its presence makes this a dev run rather than a build.
+ *   function, `omega dev` only) is the live dev map: its presence makes this a dev run rather than a build. `env` is the
+ *   environment object all of it reads (default: process.env), and `environment` the name written to it first.
  * @returns {object} internals exposed for tests ({ site, layers, frontmatter })
  */
 function configureOmega(eleventyConfig, options) {
@@ -145,9 +146,9 @@ function configureOmega(eleventyConfig, options) {
 function buildConfig(eleventyConfig, options) {
   // The environment: read ONCE, from the one module every OMEGA target answers
   // with. A caller that threads the verb's own word (`omega build` names
-  // production) sets the process input with it; inside a build, buildSite
-  // already did, and this reads the same answer.
-  const environment = options.environment ? setEnvironment(options.environment) : getEnvironment();
+  // production) sets the one input with it, on the `env` it handed over; inside a
+  // build, buildSite already did, and this reads the same answer.
+  const environment = options.environment ? setEnvironment(options.environment, { env: options.env }) : getEnvironment({ env: options.env });
   const themesDir = options.themesDir || PATHS.themes;
   const coreDir = options.coreDir || PATHS.core;
   const defaultsDir = options.defaultsDir || PATHS.defaults;
@@ -299,7 +300,7 @@ function buildConfig(eleventyConfig, options) {
   // (a Pro npm install or the OMEGA_FONTAWESOME_ROOT dir), then the free npm set as
   // the always-present floor. The richest metadata resolves legacy aliases
   // (search → magnifying-glass).
-  const fa = resolveFontAwesomeRoots();
+  const fa = resolveFontAwesomeRoots({ env: options.env });
 
   // The resolved library with meta — the showcase/docs data source (spec §9).
   // Registered unconditionally (deterministic data model, ~20 json5 reads);
@@ -833,7 +834,7 @@ function buildConfig(eleventyConfig, options) {
     consumerDir: options.consumerDir,
     limits: config.dev && config.dev.limitCollections,
     collections: dynamicCollections,
-    environment,
+    env: options.env,
   });
 
   // ---- The live decisions: which URLs the consumer's own pages claim, and which
@@ -843,7 +844,7 @@ function buildConfig(eleventyConfig, options) {
   const decisions = createDecisions({
     consumerDir: options.consumerDir,
     collectionDirs: SAMPLE_SETS.map((set) => set.collectionDir),
-    environment,
+    env: options.env,
   });
   // Re-scan before every REBUILD, so a render can never read a decision older than its own
   // build, whichever watcher saw the file event first. The dev loop's rescan watcher is
@@ -912,7 +913,7 @@ function buildConfig(eleventyConfig, options) {
   // the build day (docs/web/omega-sections-spec.md §8). The FIRST consumer file in a
   // collection removes its samples on the very next render.
   if (environment !== 'production') {
-    const sampleAnchorMs = resolveAnchor(options.sampleAnchor);
+    const sampleAnchorMs = resolveAnchor(options.sampleAnchor, { env: options.env });
     for (const set of SAMPLE_SETS) {
       for (const { name, content } of generateSampleSet(defaultsDir, set, sampleAnchorMs)) {
         eleventyConfig.addTemplate(

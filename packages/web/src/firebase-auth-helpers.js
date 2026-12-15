@@ -1,23 +1,13 @@
 /**
- * Self-host Firebase's OAuth helper files into the built site: /__/auth/*
- * plus /__/firebase/init.json, fetched from {projectId}.firebaseapp.com at
- * production build time. This is what lets
- * authDomain be the BRAND host on static hosting with no proxy (GitHub
- * Pages): the sign-in redirect stays first-party — which keeps
- * signInWithRedirect working under browser storage partitioning — and
- * /__/auth/handler resolves on the site domain instead of 404ing.
+ * Self-host Firebase's OAuth helper files into the built site, fetched from
+ * {projectId}.firebaseapp.com at production build time. That lets authDomain be
+ * the BRAND host on static hosting, so the sign-in redirect stays first-party and
+ * survives browser storage partitioning.
  *
- * Skips (logged, not fatal): no cloud.config.projectId, a demo-* project
- * (offline fixtures), or OMEGA_SKIP_FIREBASE_AUTH=true.
- *
- * The fetch is WRITE-THROUGH to the brand's persistent cache (#548): a
- * failure serves the last good copy with a loud, dated warn instead of
- * failing a build that already emitted every page — offline, sandboxed and
- * rate-limited builds all survive on it. A failure with NOTHING cached is
- * still fatal, because a site shipped without the handler silently breaks
- * sign-in and there is nothing to serve. A framework-baked copy cannot exist:
- * /__/firebase/init.json is project-specific, so the cache is keyed by
- * project id.
+ * The fetch writes through to the brand's cache, keyed by project id because
+ * init.json is project-specific. A failure serves the last good copy with a loud
+ * warn; with NOTHING cached it is fatal, because a site without the handler
+ * silently breaks sign-in.
  */
 const crypto = require('node:crypto');
 const path = require('node:path');
@@ -25,17 +15,10 @@ const jetpack = require('fs-jetpack');
 const { isDemoProject } = require('@omega.js/config');
 const { writeJson } = require('@omega.js/devkit/write-json');
 
-// The two PAGE files land as .html and their extensionless names are never
-// emitted: GitHub Pages serves a literal extensionless FILE as
-// application/octet-stream (found live on omegajs.dev, #135) — the browser
-// downloads the sign-in page instead of rendering it. The extensionless URL
-// Firebase redirects to (/__/auth/handler) resolves to handler.html via
-// Pages' clean-URL fallback, which only applies when no literal file exists.
-// The iframe page references iframe.js relatively; the ?cb= rewrite busts
-// the long-lived edge cache (the scaffolded Cloudflare cache rule pins
-// /__/auth/iframe.js for a year). The breaker is a HASH of the fetched
-// iframe.js content — it changes exactly when Firebase ships a new helper,
-// and stays stable (cache-friendly, idempotent builds) when they don't.
+// The two PAGE files land as .html, never extensionless: GitHub Pages serves a
+// literal extensionless file as a download, and its clean-URL fallback to
+// handler.html applies only when no such file exists. The iframe page's ?cb= is a
+// HASH of iframe.js, which the scaffolded edge cache rule pins for a year.
 const HELPER_FILES = [
   { remote: '__/auth/handler', local: '__/auth/handler.html' },
   { remote: '__/auth/handler.js' },
@@ -131,13 +114,14 @@ function writeCache(cacheRoot, contents) {
  * @param {object} options.logger - devkit logger
  * @param {string} [options.baseUrl] - source origin override (tests serve the fixture files locally)
  * @param {string} [options.cacheDir] - persistent cache root (the brand's .omega/cache/firebase-auth)
+ * @param {object} [options.env] - the environment holding the OMEGA_SKIP_FIREBASE_AUTH switch (default: process.env)
  * @returns {Promise<{ skipped: string|false, cached?: boolean }>}
  */
 async function fetchFirebaseAuthHelpers(options) {
-  const { siteData, outDir, logger } = options;
+  const { siteData, outDir, logger, env = process.env } = options;
   const projectId = siteData.cloud && siteData.cloud.config && siteData.cloud.config.projectId;
 
-  if (process.env.OMEGA_SKIP_FIREBASE_AUTH === 'true') {
+  if (env.OMEGA_SKIP_FIREBASE_AUTH === 'true') {
     logger.warn('firebase-auth: skipped via OMEGA_SKIP_FIREBASE_AUTH — sign-in redirects will 404 on this build');
     return { skipped: 'env' };
   }

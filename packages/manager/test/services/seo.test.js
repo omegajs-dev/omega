@@ -10,23 +10,22 @@
  * swallowed, and the dry-run zero-mutation guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, mkTmp, withEnv, applyEnv } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
 // The machine registry is per-machine state: the playground load records into a temp home.
-require('@omega.js/devkit/test/temp-home');
+require('../lib/machine-floor.js');
 
 const { loadConfig } = require('@omega.js/config');
 
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../../src/config.js');
 const { loadTemplate } = require('../../src/services/seo/templates/index.js');
 const service = require('../../src/services/seo/index.js');
-const { activate } = require('../lib/fake-gh.js');
+const { ghOnPath } = require('../lib/fake-gh.js');
 
-// A run with no injected API reaches the `gh` on PATH: the fake, signed out.
-const { useGh, restore } = activate();
-after(restore);
+// A run with no injected API reaches the `gh` on its env's PATH: the fake, signed out.
+const { env: SIGNED_OUT } = ghOnPath(ownEnv(['GH_TOKEN', 'GITHUB_TOKEN']));
 
 const BRAND = {
   id: 'fixture-brand',
@@ -135,7 +134,7 @@ function runService(config, { root, api, options = {} } = {}) {
     brand: { id: BRAND.id, config, enabledTargets: Object.keys(config.targets || {}), targets: [] },
     targets: [],
     operations: OPERATIONS.seo,
-    options,
+    options: { env: SIGNED_OUT, ...options },
     serviceData: {},
     seoApi: api,
   });
@@ -205,11 +204,9 @@ describe('seo', () => {
     assert.match(result.reason, /no SEO content configured.*seo\.json5/);
   });
 
-  test('seo: a headless walk with a signed-out gh skips, naming GH_TOKEN and gh auth login', async (t) => {
-    t.after(useGh(null));
-
+  test('seo: a headless walk with a signed-out gh skips, naming GH_TOKEN and gh auth login', async () => {
     // No seoApi: the service's real setup path, with content configured
-    const result = await withEnv({ OMEGA_NON_INTERACTIVE: '1', GH_TOKEN: undefined, GITHUB_TOKEN: undefined }, () => runService(brandConfig()))
+    const result = await runService(brandConfig(), { options: { env: { ...SIGNED_OUT, OMEGA_NON_INTERACTIVE: '1' } } })
       .then((r) => r, (error) => ({ status: 'error', error: error.message }));
 
     assert.strictEqual(result.status, 'skipped', JSON.stringify(result));
@@ -400,7 +397,7 @@ describe('seo', () => {
       isStarred: true,
     });
 
-    const result = await withEnv({ FIXTURE_GH_TOKEN: 'tok-123' }, () => runService(brandConfig({ content: [item] }), { api }));
+    const result = await runService(brandConfig({ content: [item] }), { api, options: { env: ownEnv({ FIXTURE_GH_TOKEN: 'tok-123' }) } });
 
     assert.strictEqual(result.status, 'success');
     // Every API call carried the resolved token
@@ -413,12 +410,11 @@ describe('seo', () => {
     assert.deepStrictEqual(body.committer, { name: 'sockpuppet', email: 'sock@example.test' });
   });
 
-  test('seo: a tokenEnv naming an unset variable fails the item, and no API call is made for it', async (t) => {
-    t.after(applyEnv(['FIXTURE_MISSING_TOKEN']));
+  test('seo: a tokenEnv naming an unset variable fails the item, and no API call is made for it', async () => {
     const item = contentItem({ author: { tokenEnv: 'FIXTURE_MISSING_TOKEN' } });
     const api = fakeSeo(convergedResponses(item));
 
-    const result = await runService(brandConfig({ content: [item] }), { api });
+    const result = await runService(brandConfig({ content: [item] }), { api, options: { env: ownEnv(['FIXTURE_MISSING_TOKEN']) } });
 
     assert.strictEqual(result.status, 'error', JSON.stringify(result));
     assert.ok(result.output.githubRepos.repos[0].error.includes('seo item fixture-tool: author.tokenEnv names FIXTURE_MISSING_TOKEN, which is not set in .env'), result.output.githubRepos.repos[0].error);

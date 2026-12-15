@@ -5,7 +5,7 @@
  * moves only when its version does. The list of publishables is
  * release-check's `PUBLISHABLES`, never a second copy here.
  *
- * Run: node --test scripts/release-lockstep.test.js
+ * Run: npm test -- scripts/release-lockstep.test.js
  */
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/devkit/test');

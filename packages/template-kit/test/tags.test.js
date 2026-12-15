@@ -1,189 +1,166 @@
 /**
- * tags.test.js — engine-neutral tag renderer semantics against a fake ctx.
- *
- * The ctx contract here is exactly what register-liquid.js builds from a real
- * LiquidJS context: { lookup, page, site: { config, getCollection,
- * getCollectionNames, fileExists }, options }.
+ * tags.test.js: every tag's own rules, read off a real LiquidJS render of the
+ * tag as a template writes it. register-liquid.test.js holds the adapter.
  */
 
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
 const path = require('path');
-const { TAGS } = require('../src/tags/index.js');
+const { Liquid } = require('liquidjs');
+const { registerLiquid } = require('../src/register-liquid.js');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 
 /**
- * Build a tag ctx over a plain scope object.
+ * A real engine over one scope.
+ * @param {object} [scope] - the variables a template reads
+ * @param {object} [options] - registerLiquid's own options (site, getCollection, ...)
+ * @returns {function} (template) => Promise of its output
  */
-function makeCtx(scope = {}, overrides = {}) {
-  const lookup = (dotPath) => {
-    let current = scope;
-    for (const part of String(dotPath).split('.')) {
-      if (current === null || current === undefined) return undefined;
-      current = current[part];
-    }
-    return current;
-  };
-
-  return {
-    lookup,
-    page: scope.page || null,
-    site: {
-      config: overrides.siteConfig || scope.site || {},
-      getCollection: overrides.getCollection || (() => []),
-      getCollectionNames: overrides.getCollectionNames || (() => []),
-      fileExists: overrides.fileExists || (() => false),
-    },
-    options: overrides.options || {},
-  };
+function rendererOf(scope = {}, options = {}) {
+  const engine = registerLiquid(new Liquid(), options);
+  return (template) => engine.parseAndRender(template, scope);
 }
 
-const INNER = () => 'INNER';
+const words = (n) => Array.from({ length: n }, (_, i) => `w${i}`).join(' ');
+
+// The options of a site whose only collection is `posts`
+const blogOf = (posts) => ({
+  getCollection: (name) => (name === 'posts' ? posts : []),
+  getCollectionNames: () => ['posts'],
+  site: { url: 'https://somiibo.com' },
+});
 
 describe('tags', () => {
-  test('iftruthy / iffalsy follow the Ruby truthiness table (nil/false/""/0 falsy)', () => {
-    const context = makeCtx({ yes: 'x', no: '', zero: 0, off: false, n: 5 });
+  test('iftruthy / iffalsy follow the Ruby truthiness table (nil/false/""/0 falsy)', async () => {
+    const render = rendererOf({ yes: 'x', no: '', zero: 0, off: false, n: 5 });
+    const truthy = (value) => render(`{% iftruthy ${value} %}INNER{% endiftruthy %}`);
+    const falsy = (value) => render(`{% iffalsy ${value} %}INNER{% endiffalsy %}`);
 
-    assert.strictEqual(TAGS.iftruthy.render(context, 'yes', INNER), 'INNER');
-    assert.strictEqual(TAGS.iftruthy.render(context, 'n', INNER), 'INNER');
-    assert.strictEqual(TAGS.iftruthy.render(context, 'no', INNER), '');
-    assert.strictEqual(TAGS.iftruthy.render(context, 'zero', INNER), '');
-    assert.strictEqual(TAGS.iftruthy.render(context, 'off', INNER), '');
-    assert.strictEqual(TAGS.iftruthy.render(context, 'missing', INNER), '');
-    assert.strictEqual(TAGS.iftruthy.render(context, '"literal"', INNER), 'INNER');
+    assert.strictEqual(await truthy('yes'), 'INNER');
+    assert.strictEqual(await truthy('n'), 'INNER');
+    assert.strictEqual(await truthy('no'), '');
+    assert.strictEqual(await truthy('zero'), '');
+    assert.strictEqual(await truthy('off'), '');
+    assert.strictEqual(await truthy('missing'), '');
+    assert.strictEqual(await truthy('"literal"'), 'INNER');
 
-    assert.strictEqual(TAGS.iffalsy.render(context, 'no', INNER), 'INNER');
-    assert.strictEqual(TAGS.iffalsy.render(context, 'zero', INNER), 'INNER');
-    assert.strictEqual(TAGS.iffalsy.render(context, 'missing', INNER), 'INNER');
-    assert.strictEqual(TAGS.iffalsy.render(context, 'yes', INNER), '');
+    assert.strictEqual(await falsy('no'), 'INNER');
+    assert.strictEqual(await falsy('zero'), 'INNER');
+    assert.strictEqual(await falsy('missing'), 'INNER');
+    assert.strictEqual(await falsy('yes'), '');
   });
 
-  test('iffile gates on the injected fileExists with leading-slash normalization', () => {
+  test('iffile gates on the injected fileExists with leading-slash normalization', async () => {
     const files = new Set(['/assets/images/hero.png']);
-    const context = makeCtx({}, { fileExists: (p) => files.has(p) });
+    const render = rendererOf({}, { fileExists: (p) => files.has(p) });
+    const ifFile = (value) => render(`{% iffile ${value} %}INNER{% endiffile %}`);
 
-    assert.strictEqual(TAGS.iffile.render(context, '"assets/images/hero.png"', INNER), 'INNER');
-    assert.strictEqual(TAGS.iffile.render(context, '"/assets/images/hero.png"', INNER), 'INNER');
-    assert.strictEqual(TAGS.iffile.render(context, '"/nope.png"', INNER), '');
+    assert.strictEqual(await ifFile('"assets/images/hero.png"'), 'INNER');
+    assert.strictEqual(await ifFile('"/assets/images/hero.png"'), 'INNER');
+    assert.strictEqual(await ifFile('"/nope.png"'), '');
 
     // Bare token: falls back to the literal when the root is undefined in context
-    assert.strictEqual(TAGS.iffile.render(context, '/assets/images/hero.png', INNER), 'INNER');
+    assert.strictEqual(await ifFile('/assets/images/hero.png'), 'INNER');
   });
 
-  test('urlmatches normalizes index.html and trailing slashes', () => {
-    const context = makeCtx({ page: { url: '/about/index.html' } });
-    assert.strictEqual(TAGS.urlmatches.render(context, '"/about/"'), 'active');
-    assert.strictEqual(TAGS.urlmatches.render(context, '"/about"'), 'active');
-    assert.strictEqual(TAGS.urlmatches.render(context, '"/about/", "current"'), 'current');
-    assert.strictEqual(TAGS.urlmatches.render(context, '"/pricing"'), '');
+  test('urlmatches normalizes index.html and trailing slashes', async () => {
+    const render = rendererOf({ page: { url: '/about/index.html' } });
+    assert.strictEqual(await render('{% urlmatches "/about/" %}'), 'active');
+    assert.strictEqual(await render('{% urlmatches "/about" %}'), 'active');
+    assert.strictEqual(await render('{% urlmatches "/about/", "current" %}'), 'current');
+    assert.strictEqual(await render('{% urlmatches "/pricing" %}'), '');
 
-    const root = makeCtx({ page: { url: '/' } });
-    assert.strictEqual(TAGS.urlmatches.render(root, '"/"'), 'active');
+    const root = rendererOf({ page: { url: '/' } });
+    assert.strictEqual(await root('{% urlmatches "/" %}'), 'active');
   });
 
-  test('omega_readtime: 269 wpm, min 1, page-content default, HTML stripped', () => {
-    const words = (n) => Array.from({ length: n }, (_, i) => `w${i}`).join(' ');
+  test('omega_readtime: 269 wpm, min 1, page-content default, HTML stripped', async () => {
+    const readtimeOf = (content) => rendererOf({ page: { content } })('{% omega_readtime %}');
 
-    const short = makeCtx({ page: { content: words(100) } });
-    assert.strictEqual(TAGS.omega_readtime.render(short, ''), '1');
+    assert.strictEqual(await readtimeOf(words(100)), '1');
+    assert.strictEqual(await readtimeOf(words(600)), '3'); // ceil(600/269) = 3
+    assert.strictEqual(await readtimeOf(`<script>junk junk</script><p>${words(10)}</p>`), '1');
 
-    const long = makeCtx({ page: { content: words(600) } });
-    assert.strictEqual(TAGS.omega_readtime.render(long, ''), '3'); // ceil(600/269) = 3
+    const fromVar = rendererOf({ description: words(300) });
+    assert.strictEqual(await fromVar('{% omega_readtime description %}'), '2');
 
-    const html = makeCtx({ page: { content: `<script>junk junk</script><p>${words(10)}</p>` } });
-    assert.strictEqual(TAGS.omega_readtime.render(html, ''), '1');
-
-    const fromVar = makeCtx({ description: words(300) });
-    assert.strictEqual(TAGS.omega_readtime.render(fromVar, 'description'), '2');
-
-    assert.strictEqual(TAGS.omega_readtime.render(makeCtx({}), ''), '1');
+    assert.strictEqual(await rendererOf()('{% omega_readtime %}'), '1');
   });
 
-  test('omega_fake_comments: words % 13', () => {
-    const words = (n) => Array.from({ length: n }, (_, i) => `w${i}`).join(' ');
-    const context = makeCtx({ page: { content: words(30) } });
-    assert.strictEqual(TAGS.omega_fake_comments.render(context, ''), String(30 % 13));
-    assert.strictEqual(TAGS.omega_fake_comments.render(makeCtx({}), ''), '0');
+  test('omega_fake_comments: words % 13', async () => {
+    const render = rendererOf({ page: { content: words(30) } });
+    assert.strictEqual(await render('{% omega_fake_comments %}'), String(30 % 13));
+    assert.strictEqual(await rendererOf()('{% omega_fake_comments %}'), '0');
   });
 
-  test('omega_external absolutizes against site.url, passes full URLs through', () => {
-    const context = makeCtx({ pageref: 'pricing' }, { siteConfig: { url: 'https://somiibo.com/' } });
+  test('omega_external absolutizes against site.url, passes full URLs through', async () => {
+    const render = rendererOf({ pageref: 'pricing' }, { site: { url: 'https://somiibo.com/' } });
 
-    assert.strictEqual(TAGS.omega_external.render(context, '"pricing"'), 'https://somiibo.com/pricing');
-    assert.strictEqual(TAGS.omega_external.render(context, '"/pricing"'), 'https://somiibo.com/pricing');
-    assert.strictEqual(TAGS.omega_external.render(context, 'pageref'), 'https://somiibo.com/pricing');
-    assert.strictEqual(TAGS.omega_external.render(context, '"https://other.com/x"'), 'https://other.com/x');
-    assert.strictEqual(TAGS.omega_external.render(context, '"//cdn.com/x"'), '//cdn.com/x');
-    assert.strictEqual(TAGS.omega_external.render(makeCtx({}), ''), '');
+    assert.strictEqual(await render('{% omega_external "pricing" %}'), 'https://somiibo.com/pricing');
+    assert.strictEqual(await render('{% omega_external "/pricing" %}'), 'https://somiibo.com/pricing');
+    assert.strictEqual(await render('{% omega_external pageref %}'), 'https://somiibo.com/pricing');
+    assert.strictEqual(await render('{% omega_external "https://other.com/x" %}'), 'https://other.com/x');
+    assert.strictEqual(await render('{% omega_external "//cdn.com/x" %}'), '//cdn.com/x');
+    assert.strictEqual(await rendererOf()('{% omega_external %}'), '');
   });
 
-  test('omega_social builds platform URLs from page.resolved.config.socials', () => {
-    const context = makeCtx({ page: { resolved: { config: { socials: { twitter: 'somiibo', tumblr: 'myblog' } } } } });
+  test('omega_social builds platform URLs from page.resolved.config.socials', async () => {
+    const render = rendererOf({ page: { resolved: { config: { socials: { twitter: 'somiibo', tumblr: 'myblog' } } } } });
 
-    assert.strictEqual(TAGS.omega_social.render(context, '"twitter"'), 'https://twitter.com/somiibo');
-    assert.strictEqual(TAGS.omega_social.render(context, '"tumblr"'), 'https://myblog.tumblr.com');
-    assert.strictEqual(TAGS.omega_social.render(context, '"github"'), ''); // no handle
-    assert.strictEqual(TAGS.omega_social.render(makeCtx({ page: {} }), '"twitter"'), '');
+    assert.strictEqual(await render('{% omega_social "twitter" %}'), 'https://twitter.com/somiibo');
+    assert.strictEqual(await render('{% omega_social "tumblr" %}'), 'https://myblog.tumblr.com');
+    assert.strictEqual(await render('{% omega_social "github" %}'), ''); // no handle
+    assert.strictEqual(await rendererOf({ page: {} })('{% omega_social "twitter" %}'), '');
   });
 
-  test('omega_social reads the SSG\'s own `resolved` scope too, and the { handle, redirect } entry form', () => {
-    // @omega.js/web's data cascade puts `resolved` beside `page`, not inside it
-    // (its migrate rule 1 is literally `page.resolved.` → `resolved.`), so the
-    // page-only lookup resolved nothing on every omega build — an empty href on
-    // the footer's social row and an empty JSON-LD sameAs entry.
-    const engineCtx = makeCtx({ page: { url: '/' }, resolved: { config: { socials: { twitter: 'somiibo' } } } });
-    assert.strictEqual(TAGS.omega_social.render(engineCtx, '"twitter"'), 'https://twitter.com/somiibo');
+  test('omega_social reads the SSG\'s own `resolved` scope too, and the { handle, redirect } entry form', async () => {
+    // @omega.js/web's data cascade puts `resolved` beside `page`, not inside it:
+    // a page-only lookup resolves nothing on an omega build
+    const socialOf = (socials, platform) => rendererOf({ page: { url: '/' }, resolved: { config: { socials } } })(`{% omega_social "${platform}" %}`);
+    assert.strictEqual(await socialOf({ twitter: 'somiibo' }, 'twitter'), 'https://twitter.com/somiibo');
 
     // The object form names a PROFILE with its handle; where its shortlink
     // redirects is the socials page lane's business, never sameAs's.
-    const objectCtx = makeCtx({
-      page: { url: '/' },
-      resolved: { config: { socials: { spotify: { handle: 'somiibo', redirect: 'https://open.spotify.com/artist/1k6' } } } },
-    });
-    assert.strictEqual(TAGS.omega_social.render(objectCtx, '"spotify"'), 'https://open.spotify.com/user/somiibo');
+    const redirect = 'https://open.spotify.com/artist/1k6';
+    assert.strictEqual(await socialOf({ spotify: { handle: 'somiibo', redirect } }, 'spotify'), 'https://open.spotify.com/user/somiibo');
 
     // Redirect-only (a platform with no URL pattern): nothing to derive.
-    const redirectOnly = makeCtx({ page: { url: '/' }, resolved: { config: { socials: { spotify: { redirect: 'https://open.spotify.com/artist/1k6' } } } } });
-    assert.strictEqual(TAGS.omega_social.render(redirectOnly, '"spotify"'), '');
+    assert.strictEqual(await socialOf({ spotify: { redirect } }, 'spotify'), '');
   });
 
-  test('omega_language resolves english/native names, echoes unknown codes', () => {
-    const context = makeCtx({ lang: 'es' });
+  test('omega_language resolves english/native names, echoes unknown codes', async () => {
+    const render = rendererOf({ lang: 'es' });
 
-    assert.strictEqual(TAGS.omega_language.render(context, '"es"'), 'Spanish');
-    assert.strictEqual(TAGS.omega_language.render(context, '"es", "native"'), 'español');
-    assert.strictEqual(TAGS.omega_language.render(context, 'lang'), 'Spanish');
-    assert.strictEqual(TAGS.omega_language.render(context, '"ZH", "native"'), '中文');
-    assert.strictEqual(TAGS.omega_language.render(context, '"xx"'), 'xx');
+    assert.strictEqual(await render('{% omega_language "es" %}'), 'Spanish');
+    assert.strictEqual(await render('{% omega_language "es", "native" %}'), 'español');
+    assert.strictEqual(await render('{% omega_language lang %}'), 'Spanish');
+    assert.strictEqual(await render('{% omega_language "ZH", "native" %}'), '中文');
+    assert.strictEqual(await render('{% omega_language "xx" %}'), 'xx');
   });
 
-  // the tag prefixes, and that is all it does. Exclusion left with
-  // `translation.exclude`: the include list that replaced it is glob-matched
-  // against the framework's derived exclusions and each page's own stamp, which
-  // only the build's link rewriter can see.
-  test('omega_translation_url prefixes languages, honors default + blog normalization', () => {
-    const siteConfig = {
-      translation: { default: 'en', languages: ['en', 'es', 'fr'] },
-    };
-    const context = makeCtx({ lang: 'es', pageUrl: '/pricing' }, { siteConfig });
+  // The tag prefixes, and that is all it does: which pages translate is the
+  // build's link rewriter's to say, since only it sees the include list and
+  // each page's own stamp.
+  test('omega_translation_url prefixes languages, honors default + blog normalization', async () => {
+    const site = { translation: { default: 'en', languages: ['en', 'es', 'fr'] } };
+    const render = rendererOf({ lang: 'es', pageUrl: '/pricing' }, { site });
 
-    assert.strictEqual(TAGS.omega_translation_url.render(context, '"es", "/pricing"'), '/es/pricing');
-    assert.strictEqual(TAGS.omega_translation_url.render(context, '"en", "/pricing"'), '/pricing');
-    assert.strictEqual(TAGS.omega_translation_url.render(context, '"es", "/"'), '/es');
-    assert.strictEqual(TAGS.omega_translation_url.render(context, '"de", "/pricing"'), '/pricing'); // unavailable -> default
-    assert.strictEqual(TAGS.omega_translation_url.render(context, '"es", "/blog/index.html"'), '/es/blog');
-    assert.strictEqual(TAGS.omega_translation_url.render(context, '"es", "/blog/page/2.html"'), '/es/blog/page/2');
-    assert.strictEqual(TAGS.omega_translation_url.render(context, 'lang, pageUrl'), '/es/pricing');
-    assert.strictEqual(TAGS.omega_translation_url.render(makeCtx({}), ''), '/');
+    assert.strictEqual(await render('{% omega_translation_url "es", "/pricing" %}'), '/es/pricing');
+    assert.strictEqual(await render('{% omega_translation_url "en", "/pricing" %}'), '/pricing');
+    assert.strictEqual(await render('{% omega_translation_url "es", "/" %}'), '/es');
+    assert.strictEqual(await render('{% omega_translation_url "de", "/pricing" %}'), '/pricing'); // unavailable -> default
+    assert.strictEqual(await render('{% omega_translation_url "es", "/blog/index.html" %}'), '/es/blog');
+    assert.strictEqual(await render('{% omega_translation_url "es", "/blog/page/2.html" %}'), '/es/blog/page/2');
+    assert.strictEqual(await render('{% omega_translation_url lang, pageUrl %}'), '/es/pricing');
+    assert.strictEqual(await rendererOf()('{% omega_translation_url %}'), '/');
   });
 
-  test('omega_logo prefixes SVG ids uniquely per instance', () => {
-    const options = { logos: { dir: path.join(FIXTURES, 'logos') } };
-    const context = makeCtx({}, { options });
+  test('omega_logo prefixes SVG ids uniquely per instance', async () => {
+    const render = rendererOf({}, { logos: { dir: path.join(FIXTURES, 'logos') } });
 
-    const first = TAGS.omega_logo.render(context, 'acme');
-    const second = TAGS.omega_logo.render(context, 'acme');
+    const first = await render('{% omega_logo acme %}');
+    const second = await render('{% omega_logo acme %}');
 
     assert.match(first, /id="acme-\d+-grad"/);
     assert.match(first, /url\(#acme-\d+-grad\)/);
@@ -191,15 +168,15 @@ describe('tags', () => {
     assert.notStrictEqual(first, second); // unique prefix per render
 
     // missing logo -> default
-    assert.ok(TAGS.omega_logo.render(context, 'ghost').includes('M320 64'));
+    assert.ok((await render('{% omega_logo ghost %}')).includes('M320 64'));
     // no name -> empty
-    assert.strictEqual(TAGS.omega_logo.render(context, ''), '');
+    assert.strictEqual(await render('{% omega_logo %}'), '');
   });
 
-  test('omega_image builds the picture element (webp sources, max_width, webp=false, external)', () => {
-    const context = makeCtx({ img: '/assets/pic.png' });
+  test('omega_image builds the picture element (webp sources, max_width, webp=false, external)', async () => {
+    const render = rendererOf({ img: '/assets/pic.png' });
 
-    const full = TAGS.omega_image.render(context, '"/assets/pic.png", alt="Hero", class="img-fluid"');
+    const full = await render('{% omega_image "/assets/pic.png", alt="Hero", class="img-fluid" %}');
     assert.ok(full.startsWith('<picture>'));
     assert.ok(full.includes('data-lazy="@srcset /assets/pic-320px.webp" media="(max-width: 320px)" type="image/webp"'));
     assert.ok(full.includes('data-lazy="@srcset /assets/pic.webp" type="image/webp"'));
@@ -208,27 +185,28 @@ describe('tags', () => {
     assert.ok(full.includes('class="img-fluid"'));
     assert.ok(full.includes('data-lazy="@src /assets/pic.png"'));
 
-    const capped = TAGS.omega_image.render(context, '"/assets/pic.png", max_width="640"');
+    const capped = await render('{% omega_image "/assets/pic.png", max_width="640" %}');
     assert.ok(capped.includes('-640px.webp" type="image/webp"'));
     assert.ok(!capped.includes('-1024px'));
 
-    const noWebp = TAGS.omega_image.render(context, '"/assets/pic.png", webp="false"');
+    const noWebp = await render('{% omega_image "/assets/pic.png", webp="false" %}');
+    assert.ok(noWebp.includes('data-lazy="@src /assets/pic.png"'));
     assert.ok(!noWebp.includes('.webp'));
 
-    const external = TAGS.omega_image.render(context, '"https://cdn.com/pic.png", alt="X"');
+    const external = await render('{% omega_image "https://cdn.com/pic.png", alt="X" %}');
     assert.ok(external.startsWith('<img'));
     assert.ok(!external.includes('<picture>'));
     assert.ok(external.includes('loading="lazy"'));
 
     // variable src
-    assert.ok(TAGS.omega_image.render(context, 'img').includes('data-lazy="@src /assets/pic.png"'));
-    assert.strictEqual(TAGS.omega_image.render(makeCtx({}), ''), '');
+    assert.ok((await render('{% omega_image img %}')).includes('data-lazy="@src /assets/pic.png"'));
+    assert.strictEqual(await render('{% omega_image %}'), '');
   });
 
-  test('omega_video builds video element with flag attributes and mime types', () => {
-    const context = makeCtx({});
+  test('omega_video builds video element with flag attributes and mime types', async () => {
+    const render = rendererOf();
 
-    const local = TAGS.omega_video.render(context, '"/assets/demo.mp4", autoplay="true", muted="true"');
+    const local = await render('{% omega_video "/assets/demo.mp4", autoplay="true", muted="true" %}');
     assert.ok(local.startsWith('<div class="lazy-loading" data-lazy-load-container>'));
     assert.ok(local.includes('autoplay\n'));
     assert.ok(local.includes('muted\n'));
@@ -237,16 +215,16 @@ describe('tags', () => {
     assert.ok(local.includes('type="video/mp4"'));
     assert.ok(local.includes('-640px.mp4" media="(max-width: 640px)"'));
 
-    const noControls = TAGS.omega_video.render(context, '"/a.webm", controls="false"');
+    const noControls = await render('{% omega_video "/a.webm", controls="false" %}');
     assert.ok(!noControls.includes('controls'));
     assert.ok(noControls.includes('type="video/webm"'));
 
-    const external = TAGS.omega_video.render(context, '"https://cdn.com/demo.mov"');
+    const external = await render('{% omega_video "https://cdn.com/demo.mov" %}');
     assert.ok(external.includes('type="video/quicktime"'));
     assert.ok(external.includes('data-lazy="@src https://cdn.com/demo.mov"'));
   });
 
-  test('omega_member resolves team docs: name/url/path/image/image-tag/dynamic', () => {
+  test('omega_member resolves team docs: name/url/path/image/image-tag/dynamic', async () => {
     const team = [
       { id: '/team/ian-wieds', url: '/team/ian-wieds', data: { member: { name: 'Ian Wieds', role: 'Founder' } } },
       {
@@ -255,30 +233,30 @@ describe('tags', () => {
         data: { member: { name: 'Sam Okafor', image: 'https://images.example.com/sam.jpg' } },
       },
     ];
-    const context = makeCtx(
+    const render = rendererOf(
       { page: { post: { member: 'ian-wieds' } }, who: 'ian-wieds' },
-      { getCollection: (name) => (name === 'team' ? team : []), siteConfig: { url: 'https://somiibo.com' } }
+      { getCollection: (name) => (name === 'team' ? team : []), site: { url: 'https://somiibo.com' } }
     );
 
-    assert.strictEqual(TAGS.omega_member.render(context, '"ian-wieds"'), 'Ian Wieds');
-    assert.strictEqual(TAGS.omega_member.render(context, '"ian-wieds", "url"'), 'https://somiibo.com/team/ian-wieds');
-    assert.strictEqual(TAGS.omega_member.render(context, '"ian-wieds", "path"'), '/team/ian-wieds');
-    assert.strictEqual(TAGS.omega_member.render(context, '"ian-wieds", "image"'), '/assets/images/team/ian-wieds/profile.jpg');
-    assert.strictEqual(TAGS.omega_member.render(context, '"sam-okafor", "image"'), 'https://images.example.com/sam.jpg', 'explicit member.image beats the team-assets convention');
-    assert.strictEqual(TAGS.omega_member.render(context, '"ian-wieds", "role"'), 'Founder');
-    assert.strictEqual(TAGS.omega_member.render(context, 'who'), 'Ian Wieds'); // variable id
-    assert.strictEqual(TAGS.omega_member.render(context, ''), 'Ian Wieds'); // page.post.member default
+    assert.strictEqual(await render('{% omega_member "ian-wieds" %}'), 'Ian Wieds');
+    assert.strictEqual(await render('{% omega_member "ian-wieds", "url" %}'), 'https://somiibo.com/team/ian-wieds');
+    assert.strictEqual(await render('{% omega_member "ian-wieds", "path" %}'), '/team/ian-wieds');
+    assert.strictEqual(await render('{% omega_member "ian-wieds", "image" %}'), '/assets/images/team/ian-wieds/profile.jpg');
+    assert.strictEqual(await render('{% omega_member "sam-okafor", "image" %}'), 'https://images.example.com/sam.jpg', 'explicit member.image beats the team-assets convention');
+    assert.strictEqual(await render('{% omega_member "ian-wieds", "role" %}'), 'Founder');
+    assert.strictEqual(await render('{% omega_member who %}'), 'Ian Wieds'); // variable id
+    assert.strictEqual(await render('{% omega_member %}'), 'Ian Wieds'); // page.post.member default
 
-    const imageTag = TAGS.omega_member.render(context, '"ian-wieds", "image-tag", class="rounded"');
+    const imageTag = await render('{% omega_member "ian-wieds", "image-tag", class="rounded" %}');
     assert.ok(imageTag.includes('<picture>'));
     assert.ok(imageTag.includes('alt="Ian Wieds"')); // default alt from member name
     assert.ok(imageTag.includes('class="rounded"'));
 
-    assert.strictEqual(TAGS.omega_member.render(context, '"ghost"'), '');
+    assert.strictEqual(await render('{% omega_member "ghost" %}'), '');
   });
 
-  test('omega_post finds docs by id / custom post.id across collections', () => {
-    const posts = [
+  test('omega_post finds docs by id / custom post.id across collections', async () => {
+    const render = rendererOf({ page: {} }, blogOf([
       {
         id: '/posts/2024-01-15-my-slug',
         url: '/blog/my-slug',
@@ -290,38 +268,27 @@ describe('tags', () => {
           post: { id: 1732444329, author: 'rare-ivy', title: 'Custom Title' },
         },
       },
-    ];
-    const context = makeCtx(
-      { page: {} },
-      {
-        getCollection: (name) => (name === 'posts' ? posts : []),
-        getCollectionNames: () => ['posts'],
-        siteConfig: { url: 'https://somiibo.com' },
-      }
-    );
+    ]));
 
-    // UJM posts carry the real title in post.title (Jekyll only had data.title
-    // because it derives one from the filename) — post.title wins when present.
-    assert.strictEqual(TAGS.omega_post.render(context, '"1732444329"'), 'Custom Title'); // custom post.id, default property
-    assert.strictEqual(TAGS.omega_post.render(context, '"my-slug", "url"'), 'https://somiibo.com/blog/my-slug');
-    assert.strictEqual(TAGS.omega_post.render(context, '"my-slug", "date"'), '2024-01-15');
-    assert.strictEqual(TAGS.omega_post.render(context, '"my-slug", "author"'), 'rare-ivy'); // post.post.author wins
-    assert.strictEqual(TAGS.omega_post.render(context, '"my-slug", "categories"'), 'Tech, News');
-    assert.strictEqual(TAGS.omega_post.render(context, '"my-slug", "tags"'), 'a, b');
-    assert.strictEqual(TAGS.omega_post.render(context, '"my-slug", "image"'), '/assets/images/blog/post-1732444329/my-slug.jpg');
+    // A post's own title sits in post.title, and it beats data.title
+    assert.strictEqual(await render('{% omega_post "1732444329" %}'), 'Custom Title'); // custom post.id, default property
+    assert.strictEqual(await render('{% omega_post "my-slug", "url" %}'), 'https://somiibo.com/blog/my-slug');
+    assert.strictEqual(await render('{% omega_post "my-slug", "date" %}'), '2024-01-15');
+    assert.strictEqual(await render('{% omega_post "my-slug", "author" %}'), 'rare-ivy'); // post.post.author wins
+    assert.strictEqual(await render('{% omega_post "my-slug", "categories" %}'), 'Tech, News');
+    assert.strictEqual(await render('{% omega_post "my-slug", "tags" %}'), 'a, b');
+    assert.strictEqual(await render('{% omega_post "my-slug", "image" %}'), '/assets/images/blog/post-1732444329/my-slug.jpg');
 
-    const imageTag = TAGS.omega_post.render(context, '"my-slug", "image-tag"');
+    const imageTag = await render('{% omega_post "my-slug", "image-tag" %}');
     assert.ok(imageTag.includes('alt="Custom Title"')); // post.post.title preferred for alt
 
-    assert.strictEqual(TAGS.omega_post.render(context, '"ghost"'), '');
+    assert.strictEqual(await render('{% omega_post "ghost" %}'), '');
   });
 
-  test('omega_post media contract: explicit post.image wins, image:false renders nothing', () => {
-    // The classy includes honored post.image at the include level while
-    // postImagePath ignored it — every omega_post image-tag consumer (newsflash
-    // layouts) 404'd on remote-hero sample posts. The contract now lives in
-    // the tag, mirroring memberImagePath.
-    const posts = [
+  // The contract lives in the tag, mirroring memberImagePath, so every layout
+  // that renders a post's image honors it
+  test('omega_post media contract: explicit post.image wins, image:false renders nothing', async () => {
+    const render = rendererOf({ page: {} }, blogOf([
       {
         id: '/posts/2026-01-01-remote-hero',
         url: '/blog/remote-hero',
@@ -337,33 +304,24 @@ describe('tags', () => {
         url: '/blog/conventional',
         data: { post: { id: 9000003, title: 'Local' } },
       },
-    ];
-    const context = makeCtx(
-      { page: {} },
-      {
-        getCollection: (name) => (name === 'posts' ? posts : []),
-        getCollectionNames: () => ['posts'],
-        siteConfig: { url: 'https://somiibo.com' },
-      }
-    );
+    ]));
 
-    // Explicit image (remote URL) wins for both properties — image-tag rides
+    // Explicit image (remote URL) wins for both properties: image-tag rides
     // buildImageHtml's external branch (lazy-loaded, no local variants)
-    assert.strictEqual(TAGS.omega_post.render(context, '"remote-hero", "image"'), 'https://images.example.com/hero.jpg');
-    assert.ok(TAGS.omega_post.render(context, '"remote-hero", "image-tag"').includes('data-lazy="@src https://images.example.com/hero.jpg"'));
+    assert.strictEqual(await render('{% omega_post "remote-hero", "image" %}'), 'https://images.example.com/hero.jpg');
+    assert.ok((await render('{% omega_post "remote-hero", "image-tag" %}')).includes('data-lazy="@src https://images.example.com/hero.jpg"'));
 
-    // image: false = deliberately no media — nothing rendered, no 404 bait
-    assert.strictEqual(TAGS.omega_post.render(context, '"no-media", "image"'), '');
-    assert.strictEqual(TAGS.omega_post.render(context, '"no-media", "image-tag"'), '');
+    // image: false = deliberately no media: nothing rendered, no 404 bait
+    assert.strictEqual(await render('{% omega_post "no-media", "image" %}'), '');
+    assert.strictEqual(await render('{% omega_post "no-media", "image-tag" %}'), '');
 
     // No image key → the blog-assets convention stands
-    assert.strictEqual(TAGS.omega_post.render(context, '"conventional", "image"'), '/assets/images/blog/post-9000003/conventional.jpg');
+    assert.strictEqual(await render('{% omega_post "conventional", "image" %}'), '/assets/images/blog/post-9000003/conventional.jpg');
   });
 
   // ─── Option parsing and escaping ───
-  test('omega_image: bare literal options resolve to values, so max_width=640 and webp=false work unquoted', () => {
-    const context = makeCtx({});
-    const html = TAGS.omega_image.render(context, '"/assets/img/hero.png", max_width=640, webp=false');
+  test('omega_image: bare literal options resolve to values, so max_width=640 and webp=false work unquoted', async () => {
+    const html = await rendererOf()('{% omega_image "/assets/img/hero.png", max_width=640, webp=false %}');
 
     // webp=false → no webp sources at all
     assert.ok(!html.includes('.webp'), 'webp sources should be suppressed');
@@ -372,15 +330,13 @@ describe('tags', () => {
     assert.ok(!html.includes('hero-1024px.png'), '1024px source should be capped away');
   });
 
-  test('option parsers are unified: unresolvable unquoted values keep their literal text', () => {
-    const context = makeCtx({});
-    const html = TAGS.omega_image.render(context, '"/assets/img/hero.png", class=hero-img');
+  test('option parsers are unified: unresolvable unquoted values keep their literal text', async () => {
+    const html = await rendererOf()('{% omega_image "/assets/img/hero.png", class=hero-img %}');
     assert.ok(html.includes('class="hero-img"'), 'unresolvable bare value should fall back to its literal text');
   });
 
-  test('caller-supplied attribute values are escaped', () => {
-    const context = makeCtx({ title: 'He said "hi" & left' });
-    const html = TAGS.omega_image.render(context, '"/assets/img/hero.png", alt=title');
+  test('caller-supplied attribute values are escaped', async () => {
+    const html = await rendererOf({ title: 'He said "hi" & left' })('{% omega_image "/assets/img/hero.png", alt=title %}');
     assert.ok(html.includes('alt="He said &quot;hi&quot; &amp; left"'), `alt should be attribute-escaped, got: ${html}`);
     assert.ok(!html.includes('alt="He said "hi"'), 'raw quote must not break out of the attribute');
   });

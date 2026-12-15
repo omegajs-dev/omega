@@ -1,32 +1,12 @@
 /**
- * State-retirement migration ([#434](https://github.com/Omega-JS-Stack/omega/issues/434))
- * — the on-disk half of killing the third bucket. `.omega/state.json` held a
- * durable cache of derived data; that CONTENT is gone. Every fact it carried
- * now lives where it belongs:
+ * State-retirement migration: moves the facts an old `.omega/state.json` cached
+ * to their homes. A provisioned id, or a confirmation nothing can re-check, goes
+ * to config/omega.json5, a secret to the brand .env, and the rest nowhere: an
+ * ensure re-derives it from the platform on the next run.
  *
- *   - a provisioned id or a confirmation nothing can re-check → config/omega.json5
- *   - a secret (the GA Measurement Protocol secrets, the VAPID private key) → the brand .env
- *   - everything else → nowhere: the idempotent ensure re-derives it from the
- *     platform on the next run, which is what it always did with the cache
- *     sitting unused beside it
- *
- * The FILE lives on as the per-machine record home, sectioned per fact kind
- * ([#479](https://github.com/Omega-JS-Stack/omega/issues/479)): `deploy` is
- * the record `@omega.js/devkit/deploy-record` writes on every successful
- * deploy verb, and future record kinds join it as siblings. So this migration
- * owns ONLY the service-keyed sections it retires — every other top-level key
- * is a record it neither reads nor deletes, and a state.json left holding
- * nothing but records is rewritten, not deleted.
- *
- * Unlike its Firestore siblings this migration touches only the brand's own
- * files, so it runs without a service account.
- *
- * Like every migration, a run is an AUDIT until `--execute`:
- *   npx omega manage --migration=state-retirement            # prints the plan, writes nothing
- *   npx omega manage --migration=state-retirement --execute  # performs it
- *
- * Idempotent by construction: the executed run trims (or deletes) the file,
- * so a re-run finds nothing to move and reports a clean no-op.
+ * The FILE lives on as the per-machine record home: `deploy` is the record
+ * `@omega.js/devkit/deploy-record` writes. So this owns ONLY the sections
+ * RETIRED_SECTIONS names; every other key is neither read nor deleted.
  */
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -113,11 +93,9 @@ function planMoves(state, brandConfig = {}) {
   // ── analytics: the measurement id is public config, the Measurement
   //    Protocol secret is a secret — the stream id and URI re-derive ─────────
   for (const [key, stream] of Object.entries(state.analytics?.streams || {})) {
-    // A legacy state file keys the stream by its target DIR (`website`), which
-    // composed straight through would write `targets.website` instead of the
-    // `targets.web` a converted brand declares (#505). A brand that DECLARES
-    // the key is already naming a target with it (`website: { type: 'web' }`
-    // is a legal name now, #886), so only an undeclared key remaps
+    // A legacy state file keys the stream by its target DIR (`website`), while a
+    // converted brand declares `targets.web`. A brand that DECLARES the key is
+    // naming a target with it, so only an undeclared key remaps.
     const declared = brandConfig.targets?.[key];
     const target = declared ? key : (LEGACY_DIR_TARGETS[key] || key);
     // The config path is keyed by NAME, but the .env key is the env schema's
@@ -245,9 +223,10 @@ module.exports = async function ensureStateRetirement(context) {
     };
   }
 
+  const { env = process.env } = options;
   for (const move of envEdits) {
     writeEnvValue(brandRoot, move.env, move.value);
-    process.env[move.env] = move.value;
+    env[move.env] = move.value;
   }
 
   // The machine records outlive the retirement — trim rather than delete when

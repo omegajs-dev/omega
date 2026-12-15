@@ -19,11 +19,6 @@ const POLL_INTERVAL_MS = 500;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function portUp() {
-  const response = await fetch(`http://127.0.0.1:${client.port()}/json/version`).catch(() => null);
-  return Boolean(response && response.ok);
-}
-
 // Every process above `pid` in one snapshot, the nearest first.
 function ancestorsOf(rows, pid) {
   const parents = new Map(rows.map((row) => [row.pid, row.ppid]));
@@ -39,12 +34,13 @@ function ancestorsOf(rows, pid) {
  * it, and the parents that started it, which share its process group. Whatever
  * also started this command is left out: a shell that ran both never ends.
  * @param {number} port - The app's debug port.
+ * @param {object} [options] - `env`, the environment the process readers run in (default: process.env).
  * @returns {Array<{pid: number, command: string, start: string}>} `start` tells a process from a later one given its pid.
  */
-function appProcesses(port) {
-  const holders = readPortHolders(port);
-  const rows = readProcessTable();
-  const groups = readProcessGroups();
+function appProcesses(port, { env } = {}) {
+  const holders = readPortHolders(port, { env });
+  const rows = readProcessTable({ env });
+  const groups = readProcessGroups({ env });
   const ours = new Set([process.pid, ...ancestorsOf(rows, process.pid)]);
 
   const pids = new Set(holders.flatMap((holder) => {
@@ -56,31 +52,32 @@ function appProcesses(port) {
 
   return rows
     .filter((row) => pids.has(row.pid) && !ours.has(row.pid))
-    .map(({ pid, command }) => ({ pid, command, start: readProcessStart(pid) }))
+    .map(({ pid, command }) => ({ pid, command, start: readProcessStart(pid, { env }) }))
     .filter(({ start }) => start !== null);
 }
 
 // True when an app was running and has been quit; false when nothing was up.
-async function quitAndDrain(names, { limit = DRAIN_LIMIT_MS } = {}) {
+async function quitAndDrain(names, { limit = DRAIN_LIMIT_MS, env = process.env } = {}) {
   if (process.platform !== 'darwin') {
     throw new Error('mgr cdp quit/relaunch is macOS-only (osascript)');
   }
 
-  if (!await portUp()) {
+  if (!await client.portUp({ env })) {
     return false;
   }
 
   // Read while the app is up: once it ends, nothing leads from it to what started it.
-  let running = appProcesses(client.port());
+  const port = client.port({ env });
+  let running = appProcesses(port, { env });
   if (running.length === 0) {
-    throw new Error(`could not find the process on the CDP port ${client.port()}, so its end cannot be waited for`);
+    throw new Error(`could not find the process on the CDP port ${port}, so its end cannot be waited for`);
   }
 
   // Real app quit (before-quit handlers run).
   let lastError = null;
   for (const name of names) {
     try {
-      execFileSync('osascript', ['-e', `tell application "${name}" to quit`]);
+      execFileSync('osascript', ['-e', `tell application "${name}" to quit`], { env });
       lastError = null;
       break;
     } catch (error) {
@@ -92,7 +89,7 @@ async function quitAndDrain(names, { limit = DRAIN_LIMIT_MS } = {}) {
   }
 
   for (let i = 0; i < 30; i++) {
-    if (!await portUp()) {
+    if (!await client.portUp({ env })) {
       break;
     }
     await sleep(POLL_INTERVAL_MS);
@@ -102,7 +99,7 @@ async function quitAndDrain(names, { limit = DRAIN_LIMIT_MS } = {}) {
   }
 
   // Port-down is not the processes' end: wait for each of them before returning.
-  const stillRunning = () => running.filter(({ pid, start }) => readProcessStart(pid) === start);
+  const stillRunning = () => running.filter(({ pid, start }) => readProcessStart(pid, { env }) === start);
   const deadline = Date.now() + limit;
   running = stillRunning();
   while (running.length > 0 && Date.now() < deadline) {
@@ -115,8 +112,8 @@ async function quitAndDrain(names, { limit = DRAIN_LIMIT_MS } = {}) {
   return true;
 }
 
-module.exports = async function (options) {
-  const wasRunning = await quitAndDrain(client.appNames(build.getConfig()));
+module.exports = async function ({ env } = {}) {
+  const wasRunning = await quitAndDrain(client.appNames(build.getConfig({ env })), { env });
   console.log(wasRunning ? 'quit running app' : 'app was not running');
 };
 

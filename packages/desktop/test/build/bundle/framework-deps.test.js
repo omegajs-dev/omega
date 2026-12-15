@@ -115,34 +115,26 @@ describe('framework-deps: a consumer bundle resolves framework-declared deps fro
 
   test('bare specifiers (and subpaths) of framework-declared deps resolve from the framework installation', step(async () => {
     const projectRoot = stageHoistedConsumer(SAMPLE);
-    try {
-      const inputs = await compile({ projectRoot, frameworkRoot: FRAMEWORK_ROOT });
-      SAMPLE.forEach((spec) => {
-        assert.strictEqual(bundledFrom(inputs, packageDirFor(spec, FRAMEWORK_ROOT)), true);
-      });
-    } finally {
-      fs.rmSync(projectRoot, { recursive: true, force: true });
-    }
+    const inputs = await compile({ projectRoot, frameworkRoot: FRAMEWORK_ROOT });
+    SAMPLE.forEach((spec) => {
+      assert.strictEqual(bundledFrom(inputs, packageDirFor(spec, FRAMEWORK_ROOT)), true);
+    });
   }));
 
   test("the framework's copy wins over a consumer-declared duplicate, subpaths included", step(async () => {
     const { root, frameworkRoot } = stageConflictInstall();
-    try {
-      const inputs = await compile({ projectRoot: root, frameworkRoot });
-      const built = fs.readFileSync(path.join(root, 'dist', 'entry.bundle.js'), 'utf8');
+    const inputs = await compile({ projectRoot: root, frameworkRoot });
+    const built = fs.readFileSync(path.join(root, 'dist', 'entry.bundle.js'), 'utf8');
 
-      // Both the bare specifier and the subpath land on the framework's nested copy…
-      assert.ok(built.includes('FRAMEWORK_COPY'), `expected ${JSON.stringify(built)} to include ${JSON.stringify('FRAMEWORK_COPY')}`);
-      assert.ok(built.includes('FRAMEWORK_SUBPATH'), `expected ${JSON.stringify(built)} to include ${JSON.stringify('FRAMEWORK_SUBPATH')}`);
-      assert.ok(!built.includes('CONSUMER_COPY'), `expected ${JSON.stringify(built)} not to include ${JSON.stringify('CONSUMER_COPY')}`);
-      assert.ok(!built.includes('CONSUMER_SUBPATH'), `expected ${JSON.stringify(built)} not to include ${JSON.stringify('CONSUMER_SUBPATH')}`);
-      assert.strictEqual(bundledFrom(inputs, path.join(frameworkRoot, 'node_modules', 'dupe-pkg')), true);
+    // Both the bare specifier and the subpath land on the framework's nested copy…
+    assert.ok(built.includes('FRAMEWORK_COPY'), `expected ${JSON.stringify(built)} to include ${JSON.stringify('FRAMEWORK_COPY')}`);
+    assert.ok(built.includes('FRAMEWORK_SUBPATH'), `expected ${JSON.stringify(built)} to include ${JSON.stringify('FRAMEWORK_SUBPATH')}`);
+    assert.ok(!built.includes('CONSUMER_COPY'), `expected ${JSON.stringify(built)} not to include ${JSON.stringify('CONSUMER_COPY')}`);
+    assert.ok(!built.includes('CONSUMER_SUBPATH'), `expected ${JSON.stringify(built)} not to include ${JSON.stringify('CONSUMER_SUBPATH')}`);
+    assert.strictEqual(bundledFrom(inputs, path.join(frameworkRoot, 'node_modules', 'dupe-pkg')), true);
 
-      // …while a dep with no conflict keeps resolving to the single hoisted copy,
-      // shared by the framework and the consumer alike.
-      assert.strictEqual(bundledFrom(inputs, path.join(root, 'node_modules', 'shared-pkg')), true);
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    // …while a dep with no conflict keeps resolving to the single hoisted copy,
+    // shared by the framework and the consumer alike.
+    assert.strictEqual(bundledFrom(inputs, path.join(root, 'node_modules', 'shared-pkg')), true);
   }));
 });

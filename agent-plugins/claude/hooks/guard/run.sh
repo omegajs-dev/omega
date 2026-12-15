@@ -1,18 +1,12 @@
 #!/usr/bin/env bash
-# omega:guard — PreToolUse (Write|Edit) hook
-# The upstream-first boundary ([#452](https://github.com/Omega-JS-Stack/omega/issues/452)):
-# inside a CONSUMER BRAND, an edit to a framework-owned file is refused, because
-# a framework hole filled with a brand patch is a hole every later brand digs
-# again. Two classes, treated differently:
+# omega:guard: PreToolUse (Write|Edit) hook, the upstream-first boundary
+# Inside a CONSUMER BRAND an edit to a framework-owned file is refused:
 #   1. generated or vendored (node_modules, dist, a generated header, the
-#      OMEGA-managed database.rules.json) — hard refusal, no escape hatch; the
-#      message names the real source to edit.
-#   2. shadow copies — a brand file whose path mirrors a file the installed
-#      framework ships through its OVERRIDE LAYER, read from the live install.
-#      Refused with the upstream-first message and two exits: the in-file
-#      `omega:consumer-override:` marker, or OMEGA_CONSUMER_OVERRIDE=1.
-# The monorepo itself is exempt — packages/ is the framework's source and
-# brands/ are the crew's own fixtures. Fails open on anything unexpected.
+#      OMEGA-managed database.rules.json): no escape hatch.
+#   2. a shadow copy of a file the installed framework ships through its OVERRIDE
+#      LAYER. Two exits: the in-file `omega:consumer-override:` marker, or
+#      OMEGA_CONSUMER_OVERRIDE=1.
+# The monorepo itself is exempt. Fails open on anything unexpected.
 
 set -euo pipefail
 
@@ -148,27 +142,10 @@ done
 
 rel_target="${file_path#"$target_root"/}"
 
-# THE lookup table: `<framework>|<consumer prefix, relative to the target
-# root>|<framework root, glob allowed>`. A brand path under the prefix is
-# stripped of it and looked up under the framework root; a hit means the brand
-# file SHADOWS that framework file. ONE row per real override-layer root.
-#   web      the MECHANISM lanes, mirroring src/overrides.js overrideLanes()
-#            (sections, includes, css) plus the engine's layered _layouts:
-#            first-layer-wins, consumer src/ → active theme → base → core.
-#            Sections live in the theme layers only (core ships none), and the
-#            css lane is the one sass resolves by layer.
-#            NOT here, on purpose: src/pages/ is CONTENT — the designed place
-#            for a brand's own copy, so a page is never guarded — and the js
-#            lane has no row at all, because page and layout modules are a
-#            UNION ([#624](https://github.com/Omega-JS-Stack/omega/issues/624),
-#            every layer's file runs) rather than a shadow.
-#   backend  the two lanes that really replace a framework file BY NAME
-#            (src/omega/index.js: a consumer route or schema of the same name
-#            and method replaces the framework's), plus the framework half of
-#            the rules that ships in templates/.
-# desktop and extension ship NO override layer: their src/defaults/ tree is
-# scaffolded once and the brand owns every file in it afterwards, so there is
-# nothing there to shadow.
+# `<framework>|<consumer prefix, relative to the target root>|<framework root,
+# glob allowed>`, one row per real override-layer root (web's mirror
+# overrideLanes()). Absent on purpose: web's src/pages/ and js, and all of
+# desktop and extension. Why: the plugin's README.md § The guard hook.
 SHADOW_ROOTS="
 web|src/_layouts/|core/_layouts/
 web|src/_layouts/|themes/*/_layouts/
@@ -183,14 +160,9 @@ backend|src/schemas/|dist/omega/schemas/
 backend||templates/
 "
 
-# The files the DOCS name as the consumer's own entry, and the seeds a brand
-# owns once the target checks have written them. Exempt by name, never by guesswork:
-#   web      main.scss is theming.md tier 1 and main.js/first-paint.js are the
-#            same REPLACE-with-extend lane in docs/web/index.md — a consumer
-#            file there reaches the framework's through `omega:main`, which is
-#            the documented way to own it.
-#   backend  every seed in templates/ the target checks write once and never again
-#            (src/cli/commands/setup-tests/ in @omega.js/backend heals each).
+# Exempt by name: web's entry files, which the docs hand to the consumer
+# (docs/shared/theming.md, docs/web/index.md), and the backend seeds from
+# templates/, which a brand owns once the target checks have written them.
 case "$framework/$rel_target" in
   web/src/assets/css/main.scss|web/src/assets/js/main.js|web/src/assets/js/first-paint.js)
     exit 0

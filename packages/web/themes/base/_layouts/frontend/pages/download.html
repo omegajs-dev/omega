@@ -337,14 +337,13 @@ bands below keep the reveal lane. {% endcomment %}
             </span>
             <p class="omega-quiet small mb-0">{{ resolved.downloads.coming_soon_mobile.description }}</p>
             <form id="mobile-email-form" class="mobile-email-form" data-form-state="initializing" onsubmit="return false">
-              <label for="mobile-email" class="visually-hidden">Email address</label>
               <div class="omega-dl-store__form">
                 <input
                   type="email"
                   class="form-control"
-                  id="mobile-email"
-                  name="email"
                   placeholder="you@work.com"
+                  aria-label="Email address"
+                  name="email"
                   autocomplete="email"
                   required
                 >

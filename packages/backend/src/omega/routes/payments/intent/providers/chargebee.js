@@ -2,25 +2,23 @@
  * Chargebee intent provider
  * Creates Chargebee Hosted Page sessions for subscription and one-time purchases
  */
+const { instanceEnv } = require('../../../../libraries/env.js');
+
 module.exports = {
   /**
    * Create a Chargebee Hosted Page checkout session
    *
-   * @param {object} options
-   * @param {string} options.uid - User's UID
-   * @param {string} options.orderId - @omega.js/backend order ID (XXXX-XXXX-XXXX)
+   * @param {object} options - Also the user's `uid`, our `orderId` and the request's `ctx`
    * @param {object} options.product - Full product object from config
    * @param {string} options.productId - Product ID from config (e.g., 'premium')
    * @param {string} options.frequency - 'monthly' or 'annually' (subscriptions only)
    * @param {boolean} options.trial - Whether to include a trial period
    * @param {string} options.confirmationUrl - Success redirect URL
    * @param {string} options.cancelUrl - Cancel redirect URL
-   * @param {object} options.ctx - Assistant instance for logging
    * @returns {object} { id, url, raw }
    */
   async createIntent({ uid, orderId, product, productId, frequency, trial, discount, confirmationUrl, cancelUrl, ctx }) {
     const ChargebeeLib = require('../../../../libraries/payment/providers/chargebee.js');
-    ChargebeeLib.init();
 
     const productType = product.type || 'subscription';
     const metaData = ChargebeeLib.buildMetaData(uid, orderId, productType === 'one-time' ? productId : undefined);
@@ -90,6 +88,7 @@ async function createSubscriptionCheckout({ ChargebeeLib, uid, orderId, product,
   ctx.log(`Chargebee subscription checkout: itemPriceId=${itemPriceId}, uid=${uid}, trial=${trial}, coupon=${chargebeeCouponId || 'none'}`);
 
   const result = await ChargebeeLib.request('/hosted_pages/checkout_new_for_items', {
+    env: instanceEnv(ctx.omega),
     method: 'POST',
     body: params,
   });
@@ -128,6 +127,7 @@ async function createOneTimeCheckout({ ChargebeeLib, uid, orderId, product, prod
   ctx.log(`Chargebee one-time checkout: amount=${amountCents}, productId=${productId}, uid=${uid}, coupon=${chargebeeCouponId || 'none'}`);
 
   const result = await ChargebeeLib.request('/hosted_pages/checkout_one_time_for_items', {
+    env: instanceEnv(ctx.omega),
     method: 'POST',
     body: params,
   });
@@ -137,21 +137,12 @@ async function createOneTimeCheckout({ ChargebeeLib, uid, orderId, product, prod
 
 /**
  * Resolve or create a Chargebee coupon for a discount code
- * Uses a deterministic ID so the same code always maps to the same coupon
  *
- * A code is percent-based or amount-based, and Chargebee spells the second one
- * `discount_type: 'fixed_amount'` with `discount_amount` in the currency's MINOR
- * unit (cents — the same unit this file's one-time `charges.amount` uses) plus the
- * `currency_code` it applies in. The two shapes carry different ids so a code can
- * never collide with the other form, and the percent id is byte-identical to what
- * it has always been, so coupons already live in a brand's site keep resolving
- * ([#239](https://github.com/Omega-JS-Stack/omega/issues/239)).
- *
- * Verified against the params the API is asked to create, not against Chargebee:
- * live-provider verification is a Stage 3 item, the same trust level as the rest
- * of this provider ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+ * The id is deterministic, so the same code always finds the same coupon. Never change
+ * its form: coupons live in a brand's Chargebee site would stop resolving.
  */
 async function resolveChargebeeCoupon(ChargebeeLib, discount, ctx) {
+  const env = instanceEnv(ctx.omega);
   const isAmount = discount.amount > 0;
   const currency = (ctx.omega?.config?.payment?.currency || 'USD').toUpperCase();
   const couponId = isAmount
@@ -160,7 +151,7 @@ async function resolveChargebeeCoupon(ChargebeeLib, discount, ctx) {
 
   try {
     // Check if coupon already exists
-    await ChargebeeLib.request(`/coupons/${couponId}`, { method: 'GET' });
+    await ChargebeeLib.request(`/coupons/${couponId}`, { env, method: 'GET' });
     ctx.log(`Chargebee coupon exists: ${couponId}`);
     return couponId;
   } catch (e) {
@@ -172,6 +163,7 @@ async function resolveChargebeeCoupon(ChargebeeLib, discount, ctx) {
 
   // Create the coupon
   await ChargebeeLib.request('/coupons', {
+    env,
     method: 'POST',
     body: {
       id: couponId,

@@ -1,17 +1,12 @@
 /**
  * Test: the request + headers lines the request pipeline logs.
  *
- * The user projection closed one half of this leak; the request itself was the
- * other. Both log lines were handed the RAW channels, and every credential the
- * authenticator reads arrives on one of them: an API key rides
- * `Authorization: Bearer <api.privateKey>`, the admin key rides its own header,
- * an ID token rides the `__session` cookie, and the payload lanes are
- * `data.apiKey` / `data.authenticationToken`. So an API-key request wrote a
- * live credential into Cloud Logging before the route ever ran.
+ * Every credential the authenticator reads arrives on one of these two channels: an API
+ * key in `Authorization: Bearer <api.privateKey>`, the admin key in its own header, an
+ * ID token in the `__session` cookie, and `data.apiKey` / `data.authenticationToken` in
+ * the payload. Logged raw, each one is a live credential in Cloud Logging.
  *
- * The redaction is pure (a headers/data object in, a copy out), so it runs here
- * directly. The wiring half is proven by the emulator: every authenticated
- * route suite still round-trips green through these same two lines.
+ * The redaction is pure (a headers/data object in, a copy out), so it runs here directly.
  */
 const redaction = require('../../dist/omega/helpers/log-redaction.js');
 const assert = require('node:assert/strict');

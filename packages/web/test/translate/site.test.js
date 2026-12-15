@@ -10,8 +10,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { stripVTControlCharacters } = require('node:util');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, applyEnv, captureConsole, escapeRegex, stubModule } = require('@omega.js/web/test');
-const { withoutCI } = require('../../dist/vendor/devkit/test/without-ci.js');
+const { describe, test, mkTmp, ownEnv, captureConsole, escapeRegex, stubModule } = require('@omega.js/web/test');
+const { CI_FLAGS } = require('../../dist/vendor/devkit/ci.js');
 const { webTarget } = require('../lib/web-target.js');
 
 const { translateSite } = require('../../dist/translate/index.js');
@@ -24,8 +24,8 @@ const { hashKey, CONTROL } = require('../../dist/vendor/devkit/translate/index.j
 // points at a packaged root that does not exist. packaged-defaults.test.js owns
 // that lane.
 const NO_PACKAGED = path.join(mkTmp('omega-packaged-'), 'absent');
-// A runner makes every pass cache-only, so a case that expects live calls runs with the CI flags lifted.
-const translate = (options) => withoutCI(() => translateSite({ packagedRoot: NO_PACKAGED, ...options }));
+// A runner makes every pass cache-only, so a case that expects live calls reads an env with no CI flag.
+const translate = (options) => translateSite({ packagedRoot: NO_PACKAGED, env: ownEnv(CI_FLAGS), ...options });
 
 const PAGE = (title, body, prefix = '') => `<!doctype html><html lang="en" dir="ltr"${prefix ? ` data-omega-path-prefix="${prefix}"` : ''}><head>
 <title>${title}</title>
@@ -489,11 +489,11 @@ describe('translate', () => {
     assert.ok(!locs.includes('https://mini.co/es') && !locs.includes('https://mini.co/ar'), 'an untranslated copy is never listed');
   });
 
-  test('translateSite: on a runner (CI set, no cachedOnly) the pass is cache-only', async (t) => {
+  test('translateSite: on a runner (CI set, no cachedOnly) the pass is cache-only', async () => {
     const { root, dist } = stage();
-    t.after(applyEnv({ CI: 'true' }));
 
     const stats = await translateSite({
+      env: ownEnv({ CI: 'true' }),
       root, outDir: dist, config: CONFIG, packagedRoot: NO_PACKAGED,
       logger: { log: () => {}, warn: () => {}, error: () => {} },
       send: async () => { throw new Error('a runner must never call the provider'); },
@@ -516,14 +516,13 @@ describe('translate', () => {
     const sdkPath = require.resolve('@anthropic-ai/claude-agent-sdk', { paths: [path.dirname(require.resolve('../../dist/vendor/devkit/translate/index.js'))] });
     let sdkCalls = 0;
     t.after(stubModule(sdkPath, { query: () => (async function* () { sdkCalls++; yield { type: 'result', subtype: 'error_during_execution', result: 'a runner must never call the provider' }; })() }));
-    t.after(applyEnv({ CI: 'true' }));
     const captured = captureConsole(t, ['warn']);
     t.mock.method(process, 'exit', (code) => { throw new Error(`the command exited ${code}`); });
     const cwd = process.cwd();
     t.after(() => process.chdir(cwd));
     process.chdir(root);
 
-    assert.strictEqual(await translateCommand({ logFile: false }), undefined, 'a cold page on a runner is a warning, never a failing exit');
+    assert.strictEqual(await translateCommand({ logFile: false, env: ownEnv({ CI: 'true' }) }), undefined, 'a cold page on a runner is a warning, never a failing exit');
 
     const warnings = captured.map((line) => stripVTControlCharacters(line));
     assert.strictEqual(sdkCalls, 0, 'a runner never calls the provider');

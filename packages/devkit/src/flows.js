@@ -1,19 +1,12 @@
 /**
- * Interactive terminal flows — browser-open and wait/poll loops, TTY-safe
- * like prompt.js. omega-manager's terminal-utils ported: openBrowserAndPoll
- * drives the "do something in a browser, poll the API until it shows up"
- * onboarding flows; pollWithSpinner is the wait half on its own; withSpinner
- * wraps a slow call in a live spinner.
+ * Interactive terminal flows: browser-open and wait/poll loops, TTY-safe like
+ * prompt.js. Without a TTY nothing prompts and nothing draws: openBrowserAndPoll
+ * prints the URL and skips, pollWithSpinner polls quietly (or skips when
+ * manualOnly), withSpinner prints one line.
  *
- * Degradation without a TTY (CI, company-mode children, node --test):
- * nothing prompts, nothing draws — openBrowserAndPoll prints the URL and
- * skips; pollWithSpinner polls quietly (or skips when manualOnly);
- * withSpinner prints one line instead of animating.
- *
- * Test seams: streams ride prompt.js's setPromptStreams (keypresses in,
- * spinner + prompt output out — real keystrokes, no mocks), and
- * setBrowserOpener(fn) replaces the platform browser launcher so tests
- * never open a real browser.
+ * Test seams: streams ride prompt.js's setPromptStreams, and
+ * setBrowserOpener(fn) replaces the browser launcher so tests never open a real
+ * browser. Each flow takes `env` (default `process.env`) in its options.
  */
 const { spawn } = require('node:child_process');
 const readline = require('node:readline');
@@ -31,13 +24,13 @@ function setBrowserOpener(fn) {
   _opener = fn || null;
 }
 
-function platformOpener(url) {
+function platformOpener(url, { env = process.env } = {}) {
   const [command, args] = process.platform === 'darwin' ? ['open', [url]]
     : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]]
     : ['xdg-open', [url]];
 
   return new Promise((resolve) => {
-    const child = spawn(command, args, { stdio: 'ignore', detached: true });
+    const child = spawn(command, args, { stdio: 'ignore', detached: true, env });
     child.once('spawn', () => {
       child.unref();
       resolve(true);
@@ -52,10 +45,12 @@ function platformOpener(url) {
  * the user clicks it themselves).
  *
  * @param {string} url - URL to open
+ * @param {Object} [options]
+ * @param {Object} [options.env] - The launcher's environment (default: process.env)
  * @returns {Promise<boolean>} - Whether a browser launch was started
  */
-function openBrowser(url) {
-  return (_opener || platformOpener)(url);
+function openBrowser(url, options) {
+  return (_opener || platformOpener)(url, options);
 }
 
 /**
@@ -65,13 +60,14 @@ function openBrowser(url) {
  * @param {Function} fn - Async function to execute
  * @param {Object} [options]
  * @param {string} [options.indent] - Indentation prefix
+ * @param {Object} [options.env] - What isInteractive reads (default: process.env)
  * @returns {any} - Result of fn()
  */
 async function withSpinner(message, fn, options = {}) {
-  const { indent = '      ' } = options;
+  const { indent = '      ', env } = options;
   const { output } = getPromptStreams();
 
-  if (!isInteractive()) {
+  if (!isInteractive({ env })) {
     output.write(`${indent}${message}...\n`);
     return fn();
   }
@@ -90,24 +86,20 @@ async function withSpinner(message, fn, options = {}) {
     return await fn();
   } finally {
     clearInterval(interval);
-    output.write('\r' + ' '.repeat(70) + '\r');
+    output.write(`\r${' '.repeat(70)}\r`);
   }
 }
 
 /**
- * Poll until a condition is met, with a spinner and keyboard controls
- * (ENTER = check now — or "I'm done" when manualOnly; S = skip waiting).
- *
- * Without a TTY there are no keys and no spinner: manualOnly returns
- * skipped immediately (nobody can press ENTER), API-checked polls run
- * quietly on the interval.
- *
+ * Poll until a condition is met, with a spinner and keyboard controls (ENTER = check
+ * now, or "I'm done" when manualOnly; S = skip waiting). Without a TTY: see the header.
  * @param {Object} options
  * @param {Function} options.check - Async () => { done: boolean, result?: any, error?: string }
  * @param {number} [options.intervalMs] - Interval between checks (default: 10000)
  * @param {string} [options.message] - Message to display while waiting
  * @param {string} [options.indent] - Indentation prefix
  * @param {boolean} [options.manualOnly] - No API check available; just wait for ENTER
+ * @param {Object} [options.env] - What isInteractive reads (default: process.env)
  * @returns {Promise<{ success: boolean, result?: any, error?: string, skipped?: boolean }>}
  */
 async function pollWithSpinner(options) {
@@ -117,12 +109,13 @@ async function pollWithSpinner(options) {
     message = 'Waiting',
     indent = '        ',
     manualOnly = false,
+    env,
   } = options;
 
   const { input, output } = getPromptStreams();
 
   // Non-interactive: no keys, no spinner
-  if (!isInteractive()) {
+  if (!isInteractive({ env })) {
     if (manualOnly) {
       output.write(`${indent}${chalk.dim('⊘ Non-interactive — cannot wait for manual confirmation')}\n`);
       return { success: false, skipped: true };
@@ -185,7 +178,7 @@ async function pollWithSpinner(options) {
 
   const cleanup = () => {
     clearInterval(spinnerInterval);
-    output.write('\r' + ' '.repeat(70) + '\r');
+    output.write(`\r${' '.repeat(70)}\r`);
     // Only remove OUR keypress listener (inquirer manages its own)
     input.removeListener('keypress', keypressHandler);
     input.setRawMode?.(false);
@@ -250,25 +243,13 @@ async function pollWithSpinner(options) {
 }
 
 /**
- * Print instructions + a URL, open the browser (Enter-gated), and poll
- * until the condition is met. The core onboarding-flow shape: "create the
- * thing in this dashboard; I'll wait until I can see it via the API."
- *
- * Without a TTY the URL is printed and the flow returns skipped.
- *
- * The open is gated behind Enter — the ONE synonymous walkthrough gate
- * (prompt.js enterToOpenMessage); skipping the step happens at the poll
- * via (s), never by declining the open.
- *
- * @param {Object} options
+ * Print instructions + a URL, open the browser (Enter-gated), and poll until the
+ * condition is met. A step is skipped at the poll via (s), never by declining the open.
+ * @param {Object} options - `check`, `intervalMs`, `indent`, `manualOnly` and `env` as pollWithSpinner takes them
  * @param {string} options.url - URL to open
  * @param {string} options.promptMessage - What needs to be done there
  * @param {string} [options.label] - What the Enter gate calls the page
  * @param {string} options.waitMessage - Message shown while polling
- * @param {Function} [options.check] - Async condition (see pollWithSpinner)
- * @param {number} [options.intervalMs] - Poll interval (default: 10000)
- * @param {string} [options.indent] - Indentation prefix
- * @param {boolean} [options.manualOnly] - No API check; wait for ENTER
  * @returns {Promise<{ success: boolean, result?: any, error?: string, skipped?: boolean }>}
  */
 async function openBrowserAndPoll(options) {
@@ -281,20 +262,21 @@ async function openBrowserAndPoll(options) {
     intervalMs = 10000,
     indent = '        ',
     manualOnly = false,
+    env,
   } = options;
 
   const { output } = getPromptStreams();
 
   output.write(`\n${indent}${promptMessage}\n${indent}URL: ${chalk.cyan(url)}\n\n`);
 
-  if (!isInteractive()) {
+  if (!isInteractive({ env })) {
     output.write(`${indent}${chalk.dim('⊘ Non-interactive — skipping browser open + poll')}\n`);
     return { success: false, skipped: true };
   }
 
-  await input({ message: enterToOpenMessage(label) });
+  await input({ message: enterToOpenMessage(label), env });
 
-  const opened = await openBrowser(url);
+  const opened = await openBrowser(url, { env });
   if (!opened) {
     output.write(`${indent}${chalk.dim("(couldn't launch a browser — open the URL above manually)")}\n`);
   }
@@ -305,6 +287,7 @@ async function openBrowserAndPoll(options) {
     message: waitMessage,
     indent,
     manualOnly,
+    env,
   });
 }
 

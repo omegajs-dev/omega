@@ -1,44 +1,14 @@
 /**
- * pack-local: make a tree's `file:` dependencies installable somewhere else
- * ([#872](https://github.com/Omega-JS-Stack/omega/issues/872)).
+ * pack-local: make a tree's `file:` dependencies installable somewhere else, where
+ * only what travels with it resolves. It stages an INSTALL ROOT in place: each LOCAL
+ * package packed into `<dir>/omega_modules/*.tgz`, every manifest naming one
+ * respelled, the lockfile regenerated. `restore()` undoes it, a FAILING stage too.
  *
- * A remote install can only resolve what travels with it: a dependency spelled
- * `file:../../../../packages/web` resolves to nothing on a runner or inside
- * Cloud Build, and an install that runs `npm ci` also demands a
- * package-lock.json matching the uploaded shape.
- *
- * This stages an INSTALL ROOT in place: packs each LOCAL package the install
- * needs into `<dir>/omega_modules/*.tgz` (npm pack runs the package's own
- * prepare, so the tarball always reflects current source), respells every
- * manifest that names one, and regenerates the lockfile against that shape.
- * `restore()` puts each touched manifest and the lockfile back verbatim and
- * removes the tarball folder, and a FAILING stage restores before it throws,
- * so a stopped deploy never leaves a half-staged tree.
- *
- * `dir` is any install root: a brand root with workspaces, a standalone target,
- * or a backend's generated functions folder. What gets packed is three things,
- * not one:
- *
- *   1. the outside-the-dir `file:` deps of `<dir>/package.json` AND of every
- *      workspace member manifest (npm resolves the whole workspace on any
- *      install, so one linked member breaks the install of a clean one). Each
- *      manifest's spec is respelled relative to ITSELF.
- *   2. transitively, each packed package's own @omega.js runtime deps that
- *      resolve through a node_modules SYMLINK. @omega.js/client is a real
- *      runtime dependency of @omega.js/backend, never vendored and unpublished
- *      under the publish latch, so packing only the framework left the lock
- *      regen asking the registry for it (404, no deploy, #331). Those are
- *      redirected by an `overrides` entry on the ROOT manifest, npm honoring
- *      overrides at the install root only.
- *   3. the overrides the ENCLOSING workspace root carries, when `dir` is itself
- *      inside a staged tree. A member installed on its own is its own install
- *      root, so an override it inherited has to travel with it.
- *
- * A spec that already points at a `.tgz` is COPIED, never packed again: that is
- * the SECOND HOP, where the runner stages a target out of the snapshot it was
- * handed and the sources are a machine away. It is also what makes the module
- * idempotent, a staged dir spelling every local dep inside itself and therefore
- * collecting nothing on a re-stage.
+ * Packed: the `file:` deps of the root and every workspace member; their linked
+ * @omega.js runtime deps, redirected by `overrides` on the ROOT manifest (npm honors
+ * them there only); and the overrides an ENCLOSING workspace root carries. A `.tgz`
+ * spec is COPIED: the runner stages out of a snapshot, with no sources to pack.
+ * The contract: docs/shared/deploys.md.
  */
 
 // Libraries
@@ -145,12 +115,9 @@ function enclosingWorkspaceRoot(dir) {
 }
 
 /**
- * Every local package the install must carry, and where each one is named.
- *
- * Two shapes ride together: an ENTRY is one place a manifest names a package
- * (respelled in place, or redirected by an override on the root), and a SOURCE
- * is the package itself (packed or copied exactly once, however many entries
- * name it).
+ * Every local package the install must carry, and where each one is named. An
+ * ENTRY is one place a manifest names a package (respelled there, or redirected by
+ * an override on the root); a SOURCE is the package itself, packed or copied once.
  *
  * @param {object} options - Options.
  * @param {string} options.dir - The install root being staged.
@@ -242,10 +209,11 @@ function collectTargets({ dir, manifests }) {
  *   generated functions folder.
  * @param {Function} [options.log] - One line per step (silent by default).
  * @param {object} [options.stop] - The hearStop of the deploy this is one step of.
+ * @param {object} [options.env] - The environment npm runs in and is found on (default: process.env).
  * @returns {Promise<{ staged: string[], restore: Function }>} The packed names,
  *   and the restore that puts the tree back exactly as it was found.
  */
-async function stageLocalPackages({ dir, log = () => {}, stop }) {
+async function stageLocalPackages({ dir, log = () => {}, stop, env = process.env }) {
   const root = path.resolve(dir);
   const lockPath = path.join(root, 'package-lock.json');
   const stagingPath = path.join(root, STAGING_DIR);
@@ -312,7 +280,7 @@ async function stageLocalPackages({ dir, log = () => {}, stop }) {
 
       const output = await runProgram(
         `npm pack --pack-destination "${stagingPath}" --foreground-scripts=false`,
-        { cwd: source.from, stdio: ['ignore', 'pipe', 'pipe'], ownGroup: true, stop },
+        { cwd: source.from, stdio: ['ignore', 'pipe', 'pipe'], ownGroup: true, stop, env },
       );
 
       const filename = String(output).trim().split('\n').pop().trim();
@@ -354,7 +322,7 @@ async function stageLocalPackages({ dir, log = () => {}, stop }) {
     // dir's lock, never an enclosing workspace root's).
     log(`  ${chalk.dim('→')} Regenerating package-lock.json for the staged shape...`);
     jetpack.remove(lockPath);
-    await regenerateLockfile({ root, stop });
+    await regenerateLockfile({ root, stop, env });
   } catch (error) {
     // Loud and clean: the deploy stops here, and the tree goes back exactly as
     // it was rather than sitting half-staged.

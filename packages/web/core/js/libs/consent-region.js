@@ -1,36 +1,18 @@
 /**
- * Which consent regime this visitor gets
- * ([#383](https://github.com/Omega-JS-Stack/omega/issues/383)).
+ * Which consent regime this visitor gets, off the browser's own timezone, so no
+ * network call runs before consent exists (docs/shared/analytics.md, Consent).
  *
- * Two tiers, and the browser's own timezone picks between them — no network
- * call, no IP lookup, nothing to consent to before consent exists. GDPR/ePrivacy
- * regions get real OPT-IN (no provider script loads until the visitor accepts);
- * everywhere else gets opt-out (scripts load, the banner informs, Customize
- * still turns them off).
+ * The opt-in tier is a STRICT ROSTER: `Europe/*` plus the zones below. A country
+ * joins only when its law is VERIFIED to require opt-in consent for tracking
+ * cookies. Quebec's does, but America/Montreal is an ALIAS of America/Toronto.
  *
- * The opt-in tier is a STRICT ROSTER, not a continent. A country joins only
- * when its law GENUINELY requires opt-in consent for tracking cookies and we
- * have verified that; when in doubt, it stays out and gets opt-out. The roster
- * is `Europe/*` — the EEA, the UK, and Turkey (Europe/Istanbul, KVKK), which
- * rides the prefix for free — plus the named zones below.
- *
- * Some countries cannot be expressed at all: Quebec's Law 25 is real, but
- * America/Montreal is an ALIAS of America/Toronto, so opting Quebec in would
- * opt Ontario in too. No zone of its own, no entry.
- *
- * A timezone we cannot place is opt-in. That is the only safe direction: a
- * wrong "opt-out" loads a tracker on someone the law protects, while a wrong
- * "opt-in" just asks a question first.
- *
- * Pure — the timezone is an argument, so every branch is testable without a
- * browser (and so a dev override can force a region).
+ * A timezone we cannot place is opt-in, the only safe direction: a wrong
+ * "opt-out" loads a tracker on someone the law protects.
  */
 
 // The roster's zones outside the `Europe/` prefix, grouped by the country (and
-// the law) that puts them here. Lowercased, because zone names are matched
-// case-INSENSITIVELY: `Intl` accepts `europe/berlin`, so a case-sensitive
-// prefix test would read a real European zone as unplaceable — and here that is
-// the expensive direction to be wrong in.
+// the law) that puts them here. Lowercased, because `Intl` accepts any casing
+// (`europe/berlin`), so zone names are matched case-INSENSITIVELY.
 const OPT_IN_ZONES = new Set([
   // EEA reach outside Europe/: Iceland, Spain's Canaries, Portugal's islands.
   'atlantic/reykjavik', // Iceland (EEA)

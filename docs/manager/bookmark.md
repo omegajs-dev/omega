@@ -15,14 +15,14 @@ unpacked at `chrome://extensions` (`npx omega build --target=extension` at the `
 One operation, `sync`: start the WebSocket server the extension auto-connects to (it retries
 every 5s), send one `OMEGA_BOOKMARK_SYNC` message, and wait for the extension's ack.
 
-Link sources are the brand's own config and state, so groups with unmet inputs are simply
+Link sources are the brand's own config, so groups with unmet inputs are simply
 absent — a brand with no analytics ids gets no Analytics folder. Deployed Cloud Function names
 (for per-function log links) come from a `gcloud` shell-out whose every failure — no gcloud, no
 auth, no project — just means "no function links".
 
 ## Config and credentials
 
-None of its own: everything is derived from the brand's existing config and state.
+None of its own: everything is derived from the brand's existing config.
 
 ## Gotchas
 

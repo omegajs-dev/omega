@@ -113,11 +113,10 @@ function runMigration(root, options = {}) {
   const { jekyll, ujm, files: legacySources } = readLegacyConfigs(root);
   const omegaPath = path.join(root, 'config', 'omega.json5');
   const sources = legacySources.map((file) => path.relative(root, file));
-  // The legacy guard runs FIRST, and stays first: a root that still carries
-  // _config.yml / ultimate-jekyll-manager.json is MID-conversion — the
-  // omega.json5 beside (or above) it is an earlier partial run or the brand
-  // layer, and the legacy sources are the truth to convert from. Probing for a
-  // converted config before this check would skip those roots forever.
+  // The legacy guard stays FIRST: a root that still carries _config.yml or
+  // ultimate-jekyll-manager.json is MID-conversion, and those sources are the
+  // truth to convert from. Probing for a converted omega.json5 before this check
+  // would skip those roots forever.
   if (options.brandRoot) {
     // Inside a brand the root config is the one home of the conversion; the
     // target's own config/omega.json5 is its override layer, left alone.
@@ -133,16 +132,10 @@ function runMigration(root, options = {}) {
       report.config = { ...where, skipped: true };
     }
   } else if (!jekyll && !ujm) {
-    // Pre-converted is the fleet-standard order, not a failure
-    // ([#297](https://github.com/Omega-JS-Stack/omega/issues/297)): the brand
-    // root's omega.json5 lands first and the target's UJM configs are gone before
-    // migrate ever runs, so the config step is DONE and the codemods below are
-    // the rest of the job. Only a root with neither legacy configs NOR a
-    // resolvable omega.json5 is genuinely broken.
-    //
-    // The omega.json5 the loadConfig contract resolves for this root: its own
-    // file, else its brand root's (a target inside a brand monorepo rides the
-    // brand config alone — the local-layer file is optional there).
+    // Pre-converted is a normal state, not a failure: the config step is DONE and
+    // the codemods below are the rest of the job. Only a root with no legacy
+    // config and no resolvable omega.json5, its own or its brand root's, is
+    // broken.
     const converted = resolveConfigPath(root) || findBrandConfigPath(root);
     // Whether that config LOADS is the brand-root run's to judge, once after
     // the walk: a target leg reports its own files only.
@@ -210,15 +203,10 @@ function runMigration(root, options = {}) {
   // ---- 5. Retired suites (reported, never rewritten: the omega repo's converter moves a defineCases suite, a hand rewrite the rest)
   report.legacyTests = collectLegacyTests(root);
 
-  // ---- 6. Dependency resolution (#600): a bare require that only the legacy
-  // FLAT install answered. Reported with the fix, never installed. The scan is
-  // devkit's, shared with @omega.js/backend's own migrate; what web adds is its
-  // BUNDLER ALIASES, the specifiers the build resolves for the consumer,
-  // subpaths included ([index.md](../../../../docs/web/index.md): `__main_assets__/*`
-  // to the core layer, `__theme__/*` to the active theme, `@omega.js/client` to
-  // the client package). None is a dependency a consumer may declare, since
-  // installing `@omega.js/client` beside the framework is a SECOND client
-  // runtime, so naming them would hand the report a fix that breaks the project.
+  // ---- 6. Dependency resolution: a bare require that only the legacy FLAT
+  // install answered, reported with the fix, never installed. The BUNDLER ALIASES
+  // are excluded: installing `@omega.js/client` beside the framework is a SECOND
+  // client runtime, so naming one would report a fix that breaks the project.
   report.bareRequires = collectBareRequires(root, { aliases: [...BUNDLER_ALIASES, LEGACY_PACKAGE] });
 
   return report;

@@ -11,6 +11,10 @@ export default ({ config }) => ({
   accounts: [
     { id: 'notes-owner', uid: '_test-notes-owner', email: '_test.notes-owner@{domain}', properties: {} },
     { id: 'notes-other', uid: '_test-notes-other', email: '_test.notes-other@{domain}', properties: {} },
+    { id: 'rules-owner', uid: '_test-rules-owner', email: '_test.rules-owner@{domain}', properties: {} },
+    { id: 'rules-other', uid: '_test-rules-other', email: '_test.rules-other@{domain}', properties: {} },
+    { id: 'mcp-owner', uid: '_test-mcp-owner', email: '_test.mcp-owner@{domain}', properties: {} },
+    { id: 'mcp-other', uid: '_test-mcp-other', email: '_test.mcp-other@{domain}', properties: {} },
   ],
 
   // Seed fixtures into the freshly-flushed emulator, after accounts are created.

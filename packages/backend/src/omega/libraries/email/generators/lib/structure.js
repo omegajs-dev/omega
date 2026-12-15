@@ -1,28 +1,12 @@
 /**
- * Newsletter structure generator — AI authors the copy + section layout.
+ * Newsletter structure generator: the AI authors the copy and the section layout.
  *
- * The schema and AI prompt are NOT fixed here. Each template owns what content
- * it needs and how the AI should write it (template.schema, template.buildPrompt).
- * This module merges the template's contract with the universal base contract
- * (subject, preheader, signoff, citations — things the shell always renders),
- * dispatches the AI call, and normalizes the result.
+ * The schema and the prompt are NOT fixed here: each template owns them
+ * (template.schema, template.buildPrompt), since one universal shape gives every
+ * layout the same content. So a cached structure only fits the template that made
+ * it: switching templates means a new AI call (docs/backend/marketing-campaigns.md).
  *
- * Why template-owned schemas:
- *   - Different aesthetics demand fundamentally different content. A "Field
- *     Report" template wants bylines + data callouts + dispatch-style prose; a
- *     "Postcard" template wants a hand-written note + image caption. Forcing
- *     them through one universal `{title, body, cta}` shape produces lookalike
- *     output regardless of layout.
- *   - The template knows what it's going to render — let it ask for that.
- *
- * Trade-off: theme-only iteration (skipping the AI step on re-runs) only works
- * within the same template. Switching templates means a new AI call, because
- * the cached structure won't match the new template's schema. That's correct
- * behavior — different templates produce different content.
- *
- * Provider defaults to OpenAI (structured JSON output is more reliable on GPT
- * via JSON schema). Can be overridden per-brand via
- * `marketing.newsletter.content.provider.structure`.
+ * OpenAI is the default provider because its JSON-schema output is more reliable.
  */
 const { resolveNewsletterTemplate: resolveTemplate } = require('./templates/index.js');
 
@@ -121,10 +105,6 @@ function defaultBuildPrompt({ brand, newsletterConfig, sources }) {
 
 /**
  * Generate the newsletter structure from a list of sources.
- *
- * The active template controls the schema and the AI prompt. This function
- * is a generic dispatcher: it resolves the template, merges schemas, asks
- * the template to build the prompt, calls the AI, and normalizes the result.
  *
  * @param {object} args
  * @param {Array<object>} args.sources - Newsletter source records (id, subject, ai: { headline, summary, takeaways })

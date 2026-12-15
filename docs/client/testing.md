@@ -1,6 +1,8 @@
 # Testing
 
-@omega.js/client's suites run on the kit's runner (`workkit test`), one process per file. There is no browser and no jsdom: a hand-rolled setup file stands in for the browser globals the modules touch, and every suite drives the real modules from `src/` (or the built `dist/` where it pins the shipped output). The suite shape (`describe`, `test`, `before` and `after` from the door `@omega.js/devkit/test`, checks through `node:assert/strict` taken from Node) and the pipeline the package sits in are in [docs/shared/testing.md](../shared/testing.md).
+- @omega.js/client's suites run on the kit's runner (`workkit test`), one process per file.
+- **A case that touches the browser runs the real client in a real Chrome page of its own**, and checks in Node. No suite builds a `window`, a `document` or an element.
+- How a page case is written is [testing.md § A page case](../shared/testing.md#a-page-case), and what a suite may replace is [§ Allowed stand-ins](../shared/testing.md#allowed-stand-ins). The suite shape and the pipeline the package sits in are in the same file.
 
 ## Running tests
 
@@ -12,49 +14,64 @@ npm test -- --filter=<text>           # only the cases whose name holds the text
 node test/runtime/storage.test.js     # one file, run on its own
 ```
 
-`npm test` is `npm run prepare && workkit test`: the build first (some suites read `dist/`), then the kit's runner over `test/`, each `*.test.js` file in its own process, so a suite's module-scope state never reaches the next file. The run prints to the terminal and writes no log file. A file run on its own with `node` runs its cases right there, since they are Node's own `describe` and `test`.
+- `npm test` is `npm run prepare && workkit test`: the build first (some suites read `dist/`), then the kit's runner over `test/`.
+- The run prints to the terminal and writes no log file. A file run on its own with `node` runs its cases right there.
+- Where Chrome is not installed, the page cases skip with that reason, and so does every later case of the same file. So a file's plain Node cases sit above its page cases.
+- The suites on the Firebase emulators skip where the firebase CLI or a JVM is missing, naming it.
 
 ## The layout
 
 | File | What it is |
 |---|---|
-| `test/**/*.test.js` | The suites, in folders named for what they test ([the rule](../shared/testing.md#mirrored-suite-shape)): each registers its cases in one `describe` block, asserting through `node:assert/strict` |
-| `test/lib/setup.js` | The browser globals, set on load: every suite that touches them requires it right after the door (`require('../lib/setup.js')`), and `test/lib/helpers.js` requires it too. They are plain objects (`window` with `location`, `screen`, `matchMedia` and in-memory `localStorage`/`sessionStorage`; a minimal `document`; `navigator` with `clipboard` and an inert `serviceWorker`; `URL`, `URLSearchParams`, `self`). A window `addEventListener` call is recorded in `global.__omegaListeners.window`. It exports `makeDocument()`, a fresh document keeping its own `listeners`: a case that changes the page builds one and hands it in (`new Omega(doc)`, `createFeedPoller({ doc })`) |
-| `test/lib/helpers.js` | The shared harness (below). It requires `setup.js` itself, so a suite that loads it has the globals |
+| `test/**/*.test.js` | The suites, in folders named for what they test ([the rule](../shared/testing.md#mirrored-suite-shape)), checking through `node:assert/strict` |
+| `test/lib/door.js` | The door every page suite requires at its top, and no other: devkit's own words, plus `casePage`, `clientPage`, `PAGE_CONFIG` and `SRC` (the package's `src/`) |
+| `test/lib/page-omega.js` | The one `Omega` a page holds, not yet initialized. A `call` is handed it as `omega` |
+| `test/lib/emulator.js` | `startFirebase(name)`: a suite file's own Auth and Firestore emulators, and the pages whose SDK talks to them |
+| `test/lib/page/*.js` | Page modules: what a suite's cases share inside the page, loaded by name |
 
-## The shared Omega instance
+- A suite with nothing in it for a browser takes `@omega.js/devkit/test` and stays on Node: the pure modules, the source pins, and `runtime/request`, which asks a real server on a loopback port.
 
-`test/lib/helpers.js` exports `TEST_CONFIG` (a config with `environment: 'testing'`, Firebase and Sentry off), `setPathPrefix(prefix)` (stamps the base path on `<html>` and returns the undo), and the four functions behind the one instance a suite shares:
-
-- `createOmega(doc?)`: imports `src/index.js` and builds a fresh `Omega` on `doc` (the global document when none is given; a suite that changes the page hands in its own `makeDocument()`).
-- `getOmega()`: returns that instance.
-- `clearStorage()`: empties `localStorage` and `sessionStorage`.
-- `disposeOmega()`: clears the version-check interval `initialize()` arms, which would otherwise hold the process open.
-
-Every suite that requires the helper wires all three hooks the same way:
+## A page with the client in it
 
 ```js
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
-require('../lib/setup.js');
-const { getOmega, TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('../lib/helpers.js');
-
-const beforeEachHook = clearStorage;
+const { describe, test, clientPage, PAGE_CONFIG } = require('../lib/door.js');
 
 describe('storage', () => {
-  before(() => createOmega());
-  after(() => disposeOmega());
-
-  test('Storage Module > should set and get values', async () => {
-    await beforeEachHook();
-    // ...
+  test('a value comes back from the path it was set at', async () => {
+    const { call } = await clientPage({ config: PAGE_CONFIG });
+    const value = await call(({ omega }) => {
+      omega.storage.set('user.profile.name', 'John Doe');
+      return omega.storage.get('user.profile.name');
+    });
+    assert.strictEqual(value, 'John Doe');
   });
 });
 ```
 
-`before` builds the instance once before the first case, `after` disposes it after the last, and each case opens by clearing storage. A suite that calls `getOmega().initialize(TEST_CONFIG)` does it in its own run-once hook at the top of the cases that need it.
+- **`clientPage({ config, modules, stubs, ...casePage options })`** opens the case's page with the client loaded, and calls `omega.initialize(config)` when a config is named. It answers what `casePage` answers.
+- **`PAGE_CONFIG`** turns off every service that starts requests or timers of its own. A case spreads it and names what it needs: `{ ...PAGE_CONFIG, environment: 'production' }`.
+- Every page starts with empty storage and cookies, and closes when its case ends, so no hook clears or disposes anything.
+- An error a case raises in its page on purpose needs the page's own `preventDefault()` on it, since one outside a `call` fails the case.
+
+## A signed-in page
+
+```js
+const { startFirebase, onEmulator } = require('../lib/emulator.js');
+
+describe('the signed-in account', onEmulator(), () => {
+  let firebase;
+  before(async () => { firebase = await startFirebase('my-suite'); });
+  after(() => firebase?.stop());
+  // firebase.account({ doc }), firebase.page({ modules, routes })
+});
+```
+
+- `account({ doc })` signs up an account of the case's own, with its `users/{uid}` document. `seed`, `disable` and `remove` change what the server holds.
+- `page(options)` is a `clientPage` booted on these emulators: the real Firebase SDK runs in it, and each of its calls is handed on from Node.
+- A route the case names takes that one call's place, for an answer the emulator never gives (a server fault, an expired token).
 
 ## See also
 
-- [docs/devkit/index.md](../devkit/index.md) § Test modules: the door `@omega.js/devkit/test`
-- [docs/shared/testing.md](../shared/testing.md): the tiered pipeline and the two runners
+- [docs/devkit/index.md](../devkit/index.md#test-modules-srctest): the door `@omega.js/devkit/test` and the modules `casePage` is built on
+- [docs/shared/testing.md](../shared/testing.md): the tiered pipeline

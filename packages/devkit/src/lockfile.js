@@ -1,25 +1,12 @@
 /**
- * lockfile: regenerate an install root's OWN package-lock.json
- * ([#938](https://github.com/Omega-JS-Stack/omega/issues/938)).
- *
- * ONE helper for its three callers: the pack step (`pack-local`, the staged
- * shape), `omega i local` (`linkLocalPackages`) and `omega i live`
- * (`restoreRegistrySpecs`).
- *
- * Two things a plain `npm install` gets wrong here, and this answers both:
- *   - `--prefix` makes npm treat `root` as the install root. Without it, npm in
- *     a directory that is itself a WORKSPACE of an outer root (every in-repo
- *     brand, under the omega monorepo's `brands/*`) climbs to that outer root
- *     and writes ITS lockfile, leaving the brand's own untouched.
- *   - npm KEEPS a locked link whose target's version satisfies a registry spec,
- *     so a lock from the local era (`link: true` into a checkout already at the
- *     published number) would survive the flip. Every @omega.js entry the
- *     deploy gate would refuse (`brandLockfileDrift`) is dropped first, with its
- *     link target, so npm resolves those afresh and keeps every other pin.
- *   - npm also honors a STALE path entry, a folder the lock names that is no
- *     longer on disk (a renamed target), and re-creates whatever link its
- *     dependencies declare. Those entries go first, with everything under them
- *     and every `node_modules/` link pointing into them.
+ * lockfile: regenerate an install root's OWN package-lock.json, around three
+ * things a plain `npm install` gets wrong:
+ *   - in a directory that is a WORKSPACE of an outer root (an in-repo brand), npm
+ *     climbs and writes THAT root's lockfile; `--prefix` pins it to `root`;
+ *   - npm KEEPS a locked link whose target's version satisfies a registry spec, so
+ *     every @omega.js entry the deploy gate would refuse is dropped first;
+ *   - npm honors a STALE path entry (a folder the lock names that is not on disk)
+ *     and re-creates the links it declares, so those go first too.
  *
  * Transactional: a failed npm run writes the lock back byte for byte.
  */
@@ -121,9 +108,10 @@ function pruneLockfile({ root, log }) {
  * @param {string} options.root - The install root whose lock is regenerated.
  * @param {function} [options.log] - Line sink (silent when omitted).
  * @param {object} [options.stop] - The hearStop of the run this is one step of.
+ * @param {object} [options.env] - The environment npm runs in and is found on (default: process.env).
  * @returns {Promise<void>}
  */
-async function regenerateLockfile({ root, log, stop }) {
+async function regenerateLockfile({ root, log, stop, env = process.env }) {
   const lockPath = path.join(root, 'package-lock.json');
   const original = jetpack.exists(lockPath) === 'file' ? jetpack.read(lockPath) : null;
 
@@ -139,7 +127,7 @@ async function regenerateLockfile({ root, log, stop }) {
   try {
     await safeInstall(
       `npm install --package-lock-only --ignore-scripts --no-audit --no-fund --prefix "${prefix}"`,
-      { log: false, config: { cwd: prefix, stop } },
+      { log: false, config: { cwd: prefix, stop }, env },
     );
   } catch (error) {
     if (original !== null) jetpack.write(lockPath, original);

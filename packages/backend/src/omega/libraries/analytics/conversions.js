@@ -1,43 +1,21 @@
 /**
- * Server-side conversion delivery — the ONE place a backend event reaches an ad
- * platform ([#385](https://github.com/Omega-JS-Stack/omega/issues/385), stage D
- * of [#302](https://github.com/Omega-JS-Stack/omega/issues/302)).
+ * Server-side conversion delivery: the ONE place a backend event reaches an ad
+ * platform. Callers speak the canonical names and params of `@omega.js/analytics`'
+ * catalog; its adapters own every native name and payload shape, so the backend and
+ * the browser cannot drift. Here live the three HTTP transports.
  *
- * Callers speak CANONICAL: one event name from `@omega.js/analytics`' catalog and
- * its canonical params. Every native name and payload shape comes from that
- * package's adapters, so the backend and the browser cannot drift — the catalog
- * is the SSOT for both. What lives here is the part a browser has no use for:
- * the three HTTP transports (GA4 Measurement Protocol, Meta Conversions API,
- * TikTok Events API) and the match data they carry.
+ * Delivery is NON-BLOCKING and never throws at its caller: a payment webhook or a
+ * user creation must never fail because an ad platform did.
  *
- * The name is checked against the catalog FIRST — an entry nobody knows is a
- * typo, and it says so once rather than reading like three deliberate
- * non-mappings. Then one fire walks the browser facade's own steps per provider,
- * plus the environment gate a server has to carry itself:
- *   1. consent — the order's/user's `trackingConsent` snapshot gates the category
- *   2. adapter — the catalog mapping, or null when the provider has none
- *      (`subscription_plan_change` and `trial_lapse` are GA4-only by catalog design)
- *   3. environment — only PRODUCTION reaches a platform; anywhere else the
- *      resolved fire is blocked and says so ([#464](https://github.com/Omega-JS-Stack/omega/issues/464))
- *   4. transport — the platform's HTTP API, fire-and-forget, errors isolated
- *
- * Delivery is NON-BLOCKING and never throws at its caller: a payment webhook or
- * a user creation must never fail because an ad platform did.
- *
- * Google enhanced conversions PROPER (the Google Ads API, uploading hashed
- * identifiers against a gclid) is a FUTURE platform file — it is a different API,
- * a different credential and a different consent story. v1 is GA4 Measurement
- * Protocol carrying the campaign params and gclid as event params.
+ * Contract: docs/shared/analytics.md.
  */
 const fetch = require('wonderful-fetch');
 const { ANALYTICS_PROVIDERS, analyticsProvider } = require('@omega.js/config/analytics-providers');
 const env = require('../env.js');
 
-// @omega.js/analytics is a private workspace package: in the monorepo the bare
-// specifier resolves via the workspace link (and the prepare-package vendor hook
-// rewrites it in dist/), but src/ ships in the tarball UNREWRITTEN and the test
-// corpus deep-requires it in consumers — so fall back to the copy vendored into
-// dist/, which sits at the same depth from both trees.
+// @omega.js/analytics is a private workspace package: the bare name resolves in the
+// monorepo, and prepare rewrites it in dist/. Where it resolves nowhere, fall back
+// to the copy vendored into dist/, which sits at the same depth from both trees.
 let adapters;
 let entryFor;
 try {
@@ -79,33 +57,25 @@ function resolveTrackingConsent(trackingConsent) {
 
 /**
  * Deliver one canonical event to every provider that maps it.
- *
  * @param {object} options
  * @param {string} options.event - The canonical event name (a catalog entry).
  * @param {object} [options.params] - The canonical params for that event.
- * @param {object} [options.attribution] - The flat attribution context (match-data.js).
- * @param {object} [options.identity] - The identity block (match-data.js buildIdentity).
+ * @param {object} [options.attribution] - From match-data.js, as is `options.identity`.
  * @param {object|null} [options.trackingConsent] - The consent snapshot that rode the payload.
- * @param {string[]} [options.providers] - Restrict the fire to these providers. For a
- *   `placement: 'both'` event whose halves do not all deduplicate — the caller names
- *   the providers THIS half owns. Absent = every provider the catalog maps.
+ * @param {string[]} [options.providers] - The ones THIS half of a `both` event owns; absent = all.
  * @param {string} options.eventId - The platform dedupe id for this fire.
- * @param {object} options.ctx - The route/event context (logging + GA4's request data).
- * @param {object} options.omega - The Omega instance (config + the GA4 helper).
- * @returns {object[]} One `{ provider, outcome }` per provider — for logs and tests.
+ * @param {object} options.omega - The Omega instance; `options.ctx` is the route/event context.
+ * @returns {object[]} One `{ provider, outcome }` per provider, for logs and tests.
  */
 function deliverConversion({ event, params = {}, attribution = {}, identity = {}, trackingConsent = null, providers = null, eventId, ctx, omega }) {
   const granted = resolveTrackingConsent(trackingConsent);
   const context = { attribution: attribution };
   const results = [];
 
-  // A name the catalog does not know reaches every adapter and resolves to null
-  // in each — indistinguishable, per-provider, from a real event a provider
-  // deliberately does not map (`subscription_plan_change` on Meta). So a typo
-  // in a canonical name would stop reporting revenue and say nothing about it.
-  // It gets its OWN outcome and one loud line, and it still never throws: a
-  // webhook that has already taken the customer's money must not die on a
-  // misspelling.
+  // An unknown name would resolve to null in every adapter, just like an event a
+  // provider deliberately does not map, so a typo would silently stop reporting
+  // revenue. It gets its OWN outcome and one loud line, and never throws: a webhook
+  // that has already taken the money must not die on a misspelling.
   if (!entryFor(event)) {
     ctx.error(`deliverConversion: [unknown canonical event] ${event} — not in the catalog; nothing sent (event_id=${eventId})`);
 
@@ -145,15 +115,10 @@ function deliverConversion({ event, params = {}, attribution = {}, identity = {}
     // matched on is the question a dev run is asking.
     const match = matchSummary(provider, { descriptor, identity, eventId });
 
-    // ONLY production reaches a platform. An emulator boot seeds personas, every
-    // seeded account fired the server half of `sign_up`, and Meta DELIVERED dozens
-    // of fake registrations to the brand's live pixel — a dev run polluting real ad
-    // data ([#464](https://github.com/Omega-JS-Stack/omega/issues/464)). The gate is
-    // the one `@omega.js/monitoring` and the Measurement Protocol helper already
-    // use: any NON-production environment (development OR testing), intentional
-    // `!isProduction()`. It sits AFTER the resolve so the dev trace still names
-    // which providers would have fired, and with what — a blocked send is
-    // information, not silence, so each one says so on its own line.
+    // ONLY production reaches a platform: an emulator boot seeds accounts, and each
+    // would fire a fake `sign_up` into the brand's live ad data. `!isProduction()` is
+    // intentional (development AND testing). It sits AFTER the resolve so the dev
+    // trace still names which providers would have fired, and with what.
     if (!ctx.isProduction()) {
       ctx.log(`deliverConversion [${provider}]: ${event} blocked (dev) — nothing sent (event_id=${eventId})`);
       results.push({ provider, outcome: 'blocked (dev)', descriptor, match });
@@ -202,25 +167,9 @@ function sendGoogle({ descriptor, identity, ctx, omega }) {
 // ---------------------------------------------------------------------------
 
 /**
- * Build the Conversions API body for one descriptor.
- *
- * `user_data` is the match block: the adapter has already put `fbc`/`fbp` there,
- * and the identity block fills the rest — every parameter Meta's
- * customer-information reference accepts, hashed by Meta's own rule for each
- * ([#577](https://github.com/Omega-JS-Stack/omega/issues/577)). `event_id` is
- * Meta's DEDUPLICATION key — a browser event with the same name and id is
- * counted once.
- *
- * `action_source` is `website` unless the catalog's mapping named another one:
- * a renewal, a recovered payment and a trial converting are billed by the
- * provider with nobody on the site, and Meta's own enum has `system_generated`
- * for exactly that ([#498](https://github.com/Omega-JS-Stack/omega/issues/498)).
- *
- * `event_source_url` is the page the conversion is credited to — the attribution
- * touch's url, which the descriptor carries when the touch had one
- * ([#497](https://github.com/Omega-JS-Stack/omega/issues/497)). A webhook has no
- * page of its own, so an order with no touch sends no key at all.
- *
+ * Build the Conversions API body for one descriptor. `event_id` is Meta's
+ * DEDUPLICATION key: a browser event with the same name and id is counted once.
+ * `event_source_url` is the attribution touch's; with no touch the key is not sent.
  * https://developers.facebook.com/docs/marketing-api/conversions-api
  *
  * @param {object} options
@@ -253,22 +202,18 @@ function buildMetaBody({ descriptor, identity, eventId }) {
     userData.client_user_agent = identity.userAgent;
   }
 
-  // The rest of Meta's customer-information set — fn ln ct st zp country db ge —
-  // already normalized and hashed by Meta's own table
-  // (`match-data.js`, [#577](https://github.com/Omega-JS-Stack/omega/issues/577)).
-  // Keyed in Meta's vocabulary at the source, so nothing is re-mapped here and
-  // a parameter is added in exactly one place.
+  // The rest of Meta's customer-information set (fn ln ct st zp country db ge), already
+  // normalized, hashed and keyed in Meta's own names by the table in match-data.js,
+  // the one place a parameter is added.
   Object.assign(userData, identity.meta);
 
   const event = {
     event_name: descriptor.name,
     event_time: Math.floor(Date.now() / 1000),
     event_id: eventId,
-    // WHERE the conversion happened, a field Meta requires and asks be accurate.
-    // `website` is the default because that is where a person converts; the
+    // WHERE the conversion happened, a field Meta requires and asks be accurate. The
     // catalog overrides it per event for the charges a card takes with nobody
-    // present, which Meta's enum calls `system_generated`
-    // ([#498](https://github.com/Omega-JS-Stack/omega/issues/498)).
+    // present (a renewal), which Meta's enum calls `system_generated`.
     action_source: descriptor.actionSource || 'website',
     user_data: userData,
     custom_data: descriptor.payload,
@@ -301,27 +246,10 @@ function sendMeta({ descriptor, identity, eventId, ctx, omega }) {
 // ---------------------------------------------------------------------------
 
 /**
- * Build the Events API body for one descriptor.
- *
- * The `/event/track/` endpoint speaks Events API 2.0, where the match block is
- * ONE FLAT `data[].user` object: the hashed email, phone and external id, the
- * `ttclid`/`ttp` the adapter put in `userData`, and the request pair. The v1.2
- * nesting this used to build (`context.user`, `context.ad.callback`,
- * `context.ip`, `context.user_agent`) is not a synonym — TikTok reads none of
- * it, so a body in the old shape matched nobody while looking accepted
- * ([#482](https://github.com/Omega-JS-Stack/omega/issues/482)). The phone's key
- * moved with it: `phone_number` in v1.2, `phone` in 2.0.
- *
- * `page` (the url + referrer of the conversion) is 2.0's other data-item member,
- * and it is the attribution touch's: a server conversion arrives from a payment
- * webhook or an auth trigger and has no page of its own, so the touch's is the
- * only URL it can honestly claim ([#497](https://github.com/Omega-JS-Stack/omega/issues/497)).
- * The descriptor carries it only when the touch did — an order with no touch
- * sends no `page`, because an invented one is worse than an absent one. Meta's
- * body takes the same url as its `event_source_url`.
- *
+ * Build the Events API 2.0 body for one descriptor. Never the v1.2 nesting
+ * (`context.user`): TikTok accepts it and reads none of it. `page` is the
+ * attribution touch's; with no touch the key is not sent.
  * https://business-api.tiktok.com/portal/docs?id=1771100865818625
- *
  * @param {object} options
  * @param {object} options.descriptor - The resolved provider descriptor.
  * @param {object} options.identity - The identity block (match-data.js).
@@ -374,11 +302,8 @@ function buildTikTokBody({ descriptor, identity, eventId, pixelCode }) {
   }
 
   return {
-    // The DESTINATION is named at the top level, and TikTok validates it there
-    // first: the id used to ride as `data[].pixel_code`, so every live fire came
-    // back `{"code":40002,"message":"Invalid value for event_source_id: not a
-    // valid string."}` while the pixel id sat correctly in config the whole time
-    // ([#465](https://github.com/Omega-JS-Stack/omega/issues/465)).
+    // The DESTINATION is named at the top level, never as `data[].pixel_code`: TikTok
+    // validates it here first and refuses the fire (code 40002) without it.
     event_source: 'web',
     event_source_id: pixelCode,
     data: [event],

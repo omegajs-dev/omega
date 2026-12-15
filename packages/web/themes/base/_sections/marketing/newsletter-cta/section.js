@@ -47,12 +47,10 @@ export default (el, { omega }) => {
     await warmup();
     const recaptchaToken = await getRecaptchaToken('newsletter_signup');
 
-    // A thrown error runs FormManager's own catch: it shows the error alert
-    // AND restores the ready state so the visitor can retry. Swallowing the
-    // error here would let FormManager run its success path (reset +
-    // disabled + "Subscribed!") on a failed submit. Single attempt on
-    // purpose — reCAPTCHA tokens are single-use, so a retry would resend a
-    // consumed token; the restored form IS the retry path.
+    // Never swallow the error here: FormManager's own catch shows the alert and
+    // restores the form, and without a throw it would say "Subscribed!" on a
+    // failed submit. Single attempt on purpose: a reCAPTCHA token is single-use,
+    // so the restored form IS the retry path.
     try {
       await omega.request('/omega/marketing/contact', {
         method: 'POST',

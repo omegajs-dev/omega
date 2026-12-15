@@ -50,6 +50,7 @@ module.exports = async function ensureSites(context) {
       },
       intervalMs: 5000,
       indent: '        ',
+      env: options.env,
     });
 
     if (result.success && result.result) {

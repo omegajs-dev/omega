@@ -1,43 +1,10 @@
 /**
- * Testing-mode email capture — the sink `Transactional.send()` writes to instead
- * of handing an email to SendGrid.
+ * Testing-mode email capture: the sink `Transactional.send()` writes to instead of
+ * handing an email to SendGrid, and the TEST helpers that read it back
+ * (docs/backend/email-system.md § The testing-mode capture).
  *
- * Outside extended mode nothing proved an email was sent: every caller gated
- * ITSELF on `ctx.isTesting()`, so a broken welcome email or a broken order
- * receipt failed no test. The gate now lives in the mailer, past `build()` — the
- * brand, the recipients, the template data and the MJML render all run for real,
- * and what would have gone to SendGrid is RECORDED here.
- *
- * ## The store: a JSONL file beside `.temp/test-mode.json`
- *
- * `<projectDir>/.temp/test-emails.jsonl`, one JSON record per line. Chosen over a
- * test-only Firestore collection because a test drives the mailer from three
- * different places and only a file serves all three:
- *   - the emulator's function worker (a route, a trigger, a cron) — another process
- *     entirely from the test runner, which is why an in-memory array cannot work,
- *   - the test-runner process itself (`ctx.email.send()` in a case),
- *   - a plain-node case with no emulator at all (the transition handlers, driven
- *     directly) — which has no Firestore to read a `_test/emails` collection out of.
- *
- * It also costs nothing else: no security rules, no index, no seeded cleanup lane,
- * and `.temp/` is already the gitignored transient directory every OMEGA consumer
- * project carries (same home as `test-mode.json`, same resolution).
- *
- * Append-safety across those processes rides on POSIX `O_APPEND`: a single write
- * under `PIPE_BUF` (4096 bytes) lands whole, so two processes appending never
- * interleave a line. `LINE_LIMIT` keeps every record inside that bound by trimming
- * the summary — the one field that can grow.
- *
- * ## Reading it from a test
- *
- *   const capture = require('<dist>/test/utils/email-capture.js');
- *
- *   capture.clearCaptured(omega);            // before the act
- *   await http.as('...').post('...');          // the act
- *   const sent = capture.readCaptured(omega); // [{ to, template, subject, summary, sendAt }]
- *
- * `readCaptured()` / `clearCaptured()` are TEST helpers — nothing in the framework's
- * public surface exports them, exactly like `test-mode-file.js`.
+ * The store is a FILE, `<projectDir>/.temp/test-emails.jsonl`, because the emulator's
+ * worker and the test runner are two processes, and a plain-node case has no Firestore.
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
@@ -87,32 +54,6 @@ function resolveProjectDir(omega) {
   }
 
   return path.dirname(omega.cwd);
-}
-
-/**
- * Whether this send is captured rather than delivered.
- *
- * The ONE gate. Testing mode captures; extended mode (`TEST_EXTENDED_MODE`) is the
- * lane that deliberately sends real mail and is left exactly as it was; production
- * and development always deliver.
- *
- * Read per call (never cached) because the test command flips `TEST_EXTENDED_MODE`
- * on a RUNNING emulator through `.temp/test-mode.json`.
- *
- * A ctx that cannot answer `isTesting()` is a PROGRAMMER error and throws: every
- * real ctx forwards the call to the Omega instance, and the only other outcome a fallback
- * could produce here is "not testing", i.e. handing a test's email to SendGrid.
- * The gate never fails toward delivering real mail.
- *
- * @param {object} ctx - The route/handler context
- * @returns {boolean}
- */
-function isCapturing(ctx) {
-  if (!ctx || typeof ctx.isTesting !== 'function') {
-    throw new Error('email-capture: ctx has no isTesting() — the capture gate refuses to guess, because guessing wrong delivers real mail');
-  }
-
-  return !!ctx.isTesting() && !process.env.TEST_EXTENDED_MODE;
 }
 
 /**
@@ -241,7 +182,6 @@ module.exports = {
   LINE_LIMIT,
   getCaptureFilePath,
   resolveProjectDir,
-  isCapturing,
   summarize,
   recordCaptured,
   readCaptured,

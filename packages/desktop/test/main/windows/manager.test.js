@@ -103,45 +103,6 @@ describe('window-manager (main)', () => {
       assert.strictEqual(focused, false);
     });
 
-    test('OMEGA_TEST_SHOW=1 opts out: windows surface normally (opacity 1)', step(() => {
-      const { BrowserWindow } = require('electron');
-      const { withEnv } = require('../../../dist/vendor/devkit/test/with-env.js');
-
-      let facts;
-      try {
-        facts = withEnv({ OMEGA_TEST_SHOW: '1' }, () => {
-          const stealth = omega.windows._isStealth();
-
-          // This probe exercises the real non-stealth _surface branch WITHOUT
-          // stealing the developer's keyboard focus mid-run. Two activation
-          // paths have to be neutralized (measured on macOS): dock.show() in
-          // _ensureDockVisible, avoided by pre-flipping the policy to 'regular', and win.show(), declined by focusable:false.
-          if (process.platform === 'darwin') {
-            require('electron').app.setActivationPolicy('regular');
-          }
-          const probe = new BrowserWindow({ show: false, width: 120, height: 80, x: 0, y: 0, focusable: false });
-          omega.windows._surface(probe, 'visible-probe');
-
-          const shown = { stealth, visible: probe.isVisible(), opacity: probe.getOpacity() };
-          probe.destroy();
-          return shown;
-        });
-      } finally {
-        // Restore the launch-time activation suppression for the rest of the run.
-        if (process.platform === 'darwin') {
-          require('electron').app.dock.hide();
-        }
-      }
-
-      // Flag removed → stealth is back on for the rest of the run.
-      return { ...facts, stealthAfter: omega.windows._isStealth() };
-    }), ({ stealth, visible, opacity, stealthAfter }) => {
-      assert.strictEqual(stealth, false);
-      assert.strictEqual(visible, true);
-      assert.strictEqual(opacity, 1);
-      assert.strictEqual(stealthAfter, true);
-    });
-
     test('trafficLightPosition passes through to the BrowserWindow (mac)', step(async () => {
       if (process.platform !== 'darwin') {
         return undefined; // trafficLightPosition is a macOS-only BrowserWindow option
@@ -222,5 +183,36 @@ describe('window-manager (main)', () => {
         omega._allowQuit = false;
       }
     }), (value) => assert.strictEqual(value, true));
+  });
+
+  // An app of its own: the predicate reads the process per window, and this case tells it to show for good.
+  inApp('main', ({ test, omega }) => {
+    test('OMEGA_TEST_SHOW=1 opts out: windows surface normally (opacity 1)', () => {
+      const { app, BrowserWindow } = require('electron');
+      const { applyEnv } = require('../../../dist/vendor/devkit/test/with-env.js');
+
+      const stealthBefore = omega.windows._isStealth();
+      applyEnv({ OMEGA_TEST_SHOW: '1' });
+      const stealth = omega.windows._isStealth();
+
+      // This probe exercises the real non-stealth _surface branch WITHOUT
+      // stealing the developer's keyboard focus mid-run. Two activation
+      // paths have to be neutralized (measured on macOS): dock.show() in
+      // _ensureDockVisible, avoided by pre-flipping the policy to 'regular', and win.show(), declined by focusable:false.
+      if (process.platform === 'darwin') {
+        app.setActivationPolicy('regular');
+      }
+      const probe = new BrowserWindow({ show: false, width: 120, height: 80, x: 0, y: 0, focusable: false });
+      omega.windows._surface(probe, 'visible-probe');
+
+      const facts = { stealthBefore, stealth, visible: probe.isVisible(), opacity: probe.getOpacity() };
+      probe.destroy();
+      return facts;
+    }, ({ stealthBefore, stealth, visible, opacity }) => {
+      assert.strictEqual(stealthBefore, true);
+      assert.strictEqual(stealth, false);
+      assert.strictEqual(visible, true);
+      assert.strictEqual(opacity, 1);
+    });
   });
 });

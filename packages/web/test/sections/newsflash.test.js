@@ -14,6 +14,7 @@ const { describe, test, writeTree } = require('@omega.js/web/test');
 
 const { collectSectionAssets } = require('../../dist/sections.js');
 const { buildSite, buildWith: sharedBuildWith, miniData, BARE } = require('../lib/build.js');
+const { assertEmailNamedByAria } = require('../lib/email-field.js');
 const { THEMES_DIR, BASE_THEME } = require('../lib/web-target.js');
 
 const nfData = { ...miniData, theme: { id: 'newsflash' } };
@@ -205,6 +206,12 @@ describe('sections-newsflash', () => {
     // get (the fork is deleted; scss owns the big-read look).
     assert.ok(home.includes('omega-cta'), 'base cta band through the section');
     assert.ok(home.includes('omega-ink-panel'), 'the band rides the ink panel scss restyles');
+  });
+
+  test('the rail\'s email input is named by its aria-label, with no label pointing at it', async () => {
+    const pages = await buildWith(nfData);
+
+    assertEmailNamedByAria(pages.get('/about'), '#signup form'); // the fixture page that rides the index layout
   });
 
   test('a home with no posts: no desks band, and a signup band under the #signup buttons', async () => {

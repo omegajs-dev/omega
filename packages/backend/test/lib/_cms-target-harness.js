@@ -1,26 +1,26 @@
 /**
  * Shared harness for the CMS target-path cases.
  *
- * The technique: the REAL route handlers, against a REAL composed brand config
- * (written to disk and read back through the backend loader, so the target
- * overlay rules apply), with only the two external sinks doubled: the express
- * response `respond()` writes to, and GitHub's HTTP API. Everything the cases
- * assert (which target a request resolves to, the path a commit lands at, the
- * workflow a publish dispatches) is composed by the route itself.
+ * The REAL route handlers run on a REAL Omega booted on the brand's own config (staged
+ * on disk and read back through the backend loader) and a real Context, with only the
+ * external sinks doubled: the `res` the route answers on, and GitHub's API.
  *
- * GitHub is doubled at `globalThis.fetch`, the seam Octokit resolves per call:
- * a real write would need a token, a network, and a repo to litter, and that is
- * exactly the "would destroy the run" case a stub is for. The double RECORDS
- * every call, so the request Octokit would have sent is the assertion.
+ * GitHub is doubled at `globalThis.fetch`, the seam Octokit resolves per call, and the
+ * double RECORDS every call, so the request Octokit would have sent is the assertion.
  *
  * `_`-prefixed, so the runner never discovers it as a suite.
  */
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
-const { mkTmp, writeTree, applyEnv } = require('@omega.js/backend/test');
+const { mkTmp, writeTree, applyEnv, emulator } = require('@omega.js/backend/test');
 
 const { loadConfig } = require('./_shared-config.js');
-const Utilities = require('../../dist/omega/services/utilities.js');
+const { stagedOmegaWith } = require('./_staged-omega.js');
+const { recordingResponse } = require('./_route-harness.js');
+const Context = require('../../dist/omega/context.js');
+
+// The token every CMS route asks for, in the process of each suite that loads this file.
+applyEnv({ GH_TOKEN: 'test-token' });
 
 /**
  * A real brand config on disk, composed through the real backend loader.
@@ -41,54 +41,38 @@ function brandConfig(targets) {
 }
 
 /**
- * The omega surface the CMS routes actually touch: the composed config, the
- * module resolver, and Utilities (the real one, because slugify decides a
- * post's filename).
+ * A real Omega on the run's staged project, its brand this suite's and its `targets` the
+ * case's: what a deployed backend of that brand boots.
  *
- * @param {object} config - A brandConfig() result.
- * @param {object} [overrides] - Extra omega members (e.g. a `require` that answers `wonderful-fetch`).
- * @returns {object} The omega double.
+ * @param {object} targets - The `targets` map, as brandConfig() takes it.
+ * @returns {Promise<object>} The instance.
  */
-function fakeOmega(config, overrides) {
-  const omega = {
-    config: config,
-    require: (name) => require(name),
-    getApiUrl: () => 'https://example.com/api',
-    ...overrides,
-  };
+async function cmsOmega(targets) {
+  const { config } = await emulator();
 
-  omega.utilities = new Utilities(omega);
-
-  return omega;
+  return stagedOmegaWith(config, (staged) => {
+    staged.brand = { ...staged.brand, id: 'acme', name: 'Acme' };
+    staged.repo = { provider: 'github', owner: 'Acme-Org' };
+    staged.targets = targets;
+  });
 }
 
 /**
- * The route context double: `respond()` is the sink the handler writes its
- * answer to, and the rest is the ctx surface the CMS routes read.
+ * A real Context a CMS route answers on, over the recording `res` of the
+ * direct-call harness (_route-harness.js).
  *
- * @param {object} omega - A fakeOmega() result.
+ * @param {object} omega - The instance.
  * @param {object} [options] - `{ now }` the request's start timestamp.
- * @returns {object} The ctx, carrying `sent` = `{ code, body }`.
+ * @returns {{ ctx: object, sent: object }} The ctx, and `{ code, body }` as the route sent it.
  */
-function recordingCtx(omega, options) {
-  const settings = options || {};
-  const sent = { code: null, body: null };
+function routeContext(omega, { now } = {}) {
+  const res = recordingResponse();
+  const ctx = new Context(omega, { req: { method: 'POST', headers: {}, query: {}, body: {} }, res }, { functionName: 'cms-target' });
 
-  return {
-    sent: sent,
-    omega: omega,
-    tmpdir: mkTmp('cms-target-tmp-'),
-    meta: { startTime: { timestamp: settings.now || new Date().toISOString() } },
-    request: { data: settings.data || {} },
-    log() {},
-    warn() {},
-    error() {},
-    respond(body, opts) {
-      sent.code = (opts || {}).code || 200;
-      sent.body = body;
-      return sent;
-    },
-  };
+  ctx.tmpdir = mkTmp('cms-target-tmp-');
+  if (now) ctx.meta.startTime.timestamp = now;
+
+  return { ctx, sent: res.sent };
 }
 
 /**
@@ -168,7 +152,7 @@ function githubDouble(options) {
 }
 
 /**
- * Run the thunk with GitHub doubled and GH_TOKEN present, restoring both after.
+ * Run the thunk with GitHub doubled, restoring the fetch after.
  *
  * @param {object} github - A githubDouble() result.
  * @param {Function} fn - The thunk.
@@ -176,7 +160,6 @@ function githubDouble(options) {
  */
 async function withGithub(github, fn) {
   const originalFetch = globalThis.fetch;
-  const restoreEnv = applyEnv({ GH_TOKEN: 'test-token' });
 
   globalThis.fetch = github.fetch;
 
@@ -184,7 +167,6 @@ async function withGithub(github, fn) {
     return await fn();
   } finally {
     globalThis.fetch = originalFetch;
-    restoreEnv();
   }
 }
 
@@ -214,8 +196,8 @@ const ADMIN_USER = { authenticated: true, roles: { admin: true, blogger: false }
 module.exports = {
   ADMIN_USER,
   brandConfig,
-  fakeOmega,
-  recordingCtx,
+  cmsOmega,
+  routeContext,
   jsonResponse,
   githubDouble,
   withGithub,

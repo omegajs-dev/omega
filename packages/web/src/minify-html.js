@@ -1,29 +1,14 @@
 /**
- * Production HTML minification, as an
- * Eleventy transform (engine.js mounts it for production builds only; dev
- * and the test harness ship readable HTML). The Rust minifier
- * (@minify-html/node) does the heavy lifting; three content classes are
- * extracted first and restored after:
+ * Production HTML minification, as an Eleventy transform. JSON-LD, inline
+ * scripts and IE conditional comments are extracted first and restored after,
+ * because @minify-html/node can mangle the first two and strips the third.
  *
- *   1. JSON-LD scripts — minified as JSON (parse → stringify; unparseable
- *      blocks pass through verbatim), because the HTML minifier can mangle
- *      structured data.
- *   2. Inline scripts (no src, not JSON-LD) — minified with esbuild
- *      (already a dependency; legacy used terser because minify-html's
- *      built-in JS minifier was buggy — it stays off here too). A script
- *      esbuild can't parse ships verbatim.
- *   3. IE conditional comments — keep_comments is off, which would strip
- *      them; they're restored verbatim (head.html still carries one).
+ * Ordinary comments go FIRST, scanning left to right: a `<script` inside a
+ * comment is comment text, and a `<!--` inside a script is script text. The
+ * extraction regexes alone cannot tell, and the minifier then eats tags.
  *
- * Ordinary comments go FIRST, before any of that, scanning left to right:
- * a `<script` mentioned inside a comment is comment text, and a `<!--` inside
- * a script body is script text. The extraction regexes alone could not tell
- * (#762: a head comment saying "plain <script src> fetches" was read as a
- * script running to the motion stamp's `</script>`, the comment's `-->` went
- * with it, and the minifier ate every tag up to the next comment close).
- *
- * A page that fails to minify ships unminified — never a failed build. A
- * placeholder the minifier lost counts as a failure: the page ships whole.
+ * A page that fails to minify, or loses a placeholder, ships whole and
+ * unminified: never a failed build.
  */
 const { minify } = require('@minify-html/node');
 const esbuild = require('esbuild');

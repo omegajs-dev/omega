@@ -1,37 +1,13 @@
 /**
- * `omega deploy` at a brand root — D13's brand layer: fan the DELIBERATE
- * publish out over the brand's targets, each in its own framework's hands
- * (each target's own `omega deploy` verb — web sync/dispatch or direct lane,
- * backend `firebase deploy`, desktop release, extension publish; the full
- * per-target contract is docs/shared/deploys.md).
+ * `omega deploy` at a brand root: the publish, fanned out over the targets.
  *
- *   omega deploy                       → every target, backend first
- *   omega deploy --target=backend      → one target (target key or dir name)
- *   omega deploy --target=web,backend  → explicit set
- *   omega deploy --dry-run             → forwarded — each target prints its plan
+ * The order is the contract: the brand inputs reach the targets, every target
+ * scaffolds its workflow, ONE snapshot carries them all, the backend deploys
+ * alone, then the rest together. A failing backend stops the run unless
+ * --continue-on-error; a failing sibling stops nobody, and the run exits 1.
  *
- * ORDER (#901): the DELIVERY lane first (#678), the same `BOOT_SERVICES` walk
- * an `omega dev` boot runs, so config, assets and certs reach the targets
- * before anything publishes them; then every selected target's own scaffold,
- * called in-process (the workflows it composes have to exist before the
- * snapshot carries them); then the run's ONE delivery; then
- * BACKEND alone; then web, desktop, extension and any custom target
- * CONCURRENTLY. Backend is the only dependency anything has (the site points at
- * its API), and the rest depend on nothing, so they publish together. Every
- * flag but --target= forwards verbatim to each target's framework deploy
- * (--dry-run, --direct, --platforms, …). A failing BACKEND stops the
- * run before the group unless --continue-on-error; inside the group every
- * target runs to completion and the run then exits 1 naming the failed ones. A
- * --target= token matching nothing is an error, never a deploy-everything
- * fallback, and deploys stay deliberate: nothing invokes this command but the
- * human-typed verb (D13).
- *
- * ONE DELIVERY per run (#901): a lane's delivery used to run once per TARGET,
- * which is what kept the targets in single file. It runs HERE now, once: the
- * one lane (#915) pushes this run's snapshot (chained on the previous one) to
- * `omega-deploy`, and every target verb is handed `--snapshot=<sha>` so it
- * dispatches against that very commit instead of overwriting it under its
- * siblings.
+ * The flags and each target's lane: docs/shared/deploys.md § The brand-root
+ * fan-out.
  */
 const path = require('node:path');
 const chalk = require('chalk').default;
@@ -47,43 +23,34 @@ const { runCommand } = require('../lib/run-command.js');
 const { PICKER_FLAG, assertPickerFlags, selectTargets, buildForwardedFlags } = require('../lib/target-selection.js');
 
 /**
- * The run's ONE delivery (#901): the lane resolved once at the brand root, and
- * devkit's `deliverLane` run once for the whole fan-out.
- *
- * It refuses a checkout behind the repo's default branch, pushes the composed
- * workflow files there when they differ, packs the brand's linked frameworks,
- * pushes this run's snapshot (chained on the previous one) to `omega-deploy`
- * and puts the tree back
- * ([#915](https://github.com/Omega-JS-Stack/omega/issues/915)); the sha it
- * returns is what every target verb of this run dispatches against.
+ * The run's ONE delivery: devkit's `deliverLane`, once for the whole fan-out.
+ * Every target verb of this run dispatches against the sha it returns.
  *
  * @param {object} options - Options.
  * @param {string} options.brandRoot - The brand root being deployed.
- * @param {string} options.dir - A selected target's dir: the lane is the
- *   brand's, and this is where the resolution starts from.
- * @returns {Promise<{ lane: object, sha: string|null }>} the lane this run took
- *   and the sha it snapshotted to, null when the brand has no repo to snapshot
+ * @param {string} options.dir - A selected target's dir, where the lane resolution starts.
+ * @param {object} options.env - The run's environment.
+ * @returns {Promise<{ lane: object, sha: string|null }>} The lane taken, and the
+ *   snapshot's sha (null when the brand has no repo to snapshot).
  */
-async function deliverRunLane({ brandRoot, dir }) {
-  const lane = resolveDeployLane({ dir });
+async function deliverRunLane({ brandRoot, dir, env }) {
+  const lane = resolveDeployLane({ dir, env });
   const logger = { log: (line) => console.log(chalk.dim(`  ${line}`)) };
 
-  // The snapshot's address is the BRAND's repo, from its config; a brand
-  // outside git delivers nothing at all, so it needs neither address nor token.
-  //
-  // Read for PRODUCTION (#856), like every target's dispatch: the snapshot is a
-  // production artifact, and composing this machine's environment instead would
-  // push it at whatever repo a `development` overlay names.
+  // The address is the BRAND's repo, read for PRODUCTION: this machine's own
+  // environment would push at whatever repo a `development` overlay names. A
+  // brand outside git delivers nothing, so it needs no address and no token.
   const snapshot = lane.mode === 'snapshot';
-  const { owner, repo } = snapshot ? dispatchRepo(loadBrand(brandRoot, { environment: 'production' }).config) : {};
+  const { owner, repo } = snapshot ? dispatchRepo(loadBrand(brandRoot, { environment: 'production', env }).config) : {};
 
   const { sha } = await deliverLane({
     lane,
     owner,
     repo,
     ref: lane.ref,
-    token: snapshot ? resolveToken() : undefined,
+    token: snapshot ? resolveToken({ env }) : undefined,
     logger,
+    env,
   });
 
   if (sha) {
@@ -96,6 +63,7 @@ async function deliverRunLane({ brandRoot, dir }) {
 module.exports = async (options = {}) => {
   assertPickerFlags(options);
 
+  const { env = process.env } = options;
   const brandRoot = resolveBrandRoot(process.cwd());
   if (!brandRoot) {
     console.error(chalk.red(`✗ Not inside a brand monorepo (no config/omega.json5 up the tree): run it at a brand root, with --${PICKER_FLAG}=<name> to pick targets.`));
@@ -105,7 +73,7 @@ module.exports = async (options = {}) => {
   // Tee the whole fan-out — delivery lane included — to
   // <brandRoot>/logs/deploy.log (#623): the publish verdict on disk. Only the
   // backend keeps its own dist/deploy.log; this file is the one full record.
-  attachLogFile(path.join(brandRoot, 'logs', 'deploy.log'));
+  attachLogFile(path.join(brandRoot, 'logs', 'deploy.log'), { env });
 
   const targets = discoverTargets(brandRoot).filter((entry) => entry.target || entry.custom);
   const { selected } = selectTargets({ targets, target: options[PICKER_FLAG] });
@@ -124,30 +92,19 @@ module.exports = async (options = {}) => {
   console.log(chalk.bold(`\nOMEGA brand deploy: ${path.basename(brandRoot)} ${chalk.dim(`(${selected.map((entry) => entry.name).join(' → ')})`)}`));
 
   // ─── Delivery lane, once, before the fan-out ───────────────────────────────
-  // Brand inputs (config, assets, certs) reach a target through ONE step
-  // (#678), and a deploy is one of its two triggers: the lane `omega dev`
-  // boots is asked for BY NAME here, so the service list can only ever be
-  // config.js's BOOT_SERVICES — never a second copy that drifts from it. A
-  // publish must not ship inputs a manage run happened to be current on.
+  // A publish must not ship stale brand inputs. The lane is asked for BY NAME,
+  // so its service list is always config.js's BOOT_SERVICES, never a copy.
   console.log(chalk.cyan(`\n─── delivery lane ${chalk.dim('(brand inputs → targets)')} ───`));
-  const delivery = await runManage(brandRoot, { lane: 'boot', dryRun });
+  const delivery = await runManage(brandRoot, { lane: 'boot', dryRun, env });
   if (delivery.hasErrors) {
     console.error(chalk.red('\n✗ The delivery lane reported errors — nothing deployed (fix them above, then deploy again).'));
     return 1;
   }
 
-  // ─── Scaffold every selected target, before the delivery (#901) ───────────
-  // A target's scaffold (its framework's `ensureTarget`, called HERE in-process
-  // through the `./ensure-target` subpath every framework exposes) is what
-  // COMPOSES that target's workflow into the brand root, and the snapshot below
-  // is what carries the brand folder to the runner. Scaffolding only inside
-  // each target's own deploy verb put it after the push: a workflow re-rendered
-  // this run would not ride this run's snapshot, and a target's FIRST deploy
-  // would find no workflow on the mirror at all. There is no verb and no flag
-  // for it: a deploy always scaffolds first. Sequential, in TARGET_ORDER, and
-  // short. The target verbs scaffold again on their way past (idempotent),
-  // which is why the push lane takes this same flow rather than a branch of its
-  // own.
+  // ─── Scaffold every selected target, before the delivery ──────────────────
+  // The scaffold composes a target's workflow into the brand root, so it must
+  // run before the snapshot: later, a target's FIRST deploy would find no
+  // workflow on the mirror. Each target verb scaffolds again, idempotently.
   console.log(chalk.cyan(`\n─── scaffold ${chalk.dim('(targets → brand root)')} ───`));
   for (const entry of selected) {
     const run = resolveTargetScaffold(entry);
@@ -169,6 +126,7 @@ module.exports = async (options = {}) => {
         projectDir: entry.path,
         log: (line) => console.log(chalk.dim(`  [${entry.name}] ${line}`)),
         warn: (line) => console.warn(chalk.yellow(`  [${entry.name}] ${line}`)),
+        env,
       });
     } catch (error) {
       if (error.stopped) throw error;
@@ -189,15 +147,13 @@ module.exports = async (options = {}) => {
   // ever dispatching, so neither has code to carry to GitHub for the targets.
   const runDelivery = dryRun || options.direct
     ? { lane: null, sha: null }
-    : await deliverRunLane({ brandRoot, dir: selected[0].path });
+    : await deliverRunLane({ brandRoot, dir: selected[0].path, env });
 
   const targetFlags = [...forwarded];
   if (runDelivery.sha) {
-    // The delivery just ran, once, above. `--snapshot=<sha>` is the root's word
-    // to each target verb that the push is done: left to themselves the group's
-    // targets would each push a snapshot of their own (chained on the previous
-    // one) to `omega-deploy` while their siblings dispatch against it. Nobody
-    // types it.
+    // `--snapshot=<sha>` tells each target verb the push is done: without it
+    // every target would push its own snapshot to `omega-deploy` while its
+    // siblings dispatch against that branch. Nobody types it.
     targetFlags.push(`--snapshot=${runDelivery.sha}`);
   }
 
@@ -240,7 +196,7 @@ module.exports = async (options = {}) => {
     }
 
     console.log(chalk.cyan(`${`\n─── ${label} ${chalk.dim(`(${run.framework || 'custom'})`)} — ${run.label}`.trimEnd()} ───`));
-    const result = await runCommand(run.command, run.args, entry.path, undefined, { stop, ...(prefixed ? { prefix: entry.name } : {}) });
+    const result = await runCommand(run.command, run.args, entry.path, undefined, { stop, env, ...(prefixed ? { prefix: entry.name } : {}) });
 
     return { name: entry.name, ok: result.success, detail: result.error };
   };

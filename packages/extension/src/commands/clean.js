@@ -12,10 +12,10 @@ const dirs = [
   // 'src/assets/themes',
 ]
 
-module.exports = async function (options) {
+module.exports = async function (options = {}) {
   // The local scaffold: dev and build clean before gulp runs, and gulp
   // itself is one of the peer deps the ensure installs.
-  await ensureTarget({ log: (line) => logger.log(line), warn: (line) => logger.warn(line) });
+  await ensureTarget({ log: (line) => logger.log(line), warn: (line) => logger.warn(line), env: options.env });
 
   // Log
   logger.log(`Cleaning up .temp, dist, and packaged directories...`);

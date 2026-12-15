@@ -1,23 +1,23 @@
 /**
- * `omega update` core — classification, wanted-resolution, quarantine math
- * (injected clock), file:-spec skipping, install selection, and install-command
- * routing (npu vs npm). Registry lookups are FIXTURES — the suite never
- * touches the network.
+ * `omega update` core: classification, wanted-resolution, quarantine math,
+ * file:-spec skipping, install selection, and install-command routing (npu vs
+ * npm). Every lookup reads a real registry on a loopback port, set through the
+ * env as npm's own is; only the install itself is recorded and never run.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/devkit/test');
+const { describe, test, before, after, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const update = require('../../src/update.js');
+const { startRegistry } = require('@omega.js/devkit/test/loopback-registry');
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
-// Frozen clock: 2026-07-21T00:00:00Z
-const NOW = Date.UTC(2026, 6, 21);
-const day = (daysAgo) => new Date(NOW - daysAgo * 24 * 60 * 60 * 1000).toISOString();
+// A publish time <daysAgo> whole days before this run
+const day = (daysAgo) => new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000).toISOString();
 
-// Registry fixture: name → packument-ish
+// What the registry holds
 const REGISTRY = {
   'stable-pkg': {
     latest: '1.4.2',
@@ -51,10 +51,8 @@ const REGISTRY = {
   },
 };
 
-const lookup = async (name) => {
-  if (!REGISTRY[name]) throw new Error(`404 for ${name}`);
-  return REGISTRY[name];
-};
+// The env npm is set to that registry in, once it listens
+let env;
 
 /** Stage a target dir with a package.json and optional installed copies. */
 function stageTarget(manifest, installed = {}) {
@@ -76,7 +74,7 @@ async function fixtureRows(minAge = 7) {
     dependencies: { 'stable-pkg': '^1.2.3', 'fresh-pkg': '^2.0.0' },
     devDependencies: { 'breaking-pkg': '^1.0.0' },
   }, { 'stable-pkg': '1.2.3', 'fresh-pkg': '2.0.5', 'breaking-pkg': '1.0.0' });
-  const report = await update.buildUpdateReport({ dir, lookup, now: NOW, minAge });
+  const report = await update.buildUpdateReport({ dir, env, minAge });
   return report.rows;
 }
 
@@ -95,11 +93,18 @@ async function familyReport() {
     name: 'family',
     dependencies: { '@omega.js/web': '0.54.1', 'day-old-pkg': '^1.0.0' },
   }, { '@omega.js/web': '0.54.1', 'day-old-pkg': '1.0.0' });
-  const report = await update.buildUpdateReport({ dir, lookup, now: NOW });
+  const report = await update.buildUpdateReport({ dir, env });
   return report;
 }
 
 describe('update', () => {
+  let registry;
+  before(async () => {
+    registry = await startRegistry(REGISTRY);
+    env = registry.env;
+  });
+  after(() => registry.close());
+
   // ─── Version math ────────────────────────────────────────────────────────────
   test('classifyBump: patch / minor / major / equal', () => {
     assert.strictEqual(update.classifyBump('1.2.3', '1.2.9'), 'patch');
@@ -162,7 +167,7 @@ describe('update', () => {
       },
     }, { 'stable-pkg': '1.2.3', 'fresh-pkg': '2.0.5', 'breaking-pkg': '1.0.0', 'current-pkg': '5.5.5' });
 
-    const report = await update.buildUpdateReport({ dir, lookup, now: NOW, minAge: 7 });
+    const report = await update.buildUpdateReport({ dir, env, minAge: 7 });
 
     assert.strictEqual(report.project, 'fixture-target');
     assert.deepStrictEqual(report.locals, [{ name: '@omega.js/web', group: 'prod', spec: 'file:../../omega/packages/web' }]);
@@ -194,23 +199,23 @@ describe('update', () => {
 
   test('buildUpdateReport: quarantine clears once installed matches latest, and at min-age 0', async () => {
     const dir = stageTarget({ name: 'x', dependencies: { 'fresh-pkg': '^2.1.0' } }, { 'fresh-pkg': '2.1.0' });
-    const report = await update.buildUpdateReport({ dir, lookup, now: NOW, minAge: 7 });
+    const report = await update.buildUpdateReport({ dir, env, minAge: 7 });
     assert.strictEqual(report.rows.length, 0, 'installed latest = nothing to report');
 
     const dir2 = stageTarget({ name: 'y', dependencies: { 'fresh-pkg': '^2.0.0' } }, { 'fresh-pkg': '2.0.5' });
-    const report2 = await update.buildUpdateReport({ dir: dir2, lookup, now: NOW, minAge: 0 });
+    const report2 = await update.buildUpdateReport({ dir: dir2, env, minAge: 0 });
     assert.strictEqual(report2.rows[0].quarantined, false, 'min-age 0 disables the quarantine');
   });
 
   test('buildUpdateReport: lookup failure surfaces as a row error, not a crash', async () => {
     const dir = stageTarget({ name: 'z', dependencies: { 'missing-pkg': '^1.0.0' } });
-    const report = await update.buildUpdateReport({ dir, lookup, now: NOW });
-    assert.strictEqual(report.rows[0].error, '404 for missing-pkg');
+    const report = await update.buildUpdateReport({ dir, env });
+    assert.strictEqual(report.rows[0].error, 'not on the registry (unpublished?)');
   });
 
   test('selectUpdates: default = non-breaking + non-quarantined; majors and fresh releases held', async () => {
     const rows = await fixtureRows();
-    const selection = update.selectUpdates(rows, { minAge: 7, now: NOW });
+    const selection = update.selectUpdates(rows, { minAge: 7 });
 
     assert.deepStrictEqual(selection.updates, [
       { name: 'stable-pkg', group: 'prod', from: '1.2.3', to: '1.4.2', bump: 'minor' },
@@ -226,12 +231,12 @@ describe('update', () => {
 
   test('selectUpdates: --major unlocks latest; --min-age 0 releases the quarantine', async () => {
     const rows = await fixtureRows();
-    const withMajor = update.selectUpdates(rows, { major: true, minAge: 7, now: NOW });
+    const withMajor = update.selectUpdates(rows, { major: true, minAge: 7 });
     const breaking = withMajor.updates.find((entry) => entry.name === 'breaking-pkg');
     assert.deepStrictEqual(breaking, { name: 'breaking-pkg', group: 'dev', from: '1.0.0', to: '3.0.0', bump: 'major' });
     assert.strictEqual(withMajor.majorsHeld.length, 0);
 
-    const forced = update.selectUpdates(rows, { minAge: 0, now: NOW });
+    const forced = update.selectUpdates(rows, { minAge: 0 });
     assert.ok(forced.updates.some((entry) => entry.name === 'fresh-pkg' && entry.to === '2.1.0'), 'quarantine lifted');
     assert.strictEqual(forced.quarantined.length, 0);
   });
@@ -269,7 +274,7 @@ describe('update', () => {
     const calls = [];
 
     const result = await update.runUpdate({
-      dir, logger, lookup, now: NOW, dryRun: true,
+      dir, logger, env, dryRun: true,
       execFn: (cmd) => calls.push(cmd),
       hasNpu: true,
     });
@@ -291,7 +296,7 @@ describe('update', () => {
     const logger = collectLogger();
     const calls = [];
     const result = await update.runUpdate({
-      dir, logger, lookup, now: NOW, hasNpu: true,
+      dir, logger, env, hasNpu: true,
       execFn: (cmd, opts) => calls.push({ cmd, cwd: opts.cwd }),
     });
 
@@ -308,7 +313,7 @@ describe('update', () => {
     const logger2 = collectLogger();
     const calls2 = [];
     await update.runUpdate({
-      dir, logger: logger2, lookup, now: NOW, hasNpu: false,
+      dir, logger: logger2, env, hasNpu: false,
       execFn: (cmd) => calls2.push(cmd),
     });
     assert.ok(calls2.every((cmd) => cmd.startsWith('npm install')), 'plain npm fallback');
@@ -319,7 +324,7 @@ describe('update', () => {
     const dir = stageTarget({ name: 'ff', dependencies: { 'fresh-pkg': '^2.0.0' } }, { 'fresh-pkg': '2.0.5' });
     const calls = [];
     await update.runUpdate({
-      dir, logger: collectLogger(), lookup, now: NOW,
+      dir, logger: collectLogger(), env,
       forceFresh: true, hasNpu: true,
       execFn: (cmd) => calls.push(cmd),
     });
@@ -331,7 +336,7 @@ describe('update', () => {
       name: 'fmt',
       dependencies: { 'fresh-pkg': '^2.0.0', 'breaking-pkg': '^1.0.0', '@omega.js/web': 'file:../x' },
     }, { 'fresh-pkg': '2.0.5', 'breaking-pkg': '1.0.0' });
-    const report = await update.buildUpdateReport({ dir, lookup, now: NOW, minAge: 7 });
+    const report = await update.buildUpdateReport({ dir, env, minAge: 7 });
     const lines = update.formatReport(report, { minAge: 7 });
 
     assert.ok(lines.some((line) => line.includes('fresh-pkg') && line.includes('QUARANTINED')));
@@ -367,7 +372,7 @@ describe('update', () => {
 
   test('selectUpdates: the 1-day-old family release installs at the default min-age', async () => {
     const { rows } = await familyReport();
-    const selection = update.selectUpdates(rows, { now: NOW });
+    const selection = update.selectUpdates(rows);
 
     assert.ok(selection.updates.some((entry) => entry.name === '@omega.js/web' && entry.to === '0.55.0'), 'the family moves');
     assert.ok(!selection.quarantined.some((entry) => entry.name === '@omega.js/web'), 'and is not held');
@@ -379,7 +384,7 @@ describe('update', () => {
     const thirdParty = report.rows.find((row) => row.name === 'day-old-pkg');
     assert.strictEqual(thirdParty.quarantined, true, 'the exemption never reaches a third-party package');
 
-    const selection = update.selectUpdates(report.rows, { now: NOW });
+    const selection = update.selectUpdates(report.rows);
     assert.ok(selection.quarantined.some((entry) => entry.name === 'day-old-pkg'), 'listed as held');
     assert.ok(!selection.updates.some((entry) => entry.name === 'day-old-pkg'), 'and not installed');
   });
@@ -387,7 +392,7 @@ describe('update', () => {
   test('formatReport: with a held row, the legend names the exempt family', async () => {
     // No @omega.js row or local in this run, so any line naming the family is the legend
     const dir = stageTarget({ name: 'legend', dependencies: { 'fresh-pkg': '^2.0.0' } }, { 'fresh-pkg': '2.0.5' });
-    const report = await update.buildUpdateReport({ dir, lookup, now: NOW, minAge: 7 });
+    const report = await update.buildUpdateReport({ dir, env, minAge: 7 });
     const lines = update.formatReport(report, { minAge: 7 });
 
     assert.ok(lines.some((line) => line.includes('fresh-pkg') && line.includes('QUARANTINED')), 'a held row');

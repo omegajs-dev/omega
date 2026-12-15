@@ -3,158 +3,65 @@
  *
  * An ad blocker keeps `gtag`, `fbq` and `ttq` from ever being defined, and
  * `trackBilling()` counts BEFORE the work, so an unguarded call would leave the
- * button the customer pressed doing nothing. Pinned both directions: with all
- * three absent every billing action still runs, and with them present all three
- * are still called.
+ * button the customer pressed doing nothing. Pinned both directions.
  *
- * The harness drives the REAL file through esbuild over a document built from
- * the ids `init()` wires its controls by.
+ * The REAL section and analytics run in a page, over a visitor who consented to
+ * everything. The providers' scripts are the one stand-in, each a cloud service's.
  */
 const assert = require('node:assert/strict');
-const { describe, test, loadModule } = require('@omega.js/web/test');
-const { setImmediate } = require('node:timers/promises');
+const { describe, test, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const path = require('node:path');
-const { User } = require('../../../../dist/vendor/account/index.js');
+const { billingPage, paidAccount, MONTH_FROM_NOW } = require('../../../lib/billing-page.js');
 
-const { CORE_DIR } = require('../../../lib/web-target.js');
-const { FORM_MANAGER_STUB } = require('../../../lib/client-stubs.js');
-const BILLING_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'dashboard', 'account', 'sections', 'billing.js');
-
-const PAYMENT_CONFIG = {
-  currency: 'USD',
-  products: [
-    { id: 'basic', name: 'Basic', type: 'subscription', prices: {} },
-    { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10, annually: 100 } },
-  ],
-};
-
-const MONTH_FROM_NOW = Math.floor(Date.now() / 1000) + (30 * 24 * 60 * 60);
-
-/** A live subscription that is scheduled to end — the state that offers undo. */
-function cancellingAccount() {
-  return new User({
-    subscription: {
-      product: { id: 'premium', name: 'Premium' },
-      status: 'active',
-      payment: { frequency: 'monthly', price: 10, provider: 'stripe' },
-      expires: { timestampUNIX: MONTH_FROM_NOW },
-      cancellation: { pending: true, date: { timestampUNIX: MONTH_FROM_NOW } },
-    },
-  }, { uid: 'u1' });
-}
+const PIXELS = path.join(__dirname, '..', '..', '..', 'lib', 'page', 'pixels.js');
+const UNCANCEL = 'POST /omega/payments/uncancel';
+const PORTAL = 'POST /omega/payments/portal';
+const PORTAL_SESSION = 'https://portal.example/session';
 
 /**
- * Drive the REAL init() over a document built from ids, with the page's
- * analytics globals either present or blocked.
- *
- * `analyticsBlocked` is what an ad blocker leaves behind: the snippets never
- * run, so the names are simply not there.
+ * The tab of a live subscription that is scheduled to end, the state that offers
+ * undo, with these providers' scripts loaded and the rest blocked.
  */
-async function wireBilling({ analyticsBlocked }) {
-  const requests = [];
-  const opened = [];
-  const tracked = [];
-  const elements = new Map();
-
-  const makeEl = (id) => ({
-    id,
-    handlers: [],
-    addEventListener(type, handler) { this.handlers.push({ type, handler }); },
-    setAttribute() {},
-    getAttribute() { return null; },
-    removeAttribute() {},
-    classList: { contains: () => false, add: () => {}, remove: () => {}, toggle: () => {} },
-    querySelector: () => null,
+async function wireBilling(providers) {
+  const page = await billingPage(paidAccount({ cancellation: { pending: true, date: { timestampUNIX: MONTH_FROM_NOW } } }), {
+    modules: { pixels: PIXELS },
+    routes: {
+      [UNCANCEL]: { json: {} },
+      [PORTAL]: { json: { url: PORTAL_SESSION } },
+      [PORTAL_SESSION]: { body: '' },
+      '/pricing': { abort: true },
+    },
   });
+  await page.call(({ omega, pixels }, names) => {
+    omega.storage.set('trackingConsent', { analytics: true, marketing: true, region: 'opt-out', version: 1 });
+    pixels.install(names);
+  }, providers);
 
-  for (const id of ['upgrade-plan-btn', 'change-plan-btn', 'manage-billing-btn', 'uncancel-confirm-btn']) {
-    elements.set(id, makeEl(id));
-  }
-
-  globalThis.document = {
-    getElementById: (id) => elements.get(id) || null,
-    querySelector: () => null,
-    querySelectorAll: () => [],
-    addEventListener: () => {},
-  };
-  globalThis.window = {
-    location: { pathname: '/dashboard/account', search: '', hash: '#billing', href: '/dashboard/account' },
-    history: { replaceState: () => {} },
-    open: (url) => opened.push(url),
-  };
-  const omega = {
-    config: { analytics: { providers: {} } },
-    bindings: { update: () => {} },
-    utilities: { showNotification: () => {}, escapeHTML: (value) => value },
-    // The visitor consented to everything — a denied category is its own suite
-    // (analytics/consent/gating.test.js); this one is about blocked GLOBALS.
-    storage: {
-      get: (key, fallback) => (key === 'trackingConsent'
-        ? { analytics: true, marketing: true, region: 'opt-out', version: 1 }
-        : fallback),
-      set: () => {},
-    },
-    request: async (route, options) => {
-      requests.push({ route, options });
-      return route.endsWith('/portal') ? { url: 'https://portal.example/session' } : {};
-    },
-  };
-
-  for (const name of ['gtag', 'fbq', 'ttq']) {
-    delete globalThis[name];
-  }
-  if (!analyticsBlocked) {
-    globalThis.gtag = (...args) => tracked.push(['gtag', ...args]);
-    globalThis.fbq = (...args) => tracked.push(['fbq', ...args]);
-    globalThis.ttq = { track: (...args) => tracked.push(['ttq', ...args]) };
-  }
-
-  // The client's analytics module stays the REAL one: the catalog is what decides
-  // which provider hears an event, so stubbing it would prove nothing.
-  const billing = await loadModule(BILLING_ENTRY, { omega }, { stubs: FORM_MANAGER_STUB });
-
-  await billing.init();
-  await billing.loadData(cancellingAccount(), PAYMENT_CONFIG);
-
-  /**
-   * Click one control the way a browser does: the handler's own error reaches
-   * the caller, and the async work it started is awaited before we look.
-   */
-  const clickById = async (id) => {
-    for (const { type, handler } of elements.get(id).handlers) {
-      if (type === 'click') handler({ preventDefault() {}, stopPropagation() {} });
-    }
-
-    await setImmediate();
-  };
-
-  return { requests, opened, tracked, clickById };
+  return { ...page, told: () => page.call(({ pixels }) => pixels.told) };
 }
 
 describe('billing-analytics-blocked', () => {
-  test('a blocked analytics global never stops a billing action', async () => {
-    // The repro: `gtag` is not a function that fails, it is a name that does not
-    // exist. The first line of trackBilling() throws a ReferenceError and takes
-    // the whole click handler with it.
-    const { requests, opened, clickById } = await wireBilling({ analyticsBlocked: true });
+  test('a blocked analytics global never stops a billing action', async (t) => {
+    // `gtag` is not a function that fails, it is a name that does not exist. A
+    // bare call to it throws a ReferenceError and takes the whole click handler with it.
+    const { call, press, requests } = await wireBilling([]);
+    assert.deepStrictEqual(await call(() => ['gtag', 'fbq', 'ttq'].filter((name) => name in window)), [], 'no provider loaded');
 
-    // Undo cancellation counts BEFORE it calls the route, so the throw meant the
-    // customer's subscription was never actually resumed.
-    await clickById('uncancel-confirm-btn');
-    assert.deepStrictEqual(requests.map((request) => request.route), ['/omega/payments/uncancel'], 'the uncancel route is called with the analytics scripts blocked');
-    assert.strictEqual(requests[0].options.body.confirmed, true, 'and carries the confirmation the backend expects');
+    // Undo cancellation counts BEFORE it calls the route, so a throw there means the
+    // customer's subscription is never actually resumed.
+    await press('#uncancel-confirm-btn');
+    assert.deepStrictEqual(requests(UNCANCEL).map(({ body }) => body), [{ confirmed: true }], 'the uncancel route is called with the analytics scripts blocked, with the confirmation the backend expects');
 
-    await clickById('manage-billing-btn');
-    assert.strictEqual(requests.at(-1).route, '/omega/payments/portal', 'the billing portal still opens');
-    assert.deepStrictEqual(opened, ['https://portal.example/session'], 'and the customer is taken to it');
+    await press('#manage-billing-btn');
+    assert.strictEqual(requests(PORTAL).length, 1, 'the billing portal still opens');
+    await t.waitFor(() => assert.strictEqual(requests(PORTAL_SESSION).length, 1, 'and the customer is taken to it'), { timeout: SPAWN_TIMEOUT });
 
-    await clickById('upgrade-plan-btn');
-    assert.strictEqual(globalThis.window.location.href, '/pricing', 'the upgrade button still navigates');
+    // The plan switcher's own click only counts the intent, so the proof is that it
+    // raises nothing at all: an error no call caught fails the case.
+    await press('#change-plan-btn');
 
-    // The plan switcher's own click only counts the intent, so the proof is that
-    // it raises nothing at all.
-    // Recording the change-plan intent throws nothing
-    await clickById('change-plan-btn');
+    await press('#upgrade-plan-btn');
+    await t.waitFor(() => assert.strictEqual(requests('/pricing').length, 1, 'the upgrade button still navigates'), { timeout: SPAWN_TIMEOUT });
   });
 
   test('with the scripts present, every provider the CATALOG maps is counted', async () => {
@@ -162,30 +69,29 @@ describe('billing-analytics-blocked', () => {
     // the billing action. WHO hears it is the catalog's call, and `user_billing_action`
     // is a GA4-only action bucket by ruling: undoing a cancellation is account
     // bookkeeping, not an ad signal.
-    const { tracked, clickById } = await wireBilling({ analyticsBlocked: false });
+    const { press, told } = await wireBilling(['gtag', 'fbq', 'ttq']);
 
-    await clickById('uncancel-confirm-btn');
+    await press('#uncancel-confirm-btn');
 
-    assert.deepStrictEqual(tracked.map(([provider]) => provider), ['gtag'], 'the mapped provider counted the action');
+    const calls = await told();
+    assert.deepStrictEqual(calls.map(([provider]) => provider), ['gtag'], 'the mapped provider counted the action');
 
-    const [gtagCall] = tracked;
-    assert.strictEqual(gtagCall[1], 'event', 'gtag is called as an event');
-    assert.strictEqual(gtagCall[2], 'user_billing_action', 'with the billing action name');
-    assert.strictEqual(gtagCall[3].action, 'uncancel_submit', 'and the action that happened');
+    const [[, kind, name, params]] = calls;
+    assert.strictEqual(kind, 'event', 'gtag is called as an event');
+    assert.strictEqual(name, 'user_billing_action', 'with the billing action name');
+    assert.strictEqual(params.action, 'uncancel_submit', 'and the action that happened');
   });
 
   test('a half-blocked page counts what it can and still acts', async () => {
-    // Blockers are per-provider: one list blocks Meta and leaves Google alone.
-    // Each call has to stand on its own, which a single try/catch around all
-    // three would not do.
-    const { tracked, requests, clickById } = await wireBilling({ analyticsBlocked: false });
+    // Blockers are per-provider: one list blocks Meta and leaves Google alone, and a
+    // half-loaded TikTok leaves a global with no method on it. Each call has to stand
+    // on its own, which a single try/catch around all three would not do.
+    const { call, press, told, requests } = await wireBilling(['gtag']);
+    await call(() => { window.ttq = {}; });
 
-    delete globalThis.fbq;
-    globalThis.ttq = {};
+    await press('#uncancel-confirm-btn');
 
-    await clickById('uncancel-confirm-btn');
-
-    assert.deepStrictEqual(tracked.map(([provider]) => provider), ['gtag'], 'the provider that loaded still counts');
-    assert.deepStrictEqual(requests.map((request) => request.route), ['/omega/payments/uncancel'], 'and the action ran');
+    assert.deepStrictEqual((await told()).map(([provider]) => provider), ['gtag'], 'the provider that loaded still counts');
+    assert.strictEqual(requests(UNCANCEL).length, 1, 'and the action ran');
   });
 });

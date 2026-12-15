@@ -15,14 +15,14 @@ const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
 const {
-  describe, test, after, steps, applyEnv, mkTmp,
+  describe, test, after, steps, applyEnv, mkTmp, SPAWN_TIMEOUT,
 } = require('@omega.js/devkit/test');
 const { writeJson } = require('@omega.js/devkit/write-json');
 const { writeRunFacts, RUN_FACTS_ENV } = require('@omega.js/devkit/test/run-facts');
 
-const { startPlaygroundEmulator, stopPlaygroundEmulator, playgroundProjectId } = require('./_emulator');
+const { startPlaygroundEmulator, stopPlaygroundEmulator, playgroundProjectId, EMULATOR_CASE_TIMEOUT } = require('./_emulator');
 const { mintPersonaToken } = require('../../scripts/roster-persona');
-const { e2eSkipReason, E2E_CASE_TIMEOUT } = require('@omega.js/devkit/test/e2e-harness');
+const { e2eSkipReason, E2E_BUILD_TIMEOUT } = require('@omega.js/devkit/test/e2e-harness');
 
 const ROOT = path.join(__dirname, '..', '..');
 const EXTENSION_DIST = path.join(ROOT, 'packages', 'extension', 'dist');
@@ -42,8 +42,10 @@ const { resolvePuppeteer } = require('@omega.js/devkit/test/browser');
 // This lane's own seeded persona, never shared with another suite
 const PERSONA_LOCALPART = '_test.extension-auth-e2e';
 
-// The gulp build's own limit, past the kit's case default.
-const BUILD_BUDGET = 300000;
+// The run's facts, which `extension()` reads: none staged until the staging step says where.
+const FACTS_DIR = mkTmp('extension-auth-e2e-');
+applyEnv({ [RUN_FACTS_ENV]: writeRunFacts(FACTS_DIR, { boot: { error: 'the extension was not staged' } }) });
+
 const WORKER_ATTACH_TIMEOUT = 30000;
 
 const stripAnsi = (text) => text.replace(/\x1B\[[0-9;]*m/g, '');
@@ -87,8 +89,8 @@ function buildExtension() {
 
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
-      reject(new Error(`extension build not finished after ${BUILD_BUDGET / 1000}s (log: ${buildLog})`));
-    }, BUILD_BUDGET);
+      reject(new Error(`extension build not finished after ${E2E_BUILD_TIMEOUT / 1000}s (log: ${buildLog})`));
+    }, E2E_BUILD_TIMEOUT);
 
     const watch = (chunk) => {
       const text = stripAnsi(chunk.toString());
@@ -150,8 +152,6 @@ describe('extension auth e2e (real Chrome, real extension, syncAuth to backend)'
   const step = steps();
   // What the steps hand on, one flow of the file.
   const state = { swConsole: [], pageConsole: [] };
-  // What the staging step set up, each undone at the end.
-  const undo = [];
 
   // Attach the live worker for the running case, which keeps it up while the case
   // runs. Enabling replays every line it logged since it started, so the newest
@@ -184,14 +184,13 @@ describe('extension auth e2e (real Chrome, real extension, syncAuth to backend)'
 
   after(async () => {
     const { emulator, swConsole, pageConsole } = state;
-    for (const each of undo.reverse()) each();
     await stopPlaygroundEmulator(emulator);
     fs.mkdirSync(LOG_DIR, { recursive: true });
     fs.writeFileSync(path.join(LOG_DIR, 'sw.log'), `${swConsole.join('\n')}\n`);
     fs.writeFileSync(path.join(LOG_DIR, 'page.log'), `${pageConsole.join('\n')}\n`);
   });
 
-  test('playground emulator boots (auth, functions, hosting) and seeds its personas', { timeout: E2E_CASE_TIMEOUT }, step(async (t) => {
+  test('playground emulator boots (auth, functions, hosting) and seeds its personas', { timeout: EMULATOR_CASE_TIMEOUT }, step(async (t) => {
     // --no-https: with mkcert present hosting would be fronted with TLS, and
     // Chrome would then have to trust the mkcert root for every SW fetch,
     // which this lane does not set up. Plain http keeps the wire under test.
@@ -204,7 +203,7 @@ describe('extension auth e2e (real Chrome, real extension, syncAuth to backend)'
   // The build runs AFTER the boot on purpose: the bundle task bakes the
   // sibling backend's resolved ports into the snapshot's `dev.ports`, the
   // ONLY channel the extension contexts have, so a bumped stack reaches the SW.
-  test('the playground extension builds as a TESTING build', { timeout: BUILD_BUDGET + 60000 }, step(async (t) => {
+  test('the playground extension builds as a TESTING build', { timeout: E2E_BUILD_TIMEOUT + SPAWN_TIMEOUT }, step(async (t) => {
     const { ports } = state;
     await buildExtension();
 
@@ -241,8 +240,7 @@ describe('extension auth e2e (real Chrome, real extension, syncAuth to backend)'
     // is excluded by name.
     state.brandHost = new URL(state.buildConfig.brand.url).hostname;
     const args = [`--host-resolver-rules=MAP ${state.brandHost} 127.0.0.1,MAP localhost 127.0.0.1,EXCLUDE 127.0.0.1,MAP * ~NOTFOUND`];
-    const facts = writeRunFacts(mkTmp('extension-auth-e2e-'), { boot: { dir: EXTENSION_DIR, manifestPath, args } });
-    undo.push(applyEnv({ [RUN_FACTS_ENV]: facts }));
+    writeRunFacts(FACTS_DIR, { boot: { dir: EXTENSION_DIR, manifestPath, args } });
     t.diagnostic(path.relative(ROOT, EXTENSION_DIR));
   }));
 

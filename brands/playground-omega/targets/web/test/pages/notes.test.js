@@ -1,136 +1,157 @@
 /**
- * The /notes page module (src/assets/js/pages/notes.js): loadNotes() draws what
- * GET /notes answers, escaped, each note with its delete button, the empty state
- * following the list; the page follows users/{uid} live, binds notes.created
- * (0 when absent) and stops the follow on sign-out. It loads through loadModule,
- * bundled as the asset build bundles it. The stand-ins are only for what node
- * lacks: `omega.request` (no backend here), the DOM elements and the
- * `document`/`window` FormManager reads, `omega.auth.listen` and
- * `omega.firestore` (the e2e lane drives the real ones), and an escapeHTML
- * escaping the same five characters as the client's.
+ * The /notes page module (src/assets/js/pages/notes.js) in a real Chrome page, with
+ * the real client, DOM, form and bindings: it draws what GET /notes answers, escaped,
+ * the empty state following the list, follows users/{uid} live into notes.created
+ * (0 when absent) and stops the follow on sign-out. Two clouds are answered here:
+ * Google's sign-in by routes, and Firestore by a module holding each document it is
+ * asked for (the monorepo's e2e lanes run both on the emulators).
  * Run (from this target): npx omega test test/pages/notes.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
+const { describe, test, casePage, PAGE_CONFIG } = require('@omega.js/web/test');
 
-const MODULE_PATH = path.join(__dirname, '..', '..', 'src', 'assets', 'js', 'pages', 'notes.js');
+const modules = { notes: path.join(__dirname, '..', '..', 'src', 'assets', 'js', 'pages', 'notes.js') };
 
-const ENTITIES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' };
+// The backend's own notes function, never /omega/notes: a request anywhere else fails the case.
+const LIST = 'GET https://api.brand.test/notes';
+
+// What the notes-list section holds of the page's, the counter's binding included.
+const HTML = `
+  <span id="created" data-omega-bind="@text notes.created"></span>
+  <form id="notes-form"><input type="text" name="text"><button type="submit">Add</button></form>
+  <ul id="notes-list"><li>stale</li></ul>
+  <p id="notes-empty">No notes yet</p>`;
+
+const CONFIG = {
+  ...PAGE_CONFIG,
+  brand: { id: 'test', url: 'https://brand.test' },
+  cloud: { config: { apiKey: 'test-key', authDomain: 'brand.test', projectId: 'brand-test' } },
+};
+
+// An unsigned token: the SDK reads its claims and never its signature.
+const part = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+const TOKEN = `${part({ alg: 'none' })}.${part({ sub: 'uid-1', iat: 0, exp: 4102444800 })}.x`;
+
+const GOOGLE = {
+  'POST https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken': { json: { idToken: TOKEN, refreshToken: TOKEN, expiresIn: '3600' } },
+  'POST https://identitytoolkit.googleapis.com/v1/accounts:lookup': { json: { users: [{ localId: 'uid-1', email: 'ada@brand.test' }] } },
+  'POST https://securetoken.googleapis.com/v1/token': { json: { access_token: TOKEN, refresh_token: TOKEN, expires_in: '3600', user_id: 'uid-1' } },
+};
+
+// Firestore's side of the SDK: no document is written yet, and the case sends each follow its snapshots.
+const FIRESTORE = {
+  'firebase/firestore': `
+    const follows = globalThis.follows = [];
+    const snapshot = (data) => ({ exists: () => data !== null, data: () => data ?? undefined });
+    export const initializeFirestore = () => 'db';
+    export const doc = (db, ...segments) => segments.join('/');
+    export const getDoc = async () => snapshot(null);
+    export const onSnapshot = (docPath, callback) => {
+      const follow = { docPath, stopped: false, send: (data) => callback(snapshot(data)) };
+      follows.push(follow);
+      return () => { follow.stopped = true; };
+    };`,
+};
 
 function note(id, text) {
   return { id, owner: 'uid-1', text, metadata: { created: { timestamp: '2026-09-25T12:00:00.000Z', timestampUNIX: 1790337600 } } };
 }
 
-function harness(notes) {
-  const calls = [];
-  const omega = {
-    request: async (url, options) => {
-      calls.push({ url, options });
-      return { notes };
-    },
-    utilities: {
-      escapeHTML: (text) => String(text).replace(/[&<>"']/g, (c) => ENTITIES[c]),
-    },
+/** A page holding the section, its client booted, GET /notes answering `notes`. */
+async function notesPage(notes = []) {
+  const opened = await casePage({ html: HTML, routes: { ...GOOGLE, [LIST]: { json: { notes } } } });
+  await opened.load(modules, { stubs: FIRESTORE });
+  await opened.call(({ omega }, config) => omega.initialize(config).then(() => {}), CONFIG);
+  return opened;
+}
+
+/** What `loadNotes` hands back, and what it left on the page. */
+const drawList = (call) => call(async ({ notes, omega }) => {
+  const $list = document.getElementById('notes-list');
+  const $empty = document.getElementById('notes-empty');
+  const drawn = await notes.loadNotes({ omega, $list, $empty });
+  return {
+    drawn: drawn.map(({ id }) => id),
+    rows: [...$list.children].map(($row) => ({
+      text: $row.querySelector('.notes-list__text').textContent,
+      deletes: $row.querySelector('[data-note-delete]').dataset.noteDelete,
+    })),
+    images: $list.querySelectorAll('img').length,
+    text: $list.textContent,
+    emptyHidden: $empty.hidden,
   };
+});
 
-  return { omega, calls, $list: { innerHTML: 'stale' }, $empty: { hidden: false } };
+/** The page's module running as the site runs it, its visitor signed in and their first follow open. */
+async function signedInPage(t) {
+  const opened = await notesPage();
+  const { call } = opened;
+  await call(async ({ notes, omega }) => {
+    await notes.default({ omega });
+    await omega.auth.signInWithCustomToken('a-custom-token');
+  });
+  await t.waitFor(async () => assert.strictEqual((await follows(call)).length, 1, 'signing in opens one follow'));
+  return opened;
 }
 
-// An element as much as the page and its FormManager touch: listeners, the
-// state attribute, no controls, and the two properties renderNotes writes
-function element(id) {
-  return { id, innerHTML: '', hidden: false, setAttribute: () => {}, addEventListener: () => {}, querySelector: () => null, querySelectorAll: () => [] };
-}
+const follows = (call) => call(() => window.follows.map(({ docPath, stopped }) => ({ docPath, stopped })));
 
-// The page's default export run against stand-ins that record the auth
-// listener, every users/{uid} follow and its stop, and every bindings update
-async function bootPage(t) {
-  const elements = { 'notes-form': element('notes-form'), 'notes-list': element('notes-list'), 'notes-empty': element('notes-empty') };
-  const { omega } = harness([]);
-  const page = { listeners: [], follows: [], stops: 0, bindings: [] };
-
-  omega.utilities.showNotification = () => {};
-  omega.bindings = { update: (payload) => page.bindings.push(payload) };
-  omega.auth = { listen: (callback) => page.listeners.push(callback) };
-  omega.firestore = {
-    doc: (docPath) => ({
-      onSnapshot: (callback) => {
-        page.follows.push({ docPath, callback });
-        return () => { page.stops += 1; };
-      },
-    }),
-  };
-
-  const saved = { document: globalThis.document, window: globalThis.window };
-  globalThis.document = { readyState: 'complete', getElementById: (id) => elements[id], addEventListener: () => {} };
-  globalThis.window = { location: { search: '' }, addEventListener: () => {} };
-  t.after(() => Object.assign(globalThis, saved));
-
-  const { default: start } = await loadModule(MODULE_PATH, { omega });
-  await start({ omega });
-
-  return page;
-}
+/** Send the newest follow a document; answers what the counter then shows. */
+const counterAfter = (call, data) => call((loaded, sent) => {
+  window.follows.at(-1).send(sent);
+  return document.getElementById('created').textContent;
+}, data);
 
 describe('notes', () => {
   test('loadNotes draws what GET /notes answers, escaped', async () => {
-    const { omega, calls, $list, $empty } = harness([
+    const { call, requests } = await notesPage([
       note('n1', 'Buy milk'),
       note('n2', '<img src=x onerror=alert(1)>'),
     ]);
-    const { loadNotes, NOTES_ROUTE } = await loadModule(MODULE_PATH, { omega });
 
-    const drawn = await loadNotes({ omega, $list, $empty });
+    const list = await drawList(call);
 
-    assert.strictEqual(calls.length, 1, 'one request');
-    assert.strictEqual(NOTES_ROUTE, '/notes', 'the backend\'s own notes function, never /omega/notes');
-    assert.strictEqual(calls[0].url, `${NOTES_ROUTE}?limit=20`, 'a GET of the notes route');
-    assert.strictEqual(calls[0].options, undefined, 'with no method or body, so fetch sends GET');
+    const asked = requests(LIST);
+    assert.strictEqual(asked.length, 1, 'one request');
+    assert.deepStrictEqual(asked[0].query, { limit: '20' });
+    assert.strictEqual(asked[0].body, undefined, 'a GET carries no body');
 
-    assert.strictEqual(drawn.length, 2, 'it hands back the notes it drew');
-    assert.match($list.innerHTML, /Buy milk/, 'the first note renders');
-    assert.match($list.innerHTML, /&lt;img src=x onerror=alert\(1\)&gt;/, 'a note\'s markup renders as text');
-    assert.ok(!$list.innerHTML.includes('<img'), 'and never as markup');
-    assert.match($list.innerHTML, /data-note-delete="n1"/, 'each note carries its delete button');
-    assert.match($list.innerHTML, /data-note-delete="n2"/, 'every one of them');
-    assert.strictEqual($empty.hidden, true, 'the empty state hides while notes exist');
+    assert.deepStrictEqual(list.drawn, ['n1', 'n2'], 'it hands back the notes it drew');
+    assert.deepStrictEqual(list.rows, [
+      { text: 'Buy milk', deletes: 'n1' },
+      { text: '<img src=x onerror=alert(1)>', deletes: 'n2' },
+    ], 'each note renders as text, with its delete button');
+    assert.strictEqual(list.images, 0, 'a note\'s markup never becomes markup');
+    assert.strictEqual(list.emptyHidden, true, 'the empty state hides while notes exist');
   });
 
   test('an empty answer clears the list and shows the empty state', async () => {
-    const { omega, $list, $empty } = harness([]);
-    const { loadNotes } = await loadModule(MODULE_PATH, { omega });
+    const { call } = await notesPage([]);
 
-    await loadNotes({ omega, $list, $empty });
+    const list = await drawList(call);
 
-    assert.strictEqual($list.innerHTML, '', 'nothing left from the last draw');
-    assert.strictEqual($empty.hidden, false, 'the empty state shows');
+    assert.strictEqual(list.text, '', 'nothing left from the last draw');
+    assert.strictEqual(list.emptyHidden, false, 'the empty state shows');
   });
 
   test('the page binds notes.created from a live follow of users/{uid}, 0 with no notes key', async (t) => {
-    const page = await bootPage(t);
+    const { call } = await signedInPage(t);
 
-    assert.strictEqual(page.listeners.length, 1, 'the page listens to auth once');
-    page.listeners[0]({ user: { authenticated: true, uid: 'uid-1' } });
+    assert.deepStrictEqual(await follows(call), [{ docPath: 'users/uid-1', stopped: false }], 'it follows the user\'s own document');
 
-    assert.deepStrictEqual(page.follows.map((follow) => follow.docPath), ['users/uid-1'], 'it follows the user\'s own document');
-
-    page.follows[0].callback({ data: () => ({ notes: { created: 4 } }) });
-    assert.deepStrictEqual(page.bindings[page.bindings.length - 1], { notes: { created: 4 } });
-
-    page.follows[0].callback({ data: () => ({ auth: { uid: 'uid-1' } }) });
-    assert.deepStrictEqual(page.bindings[page.bindings.length - 1], { notes: { created: 0 } }, 'no notes key binds 0');
+    assert.strictEqual(await counterAfter(call, { notes: { created: 4 } }), '4');
+    assert.strictEqual(await counterAfter(call, { auth: { uid: 'uid-1' } }), '0', 'no notes key binds 0');
   });
 
   test('signing out stops the follow and starts no other', async (t) => {
-    const page = await bootPage(t);
+    const { call } = await signedInPage(t);
+    assert.strictEqual((await follows(call))[0].stopped, false, 'nothing stopped while signed in');
 
-    page.listeners[0]({ user: { authenticated: true, uid: 'uid-1' } });
-    assert.strictEqual(page.stops, 0, 'nothing stopped while signed in');
+    await call(({ omega }) => omega.auth.signOut().then(() => {}));
 
-    page.listeners[0]({ user: { authenticated: false, uid: null } });
-
-    assert.strictEqual(page.stops, 1, 'the follow stops on sign-out');
-    assert.strictEqual(page.follows.length, 1, 'and no new follow starts');
+    await t.waitFor(async () => assert.deepStrictEqual(
+      await follows(call), [{ docPath: 'users/uid-1', stopped: true }], 'the follow stops on sign-out, and no new follow starts',
+    ));
   });
 });

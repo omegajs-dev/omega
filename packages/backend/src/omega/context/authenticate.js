@@ -2,21 +2,17 @@
  * Context authentication: resolves the calling user from the request into
  * `ctx.user`, a `User` from @omega.js/account.
  *
- * Lanes, in order: Bearer ID token (JWT) → __session cookie → explicit
+ * Lanes, in order: Bearer ID token (JWT), __session cookie, explicit
  * authenticationToken/apiKey (options or payload). The omega-admin-key header
- * is a SEPARATE lane so one request can be admin-authenticated AND target a
- * user at the same time. Credentials are logged presence + last-4 only.
- *
- * The default call settles ONCE per request: the pipeline authenticates, and a
- * later `ctx.usage` resolve reads that same answer instead of verifying the
- * token and re-reading the user doc a second time.
+ * is a SEPARATE lane, so one request can be admin-authenticated AND target a
+ * user. Credentials are logged presence + last-4 only. The default call settles
+ * ONCE per request, and a later `ctx.usage` resolve reads that same answer.
  */
 
 const safeCompare = require('../helpers/safe-compare.js');
 const redactSecret = require('../helpers/redact-secret.js');
 const { User } = require('../helpers/account.js');
 const { healUserDoc, isUserDoc } = require('../libraries/user-doc.js');
-const env = require('../libraries/env.js');
 
 const methods = {
   authenticate(options) {
@@ -53,7 +49,7 @@ async function resolveCaller(self, options) {
   let identity = null;
 
   // Get stored admin key
-  const OMEGA_ADMIN_KEY = env.get('OMEGA_ADMIN_KEY') || '';
+  const OMEGA_ADMIN_KEY = self.omega.env.get('OMEGA_ADMIN_KEY') || '';
 
   // Build the ID token from the request
   let idToken;
@@ -159,21 +155,15 @@ async function resolveCaller(self, options) {
 
       let userDoc = existed ? doc.data() : null;
 
-      // Heal FIRST, then authenticate normally. A token this project signed is
-      // proof the account is real, so a missing users/{uid} is a database out of
-      // sync with Auth rather than a caller to turn away — and every signed-in
-      // surface arrives HERE, so one heal site covers them all
-      // ([#405](https://github.com/Omega-JS-Stack/omega/issues/405)). The doc
-      // requirement below stays exactly as strict: the heal recreates a doc only
-      // behind an auth user that still exists, so a uid this project never
-      // authenticated still cannot mint one (#399).
+      // Heal FIRST, then authenticate normally: a token this project signed proves
+      // the account is real, so a missing users/{uid} is a database out of sync
+      // with Auth. The heal recreates a doc only behind an auth user that still
+      // exists, so no other uid can mint one.
       if (!isUserDoc(userDoc)) {
-        // A DECLINED heal (a signup still in flight, an anonymous account, an
-        // account gone from Auth) leaves the caller exactly where the pre-heal
-        // lane left them: whatever the doc held, and the same answer below.
-        // /user/signup arrives inside the signup window holding nothing but
-        // before-signin's activity, and the 30s poll it runs for its own doc
-        // sits behind this authentication.
+        // A DECLINED heal (a signup in flight, an anonymous account, an account gone
+        // from Auth) keeps whatever the doc held. /user/signup arrives in that
+        // window with only before-signin's activity on its doc, and the poll it
+        // runs for the real one sits behind this authentication.
         userDoc = await healUserDoc({
           ctx: self,
           admin: admin,

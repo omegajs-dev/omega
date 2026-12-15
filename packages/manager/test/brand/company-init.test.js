@@ -11,7 +11,7 @@
  * read or write the developer's real machine registry.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, withEnv, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv, captureConsole } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const JSON5 = require('json5');
@@ -21,7 +21,7 @@ const { loadConfig, recordBrand } = require('@omega.js/config');
 // The machine registry is per-machine state: this file's fixtures write into a
 // temp home, never the developer's ~/.omega. Tests that need their own
 // home still override it per test.
-require('@omega.js/devkit/test/temp-home');
+require('../lib/machine-floor.js');
 
 const { runCompanyInit } = require('../../src/company-init.js');
 const { loadBrand } = require('../../src/lib/brand.js');
@@ -45,10 +45,8 @@ function snapshot(root) {
   return snap;
 }
 
-/** Run <fn> with the machine registry in this test's own home under <dir>. */
-function inHome(dir, fn) {
-  return withEnv({ OMEGA_HOME: path.join(dir, 'home') }, fn);
-}
+/** An env whose machine registry sits in this test's own home under <dir>. */
+const homeEnv = (dir) => ownEnv({ OMEGA_HOME: path.join(dir, 'home') });
 
 /** A brand monorepo; `company` is the authored key, when it has one. */
 function stageBrand(parentDir, dirName, company) {
@@ -70,7 +68,7 @@ describe('company-init', () => {
     captureConsole(t, ['log', 'error']);
     const root = stageBrand(dir, 'fixture-co', 'self');
 
-    const result = inHome(dir, () => runCompanyInit(root));
+    const result = runCompanyInit(root, { env: homeEnv(dir) });
 
     assert.strictEqual(result.brandRoot, root);
     assert.strictEqual(result.companyDir, path.join(root, 'company'));
@@ -116,22 +114,24 @@ describe('company-init', () => {
   test('company init: refuses a brand that is not the company', (t) => {
     const dir = mkTmp('omega-company-init-');
     captureConsole(t, ['log', 'error']);
+    const env = homeEnv(dir);
 
     const standalone = stageBrand(dir, 'plain-brand');
-    assert.throws(() => inHome(dir, () => runCompanyInit(standalone)), { message: /Set company: \{ id: "self" \} in config\/omega\.json5 first/ });
+    assert.throws(() => runCompanyInit(standalone, { env }), { message: /Set company: \{ id: "self" \} in config\/omega\.json5 first/ });
     assert.strictEqual(jetpack.exists(path.join(standalone, 'company')), false, 'nothing was written');
 
     const child = stageBrand(dir, 'child-brand', 'fixture-co');
-    assert.throws(() => inHome(dir, () => runCompanyInit(child)), { message: /Set company: \{ id: "self" \}/ });
+    assert.throws(() => runCompanyInit(child, { env }), { message: /Set company: \{ id: "self" \}/ });
 
-    assert.throws(() => inHome(dir, () => runCompanyInit(mkTmp('omega-company-bare-'))), { message: /No brand found at or above/ });
+    assert.throws(() => runCompanyInit(mkTmp('omega-company-bare-'), { env }), { message: /No brand found at or above/ });
   });
 
   test('company init: a rerun fills gaps only, not one byte rewritten', (t) => {
     const dir = mkTmp('omega-company-init-');
     captureConsole(t, ['log', 'error']);
     const root = stageBrand(dir, 'fixture-co', 'self');
-    inHome(dir, () => runCompanyInit(root));
+    const env = homeEnv(dir);
+    runCompanyInit(root, { env });
 
     // The operator's own edits (and their own files) must survive a rerun
     const layerPath = path.join(root, 'company', 'config', 'omega.json5');
@@ -139,9 +139,9 @@ describe('company-init', () => {
     jetpack.write(path.join(root, 'company', '.omega', 'certificates', 'apple', 'AuthKey_ABC123.p8'), 'not-a-real-key');
     const before = snapshot(root);
 
-    const result = inHome(dir, () => runCompanyInit(root));
+    const result = runCompanyInit(root, { env });
 
-    assert.deepStrictEqual(result.created, [], 'nothing was created the second time');
+    assert.deepStrictEqual(result.created, [],'nothing was created the second time');
     assert.strictEqual(result.kept.length, 4, 'every scaffolded file was kept');
     assert.deepStrictEqual(result.dirs, [], 'the tree already existed');
     assert.deepStrictEqual(snapshot(root), before, 'a rerun is a byte-level (and mtime-level) no-op');
@@ -151,13 +151,14 @@ describe('company-init', () => {
     const dir = mkTmp('omega-company-init-');
     captureConsole(t, ['log', 'error']);
     const root = stageBrand(dir, 'fixture-co', 'self');
-    inHome(dir, () => runCompanyInit(root));
+    const env = homeEnv(dir);
+    runCompanyInit(root, { env });
 
     jetpack.remove(path.join(root, 'company', '.env'));
     jetpack.remove(path.join(root, 'company', '.omega'));
     const before = snapshot(root);
 
-    const result = inHome(dir, () => runCompanyInit(root));
+    const result = runCompanyInit(root, { env });
 
     assert.deepStrictEqual(result.created, ['.env']);
     assert.deepStrictEqual(result.dirs, ['.omega/certificates/apple/certificates', '.omega/certificates/apple/csr']);
@@ -172,24 +173,21 @@ describe('company-init', () => {
     const companyBrand = stageBrand(dir, 'fixture-co', 'self');
     const child = stageBrand(dir, 'child-brand', 'fixture-co');
 
-    const { viaManager, direct } = inHome(dir, () => {
-      runCompanyInit(companyBrand);
+    const env = homeEnv(dir);
+    runCompanyInit(companyBrand, { env });
 
-      // The operator fills the layer the command just created
-      fs.writeFileSync(
-        path.join(companyBrand, 'company', 'config', 'omega.json5'),
-        '{ monitoring: { providers: { sentry: { org: "fixture-co" } } } }\n',
-      );
-      fs.writeFileSync(path.join(companyBrand, 'company', '.env'), 'SENDGRID_API_KEY="company"\n');
+    // The operator fills the layer the command just created
+    fs.writeFileSync(
+      path.join(companyBrand, 'company', 'config', 'omega.json5'),
+      '{ monitoring: { providers: { sentry: { org: "fixture-co" } } } }\n',
+    );
+    fs.writeFileSync(path.join(companyBrand, 'company', '.env'), 'SENDGRID_API_KEY="company"\n');
 
-      // The registry line the company brand's own run writes
-      recordBrand({ id: 'fixture-co', root: companyBrand, name: 'fixture-co brand', url: 'https://fixture-co.com' });
+    // The registry line the company brand's own run writes
+    recordBrand({ id: 'fixture-co', root: companyBrand, name: 'fixture-co brand', url: 'https://fixture-co.com' }, { env });
 
-      return {
-        viaManager: loadBrand(child).config,
-        direct: loadConfig(child, undefined, { defaults: DEFAULTS }).config,
-      };
-    });
+    const viaManager = loadBrand(child, { env }).config;
+    const direct = loadConfig(child, undefined, { defaults: DEFAULTS, env }).config;
 
     assert.strictEqual(viaManager.monitoring.providers.sentry.org, 'fixture-co', 'the company layer fills the gap');
     assert.strictEqual(viaManager.brand.name, 'child-brand brand', 'the brand still wins over the company default');
@@ -206,11 +204,12 @@ describe('company-init', () => {
     process.chdir(root);
     t.after(() => process.chdir(cwd));
 
-    assert.strictEqual(await inHome(dir, () => companyCommand({ _: ['company', 'init'] })), undefined, 'init succeeds');
+    const env = homeEnv(dir);
+    assert.strictEqual(await companyCommand({ _: ['company', 'init'], env }), undefined, 'init succeeds');
     assert.strictEqual(jetpack.exists(path.join(root, 'company', 'config', 'omega.json5')), 'file', '`omega company init` scaffolds the brand it runs in');
 
     lines.length = 0;
-    const code = await inHome(dir, () => companyCommand({ _: ['company', 'adopt'] }));
+    const code = await companyCommand({ _: ['company', 'adopt'], env });
     const text = lines.join('\n');
     assert.match(text, /Unknown company command/);
     assert.match(text, /init/);

@@ -1,13 +1,9 @@
-// Empty-string signing env vars are WORSE than unset ones: the consumer .env
-// template ships placeholders like CSC_LINK="" so dotenv injects them as
-// set-but-empty, and app-builder-lib only null-checks — it then calls
-// importCertificate('') whose path.resolve('') lands on the PROJECT ROOT and
-// dies with "<projectRoot> not a file". Same hazard for the notarization and
-// Windows signing placeholders.
+// An empty signing env var (a .env line like CSC_LINK="") is WORSE than an unset one:
+// app-builder-lib only null-checks, so '' resolves to the PROJECT ROOT and the build dies
+// with "<projectRoot> not a file".
 //
-// Rule: an empty (or whitespace-only) value on any of these keys means "not
-// configured" — delete it so electron-builder's own auto-discovery/skip logic
-// applies. Returns the list of removed keys (for logging).
+// So an empty or whitespace-only value on these keys is deleted, and electron-builder's own
+// auto-discovery applies. Returns the removed keys, for logging.
 
 const SIGNING_ENV_KEYS = [
   'CSC_LINK',

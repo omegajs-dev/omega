@@ -35,46 +35,38 @@ describe('ensure-target: the consumer package.json write', () => {
     const tmp = stageConsumer(CONSUMER_PKG);
     const pkgPath = path.join(tmp, 'package.json');
 
-    try {
-      await inProject(tmp, async (setup) => {
-        setup.setupScripts();
+    await inProject(tmp, async (setup) => {
+      setup.setupScripts();
 
-        const contents = fs.readFileSync(pkgPath, 'utf8');
-        assert.strictEqual(contents.endsWith('}\n'), true);
-        assert.strictEqual(contents.endsWith('}\n\n'), false);
+      const contents = fs.readFileSync(pkgPath, 'utf8');
+      assert.strictEqual(contents.endsWith('}\n'), true);
+      assert.strictEqual(contents.endsWith('}\n\n'), false);
 
-        // The framework's project scripts landed, npm's own 2-space shape kept
-        const written = JSON.parse(contents);
-        assert.strictEqual(written.scripts.build, 'omega build');
-        assert.strictEqual(written.private, true);
-        assert.ok(contents.includes('\n  "name": "staged-ext"'), `expected ${JSON.stringify(contents)} to include ${JSON.stringify('\n  "name": "staged-ext"')}`);
-      }, SETUP_PATH);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+      // The framework's project scripts landed, npm's own 2-space shape kept
+      const written = JSON.parse(contents);
+      assert.strictEqual(written.scripts.build, 'omega build');
+      assert.strictEqual(written.private, true);
+      assert.ok(contents.includes('\n  "name": "staged-ext"'), `expected ${JSON.stringify(contents)} to include ${JSON.stringify('\n  "name": "staged-ext"')}`);
+    }, SETUP_PATH);
   }));
 
   test('an unchanged package.json is not rewritten', step(async () => {
     const tmp = stageConsumer(CONSUMER_PKG);
     const pkgPath = path.join(tmp, 'package.json');
 
-    try {
-      await inProject(tmp, async (setup) => {
-        setup.setupScripts();
-        const afterFirst = fs.readFileSync(pkgPath, 'utf8');
+    await inProject(tmp, async (setup) => {
+      setup.setupScripts();
+      const afterFirst = fs.readFileSync(pkgPath, 'utf8');
 
-        // Backdate the file: a second setup that writes shows up as a new mtime
-        const past = new Date(Date.now() - 60000);
-        fs.utimesSync(pkgPath, past, past);
+      // Backdate the file: a second setup that writes shows up as a new mtime
+      const past = new Date(Date.now() - 60000);
+      fs.utimesSync(pkgPath, past, past);
 
-        setup.setupScripts();
+      setup.setupScripts();
 
-        assert.strictEqual(Math.round(fs.statSync(pkgPath).mtimeMs), Math.round(past.getTime()));
-        assert.strictEqual(fs.readFileSync(pkgPath, 'utf8'), afterFirst);
-      }, SETUP_PATH);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+      assert.strictEqual(Math.round(fs.statSync(pkgPath).mtimeMs), Math.round(past.getTime()));
+      assert.strictEqual(fs.readFileSync(pkgPath, 'utf8'), afterFirst);
+    }, SETUP_PATH);
   }));
 
   test('the license is seeded once and a brand\'s own is kept', step(async () => {
@@ -84,69 +76,56 @@ describe('ensure-target: the consumer package.json write', () => {
     const fresh = stageConsumer(CONSUMER_PKG);
     const declared = stageConsumer({ ...CONSUMER_PKG, license: 'MIT' });
 
-    try {
-      await inProject(fresh, async (setup) => {
-        setup.setupScripts();
-        assert.strictEqual(JSON.parse(fs.readFileSync(path.join(fresh, 'package.json'), 'utf8')).license, 'UNLICENSED');
-      }, SETUP_PATH);
+    await inProject(fresh, async (setup) => {
+      setup.setupScripts();
+      assert.strictEqual(JSON.parse(fs.readFileSync(path.join(fresh, 'package.json'), 'utf8')).license, 'UNLICENSED');
+    }, SETUP_PATH);
 
-      // Licensing is the brand's call: a stated license is never rewritten
-      await inProject(declared, async (setup) => {
-        setup.setupScripts();
-        assert.strictEqual(JSON.parse(fs.readFileSync(path.join(declared, 'package.json'), 'utf8')).license, 'MIT');
-      }, SETUP_PATH);
-    } finally {
-      fs.rmSync(fresh, { recursive: true, force: true });
-      fs.rmSync(declared, { recursive: true, force: true });
-    }
+    // Licensing is the brand's call: a stated license is never rewritten
+    await inProject(declared, async (setup) => {
+      setup.setupScripts();
+      assert.strictEqual(JSON.parse(fs.readFileSync(path.join(declared, 'package.json'), 'utf8')).license, 'MIT');
+    }, SETUP_PATH);
   }));
 
   test('a package.json that DID change is written', step(async () => {
     const tmp = stageConsumer(CONSUMER_PKG);
     const pkgPath = path.join(tmp, 'package.json');
 
-    try {
-      await inProject(tmp, async (setup) => {
-        setup.setupScripts();
+    await inProject(tmp, async (setup) => {
+      setup.setupScripts();
 
-        // A consumer edit setup has to heal: the skip is content-based, not a latch
-        const drifted = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-        drifted.scripts.build = 'echo hand-edited';
-        writeJson(pkgPath, drifted);
+      // A consumer edit setup has to heal: the skip is content-based, not a latch
+      const drifted = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+      drifted.scripts.build = 'echo hand-edited';
+      writeJson(pkgPath, drifted);
 
-        setup.setupScripts();
+      setup.setupScripts();
 
-        const healed = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-        assert.strictEqual(healed.scripts.build, 'omega build');
-        assert.strictEqual(fs.readFileSync(pkgPath, 'utf8').endsWith('}\n'), true);
-      }, SETUP_PATH);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+      const healed = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+      assert.strictEqual(healed.scripts.build, 'omega build');
+      assert.strictEqual(fs.readFileSync(pkgPath, 'utf8').endsWith('}\n'), true);
+    }, SETUP_PATH);
   }));
 
   test('the verb scripts derive from the verb table, `start` among them', step(async () => {
     const tmp = stageConsumer(CONSUMER_PKG);
 
-    try {
-      await inProject(tmp, async (setup) => {
-        setup.setupScripts();
+    await inProject(tmp, async (setup) => {
+      setup.setupScripts();
 
-        const { scripts } = JSON.parse(fs.readFileSync(path.join(tmp, 'package.json'), 'utf8'));
-        const derived = verbScripts('@omega.js/extension');
-        for (const [verb, command] of Object.entries(derived)) {
-          assert.strictEqual(scripts[verb], command);
-        }
-        assert.strictEqual(scripts.start, 'omega dev');
-        assert.strictEqual(scripts.gulp, 'gulp');
+      const { scripts } = JSON.parse(fs.readFileSync(path.join(tmp, 'package.json'), 'utf8'));
+      const derived = verbScripts('@omega.js/extension');
+      for (const [verb, command] of Object.entries(derived)) {
+        assert.strictEqual(scripts[verb], command);
+      }
+      assert.strictEqual(scripts.start, 'omega dev');
+      assert.strictEqual(scripts.gulp, 'gulp');
 
-        // No verb script is typed by hand: the manifest declares only what the table cannot derive
-        const declared = require(path.join(SRC, '..', 'package.json')).projectScripts;
-        assert.deepStrictEqual(Object.keys(declared).filter((key) => key in derived), []);
-      }, SETUP_PATH);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+      // No verb script is typed by hand: the manifest declares only what the table cannot derive
+      const declared = require(path.join(SRC, '..', 'package.json')).projectScripts;
+      assert.deepStrictEqual(Object.keys(declared).filter((key) => key in derived), []);
+    }, SETUP_PATH);
   }));
 
   test('a target still carrying the `npx omega` spelling heals to the bare verb', step(async () => {
@@ -160,27 +139,23 @@ describe('ensure-target: the consumer package.json write', () => {
     });
     const pkgPath = path.join(tmp, 'package.json');
 
-    try {
-      await inProject(tmp, async (setup) => {
-        setup.setupScripts();
+    await inProject(tmp, async (setup) => {
+      setup.setupScripts();
 
-        const healed = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-        assert.strictEqual(healed.scripts.test, 'omega test');
-        assert.strictEqual(healed.scripts.build.includes('npx omega'), false);
-        assert.strictEqual(healed.scripts.lint, 'npx eslint .');
+      const healed = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+      assert.strictEqual(healed.scripts.test, 'omega test');
+      assert.strictEqual(healed.scripts.build.includes('npx omega'), false);
+      assert.strictEqual(healed.scripts.lint, 'npx eslint .');
 
-        // Converged: the second pass writes nothing at all
-        const afterFirst = fs.readFileSync(pkgPath, 'utf8');
-        const past = new Date(Date.now() - 60000);
-        fs.utimesSync(pkgPath, past, past);
+      // Converged: the second pass writes nothing at all
+      const afterFirst = fs.readFileSync(pkgPath, 'utf8');
+      const past = new Date(Date.now() - 60000);
+      fs.utimesSync(pkgPath, past, past);
 
-        setup.setupScripts();
+      setup.setupScripts();
 
-        assert.strictEqual(Math.round(fs.statSync(pkgPath).mtimeMs), Math.round(past.getTime()));
-        assert.strictEqual(fs.readFileSync(pkgPath, 'utf8'), afterFirst);
-      }, SETUP_PATH);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+      assert.strictEqual(Math.round(fs.statSync(pkgPath).mtimeMs), Math.round(past.getTime()));
+      assert.strictEqual(fs.readFileSync(pkgPath, 'utf8'), afterFirst);
+    }, SETUP_PATH);
   }));
 });

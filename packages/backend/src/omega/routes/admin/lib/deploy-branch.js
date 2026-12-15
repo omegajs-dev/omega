@@ -1,28 +1,13 @@
 /**
- * The DEPLOY branch, for every admin publish that writes repo content
- * ([#919](https://github.com/Omega-JS-Stack/omega/issues/919)).
+ * The DEPLOY branch, for every admin publish that writes repo content.
  *
- * The default branch is the record: the brand's source repo is where the site
- * is authored, and a post belongs in its history. The DEPLOY branch is what CI
- * builds ([#915](https://github.com/Omega-JS-Stack/omega/issues/915)): it
- * carries the framework tarballs, the rewritten manifests and the lockfile the
- * last local deploy pushed, so a brand on LOCAL (unpublished) framework
- * packages installs on the runner exactly as a published one would. A post
- * committed only to the default branch is a post that never builds there.
+ * The default branch is the record the site is authored on; the DEPLOY branch is
+ * what CI builds. A post committed only to the default branch never builds, so every
+ * publish reaches both: `writeFileBothBranches` for a one-file write,
+ * `commitTreeToDeployBranch` for the post CREATE's Git Trees commit.
  *
- * Two writers, because the admin routes write repo content two ways, and both
- * halves of every publish have to reach both branches:
- * - `writeFileBothBranches` for a ONE-file contents-API write (the post edit,
- *   the content route);
- * - `commitTreeToDeployBranch` for a Git Trees commit (the post CREATE, which
- *   lands the article and its images in one commit).
- *
- * The branch NAME is devkit's, never typed here, and the branch-exists read is
- * ONE function both writers call.
- *
- * A brand nobody has deployed locally yet has no deploy branch: the write lands
- * on the default branch alone and the caller is told so, rather than the post
- * being lost to a 404 nobody reads.
+ * A brand nobody has deployed locally yet has no deploy branch: the write lands on
+ * the default branch alone and the caller is told so.
  */
 const { SNAPSHOT_REF } = require('@omega.js/devkit/deploy');
 
@@ -35,9 +20,8 @@ const { SNAPSHOT_REF } = require('@omega.js/devkit/deploy');
  * @param {string} options.repo - The source repo's bare name.
  * @returns {Promise<{ sha: string }|null>} The head, or null when the brand has
  *   never been deployed locally.
- * @throws {Error} On any failure but a 404: a token that cannot READ the ref
- *   (401), a repo it cannot reach (403) or GitHub being down is not the same
- *   answer as a branch nobody has pushed yet, and must never be told as one.
+ * @throws {Error} On any failure but a 404: a refused token (401, 403) or GitHub
+ *   being down must never read as a branch nobody has pushed yet.
  */
 async function deployBranchHead({ octokit, owner, repo }) {
   const head = await octokit.rest.git.getRef({ owner, repo, ref: `heads/${SNAPSHOT_REF}` }).catch((e) => {
@@ -56,17 +40,14 @@ function warnNoDeployBranch(ctx, { owner, repo, what }) {
 /**
  * Write ONE file to both branches (contents API).
  *
- * @param {object} options - Options.
- * @param {object} options.ctx - The request context (its `log`/`warn`).
- * @param {object} options.octokit - The authenticated Octokit.
+ * @param {object} options - Options, with the request's `ctx` and its authenticated `octokit`.
  * @param {string} options.owner - The source repo's owner.
  * @param {string} options.repo - The source repo's bare name.
  * @param {string} options.path - The file's repo path.
  * @param {string} options.message - The commit message, used on both branches.
  * @param {string} options.content - The file's contents (utf8, base64 encoded here).
  * @param {string} [options.sha] - The file's existing sha ON THE DEFAULT BRANCH.
- * @returns {Promise<{ result: object, deployBranch: boolean }>} The default
- *   branch's write, and whether the deploy branch received it too.
+ * @returns {Promise<{ result: object, deployBranch: boolean }>} The default branch's write, and whether the deploy branch got it too.
  */
 async function writeFileBothBranches({ ctx, octokit, owner, repo, path, message, content, sha }) {
   const encoded = Buffer.from(content).toString('base64');
@@ -106,24 +87,16 @@ async function writeFileBothBranches({ ctx, octokit, owner, repo, path, message,
 }
 
 /**
- * Commit an already-built TREE to the deploy branch: the twin of the default
- * branch's Git Trees commit, on top of whatever that branch holds.
+ * Commit an already-built TREE to the deploy branch, on top of what that branch holds.
+ * The default-branch tree's items are reused: a blob is repo-level, so nothing uploads twice.
  *
- * The blobs are the caller's: a blob is a repo-level object, so the very items
- * the default-branch tree was built from are reused here and nothing uploads
- * twice. Only the tree, the commit and the ref differ, because the two branches
- * hold different history.
- *
- * @param {object} options - Options.
- * @param {object} options.ctx - The request context (its `log`/`warn`).
- * @param {object} options.octokit - The authenticated Octokit.
+ * @param {object} options - Options, with the request's `ctx` and its authenticated `octokit`.
  * @param {string} options.owner - The source repo's owner.
  * @param {string} options.repo - The source repo's bare name.
  * @param {object[]} options.tree - The tree items (path, mode, type, sha).
  * @param {string} options.message - The commit message.
  * @param {string} options.what - What is being committed, for the warning line.
- * @returns {Promise<{ deployBranch: boolean, sha: string|null }>} Whether the
- *   deploy branch received the commit, and the sha it landed at.
+ * @returns {Promise<{ deployBranch: boolean, sha: string|null }>} Whether the deploy branch got the commit, and its sha.
  */
 async function commitTreeToDeployBranch({ ctx, octokit, owner, repo, tree, message, what }) {
   const head = await deployBranchHead({ octokit, owner, repo });

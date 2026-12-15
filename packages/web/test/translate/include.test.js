@@ -11,8 +11,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
-const { withoutCI } = require('../../dist/vendor/devkit/test/without-ci.js');
+const { describe, test, mkTmp, ownEnv } = require('@omega.js/web/test');
+const { CI_FLAGS } = require('../../dist/vendor/devkit/ci.js');
 
 const { routeIncluded, includePatterns, readTranslateStamp } = require('../../dist/translate/route-include.js');
 const { TRANSLATION_INCLUDE_DEFAULT } = require('../../dist/vendor/config/schema.js');
@@ -23,6 +23,8 @@ const { buildSite, BARE } = require('../lib/build.js');
 // ─── The wiring ──────────────────────────────────────────────────────────────
 
 const NO_PACKAGED = path.join(mkTmp('omega-packaged-'), 'absent');
+// A runner makes every pass cache-only, so each pass here reads an env with no CI flag.
+const translate = (options) => translateSite({ send, packagedRoot: NO_PACKAGED, env: ownEnv(CI_FLAGS), ...options });
 
 const PAGE = (title, body, stamp = '') => `<!doctype html><html lang="en" dir="ltr"${stamp ? ` data-omega-translate="${stamp}"` : ''}><head>
 <title>${title}</title>
@@ -139,7 +141,7 @@ describe('translate-include', () => {
 
   test('the default list keeps the blog off the provider and translates everything else', async () => {
     const { scratch, dist } = stage();
-    const stats = await withoutCI(() => translateSite({ root: scratch, outDir: dist, config: CONFIG(), send, packagedRoot: NO_PACKAGED }));
+    const stats = await translate({ root: scratch, outDir: dist, config: CONFIG() });
 
     // The language HOME lands as es.html, a FILE (translate/index.js), never
     // an es/index.html.
@@ -156,7 +158,7 @@ describe('translate-include', () => {
 
   test('a page\'s own `translation.include` wins over the list, both directions', async () => {
     const { scratch, dist } = stage();
-    await withoutCI(() => translateSite({ root: scratch, outDir: dist, config: CONFIG(), send, packagedRoot: NO_PACKAGED }));
+    await translate({ root: scratch, outDir: dist, config: CONFIG() });
 
     assert.ok(fs.existsSync(path.join(dist, 'es', 'blog', 'post-2', 'index.html')), 'an opted-IN blog post is translated');
     assert.ok(!fs.existsSync(path.join(dist, 'es', 'docs', 'secret')), 'an opted-OUT docs page is not');
@@ -164,7 +166,7 @@ describe('translate-include', () => {
 
   test('a brand list REPLACES the default, so only what it names is translated', async () => {
     const { scratch, dist } = stage();
-    await withoutCI(() => translateSite({ root: scratch, outDir: dist, config: CONFIG({ include: ['blog/**'] }), send, packagedRoot: NO_PACKAGED }));
+    await translate({ root: scratch, outDir: dist, config: CONFIG({ include: ['blog/**'] }) });
 
     assert.ok(fs.existsSync(path.join(dist, 'es', 'blog', 'post-1', 'index.html')), 'the named subtree is in');
     assert.ok(!fs.existsSync(path.join(dist, 'es.html')), 'the home page is out: the list replaced the default');

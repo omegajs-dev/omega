@@ -12,7 +12,7 @@ const {
 } = require('../../../dist/omega/libraries/email/constants.js');
 const { PROCESSING_LEASE_SECONDS } = require('../../../dist/omega/events/cron/helpers/marketing-campaigns.js');
 const assert = require('node:assert/strict');
-const { describe, test, emulator, steps } = require('@omega.js/backend/test');
+const { describe, test, emulator, steps, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 
 const WEEK = 7 * 86400;
 
@@ -296,4 +296,37 @@ describe('Campaign cron pipeline (frequent cron processes all campaign types)', 
       }
     }
   }));
+});
+
+describe('A captured push campaign through the cron', () => {
+  test('a-one-off-captured-push-campaign-is-sent', { skip: process.env.TEST_EXTENDED_MODE
+    ? 'TEST_EXTENDED_MODE sends for real'
+    : false }, async (t) => {
+    const { firestore, pubsub } = await emulator();
+    const now = Math.round(Date.now() / 1000);
+    const owner = 'campaign-cron-push-owner';
+    const token = 'campaign-cron-push-token';
+    const campaign = 'marketing-campaigns/_test-push-captured';
+
+    await firestore.set(`notifications/${token}`, { token, owner, tags: [] });
+    await firestore.set(campaign, {
+      status: 'pending',
+      type: 'push',
+      sendAt: now - 600,
+      settings: { name: '[TEST] Captured push', subject: 'The emulator captures it', filters: { owner } },
+      metadata: { created: stamp(now), updated: stamp(now) },
+    });
+
+    await pubsub.trigger('omega_cronFrequent');
+
+    // 'processing' is the claim, so only a final status ends the wait
+    const doc = await t.waitFor(async () => {
+      const current = await firestore.get(campaign);
+      assert.ok(['sent', 'failed'].includes(current.status), `still ${current.status}`);
+      return current;
+    }, { timeout: SPAWN_TIMEOUT });
+
+    assert.strictEqual(doc.results.push.captured, 1, 'The owner\'s one token is captured');
+    assert.strictEqual(doc.status, 'sent', 'A captured push campaign is a success');
+  });
 });

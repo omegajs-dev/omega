@@ -175,21 +175,16 @@ async function buildInstance() {
     analyticsBridge: desktopSurface.analytics,
   };
 
-  // Wire the instance's DOM enhancements (FontAwesome auto-render, Bootstrap tooltip
-  // auto-init, the verts auto-bind) against THIS document. In production these run in
-  // the page world (the consumer's esbuild bundle); here the preload world stands in:
-  // the DOM is shared, so injected SVGs / tooltip tips / bound verts are visible to
-  // page-world test suites.
+  // The instance's DOM enhancements, against THIS document. In production they run in the
+  // page world; here the preload world stands in, and the shared DOM makes the injected
+  // SVGs, tips and verts visible to page-world suites.
   testOmega.enableFontAwesome();
   testOmega._wireTooltips();
   testOmega._wireAds();
 
-  // Analytics, BRIDGED: the real client resolves the injected bridge and forwards
-  // every event over IPC to main's ONE sender. Same `analytics.init()` call
-  // initialize() makes; the rest of initialize (firebase, auth) stays out.
-  // Credentials are handed in ON PURPOSE, the mistake desktop's build must never
-  // make: a bridged renderer has to DROP them (the `analytics-bridge` renderer suite
-  // pins that it holds neither).
+  // Analytics, BRIDGED, through the same `analytics.init()` call initialize() makes. The
+  // credentials are handed in ON PURPOSE, the mistake desktop's build must never make: a
+  // bridged renderer has to DROP them, and the `analytics-bridge` suite pins that.
   testOmega.analytics.init({
     id:        'G-RENDERER1',
     secret:    'harness-renderer-secret',
@@ -220,11 +215,9 @@ contextBridge.exposeInMainWorld('__omegaTestClientAnalytics', {
   },
 });
 
-// Tooltip instances live in the preload world (page world can't reach the
-// bootstrap namespace across the contextIsolation boundary): expose a probe so
-// page-world suites can assert instance lifecycle by element id. `error()`
-// surfaces WHY the Bootstrap bundle failed to load (renderer.js swallows the
-// require error into a logger.warn that the harness can't see).
+// Tooltip instances live in the preload world, out of the page world's reach, so this probe
+// lets a suite assert their lifecycle by element id. `error()` says WHY the Bootstrap
+// bundle failed to load, which renderer.js only logs.
 contextBridge.exposeInMainWorld('__omegaTestTooltip', {
   available: () => Boolean(testOmega?.bootstrap?.Tooltip),
   // Lazy: by call time the DOM exists, so a require failure here is the real
@@ -244,11 +237,9 @@ contextBridge.exposeInMainWorld('__omegaTestTooltip', {
     const el = document.getElementById(id);
     return Boolean(el && testOmega?.bootstrap?.Tooltip?.getInstance(el));
   },
-  // Show the tooltip from the PRELOAD world. Synthetic mouse events dispatched
-  // by page-world test code don't cross the contextIsolation boundary to the
-  // preload world's Bootstrap listeners, so hover can't be simulated from a
-  // suite; real single-world hover behavior is covered by consumer boot
-  // suites. Returns true or the error message.
+  // Show the tooltip from the PRELOAD world: a suite can't simulate the hover, because a
+  // page-world synthetic event never reaches the preload world's Bootstrap listeners.
+  // Returns true or the error message.
   showDirect: (id) => {
     try {
       testOmega.bootstrap.Tooltip.getOrCreateInstance(document.getElementById(id)).show();
@@ -271,9 +262,9 @@ contextBridge.exposeInMainWorld('__omegaTestInstance', {
   isTesting:      () => testOmega?.isTesting(),
   getVersion:     () => testOmega?.getVersion(),
   getEnvironment: () => testOmega?.getEnvironment(),
-  getApiUrl:      (env) => testOmega?.getApiUrl(env),
-  getFunctionsUrl:(env) => testOmega?.getFunctionsUrl(env),
-  getWebsiteUrl:  (env) => testOmega?.getWebsiteUrl(env),
+  getApiUrl:      (environment) => testOmega?.getApiUrl(environment),
+  getFunctionsUrl:(environment) => testOmega?.getFunctionsUrl(environment),
+  getWebsiteUrl:  (environment) => testOmega?.getWebsiteUrl(environment),
   // `omega.desktop` IS the preload's bridge object, under main's names
   desktopIsBridge: () => Boolean(testOmega) && testOmega.desktop === window.desktop,
   desktopKeys:     () => (testOmega ? Object.keys(testOmega.desktop).sort() : []),

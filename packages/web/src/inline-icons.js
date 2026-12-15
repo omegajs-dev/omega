@@ -1,29 +1,12 @@
 /**
- * Build-time icon inlining — the build half of the ONE icon system
- * ([#619](https://github.com/Omega-JS-Stack/omega/issues/619)).
+ * Build-time icon inlining, the build half of the ONE icon system
+ * (docs/shared/icons.md): fills every empty `<i>` in the RENDERED page whose
+ * classes name an icon with that icon's SVG.
  *
- * Authoring is native Font Awesome markup, everywhere, with nothing to learn:
- *
- *   <i class="fa-solid fa-rocket"></i>
- *   <i class="fa-brands fa-github fa-2xl"></i>
- *   <i class="omega-flag omega-flag-us"></i>     — the flags namespace
- *
- * This pass runs over the RENDERED page (an Eleventy transform, like
- * cachebreak-html.js) and fills every empty `<i>` whose classes name an icon
- * with that icon's SVG. Static chrome therefore costs zero runtime fetches
- * and never flashes; anything JS creates after the build is upgraded by the
- * runtime watcher instead (runtime/icons.js), out of the same emitted set.
- *
- * The markup emitted here is BYTE-IDENTICAL to what @omega.js/client's
- * icon-renderer produces in the browser — same `data-omega-fa` stamp, same
- * icon-core root attributes — so the two halves can never render one icon two
- * ways, and the stamp is also what tells the watcher this element is already
- * done.
- *
- * A name the icon set has no file for is left EMPTY and marked
- * `data-omega-icon-missing` (the dev audit turns those into console errors):
- * a missing icon is a content problem, never a crash and never a wrong-glyph
- * fallback.
+ * The markup must stay BYTE-IDENTICAL to what @omega.js/client's icon-renderer
+ * produces, and its `data-omega-fa` stamp tells the runtime watcher
+ * (runtime/icons.js) this element is done. A name with no file is left EMPTY and
+ * marked `data-omega-icon-missing`: never a crash, never a wrong glyph.
  */
 
 const { parseIconClasses, isValidIconName, isValidStyle, injectSvgAttributes } = require('@omega.js/client/modules/icon-core.js');

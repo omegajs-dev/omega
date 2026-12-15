@@ -1,368 +1,141 @@
+/**
+ * The boot creates the Firebase app and auth only; Firestore and messaging load
+ * on first use, each through its one loader. The SDK is the real one, against the
+ * suite's own emulators, and it says itself whether a service was loaded: one
+ * registers with the app the moment its code runs.
+ *
+ * Google's push service and its token registry are the staged part: a cloud.
+ */
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
-require('../lib/setup.js');
-const { registerHooks } = require('node:module');
-const { TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('../lib/helpers.js');
+const path = require('node:path');
+const { describe, test, before, after, clientPage, PAGE_CONFIG, SPAWN_TIMEOUT } = require('../lib/door.js');
+const { startFirebase, onEmulator, LISTEN } = require('../lib/emulator.js');
 
-const beforeEachHook = clearStorage;
+const modules = { auth: path.join(__dirname, '..', 'lib', 'page', 'auth.js') };
+
+// Whether each lazy service's SDK has run in the page.
+const loaded = (call) => call(({ omega }) => Object.fromEntries(
+  ['firestore', 'messaging'].map((name) => [name, omega.firebaseApp.container.getProvider(name).isComponentSet()]),
+));
+
+const PRO_DOC = { subscription: { product: { id: 'pro' }, status: 'active' } };
 
 describe('firebase-lazy', () => {
-  before(() => createOmega());
-  after(() => disposeOmega());
+  test('Omega: Firestore and messaging load on first use > should attempt no Firestore load on the account path of a brand with no Firebase config', async () => {
+    const { call } = await clientPage({ modules, config: PAGE_CONFIG });
+    const seen = await call(async ({ omega, auth }) => {
+      const loads = auth.callsOf(omega, 'loadFirebaseFirestore');
+      await omega.auth._handleAuthStateChange({ uid: 'user-1', email: 'user@test.com', emailVerified: true, providerData: [] });
+      return { loads: loads.length, denied: omega.auth.state.denied, uid: omega.auth.user.uid };
+    });
+    assert.deepStrictEqual(seen, { loads: 0, denied: false, uid: 'user-1' }, 'the loader is never asked, and the identity still lands');
+  });
+});
 
-  // The boot creates the Firebase app and auth only; Firestore and messaging load
-  // on first use, each through its one loader. The four SDK specifiers resolve to
-  // stubs reading `globalThis.__omegaFirebase` (the session-moments harness), so
-  // every import asked and every instance created is counted here.
-  {
-    const STUB_URLS = {
-      'firebase/app': 'omega-test-stub:firebase-app',
-      'firebase/auth': 'omega-test-stub:firebase-auth',
-      'firebase/firestore': 'omega-test-stub:firebase-firestore',
-      'firebase/messaging': 'omega-test-stub:firebase-messaging',
-    };
+describe('firebase-lazy, on the emulators', onEmulator(), () => {
+  let firebase;
 
-    const STUB_SOURCES = {
-      'omega-test-stub:firebase-app': `
-      export const initializeApp = (config) => globalThis.__omegaFirebase.newApp(config);
-      export const getApp = () => globalThis.__omegaFirebase.apps.at(-1);
-      export const getApps = () => [];`,
-      'omega-test-stub:firebase-auth': `
-      export const getAuth = (app) => app.auth;
-      export const onAuthStateChanged = (auth, callback) => { auth.callbacks.push(callback); return () => {}; };
-      export const connectAuthEmulator = (auth, url) => globalThis.__omegaFirebase.log.push({ op: 'connectAuthEmulator', url });
-      export const getIdToken = async () => 'id-token';
-      export const signOut = async (auth) => { auth.currentUser = null; return true; };`,
-      'omega-test-stub:firebase-firestore': `
-      const F = () => globalThis.__omegaFirebase;
-      const ref = (db, ...segments) => ({ db, path: segments.join('/') });
-      export const initializeFirestore = (app) => F().firestoreFor(app);
-      export const getFirestore = (app) => F().firestoreFor(app);
-      export const connectFirestoreEmulator = (db, host, port) => F().log.push({ op: 'connectFirestoreEmulator', db, host, port });
-      export const doc = ref;
-      export const collection = ref;
-      export const getDoc = async (target) => { F().log.push({ op: 'getDoc', ref: target }); return F().getDoc(target); };
-      export const setDoc = async (target) => { F().log.push({ op: 'setDoc', ref: target }); };
-      export const updateDoc = async (target) => { F().log.push({ op: 'updateDoc', ref: target }); };
-      export const deleteDoc = async () => {};
-      export const getDocs = async () => ({ docs: [], empty: true });
-      export const query = () => ({});
-      export const where = () => ({});
-      export const orderBy = () => ({});
-      export const limit = () => ({});
-      export const startAt = () => ({});
-      export const endAt = () => ({});
-      export const onSnapshot = () => () => {};`,
-      'omega-test-stub:firebase-messaging': `
-      const F = () => globalThis.__omegaFirebase;
-      export const getMessaging = (app) => { F().messagingCreated += 1; return { app }; };
-      export const isSupported = async () => 'PushManager' in window && 'serviceWorker' in navigator;
-      export const getToken = async () => F().token;
-      export const deleteToken = async () => true;
-      export const onMessage = () => () => {};`,
-    };
+  before(async () => { firebase = await startFirebase('lazy-loading'); });
+  after(() => firebase?.stop());
 
-    // Every import asked of the two lazy SDKs, counted at resolution: a dynamic
-    // import resolves on each call, so zero here means nothing asked for it
-    const asked = { 'firebase/firestore': 0, 'firebase/messaging': 0 };
+  test('Omega: Firestore and messaging load on first use > should load neither Firestore nor messaging while booting a signed-out visitor', async () => {
+    const { call, requests } = await firebase.page({ modules });
+    await call(({ omega }) => omega.auth.settled);
 
-    // One Firestore import that fails, the way a chunk that never arrived does: a
-    // fresh url whose evaluation throws, so only that one import rejects
-    const BROKEN_FIRESTORE_URL = 'omega-test-stub:firebase-firestore-broken';
-    let failNextFirestore = false;
+    assert.deepStrictEqual(await loaded(call), { firestore: false, messaging: false });
+    assert.deepStrictEqual(requests(LISTEN), []);
+  });
 
-    const stubFirebaseModules = () => registerHooks({
-      resolve(specifier, context, nextResolve) {
-        if (STUB_URLS[specifier]) {
-          if (specifier in asked) {
-            asked[specifier] += 1;
-          }
-
-          if (specifier === 'firebase/firestore' && failNextFirestore) {
-            failNextFirestore = false;
-            return { url: `${BROKEN_FIRESTORE_URL}-${asked[specifier]}`, shortCircuit: true };
-          }
-
-          return { url: STUB_URLS[specifier], shortCircuit: true };
-        }
-
-        return nextResolve(specifier, context);
+  test('Omega: Firestore and messaging load on first use > should answer isSupported() true with messaging not loaded, then load it once on subscribe', async (t) => {
+    const account = await firebase.account();
+    const token = 'fcm-token-12345678';
+    const { call, requests } = await firebase.page({
+      modules,
+      permissions: ['notifications'],
+      routes: {
+        '/service-worker.js': { body: '' },
+        'https://firebaseinstallations.googleapis.com/v1/projects/demo-omega-client-lazy-loading/installations': {
+          json: { fid: 'c1234567890123456789_A', refreshToken: 'refresh', authToken: { token: 'install-token', expiresIn: '604800s' } },
+        },
+        'https://fcmregistrations.googleapis.com/v1/projects/demo-omega-client-lazy-loading/registrations': { json: { token } },
       },
-      load(url, context, nextLoad) {
-        if (STUB_SOURCES[url]) {
-          return { format: 'module', shortCircuit: true, source: STUB_SOURCES[url] };
-        }
-
-        if (url.startsWith(BROKEN_FIRESTORE_URL)) {
-          return { format: 'module', shortCircuit: true, source: `throw new Error('the Firestore chunk failed to load');` };
-        }
-
-        return nextLoad(url, context);
+      config: {
+        ...firebase.config,
+        cloud: { config: { ...firebase.config.cloud.config, appId: '1:1234567890:web:abc', messagingSenderId: '1234567890' } },
+        serviceWorker: { enabled: true },
       },
     });
+    await t.waitFor(async () => assert.ok(await call(({ omega }) => omega.state.serviceWorker !== null)), { timeout: SPAWN_TIMEOUT });
 
-    const FIREBASE = { apiKey: 'test-api-key', projectId: 'test-project' };
-    const USER = { uid: 'user-1', email: 'user@test.com', emailVerified: true, metadata: {}, providerData: [] };
-    const PRO_DOC = { subscription: { product: { id: 'pro' }, status: 'active' } };
+    assert.strictEqual(await call(({ omega }) => omega.notifications.isSupported()), true, 'service worker, push and the Firebase app are support enough');
+    assert.strictEqual((await loaded(call)).messaging, false, 'and answering loaded nothing');
 
-    let Omega;
-
-    // One fresh SDK state per test: each initializeApp is a new app holding its
-    // own auth and, once asked, its own one Firestore instance
-    function resetFirebase() {
-      const state = {
-        apps: [],
-        log: [],
-        firestoreCalls: 0,
-        firestoreCreated: 0,
-        messagingCreated: 0,
-        token: 'fcm-token-12345678',
-        getDoc: async () => ({ exists: () => true, data: () => PRO_DOC, id: 'user-1' }),
-        newApp(config) {
-          const app = { name: '[DEFAULT]', options: config, auth: { currentUser: null, callbacks: [] }, firestore: null };
-          state.apps.push(app);
-          return app;
-        },
-        firestoreFor(app) {
-          state.firestoreCalls += 1;
-          if (!app.firestore) {
-            state.firestoreCreated += 1;
-            app.firestore = { app, id: state.firestoreCreated };
-          }
-          return app.firestore;
-        },
+    const seen = await call(async ({ omega, auth }, given) => {
+      const endpoint = 'https://push.test/subscription';
+      PushManager.prototype.subscribe = async () => ({ endpoint, getKey: () => new Uint8Array([1, 2, 3]).buffer });
+      await auth.signIn(omega, given);
+      return {
+        result: await omega.notifications.subscribe(),
+        again: await omega.notifications.getToken(),
+        one: await omega.loadFirebaseMessaging() === await omega.loadFirebaseMessaging(),
+        saved: (await omega.firestore.doc('notifications/fcm-token-12345678').get()).data().owner,
       };
+    }, account);
 
-      globalThis.__omegaFirebase = state;
-      asked['firebase/firestore'] = 0;
-      asked['firebase/messaging'] = 0;
-      failNextFirestore = false;
+    assert.deepStrictEqual(seen, { result: { subscribed: true, token }, again: token, one: true, saved: account.uid });
+    assert.strictEqual((await loaded(call)).messaging, true, 'the subscribe loaded messaging');
+    assert.strictEqual(requests('POST /v1/projects/demo-omega-client-lazy-loading/registrations').length, 1, 'and a later reader registers nothing new');
+  });
 
-      return state;
-    }
+  test('Omega: Firestore and messaging load on first use > should resolve the messaging loader to null where the browser has no push support', async () => {
+    const { call } = await firebase.page();
+    const answer = await call(({ omega }) => {
+      delete window.PushManager;
+      return omega.loadFirebaseMessaging();
+    });
+    assert.strictEqual(answer, null);
+    assert.strictEqual((await loaded(call)).messaging, false, 'and no messaging was loaded');
+  });
 
-    /** Boot a fresh instance the way a surface does; `firebase: false` boots a Firebase-less brand. */
-    async function boot({ firebase = true, ...config } = {}) {
-      const omega = new Omega();
+  test('Omega: Firestore and messaging load on first use > should read a signed-in account through the one Firestore loader, on the emulator of the local stack', async () => {
+    const account = await firebase.account({ doc: PRO_DOC });
+    const { call, requests } = await firebase.page({ modules });
+    const seen = await call(async ({ omega, auth }, given) => {
+      // Two callers asking at once, before anything has read
+      const first = omega.loadFirebaseFirestore();
+      const second = omega.loadFirebaseFirestore();
+      const db = await first;
 
-      // No version check: its interval would hold the test process open
-      await omega.initialize({
-        ...TEST_CONFIG,
-        refreshNewVersion: { enabled: false },
-        ...(firebase ? { firebase: { app: { enabled: true, config: FIREBASE } } } : {}),
-        ...config,
-      });
-
-      return { omega, app: globalThis.__omegaFirebase.apps.at(-1) };
-    }
-
-    /** Count the loader's calls while still running the real one. */
-    function spyLoader(omega, name) {
-      const spy = { calls: 0 };
-      const real = omega[name];
-
-      omega[name] = (...args) => {
-        spy.calls += 1;
-        return real.apply(omega, args);
+      const loads = auth.callsOf(omega, 'loadFirebaseFirestore');
+      await auth.signIn(omega, given);
+      await omega.firestore.doc(`users/${given.uid}`).get();
+      return {
+        one: first === second && await omega.loadFirebaseFirestore() === db && omega.firestore._db === db,
+        asked: loads.length >= 2,
+        host: db.toJSON().settings.host,
+        plan: omega.auth.user.plan,
+        denied: omega.auth.state.denied,
       };
+    }, account);
 
-      return spy;
-    }
+    const { firestore: port } = firebase.config.dev.ports;
+    assert.deepStrictEqual(seen, { one: true, asked: true, host: `127.0.0.1:${port}`, plan: 'pro', denied: false });
+    const addresses = requests(LISTEN).map(({ url }) => new URL(url).host);
+    assert.deepStrictEqual([...new Set(addresses)], [`127.0.0.1:${port}`], 'connected before the first read, at the resolved port');
+  });
 
-    const withTimeout = (promise, what) => Promise.race([
-      promise,
-      new Promise((resolve, reject) => setTimeout(() => reject(new Error(`timed out waiting for ${what}`)), 3000).unref()),
-    ]);
+  test('Omega: Firestore and messaging load on first use > should not cache a failed Firestore load: the next call retries and resolves', async () => {
+    const { auth, firestore } = firebase.config.dev.ports;
+    const { call } = await firebase.page({ config: { ...firebase.config, dev: { ports: { auth } } } });
 
-    /** Emit a Firebase auth change and wait for the state it lands. */
-    function emitAuth(omega, app, user) {
-      const landed = new Promise((resolve) => {
-        omega.auth.listen((state) => {
-          if (!!state.user.authenticated === !!user) {
-            resolve(state);
-          }
-        });
-      });
+    // A stack that resolved no Firestore port fails the load by name
+    await assert.rejects(call(({ omega }) => omega.loadFirebaseFirestore()), { message: /dev port for `firestore`/ }, 'the first caller gets the failure');
 
-      app.auth.currentUser = user;
-      app.auth.callbacks.forEach((callback) => callback(user));
-
-      return withTimeout(landed, 'the auth state to land');
-    }
-
-    // Stand-in for the browser's Notification API, steerable per test
-    function installNotification(permission) {
-      const stub = function Notification() {};
-      stub.permission = permission;
-      stub.requestPermission = async () => stub.permission;
-      global.Notification = stub;
-      global.window.Notification = stub;
-    }
-
-    let beforeHookRun;
-    const beforeHook = () => (beforeHookRun ||= Promise.resolve().then(() => (async () => {
-      // Registered here, not at load: hooks route every later require through the
-      // ESM loader, and the helpers' Omega import pulls in CJS that will not
-      // survive the trip
-      stubFirebaseModules();
-      Omega = (await import('../../src/index.js')).Omega;
-    })()));
-
-    const beforeEachHook2 = () => {
-      resetFirebase();
-    };
-
-    const afterEachHook = () => {
-      delete global.Notification;
-      delete global.window.Notification;
-      delete global.window.PushManager;
-    };
-
-    test('Omega: Firestore and messaging load on first use > should import neither Firestore nor messaging while booting a signed-out visitor', async (t) => {
-      await beforeHook();
-      await beforeEachHook();
-      beforeEachHook2();
-      t.after(afterEachHook);
-      const { omega, app } = await boot();
-
-      assert.ok(app, 'the boot created the Firebase app');
-      await emitAuth(omega, app, null);
-
-      assert.strictEqual(asked['firebase/firestore'], 0, 'firebase/firestore was never imported');
-      assert.strictEqual(asked['firebase/messaging'], 0, 'firebase/messaging was never imported');
-      assert.strictEqual(globalThis.__omegaFirebase.firestoreCalls, 0, 'and no Firestore instance was asked for');
-      assert.strictEqual(globalThis.__omegaFirebase.messagingCreated, 0, 'nor a messaging instance');
-    });
-
-    test('Omega: Firestore and messaging load on first use > should attempt no Firestore load on the account path of a brand with no Firebase config', async (t) => {
-      await beforeHook();
-      await beforeEachHook();
-      beforeEachHook2();
-      t.after(afterEachHook);
-      const { omega } = await boot({ firebase: false });
-      const loader = spyLoader(omega, 'loadFirebaseFirestore');
-
-      const state = await withTimeout(omega.auth._handleAuthStateChange(USER).then(() => omega.auth.state), 'the account path');
-
-      assert.strictEqual(loader.calls, 0, 'the loader is never asked');
-      assert.strictEqual(asked['firebase/firestore'], 0, 'and firebase/firestore is never imported');
-      assert.strictEqual(state.denied, false);
-      assert.strictEqual(state.user.uid, 'user-1', 'the identity still lands');
-    });
-
-    test('Omega: Firestore and messaging load on first use > should answer isSupported() true with no messaging import, then load messaging once on subscribe', async (t) => {
-      await beforeHook();
-      await beforeEachHook();
-      beforeEachHook2();
-      t.after(afterEachHook);
-      const { omega } = await boot();
-
-      global.window.PushManager = function PushManager() {};
-      installNotification('granted');
-      omega.state.serviceWorker = { scope: '/' };
-
-      assert.strictEqual(omega.notifications.isSupported(), true, 'service worker, push and the Firebase app are support enough');
-      assert.strictEqual(asked['firebase/messaging'], 0, 'and answering imported nothing');
-
-      const result = await omega.notifications.subscribe();
-
-      assert.deepStrictEqual(result, { subscribed: true, token: 'fcm-token-12345678' });
-      assert.strictEqual(globalThis.__omegaFirebase.messagingCreated, 1, 'the subscribe created messaging');
-
-      assert.strictEqual(await omega.notifications.getToken(), 'fcm-token-12345678');
-      assert.strictEqual(globalThis.__omegaFirebase.messagingCreated, 1, 'a later reader reuses the one instance');
-    });
-
-    test('Omega: Firestore and messaging load on first use > should resolve the messaging loader to null where the browser has no push support', async (t) => {
-      await beforeHook();
-      await beforeEachHook();
-      beforeEachHook2();
-      t.after(afterEachHook);
-      const { omega } = await boot();
-
-      assert.strictEqual('PushManager' in global.window, false, 'this browser has no push');
-      assert.strictEqual(await omega.loadFirebaseMessaging(), null);
-      assert.strictEqual(globalThis.__omegaFirebase.messagingCreated, 0, 'and no messaging instance was made');
-    });
-
-    test('Omega: Firestore and messaging load on first use > should read a signed-in account through the Firestore loader', async (t) => {
-      await beforeHook();
-      await beforeEachHook();
-      beforeEachHook2();
-      t.after(afterEachHook);
-      const { omega, app } = await boot();
-      const loader = spyLoader(omega, 'loadFirebaseFirestore');
-
-      const state = await emitAuth(omega, app, USER);
-
-      assert.ok(loader.calls >= 1, 'the account read asked the loader');
-      assert.strictEqual(state.denied, false);
-      assert.strictEqual(state.user.uid, 'user-1');
-      assert.strictEqual(state.user.plan, 'pro', 'the account document resolved into the User');
-
-      const read = globalThis.__omegaFirebase.log.find((entry) => entry.op === 'getDoc');
-      assert.ok(read, 'the account document was read');
-      assert.strictEqual(read.ref.path, 'users/user-1');
-      assert.strictEqual(read.ref.db, await omega.loadFirebaseFirestore(), 'on the instance the loader holds');
-    });
-
-    test('Omega: Firestore and messaging load on first use > should create one Firestore instance for two callers asking at once', async (t) => {
-      await beforeHook();
-      await beforeEachHook();
-      beforeEachHook2();
-      t.after(afterEachHook);
-      const { omega } = await boot();
-
-      const [first, second] = await Promise.all([omega.loadFirebaseFirestore(), omega.loadFirebaseFirestore()]);
-
-      assert.ok(first, 'the loader resolves an instance');
-      assert.strictEqual(first, second, 'both callers hold the same instance');
-      assert.strictEqual(globalThis.__omegaFirebase.firestoreCalls, 1, 'the SDK was asked for an instance once');
-      assert.strictEqual(globalThis.__omegaFirebase.firestoreCreated, 1);
-    });
-
-    test('Omega: Firestore and messaging load on first use > should connect the Firestore emulator once, before any read, on the local stack', async (t) => {
-      await beforeHook();
-      await beforeEachHook();
-      beforeEachHook2();
-      t.after(afterEachHook);
-      const { omega, app } = await boot({ dev: { ports: { auth: 9099, firestore: 8080 } } });
-      const log = globalThis.__omegaFirebase.log;
-      const connects = () => log.filter((entry) => entry.op === 'connectFirestoreEmulator');
-
-      assert.strictEqual(connects().length, 0, 'the boot connects no Firestore it did not create');
-
-      const [db] = await Promise.all([omega.loadFirebaseFirestore(), omega.loadFirebaseFirestore()]);
-
-      assert.strictEqual(connects().length, 1, 'connected by the time the loader resolves');
-      assert.strictEqual(connects()[0].db, db, 'on the one instance');
-      assert.strictEqual(connects()[0].port, 8080, 'at the resolved firestore port');
-
-      await emitAuth(omega, app, USER);
-      await omega.firestore.doc('users/user-1').get();
-      await omega.loadFirebaseFirestore();
-
-      const firstRead = log.findIndex((entry) => entry.op === 'getDoc');
-      assert.notStrictEqual(firstRead, -1, 'the reads happened');
-      assert.ok(log.indexOf(connects()[0]) < firstRead, 'the connect came before the first read');
-      assert.strictEqual(connects().length, 1, 'and never again');
-    });
-
-    test('Omega: Firestore and messaging load on first use > should not cache a failed Firestore load: the next call retries and resolves', async (t) => {
-      await beforeHook();
-      await beforeEachHook();
-      beforeEachHook2();
-      t.after(afterEachHook);
-      const { omega } = await boot();
-
-      failNextFirestore = true;
-      await assert.rejects(omega.loadFirebaseFirestore(), { message: /the Firestore chunk failed to load/ }, 'the first caller gets the failure');
-
+    const seen = await call(async ({ omega }, port) => {
+      window.__OMEGA_DEV_PORTS__ = { firestore: port };
       const db = await omega.loadFirebaseFirestore();
-
-      assert.ok(db, 'a second call retries and resolves an instance');
-      assert.strictEqual(globalThis.__omegaFirebase.firestoreCreated, 1, 'made once, by the retry');
-      assert.strictEqual(await omega.loadFirebaseFirestore(), db, 'and the success is the one kept');
-    });
-  }
+      return { host: db.toJSON().settings.host, kept: await omega.loadFirebaseFirestore() === db };
+    }, firestore);
+    assert.deepStrictEqual(seen, { host: `127.0.0.1:${firestore}`, kept: true }, 'a second call retries, and the success is the one kept');
+  });
 });

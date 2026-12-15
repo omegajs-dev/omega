@@ -1,17 +1,8 @@
 /**
- * Image illustrator — AI generates a flat-vector PNG illustration per section
- * directly via OpenAI's image model (gpt-image-2), no SVG-author-then-rasterize step.
- *
- * This is the DEFAULT newsletter illustration method. It replaces the older
- * svg-illustrator.js approach (AI writes an <svg>, resvg rasterizes it) which is
- * still available as a fallback via newsletterConfig.method.image = 'svg'.
- *
- * Output matches svg-illustrator's contract: { png: Buffer, fallback, meta }.
- * The newsletter pipeline (image-host.js) only requires `img.png` to be a PNG Buffer.
- *
- * Style: clean flat 2D vector illustration (Stripe / Linear / undraw.co aesthetic),
- * built from the brand palette, on a white background, no text. The prompt mirrors
- * the validated spike in scripts/.temp/ai-image-test/.
+ * Image illustrator: one flat-vector PNG per section straight from OpenAI's image
+ * model. The DEFAULT newsletter illustration method; svg-illustrator.js is the other,
+ * on newsletterConfig.method.image = 'svg', and both answer the same contract:
+ * { png: Buffer, fallback, meta }.
  */
 const DEFAULT_MODEL = 'gpt-image-2';
 const DEFAULT_SIZE = '1024x1024';     // square reads best for flat section art

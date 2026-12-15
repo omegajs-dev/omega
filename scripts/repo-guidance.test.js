@@ -8,7 +8,7 @@
  * Two scans over packages/<pkg>/src: no file but repo.js spells the guidance,
  * and each of the nine refusals calls `repoMissing` with its repo's role.
  *
- * Run: node --test scripts/repo-guidance.test.js
+ * Run: npm test -- scripts/repo-guidance.test.js
  */
 const assert = require('node:assert/strict');
 const { describe, test, trackedFiles, escapeRegex } = require('@omega.js/devkit/test');

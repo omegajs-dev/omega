@@ -1,20 +1,10 @@
 /**
- * Live-launch verification — the last mile of the one-command launch
- * (`omega pipeline --deploy=web`): after the deploy legs push, these checks
- * confirm the launch surface is actually LIVE from the outside.
+ * Live-launch verification: after the pipeline's deploy legs push, these checks
+ * prove from the outside that the launch surface is actually LIVE.
  *
- *  - site:       HTTPS GET on the brand's canonical URL → 200 + text/html +
- *                a non-trivial body (a 200 empty shell is not a live site).
- *  - domain:     the apex (and www, when the brand owns the apex) resolve.
- *  - cloudflare: the response arrives THROUGH Cloudflare (cf-ray, or
- *                server: cloudflare).
- *
- * Both transports are seams: `{ fetch, resolve }` default to the real
- * globals and tests pass fakes, so no test ever touches the network.
- *
- * Gating mirrors the cloud service: a demo-* (emulator-only) brand has no
- * live surface to check, so every leg records a gated skip with its reason
- * and NO transport is called.
+ * A demo-* (emulator-only) brand has no live surface, so every leg records a
+ * gated skip with its reason and NO transport is called. `{ fetch, resolve }`
+ * are seams: tests pass fakes, so no test ever touches the network.
  */
 const dns = require('node:dns').promises;
 

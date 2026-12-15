@@ -2,20 +2,10 @@
  * Test winback provider
  * Applies the save offer the way the real ones do: to the PROVIDER, not to us.
  *
- * The other test providers write a payments-webhooks doc, because the thing
- * they simulate changes subscription state and the pipeline is what writes it.
- * A coupon changes none: the plan, the cadence and the renewal date all stay
- * exactly as they were, and the only thing that moves is the next invoice, which
- * this framework does not model. Minting a webhook here would put an event
- * through the pipeline that resolves to no transition at all — noise that reads
- * like a bug the first time someone finds it in the logs.
- *
- * So this provider does what Stripe's does to OUR data, which is nothing, and
- * says so. A local QA run through `_dev_cardProvider=test` still proves the
- * whole flow end to end — the gate, the dialog, the route's guards, the claim
- * written on payments-orders/{orderId} — against exactly the data a real
- * provider leaves behind
- * ([#268](https://github.com/Omega-JS-Stack/omega/issues/268)).
+ * The other test providers write a payments-webhooks doc, because what they simulate
+ * changes subscription state. A coupon changes none, only the next invoice, which this
+ * framework does not model: a webhook here would resolve to no transition at all and
+ * read like a bug in the logs.
  *
  * Only available in non-production environments.
  */

@@ -12,7 +12,7 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test, emulator, withEnv, captureConsole } = require('@omega.js/backend/test');
+const { describe, test, emulator, ownEnv, captureConsole } = require('@omega.js/backend/test');
 
 const OMEGA_PATH = require.resolve('../../dist/omega/index.js');
 const TEST_MODE_PATH = require.resolve('../../dist/test/utils/test-mode-file.js');
@@ -37,15 +37,14 @@ async function initTwice(t, { emulator: underEmulator }) {
   captureConsole(t, ['error']);
 
   // The environment resolving to testing (the branch that carries the banner),
-  // with the emulator signal in a known state: both are read live on every call.
-  withEnv({ OMEGA_ENVIRONMENT: 'testing', FUNCTIONS_EMULATOR: underEmulator ? 'true' : undefined }, () => {
-    const first = new Omega();
-    first.initialize({ cwd: omega.cwd, runnerHost: true });
+  // with the emulator signal in a known state, on an env both boots share.
+  const env = ownEnv({ OMEGA_ENVIRONMENT: 'testing', FUNCTIONS_EMULATOR: underEmulator ? 'true' : undefined });
+  const first = new Omega();
+  first.initialize({ cwd: omega.cwd, runnerHost: true, env });
 
-    assert.strictEqual(first.isTesting(), true, 'the test-environment branch was not reached');
+  assert.strictEqual(first.isTesting(), true, 'the test-environment branch was not reached');
 
-    new Omega().initialize({ cwd: omega.cwd, runnerHost: true });
-  });
+  new Omega().initialize({ cwd: omega.cwd, runnerHost: true, env });
 
   return logs;
 }

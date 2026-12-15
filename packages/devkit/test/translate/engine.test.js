@@ -7,9 +7,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
-const { describe, test, mkTmp, withEnv, stubModule } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv, stubModule } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
-const { withoutCI } = require('@omega.js/devkit/test/without-ci');
+const { CI_FLAGS } = require('@omega.js/devkit/ci');
 
 const {
   translateCached,
@@ -123,11 +123,9 @@ describe('translate', () => {
   });
 
   test('a batch the provider keeps collapsing is re-asked in halves, not lost', async () => {
-    // The playground's /blog/ship-the-docs-with-the-diff: 26 out, 25 back, on
-    // every attempt, in BOTH languages, across two runs — a model that merges a
-    // pair of adjacent twins is deterministic, so retrying the same batch can
-    // only fail the same way and the page shipped untranslated. Splitting the
-    // batch separates the pair and every string comes back.
+    // A model that merges a pair of adjacent twins does it on every attempt, so
+    // retrying the same batch only fails the same way. Splitting the batch separates
+    // the pair and every string comes back.
     const payloadSizes = [];
     const send = async ({ user }) => {
       const payload = JSON.parse(user.slice(user.indexOf('\n\n') + 2));
@@ -248,33 +246,32 @@ describe('translate', () => {
     assert.throws(() => resolveProvider({ provider: 'gemini' }), { message: /Unknown translation provider/ });
   });
 
-  test('chatgpt provider: requires OPENAI_API_KEY, parses the Responses shape', () => withEnv({ OPENAI_API_KEY: undefined }, async () => {
-    await assert.rejects(resolveProvider({ provider: 'chatgpt' }).send({ system: 's', user: 'u' }), { message: /OPENAI_API_KEY/ });
+  test('chatgpt provider: requires OPENAI_API_KEY, parses the Responses shape', async () => {
+    await assert.rejects(resolveProvider({ provider: 'chatgpt', env: ownEnv(['OPENAI_API_KEY']) }).send({ system: 's', user: 'u' }), { message: /OPENAI_API_KEY/ });
 
-    await withEnv({ OPENAI_API_KEY: 'test-key' }, async () => {
-      const provider = resolveProvider({
-        provider: 'chatgpt',
-        fetchFn: async (url, init) => {
-          assert.ok(url.includes('api.openai.com'));
-          assert.strictEqual(JSON.parse(init.body).model, DEFAULT_MODELS.chatgpt);
-          return {
-            ok: true,
-            json: async () => ({
-              output: [
-                { type: 'reasoning' },
-                { type: 'message', content: [{ type: 'output_text', text: '["hola"]' }] },
-              ],
-              usage: { input_tokens: 5, output_tokens: 7 },
-            }),
-          };
-        },
-      });
-
-      const { text, usage } = await provider.send({ system: 's', user: 'u' });
-      assert.strictEqual(text, '["hola"]');
-      assert.deepStrictEqual(usage, { input: 5, output: 7 });
+    const provider = resolveProvider({
+      provider: 'chatgpt',
+      env: ownEnv({ OPENAI_API_KEY: 'test-key' }),
+      fetchFn: async (url, init) => {
+        assert.ok(url.includes('api.openai.com'));
+        assert.strictEqual(JSON.parse(init.body).model, DEFAULT_MODELS.chatgpt);
+        return {
+          ok: true,
+          json: async () => ({
+            output: [
+              { type: 'reasoning' },
+              { type: 'message', content: [{ type: 'output_text', text: '["hola"]' }] },
+            ],
+            usage: { input_tokens: 5, output_tokens: 7 },
+          }),
+        };
+      },
     });
-  }));
+
+    const { text, usage } = await provider.send({ system: 's', user: 'u' });
+    assert.strictEqual(text, '["hola"]');
+    assert.deepStrictEqual(usage, { input: 5, output: 7 });
+  });
 
   // ── cache ──────────────────────────────────────────────────────────────────
   test('cache: roundtrip, prune to current sources, corruption tolerance, empty removal', () => {
@@ -296,7 +293,7 @@ describe('translate', () => {
   });
 
   // ── the one cached call ────────────────────────────────────────────────────
-  test('translateCached: every string saved answers the saved text and calls no provider', () => withoutCI(async () => {
+  test('translateCached: every string saved answers the saved text and calls no provider', async () => {
     const root = mkTmp('omega-tcached-');
     saveCache(root, 'es', 'messages', { [hashKey('Hello')]: 'Hola', [hashKey('Goodbye')]: 'Adiós' }, ['Hello', 'Goodbye']);
 
@@ -306,14 +303,15 @@ describe('translate', () => {
       namespace: 'messages',
       settings: CACHED_SETTINGS,
       rootDir: root,
+      env: ownEnv(CI_FLAGS),
       send: refuseSend,
     });
 
     assert.deepStrictEqual(translated, { greet: 'Hola', leave: 'Adiós' });
     assert.deepStrictEqual(cold, []);
-  }));
+  });
 
-  test('translateCached: under cachedOnly a cold string keeps its source text, is named in cold, and is never saved', () => withoutCI(async () => {
+  test('translateCached: under cachedOnly a cold string keeps its source text, is named in cold, and is never saved', async () => {
     const root = mkTmp('omega-tcached-');
     saveCache(root, 'es', 'messages', { [hashKey('Hello')]: 'Hola' }, ['Hello']);
 
@@ -324,6 +322,7 @@ describe('translate', () => {
       settings: CACHED_SETTINGS,
       cachedOnly: true,
       rootDir: root,
+      env: ownEnv(CI_FLAGS),
       send: refuseSend,
     });
 
@@ -331,9 +330,9 @@ describe('translate', () => {
     assert.deepStrictEqual(cold, ['tip']);
     // The source text is a fallback for this build, never a translation to commit
     assert.deepStrictEqual(loadCache(root, 'es', 'messages'), { [hashKey('Hello')]: 'Hola' });
-  }));
+  });
 
-  test('translateCached: without cachedOnly a cold string goes to the provider once and the result is saved', () => withoutCI(async () => {
+  test('translateCached: without cachedOnly a cold string goes to the provider once and the result is saved', async () => {
     const root = mkTmp('omega-tcached-');
     saveCache(root, 'es', 'messages', { [hashKey('Hello')]: 'Hola' }, ['Hello']);
     const calls = [];
@@ -344,6 +343,7 @@ describe('translate', () => {
       namespace: 'messages',
       settings: CACHED_SETTINGS,
       rootDir: root,
+      env: ownEnv(CI_FLAGS),
       send: fakeSend(calls),
     });
 
@@ -353,9 +353,9 @@ describe('translate', () => {
     assert.deepStrictEqual(translated, { greet: 'Hola', tip: 'Click to open·XX' });
     assert.deepStrictEqual(cold, []);
     assert.deepStrictEqual(loadCache(root, 'es', 'messages'), { [hashKey('Hello')]: 'Hola', [hashKey('Click to open')]: 'Click to open·XX' });
-  }));
+  });
 
-  test('translateCached: two keys sharing a cold source text send it once and both answer the one result', () => withoutCI(async () => {
+  test('translateCached: two keys sharing a cold source text send it once and both answer the one result', async () => {
     const root = mkTmp('omega-tcached-');
     const calls = [];
 
@@ -365,6 +365,7 @@ describe('translate', () => {
       namespace: 'messages',
       settings: CACHED_SETTINGS,
       rootDir: root,
+      env: ownEnv(CI_FLAGS),
       send: fakeSend(calls),
     });
 
@@ -373,7 +374,7 @@ describe('translate', () => {
     assert.deepStrictEqual(translated, { appName: 'Staged·XX', appNameShort: 'Staged·XX' });
     assert.deepStrictEqual(cold, []);
     assert.deepStrictEqual(loadCache(root, 'es', 'messages'), { [hashKey('Staged')]: 'Staged·XX' }, 'one saved entry');
-  }));
+  });
 
   // ── languages + settings ───────────────────────────────────────────────────
   test('language SSOT: names, RTL, unknown-code rejection', () => {
@@ -467,7 +468,8 @@ describe('translate', () => {
     });
 
     try {
-      await withEnv({ OMEGA_TRANSLATE_TIMEOUT_MS: '80' }, () => assert.rejects(resolveProvider({ provider: 'claude' }).send({ system: 's', user: 'u' }), { message: /exceeded .*stalled SDK call/ }));
+      const provider = resolveProvider({ provider: 'claude', env: ownEnv({ OMEGA_TRANSLATE_TIMEOUT_MS: '80' }) });
+      await assert.rejects(provider.send({ system: 's', user: 'u' }), { message: /exceeded .*stalled SDK call/ });
     } finally {
       unstubSdk();
     }
@@ -486,7 +488,7 @@ describe('translate', () => {
     });
 
     try {
-      await withEnv({ ANTHROPIC_API_KEY: 'sk-would-bill-api-credits' }, () => resolveProvider({ provider: 'claude' }).send({ system: 's', user: 'u' }));
+      await resolveProvider({ provider: 'claude', env: ownEnv({ ANTHROPIC_API_KEY: 'sk-would-bill-api-credits' }) }).send({ system: 's', user: 'u' });
       assert.ok(seen.env, 'the provider passes an explicit env to the SDK');
       assert.strictEqual(seen.env.ANTHROPIC_API_KEY, undefined, 'the API key never reaches the SDK');
       assert.ok(Object.keys(seen.env).length > 0, 'the rest of the environment passes through');

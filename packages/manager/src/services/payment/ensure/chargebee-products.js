@@ -1,15 +1,12 @@
 /**
  * Ensure Chargebee items and item prices exist for all paid products.
  *
- * Uses the Items model (Item Family → Item → Item Price) with fully
- * deterministic IDs — family = {brandId}, item = {brandId}-{productId},
- * price = {brandId}-{productId}-{interval} — so resolution needs no stored
- * state at all: a 404 on the deterministic ID means "create it". Items are
- * diffed on name/external_name/description/redirect_url/metadata; prices on
- * amount (updated in place — Chargebee allows it) plus trial/external_name.
- * Legacy plans (product.chargebee.legacyPlanIds, the pre-Items model) are
- * reported read-only. One-time 'once' prices aren't managed yet (visible
- * note; omega-manager skipped them silently).
+ * Uses the Items model (Item Family → Item → Item Price) with deterministic IDs,
+ * family {brandId}, item {brandId}-{productId}, price
+ * {brandId}-{productId}-{interval}: a 404 on one means "create it".
+ *
+ * Legacy plans (product.chargebee.legacyPlanIds, the pre-Items model) are only
+ * reported, and one-time 'once' prices aren't managed yet.
  */
 const chalk = require('chalk').default;
 const { paidProducts, productDisplayName } = require('../lib/payment-utils.js');

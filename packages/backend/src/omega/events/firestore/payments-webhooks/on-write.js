@@ -4,21 +4,17 @@ import transitions from './transitions/index.js';
 import { trackPayment, isTrialConversion } from './analytics.js';
 import loadProvider from '../../../libraries/load-provider.js';
 import { hasAuthUser } from '../../../libraries/auth-user.js';
+import { isCapturing } from '../../../libraries/capture-gate.js';
+import { instanceEnv } from '../../../libraries/env.js';
 import account from '../../../helpers/account.js';
 
 /**
  * Firestore trigger: payments-webhooks/{eventId} onWrite
  *
- * Processes pending webhook events:
- * 1. Loads the provider library
- * 2. Fetches the resource from the provider API — the ONLY trusted source, never
- *    the object the webhook payload carried (a lookup that cannot be answered
- *    refuses or defers, it never processes)
- * 3. Branches on event.category to transform + write:
- *    - subscription → toUnifiedSubscription → users/{uid}.subscription + payments-orders/{orderId}
- *    - one-time    → toUnifiedOneTime → payments-orders/{orderId}
- * 4. Detects state transitions and dispatches handler files (non-blocking)
- * 5. Marks the webhook as completed
+ * Processes a pending webhook event (docs/backend/payment-system.md § Pipeline). The
+ * provider's API is the ONLY trusted source, never the object the payload carried: a
+ * lookup that cannot be answered refuses or defers, it never processes. A subscription
+ * writes users/{uid}.subscription and its order, a one-time payment the order alone.
  */
 export default async ({ ctx, context, change }) => {
   const omega = ctx.omega;
@@ -53,11 +49,9 @@ export default async ({ ctx, context, change }) => {
   // ([#535](https://github.com/Omega-JS-Stack/omega/issues/535)).
   let refused = false;
 
-  // The transition claim this run WON, once it has one — hoisted because the claim
-  // outlives the block that took it. It is settled at the end of the run: 'done'
-  // when the pipeline got all the way through, 'failed' beside the webhook doc's
-  // own failure stamp, so the cron's retry of this same event id can retake it
-  // ([#665](https://github.com/Omega-JS-Stack/omega/issues/665)).
+  // The transition claim this run WON, hoisted because it outlives the block that took
+  // it. Settled at the end of the run: 'done', or 'failed' beside the webhook doc's own
+  // failure stamp, so the cron's retry of this event id can retake it.
   const claimTicket = { orderId: null, transitionName: null };
 
   try {
@@ -69,10 +63,7 @@ export default async ({ ctx, context, change }) => {
     const payloadUid = dataAfter.owner;
     let uid = payloadUid;
     const raw = dataAfter.raw;
-    const eventType = dataAfter.event?.type;
-    const category = dataAfter.event?.category;
-    const resourceType = dataAfter.event?.resourceType;
-    const resourceId = dataAfter.event?.resourceId;
+    const { type: eventType, category, resourceType, resourceId } = dataAfter.event ?? {};
     // The refund's OWN id, which the parser keeps beside the resource the refund
     // reversed — an identifier, and the key its details are looked up by
     // ([#510](https://github.com/Omega-JS-Stack/omega/issues/510)).
@@ -96,22 +87,14 @@ export default async ({ ctx, context, change }) => {
       throw new Error(`Unknown provider library: ${provider}`);
     }
 
-    // Fetch the resource from the provider API. Its answer is the ONLY thing this
-    // pipeline acts on: the object the webhook carried is whatever the caller
-    // posted, and letting it stand in for a lookup that failed let unverified data
-    // drive real subscription state and real conversions
-    // ([#506](https://github.com/Omega-JS-Stack/omega/issues/506)). So a failed
-    // lookup produces no resource at all — only which KIND of failure it was.
+    // The provider API's answer is the ONLY thing this pipeline acts on: the object the
+    // webhook carried is whatever the caller posted. So a failed lookup yields no
+    // resource at all, only which KIND of failure it was.
     let resource;
 
-    // What a refund actually moved. It rides in the same block because it is the
-    // same kind of thing: an amount read out of the envelope is an amount the
-    // caller chose, and it was landing on the order record, the customer's refund
-    // email and the refund conversion
-    // ([#510](https://github.com/Omega-JS-Stack/omega/issues/510)). The provider
-    // answers for it too — from the resource already in hand, or from a lookup of
-    // the refund's own record — and a lookup that fails is classified by the same
-    // seam as the one above.
+    // What a refund actually moved, answered by the provider too: an amount read out of
+    // the envelope is one the caller chose. Looked up in the same block, so a lookup
+    // that fails is classified like the resource's.
     const isRefund = transitions.REFUND_EVENTS.includes(eventType);
     let refundDetails = null;
 
@@ -122,12 +105,9 @@ export default async ({ ctx, context, change }) => {
         refundDetails = await library.getRefundDetails(resource, { raw, refundId, eventType, resourceType, ctx });
       }
     } catch (e) {
-      // The provider answered, and the record it answered with belongs to another
-      // order: the refund lookup's key came from the payload, and an unrelated
-      // refund id from the same merchant account imported another customer's
-      // numbers onto this one ([#532](https://github.com/Omega-JS-Stack/omega/issues/532)).
-      // No retry can relate two unrelated records, so it is refused and
-      // acknowledged — the same terminal shape as every other decision here.
+      // The refund's record belongs to another order: its id came from the payload, and
+      // an unrelated one would write another customer's numbers here. No retry can
+      // relate two unrelated records, so it is refused and acknowledged.
       if (e.refundNotLinked) {
         refused = true;
 
@@ -143,13 +123,9 @@ export default async ({ ctx, context, change }) => {
         throw e;
       }
 
-      // The provider affirmatively does not have it. Nothing will ever make this
-      // event processable, so it is refused and acknowledged rather than redelivered
-      // forever — the same terminal-decision shape as the refusals below.
-      //
-      // The failure names the lookup that actually missed, which is not always the
-      // event's own resource: a refund's details come from a lookup of their own
-      // ([#510](https://github.com/Omega-JS-Stack/omega/issues/510)).
+      // The provider affirmatively does not have it, so it is refused and acknowledged
+      // rather than redelivered forever. The error names the lookup that missed, which
+      // is not always the event's own resource: a refund has a lookup of its own.
       refused = true;
 
       await acknowledgeRefusal(webhookRef, refuseResourceNotFound({
@@ -173,23 +149,15 @@ export default async ({ ctx, context, change }) => {
     const resourceStatus = resource.status ?? resource.state ?? 'unknown';
     ctx.log(`Fetched resource: type=${resourceType}, id=${resourceId}, status=${resourceStatus}, source=provider API`);
 
-    // The lookup answered, so the record it answered with is what says who this
-    // event belongs to. Every provider's resource carries the uid we put on it —
-    // Stripe `metadata.uid`, PayPal `custom_id`, Chargebee `meta_data`/`cf_uid` —
-    // and reading the payload's uid instead let an event naming a REAL resource
-    // steer that resource's write onto whatever uid the caller typed
-    // ([#509](https://github.com/Omega-JS-Stack/omega/issues/509)). It also covers
-    // what this block was originally for: events like PAYMENT.SALE, whose payload
-    // carries no custom_id at all while the parent subscription does.
+    // The provider's record says who this event belongs to, by the uid we put on it. The
+    // payload's uid would let an event naming a REAL resource steer its write onto any
+    // uid the caller typed; and some payloads (PAYMENT.SALE) carry none, while the
+    // parent subscription does.
     const providerUid = library.getUid ? library.getUid(resource) : null;
 
-    // Chargebee hosted-page checkouts don't forward subscription[meta_data] to the
-    // subscription, so the record answers no uid at all — but the hosted page's
-    // pass_thru_content holds ours, and it is a record of the PROVIDER's, not the
-    // caller's. It used to be consulted only when the payload claimed nothing
-    // (`!uid`), i.e. never in the one case where a claim needed checking: a forged
-    // uid on a not-yet-backfilled subscription steered unchecked
-    // ([#533](https://github.com/Omega-JS-Stack/omega/issues/533)).
+    // A Chargebee hosted-page checkout puts no uid on the subscription, but the page's
+    // pass_thru_content holds ours, and that is a record of the PROVIDER's. Consult it
+    // even when the payload claims a uid: that claim is the one that needs checking.
     let resolvedFromPassThru = false;
 
     if (providerUid) {
@@ -213,9 +181,7 @@ export default async ({ ctx, context, change }) => {
         await webhookRef.set({ owner: uid }, { merge: true });
       }
     } else {
-      const passThruResult = library.resolveUidFromHostedPage
-        ? await library.resolveUidFromHostedPage(resourceId, ctx)
-        : null;
+      const passThruResult = await library.resolveUidFromHostedPage?.(resourceId, ctx);
 
       if (passThruResult?.uid) {
         // The hosted page answered, so it is the record that steers — and a payload
@@ -235,13 +201,10 @@ export default async ({ ctx, context, change }) => {
 
         await webhookRef.set({ owner: uid }, { merge: true });
       } else if (payloadUid) {
-        // Nothing left to check against: the record carries no uid, and no other
-        // record of this provider's answered either — the hosted-page scan covers
-        // only the last 25, so a miss honestly means "not in the window", never
-        // "not this uid", and refusing on it would break every older hosted-page
-        // checkout. The payload steers, which is the pre-#509 behavior — so the
-        // line that says so is the only warning a human gets that this write was
-        // never cross-checked.
+        // Nothing left to check against, so the payload steers. The hosted-page scan
+        // covers only the last 25, so a miss is never "not this uid", and refusing on
+        // it would break every older hosted-page checkout. This line is the only
+        // warning that the write was never cross-checked.
         ctx.warn(`UID FALLBACK: ${eventType} (${provider}) — ${resourceType} ${resourceId} carries no uid metadata and no other ${provider} record answered for it, so the event's own payload steers this write unchecked (uid=${payloadUid}, event=${eventId})`);
       }
     }
@@ -254,7 +217,7 @@ export default async ({ ctx, context, change }) => {
     // Backfill: if UID was resolved from pass_thru_content, set meta_data on the subscription
     // so future webhooks (renewals, cancellations) can resolve the UID directly
     if (resolvedFromPassThru && resourceType === 'subscription' && library.setMetaData) {
-      library.setMetaData(resource, { uid, orderId: passThruOrderId })
+      library.setMetaData(resource, { uid, orderId: passThruOrderId }, { env: instanceEnv(omega) })
         .then(() => ctx.log(`Backfilled meta_data on subscription ${resourceId} + customer: uid=${uid}, orderId=${passThruOrderId}`))
         .catch((e) => ctx.error(`Failed to backfill meta_data on ${resourceType} ${resourceId}: ${e.message}`));
     }
@@ -303,15 +266,9 @@ export default async ({ ctx, context, change }) => {
     const now = powertools.timestamp(new Date(), { output: 'string' });
     const nowUNIX = powertools.timestamp(now, { output: 'unix' });
 
-    // Mark as failed with error message, counting the attempt — the frequent cron's
-    // sweep re-flips a failed doc to pending until this count reaches its ceiling
-    // (events/cron/frequent/retry-failed-webhooks.js)
-    //
-    // Unless the failure is PERMANENT: a malformed envelope is a programmer/parser
-    // error, not a provider that could not be reached, and deferring it burned the
-    // whole ladder before dead-lettering something the first attempt already knew
-    // was unprocessable ([#536](https://github.com/Omega-JS-Stack/omega/issues/536)).
-    // Dead-lettered where it stands, so the sweep leaves it for the human it needs.
+    // Count the attempt: the retry sweep (retry-failed-webhooks.js) flips a failed doc
+    // back to pending until this count reaches its ceiling. A PERMANENT failure (a
+    // malformed envelope) is dead-lettered at once, since no retry can fix it.
     await webhookRef.set({
       status: 'failed',
       error: e.message || String(e),
@@ -327,12 +284,9 @@ export default async ({ ctx, context, change }) => {
       ctx.error(`PERMANENT FAILURE: webhook ${eventId} (provider=${dataAfter.provider}, event=${dataAfter.event?.type || 'unknown'}) cannot be processed by any retry — dead-lettered on its first attempt: ${e.message}`);
     }
 
-    // A REFUSED event is already terminal: the decision was made, and the only thing
-    // that failed is the stamp recording it. The payload-derived intent write below
-    // is the one doc a refused forgery could still reach — named by the caller, not
-    // by anything the provider confirmed — so a refusal writes nothing else at all,
-    // and the retry sweep re-lands the stamp on the next pass
-    // ([#535](https://github.com/Omega-JS-Stack/omega/issues/535)).
+    // A REFUSED event is already terminal: only the stamp recording it failed, and the
+    // retry sweep re-lands that. Return before the payload-derived intent write below,
+    // the one doc a refused forgery could still reach.
     if (refused) {
       ctx.warn(`Webhook ${eventId} was REFUSED and its refusal stamp did not land (${e.message}) — nothing else is written for a refused event, and the retry sweep re-lands the stamp`);
 
@@ -372,26 +326,14 @@ export default async ({ ctx, context, change }) => {
 /**
  * Acknowledge an event the pipeline decided not to act on
  *
- * A refusal is a DECISION, not a failure: the doc completes so the provider stops
- * redelivering an event nothing here will ever act on, the retry ladder is left
- * untouched, and the stamp on the event's own doc — which already carries the
- * payload as delivered (`raw`) — is what a human reconciles from. The one shape
- * every terminal refusal taken before processing writes.
- *
- * It is also where the family REPORTS itself
- * ([#550](https://github.com/Omega-JS-Stack/omega/issues/550)): a refusal is an
- * attack signal, and a stamp plus a log line is only ever read by someone
- * already looking. One capture at the shared seam, so every reason reports
- * exactly once and a new one inherits it for free — never a capture per catch.
+ * A refusal is a DECISION, not a failure: the doc completes, so the provider stops
+ * redelivering, and a human reconciles from the stamp beside its `raw` payload. It is
+ * also an attack signal, so the family is captured HERE, once, never in each catch.
  *
  * @param {object} webhookRef - The event's own Firestore document reference
  * @param {object} refusal - The stamp from the refuse*() that decided it
- * @param {object} event - What the report names the refusal by
- * @param {object} event.ctx - Assistant instance
- * @param {string} event.eventId - The webhook doc id (the provider's event id)
- * @param {string} event.eventType - The provider's event name
- * @param {string} event.provider - The provider that sent it
- * @param {string|null} event.uid - The owner the event resolved to, if any
+ * @param {object} event - What the report names it by: ctx, eventId (the webhook doc id),
+ *   eventType, provider, and uid (the owner the event resolved to, or null)
  */
 async function acknowledgeRefusal(webhookRef, refusal, { ctx, eventId, eventType, provider, uid }) {
   const refusedAt = powertools.timestamp(new Date(), { output: 'string' });
@@ -419,31 +361,14 @@ async function acknowledgeRefusal(webhookRef, refusal, { ctx, eventId, eventType
 }
 
 /**
- * Report a refusal to the error reporter, as a warning
- *
- * The ONE place this pipeline assembles a capture. `libraries.sentry` is the
- * backend's one capture handle (context/respond.js reads the same one)
- * and is null whenever no DSN is configured, so the optional chain IS the no-op.
- * WARNING, not an exception: nothing here failed — the pipeline made a decision,
- * correctly.
- *
- * IDS ONLY, per the scrub rules ([docs/shared/monitoring.md]): the refusal stamp
- * the refuse*() built is what rides, plus the event's own identifiers. The
- * payload never does, and no email is assembled at all, so there is nothing for
- * the scrub to take out.
- *
- * Reported BEFORE the stamp is written, deliberately: a refusal whose stamp
- * could not land ([#535](https://github.com/Omega-JS-Stack/omega/issues/535)) is
- * more alarming than one that did, not less.
- *
+ * Report a refusal to the error reporter, as a warning: a decision, not an exception.
+ * IDS ONLY (docs/shared/monitoring.md): the payload never rides. Call it BEFORE the
+ * stamp is written, since a refusal whose stamp cannot land is the more alarming one.
+ * `omega.sentry` is null with no DSN, so the optional chain IS the no-op.
  * @param {object} ctx - Assistant instance
- * @param {object} options
+ * @param {object} options - Also the event's eventId, eventType, provider and uid
  * @param {string} options.message - What the dashboard shows as the title
  * @param {object} options.refusal - The stamp from the refuse*() that decided it
- * @param {string} options.eventId - The webhook doc id (the provider's event id)
- * @param {string} options.eventType - The provider's event name
- * @param {string} options.provider - The provider that sent it
- * @param {string|null} options.uid - The owner the event resolved to, if any
  * @param {object} [options.extra] - Ids beyond the stamp's own, if the refusal has any
  */
 function reportRefusal(ctx, { message, refusal, eventId, eventType, provider, uid, extra = {} }) {
@@ -472,16 +397,10 @@ function reportRefusal(ctx, { message, refusal, eventId, eventType, provider, ui
 /**
  * Read the resource out of a webhook envelope
  *
- * Every provider nests it somewhere else — Stripe at data.object, Chargebee at
- * content.<type>, PayPal at resource — so each library names its own shape.
- *
- * IDENTIFIERS ONLY. What comes back is the caller's own object, so it may name
- * which order a failed event belongs to and nothing more; the state a resource is
- * IN comes from the provider's lookup, never from here
- * ([#506](https://github.com/Omega-JS-Stack/omega/issues/506)).
- *
- * The Stripe-shaped default below serves the null-library case only (the library
- * failed to load); every provider library, test included, exports extractResource().
+ * IDENTIFIERS ONLY: this is the caller's own object, so it may name which order a
+ * failed event belongs to and nothing more. A resource's state comes from the
+ * provider's lookup. The Stripe-shaped default below serves only a library that
+ * failed to load; every provider library exports extractResource().
  *
  * @param {object|null} library - Provider library (null when loading it was what failed)
  * @param {object} raw - The raw webhook payload the provider sent
@@ -527,14 +446,9 @@ function resolveOrderIdAfterFailure({ dataAfter, library, ctx }) {
 }
 
 /**
- * Process a payment event (subscription or one-time)
- * 1. Staleness check
- * 2. Read user doc (for transition detection)
- * 3. Transform raw resource → unified object
- * 4. Build order object
- * 5. Detect and dispatch transition handlers (non-blocking)
- * 6. Track analytics (non-blocking)
- * 7. Write to Firestore in ONE batch (user doc for subscriptions + payments-orders + payments-intents)
+ * Process a payment event (subscription or one-time): transform the resource, dispatch
+ * the transition handlers and the analytics (non-blocking), then write the user doc,
+ * the order and the intent in ONE batch.
  *
  * @returns {Promise<{ transition: string|null, refusal: object|null }>} What the
  *   caller stamps back on the event doc: the transition detected, and the refusal
@@ -564,18 +478,10 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
     ctx.warn(`Webhook ${eventId} has no orderId (provider=${provider}, ${resourceType} ${resourceId}) — the staleness guard cannot run, so an out-of-order delivery for this resource would be applied as-is`);
   }
 
-  // A refund UPDATES a purchase — it can never DEFINE one. With no order record
-  // behind it, the refund event used to be read as a fresh purchase definition:
-  // payments-orders/{orderId} was minted with `unified.status: 'completed'` and the
-  // REFUND's id as the resource, so a reversal was booked as revenue while the
-  // trail said one-time/purchase-refunded. Reachable whenever the purchase write is
-  // missing — a lost or failed purchase webhook, a webhook registered after the
-  // sale, or PayPal delivering REFUNDED before the capture.
-  //
-  // So the pipeline refuses, loudly, and writes nothing else: the refusal is stamped
-  // on the event's own doc for a human to reconcile from, which surfaces the lost
-  // purchase webhook instead of letting it masquerade as revenue
-  // ([#335](https://github.com/Omega-JS-Stack/omega/issues/335)).
+  // A refund UPDATES a purchase, it can never DEFINE one: minting the order from it would
+  // book a reversal as revenue. The purchase write can be missing (a lost webhook, or
+  // PayPal delivering REFUNDED before the capture), so refuse and write nothing but
+  // the stamp a human reconciles from.
   if (!isSubscription && isRefund && !existingOrder?.unified) {
     return {
       transition: null,
@@ -590,16 +496,10 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
 
   ctx.log(`User doc for ${uid}: exists=${userDoc.exists}, email=${userData?.auth?.email || 'null'}, name=${userData?.personal?.name?.first || 'null'}, subscription=${userData?.subscription?.product?.id || 'null'}`);
 
-  // A user doc is born at SIGNUP, never at a payment event. A uid with no auth
-  // user in this project is not this project's customer at all: a QA checkout run
-  // against the emulator with real test-mode keys delivers its webhooks to the
-  // DEPLOYED backend (the emulator has no webhook path), and the event minted a
-  // LIVE users/{uid} holding nothing but a subscription block
-  // ([#399](https://github.com/Omega-JS-Stack/omega/issues/399)).
-  //
-  // So an absent user doc has to prove the uid before anything is written under
-  // it. A doc that already exists takes no auth lookup and no new behavior — an
-  // update or a delete creates nothing, so it is left exactly as it was.
+  // A user doc is born at SIGNUP, never at a payment event. A uid with no auth user is not
+  // this project's customer: a QA checkout on the emulator with real test-mode keys
+  // delivers its webhooks to the DEPLOYED backend. So an absent doc must prove its uid
+  // before anything is written under it.
   if (!userDoc.exists && !(await hasAuthUser(admin, uid))) {
     return {
       transition: null,
@@ -634,15 +534,9 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
     unified.status = 'suspended';
   }
 
-  // A refund UPDATES a purchase record — it does not redefine the purchase.
-  //
-  // A one-time refund's resource is the bare charge that moved the money back: it
-  // names no product and no price, so re-deriving the order from it degraded a
-  // completed purchase to product=unknown and price=0, and replaced the checkout
-  // resourceId with the charge id. Merge instead — the purchase stays exactly what
-  // it was, and only the refund outcome is written
-  // ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)). A one-time refund
-  // with no purchase to merge onto never reaches here — the guard above refused it.
+  // A one-time refund's resource is the bare charge: it names no product and no price, so
+  // re-deriving the order from it would lose both. Merge instead, writing only the
+  // refund outcome. One with no purchase to merge onto was refused above.
   const isOneTimeRefund = !isSubscription && isRefund;
 
   if (isOneTimeRefund) {
@@ -671,11 +565,9 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
     unified: unified,
     attribution: intentData.attribution || {},
     trackingConsent: intentData.trackingConsent || null,
-    // The requester's IP + user agent, captured when the intent was created —
-    // what Meta and TikTok match a server conversion to the browsing session on
-    // ([#385](https://github.com/Omega-JS-Stack/omega/issues/385)). A webhook's
-    // own request is the PROVIDER's, never the customer's, so this can only
-    // come from the intent.
+    // The requester's IP + user agent, which Meta and TikTok match a server conversion
+    // on. Only the intent has them: a webhook's own request is the PROVIDER's, never
+    // the customer's.
     request: intentData.request || null,
     discount: intentData.discount || null,
     supplemental: intentData.supplemental || {},
@@ -698,7 +590,7 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
   };
 
   // Detect and dispatch transition (non-blocking)
-  const shouldRunHandlers = !ctx.isTesting() || process.env.TEST_EXTENDED_MODE;
+  const shouldRunHandlers = !isCapturing(ctx);
   const transitionName = transitions.detectTransition(category, before, unified, eventType, { previouslyCompleted });
 
   if (!transitionName && previouslyCompleted && isRefund) {
@@ -714,12 +606,10 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
   if (transitionName) {
     ctx.log(`Transition detected: ${category}/${transitionName} (before.status=${before?.status || 'null'}, after.status=${unified.status})`);
 
-    // Claim it before anything is dispatched. Detection is a diff against the
-    // user doc, so two webhooks for the same checkout in flight at once BOTH
-    // detect the same transition — the claim is what makes only one of them act
-    // on it ([#665](https://github.com/Omega-JS-Stack/omega/issues/665)). Without
-    // an order there is nothing to claim on, exactly as the staleness guard above
-    // has nothing to compare against, and the dispatch goes out unguarded.
+    // Claim it before anything is dispatched: detection is a diff against the user doc,
+    // so two webhooks in flight for one checkout BOTH detect the transition, and the
+    // claim lets only one act. With no order there is nothing to claim on, and the
+    // dispatch goes out unguarded.
     const claim = orderId
       ? await transitions.claim({ admin, orderId, transitionName, eventId, now, nowUNIX })
       : { claimed: true, eventId: eventId };
@@ -743,18 +633,10 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
     }
   }
 
-  // Track payment analytics (non-blocking)
-  // Fires independently of transitions — renewals have no transition but still need tracking.
-  // `before` rides along for the same reason the transition detector reads it: a plan change
-  // needs the plan it came from, and a trial's outcome is only legible against the prior term
-  // ([#407](https://github.com/Omega-JS-Stack/omega/issues/407)).
-  //
-  // A run that lost the claim tracks NOTHING. The resolver is keyed on the
-  // transition, so the duplicate fired the same conversion twice — GA4 counted two
-  // `trial_start`s, deduplicating neither a custom event nor a second id
-  // ([#665](https://github.com/Omega-JS-Stack/omega/issues/665)). Nulling the
-  // transition instead would be worse than doing nothing: the resolver's `!transitionName`
-  // branches would read the duplicate as a RENEWAL and fire `subscription_payment`.
+  // Track payment analytics (non-blocking), with or without a transition: a renewal has
+  // none. A run that lost the claim tracks NOTHING, or GA4 counts the conversion twice.
+  // Never null its transition instead: the resolver would read the duplicate as a
+  // RENEWAL.
   if (suppressedBy) {
     ctx.log(`Payment analytics suppressed (claimed by ${suppressedBy}): ${category}/${transitionName} was already tracked`);
   } else if (shouldRunHandlers) {
@@ -763,24 +645,10 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
     ctx.log(`Payment analytics skipped (testing mode): ${category}/${transitionName || 'no transition'}`);
   }
 
-  // A persisted discount belongs to the subscription it was applied to, and to
-  // that one only ([#333]). The unified object carries no discount key at all,
-  // so the merge below would preserve the node forever: a customer who churned
-  // and resubscribed kept a spent claim on the new subscription, where the
-  // billing card reads `source: 'winback'` as "already claimed" and silently
-  // never pitches the save offer again, one the backend would grant.
-  //
-  // So the claim's stamp is compared against the subscription THIS event is
-  // about, and a mismatch clears the node: a new subscription is a clean slate.
-  // A node with no stamp was written before the stamp existed and nothing can
-  // prove it belongs to an older subscription, so it is read as riding the one
-  // it is found on (no live discount is ever taken away on a guess) and stamped
-  // there, so it clears on the next resubscribe like any other.
-  //
-  // The gate needs the RESOURCE to be a subscription, not just the category: a
-  // subscription-category event can ride an invoice or sale resource (Stripe
-  // charge.refunded, PayPal raw-payload fallback), whose id would never match
-  // the stamp and would wrongly clear a live discount.
+  // A discount belongs to the one subscription it was applied to, and the merge below would
+  // keep it forever, so a stamp naming another subscription clears it. One with no stamp
+  // is adopted, never cleared on a guess. The RESOURCE must be a subscription: an invoice
+  // or sale id never matches the stamp and would clear a live discount.
   const claimedDiscount = isSubscription && resourceType === 'subscription' && before?.discount?.valid === true ? before.discount : null;
   const liveResourceId = unified.payment?.resourceId || null;
   let discountWrite = null;
@@ -801,16 +669,10 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
   // whose intent still says pending. The batch makes it all-or-nothing.
   const batch = admin.firestore().batch();
 
-  // Write unified subscription to user doc (subscriptions only)
-  //
-  // A charge that CONVERTED the trial stamps the outcome on its way past. The
-  // provider payloads carry `trial.claimed` — "this subscription HAD a trial", true
-  // for its whole life — and nothing else says the first paid charge happened, so
-  // without the stamp the next renewal reads exactly like the conversion did
-  // ([#697](https://github.com/Omega-JS-Stack/omega/issues/697)). It is STATE, not
-  // reporting: it is written whether or not the analytics fire ran, and it is the
-  // same field and the same value the trial-lapse sweep stamps when no webhook ever
-  // announces the outcome, so the two paths cannot disagree about a trial's fate.
+  // Write the unified subscription to the user doc. A charge that CONVERTED the trial
+  // stamps `trial.outcome`, or the next renewal reads exactly like the conversion. It is
+  // STATE, not reporting, so it is written whether or not the analytics ran, and the
+  // trial-lapse sweep stamps the same field.
   if (isSubscription) {
     const subscriptionWrite = { ...unified };
 
@@ -832,12 +694,9 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
     const orderRef = admin.firestore().doc(`payments-orders/${orderId}`);
     const orderSnap = await orderRef.get();
 
-    // Initialize requests on first creation only (avoid overwriting cancel/refund
-    // data set by endpoints). Keyed on the field rather than the document: the
-    // transition claim above writes `transitions` onto this same order first, so on
-    // a brand-new order the document now EXISTS by the time the writes are built —
-    // and a plain existence test would have left every new order without its
-    // requests node ([#665](https://github.com/Omega-JS-Stack/omega/issues/665)).
+    // Only when absent, or it would overwrite cancel/refund data the endpoints set. Test
+    // the field, never the document: the transition claim above wrote onto this order
+    // first, so a brand-new one already EXISTS here.
     if (!orderSnap.data()?.requests) {
       order.requests = {
         cancellation: null,
@@ -915,11 +774,8 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
 }
 
 /**
- * Record a refund on the unified purchase it reversed
- *
- * The purchase — product, price, the resource it was bought through — is kept
- * exactly as the completed purchase wrote it. Only the outcome changes: the
- * status, the refund itself, and which event last touched the record.
+ * Record a refund on the unified purchase it reversed, which keeps its product, its
+ * price and its resource; only the outcome changes.
  *
  * @param {object} purchase - The unified one-time object already on the order
  * @param {object} derived - The unified object derived from the refund's own resource
@@ -950,25 +806,14 @@ function applyRefundToPurchase(purchase, derived, { refundDetails, now, nowUNIX 
 }
 
 /**
- * Refuse a refund that has no purchase behind it, loudly, and say so on the record
+ * Refuse a refund that has no purchase behind it, loudly, and say so on the record.
+ * No order and no intent is written, so no revenue is invented. The stamp carries the id
+ * of the capture the refund reversed, the only pointer back to the lost purchase.
  *
- * The books are the point: nothing is written to payments-orders or
- * payments-intents, so no revenue is invented. What the reconciler needs is stamped
- * on the event's OWN doc, which already carries the refund payload as delivered
- * (`raw`), the owner and the order it named: the reason it was refused, and the id
- * of the capture the refund reversed — the only pointer back to the purchase whose
- * webhook never landed ([#335](https://github.com/Omega-JS-Stack/omega/issues/335)).
- *
- * @param {object} options
- * @param {object} options.ctx - Assistant instance
+ * @param {object} options - Also ctx, eventId, eventType, provider, resourceType and uid
  * @param {object} options.resource - The refund resource fetched from the provider
  * @param {object|null} options.refundDetails - The library's { amount, currency, reason }
- * @param {string} options.eventId - The webhook doc id (the provider's event id)
- * @param {string} options.eventType - The provider's event name
- * @param {string} options.provider - The provider that sent it
- * @param {string} options.resourceType - The parsed event's resource type
  * @param {string} options.resourceId - The refund's own id
- * @param {string} options.uid - The owner the event resolved to
  * @param {string|null} options.orderId - The order the refund named, which does not exist
  * @returns {{ reason: string, captureId: string|null }} The refusal stamp for the event doc
  */
@@ -986,25 +831,11 @@ function refuseRefundWithoutOrder({ ctx, resource, refundDetails, eventId, event
 /**
  * Refuse an event whose resource the provider does not have
  *
- * The lookup is the trust boundary: the provider answered, and its answer was that
- * this resource does not exist. The object the webhook carried says otherwise, but
- * it is only what the caller posted — processing off it is exactly the hole this
- * refusal closes ([#506](https://github.com/Omega-JS-Stack/omega/issues/506)).
+ * The object the webhook carried is only what the caller posted, so it never stands in.
+ * Acknowledged, not failed, since no retry brings the resource into being.
  *
- * Acknowledged, not failed: no retry could ever turn a resource the provider does
- * not have into one it does, so the doc completes and the provider stops
- * redelivering an event nothing here will ever act on. Nothing else is written —
- * no subscription, no order, no intent, no conversion — and the stamp on the
- * event's own doc, which already holds the payload as delivered (`raw`), is what a
- * human reconciles from.
- *
- * @param {object} options
- * @param {object} options.ctx - Assistant instance
+ * @param {object} options - Also ctx, eventId, eventType, provider and resourceType
  * @param {Error} options.error - The classified failure the lookup threw
- * @param {string} options.eventId - The webhook doc id (the provider's event id)
- * @param {string} options.eventType - The provider's event name
- * @param {string} options.provider - The provider that sent it
- * @param {string} options.resourceType - The parsed event's resource type
  * @param {string} options.resourceId - The resource the provider does not have
  * @param {string|null} options.uid - The owner the event parsed to, if any
  * @returns {{ reason: string, resourceType: string, resourceId: string }} The refusal stamp for the event doc
@@ -1022,25 +853,10 @@ function refuseResourceNotFound({ ctx, error, eventId, eventType, provider, reso
 /**
  * Refuse an event whose payload claims a different owner than the provider's record
  *
- * The lookup succeeded, so the provider named the uid this resource belongs to.
- * The payload named another one. Only one of the two can be acted on, and the
- * payload is whatever the caller posted — so an event naming a REAL subscription
- * with a forged metadata uid used to move that subscription onto the forged uid
- * ([#509](https://github.com/Omega-JS-Stack/omega/issues/509)).
+ * Refused, never corrected to the provider's uid: an event that lies about its owner has
+ * nothing left worth writing, and processing it quietly would hide the forgery.
  *
- * Refused, not corrected: the provider's uid is the trustworthy half, but an event
- * that lies about its owner has nothing left in it worth writing, and quietly
- * processing it under the real owner would hide the forgery. Acknowledged rather
- * than failed, for the same reason as every other terminal decision here — no
- * retry can make the payload agree with the record.
- *
- * @param {object} options
- * @param {object} options.ctx - Assistant instance
- * @param {string} options.eventId - The webhook doc id (the provider's event id)
- * @param {string} options.eventType - The provider's event name
- * @param {string} options.provider - The provider that sent it
- * @param {string} options.resourceType - The parsed event's resource type
- * @param {string} options.resourceId - The resource the event named
+ * @param {object} options - Also ctx, eventId, eventType, provider, resourceType and resourceId
  * @param {string} options.payloadUid - The owner the payload claimed
  * @param {string} options.providerUid - The owner the provider's record carries
  * @param {string} options.source - Which of the provider's records answered ('record' | 'hosted-page')
@@ -1063,27 +879,12 @@ function refuseUidMismatch({ ctx, eventId, eventType, provider, resourceType, re
 
 /**
  * Refuse a refund whose record belongs to a different order
+ * The refund is looked up by an id the PAYLOAD carried, so a real sale paired with an
+ * unrelated refund id would write another customer's numbers here. The record must
+ * point back at the resource the event named (libraries/payment/refund-linkage.js).
  *
- * The refund's numbers come from the provider, looked up by an id the PAYLOAD
- * carried ([#510](https://github.com/Omega-JS-Stack/omega/issues/510)) — and an
- * id is only self-consistent when what it names is also what gets written. A
- * refund id is not: pair a real sale with an unrelated refund id from the same
- * merchant account and another customer's amount, currency and reason land on this
- * order, its email and its refund conversion
- * ([#532](https://github.com/Omega-JS-Stack/omega/issues/532)).
- *
- * So the record has to point back at the resource the event named
- * ([../../../libraries/payment/refund-linkage.js](../../../libraries/payment/refund-linkage.js)),
- * and one that points elsewhere is refused: acknowledged rather than failed, for
- * the same reason as every other terminal decision here — no retry can relate two
- * unrelated records.
- *
- * @param {object} options
- * @param {object} options.ctx - Assistant instance
+ * @param {object} options - Also ctx, eventId, eventType and provider
  * @param {Error} options.error - The linkage failure the lookup threw
- * @param {string} options.eventId - The webhook doc id (the provider's event id)
- * @param {string} options.eventType - The provider's event name
- * @param {string} options.provider - The provider that sent it
  * @param {string|null} options.uid - The owner the event parsed to, if any
  * @returns {{ reason: string, refundType: string, refundId: string, resourceType: string, resourceId: string, linkedTo: string }} The refusal stamp for the event doc
  */
@@ -1103,17 +904,10 @@ function refuseRefundNotLinked({ ctx, error, eventId, eventType, provider, uid }
 /**
  * Refuse to create a user doc for a uid this project has no auth user for
  *
- * The event is acknowledged — the route answered 2xx when it stored it, and the
- * doc is completed rather than failed, so the provider stops redelivering an
- * event nothing here will ever act on. What a human needs to see it is the
- * warning plus the stamp on the event's own doc, which already carries the
- * payload as delivered ([#399](https://github.com/Omega-JS-Stack/omega/issues/399)).
+ * Acknowledged, not failed, so the provider stops redelivering; a human reads the
+ * warning and the stamp on the event's own doc.
  *
- * @param {object} options
- * @param {object} options.ctx - Assistant instance
- * @param {string} options.eventId - The webhook doc id (the provider's event id)
- * @param {string} options.eventType - The provider's event name
- * @param {string} options.provider - The provider that sent it
+ * @param {object} options - Also ctx, eventId, eventType and provider
  * @param {string} options.uid - The owner the event resolved to
  * @param {string|null} options.orderId - The order the event named, if any
  * @returns {{ reason: string }} The refusal stamp for the event doc
@@ -1123,14 +917,9 @@ function refuseUserWithoutAuth({ ctx, eventId, eventType, provider, uid, orderId
 
   const refusal = { reason: 'user-without-auth' };
 
-  // The stamp is the record; this is the alarm. A log line in Cloud Logging is
-  // only ever read by someone already looking, and the whole point of the guard
-  // is that nobody knows to look — money moved somewhere for a uid this project
-  // does not have (Ian 2026-08-20).
-  //
-  // Reported through the same helper the acknowledged family uses (#550), from
-  // here rather than there: this refusal is decided mid-processing and stamped by
-  // the completion write, so it never passes acknowledgeRefusal().
+  // The stamp is the record, this is the alarm: money moved for a uid this project does
+  // not have, and nobody knows to look. Reported from here because this refusal is
+  // decided mid-processing and never passes acknowledgeRefusal().
   reportRefusal(ctx, {
     message: `Payment webhook refused: user without auth (uid=${uid})`,
     refusal: refusal,

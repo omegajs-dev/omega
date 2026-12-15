@@ -1,22 +1,15 @@
 /**
- * The generated-content tell: sample content renders on the real posts
- * lane and reads exactly like real writing, so it must SAY what it is.
- *  1. the marker: every generated sample document carries `generated: true`,
- *     added by the generator — never by a corpus file, so none can forget
- *  2. the badge: a dev build renders the TEST pill on the post page and on the
- *     blog listing rows (featured lead + grid cards), keyed off the
- *     frontmatter flag alone
- *  3. production: samples never inject there, so neither does the badge — the
- *     reason no environment check is needed in the templates
- *  4. the dates stay RECENT: the rolling anchor keeps a virgin blog looking
- *     alive, never months stale
- *  5. the SHAPE: a chip-sized pill above the row's title, never a
- *     full-width row of its own
+ * The generated-content tell: sample content renders on the real posts lane and
+ * reads exactly like real writing, so it must SAY what it is.
+ *
+ * The generator adds `generated: true`, never a corpus file, so no document can
+ * miss it, and the TEST badge keys off that flag alone. The templates need no
+ * environment check because samples never inject into a production build.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, withEnv } = require('@omega.js/web/test');
+const { describe, test, ownEnv } = require('@omega.js/web/test');
 
 const { buildSite, BARE } = require('../../lib/build.js');
 const { SAMPLE_SETS, generateSampleSet, resolveAnchor } = require('../../../dist/sample-content.js');
@@ -236,22 +229,22 @@ describe('sample-generated-badge', () => {
 
   test('the rolling anchor keeps the corpus recent, never stale or future-dated', () => {
     // The anchor defaults to TODAY (the harness pins it via OMEGA_SAMPLE_ANCHOR
-    // so fixture builds stay stable; cleared here to read the real default).
-    withEnv(['OMEGA_SAMPLE_ANCHOR'], () => {
-      const now = new Date();
-      const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-      assert.strictEqual(resolveAnchor(), today, 'no anchor, no env pin → today');
+    // so fixture builds stay stable; left out here to read the real default).
+    const env = ownEnv(['OMEGA_SAMPLE_ANCHOR']);
+    const now = new Date();
+    const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    const anchor = resolveAnchor(undefined, { env });
+    assert.strictEqual(anchor, today, 'no anchor, no env pin → today');
 
-      const postsSet = SAMPLE_SETS.find((set) => set.collectionDir === '_posts');
-      const days = generateSampleSet(PATHS.defaults, postsSet, resolveAnchor())
-        .map((file) => Date.parse(`${file.name.slice(0, 10)}T00:00:00Z`))
-        .sort((a, b) => a - b);
+    const postsSet = SAMPLE_SETS.find((set) => set.collectionDir === '_posts');
+    const days = generateSampleSet(PATHS.defaults, postsSet, anchor)
+      .map((file) => Date.parse(`${file.name.slice(0, 10)}T00:00:00Z`))
+      .sort((a, b) => a - b);
 
-      const newest = days[days.length - 1];
-      const oldest = days[0];
-      assert.ok(newest <= today, 'nothing is dated in the future');
-      assert.ok((today - newest) / DAY_MS <= 14, `the newest sample is recent (${(today - newest) / DAY_MS} days old)`);
-      assert.ok((today - oldest) / DAY_MS <= 240, 'even the oldest sample is within the last months, not years');
-    });
+    const newest = days[days.length - 1];
+    const oldest = days[0];
+    assert.ok(newest <= today, 'nothing is dated in the future');
+    assert.ok((today - newest) / DAY_MS <= 14, `the newest sample is recent (${(today - newest) / DAY_MS} days old)`);
+    assert.ok((today - oldest) / DAY_MS <= 240, 'even the oldest sample is within the last months, not years');
   });
 });

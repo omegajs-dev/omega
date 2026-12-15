@@ -1,20 +1,11 @@
 /**
- * Host-gone shutdown: the router process is driven over a raw stdio pipe here,
- * not by the SDK client, because the thing under test is what happens when the
- * HOST goes away — the client's own close() would kill the router itself and
- * prove nothing.
+ * Host-gone shutdown: the router is driven over a raw stdio pipe, not by the SDK
+ * client, whose own close() would kill the router itself and prove nothing.
  *
- * `main()` connected the stdio transport and never handled its close, so a host
- * that exited without signalling left the router alive, and a spawned child's
- * handle then held it open for good. The proof is the router exiting on its own
- * once its stdin ends, with its child gone and the WHOLE tree that child
- * started gone with it: session end is the everyday close, and a shutdown that
- * beat its own grace period was how a browser survived one.
- *
- * A host does not stop at EOF either. It ends stdin, SIGTERMs a moment later,
- * and SIGKILLs after that — so the second test is that teardown exactly: the
- * signal lands mid-shutdown, and it must join the shutdown already running
- * rather than start a second one that exits over the top of it.
+ * Once its stdin ends the router has to exit on its own, with its child and the
+ * WHOLE tree that child started gone with it. A host also SIGTERMs a moment after
+ * the EOF: that signal must join the shutdown already running rather than start a
+ * second one that exits over the top of it.
  */
 
 const assert = require('node:assert/strict');
@@ -24,7 +15,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 
-const { writeOverlay } = require('../lib/helpers.js');
+const { writeOverlay, routerEnv } = require('../lib/helpers.js');
 
 const SLEEP_SERVER = path.join(__dirname, '..', 'fixtures', 'sleep-server.js');
 const TREE_SERVER = path.join(__dirname, '..', 'fixtures', 'tree-server.js');
@@ -85,7 +76,7 @@ const buildOverlay = (label) => {
  */
 const startRouter = (overlayDir) => {
   const router = spawn(process.execPath, [ROUTER], {
-    env: { ...process.env, MCP_ROUTER_SERVERS_DIR: overlayDir },
+    env: routerEnv(overlayDir),
     stdio: ['pipe', 'pipe', 'ignore'],
   });
   started.push(router.pid);

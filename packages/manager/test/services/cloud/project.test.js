@@ -7,7 +7,7 @@
  * check, and the dry-run guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, applyEnv, captureConsole, escapeRegex } = require('@omega.js/devkit/test');
+const { describe, test, ownEnv, applyEnv, captureConsole, escapeRegex } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -21,7 +21,7 @@ const {
 } = require('../../lib/cloud-fixture.js');
 
 // Tests must never see real credentials from the shell environment
-after(applyEnv({ GOOGLE_CLIENT_ID: undefined, GOOGLE_CLIENT_SECRET: undefined, CLOUDFLARE_TOKEN: undefined }));
+applyEnv({ GOOGLE_CLIENT_ID: undefined, GOOGLE_CLIENT_SECRET: undefined, CLOUDFLARE_TOKEN: undefined });
 
 // The two runtime accounts a functions deploy acts as
 const APPSPOT_SA = `${PROJECT}@appspot.gserviceaccount.com`;
@@ -226,7 +226,7 @@ describe('cloud', () => {
   });
 
   // ─── The flagship: converged project = zero-mutation no-op ───────────────────
-  test('cloud: fully converged project is a zero-mutation no-op across all 13 operations', async (t) => {
+  test('cloud: fully converged project is a zero-mutation no-op across all 13 operations', async () => {
     const config = brandConfig({ sdkConfig: { ...EXPECTED_SDK } });
     const api = fakeFirebase(convergedResponses());
     const cf = fakeCf({
@@ -235,12 +235,12 @@ describe('cloud', () => {
 
     config.cloud.oauthRedirectsConfigured = true;
     config.cloud.messaging = { vapidKey: 'B'.repeat(87) };
-    t.after(applyEnv({ VAPID_PRIVATE_KEY: 'p'.repeat(43) }));
 
     const result = await runService(config, {
       firebase: api,
       cloudflare: cf,
       brandRoot: stagedRoot(),
+      options: { env: ownEnv({ VAPID_PRIVATE_KEY: 'p'.repeat(43) }) },
     });
 
     assert.strictEqual(result.status, 'success');
@@ -737,7 +737,8 @@ describe('cloud', () => {
     t.mock.method(prompt, 'openInBrowser', () => true);
 
     try {
-      const context = handlerContext(brandConfig(), api);
+      const env = ownEnv(['VAPID_PRIVATE_KEY']);
+      const context = { ...handlerContext(brandConfig(), api), options: { env } };
       const run = handler(context);
       await tty.answer('Press Enter to open the Cloud Messaging settings', '\r');
       await tty.answer('VAPID public key:', 'too-short\r');
@@ -750,6 +751,7 @@ describe('cloud', () => {
       // the gitignored brand .env
       assert.match(readConfigSource(context.brandRoot), new RegExp(`vapidKey: "${'B'.repeat(87)}"`));
       assert.match(jetpack.read(path.join(context.brandRoot, '.env')), new RegExp(`VAPID_PRIVATE_KEY="${'p'.repeat(43)}"`));
+      assert.ok(env.VAPID_PRIVATE_KEY === 'p'.repeat(43), 'the run\'s env holds the private half');
       assert.ok(!readConfigSource(context.brandRoot).includes('p'.repeat(43)));
       assert.notStrictEqual(result.status, 'warned');
       assert.strictEqual(api.mutations().length, 0);

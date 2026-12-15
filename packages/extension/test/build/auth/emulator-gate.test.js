@@ -10,9 +10,12 @@ const { SRC, stageProject, inProject } = require('../../../dist/test/utils/packa
 
 const helpers   = require(path.join(SRC, 'utils', 'mode-helpers.js'));
 const assert = require('node:assert/strict');
-const { describe, test, steps, withEnv } = require('@omega.js/extension/test');
+const { describe, test, steps, ownEnv } = require('@omega.js/extension/test');
 const BACKGROUND = fs.readFileSync(path.join(SRC, 'background.js'), 'utf8');
 const BACKGROUND_AUTH = fs.readFileSync(path.join(SRC, 'lib', 'background-auth.js'), 'utf8');
+
+// Every name a lane states itself by.
+const LANE_NAMES = ['OMEGA_ENVIRONMENT', 'OMEGA_BUILD_MODE', 'NODE_ENV'];
 
 // Compose a real snapshot under the given build mode and hand back its `config`
 // blob: exactly what the SW reads out of OMEGA_BUILD_JSON.
@@ -21,20 +24,16 @@ async function bakeConfig(mode) {
 
   // Each lane the way a real run states it: `omega build` sets OMEGA_BUILD_MODE,
   // `omega test` names OMEGA_ENVIRONMENT=testing, and a dev boot names nothing.
-  const env = { OMEGA_ENVIRONMENT: undefined, OMEGA_BUILD_MODE: undefined, NODE_ENV: undefined };
+  const env = ownEnv(LANE_NAMES);
   if (mode === 'testing')    env.OMEGA_ENVIRONMENT = 'testing';
   if (mode === 'production') env.OMEGA_BUILD_MODE  = 'true';
 
-  try {
-    return await withEnv(env, () => inProject(tmp, async (task) => (await task.composeBuildJson()).config, 'gulp/tasks/bundle.js'));
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
+  return inProject(tmp, async (task) => (await task.composeBuildJson()).config, 'gulp/tasks/bundle.js', { env });
 }
 
-// The SW's own resolution: no process.env, config-baked signals only.
+// The SW's own resolution: an env naming no lane, config-baked signals only.
 function isTestingInServiceWorker(config) {
-  return withEnv(['OMEGA_ENVIRONMENT', 'OMEGA_BUILD_MODE', 'NODE_ENV'], () => helpers.isTesting.call({ config }));
+  return helpers.isTesting.call({ config }, { env: ownEnv(LANE_NAMES) });
 }
 
 describe('background auth-emulator gate: testing builds only', () => {

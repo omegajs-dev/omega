@@ -1,17 +1,10 @@
 /**
- * Domain service — points the registrar at Cloudflare. Runs after cloudflare
- * (the zone must exist so its assigned nameservers are known). API-capable
- * registrars (namecheap) are reconciled automatically; manual registrars get
- * printed instructions, and only while the zone is still pending — an active
- * zone proves the nameservers are already set.
+ * Domain service: points the registrar at Cloudflare. It runs after the edge
+ * service, since the zone must exist before its nameservers are known, and even
+ * a manual registrar needs CLOUDFLARE_TOKEN to read them.
  *
- * The email half of `domain` config (email.providers, email.forwarding) is
- * consumed by the cloudflare service (dns-records MX/SPF + email-routing);
- * this service owns only the registrar side.
- *
- * Auth: NAMECHEAP_USERNAME + NAMECHEAP_API_KEY in the brand .env (namecheap
- * only), plus CLOUDFLARE_TOKEN to read the zone's assigned nameservers.
- * Missing credentials → the service skips with guidance.
+ * It owns only the registrar side: the email half of `domain` config is the edge
+ * service's (docs/manager/domain.md).
  */
 const chalk = require('chalk').default;
 const { serviceAskedKeys, envSchemaEntry, chosenProvider, defaultAddressReason } = require('@omega.js/config');
@@ -72,9 +65,10 @@ module.exports.run = createServiceRunner({
     console.log(`    Provider: ${chalk.cyan(provider)}${RegistrarAPI ? '' : chalk.dim(' (manual)')}`);
 
     // Tests inject fake clients via context.cloudflareApi / context.registrarApi
+    const { env } = context.options || {};
     return {
-      cloudflareApi: context.cloudflareApi || new CloudflareAPI(),
-      registrarApi: RegistrarAPI ? (context.registrarApi || new RegistrarAPI()) : null,
+      cloudflareApi: context.cloudflareApi || new CloudflareAPI({ env }),
+      registrarApi: RegistrarAPI ? (context.registrarApi || new RegistrarAPI({ env })) : null,
       domain: getApexDomain(url), // nameservers live on the apex's registrar entry
       provider,
     };

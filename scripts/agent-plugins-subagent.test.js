@@ -2,7 +2,7 @@
  * The inject hook's subagent mode: on SubagentStart a spawned agent (which may
  * have no Skill tool) is handed each omega skill as a SKILL.md path to Read,
  * plus the command that records the read for the edit gate.
- * Run: node --test scripts/agent-plugins-subagent.test.js
+ * Run: npm test -- scripts/agent-plugins-subagent.test.js
  */
 const assert = require('node:assert/strict');
 const { describe, test, runOk, describeRun } = require('@omega.js/devkit/test');

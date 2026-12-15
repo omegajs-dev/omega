@@ -1,23 +1,12 @@
 /**
- * The `targets` map: every key is a target NAME, every entry declares its
- * `type` ([#886](https://github.com/Omega-JS-Stack/omega/issues/886)).
+ * The `targets` map: every key is a target NAME, every entry declares its `type`.
  *
- * The name is the whole addressing story: it is the folder
- * (`targets/<name>`), the `--target=<name>` word, and the derived-repo
- * suffix. The type says WHICH framework runs there, so a brand runs two web
- * targets by declaring two names:
+ * The name is the whole addressing story: the folder (`targets/<name>`), the
+ * `--target=<name>` word, and the derived-repo suffix. The type says WHICH framework runs
+ * there, so a brand runs two web targets by declaring two names.
  *
- *   targets: {
- *     web:       { type: 'web', url: 'https://somiibo.com' },
- *     community: { type: 'web', url: 'https://community.somiibo.com' },
- *     backend:   { type: 'backend' },
- *     docs:      { type: 'custom' },
- *   }
- *
- * There is no id, no folder key, and no name table: the key IS the answer, so
- * the dir walk and the path derivation are each one line. This module is the
- * ONE home of that derivation, imported by every framework and the manager,
- * never copied.
+ * This module is the ONE home of that derivation, imported by every framework and the
+ * manager, never copied. The rules: docs/shared/config.md § Targets.
  */
 
 const path = require('node:path');

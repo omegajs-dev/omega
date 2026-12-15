@@ -11,15 +11,12 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, after } = require('@omega.js/web/test');
+const { describe, test } = require('@omega.js/web/test');
 const jetpack = require('fs-jetpack');
 
 const { buildSite, miniData, MINI } = require('../lib/build.js');
-const { WEB, THEMES_DIR } = require('../lib/web-target.js');
-
-
-// The fixture copies live UNDER cwd, the farm gotcha engine.js documents.
-const ROOTS = [];
+const { ownSite } = require('../lib/own-site.js');
+const { THEMES_DIR } = require('../lib/web-target.js');
 
 /** The sections, authored on one page: a unique pair per band, so no band answers another's assertion. */
 const SECTION_PAGE = [
@@ -318,9 +315,7 @@ const builds = new Map();
 function build(name) {
   if (builds.has(name)) return builds.get(name);
 
-  const root = path.join(WEB, '.omega', `section-arg-icons-${name}-${process.pid}`);
-  ROOTS.push(root);
-  jetpack.copy(MINI, root, { overwrite: true });
+  const root = ownSite(MINI);
 
   if (name.endsWith('-proof')) {
     for (const shadow of SHADOWS.filter((entry) => entry.build === name)) writeShadow(root, shadow);
@@ -359,10 +354,6 @@ const CASES = [
 ];
 
 describe('section-arg-icons', () => {
-  after(() => {
-    for (const root of ROOTS) fs.rmSync(root, { recursive: true, force: true });
-  });
-
   for (const { what, build: name, url, brand, bare } of CASES) {
     test(`${what} emits an arg icon exactly as authored`, async () => {
       const html = (await build(name)).get(url);

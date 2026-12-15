@@ -5,20 +5,18 @@ class McpCommand extends BaseCommand {
   async execute() {
     const self = this;
 
-    // dist/ is staged output — a fresh clone has none; the MCP server reads
-    // its config from the staged tree (same view as the runtime). `development`
-    // is PINNED (#586): mcp is a LOCAL lane like emulator/serve, and the stage
-    // and the read below must name the same environment or this process would
-    // read an overlay its own stage never composed.
+    // The MCP server reads its config from the staged tree, which a fresh clone
+    // lacks. The stage and the read below must name the same environment, or this
+    // process reads an overlay its own stage never composed.
     await this.ensureStaged({ environment: 'development' });
     const functionsDir = path.join(self.firebaseProjectPath, 'dist');
 
     // Load the .env cascade so OMEGA_ADMIN_KEY is available
-    require('@omega.js/config').loadEnv(functionsDir, { environment: 'development' });
+    require('@omega.js/config').loadEnv(functionsDir, { environment: 'development', env: this.env });
 
     // Resolve auth credentials
     const adminKey = self.argv.key
-      || process.env.OMEGA_ADMIN_KEY
+      || this.env.OMEGA_ADMIN_KEY
       || '';
     const userToken = self.argv.token || '';
 
@@ -31,6 +29,7 @@ class McpCommand extends BaseCommand {
       adminKey: userToken ? '' : adminKey,
       userToken,
       cwd: functionsDir,
+      env: this.env,
     });
   }
 }

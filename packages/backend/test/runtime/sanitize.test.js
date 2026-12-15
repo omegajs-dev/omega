@@ -7,13 +7,11 @@
  * - All non-schema fields (no schema, sanitize everything)
  * - Combo: schema + non-schema fields together
  */
-const Utilities = require('../../dist/omega/services/utilities.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { bootOmega } = require('../lib/_boot-omega.js');
 
-// Mock omega
-const omega = { firebase: {} };
-const utilities = new Utilities(omega);
+const { utilities } = bootOmega();
 
 describe('Utilities.sanitize()', () => {
   // ─── Strings ───

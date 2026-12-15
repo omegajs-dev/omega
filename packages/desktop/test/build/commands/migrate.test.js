@@ -4,16 +4,15 @@
 
 const path = require('path');
 const fs = require('fs');
-const os = require('os');
 
 const SRC = path.join(__dirname, '..', '..', '..', 'dist');
 const { migrateTarget } = require(path.join(SRC, 'commands', 'lib', 'migrate.js'));
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/desktop/test');
+const { describe, test, mkTmp } = require('@omega.js/desktop/test');
 
 describe('migrateTarget: the desktop leg answers the shared shape, empty', () => {
   test('report mode and execute both answer three empty lists', () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-migrate-'));
+    const tmp = mkTmp('desktop-migrate-');
 
     assert.deepStrictEqual(migrateTarget(tmp), { due: [], changed: [], errors: [] });
     assert.deepStrictEqual(migrateTarget(tmp, { execute: true }), { due: [], changed: [], errors: [] });

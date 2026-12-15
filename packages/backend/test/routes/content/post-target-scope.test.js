@@ -10,9 +10,8 @@
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const readPost = loadHandler(require.resolve('../../../dist/omega/routes/content/post/get.js'));
 const {
-  brandConfig,
-  fakeOmega,
-  recordingCtx,
+  cmsOmega,
+  routeContext,
   githubDouble,
   withGithub,
 } = require('../../lib/_cms-target-harness.js');
@@ -42,14 +41,14 @@ function hit(filePath) {
   return { path: filePath, name: filePath.split('/').pop() };
 }
 
-/** Run the read route, returning what it sent and what GitHub saw. */
-async function readAgainst(config, settings, github) {
-  const omega = fakeOmega(config);
-  const ctx = recordingCtx(omega);
+/** Run the read route for a brand with these targets, returning what it sent and what GitHub saw. */
+async function readAgainst(targets, settings, github) {
+  const omega = await cmsOmega(targets);
+  const { ctx, sent } = routeContext(omega);
 
   await withGithub(github, () => readPost({ ctx, omega, data: settings, analytics: { event() {} } }));
 
-  return { sent: ctx.sent, calls: github.calls };
+  return { sent, calls: github.calls };
 }
 
 /** The `q` the route searched with. */
@@ -63,7 +62,7 @@ describe('GET /content/post: the search is scoped to one web target', () => {
   test('the-search-is-scoped-to-the-target-posts-folder', async () => {
     const filePath = 'targets/web/src/_posts/2026/guest/2026-01-14-a-post.md';
     const github = githubDouble({ searchItems: [hit(filePath)], contents: { [filePath]: POST_BODY } });
-    const run = await readAgainst(brandConfig(ONE_WEBSITE), { url: POST_URL }, github);
+    const run = await readAgainst(ONE_WEBSITE, { url: POST_URL }, github);
 
     assert.strictEqual(run.sent.code, 200, `the read should succeed, got ${run.sent.code}: ${JSON.stringify(run.sent.body)}`);
     assert.match(searchQuery(run.calls), /path:targets\/web\/src\/_posts/, 'the query names the target\'s posts folder');
@@ -75,7 +74,7 @@ describe('GET /content/post: the search is scoped to one web target', () => {
     // The other website's post, same slug: the folder is what decides.
     const stray = 'targets/community/src/_posts/2026/guest/2026-01-14-a-post.md';
     const github = githubDouble({ searchItems: [hit(stray)], contents: { [stray]: POST_BODY } });
-    const run = await readAgainst(brandConfig(TWO_WEBSITES), { url: POST_URL, target: 'web' }, github);
+    const run = await readAgainst(TWO_WEBSITES, { url: POST_URL, target: 'web' }, github);
 
     assert.strictEqual(run.sent.code, 404, `a stray hit must not answer, got ${run.sent.code}`);
     assert.match(run.sent.body, /targets\/web\/src\/_posts/, 'the 404 names the folder that was searched');
@@ -85,7 +84,7 @@ describe('GET /content/post: the search is scoped to one web target', () => {
   test('the-named-target-is-the-one-read', async () => {
     const filePath = 'targets/community/src/_posts/2026/guest/2026-01-14-a-post.md';
     const github = githubDouble({ searchItems: [hit(filePath)], contents: { [filePath]: POST_BODY } });
-    const run = await readAgainst(brandConfig(TWO_WEBSITES), { url: POST_URL, target: 'community' }, github);
+    const run = await readAgainst(TWO_WEBSITES, { url: POST_URL, target: 'community' }, github);
 
     assert.strictEqual(run.sent.code, 200, `the read should succeed, got ${run.sent.code}: ${JSON.stringify(run.sent.body)}`);
     assert.match(searchQuery(run.calls), /path:targets\/community\/src\/_posts/);
@@ -94,7 +93,7 @@ describe('GET /content/post: the search is scoped to one web target', () => {
 
   test('several-web-targets-require-the-name', async () => {
     const github = githubDouble();
-    const run = await readAgainst(brandConfig(TWO_WEBSITES), { url: POST_URL }, github);
+    const run = await readAgainst(TWO_WEBSITES, { url: POST_URL }, github);
 
     assert.strictEqual(run.sent.code, 400);
     assert.match(run.sent.body, /\[web, community\]/);

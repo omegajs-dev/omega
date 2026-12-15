@@ -1,23 +1,17 @@
 /**
- * Account service tests — the users operation against method-level
- * recording fakes of the auth admin, Firestore, and backend clients, with
- * the password derivation and custom-token signing real. Proves skip
- * semantics, the owner password channels (OMEGA_ACCOUNT_PASSWORD__* env
- * pin → config/hooks/account/password.js hook, brand + company, with real
- * hook files → lazy ACCOUNT_PASSWORD_SEED derivation), the seed .env
- * writeback (and that dry runs and env/hook-covered brands never write
- * it), the converged zero-mutation no-op, account creation with signup,
- * password convergence, the leaf-path admin/plan merge (and the
- * no-products no-op omega-manager got wrong), the {domain} template,
- * marketing-only entries, the unauthorized-admin audit error, and the
- * dry-run zero-mutation guarantee.
+ * Account service tests: the users operation against real Auth and Firestore
+ * emulators, each case in a project of its own, the password channels, the
+ * owner's hook files and the custom-token signing real. The brand's deployed
+ * backend is a server on this machine that takes the two calls the service makes
+ * as a user. The emulator cases skip without the firebase CLI or a JVM.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, mkTmp, withEnv, applyEnv } = require('@omega.js/devkit/test');
+const { describe, test, before, after, mkTmp, ownEnv } = require('@omega.js/devkit/test');
 const { mkdirSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { generateKeyPairSync, createVerify } = require('node:crypto');
 const jetpack = require('fs-jetpack');
+const { SERVICE_ACCOUNT_REL } = require('@omega.js/devkit/service-account');
 
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../../../src/config.js');
 const { derivePassword } = require('../../../src/services/account/lib/password.js');
@@ -25,26 +19,22 @@ const { passwordEnvVar } = require('../../../src/services/account/lib/resolve-pa
 const { createAuthAdmin, CUSTOM_TOKEN_AUD } = require('../../../src/lib/auth-admin.js');
 const { writeEnvValue } = require('../../../src/lib/env-secret.js');
 const service = require('../../../src/services/account/index.js');
-
-after(applyEnv({ ACCOUNT_PASSWORD_SEED: undefined }));
+const { onEmulator } = require('@omega.js/devkit/test/firebase-emulator');
+const { startProjects } = require('../../lib/emulator-projects.js');
+const { liveSite } = require('../../lib/live-site.js');
 
 const SEED = 'fixture-seed';
 const DOMAIN = 'fixture-brand.test';
 const EMAIL = `support@${DOMAIN}`;
 const PASSWORD = derivePassword(SEED, EMAIL, DOMAIN);
+const DRIFTED = 'a-password-from-before';
 
-const USER = { uid: 'uid-support', email: EMAIL, providerData: [{ providerId: 'google.com' }] };
+const UID = 'uid-support';
+const USER_PATH = `users/${UID}`;
 const ADMIN_DOC = { roles: { admin: true }, subscription: { product: { id: 'pro', name: 'Pro' } } };
-const ADMIN_QUERY = {
-  from: [{ collectionId: 'users' }],
-  where: {
-    fieldFilter: {
-      field: { fieldPath: 'roles.admin' },
-      op: 'EQUAL',
-      value: { booleanValue: true },
-    },
-  },
-};
+
+const SIGNUP = `https://api.${DOMAIN}/omega/user/signup`;
+const CONTACT = `https://api.${DOMAIN}/omega/marketing/contact`;
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -56,8 +46,8 @@ function brandConfig({ account, admins, products, cloud, url } = {}) {
   const config = {
     brand: { id: 'fixture-brand', name: 'Fixture Brand', url: url !== undefined ? url : `https://${DOMAIN}` },
     targets: { web: { type: 'web' }, backend: { type: 'backend' } },
-    // The Firebase web API key comes from config now — the cloud
-    // service's sdk-config writeback is what puts it there
+    // The Firebase web API key comes from config: the cloud service's
+    // sdk-config writeback is what puts it there
     cloud: cloud || { shared: false, config: { apiKey: 'fixture-api-key' } },
     payment: {
       products: products !== undefined ? products : [
@@ -77,65 +67,31 @@ function brandConfig({ account, admins, products, cloud, url } = {}) {
   return config;
 }
 
-/** Method-level recording fake — a call with no configured response throws LOUDLY. */
-function makeFake(name, methods, mutating, responses) {
-  const api = { calls: [] };
-
-  for (const method of methods) {
-    api[method] = async (...args) => {
-      api.calls.push({ method, args });
-      if (!(method in responses)) {
-        throw new Error(`${name}: unexpected call ${method}(${JSON.stringify(args[0])})`);
-      }
-      const responder = responses[method];
-      return typeof responder === 'function' ? responder(...args) : structuredClone(responder);
-    };
+/**
+ * One run on an env of its own: the seed (null removes it) and the case's other `vars`. With a
+ * `project` the brand holds its service account, and a configured web key is that project's.
+ */
+function runService(config, { root = stageBrand(), project, options = {}, seed = SEED, vars = {} } = {}) {
+  if (project) {
+    jetpack.write(join(root, SERVICE_ACCOUNT_REL), project.serviceAccount);
+    if (config.cloud.config) config.cloud.config.apiKey = project.apiKey;
   }
 
-  api.mutations = () => api.calls.filter((c) => mutating.has(c.method));
-  api.of = (method) => api.calls.filter((c) => c.method === method);
-  return api;
-}
-
-function fakeAuth(responses = {}) {
-  return makeFake('fakeAuth', ['getUserByEmail', 'getUser', 'createUser', 'updateUser', 'createCustomToken'],
-    new Set(['createUser', 'updateUser']), responses);
-}
-
-function fakeFirestore(responses = {}) {
-  return makeFake('fakeFirestore', ['getDoc', 'patchDoc', 'runQuery'],
-    new Set(['patchDoc']), responses);
-}
-
-function fakeBackend(responses = {}) {
-  return makeFake('fakeBackend', ['verifyPassword', 'signup', 'syncMarketingContact'],
-    new Set(['signup', 'syncMarketingContact']), responses);
-}
-
-/** Fakes for a fully converged brand (nothing to change). */
-function convergedClients() {
-  return {
-    auth: fakeAuth({ getUserByEmail: USER, getUser: USER }),
-    firestore: fakeFirestore({ getDoc: ADMIN_DOC, runQuery: [{ id: USER.uid, data: {} }] }),
-    backend: fakeBackend({ verifyPassword: true, syncMarketingContact: undefined }),
-  };
-}
-
-function runService(config, { root, auth, firestore, backend, options = {}, seed = SEED } = {}) {
-  return withEnv({ ACCOUNT_PASSWORD_SEED: seed === null ? undefined : seed }, () => service.run({
+  return service.run({
     brandId: 'fixture-brand',
-    brandRoot: root || stageBrand(),
+    brandRoot: root,
     brandConfig: config,
     operations: OPERATIONS.account,
-    options,
+    options: { env: ownEnv({ ACCOUNT_PASSWORD_SEED: seed ?? undefined, ...vars }), ...options },
     serviceData: {},
-    authAdmin: auth,
-    firestore,
-    accountBackend: backend,
-  }));
+  });
 }
 
-// ─── Owner password channels (env → hook → seed) ─────────────────────────────
+/** Who the brand's backend was called as: the uid of the ID token, then the one in the body. */
+function calledAs({ headers, body }) {
+  const [, payload] = headers.authorization.replace('Bearer ', '').split('.');
+  return [JSON.parse(Buffer.from(payload, 'base64url')).user_id, JSON.parse(body).uid];
+}
 
 /** Write a hook file under a root's config/hooks/ tree. */
 function writeHook(root, hookPath, source) {
@@ -214,6 +170,11 @@ describe('account', () => {
     assert.match(env, /^TRAILING_VAR="keep"$/m);
   });
 
+  test('account: passwordEnvVar maps an email to its OMEGA_ACCOUNT_PASSWORD__* pin', () => {
+    assert.strictEqual(passwordEnvVar('support@acme.com'), 'OMEGA_ACCOUNT_PASSWORD__SUPPORT_ACME_COM');
+    assert.strictEqual(passwordEnvVar('ian.wiedenman@gmail.com'), 'OMEGA_ACCOUNT_PASSWORD__IAN_WIEDENMAN_GMAIL_COM');
+  });
+
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
   test('account: account.enabled = false skips the service', async () => {
     const result = await runService(brandConfig({ account: { enabled: false } }));
@@ -246,18 +207,11 @@ describe('account', () => {
     assert.match(result.reason, /no brand\.url/);
   });
 
-  test('account: a default Pages brand.url is no domain, so setup skips with the one reason before any client call', async () => {
-    const auth = fakeAuth();
-    const firestore = fakeFirestore();
-    const backend = fakeBackend();
-
-    const result = await runService(brandConfig({ url: 'https://dreamr-design.github.io/dreamr-web' }), { auth, firestore, backend });
+  test('account: a default Pages brand.url is no domain, so setup skips with the one reason before it looks for a credential', async () => {
+    const result = await runService(brandConfig({ url: 'https://dreamr-design.github.io/dreamr-web' }));
 
     assert.strictEqual(result.status, 'skipped');
     assert.strictEqual(result.reason, 'brand.url is the hosting provider\'s default address (dreamr-design.github.io): no domain to manage');
-    assert.deepStrictEqual(auth.calls, []);
-    assert.deepStrictEqual(firestore.calls, []);
-    assert.deepStrictEqual(backend.calls, []);
   });
 
   test('account: empty admins list skips the service', async () => {
@@ -271,379 +225,332 @@ describe('account', () => {
     const result = await runService(brandConfig(), { root });
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /\.omega\/secrets\/service-account\.json.*cloud service/);
-    // The skip happened before seed resolution — nothing written
+    // The skip happened before seed resolution: nothing written
     assert.strictEqual(jetpack.exists(join(root, '.env')), false);
   });
 
-  // ─── Seed writeback ──────────────────────────────────────────────────────────
-  test('account: generates ACCOUNT_PASSWORD_SEED, persists it to .env, and derives from it', async () => {
-    const root = stageBrand();
-    const auth = fakeAuth({ getUserByEmail: USER, getUser: USER, updateUser: undefined });
-    const firestore = fakeFirestore({ getDoc: ADMIN_DOC, runQuery: [{ id: USER.uid, data: {} }] });
-    const backend = fakeBackend({ verifyPassword: false, syncMarketingContact: undefined });
+  describe('on the emulators', onEmulator(), () => {
+    let google;
+    before(async () => { google = await startProjects('account'); });
+    after(() => google?.stop());
 
-    const result = await runService(brandConfig(), { root, auth, firestore, backend, seed: null });
-    assert.strictEqual(result.status, 'success');
+    /**
+     * The case's project and the brand's backend. The project holds the one admin, converged but
+     * for the `password` and `doc` given (a null `password`: no account, a null `doc`: no document),
+     * and the backend answers its signup call `signup`.
+     */
+    async function stage(t, { password = PASSWORD, doc = ADMIN_DOC, signup = 200 } = {}) {
+      const project = google.project();
+      if (password) await project.addUser({ uid: UID, email: EMAIL, password, google: true });
+      if (doc) await project.seed(USER_PATH, doc);
 
-    const envContent = jetpack.read(join(root, '.env'));
-    const seedMatch = envContent.match(/^ACCOUNT_PASSWORD_SEED="([A-Za-z0-9_-]{32})"$/m);
-    assert.ok(seedMatch, `.env should carry the generated seed, got: ${envContent}`);
+      const backend = await liveSite(t, { [SIGNUP]: signup, [CONTACT]: 200 });
+      google.site = backend;
+      t.after(() => { google.site = null; });
+      return { project, backend };
+    }
 
-    // The password pushed to Firebase Auth derives from the seed just persisted
-    assert.deepStrictEqual(auth.of('updateUser')[0].args, [USER.uid, { password: derivePassword(seedMatch[1], EMAIL, DOMAIN) }]);
-  });
+    // ─── Owner password channels (env → hook → seed) ─────────────────────────────
+    test('account: generates ACCOUNT_PASSWORD_SEED, persists it to .env, and derives from it', async (t) => {
+      const root = stageBrand();
+      const { project } = await stage(t, { password: DRIFTED });
 
-  test('account: passwordEnvVar maps an email to its OMEGA_ACCOUNT_PASSWORD__* pin', () => {
-    assert.strictEqual(passwordEnvVar('support@acme.com'), 'OMEGA_ACCOUNT_PASSWORD__SUPPORT_ACME_COM');
-    assert.strictEqual(passwordEnvVar('ian.wiedenman@gmail.com'), 'OMEGA_ACCOUNT_PASSWORD__IAN_WIEDENMAN_GMAIL_COM');
-  });
+      const env = ownEnv(['ACCOUNT_PASSWORD_SEED']);
+      const result = await runService(brandConfig(), { root, project, options: { env } });
+      assert.strictEqual(result.status, 'success');
 
-  test('account: an env-pinned password wins and no seed is ever generated', async () => {
-    const root = stageBrand();
+      const envContent = jetpack.read(join(root, '.env'));
+      const seedMatch = envContent.match(/^ACCOUNT_PASSWORD_SEED="([A-Za-z0-9_-]{32})"$/m);
+      assert.ok(seedMatch, '.env should carry the generated seed');
+      assert.ok(env.ACCOUNT_PASSWORD_SEED === seedMatch[1], 'the run\'s env holds the seed the .env does');
 
-    await withEnv({ [passwordEnvVar(EMAIL)]: 'EnvPinned1!' }, async () => {
-      const { auth, firestore, backend } = convergedClients();
-      const result = await runService(brandConfig(), { root, auth, firestore, backend, seed: null });
+      // The password pushed to Firebase Auth derives from the seed just persisted
+      assert.strictEqual(await project.signIn(EMAIL, derivePassword(seedMatch[1], EMAIL, DOMAIN)), UID);
+    });
+
+    test('account: an env-pinned password wins and no seed is ever generated', async (t) => {
+      const root = stageBrand();
+      const { project } = await stage(t, { password: 'EnvPinned1!' });
+
+      const result = await runService(brandConfig(), { root, project, seed: null, vars: { [passwordEnvVar(EMAIL)]: 'EnvPinned1!' } });
 
       assert.strictEqual(result.status, 'success');
-      assert.deepStrictEqual(backend.of('verifyPassword')[0].args, [EMAIL, 'EnvPinned1!']);
+      assert.strictEqual(result.output.users.ok, 1, 'the account already had the pinned password');
+      assert.deepStrictEqual(project.writes(), []);
       // Fully env-covered → the lazy seed channel never materializes
       assert.strictEqual(jetpack.exists(join(root, '.env')), false);
     });
-  });
 
-  test('account: a real brand hook supplies the password (formula over email/domain/apex/brand)', async () => {
-    const root = stageBrand();
-    writeHook(root, 'account/password', `
+    test('account: a real brand hook supplies the password (formula over email/domain/apex/brand)', async (t) => {
+      const root = stageBrand();
+      writeHook(root, 'account/password', `
     export default ({ email, domain, apex, brand }) =>
       \`Hk1!\${brand.id}:\${email.split('@')[0]}:\${apex}:\${domain === apex}\`;
   `);
+      const { project } = await stage(t, { password: DRIFTED });
 
-    const auth = fakeAuth({ getUserByEmail: USER, getUser: USER, updateUser: undefined });
-    const firestore = fakeFirestore({ getDoc: ADMIN_DOC, runQuery: [{ id: USER.uid, data: {} }] });
-    const backend = fakeBackend({ verifyPassword: false, syncMarketingContact: undefined });
+      const result = await runService(brandConfig(), { root, project, seed: null });
 
-    const result = await runService(brandConfig(), { root, auth, firestore, backend, seed: null });
-
-    assert.strictEqual(result.status, 'success');
-    assert.deepStrictEqual(auth.of('updateUser')[0].args, [USER.uid, { password: `Hk1!fixture-brand:support:${DOMAIN}:true` }]);
-    // Fully hook-covered → no seed written
-    assert.strictEqual(jetpack.exists(join(root, '.env')), false);
-  });
-
-  test('account: the env pin beats the hook', async () => {
-    const root = stageBrand();
-    writeHook(root, 'account/password', 'export default () => "HookLoses1!";\n');
-
-    const { auth, firestore, backend } = convergedClients();
-    await withEnv({ [passwordEnvVar(EMAIL)]: 'EnvWins1!' }, () => runService(brandConfig(), { root, auth, firestore, backend, seed: null }));
-
-    assert.deepStrictEqual(backend.of('verifyPassword')[0].args, [EMAIL, 'EnvWins1!']);
-  });
-
-  test('account: a company hook covers a brand that names one (the formula lives in the company\'s own tree)', async () => {
-    // The company tree lives inside the PARENT brand's repo, and the
-    // machine registry line is what says where the parent is.
-    const parentRoot = stageBrand();
-    mkdirSync(join(parentRoot, 'config'), { recursive: true });
-    writeFileSync(join(parentRoot, 'config', 'omega.json5'), "{ brand: { id: 'fixture-co' }, company: { id: 'self' } }");
-    writeHook(join(parentRoot, 'company'), 'account/password', 'export default ({ email, brand }) => `Co1!${brand.id}/${email}`;\n');
-
-    const root = stageBrand();
-    mkdirSync(join(root, 'config'), { recursive: true });
-    writeFileSync(join(root, 'config', 'omega.json5'), "{ brand: { id: 'fixture-brand' }, company: { id: 'fixture-co' } }");
-
-    const home = stageBrand();
-    writeFileSync(join(home, 'brands.json'), JSON.stringify({ 'fixture-co': { root: parentRoot } }));
-    const { auth, firestore, backend } = convergedClients();
-    const result = await withEnv({ OMEGA_HOME: home }, () => runService(brandConfig(), { root, auth, firestore, backend, seed: null }));
-
-    assert.strictEqual(result.status, 'success');
-    assert.deepStrictEqual(backend.of('verifyPassword')[0].args, [EMAIL, `Co1!fixture-brand/${EMAIL}`]);
-    assert.strictEqual(jetpack.exists(join(root, '.env')), false);
-  });
-
-  test('account: a hook returning an invalid password fails the service naming the hook file', async () => {
-    const root = stageBrand();
-    writeHook(root, 'account/password', 'export default () => "x";\n');
-
-    const { auth, firestore, backend } = convergedClients();
-    const result = await runService(brandConfig(), { root, auth, firestore, backend, seed: null });
-
-    assert.strictEqual(result.status, 'error');
-    assert.match(result.error, /account\/password.*invalid password for support@fixture-brand\.test/);
-  });
-
-  test('account: a marketing-only list never touches the password channels — no seed written', async () => {
-    const root = stageBrand();
-    const auth = fakeAuth({ getUserByEmail: USER });
-    const firestore = fakeFirestore({ runQuery: [] });
-    const backend = fakeBackend({ syncMarketingContact: undefined });
-
-    const result = await runService(
-      brandConfig({ admins: [{ email: EMAIL, marketing: true }] }),
-      { root, auth, firestore, backend, seed: null },
-    );
-
-    assert.strictEqual(result.status, 'success');
-    assert.strictEqual(jetpack.exists(join(root, '.env')), false);
-  });
-
-  // ─── Convergence / mutations ─────────────────────────────────────────────────
-  test('account: a converged brand is a zero-mutation no-op with only the marketing push', async () => {
-    const { auth, firestore, backend } = convergedClients();
-    const result = await runService(brandConfig(), { auth, firestore, backend });
-
-    assert.strictEqual(result.status, 'success');
-    assert.strictEqual(result.state, null);
-    assert.strictEqual(auth.mutations().length, 0);
-    assert.strictEqual(firestore.mutations().length, 0);
-    assert.deepStrictEqual(backend.of('verifyPassword')[0].args, [EMAIL, PASSWORD]);
-    assert.deepStrictEqual(backend.of('syncMarketingContact')[0].args, [USER.uid]);
-    assert.strictEqual(backend.of('signup').length, 0);
-    assert.deepStrictEqual(result.output.users, {
-      ok: 1, created: 0, updated: 0, adminUpdated: 0, planned: 0, marketingSynced: 1,
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual(await project.signIn(EMAIL, `Hk1!fixture-brand:support:${DOMAIN}:true`), UID);
+      // Fully hook-covered → no seed written
+      assert.strictEqual(jetpack.exists(join(root, '.env')), false);
     });
-  });
 
-  test('account: the admin audit runs the pinned roles.admin structured query', async () => {
-    const { auth, firestore, backend } = convergedClients();
-    await runService(brandConfig(), { auth, firestore, backend });
+    test('account: the env pin beats the hook', async (t) => {
+      const root = stageBrand();
+      writeHook(root, 'account/password', 'export default () => "HookLoses1!";\n');
+      const { project } = await stage(t, { password: DRIFTED });
 
-    assert.deepStrictEqual(firestore.of('runQuery')[0].args, [ADMIN_QUERY]);
-    assert.deepStrictEqual(auth.of('getUser')[0].args, [USER.uid]);
-  });
+      await runService(brandConfig(), { root, project, seed: null, vars: { [passwordEnvVar(EMAIL)]: 'EnvWins1!' } });
 
-  test('account: a drifted password is updated to the derived value', async () => {
-    const auth = fakeAuth({ getUserByEmail: USER, getUser: USER, updateUser: undefined });
-    const firestore = fakeFirestore({ getDoc: ADMIN_DOC, runQuery: [{ id: USER.uid, data: {} }] });
-    const backend = fakeBackend({ verifyPassword: false, syncMarketingContact: undefined });
-
-    const result = await runService(brandConfig(), { auth, firestore, backend });
-
-    assert.strictEqual(result.status, 'success');
-    assert.deepStrictEqual(auth.of('updateUser')[0].args, [USER.uid, { password: PASSWORD }]);
-    assert.strictEqual(result.output.users.updated, 1);
-  });
-
-  test('account: a missing account is created, gets admin + plan, and completes signup', async () => {
-    const auth = fakeAuth({
-      getUserByEmail: null,
-      getUser: { uid: 'uid-new', email: EMAIL, providerData: [] },
-      createUser: ({ email }) => ({ uid: 'uid-new', email }),
+      assert.strictEqual(await project.signIn(EMAIL, 'EnvWins1!'), UID);
     });
-    const firestore = fakeFirestore({ getDoc: null, patchDoc: undefined, runQuery: [{ id: 'uid-new', data: {} }] });
-    const backend = fakeBackend({ signup: undefined });
 
-    const result = await runService(brandConfig(), { auth, firestore, backend });
+    test('account: a company hook covers a brand that names one (the formula lives in the company\'s own tree)', async (t) => {
+      // The company tree lives inside the PARENT brand's repo, and the
+      // machine registry line is what says where the parent is.
+      const parentRoot = stageBrand();
+      mkdirSync(join(parentRoot, 'config'), { recursive: true });
+      writeFileSync(join(parentRoot, 'config', 'omega.json5'), "{ brand: { id: 'fixture-co' }, company: { id: 'self' } }");
+      writeHook(join(parentRoot, 'company'), 'account/password', 'export default ({ email, brand }) => `Co1!${brand.id}/${email}`;\n');
 
-    assert.strictEqual(result.status, 'success');
-    assert.deepStrictEqual(auth.of('createUser')[0].args, [{ email: EMAIL, password: PASSWORD }]);
-    assert.deepStrictEqual(firestore.of('patchDoc')[0].args, [
-      'users/uid-new',
-      {
+      const root = stageBrand();
+      mkdirSync(join(root, 'config'), { recursive: true });
+      writeFileSync(join(root, 'config', 'omega.json5'), "{ brand: { id: 'fixture-brand' }, company: { id: 'fixture-co' } }");
+
+      const home = stageBrand();
+      writeFileSync(join(home, 'brands.json'), JSON.stringify({ 'fixture-co': { root: parentRoot } }));
+      const { project } = await stage(t, { password: DRIFTED });
+      const result = await runService(brandConfig(), { root, project, seed: null, vars: { OMEGA_HOME: home } });
+
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual(await project.signIn(EMAIL, `Co1!fixture-brand/${EMAIL}`), UID);
+      assert.strictEqual(jetpack.exists(join(root, '.env')), false);
+    });
+
+    test('account: a hook returning an invalid password fails the service naming the hook file', async (t) => {
+      const root = stageBrand();
+      writeHook(root, 'account/password', 'export default () => "x";\n');
+      const { project } = await stage(t);
+
+      const result = await runService(brandConfig(), { root, project, seed: null });
+
+      assert.strictEqual(result.status, 'error');
+      assert.match(result.error, /account\/password.*invalid password for support@fixture-brand\.test/);
+      assert.strictEqual(await project.signIn(EMAIL, PASSWORD), UID, 'the account keeps its password');
+    });
+
+    test('account: a marketing-only list never touches the password channels: no seed written', async (t) => {
+      const root = stageBrand();
+      const { project } = await stage(t, { doc: null });
+
+      const result = await runService(brandConfig({ admins: [{ email: EMAIL, marketing: true }] }), { root, project, seed: null });
+
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual(jetpack.exists(join(root, '.env')), false);
+    });
+
+    // ─── Convergence / mutations ─────────────────────────────────────────────────
+    test('account: a converged brand is a zero-mutation no-op with only the marketing push', async (t) => {
+      const { project, backend } = await stage(t);
+      const result = await runService(brandConfig(), { project });
+
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual(result.state, null);
+      assert.deepStrictEqual(project.writes(), []);
+      assert.deepStrictEqual(backend.calls, [CONTACT]);
+      assert.strictEqual(backend.requests[0].method, 'PUT');
+      assert.deepStrictEqual(calledAs(backend.requests[0]), [UID, UID]);
+      assert.deepStrictEqual(result.output.users, {
+        ok: 1, created: 0, updated: 0, adminUpdated: 0, planned: 0, marketingSynced: 1,
+      });
+    });
+
+    test('account: the admin audit judges the documents that hold roles.admin, and no other', async (t) => {
+      const { project } = await stage(t);
+      await project.addUser({ uid: 'uid-member', email: 'member@example.com', password: DRIFTED });
+      await project.seed('users/uid-member', { roles: { admin: false } });
+      await project.seed('users/uid-plain', { email: 'plain@example.com' });
+
+      const result = await runService(brandConfig(), { project });
+
+      assert.strictEqual(result.status, 'success');
+      assert.ok(project.reads().includes('runQuery'), 'the audit ran');
+    });
+
+    test('account: a drifted password is updated to the derived value', async (t) => {
+      const { project } = await stage(t, { password: DRIFTED });
+
+      const result = await runService(brandConfig(), { project });
+
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual(await project.signIn(EMAIL, PASSWORD), UID);
+      assert.strictEqual(await project.signIn(EMAIL, DRIFTED), null, 'and the old one is refused');
+      assert.strictEqual(result.output.users.updated, 1);
+    });
+
+    test('account: a missing account is created, gets admin + plan, and completes signup', async (t) => {
+      const { project, backend } = await stage(t, { password: null, doc: null });
+
+      const result = await runService(brandConfig(), { project });
+
+      assert.strictEqual(result.status, 'success');
+      const uid = await project.signIn(EMAIL, PASSWORD);
+      assert.ok(uid, 'the new account has the derived password');
+      assert.deepStrictEqual(await project.read(`users/${uid}`), {
         roles: { admin: true },
         subscription: { product: { id: 'pro', name: 'Pro' }, status: 'active' },
-      },
-      ['roles.admin', 'subscription.product.id', 'subscription.product.name', 'subscription.status'],
-    ]);
-    assert.deepStrictEqual(backend.of('signup')[0].args, ['uid-new']);
-    // Fresh creates rely on signup for marketing inference — no direct sync
-    assert.strictEqual(backend.of('syncMarketingContact').length, 0);
-    assert.deepStrictEqual(result.output.users, {
-      ok: 0, created: 1, updated: 0, adminUpdated: 1, planned: 0, marketingSynced: 0,
-    });
-  });
-
-  test('account: creation without a Firebase API key warns and skips the signup call', async () => {
-    const auth = fakeAuth({
-      getUserByEmail: null,
-      getUser: { uid: 'uid-new', email: EMAIL, providerData: [] },
-      createUser: ({ email }) => ({ uid: 'uid-new', email }),
-    });
-    const firestore = fakeFirestore({ getDoc: null, patchDoc: undefined, runQuery: [{ id: 'uid-new', data: {} }] });
-    const backend = fakeBackend({});
-
-    // No cloud.config.apiKey → password verification and backend calls degrade
-    const result = await runService(brandConfig({ cloud: { shared: false } }), { auth, firestore, backend });
-
-    assert.strictEqual(result.status, 'warned');
-    assert.strictEqual(backend.of('signup').length, 0);
-    assert.strictEqual(result.output.users.created, 1);
-  });
-
-  test('account: a failed signup call downgrades to warned and the run continues', async () => {
-    const auth = fakeAuth({
-      getUserByEmail: null,
-      getUser: { uid: 'uid-new', email: EMAIL, providerData: [] },
-      createUser: ({ email }) => ({ uid: 'uid-new', email }),
-    });
-    const firestore = fakeFirestore({ getDoc: null, patchDoc: undefined, runQuery: [{ id: 'uid-new', data: {} }] });
-    const backend = fakeBackend({
-      signup: () => { throw new Error('POST /omega/user/signup failed (503)'); },
+      });
+      // Fresh creates rely on signup for marketing inference: no direct sync
+      assert.deepStrictEqual(backend.calls, [SIGNUP]);
+      assert.strictEqual(backend.requests[0].method, 'POST');
+      assert.deepStrictEqual(calledAs(backend.requests[0]), [uid, uid]);
+      assert.deepStrictEqual(result.output.users, {
+        ok: 0, created: 1, updated: 0, adminUpdated: 1, planned: 0, marketingSynced: 0,
+      });
     });
 
-    const result = await runService(brandConfig(), { auth, firestore, backend });
+    test('account: creation without a Firebase API key warns and skips the signup call', async (t) => {
+      const { project, backend } = await stage(t, { password: null, doc: null });
 
-    assert.strictEqual(result.status, 'warned');
-    assert.strictEqual(result.output.users.created, 1);
-    assert.strictEqual(firestore.of('runQuery').length, 1); // audit still ran
-  });
+      // No cloud.config.apiKey → password verification and backend calls degrade
+      const result = await runService(brandConfig({ cloud: { shared: false } }), { project });
 
-  test('account: {domain} templates resolve in admin emails, tolerant of spaces', async () => {
-    const { auth, firestore, backend } = convergedClients();
-    const config = brandConfig({
-      admins: [{ email: 'support@{ domain }', account: true, marketing: true }],
-    });
-    await runService(config, { auth, firestore, backend });
-
-    assert.deepStrictEqual(auth.of('getUserByEmail')[0].args, [EMAIL]);
-  });
-
-  test('account: admin set but wrong plan patches only the subscription leaf paths', async () => {
-    const auth = fakeAuth({ getUserByEmail: USER, getUser: USER });
-    const firestore = fakeFirestore({
-      getDoc: { roles: { admin: true }, subscription: { product: { id: 'basic', name: 'Basic' } } },
-      patchDoc: undefined,
-      runQuery: [{ id: USER.uid, data: {} }],
-    });
-    const backend = fakeBackend({ verifyPassword: true, syncMarketingContact: undefined });
-
-    const result = await runService(brandConfig(), { auth, firestore, backend });
-
-    assert.strictEqual(result.status, 'success');
-    assert.deepStrictEqual(firestore.of('patchDoc')[0].args, [
-      `users/${USER.uid}`,
-      { subscription: { product: { id: 'pro', name: 'Pro' }, status: 'active' } },
-      ['subscription.product.id', 'subscription.product.name', 'subscription.status'],
-    ]);
-    assert.strictEqual(result.output.users.adminUpdated, 1);
-  });
-
-  test('account: no payment products manages only the role — no write when converged', async () => {
-    // omega-manager issued an empty merge write on every run in this case
-    const auth = fakeAuth({ getUserByEmail: USER, getUser: USER });
-    const firestore = fakeFirestore({ getDoc: { roles: { admin: true } }, runQuery: [{ id: USER.uid, data: {} }] });
-    const backend = fakeBackend({ verifyPassword: true, syncMarketingContact: undefined });
-
-    const result = await runService(brandConfig({ products: [] }), { auth, firestore, backend });
-
-    assert.strictEqual(result.status, 'success');
-    assert.strictEqual(firestore.mutations().length, 0);
-  });
-
-  // ─── Marketing-only entries ──────────────────────────────────────────────────
-  test('account: a marketing-only entry syncs when the auth user exists', async () => {
-    const auth = fakeAuth({ getUserByEmail: USER });
-    const firestore = fakeFirestore({ runQuery: [] });
-    const backend = fakeBackend({ syncMarketingContact: undefined });
-
-    const result = await runService(
-      brandConfig({ admins: [{ email: EMAIL, marketing: true }] }),
-      { auth, firestore, backend },
-    );
-
-    assert.strictEqual(result.status, 'success');
-    assert.deepStrictEqual(backend.of('syncMarketingContact')[0].args, [USER.uid]);
-    assert.strictEqual(auth.mutations().length, 0);
-  });
-
-  test('account: a marketing-only entry with no auth user is skipped quietly', async () => {
-    const auth = fakeAuth({ getUserByEmail: null });
-    const firestore = fakeFirestore({ runQuery: [] });
-    const backend = fakeBackend({});
-
-    const result = await runService(
-      brandConfig({ admins: [{ email: EMAIL, marketing: true }] }),
-      { auth, firestore, backend },
-    );
-
-    assert.strictEqual(result.status, 'success');
-    assert.strictEqual(backend.of('syncMarketingContact').length, 0);
-    assert.deepStrictEqual(result.output.users.marketingSynced, 0);
-  });
-
-  // ─── Admin audit ─────────────────────────────────────────────────────────────
-  test('account: an unauthorized admin fails the service with its email and uid', async () => {
-    const { backend } = convergedClients();
-    const auth = fakeAuth({
-      getUserByEmail: USER,
-      getUser: (uid) => (uid === USER.uid ? structuredClone(USER) : { uid, email: 'evil@example.com', providerData: [] }),
-    });
-    const firestore = fakeFirestore({
-      getDoc: ADMIN_DOC,
-      runQuery: [{ id: USER.uid, data: {} }, { id: 'uid-evil', data: {} }],
+      assert.strictEqual(result.status, 'warned');
+      assert.deepStrictEqual(backend.calls, []);
+      assert.strictEqual(result.output.users.created, 1);
+      assert.ok(await project.signIn(EMAIL, PASSWORD), 'the account is there');
     });
 
-    const result = await runService(brandConfig(), { auth, firestore, backend });
+    test('account: a failed signup call downgrades to warned and the run continues', async (t) => {
+      const { project, backend } = await stage(t, { password: null, doc: null, signup: 503 });
 
-    assert.strictEqual(result.status, 'error');
-    assert.match(result.error, /Unauthorized admin accounts found: evil@example\.com \(uid-evil\)/);
-  });
+      const result = await runService(brandConfig(), { project });
 
-  test('account: an admin doc with no auth record is unauthorized', async () => {
-    const { backend } = convergedClients();
-    const auth = fakeAuth({
-      getUserByEmail: USER,
-      getUser: (uid) => (uid === USER.uid ? structuredClone(USER) : null),
-    });
-    const firestore = fakeFirestore({
-      getDoc: ADMIN_DOC,
-      runQuery: [{ id: USER.uid, data: {} }, { id: 'uid-ghost', data: {} }],
+      assert.strictEqual(result.status, 'warned');
+      assert.deepStrictEqual(backend.calls, [SIGNUP]);
+      assert.strictEqual(result.output.users.created, 1);
+      assert.ok(project.reads().includes('runQuery'), 'the audit still ran');
     });
 
-    const result = await runService(brandConfig(), { auth, firestore, backend });
+    test('account: {domain} templates resolve in admin emails, tolerant of spaces', async (t) => {
+      const { project } = await stage(t);
+      const config = brandConfig({
+        admins: [{ email: 'support@{ domain }', account: true, marketing: true }],
+      });
+      const result = await runService(config, { project });
 
-    assert.strictEqual(result.status, 'error');
-    assert.match(result.error, /uid-ghost/);
-  });
-
-  // ─── Dry run ─────────────────────────────────────────────────────────────────
-  test('account: dry run plans a missing account without touching anything', async () => {
-    const auth = fakeAuth({ getUserByEmail: null });
-    const firestore = fakeFirestore({ runQuery: [] });
-    const backend = fakeBackend({});
-
-    const result = await runService(brandConfig(), {
-      auth, firestore, backend, options: { dryRun: true },
+      assert.strictEqual(result.output.users.ok, 1, 'the account at the resolved address was the one checked');
+      assert.deepStrictEqual(project.writes(), []);
     });
 
-    assert.strictEqual(result.status, 'success');
-    assert.strictEqual(auth.mutations().length, 0);
-    assert.strictEqual(firestore.mutations().length, 0);
-    assert.strictEqual(backend.of('signup').length, 0);
-    assert.strictEqual(result.output.users.planned, 1);
-    assert.strictEqual(firestore.of('runQuery').length, 1); // the audit is read-only and still runs
-  });
+    test('account: admin set but wrong plan patches only the subscription leaf paths', async (t) => {
+      const { project } = await stage(t, {
+        doc: { roles: { admin: true, betaTester: true }, subscription: { product: { id: 'basic', name: 'Basic' }, trial: { days: 14 } } },
+      });
 
-  test('account: dry run plans password + admin + marketing on a drifted account, zero mutations', async () => {
-    const auth = fakeAuth({ getUserByEmail: USER, getUser: USER });
-    const firestore = fakeFirestore({ getDoc: {}, runQuery: [{ id: USER.uid, data: {} }] });
-    const backend = fakeBackend({ verifyPassword: false });
+      const result = await runService(brandConfig(), { project });
 
-    const result = await runService(brandConfig(), {
-      auth, firestore, backend, options: { dryRun: true },
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(await project.read(USER_PATH), {
+        roles: { admin: true, betaTester: true },
+        subscription: { product: { id: 'pro', name: 'Pro' }, status: 'active', trial: { days: 14 } },
+      });
+      assert.strictEqual(result.output.users.adminUpdated, 1);
     });
 
-    assert.strictEqual(result.status, 'success');
-    assert.strictEqual(auth.mutations().length, 0);
-    assert.strictEqual(firestore.mutations().length, 0);
-    assert.strictEqual(result.output.users.planned, 3);
-  });
+    test('account: no payment products manages only the role: no write when converged', async (t) => {
+      const { project } = await stage(t, { doc: { roles: { admin: true } } });
 
-  test('account: dry run without a seed plans passwords and never writes .env', async () => {
-    const root = stageBrand();
-    const auth = fakeAuth({ getUserByEmail: USER, getUser: USER });
-    const firestore = fakeFirestore({ getDoc: ADMIN_DOC, runQuery: [{ id: USER.uid, data: {} }] });
-    const backend = fakeBackend({});
+      const result = await runService(brandConfig({ products: [] }), { project });
 
-    const result = await runService(brandConfig(), {
-      root, auth, firestore, backend, seed: null, options: { dryRun: true },
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(project.writes(), []);
     });
 
-    assert.strictEqual(result.status, 'success');
-    assert.strictEqual(jetpack.exists(join(root, '.env')), false);
-    assert.strictEqual(backend.of('verifyPassword').length, 0); // no seed → nothing to verify against
-    assert.strictEqual(result.output.users.planned, 2); // password pending + marketing sync
+    // ─── Marketing-only entries ──────────────────────────────────────────────────
+    test('account: a marketing-only entry syncs when the auth user exists', async (t) => {
+      const { project, backend } = await stage(t, { doc: null });
+
+      const result = await runService(brandConfig({ admins: [{ email: EMAIL, marketing: true }] }), { project });
+
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(backend.calls, [CONTACT]);
+      assert.deepStrictEqual(calledAs(backend.requests[0]), [UID, UID]);
+      assert.deepStrictEqual(project.writes(), []);
+    });
+
+    test('account: a marketing-only entry with no auth user is skipped quietly', async (t) => {
+      const { project, backend } = await stage(t, { password: null, doc: null });
+
+      const result = await runService(brandConfig({ admins: [{ email: EMAIL, marketing: true }] }), { project });
+
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(backend.calls, []);
+      assert.deepStrictEqual(project.writes(), []);
+      assert.deepStrictEqual(result.output.users.marketingSynced, 0);
+    });
+
+    // ─── Admin audit ─────────────────────────────────────────────────────────────
+    test('account: an unauthorized admin fails the service with its email and uid', async (t) => {
+      const { project } = await stage(t);
+      await project.addUser({ uid: 'uid-evil', email: 'evil@example.com', password: DRIFTED });
+      await project.seed('users/uid-evil', { roles: { admin: true } });
+
+      const result = await runService(brandConfig(), { project });
+
+      assert.strictEqual(result.status, 'error');
+      assert.match(result.error, /Unauthorized admin accounts found: evil@example\.com \(uid-evil\)$/);
+    });
+
+    test('account: an admin doc with no auth record is unauthorized', async (t) => {
+      const { project } = await stage(t);
+      await project.seed('users/uid-ghost', { roles: { admin: true } });
+
+      const result = await runService(brandConfig(), { project });
+
+      assert.strictEqual(result.status, 'error');
+      assert.match(result.error, /uid-ghost/);
+    });
+
+    // ─── Dry run ─────────────────────────────────────────────────────────────────
+    test('account: dry run plans a missing account without touching anything', async (t) => {
+      const { project, backend } = await stage(t, { password: null, doc: null });
+
+      const result = await runService(brandConfig(), { project, options: { dryRun: true } });
+
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(project.writes(), []);
+      assert.strictEqual(await project.signIn(EMAIL, PASSWORD), null);
+      assert.deepStrictEqual(backend.calls, []);
+      assert.strictEqual(result.output.users.planned, 1);
+      assert.ok(project.reads().includes('runQuery'), 'the audit is read-only and still runs');
+    });
+
+    test('account: dry run plans password + admin + marketing on a drifted account, zero mutations', async (t) => {
+      const { project, backend } = await stage(t, { password: DRIFTED, doc: {} });
+
+      const result = await runService(brandConfig(), { project, options: { dryRun: true } });
+
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(project.writes(), []);
+      assert.strictEqual(await project.signIn(EMAIL, DRIFTED), UID, 'the account keeps its password');
+      assert.deepStrictEqual(backend.calls, []);
+      assert.strictEqual(result.output.users.planned, 3);
+    });
+
+    test('account: dry run without a seed plans passwords and never writes .env', async (t) => {
+      const root = stageBrand();
+      const { project } = await stage(t);
+
+      const result = await runService(brandConfig(), { root, project, seed: null, options: { dryRun: true } });
+
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual(jetpack.exists(join(root, '.env')), false);
+      assert.deepStrictEqual(project.writes(), []);
+      // No seed, so nothing to verify against: password pending + marketing sync
+      assert.deepStrictEqual(result.output.users, { ok: 0, created: 0, updated: 0, adminUpdated: 0, planned: 2, marketingSynced: 0 });
+    });
   });
 });

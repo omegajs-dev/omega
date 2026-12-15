@@ -14,11 +14,8 @@ const { createHmac } = require('node:crypto');
 const { getApexDomain } = require('../../../lib/domain-utils.js');
 
 /**
- * Derive the password for a managed account.
- *
- * The static prefix guarantees the uppercase/digit/symbol character classes
- * regardless of what the digest contains; the 20 base64url chars carry the
- * entropy.
+ * Derive the password for a managed account. The static prefix guarantees the
+ * character classes; the 20 base64url chars carry the entropy.
  *
  * @param {string} seed - ACCOUNT_PASSWORD_SEED from the brand .env
  * @param {string} email - Account email address

@@ -1,20 +1,13 @@
 /**
- * The ONE way an e2e lane boots a long-running child of the local stack —
- * the emulator, `omega dev` — and the ONE way it stops one.
+ * The ONE way an e2e lane boots a long-running child of the local stack (the
+ * emulator, `omega dev`) and the ONE way it stops one.
  *
- * A browser lane is only as honest as the stack behind it, and the stack is
- * two children that take minutes to become useful. Both halves are subtle
- * enough that every copy of them drifted: the READY MARKER is what a lane
- * waits on (never a sleep, never "the port answers" — the emulator's port
- * answers a full persona wipe before it answers a test), the output is teed
- * to a log file as it arrives (so a lane that dies mid-boot leaves the reason
- * on disk), and the stop is a process-GROUP SIGINT with a SIGKILL fallback,
- * because firebase-tools and the dev server both spawn children of their own
- * that a bare `child.kill()` orphans.
- *
- * The hoisted local bin is spawned DIRECTLY (never via npx): outside an
- * npm-script PATH the npx shim routes through the Socket Firewall proxy,
- * whose proxy env breaks firebase-tools' internal emulator REST calls.
+ * A lane waits on the READY MARKER, never a sleep and never "the port answers": the
+ * emulator's port answers before its persona wipe is done. The stop is a
+ * process-GROUP SIGINT with a SIGKILL fallback: firebase-tools and the dev server
+ * spawn children of their own that a bare `child.kill()` orphans. Spawn the local
+ * bin DIRECTLY, never via npx: its shim's Socket Firewall proxy env breaks
+ * firebase-tools' internal emulator REST calls.
  */
 
 // Libraries
@@ -59,12 +52,8 @@ function afterExit(child, logStream) {
 /**
  * Spawn a long-running child, teeing its output to a log file, and resolve
  * when its ready marker appears.
- *
- * @param {object} options
+ * @param {object} options - `args`, `cwd` and `env` (default: this process's) go to the spawn as given
  * @param {string} options.bin - Executable (an absolute path to a local bin)
- * @param {string[]} options.args - Arguments
- * @param {string} options.cwd - Working directory
- * @param {object} [options.env] - Environment (defaults to this process's)
  * @param {string} options.logFile - Log path (created, truncated per run)
  * @param {RegExp} options.marker - Ready marker; capture group 1 is resolved
  * @param {number} options.timeout - ms before giving up

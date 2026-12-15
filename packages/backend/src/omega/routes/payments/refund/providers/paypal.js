@@ -3,18 +3,11 @@
  * Refunds the most recent payment on a PayPal subscription and cancels it.
  * A one-time purchase is refunded against its order's capture instead.
  *
- * PayPal refunds are issued against individual sale/capture transactions,
- * not against the subscription itself. We find the most recent completed
- * transaction and refund it.
- *
- * Proration is the same day-based compute Stripe and Chargebee run — PayPal
- * just makes us assemble the period ourselves: it exposes no period_start /
- * period_end on a transaction, so the period the refunded payment bought runs
- * from that payment forward one billing interval. The interval comes from the
- * subscription's own plan; when neither the plan nor `next_billing_time` can
- * supply it the refund REFUSES rather than guessing at somebody's money
- * ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+ * Proration is the same day-based compute Stripe and Chargebee run, over a period we
+ * derive: PayPal puts no period dates on a transaction. When the period cannot be
+ * derived the refund REFUSES rather than guessing at somebody's money.
  */
+const { instanceEnv } = require('../../../../libraries/env.js');
 const { FULL_REFUND_DAYS } = require('../../../../libraries/payment/refund-policy.js');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -31,6 +24,7 @@ module.exports = {
    */
   async processRefund({ resourceId, uid, ctx }) {
     const PayPalLib = require('../../../../libraries/payment/providers/paypal.js');
+    const env = instanceEnv(ctx.omega);
 
     // 1. Get subscription transactions to find the latest payment
     const now = new Date();
@@ -38,7 +32,8 @@ module.exports = {
     oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
 
     const transactions = await PayPalLib.request(
-      `/v1/billing/subscriptions/${resourceId}/transactions?start_time=${oneYearAgo.toISOString()}&end_time=${now.toISOString()}`
+      `/v1/billing/subscriptions/${resourceId}/transactions?start_time=${oneYearAgo.toISOString()}&end_time=${now.toISOString()}`,
+      { env },
     );
 
     const completedTransactions = (transactions.transactions || [])
@@ -71,7 +66,7 @@ module.exports = {
     } else {
       // Prorated: remaining days / total days * amount — the same compute the
       // Stripe and Chargebee providers run, over a period PayPal makes us derive.
-      const sub = await PayPalLib.request(`/v1/billing/subscriptions/${resourceId}`);
+      const sub = await PayPalLib.request(`/v1/billing/subscriptions/${resourceId}`, { env });
       const periodEnd = await this.resolvePeriodEnd({ sub, resourceId, periodStart: transactionDate, PayPalLib, ctx });
 
       const totalDays = (periodEnd - transactionDate) / DAY_MS;
@@ -92,6 +87,7 @@ module.exports = {
 
     // 3. Issue the refund against the sale/capture
     await PayPalLib.request(`/v2/payments/captures/${saleId}/refund`, {
+      env,
       method: 'POST',
       body: JSON.stringify({
         amount: {
@@ -107,6 +103,7 @@ module.exports = {
     // 4. Cancel the subscription
     try {
       await PayPalLib.request(`/v1/billing/subscriptions/${resourceId}/cancel`, {
+        env,
         method: 'POST',
         body: JSON.stringify({ reason: 'Refund requested' }),
       });
@@ -126,11 +123,8 @@ module.exports = {
   /**
    * Process a refund for a PayPal ONE-TIME purchase
    *
-   * A one-time purchase is a PayPal ORDER (Orders API v2) and the money sits on
-   * its capture, so the refund is issued against that capture. Always FULL: a
-   * one-time purchase buys no billing period, so there is nothing to prorate over
-   * ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
-   *
+   * The money sits on the order's capture, so that is what gets refunded, always in
+   * FULL: a one-time purchase buys no billing period to prorate over.
    * @param {object} options
    * @param {string} options.resourceId - PayPal order ID
    * @param {string} options.uid - User's UID (for logging)
@@ -140,8 +134,9 @@ module.exports = {
    */
   async processOneTimeRefund({ resourceId, uid, order, ctx }) {
     const PayPalLib = require('../../../../libraries/payment/providers/paypal.js');
+    const env = instanceEnv(ctx.omega);
 
-    const paypalOrder = await PayPalLib.request(`/v2/checkout/orders/${resourceId}`);
+    const paypalOrder = await PayPalLib.request(`/v2/checkout/orders/${resourceId}`, { env });
     const captures = paypalOrder.purchase_units?.[0]?.payments?.captures || [];
     const capture = captures.find(c => c.status === 'COMPLETED');
 
@@ -157,6 +152,7 @@ module.exports = {
     }
 
     await PayPalLib.request(`/v2/payments/captures/${capture.id}/refund`, {
+      env,
       method: 'POST',
       body: JSON.stringify({
         amount: {
@@ -179,20 +175,12 @@ module.exports = {
   /**
    * Resolve the end of the billing period a PayPal payment bought.
    *
-   * PayPal's own answer comes first: `billing_info.next_billing_time` IS the
-   * period end while a subscription is live. A cancelled or suspended
-   * subscription drops that field, so the period is rebuilt from the payment
-   * being refunded plus the plan's REGULAR billing interval — the same
-   * derivation the PayPal library's period-end resolution runs. When neither is
-   * available the refund refuses: an invented period is an invented amount of
-   * somebody's money.
+   * A cancelled or suspended subscription has no `next_billing_time`, so the period is
+   * rebuilt from the payment's date plus the plan's REGULAR billing interval.
    *
-   * @param {object} options
+   * @param {object} options - Also the `PayPalLib` for the plan lookup, and `resourceId` for the messages and `ctx` for both
    * @param {object} options.sub - The PayPal subscription resource
-   * @param {string} options.resourceId - PayPal subscription ID (for messages)
    * @param {Date} options.periodStart - Start of the period being refunded (the payment's own date)
-   * @param {object} options.PayPalLib - The PayPal library (plan lookup)
-   * @param {object} options.ctx - Assistant instance for logging
    * @returns {Promise<Date>} The period end
    * @throws {Error} When the billing period cannot be derived
    */
@@ -207,7 +195,7 @@ module.exports = {
       throw new Error(`PayPal subscription ${resourceId} has no next_billing_time and no plan_id — the billing period cannot be derived`);
     }
 
-    const plan = await PayPalLib.request(`/v1/billing/plans/${sub.plan_id}`);
+    const plan = await PayPalLib.request(`/v1/billing/plans/${sub.plan_id}`, { env: instanceEnv(ctx.omega) });
     const cycle = (plan.billing_cycles || []).find(c => c.tenure_type === 'REGULAR');
     const unit = cycle?.frequency?.interval_unit;
     const count = cycle?.frequency?.interval_count || 1;

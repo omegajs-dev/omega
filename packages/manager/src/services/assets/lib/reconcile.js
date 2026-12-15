@@ -1,20 +1,12 @@
 /**
- * Assets reconcile (#636) — every file under `.omega/assets/` derives from the
- * brand's sources and config, so the walk that writes them also DELETES the
- * ones those sources no longer derive. Dropping `assets/logo/wordmark.svg` is
- * a real removal: the wordmark's variants and ladders go with it, not on the
- * next hand-deletion of the cache.
+ * Assets reconcile: DELETE the files under `.omega/assets/` that the brand's
+ * sources do not derive, so dropping `assets/logo/wordmark.svg` takes its
+ * variants with it.
  *
- * Deleting is safe HERE and only here: `.omega/assets/` is the machine-owned,
- * gitignored cache the reset already clears (lib/reset.js), and every file in
- * it is regenerable from the brand's committed sources. The brand's own
- * collateral (`assets/logo/*.svg`, `assets/templates/*.psd`) is a SOURCE and
- * is never touched.
- *
- * Two locks keep it honest: the derived set comes from the SAME names the
- * writers generate (lib/derived.js), and the diff runs only inside the
- * operations' own output dirs — a file the assets service never writes into
- * cannot be reached from here.
+ * Deleting is safe HERE and only here: the dir is a machine-owned, gitignored
+ * cache. The brand's committed `assets/` are SOURCES and never touched. The
+ * derived set comes from the SAME names the writers use (lib/derived.js), and
+ * the diff runs only inside the operations' own output dirs.
  */
 const { join } = require('node:path');
 const fs = require('node:fs');

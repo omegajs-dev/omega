@@ -1,17 +1,13 @@
 /**
- * Google OAuth2 client — omega-manager's shared Google auth handler, ported.
- * Handles token storage, refresh, and the one-time browser authorization flow
- * (localhost callback server; interactive runs gate the browser open behind
- * Enter — the house rule — with the printed URL as the always-there fallback).
+ * Google OAuth2 client: token storage, refresh, and the one-time browser consent
+ * on a localhost callback server.
  *
- * ONE Google identity for the whole manager (legacy parity): every service
- * authorizes GOOGLE_SCOPES — the union of everything the manager touches —
- * against ONE token store, so the operator consents ONCE. The store records
- * which scopes it was granted; a cached token missing any requested scope
- * re-consents once instead of 403ing forever (adding a service = one re-ask).
+ * ONE Google identity for the whole manager: every service authorizes
+ * GOOGLE_SCOPES, the union of everything the manager touches, against ONE token
+ * store, so the operator consents ONCE. The store records the scopes it was
+ * granted, and a cached token missing one re-consents instead of 403ing forever.
  *
- * Credentials come from GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET in the brand
- * .env; tokens cache to the brand's gitignored .omega/auth/ directory.
+ * Tokens cache to the brand's gitignored .omega/auth/ directory.
  */
 const { createServer } = require('node:http');
 const { emitKeypressEvents } = require('node:readline');
@@ -50,16 +46,11 @@ const AUTH_WINDOW_MS = 300000;
 // How often the open flow reprints its url (see startAuthUrlReprint)
 const AUTH_REPRINT_MS = 60000;
 
-// This run's consent sessions, keyed by (client id, token store, scopes).
-// Every service shares the token store, so a run that starts with an empty
-// one would otherwise open a NEW browser flow per service, each minting a
-// fresh loopback url and killing the previous listener (#56: three urls in
-// six minutes, and the human was still reading the first). Concurrent and
-// later callers join the session already open, or the one that already
-// failed; a session that SUCCEEDS drops out (its tokens are in the shared
-// store from then on, so nothing reaches here until a token goes bad, and
-// that case deserves a real re-consent).
-const authSessions = new Map();
+// Each run's consent sessions, by its env object, then by (client id, token
+// store, scopes). A caller joins the session already open or already failed, or
+// every service would open a browser flow of its own, each killing the last url.
+// One that SUCCEEDS drops out, so a token gone bad can re-consent.
+const authSessions = new WeakMap();
 
 /** The ONE brand-local token store every Google service shares. */
 function googleTokenStorePath(brandRoot) {
@@ -100,6 +91,8 @@ class GoogleOAuth2Client {
     this.clientSecret = options.clientSecret;
     this.scopes = options.scopes || [];
     this.tokenStorePath = options.tokenStorePath || null;
+    // Not enumerable: a client that is itself printed must show no env value
+    Object.defineProperty(this, 'env', { value: options.env || process.env });
 
     this.accessToken = null;
     this.refreshToken = null;
@@ -204,18 +197,20 @@ class GoogleOAuth2Client {
    * One session per run: see the authSessions comment above.
    */
   authorizeOnce() {
+    if (!authSessions.has(this.env)) authSessions.set(this.env, new Map());
+    const sessions = authSessions.get(this.env);
     const key = [this.clientId, this.tokenStorePath, this.scopes.join(' ')].join('|');
-    const open = authSessions.get(key);
+    const open = sessions.get(key);
 
     if (open) {
       return open;
     }
 
     const session = this.performOAuth2Flow();
-    authSessions.set(key, session);
+    sessions.set(key, session);
     // Release the slot on success only; the caller's own await owns the
     // rejection, so the catch here just keeps this branch from surfacing one.
-    session.then(() => authSessions.delete(key)).catch(() => {});
+    session.then(() => sessions.delete(key)).catch(() => {});
 
     return session;
   }
@@ -262,7 +257,7 @@ class GoogleOAuth2Client {
     // the seeding instruction instead. stdout-TTY still counts as "a human
     // is watching" (#25), but OMEGA_NON_INTERACTIVE=1 beats everything.
     const { isInteractive } = require('@omega.js/devkit/prompt');
-    if (process.env.OMEGA_NON_INTERACTIVE === '1' || (!isInteractive() && !process.stdout.isTTY)) {
+    if (this.env.OMEGA_NON_INTERACTIVE === '1' || (!isInteractive({ env: this.env }) && !process.stdout.isTTY)) {
       const error = new Error(`Google consent required (scopes: ${this.scopes.join(', ')}) — run the service once interactively to grant it; headless runs work from the cached token after that`);
       error.code = CONSENT_REQUIRED;
       throw error;
@@ -276,12 +271,10 @@ class GoogleOAuth2Client {
     let stopReprint = null;
 
     const flow = new Promise((resolve, reject) => {
-      // RFC 8252 §7.3 loopback: bind an EPHEMERAL port (listen(0)) and read
-      // the real one at listen time — Google's desktop-app client type
-      // accepts any localhost port, so nothing pins 9876 (which anything
-      // else could be holding; N7 removes fixed dev ports). `redirectUri`
-      // is assigned in the listen callback, before the server is reachable,
-      // so the request handler never sees it null.
+      // RFC 8252 §7.3 loopback: an EPHEMERAL port, since Google's desktop-app
+      // client type accepts any localhost port. `redirectUri` is assigned in the
+      // listen callback, before the server is reachable, so the request handler
+      // never sees it null.
       let redirectUri = null;
 
       const server = createServer(async (req, res) => {
@@ -375,12 +368,12 @@ class GoogleOAuth2Client {
         console.log(`  ${chalk.cyan(authUrl.toString())}`);
 
         const { isInteractive: interactiveNow, openInBrowser } = require('@omega.js/devkit/prompt');
-        if (interactiveNow()) {
+        if (interactiveNow({ env: this.env })) {
           // House rule (cp101d): browser opens are gated behind Enter. Raw
           // keypress instead of a prompt — the consent can also complete via
           // a clicked URL, and the listener tears down on settle.
           disarm = this._armEnterToOpen(authUrl.toString());
-        } else if (process.stdout.isTTY && openInBrowser(authUrl.toString())) {
+        } else if (process.stdout.isTTY && openInBrowser(authUrl.toString(), { env: this.env })) {
           // stdout-TTY with piped stdin (npu wrapper, tee — #25): a human is
           // watching but nobody can press Enter, so auto-open remains.
           console.log(`  ${chalk.dim('→')} Opening your browser... (use the URL above if nothing appears)`);
@@ -435,7 +428,7 @@ class GoogleOAuth2Client {
       }
       if (key?.name === 'return' && !opened) {
         opened = true;
-        openInBrowser(url);
+        openInBrowser(url, { env: this.env });
         output.write(`  ${chalk.dim('→')} Opening your browser... (use the URL above if nothing appears)\n`);
       }
     };

@@ -89,12 +89,6 @@ export function createExitPopup(omega) {
   function setupExitIntentDetection() {
     // 1. Mouse leave detection (desktop) - leaving from the top
     document.addEventListener('mouseleave', (e) => {
-      /* @dev-only:start */
-      // {
-      //   console.log('Mouse leave detected:', shouldShow, e.clientY);
-      // }
-      /* @dev-only:end */
-
       // Only trigger if mouse is leaving from the top (Y <= 0)
       if (shouldShow && e.clientY <= 0) {
         showExitPopup();
@@ -103,66 +97,10 @@ export function createExitPopup(omega) {
 
     // 2. Window blur detection - user switches tabs or clicks outside browser
     window.addEventListener('blur', () => {
-      /* @dev-only:start */
-      // {
-      //   console.log('Window blur detected:', shouldShow);
-      // }
-      /* @dev-only:end */
-
       if (shouldShow) {
         showExitPopup();
       }
     });
-
-    // // 3. Back button detection - user attempts to navigate back
-    // // Push a dummy state so we can detect when user tries to go back
-    // history.pushState({ exitPopup: true }, '');
-    // window.addEventListener('popstate', () => {
-    //   /* @dev-only:start */
-    //   // {
-    //   //   console.log('Popstate detected:', shouldShow);
-    //   // }
-    //   /* @dev-only:end */
-
-    //   if (shouldShow) {
-    //     // Re-push state to prevent actual navigation
-    //     history.pushState({ exitPopup: true }, '');
-    //     showExitPopup();
-    //   }
-    // });
-
-    // // 4. Mobile exit intent - rapid scroll up toward the top of the page
-    // let lastScrollY = window.scrollY;
-    // let scrollVelocity = 0;
-    // let lastScrollTime = Date.now();
-
-    // window.addEventListener('scroll', () => {
-    //   const now = Date.now();
-    //   const deltaTime = now - lastScrollTime;
-    //   const deltaY = lastScrollY - window.scrollY; // Positive = scrolling up
-
-    //   // Calculate velocity (pixels per ms)
-    //   scrollVelocity = deltaTime > 0 ? deltaY / deltaTime : 0;
-
-    //   /* @dev-only:start */
-    //   // {
-    //   //   if (scrollVelocity > 1) {
-    //   //     console.log('Scroll velocity:', scrollVelocity, 'scrollY:', window.scrollY);
-    //   //   }
-    //   // }
-    //   /* @dev-only:end */
-
-    //   // Trigger if:
-    //   // - Scrolling up rapidly (velocity > 2 pixels/ms)
-    //   // - Near the top of the page (within 100px)
-    //   // - Should show popup
-    //   if (shouldShow && scrollVelocity > 2 && window.scrollY < 100) {
-    //     showExitPopup();
-    //   }
-
-    //   lastScrollY = window.scrollY;
-    //   lastScrollTime = now;
-    // }, { passive: true });
   }
 
   function showExitPopup(overrides) {

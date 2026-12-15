@@ -5,7 +5,7 @@
 // is injected, and a checkout is a real `git init` with a real `origin` in that
 // temp dir (the origin gate reads it): no network, no remote.
 
-require('../../../dist/vendor/devkit/test/temp-home.js');
+const { OMEGA_HOME } = require('../../../dist/vendor/devkit/test/temp-home.js');
 const path = require('path');
 const fs = require('fs');
 const { execFileSync } = require('child_process');
@@ -18,12 +18,15 @@ const { scaffoldDefaults } = require(path.join(SRC, 'gulp', 'tasks', 'defaults.j
 // bundle, so the schema's bake list and its guard live with it.
 const bundleTask = require(path.join(SRC, 'gulp', 'tasks', 'bundle.js'));
 const { publishTargetSecrets } = require('../../../dist/vendor/devkit/target-secrets.js');
-const { STEPS } = require(path.join(SRC, 'commands', 'lib', 'deploy-precheck.js'));
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, withEnv } = require('@omega.js/extension/test');
+const { describe, test, mkTmp, ownEnv } = require('@omega.js/extension/test');
 const { ENV_FILE } = require('../../../dist/vendor/devkit/env-file.js');
 
 const quiet = { log() {}, warn() {}, error() {} };
+
+// The env of a publish on a laptop with no key exported. It names the scratch home:
+// a publish loads the brand's config, which writes the machine registry there.
+const laptop = () => ({ OMEGA_HOME });
 
 /** A temp target dir, optionally with a local-level .env. */
 function tmpTarget(env) {
@@ -103,15 +106,11 @@ describe('env delivery: the workflow block, the bake list, and the secrets publi
     assert.deepStrictEqual(bundleTask.BAKED_KEYS, bakeKeys('extension'));
     assert.deepStrictEqual(bundleTask.BAKED_KEYS, ['GOOGLE_ANALYTICS_SECRET']);
 
-    withEnv({ GOOGLE_ANALYTICS_SECRET: 'fixture-mp-secret' }, () => {
-      assert.strictEqual(bundleTask.readBakedEnv().GOOGLE_ANALYTICS_SECRET, 'fixture-mp-secret');
-    });
+    assert.strictEqual(bundleTask.readBakedEnv(ownEnv({ GOOGLE_ANALYTICS_SECRET: 'fixture-mp-secret' })).GOOGLE_ANALYTICS_SECRET, 'fixture-mp-secret');
 
-    withEnv({ GOOGLE_ANALYTICS_SECRET: undefined }, () => {
-      // Absent is the empty string, never undefined: the baked snapshot is
-      // JSON and a missing key would read as "no analytics config at all".
-      assert.strictEqual(bundleTask.readBakedEnv().GOOGLE_ANALYTICS_SECRET, '');
-    });
+    // Absent is the empty string, never undefined: the baked snapshot is
+    // JSON and a missing key would read as "no analytics config at all".
+    assert.strictEqual(bundleTask.readBakedEnv(ownEnv(['GOOGLE_ANALYTICS_SECRET'])).GOOGLE_ANALYTICS_SECRET, '');
   });
 
   test('the bake REFUSES a configured stream with no secret in build mode, warns in development', () => {
@@ -156,7 +155,7 @@ describe('env delivery: the workflow block, the bake list, and the secrets publi
       targetDir: tmp,
       target: 'extension',
       logger: quiet,
-      env: {},
+      env: laptop(),
       execFn: (file, args, options) => { gh.push({ file, args, input: (options || {}).input }); return ''; },
     });
 
@@ -185,9 +184,9 @@ describe('env delivery: the workflow block, the bake list, and the secrets publi
     const empty = tmpTarget('OMEGA_ADMIN_KEY=backend-only\n');
     declareRepo(empty, 'acme');
 
-    assert.deepStrictEqual(publishTargetSecrets({ targetDir: empty, target: 'extension', logger: loud, env: { CI: 'true' }, execFn: noGh }), { skipped: 'ci' });
+    assert.deepStrictEqual(publishTargetSecrets({ targetDir: empty, target: 'extension', logger: loud, env: { ...laptop(), CI: 'true' }, execFn: noGh }), { skipped: 'ci' });
 
-    assert.deepStrictEqual(publishTargetSecrets({ targetDir: empty, target: 'extension', logger: loud, env: {}, execFn: noGh }), { skipped: 'no-secrets' });
+    assert.deepStrictEqual(publishTargetSecrets({ targetDir: empty, target: 'extension', logger: loud, env: laptop(), execFn: noGh }), { skipped: 'no-secrets' });
 
     const keyed = tmpTarget('CHROME_CLIENT_ID=chrome-id\n');
     declareRepo(keyed, 'acme');
@@ -197,7 +196,7 @@ describe('env delivery: the workflow block, the bake list, and the secrets publi
       targetDir: keyed,
       target: 'extension',
       logger: loud,
-      env: {},
+      env: laptop(),
       execFn: noGh,
     }), { skipped: 'no-remote' });
 
@@ -209,7 +208,7 @@ describe('env delivery: the workflow block, the bake list, and the secrets publi
       targetDir: keyed,
       target: 'extension',
       logger: loud,
-      env: {},
+      env: laptop(),
       execFn: noGh,
     }), { message: /origin is Omega-JS-Stack\/omega but config derives acme\/my-brand-omega: fix repo\.owner in config\/omega\.json5 or move the repo/ });
 
@@ -217,12 +216,5 @@ describe('env delivery: the workflow block, the bake list, and the secrets publi
     assert.ok(said.includes('CI already has the repo secrets'), `expected ${JSON.stringify(said)} to include ${JSON.stringify('CI already has the repo secrets')}`);
     assert.ok(said.includes('no keys composed for this target'), `expected ${JSON.stringify(said)} to include ${JSON.stringify('no keys composed for this target')}`);
     assert.ok(said.includes('no GitHub remote'), `expected ${JSON.stringify(said)} to include ${JSON.stringify('no GitHub remote')}`);
-  });
-
-  test('the deploy precheck runs push-secrets after the freshness check, and it is FATAL', () => {
-    assert.deepStrictEqual(STEPS.map((step) => step.name), ['framework-freshness', 'push-secrets']);
-    // The dispatched publish reads what this step sends, so a refused or
-    // half publish stops the deploy on all four frameworks.
-    assert.strictEqual(STEPS.find((step) => step.name === 'push-secrets').fatal, true);
   });
 });

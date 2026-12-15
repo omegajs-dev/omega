@@ -7,35 +7,40 @@
  * refunds with all three absent. The census keeps `core/js` free of any bare
  * provider call or provider name.
  *
- * The harness drives the REAL file through esbuild, and the REAL catalog,
- * adapters and transport, which decide who hears an event.
+ * The customer fills the real form and presses its button; the REAL catalog,
+ * adapters and transport decide who hears an event.
  */
 const assert = require('node:assert/strict');
-const { describe, test, loadModule } = require('@omega.js/web/test');
+const { describe, test, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const path = require('node:path');
-const { User } = require('../../dist/vendor/account/index.js');
 
+const { brandPage } = require('../lib/brand-page.js');
 const { WEB, CORE_DIR, THEMES_DIR } = require('../lib/web-target.js');
 const CORE_JS = path.join(CORE_DIR, 'js');
 const REFUND_ENTRY = path.join(CORE_JS, 'pages', 'dashboard', 'account', 'sections', 'refund.js');
+const PIXELS = path.join(__dirname, '..', 'lib', 'page', 'pixels.js');
+const ACCOUNT = path.join(__dirname, '..', 'lib', 'page', 'account.js');
 
-// The client's analytics module stays the REAL one: the catalog is what decides
-// which provider hears an event, so stubbing it would prove nothing.
-const STUBS = {
-  // A stand-in, as lib/client-stubs.js's FormManager is: the real build's `module.exports =`
-  // tail clobbers a bundle's own exports. It keeps the ONE thing this suite needs,
-  // the submit handler the page registers, so a test can press the button.
-  '@omega.js/client/modules/form-manager.js': `
-    export class FormManager {
-      constructor() { this.handlers = {}; this.successes = []; globalThis.__omegaForms.push(this); }
-      on(event, handler) { this.handlers[event] = handler; }
-      showSuccess(message) { this.successes.push(message); }
-    }
-  `,
+const REFUND = 'POST /omega/payments/refund';
+
+// The account page's refund form, by the parts the section reads.
+const REFUND_FORM = `
+  <form id="refund-form" novalidate>
+    <div id="refund-reasons-container"></div>
+    <textarea name="feedback" required></textarea>
+    <button type="submit">Request refund</button>
+  </form>`;
+
+// A cancelled subscription: the state the refund form is offered for.
+const REFUNDABLE = {
+  subscription: {
+    product: { id: 'premium', name: 'Premium' },
+    status: 'cancelled',
+    payment: { frequency: 'monthly', price: 10, provider: 'stripe' },
+  },
 };
 
-/** The file with its comments blanked, line structure intact. */
 /**
  * Blank out TEMPLATE comments (HTML, Liquid, and a YAML frontmatter `#` line)
  * while keeping the line count, so a static scan reads code only.
@@ -56,137 +61,49 @@ function codeOnly(source) {
     .replace(/(^|[^:])\/\/.*$/gm, (match, before) => before + ' '.repeat(match.length - before.length));
 }
 
-/** A cancelled subscription — the state the refund form is offered for. */
-function refundableAccount() {
-  return new User({
-    subscription: {
-      product: { id: 'premium', name: 'Premium' },
-      status: 'cancelled',
-      payment: { frequency: 'monthly', price: 10, provider: 'stripe' },
-    },
-  }, { uid: 'u1' });
-}
-
 /**
- * Drive the REAL init() over a document built from ids, with the page's
- * analytics globals either present or blocked.
- *
- * `analyticsBlocked` is what an ad blocker leaves behind: the snippets never
- * run, so the names are simply not there.
+ * Ask for a refund on the account page, with only these providers' scripts
+ * loaded: a name left out is one an ad blocker kept from ever being defined.
+ * Answers once the customer is told it went through, with what they were told,
+ * what reached the backend, and what each provider heard.
  */
-async function wireRefund({ analyticsBlocked }) {
-  const requests = [];
-  const tracked = [];
-  const elements = new Map();
-
-  const makeEl = (id) => ({
-    id,
-    innerHTML: '',
-    classList: { contains: () => false, add: () => {}, remove: () => {}, toggle: () => {} },
-    addEventListener() {},
-    querySelector: () => null,
+async function requestRefund(t, { providers = [], ttq } = {}) {
+  const { call, requests, page } = await brandPage({
+    url: 'https://brand.test/dashboard/account#refund',
+    html: REFUND_FORM,
+    routes: {
+      'GET /omega/user/orders': { json: { orders: [] } },
+      [REFUND]: { json: { refund: { amount: 10, currency: 'usd', full: true } } },
+    },
+    // An opt-out region grants everything: a denied category is consent/gating.test.js,
+    // this suite is about blocked GLOBALS.
+    timeZone: 'America/New_York',
+    modules: { refund: REFUND_ENTRY, pixels: PIXELS, account: ACCOUNT },
+    config: PAGE_CONFIG,
   });
 
-  for (const id of ['refund-form', 'refund-reasons-container', 'refund-eligible', 'refund-ineligible']) {
-    elements.set(id, makeEl(id));
-  }
+  await call(async ({ refund, pixels, account }, document, loaded, half) => {
+    pixels.install(loaded);
+    if (half) window.ttq = half;
 
-  globalThis.document = {
-    getElementById: (id) => elements.get(id) || null,
-    // The reason the customer picked before pressing the button.
-    querySelector: (selector) => (selector.includes('refund_reason') ? { value: 'Too expensive' } : null),
-    querySelectorAll: () => [],
-    addEventListener: () => {},
-  };
-  globalThis.window = {
-    location: { pathname: '/dashboard/account', search: '', hash: '#refund' },
-    history: { replaceState: () => {} },
-  };
-  globalThis.__omegaForms = [];
-  const omega = {
-    config: { analytics: { providers: {} } },
-    bindings: { update: () => {} },
-    utilities: { showNotification: () => {}, escapeHTML: (value) => value },
-    // The visitor consented to everything — a denied category is its own suite
-    // (consent/gating.test.js); this one is about blocked GLOBALS.
-    storage: {
-      get: (key, fallback) => (key === 'trackingConsent'
-        ? { analytics: true, marketing: true, region: 'opt-out', version: 1 }
-        : fallback),
-      set: () => {},
-    },
-    request: async (route, options) => {
-      requests.push({ route, options });
-      return { refund: { amount: 10, currency: 'usd', full: true } };
-    },
-  };
+    await refund.init();
+    await refund.loadData(account.userOf(document));
+  }, REFUNDABLE, providers, ttq ?? null);
 
-  for (const name of ['gtag', 'fbq', 'ttq']) {
-    delete globalThis[name];
-  }
-  if (!analyticsBlocked) {
-    globalThis.gtag = (...args) => tracked.push(['gtag', ...args]);
-    globalThis.fbq = (...args) => tracked.push(['fbq', ...args]);
-    globalThis.ttq = { track: (...args) => tracked.push(['ttq', ...args]) };
-  }
+  await page.click('input[name="refund_reason"][value="Too expensive"]');
+  await page.type('textarea[name="feedback"]', 'It costs a lot');
+  await page.click('button[type="submit"]');
 
-  const refund = await loadModule(REFUND_ENTRY, { omega }, { stubs: STUBS });
+  const shown = await t.waitFor(async () => {
+    const text = await call(() => document.querySelector('.alert')?.textContent ?? null);
+    assert.ok(text, 'the customer is told how it went');
+    return text;
+  }, { timeout: SPAWN_TIMEOUT });
 
-  await refund.init();
-  await refund.loadData(refundableAccount());
-
-  const [form] = globalThis.__omegaForms;
-
-  /** Press "Request refund" the way FormManager does. */
-  const submit = () => form.handlers.submit({ data: { feedback: '' } });
-
-  return { requests, tracked, form, submit };
+  return { shown, sent: requests(REFUND).map(({ body }) => body), told: await call(({ pixels }) => pixels.told) };
 }
 
 describe('analytics-blocked', () => {
-  test('a blocked analytics global never stops the refund', async () => {
-    // The repro: `gtag` is not a function that fails, it is a name that does not
-    // exist. trackRefund() runs first, so the throw meant the customer's refund
-    // request was never sent at all.
-    const { requests, form, submit } = await wireRefund({ analyticsBlocked: true });
-
-    // The submit handler survives the blocked scripts
-    await submit();
-
-    assert.deepStrictEqual(requests.map((request) => request.route), ['/omega/payments/refund'], 'the refund route is called with the analytics scripts blocked');
-    assert.strictEqual(requests[0].options.body.confirmed, true, 'and carries the confirmation the backend expects');
-    assert.strictEqual(requests[0].options.body.reason, 'Too expensive', 'with the reason the customer picked');
-    assert.strictEqual(form.successes.length, 1, 'and the customer is told it went through');
-  });
-
-  test('with the scripts present, every provider the CATALOG maps is counted', async () => {
-    // The guard must not become a silent opt-out: an unblocked page still counts
-    // the refund action. WHO hears it is the catalog's call, and
-    // `user_refund_request` is a GA4-only action bucket by ruling: an ad platform
-    // has nothing to do with a support click.
-    const { tracked, submit } = await wireRefund({ analyticsBlocked: false });
-
-    await submit();
-
-    assert.deepStrictEqual(tracked.map(([provider]) => provider), ['gtag'], 'the mapped provider counted the refund');
-    assert.deepStrictEqual(tracked[0], ['gtag', 'event', 'user_refund_request', { action: 'submit' }], 'gtag is called exactly as before');
-  });
-
-  test('a half-blocked page counts what it can and still refunds', async () => {
-    // Blockers are per-provider: one list blocks Meta and leaves Google alone.
-    // Each provider is checked on its own inside the transport, which a single
-    // try/catch around all three would not do.
-    const { tracked, requests, submit } = await wireRefund({ analyticsBlocked: false });
-
-    delete globalThis.fbq;
-    globalThis.ttq = {};
-
-    await submit();
-
-    assert.deepStrictEqual(tracked.map(([provider]) => provider), ['gtag'], 'the provider that loaded still counts');
-    assert.deepStrictEqual(requests.map((request) => request.route), ['/omega/payments/refund'], 'and the refund went through');
-  });
-
   test('no call site names a provider', () => {
     // A call site that knows a provider's name can drift from the catalog (a
     // `track` where the platform defines no such event, a payload in the wrong
@@ -302,5 +219,36 @@ describe('analytics-blocked', () => {
     for (const surface of ['core', 'defaults', 'themes', 'scaffold']) walk(path.join(WEB, surface));
 
     assert.deepStrictEqual(offenders, [], `a provider global has no home in a template: the loader installs it after consent, and the transport guards every call:\n${offenders.join('\n')}`);
+  });
+
+  test('a blocked analytics global never stops the refund', async (t) => {
+    // The repro: `gtag` is not a function that fails, it is a name that does not
+    // exist. trackRefund() runs first, so the throw meant the customer's refund
+    // request was never sent at all.
+    const { shown, sent } = await requestRefund(t);
+
+    assert.deepStrictEqual(sent, [{ confirmed: true, reason: 'Too expensive', feedback: 'It costs a lot' }], 'the refund is asked for once with the analytics scripts blocked, confirmed and with the reason the customer picked');
+    assert.match(shown, /^Your full refund of \$10\.00 has been processed/, 'and the customer is told it went through');
+  });
+
+  test('with the scripts present, every provider the CATALOG maps is counted', async (t) => {
+    // The guard must not become a silent opt-out: an unblocked page still counts
+    // the refund action. WHO hears it is the catalog's call, and
+    // `user_refund_request` is a GA4-only action bucket by ruling: an ad platform
+    // has nothing to do with a support click.
+    const { told } = await requestRefund(t, { providers: ['gtag', 'fbq', 'ttq'] });
+
+    assert.deepStrictEqual(told, [['gtag', 'event', 'user_refund_request', { action: 'submit' }]], 'the mapped provider counted the refund, and no other heard it');
+  });
+
+  test('a half-blocked page counts what it can and still refunds', async (t) => {
+    // Blockers are per-provider: one list blocks Meta and leaves Google alone.
+    // Each provider is checked on its own inside the transport, which a single
+    // try/catch around all three would not do.
+    const { told, sent, shown } = await requestRefund(t, { providers: ['gtag'], ttq: {} });
+
+    assert.deepStrictEqual(told.map(([provider]) => provider), ['gtag'], 'the provider that loaded still counts');
+    assert.strictEqual(sent.length, 1, 'and the refund went through');
+    assert.match(shown, /has been processed/);
   });
 });

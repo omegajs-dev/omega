@@ -56,23 +56,19 @@ describe('an ESM-only dependency bundles into an extension context, and RUNS', (
 
   test('the popup bundle carries the ESM-only dependency and its exports answer at run time', step(async () => {
     const tmp = stageWithFixture();
-    try {
-      await inProject(tmp, async (task) => {
-        const failure = await new Promise((resolve) => task.bundleTask(resolve));
-        assert.strictEqual(failure, undefined);
+    await inProject(tmp, async (task) => {
+      const failure = await new Promise((resolve) => task.bundleTask(resolve));
+      assert.strictEqual(failure, undefined);
 
-        const emitted = path.join(tmp, 'dist', 'assets', 'js', 'components', 'popup.bundle.js');
-        assert.strictEqual(fs.existsSync(emitted), true);
+      const emitted = path.join(tmp, 'dist', 'assets', 'js', 'components', 'popup.bundle.js');
+      assert.strictEqual(fs.existsSync(emitted), true);
 
-        const ran = runBundleFile(emitted);
-        assert.strictEqual(ran.__marker, BROWSER_MARKER);
-        assert.strictEqual(ran.__described, `${BROWSER_MARKER}:browser`);
-        // The BROWSER entry is what an extension bundle resolves to: the
-        // node half would have dragged node:module into a browser context.
-        assert.strictEqual(ran.__flavor, 'browser');
-      }, TASK_PATH);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+      const ran = runBundleFile(emitted);
+      assert.strictEqual(ran.__marker, BROWSER_MARKER);
+      assert.strictEqual(ran.__described, `${BROWSER_MARKER}:browser`);
+      // The BROWSER entry is what an extension bundle resolves to: the
+      // node half would have dragged node:module into a browser context.
+      assert.strictEqual(ran.__flavor, 'browser');
+    }, TASK_PATH);
   }));
 });

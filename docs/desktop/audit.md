@@ -22,8 +22,8 @@ Mirrored across all four OMEGA frameworks (UJM / @omega.js/backend / BXM / @omeg
 
 | ID | Sev | Scope | Check |
 |----|-----|-------|-------|
-| U-01 | HIGH | B | Every feature has tests at EVERY layer it surfaces (build / main / renderer / boot) — never mocked, real harness only ([test-framework.md](test-framework.md)) |
-| U-02 | HIGH | B | Test hygiene — real-external-API tests gated behind `TEST_EXTENDED_MODE` in-source (not mocked); no tests that assert nothing ([test-framework.md](test-framework.md)) |
+| U-01 | HIGH | B | Every feature has tests at EVERY layer it surfaces (build / main / renderer / boot); a test replaces only what [Allowed stand-ins](../shared/testing.md#allowed-stand-ins) names ([test-framework.md](test-framework.md)) |
+| U-02 | HIGH | B | Test hygiene: a normal run never calls a real external service: the case gives its answer, or skips, and `--extended` calls the real one ([Allowed stand-ins](../shared/testing.md#allowed-stand-ins)); no tests that assert nothing ([test-framework.md](test-framework.md)) |
 | U-03 | CRIT | B | XSS: renderer DOM sinks escape untrusted values inline via `omega.utilities.escapeHTML(value)` (+ `sanitizeURL` for URL sinks); zero local escape helpers (rules mirror @omega.js/web and @omega.js/extension `docs/extension/xss-prevention.md`; see also DSK-01 for navigation sinks) |
 | U-04 | HIGH | B | @omega.js/client owns Firebase: never `require('firebase')`; renderers use `omega.auth` / `omega.firestore`, main uses `omega.auth` ([common-mistakes.md](common-mistakes.md), [auth.md](auth.md)) |
 | U-05 | HIGH | C | Bundled code imports a framework dependency bare (the bundle task's framework-deps hook resolves it); a `hooks/` file either declares the package in the consumer `package.json` or loads it through `desktop.require(name)` after `import desktop from '@omega.js/desktop'` ([common-mistakes.md](common-mistakes.md)) |

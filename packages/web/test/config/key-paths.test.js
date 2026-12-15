@@ -128,8 +128,8 @@ describe('config-rekey', () => {
     const match = main.match(/const why = moduleConfig \? (.+?);\n/);
     assert.ok(match, 'the skip reason is derived from the section, not hardcoded');
 
-    // The source itself carries both wordings (main.js is a webpack-alias ESM
-    // entry, unloadable under node --test, so the strings are the contract).
+    // The source itself carries both wordings: main.js imports through the bundler's
+    // `__main_assets__` alias, which plain Node cannot load, so the strings are the contract.
     assert.ok(main.includes('is disabled'), 'source carries the disabled wording');
     assert.ok(main.includes('is not configured'), 'source carries the absent wording');
     assert.ok(!main.includes('config section enables it'), 'the old one-message-for-both wording is gone');

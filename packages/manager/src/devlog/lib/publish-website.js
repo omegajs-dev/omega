@@ -56,10 +56,11 @@ function renderPostFile(brandConfig, post) {
  * Write the post into the brand's website target, commit only the post file in
  * the brand monorepo, and push.
  *
- * @param {object} params - { brand, post } (brand = lib/brand.js loadBrand shape)
+ * @param {object} params - { brand, post, env? } (brand = lib/brand.js loadBrand shape;
+ *   env = what git runs in and is found on, default process.env)
  * @returns {{ postPath: string, url: string }} Written file + eventual live URL
  */
-function publishToWebsite({ brand, post }) {
+function publishToWebsite({ brand, post, env = process.env }) {
   const webTarget = brand.targets.find((entry) => entry.target === 'web');
 
   if (!webTarget) {
@@ -73,7 +74,7 @@ function publishToWebsite({ brand, post }) {
 
   jetpack.write(postPath, renderPostFile(brand.config, post));
 
-  const git = (args) => execSync(`git ${args}`, { cwd: brand.root, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] });
+  const git = (args) => execSync(`git ${args}`, { cwd: brand.root, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], env });
 
   git(`add "${relativePath}"`);
   git(`commit -m "📦 Omega: Add devlog post ${date}-${post.slug}" -- "${relativePath}"`);

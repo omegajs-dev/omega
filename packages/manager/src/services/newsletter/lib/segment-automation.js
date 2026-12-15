@@ -55,19 +55,10 @@ function beehiivOperator(op) {
 /**
  * Create a single segment in Beehiiv via browser automation.
  *
- * Flow:
- *   1. Navigate to /segments/new, pick the "dynamic" type
- *   2. Type the segment name, proceed to "Define conditions"
- *   3. For each condition: + Condition → type → attribute/engagement
- *      selectors → operator → value (engagement time windows via Refine)
- *   4. Save the segment
- *
- * Throws on any step it can't complete (including not_within conditions,
- * which need a manual "Signup date" attribute — the throw carries the
- * exact dashboard steps).
- *
  * @param {AutomationClient} client - Connected automation client
  * @param {Object} segment - @omega.js/backend segment ({ name, display, conditions, logic })
+ * @throws {Error} on any step it can't complete. A not_within condition is one: it
+ *   needs a manual "Signup date" attribute, and the error carries the steps.
  */
 async function automateCreateSegment(client, segment) {
   const log = (msg) => console.log(`        ${chalk.dim(msg)}`);
@@ -428,10 +419,8 @@ async function automateCreateSegment(client, segment) {
 
       if (isDateCondition) {
         // === DATE CONDITION FLOW ===
-        // After selecting a date field, Beehiiv shows:
-        //   1. Operator dropdown (is after / is on or after / is before / is on or before)
-        //   2. Date type dropdown (a specific date / a relative date)
-        //   3. Value input (number) + unit dropdown (days/weeks/months)
+        // After a date field Beehiiv shows an operator dropdown, a date type one (a
+        // specific or a relative date), then a number input with a unit dropdown.
 
         // 5e-date: Select operator "is on or after" (LAST operator dropdown)
         log('Setting date operator "is on or after"...');

@@ -1,7 +1,8 @@
-// Unit tests for src/test/e2e-harness.js — the brand e2e harness.
+// Unit tests for src/test/e2e-harness.js: the brand e2e harness.
 //
 // Real-execution only (no mocks of our own code): target discovery, bin
-// resolution and the dev-target refusal run against temp-dir fixtures. The
+// resolution and the dev-target refusal run against temp-dir fixtures, and the
+// page cases in a real headless Chrome (skipped where none is installed). The
 // BOOT itself is left to the lanes: it holds every classic port and starts an
 // emulator, which a unit test must never do. The pieces it stands on are proven
 // in boot-child.test.js, port-hold.test.js and browser.test.js.
@@ -9,6 +10,7 @@
 const assert = require('node:assert/strict');
 const { describe, test, writeTree } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
+const net = require('node:net');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -23,9 +25,26 @@ const {
   DEV_READY_MARKER,
 } = require('../../../src/test/e2e-harness');
 const { startChild, stopChild } = require('../../../src/test/boot-child');
+const { chromeMissing, closeChrome } = require('../../../src/test/browser');
 
 function makeTempBrand(files) {
   return writeTree(Object.fromEntries(files.map((relative) => [relative, relative.endsWith('.json') ? '{}' : ''])), 'e2e-harness-test-');
+}
+
+// How long a page's own event may take to reach the harness.
+const PAGE_EVENT_TIMEOUT = 10000;
+
+const running = (child) => child.exitCode === null && child.signalCode === null;
+
+/**
+ * A page in a real headless Chrome the harness launched, closed with the case
+ * when the case did not close it. The scratch brand installs no puppeteer, so
+ * Chrome resolves from this package.
+ */
+async function openPage(t, harness) {
+  const browser = await harness.launchBrowser({ from: __dirname });
+  t.after(() => running(browser.process()) && closeChrome(browser));
+  return { browser, page: await browser.newPage() };
 }
 
 describe('e2e-harness', () => {
@@ -170,58 +189,44 @@ describe('e2e-harness', () => {
   });
 
   // ---- preparePage
-  test('preparePage wires console capture and injects the resolved emulator map as a FALLBACK', async () => {
-    const root = makeTempBrand([]);
-    const harness = new E2eHarness(root);
+  test('preparePage hands the page the resolved emulator map ahead of its own scripts, and captures what it prints and throws', { skip: chromeMissing(__dirname) }, async (t) => {
+    const harness = new E2eHarness(makeTempBrand([]));
     harness.emulatorPorts = { auth: 9199, firestore: 8180, hosting: 5099 };
+    const { page } = await openPage(t, harness);
 
-    const events = [];
-    const injections = [];
-    const fakePage = {
-      on(event) { events.push(event); },
-      async evaluateOnNewDocument(fn, ports) { injections.push({ fn, ports }); },
-    };
+    await harness.preparePage(page);
+    await page.goto(`data:text/html,<script>console.log(JSON.stringify(window.__OMEGA_DEV_PORTS__)); throw new Error('the page broke')</script>`);
 
-    await harness.preparePage(fakePage);
-
-    assert.deepStrictEqual(events.sort(), ['console', 'pageerror'], 'console capture wired');
-    assert.strictEqual(injections.length, 1);
-    assert.deepStrictEqual(injections[0].ports, { auth: 9199, firestore: 8180, hosting: 5099 });
-    // The injected function must set the runtime channel the client reads for
-    // the keys a page's own chrome does NOT carry
-    const win = {};
-    // Saved by hand: Node has no `window`, and `t.mock.property` refuses a property the object lacks.
-    const originalWindow = global.window;
-    global.window = win;
-    try {
-      injections[0].fn(injections[0].ports);
-    } finally {
-      global.window = originalWindow;
-    }
-    assert.deepStrictEqual(win.__OMEGA_DEV_PORTS__, { auth: 9199, firestore: 8180, hosting: 5099 });
+    await t.waitFor(() => assert.deepStrictEqual(harness.pageConsole, [
+      '[log] {"auth":9199,"firestore":8180,"hosting":5099}',
+      '[pageerror] the page broke',
+    ]), { timeout: PAGE_EVENT_TIMEOUT });
   });
 
   // ---- teardown
-  test('teardown writes page.log (even empty) and releases everything boot() started', async () => {
-    const root = makeTempBrand([]);
-    const harness = new E2eHarness(root);
-
-    const closed = [];
-    harness.browser = { close: async () => { closed.push('browser'); } };
-    // Children that have already exited: stopChild signals nothing, which is
-    // what a unit test may do — the real group stop is boot-child.test.js's.
-    harness.dev = { child: { exitCode: 0, pid: -1 } };
-    harness.emulator = { child: { exitCode: 0, pid: -1 } };
-    harness.hold = { servers: [{ close: () => closed.push('port') }] };
+  test('teardown closes the Chrome it launched and writes what its pages said to page.log', { skip: chromeMissing(__dirname) }, async (t) => {
+    const harness = new E2eHarness(makeTempBrand([]));
+    const { browser, page } = await openPage(t, harness);
+    await harness.preparePage(page);
+    await page.goto(`data:text/html,<script>console.log('hello from the page')</script>`);
+    await t.waitFor(() => assert.strictEqual(harness.pageConsole.length, 1), { timeout: PAGE_EVENT_TIMEOUT });
 
     await harness.teardown();
 
-    const pageLog = path.join(root, 'test', 'e2e', '.logs', 'page.log');
-    assert.strictEqual(fs.existsSync(pageLog), true, 'page.log must exist even with no console output');
-    assert.deepStrictEqual(closed, ['browser', 'port']);
+    assert.strictEqual(running(browser.process()), false, 'the Chrome process is gone');
     assert.strictEqual(harness.browser, null);
-    assert.strictEqual(harness.dev, null);
-    assert.strictEqual(harness.emulator, null);
+    assert.strictEqual(fs.readFileSync(path.join(harness.logDir, 'page.log'), 'utf8'), '[log] hello from the page\n');
+  });
+
+  test('teardown gives back every port it held', async () => {
+    const harness = new E2eHarness(makeTempBrand([]));
+    const server = net.createServer();
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    harness.hold = { servers: [server] };
+
+    await harness.teardown();
+
+    assert.strictEqual(server.listening, false);
     assert.strictEqual(harness.hold, null);
   });
 
@@ -240,7 +245,6 @@ describe('e2e-harness', () => {
     const emulator = start('emulator');
     const dev = start('dev');
     const children = [emulator.child, dev.child];
-    const running = (child) => child.exitCode === null && child.signalCode === null;
     t.after(async () => {
       for (const child of children.filter(running)) { await stopChild(child); }
     });

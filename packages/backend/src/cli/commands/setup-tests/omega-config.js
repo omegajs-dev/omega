@@ -27,7 +27,7 @@ class OmegaConfigTest extends BaseTest {
     }
 
     try {
-      const loaded = loadConfig(this.self.firebaseProjectPath, 'backend');
+      const loaded = loadConfig(this.self.firebaseProjectPath, 'backend', { env: this.env });
       this.errors = (loaded.errors || []).map((error) => (typeof error === 'string' ? error : error.message || JSON.stringify(error)));
     } catch (e) {
       this.errors = [e.message];

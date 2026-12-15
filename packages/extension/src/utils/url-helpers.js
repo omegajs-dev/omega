@@ -21,14 +21,15 @@ function bakedPorts(context) {
   return context?.config?.dev?.ports;
 }
 
-// One local port by name (`hosting`, `auth`, ...), or null.
-function localPort(context, name) {
-  return chain.localPort(bakedPorts(context), name);
+// One local port by name (`hosting`, `auth`, ...), or null. `options` is the
+// chain's own, `{ env }`, and it defaults there: a browser has no `process`.
+function localPort(context, name, options) {
+  return chain.localPort(bakedPorts(context), name, options);
 }
 
 // The same read, REQUIRED, naming this surface's writer on a miss.
-function requiredPort(context, name) {
-  return chain.requiredPort(bakedPorts(context), name, DEV_FACT_WRITER);
+function requiredPort(context, name, options) {
+  return chain.requiredPort(bakedPorts(context), name, DEV_FACT_WRITER, options);
 }
 
 /**
@@ -36,15 +37,17 @@ function requiredPort(context, name) {
  * brand's `apiAddress` in production (api.<host>, or the functions url on a Pages host).
  * @param {object} context - the `Omega` instance (its `config` and `getEnvironment()`).
  * @param {string} [environment] - an override of the running environment.
+ * @param {object} [options]
+ * @param {object} [options.env] - the env object to read (default: the process's own).
  * @returns {string} the API base URL.
  */
-function getApiUrl(context, environment) {
-  const env = environment || context.getEnvironment();
+function getApiUrl(context, environment, options) {
+  const running = environment || context.getEnvironment(options);
 
   // Local for development OR testing; production otherwise. The client chain
   // answers the mkcert proxy on localhost, else the hosting emulator on 127.0.0.1.
-  if (env === 'development' || env === 'testing') {
-    return chain.localApiUrl(bakedPorts(context), DEV_FACT_WRITER);
+  if (running === 'development' || running === 'testing') {
+    return chain.localApiUrl(bakedPorts(context), DEV_FACT_WRITER, options);
   }
 
   // Prod: api.<brand host>, or the functions address on a default Pages host.
@@ -66,10 +69,11 @@ function getApiUrl(context, environment) {
 /**
  * The auth emulator's origin, for a testing run's `connectAuthEmulator`.
  * @param {object} context - the instance asking (its baked `config`).
+ * @param {object} [options] - See getApiUrl.
  * @returns {string} the auth emulator URL.
  */
-function getAuthEmulatorUrl(context) {
-  return chain.localAuthEmulatorUrl(bakedPorts(context), DEV_FACT_WRITER);
+function getAuthEmulatorUrl(context, options) {
+  return chain.localAuthEmulatorUrl(bakedPorts(context), DEV_FACT_WRITER, options);
 }
 
 module.exports = {

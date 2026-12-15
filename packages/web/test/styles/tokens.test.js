@@ -15,7 +15,7 @@ const { composeBrandTokens } = require('../../dist/vendor/devkit/brand-tokens.js
 const { buildWith: sharedBuildWith, miniData } = require('../lib/build.js');
 const { CORE_DIR, THEMES_DIR } = require('../lib/web-target.js');
 
-// Namespace this file's Eleventy output dirs (test files run concurrently)
+// This file's builds, by its own name
 const buildWith = (siteData, overrides) => sharedBuildWith(siteData, overrides, 'tokens-test');
 
 describe('tokens', () => {

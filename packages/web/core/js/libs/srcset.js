@@ -1,23 +1,12 @@
 /**
- * The srcset candidate parser for the BROWSER (#367) — the ESM twin of the
- * build-time `packages/web/src/srcset.js`. Same grammar, same output shape; two
- * files because the two lanes cannot share one: the build passes are CJS node
- * modules, and this one is bundled into the page's ESM bundle.
+ * The srcset candidate parser for the BROWSER, bundled into the page's ESM bundle.
  *
- * ⚠️ FORMAT TWIN — keep in step with `packages/web/src/srcset.js`. A change to
- * how a candidate is parsed belongs in BOTH files, or the runtime lazy-loader
- * and the two build passes stop agreeing about what a candidate is.
+ * ⚠️ FORMAT TWIN of the build-time `packages/web/src/srcset.js`, a CJS node
+ * module: a change to how a candidate is parsed belongs in BOTH files.
  *
- * Why it exists: #362 fixed `value.split(',')` in the two HTML passes, and the
- * runtime lazy-loader (`core/js/core/lazy-loading.js`) kept it — and it is the
- * lane the build passes DEFER `data-srcset` to, so a candidate URL carrying a
- * legal comma (a `data:` payload, a `?w=100,200` query) was still cut in half
- * in the browser.
- *
- * Candidates are parsed the way the HTML srcset grammar actually works: the URL
- * is a run of NON-WHITESPACE characters (commas inside it belong to the URL),
- * the boundary is the comma that ends a candidate — either trailing the URL
- * itself (descriptor-less form) or after the descriptor list.
+ * NEVER split a srcset on commas: a URL is a run of NON-WHITESPACE characters and
+ * may hold commas (a `data:` payload, a `?w=100,200` query). A candidate ends at
+ * the comma that trails its URL or its descriptor list.
  */
 
 /**

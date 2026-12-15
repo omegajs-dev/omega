@@ -7,77 +7,49 @@
  * buyer who does not qualify, so asking costs nothing, while NOT asking costs a
  * qualifying buyer their offer over a slow network.
  *
- * The harness drives the REAL api module and the REAL state it reads, with the
- * client stubbed, and asserts the payload the intent route would receive.
+ * Each case sends one intent through the REAL api module over the REAL state it
+ * reads, and checks the payload the intent route received.
  */
 const assert = require('node:assert/strict');
-const { describe, test, loadModule } = require('@omega.js/web/test');
-const path = require('node:path');
-const { CORE_DIR } = require('../../lib/web-target.js');
-const { entryModule } = require('../../lib/entry-module.js');
-
-const MODULES_DIR = path.join(CORE_DIR, 'js', 'pages', 'payment', 'checkout', 'modules');
-
-// One entry exporting both seams, so the REAL api module and the REAL state it
-// reads stay the same instance.
-const ENTRY = entryModule(MODULES_DIR, [
-  `export { createPaymentIntent } from './api.js';`,
-  `export { state, TRIAL_ELIGIBILITY_UNKNOWN } from './state.js';`,
-].join('\n'));
+const { describe, test } = require('@omega.js/web/test');
+const { checkoutModules } = require('../../lib/checkout-boot.js');
 
 // A plan that sells a 14-day trial, and one that sells none.
 const TRIAL_PRODUCT = { id: 'premium', name: 'Premium', type: 'subscription', prices: { annually: 100 }, trial: { days: 14 } };
 const NO_TRIAL_PRODUCT = { id: 'basic', name: 'Basic', type: 'subscription', prices: { annually: 50 } };
 
-/** Send one intent with the page's trial state set as named; hand back the payload. */
-async function intentFor({ trialEligibility, trialEligible, product = TRIAL_PRODUCT }) {
-  const requests = [];
+/** Send one intent from a page the server gave this trial answer (none: it is still UNKNOWN); hand back the payload. */
+async function intentFor({ answer, product = TRIAL_PRODUCT } = {}) {
+  const { bindings, sendIntent } = await checkoutModules({ config: { environment: 'production' } });
+  const answered = answer === undefined ? {} : { trialEligibility: answer, trialEligible: answer };
 
-  globalThis.window = { location: { search: '' } };
-  globalThis.document = { cookie: '' };
-  const omega = {
-    isDevelopment: () => false,
-    getApiUrl: () => 'https://api.test',
-    storage: { get: (key, fallback) => fallback, set: () => {} },
-    request: async (url, options) => {
-      requests.push({ url, options });
-      return { url: 'https://provider.test/checkout/abc' };
-    },
-  };
+  const { order } = await bindings({ product, frequency: 'annually', ...answered });
+  assert.strictEqual(order.trial.show, answer === true, 'the page quotes a trial only on a confirmed yes');
 
-  const bundle = await loadModule(ENTRY, { omega });
-
-  bundle.state.product = product;
-  bundle.state.frequency = 'annually';
-  bundle.state.trialEligibility = trialEligibility === 'unknown' ? bundle.TRIAL_ELIGIBILITY_UNKNOWN : trialEligibility;
-  bundle.state.trialEligible = trialEligible;
-
-  await bundle.createPaymentIntent({ state: bundle.state, provider: 'stripe', formData: {} });
-
-  return requests.at(-1).options.body;
+  return sendIntent();
 }
 
 describe('checkout-trial-payload', () => {
   test('an UNKNOWN answer still asks the route for the trial the page did not quote', async () => {
-    const payload = await intentFor({ trialEligibility: 'unknown', trialEligible: false });
+    const payload = await intentFor();
 
     assert.strictEqual(payload.trial, true, 'the buyer keeps the offer the server can still grant them');
   });
 
   test('an unknown answer on a product that sells no trial asks for nothing', async () => {
-    const payload = await intentFor({ trialEligibility: 'unknown', trialEligible: false, product: NO_TRIAL_PRODUCT });
+    const payload = await intentFor({ product: NO_TRIAL_PRODUCT });
 
     assert.strictEqual(payload.trial, false, 'there is no trial to ask for');
   });
 
   test('a confirmed NO is sent as a no', async () => {
-    const payload = await intentFor({ trialEligibility: false, trialEligible: false });
+    const payload = await intentFor({ answer: false });
 
     assert.strictEqual(payload.trial, false, 'the server already said this buyer has had their trial');
   });
 
   test('a confirmed YES is sent as a yes, exactly as the page quoted it', async () => {
-    const payload = await intentFor({ trialEligibility: true, trialEligible: true });
+    const payload = await intentFor({ answer: true });
 
     assert.strictEqual(payload.trial, true);
   });

@@ -1,20 +1,11 @@
 /**
- * Ensure a translating web target declares the Claude translation SDK (#168).
+ * Ensure a web target that translates with the `claude` provider declares and
+ * installs the Claude translation SDK. `@omega.js/web` leaves it to the consumer,
+ * as an OPTIONAL PEER, because it is heavy and translation is opt-in; backend and
+ * extension declare it themselves.
  *
- * `@omega.js/web` is the only framework that leaves `@anthropic-ai/claude-agent-sdk`
- * to the consumer (#37: translation is opt-in and the SDK is heavy, so web
- * declares it as an OPTIONAL PEER; backend and extension declare it as a real
- * dependency). Every brand ends up translating (Ian 2026-08-03), so the manage
- * cycle owns that install instead of a human typing it per brand: a web target
- * whose resolved config turns translation on with the `claude` provider gets
- * the dep written into its package.json and installed.
- *
- * Converge-to-config, same as every other workspace op: declared already =
- * zero-mutation no-op (a consumer-chosen spec is never overwritten), dry run
- * plans without writing, translation off or provider `chatgpt` = untouched.
- * Disabling translation never REMOVES the dep (#168: uninstalling on a config
- * flip is riskier than leaving it), and devkit's loud missing-SDK error stays
- * the backstop for hand-managed brands.
+ * A spec the consumer already chose is never overwritten, and turning translation
+ * off never REMOVES the dep: uninstalling on a config flip is riskier.
  */
 const path = require('node:path');
 const chalk = require('chalk').default;
@@ -56,10 +47,11 @@ function sdkRange(targetPath) {
  * is on, an absent `providers` block is claude, no languages is off).
  *
  * @param {object} entry - Discovered target dir ({ path, target, ... })
+ * @param {object} options - `env`, the run's env, which the load reads
  * @returns {boolean}
  */
-function wantsClaudeTranslation(entry) {
-  const { config } = loadConfig(entry.path, entry.target);
+function wantsClaudeTranslation(entry, { env }) {
+  const { config } = loadConfig(entry.path, entry.target, { env });
   const settings = resolveTranslationSettings(config);
 
   return settings.enabled && settings.provider === 'claude';
@@ -72,7 +64,7 @@ module.exports = async ({ brandRoot, targets, options = {}, runCommand }) => {
   for (const entry of targets.filter((item) => item.target === 'web')) {
     let wanted;
     try {
-      wanted = wantsClaudeTranslation(entry);
+      wanted = wantsClaudeTranslation(entry, { env: options.env });
     } catch (error) {
       // An unreadable translation section (an unknown language code, say) is an
       // TARGET-level finding, so it warns and leaves that target alone rather than
@@ -127,7 +119,7 @@ module.exports = async ({ brandRoot, targets, options = {}, runCommand }) => {
   // One install at the brand root, since npm workspaces cover every target (the
   // same shape the update service's install phase uses)
   console.log(`      ${chalk.dim('→')} npm install ${chalk.dim(`(${SDK})`)}`);
-  const result = await npmInstall(brandRoot, runCommand);
+  const result = await npmInstall(brandRoot, runCommand, { env: options.env });
 
   const added = drifted.map(({ entry }) => entry.name);
 

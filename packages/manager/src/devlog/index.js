@@ -1,17 +1,11 @@
 /**
- * Devlog — auto-generated commit-digest blog posts: collect recent commits
- * across GitHub orgs + brand repos → have Ghostii write a first-person devlog
- * article → publish to the brand's website target (syndication platforms later).
+ * Devlog: collect recent commits across GitHub orgs + brand repos, have
+ * Ghostii write a first-person article, publish it to the brand's website.
  *
- * Standalone command, not a service: publishing a new post every run is not
- * idempotent reconciliation, so devlog never runs during manage. Stateless by
- * design — every run computes `since = now − lookbackDays` and fetches fresh;
- * nothing is read from or written to .omega/runs/. Running
- * twice in one window writes two posts about the same commits — the cadence
- * is owned by whoever runs it.
- *
- * Runs from a brand root: that brand publishes, and its own config is the
- * SSOT for the repos the post links to.
+ * A standalone command, not a service: a new post every run is not idempotent,
+ * so devlog never runs during manage. It keeps no state, so running it twice in
+ * one window writes two posts about the same commits: the cadence belongs to
+ * whoever runs it.
  */
 
 const { join } = require('node:path');
@@ -34,9 +28,10 @@ const { publishToWebsite, renderPostFile } = require('./lib/publish-website.js')
  *
  * @param {string} startDir - Any directory inside a brand
  * @param {string} [explicitId] - Brand ID passed via --brand
+ * @param {object} options - `env`, the environment the brand and its company load by
  * @returns {{ brand: object, brands: Array, companyDir: string|null }}
  */
-function resolveContext(startDir, explicitId) {
+function resolveContext(startDir, explicitId, { env }) {
   const root = resolveBrandRoot(startDir);
 
   if (!root) {
@@ -46,13 +41,13 @@ function resolveContext(startDir, explicitId) {
     );
   }
 
-  const brand = loadBrand(root);
+  const brand = loadBrand(root, { env });
 
   if (explicitId && explicitId !== brand.id) {
     throw new Error(`--brand=${explicitId} does not match this brand root (${brand.id})`);
   }
 
-  return { brand, brands: [brand], companyDir: resolveCompany(root).dir };
+  return { brand, brands: [brand], companyDir: resolveCompany(root, undefined, { env }).dir };
 }
 
 /**
@@ -60,7 +55,8 @@ function resolveContext(startDir, explicitId) {
  * publish (or preview on --dry-run).
  *
  * @param {string} startDir - Any directory inside the brand
- * @param {object} [options] - { brand?, days?, dryRun? }
+ * @param {object} [options] - { brand?, days?, dryRun?, env? (what the run reads its secrets
+ *   from and runs its programs in; default process.env) }
  * @param {object} [deps] - Test seams: { githubApi?, generatePost? }; prod
  *   callers pass nothing and get the real gh CLI + Ghostii pipeline
  * @returns {Promise<{ published: boolean, commits: number, previewPath?: string, posts?: Array }>}
@@ -69,7 +65,8 @@ async function runDevlog(startDir, options = {}, deps = {}) {
   console.log(chalk.bold.cyan('Omega Manager — Devlog'));
   console.log('');
 
-  const { brand, brands, companyDir } = resolveContext(startDir, options.brand);
+  const { env = process.env } = options;
+  const { brand, brands, companyDir } = resolveContext(startDir, options.brand, { env });
 
   if (!brand.config.devlog.enabled) {
     throw new Error(`Devlog is disabled for ${brand.id} — set devlog.enabled: true`);
@@ -87,12 +84,10 @@ async function runDevlog(startDir, options = {}, deps = {}) {
     throw new Error(`No devlog.providers.${writer}.orgs configured for ${brand.id}`);
   }
 
-  // Secrets chain: shell env > brand .env > company .env — the shared
-  // cascade (files load strongest-first, never overriding what's set), each
-  // layer overlaid by its own `.env.<environment>` file (#586). `production`
-  // is PINNED, never the shell's answer: a devlog run reads REAL GitHub and
-  // publishes with the brand's real writer account.
-  loadEnvRoots([brand.root, companyDir], { environment: 'production' });
+  // Secrets chain: shell env > brand .env > company .env, strongest first.
+  // `production` is PINNED, never the shell's answer: a devlog run reads REAL
+  // GitHub and publishes with the brand's real writer account.
+  loadEnvRoots([brand.root, companyDir], { environment: 'production', env });
 
   const days = Number(options.days || settings.lookbackDays);
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
@@ -112,8 +107,8 @@ async function runDevlog(startDir, options = {}, deps = {}) {
   //    makes, which names a missing or signed-out CLI up front.
   let api = deps.githubApi;
   if (!api) {
-    assertGhReady();
-    api = { runCommand: (args) => gh(args) };
+    assertGhReady({ env });
+    api = { runCommand: (args) => gh(args, { env }) };
   }
   const { commits, repos } = collectCommits({
     api,
@@ -136,7 +131,7 @@ async function runDevlog(startDir, options = {}, deps = {}) {
   // 3. Generate the post
   console.log(`${chalk.dim('→')} Generating post via ${writer}...`);
   const generate = deps.generatePost || generatePost;
-  const post = await generate({ brandConfig: brand.config, commits, projectMap, days });
+  const post = await generate({ brandConfig: brand.config, commits, projectMap, days, env });
   console.log(`${chalk.green('✓')} Generated: ${chalk.cyan(post.title)}`);
   console.log('');
 
@@ -151,7 +146,7 @@ async function runDevlog(startDir, options = {}, deps = {}) {
   const posts = [];
   for (const destination of settings.destinations) {
     if (destination === 'website') {
-      const { postPath, url } = publishToWebsite({ brand, post });
+      const { postPath, url } = publishToWebsite({ brand, post, env });
       posts.push({ destination, postPath, url });
       console.log(`${chalk.green('✓')} Website: ${chalk.cyan(postPath)}`);
       console.log(`  ${chalk.dim('→')} Live at ${chalk.cyan(url)} after the site build finishes`);

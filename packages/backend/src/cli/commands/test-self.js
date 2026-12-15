@@ -12,7 +12,7 @@ const { ENV_FILE } = require('@omega.js/devkit/env-file');
 const { writeJson } = require('@omega.js/devkit/write-json');
 const { fixtureScratchHome } = require('@omega.js/devkit/test/scratch-home');
 const { linkFixtureDeps } = require('@omega.js/devkit/test/fixture-links');
-const { PACKAGE_ROOT } = require('../../utils/package-root.js');
+const { PACKAGE_ROOT, PACKAGE_JSON } = require('../../utils/package-root.js');
 
 // The bundled fixture's test-only admin keys and uuid namespace: the harness's
 // own values, never config keys.
@@ -43,18 +43,18 @@ const selfTestMethods = {
     }
 
     // Self-test if OMEGA_TEST_BOOT_PROJECT is set, or cwd is the @omega.js/backend package.
-    let isSelfTest = !!process.env.OMEGA_TEST_BOOT_PROJECT;
+    let isSelfTest = !!this.env.OMEGA_TEST_BOOT_PROJECT;
     if (!isSelfTest) {
       try {
-        isSelfTest = require(path.join(process.cwd(), 'package.json')).name === '@omega.js/backend';
+        isSelfTest = require(path.join(process.cwd(), 'package.json')).name === PACKAGE_JSON.name;
       } catch (_) { /* no package.json: not a self-test */ }
     }
     if (!isSelfTest) {
       return null;
     }
 
-    return process.env.OMEGA_TEST_BOOT_PROJECT
-      ? path.resolve(process.env.OMEGA_TEST_BOOT_PROJECT)
+    return this.env.OMEGA_TEST_BOOT_PROJECT
+      ? path.resolve(this.env.OMEGA_TEST_BOOT_PROJECT)
       : SANDBOX_TARGET;
   },
 
@@ -67,9 +67,9 @@ const selfTestMethods = {
   setupSelfTest(project) {
     const self = this.main;
 
-    fixtureScratchHome(project, BUNDLED_FIXTURE);
+    fixtureScratchHome(project, BUNDLED_FIXTURE, { env: this.env });
 
-    process.env.OMEGA_TEST_BOOT_PROJECT = project;
+    this.env.OMEGA_TEST_BOOT_PROJECT = project;
     self.firebaseProjectPath = project;
     this.log(chalk.cyan(`  Self-test: the package's suites against ${project}`));
 
@@ -85,13 +85,13 @@ const selfTestMethods = {
    */
   wireBundledFixture(fixture) {
     // The test HTTP client and the emulated functions (which inherit this
-    // process env) share the fixture's test-only keys; a shell value wins.
-    for (const [name, value] of Object.entries(FIXTURE_ENV)) process.env[name] = process.env[name] || value;
+    // command's env) share the fixture's test-only keys; a shell value wins.
+    for (const [name, value] of Object.entries(FIXTURE_ENV)) this.env[name] = this.env[name] || value;
 
     // Anonymous HMAC unsubscribe tests sign links with this shared secret; the
-    // emulated functions inherit it from this process env, as the webhook key
+    // emulated functions inherit it from this command's env, as the webhook key
     // above. A test-only value: production sets its own env var.
-    process.env.UNSUBSCRIBE_HMAC_KEY = process.env.UNSUBSCRIBE_HMAC_KEY || '_test-unsubscribe-hmac-key';
+    this.env.UNSUBSCRIBE_HMAC_KEY = this.env.UNSUBSCRIBE_HMAC_KEY || '_test-unsubscribe-hmac-key';
 
     this.ensureFixtureServiceAccount(fixture);
     this.ensureFixtureEnv(fixture);
@@ -154,7 +154,7 @@ const selfTestMethods = {
     const present = require('dotenv').parse(existing);
 
     const values = Object.fromEntries(baseMissingKeys(present, { target: 'backend', verb: 'start' })
-      .map(({ key }) => [key, process.env[key] || `fixture-${key.toLowerCase().replace(/_/g, '-')}`]));
+      .map(({ key }) => [key, this.env[key] || `fixture-${key.toLowerCase().replace(/_/g, '-')}`]));
 
     if (Object.keys(values).length === 0) {
       return;
@@ -193,7 +193,7 @@ const selfTestMethods = {
   linkFixtureDeps(fixture) {
     return linkFixtureDeps({
       project: fixture,
-      framework: { name: '@omega.js/backend', root: PACKAGE_ROOT },
+      framework: { name: PACKAGE_JSON.name, root: PACKAGE_ROOT },
       deps: ['firebase-admin', 'firebase-functions'],
       warn: (line) => this.logWarning(`Fixture deps: ${line}`),
     });

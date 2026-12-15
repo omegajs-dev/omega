@@ -20,7 +20,7 @@ const { buildSite, buildWith: sharedBuildWith, readBuildJson, miniData, BARE } =
 
 const bareData = JSON.parse(fs.readFileSync(path.join(BARE, 'site-data.json'), 'utf8'));
 
-// Namespace this file's Eleventy output dirs (test files run concurrently)
+// This file's builds, by its own name
 const buildWith = (siteData, overrides) => sharedBuildWith(siteData, overrides, 'pricing-test');
 
 // The top-level `features` catalog: every feature DEFINED once, in the order

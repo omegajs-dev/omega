@@ -3,43 +3,22 @@
  * renders the purchases `payments-orders` holds, and the refund section reaches
  * the backend's one-time refund lane with the order's `orderId`.
  *
- * The REAL sections load through web's loadModule with the runtime passed in,
- * over a hand-rolled document that is only what the sections touch (node has no
- * DOM and web pulls in no jsdom). The one seam is the backend: `GET
- * /user/orders` answers whatever the case needs.
+ * Both REAL sections run over their own real markup in a page, the refund form
+ * filled and sent like a person would. The one seam is the backend: its routes
+ * answer whatever the case needs.
  */
 const assert = require('node:assert/strict');
-const { describe, test, loadModule } = require('@omega.js/web/test');
+const { describe, test, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const fs = require('node:fs');
-const path = require('node:path');
-const { User } = require('../../../dist/vendor/account/index.js');
-const { CORE_DIR, BASE_THEME } = require('../../lib/web-target.js');
-const { entryModule } = require('../../lib/entry-module.js');
-
-const SECTIONS_DIR = path.join(CORE_DIR, 'js', 'pages', 'dashboard', 'account', 'sections');
-const ACCOUNT_LAYOUT = path.join(BASE_THEME, '_layouts', 'frontend', 'pages', 'account', 'index.html');
+const { accountPage, sectionModule } = require('../../lib/account-page.js');
+const { accountSection, ACCOUNT_LAYOUT } = require('../../lib/account-markup.js');
 
 const DAY = 24 * 60 * 60;
+const ORDERS = 'GET /omega/user/orders';
+const REFUND = 'POST /omega/payments/refund';
 
-// One entry exposing both sections, bundled the way the page bundle imports
-// them, so they share the ONE orders module, which is the point.
-const ENTRY = entryModule(SECTIONS_DIR, [
-  `export * as orders from './orders.js';`,
-  `export * as refund from './refund.js';`,
-].join('\n'));
-
-const STUBS = {
-  // The refund form's manager, standing in for the real one: it hands the
-  // section's submit handler back out so a case can RUN it, which is the
-  // only way to see the body the form posts.
-  '@omega.js/client/modules/form-manager.js': [
-    'export class FormManager {',
-    '  constructor() { globalThis.__refundForm = this; }',
-    '  on(name, handler) { if (name === \'submit\') { this.submit = handler; } }',
-    '  showSuccess(message) { this.success = message; }',
-    '}',
-  ].join('\n'),
-};
+// The reason the refund form's radios are answered with
+const REFUND_REASON = 'Too expensive';
 
 /** An order summary as GET /user/orders hands it back (routes/user/orders/get.js) */
 function orderSummary(id, { type = 'one-time', name = '100 Credits', ago = DAY, status = 'completed', refundable = true, amount = 9.99 } = {}) {
@@ -61,264 +40,63 @@ function orderSummary(id, { type = 'one-time', name = '100 Credits', ago = DAY, 
   };
 }
 
-/** The pieces of a DOM element the sections use */
-function makeEl(id) {
-  const classes = new Set();
-  const listeners = {};
+const FREE_ACCOUNT = { subscription: { product: { id: 'basic', name: 'Basic' }, status: 'active' } };
 
-  return {
-    id,
-    textContent: '',
-    innerHTML: '',
-    value: '',
-    dataset: {},
-    listeners,
-    addEventListener: (type, handler) => { (listeners[type] ||= []).push(handler); },
-    classList: {
-      add: (name) => classes.add(name),
-      remove: (name) => classes.delete(name),
-      contains: (name) => classes.has(name),
-      toggle: (name, force) => (force ? classes.add(name) : classes.delete(name)),
-    },
-  };
+/** Stand both sections up over their markup, `orders` the history the backend answers with. */
+async function ordersPage(orders = []) {
+  return accountPage({
+    html: `${await accountSection('orders')}${await accountSection('refund')}`,
+    // Both in the one bundle, as the page imports them, so they share the ONE orders module, which is the point.
+    modules: { orders: sectionModule('orders'), refund: sectionModule('refund') },
+    routes: { [ORDERS]: { json: { orders } }, [REFUND]: { json: { success: true } } },
+  });
 }
 
-// What GET /user/orders answers for the case being run. Read at CALL time: the
-// bundle captures the runtime when it loads.
-let ordersPayload = { orders: [] };
-let requests = [];
-let omega = null;
+/** The orders list, once its section has loaded: each row's words, the orders it offers a refund on, and the badge. */
+async function ordersList(orders) {
+  const { call } = await ordersPage(orders);
 
-// The reason the refund form's radios are answered with
-const REFUND_REASON = 'Too expensive';
+  return call(async ({ orders: section }) => {
+    await section.loadData();
 
-/**
- * Stand the sections up over a document, run `drive`, hand back the elements.
- *
- * @param {function} drive - (bundle, elements) => Promise, the case's own driving
- * @param {object} options - { orders } the backend answers with
- * @returns {Promise<Map>} The elements, by id
- */
-async function renderSections(drive, { orders = [] } = {}) {
-  ordersPayload = { orders };
-  requests = [];
-
-  const ids = ['orders-list', 'orders-badge', 'refund-eligible', 'refund-ineligible', 'refund-subject', 'refund-subject-picker', 'refund-form'];
-  const elements = new Map(ids.map((id) => [id, makeEl(id)]));
-
-  // Both blocks ship hidden, the way the layout hands them to the section
-  elements.get('refund-eligible').classList.add('d-none');
-  elements.get('refund-subject-picker').classList.add('d-none');
-
-  globalThis.window = { location: { href: 'https://example.com/dashboard/account', origin: 'https://example.com', search: '', hash: '#orders' } };
-  globalThis.document = {
-    getElementById: (id) => elements.get(id) || null,
-    // The reason radios are the one control the submit handler reads off the
-    // document rather than off an id — an unanswered form throws before it posts
-    querySelector: (selector) => (String(selector).includes('refund_reason') ? { value: REFUND_REASON } : null),
-    querySelectorAll: () => [],
-    addEventListener: () => {},
-  };
-  omega ||= {
-    getApiUrl: () => 'https://example.com/api',
-    request: async (url, options) => {
-      requests.push({ url, options });
-      return ordersPayload;
-    },
-    utilities: {
-      escapeHTML: (value) => String(value ?? '').replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`),
-      showNotification: () => {},
-    },
-  };
-
-  const bundle = await loadModule(ENTRY, { omega }, { stubs: STUBS });
-
-  await drive(bundle, elements);
-
-  return elements;
+    const $list = document.getElementById('orders-list');
+    return {
+      text: $list.textContent,
+      offered: [...$list.querySelectorAll('button[data-order-id]')].map(($button) => $button.dataset.orderId),
+      badge: document.getElementById('orders-badge').textContent,
+    };
+  });
 }
 
-const FREE_ACCOUNT = new User({ subscription: { product: { id: 'basic', name: 'Basic' }, status: 'active' } }, { uid: 'u1' });
+/** Which of the refund section's two blocks is shown, for a history of `orders`. */
+async function refundEligibility(orders) {
+  const { call } = await ordersPage(orders);
+
+  return call(async ({ account, refund }, stored) => {
+    await refund.loadData(account.userOf(stored));
+
+    const shown = (id) => !document.getElementById(id).classList.contains('d-none');
+    return { eligible: shown('refund-eligible'), ineligible: shown('refund-ineligible') };
+  }, FREE_ACCOUNT);
+}
+
+/** Fill the refund form as a person would and send it; hand back what was posted. */
+async function sendRefund(t, { call, requests }, feedback) {
+  await call((modules, reason, words) => {
+    const $form = document.getElementById('refund-form');
+
+    $form.querySelector(`input[name="refund_reason"][value="${reason}"]`).click();
+    $form.querySelector('[name="feedback"]').value = words;
+    document.getElementById('refund-confirm-checkbox').click();
+    document.getElementById('refund-submit-btn').click();
+  }, REFUND_REASON, feedback);
+
+  await t.waitFor(() => assert.strictEqual(requests(REFUND).length, 1, 'the form posts to the refund route'), { timeout: SPAWN_TIMEOUT });
+  return requests(REFUND)[0].body;
+}
 
 describe('account-orders', () => {
-  test('the orders list renders the purchases the route hands back', async () => {
-    const orders = [
-      orderSummary('1111-2222-3333', { name: '100 Credits', amount: 9.99 }),
-      orderSummary('4444-5555-6666', { name: 'Launch Kit', amount: 49.99, ago: 40 * DAY, status: 'refunded', refundable: false }),
-    ];
-
-    const elements = await renderSections(async (bundle) => {
-      await bundle.orders.loadData();
-    }, { orders });
-
-    const list = elements.get('orders-list').innerHTML;
-
-    assert.ok(list.includes('100 Credits'), 'the purchase is named');
-    assert.ok(list.includes('1111-2222-3333'), 'with its order number');
-    assert.ok(list.includes('$9.99'), 'and what was paid');
-    assert.ok(list.includes('Launch Kit'), 'every purchase is listed, not just the refundable ones');
-    assert.ok(list.includes('Refunded'), 'and a refunded purchase says so');
-    assert.strictEqual(elements.get('orders-badge').textContent, '2', 'the badge counts them');
-    assert.ok(!/NaN|undefined|Invalid Date/.test(list), `every row reads as a real purchase: ${list}`);
-  });
-
-  test('an account with no purchases is told so, not left on the loading copy', async () => {
-    const elements = await renderSections(async (bundle) => {
-      await bundle.orders.loadData();
-    }, { orders: [] });
-
-    assert.match(elements.get('orders-list').innerHTML, /not made any purchases/i, 'the empty state replaces the loading line');
-    assert.strictEqual(elements.get('orders-badge').textContent, '0', 'and the badge agrees');
-  });
-
-  test('only an order the BACKEND calls refundable is offered the button', async () => {
-    const orders = [
-      orderSummary('1111-1111-1111', { refundable: true }),
-      orderSummary('2222-2222-2222', { refundable: false, status: 'refunded' }),
-    ];
-
-    const elements = await renderSections(async (bundle) => {
-      await bundle.orders.loadData();
-    }, { orders });
-
-    const list = elements.get('orders-list').innerHTML;
-    const offered = [...list.matchAll(/data-order-id="([^"]+)"/g)].map((match) => match[1]);
-
-    assert.deepStrictEqual(offered, ['1111-1111-1111'], 'the refunded purchase is never offered a second refund');
-  });
-
-  test('a purchase that never completed reads as unpaid, not as Unknown', async () => {
-    // The status is the provider's own word passed straight through
-    // (libraries/payment/providers/stripe.js:485), so a checkout that was opened
-    // and abandoned lands as `open`: a pill with no entry read "Unknown", which
-    // tells the customer nothing about a payment that simply did not happen.
-    const elements = await renderSections(async (bundle) => {
-      await bundle.orders.loadData();
-    }, { orders: [orderSummary('7070-7070-7070', { status: 'open', refundable: false })] });
-
-    const list = elements.get('orders-list').innerHTML;
-
-    assert.ok(list.includes('Unpaid'), `an incomplete purchase says so: ${list}`);
-    assert.ok(!list.includes('Unknown'), 'and never falls through to the unknown pill');
-  });
-
-  test('a one-time purchase alone makes the refund section eligible', async () => {
-    // A Basic account with a refundable purchase is eligible: eligibility must
-    // not read only the subscription, which a one-time purchase never touches.
-    const elements = await renderSections(async (bundle) => {
-      await bundle.refund.loadData(FREE_ACCOUNT);
-    }, { orders: [orderSummary('3333-3333-3333')] });
-
-    assert.ok(!elements.get('refund-eligible').classList.contains('d-none'), 'the form is offered');
-    assert.ok(elements.get('refund-ineligible').classList.contains('d-none'), 'and the "not eligible" notice is gone');
-  });
-
-  test('with nothing refundable at all, the section still says no', async () => {
-    const elements = await renderSections(async (bundle) => {
-      await bundle.refund.loadData(FREE_ACCOUNT);
-    }, { orders: [orderSummary('4444-4444-4444', { refundable: false })] });
-
-    assert.ok(elements.get('refund-eligible').classList.contains('d-none'), 'no form for an account with nothing to refund');
-    assert.ok(!elements.get('refund-ineligible').classList.contains('d-none'), 'the notice explains why');
-  });
-
-  test('the subject picker names each refundable purchase, and the pick from the orders list is honoured', async () => {
-    const orders = [
-      orderSummary('5555-5555-5555', { name: '100 Credits' }),
-      orderSummary('6666-6666-6666', { name: 'Launch Kit', amount: 49.99 }),
-    ];
-
-    const elements = await renderSections(async (bundle, els) => {
-      // init() is what the page calls before any data lands: it wires the
-      // list's delegated click, which is the handoff under test.
-      bundle.orders.init();
-
-      await bundle.orders.loadData();
-      await bundle.refund.loadData(FREE_ACCOUNT);
-
-      // The click the list renders: it hands the pick to the shared module and
-      // sends the page to the refund section, which reads it when shown.
-      const [handler] = els.get('orders-list').listeners.click;
-      handler({ target: { closest: () => ({ dataset: { orderId: '6666-6666-6666' } }) } });
-
-      bundle.refund.onShow();
-    }, { orders });
-
-    const options = elements.get('refund-subject').innerHTML;
-
-    assert.ok(options.includes('5555-5555-5555'), 'each refundable purchase is a subject');
-    assert.ok(options.includes('6666-6666-6666'), 'both of them');
-    assert.ok(options.includes('100 Credits') && options.includes('Launch Kit'), 'named by what was bought');
-    assert.ok(!elements.get('refund-subject-picker').classList.contains('d-none'), 'the picker shows when there is a choice');
-    assert.strictEqual(elements.get('refund-subject').value, '6666-6666-6666', 'the order the customer pressed the button on is the one selected');
-  });
-
-  test('a refund on a picked purchase posts that order id', async () => {
-    // One endpoint, two subjects: the orderId is the ONLY thing that tells the
-    // route which one it is being asked for (payments/refund/post.js), and it is
-    // read off the picker at submit time, so nothing but running the handler sees it.
-    await renderSections(async (bundle, els) => {
-      bundle.orders.init();
-      bundle.refund.init();
-
-      await bundle.orders.loadData();
-      await bundle.refund.loadData(FREE_ACCOUNT);
-
-      const [handler] = els.get('orders-list').listeners.click;
-      handler({ target: { closest: () => ({ dataset: { orderId: '8888-8888-8888' } }) } });
-      bundle.refund.onShow();
-
-      await globalThis.__refundForm.submit({ data: { feedback: 'Bought the wrong one' } });
-    }, { orders: [orderSummary('8888-8888-8888')] });
-
-    const [refundRequest] = requests.filter((request) => request.url.includes('/payments/refund'));
-
-    assert.ok(refundRequest, `the form posts to the refund route, got: ${requests.map((request) => request.url).join(', ')}`);
-    assert.strictEqual(refundRequest.options.method, 'POST', 'as a write');
-    assert.deepStrictEqual(refundRequest.options.body, {
-      confirmed: true,
-      reason: REFUND_REASON,
-      feedback: 'Bought the wrong one',
-      orderId: '8888-8888-8888',
-    }, 'the body names the purchase, the reason and the confirmation, and nothing else');
-  });
-
-  test('a subscription refund posts no order id at all', async () => {
-    // An ABSENT orderId is what the route reads as "the subscription": an empty
-    // string would be a named order it could not find, so the key must not ride
-    const SUBSCRIBER = new User({ subscription: { product: { id: 'pro', name: 'Pro' }, status: 'cancelled' } }, { uid: 'u1' });
-
-    await renderSections(async (bundle) => {
-      bundle.refund.init();
-
-      await bundle.refund.loadData(SUBSCRIBER);
-
-      await globalThis.__refundForm.submit({ data: {} });
-    }, { orders: [] });
-
-    const [refundRequest] = requests.filter((request) => request.url.includes('/payments/refund'));
-
-    assert.deepStrictEqual(refundRequest.options.body, {
-      confirmed: true,
-      reason: REFUND_REASON,
-      feedback: '',
-    }, 'the subscription subject is the ABSENCE of an orderId, never an empty one');
-    assert.ok(!('orderId' in refundRequest.options.body), 'the key is not there at all');
-  });
-
-  test('one fetch serves both sections', async () => {
-    await renderSections(async (bundle) => {
-      await bundle.orders.loadData();
-      await bundle.refund.loadData(FREE_ACCOUNT);
-    }, { orders: [orderSummary('7777-7777-7777')] });
-
-    const orderRequests = requests.filter((request) => request.url.includes('/user/orders'));
-
-    assert.strictEqual(orderRequests.length, 1, `the history is asked for once, got ${orderRequests.length}`);
-    assert.strictEqual(orderRequests[0].options.method, 'GET', 'through the read route');
-  });
-
-  test('the account layout carries the orders section and the refund subject picker', async () => {
+  test('the account layout carries the orders section and the refund subject picker', () => {
     // The premise both modules are built on: a section that is not in the markup
     // renders into nothing, and no assertion over the modules alone would see it.
     const layout = fs.readFileSync(ACCOUNT_LAYOUT, 'utf8');
@@ -335,5 +113,145 @@ describe('account-orders', () => {
     // The nav rail is built from the frontmatter list, so a section with no entry
     // is a section nobody can click to.
     assert.match(layout, /- id: "orders"/, 'the section is in the page\'s own nav list');
+  });
+
+  test('the orders list renders the purchases the route hands back', async () => {
+    const list = await ordersList([
+      orderSummary('1111-2222-3333', { name: '100 Credits', amount: 9.99 }),
+      orderSummary('4444-5555-6666', { name: 'Launch Kit', amount: 49.99, ago: 40 * DAY, status: 'refunded', refundable: false }),
+    ]);
+
+    assert.ok(list.text.includes('100 Credits'), 'the purchase is named');
+    assert.ok(list.text.includes('1111-2222-3333'), 'with its order number');
+    assert.ok(list.text.includes('$9.99'), 'and what was paid');
+    assert.ok(list.text.includes('Launch Kit'), 'every purchase is listed, not just the refundable ones');
+    assert.ok(list.text.includes('Refunded'), 'and a refunded purchase says so');
+    assert.strictEqual(list.badge, '2', 'the badge counts them');
+    assert.ok(!/NaN|undefined|Invalid Date/.test(list.text), `every row reads as a real purchase: ${list.text}`);
+  });
+
+  test('an account with no purchases is told so, not left on the loading copy', async () => {
+    const list = await ordersList([]);
+
+    assert.match(list.text, /not made any purchases/i, 'the empty state replaces the loading line');
+    assert.strictEqual(list.badge, '0', 'and the badge agrees');
+  });
+
+  test('only an order the BACKEND calls refundable is offered the button', async () => {
+    const list = await ordersList([
+      orderSummary('1111-1111-1111', { refundable: true }),
+      orderSummary('2222-2222-2222', { refundable: false, status: 'refunded' }),
+    ]);
+
+    assert.deepStrictEqual(list.offered, ['1111-1111-1111'], 'the refunded purchase is never offered a second refund');
+  });
+
+  test('a purchase that never completed reads as unpaid, not as Unknown', async () => {
+    // The status is the provider's own word passed straight through
+    // (libraries/payment/providers/stripe.js:485), so a checkout that was opened
+    // and abandoned lands as `open`: a pill with no entry read "Unknown", which
+    // tells the customer nothing about a payment that simply did not happen.
+    const { text } = await ordersList([orderSummary('7070-7070-7070', { status: 'open', refundable: false })]);
+
+    assert.ok(text.includes('Unpaid'), `an incomplete purchase says so: ${text}`);
+    assert.ok(!text.includes('Unknown'), 'and never falls through to the unknown pill');
+  });
+
+  test('a one-time purchase alone makes the refund section eligible', async () => {
+    // A Basic account with a refundable purchase is eligible: eligibility must
+    // not read only the subscription, which a one-time purchase never touches.
+    assert.deepStrictEqual(await refundEligibility([orderSummary('3333-3333-3333')]), { eligible: true, ineligible: false }, 'the form is offered, and the "not eligible" notice is gone');
+  });
+
+  test('with nothing refundable at all, the section still says no', async () => {
+    assert.deepStrictEqual(await refundEligibility([orderSummary('4444-4444-4444', { refundable: false })]), { eligible: false, ineligible: true }, 'no form for an account with nothing to refund, and the notice explains why');
+  });
+
+  test('the subject picker names each refundable purchase, and the pick from the orders list is honoured', async () => {
+    const { call } = await ordersPage([
+      orderSummary('5555-5555-5555', { name: '100 Credits' }),
+      orderSummary('6666-6666-6666', { name: 'Launch Kit', amount: 49.99 }),
+    ]);
+
+    const picker = await call(async ({ account, orders, refund }, stored) => {
+      // init() is what the page calls before any data lands: it wires the
+      // list's delegated click, which is the handoff under test.
+      orders.init();
+
+      await orders.loadData();
+      await refund.loadData(account.userOf(stored));
+
+      // The click hands the pick to the shared module and sends the page to the
+      // refund section, which reads it when shown.
+      document.querySelector('#orders-list [data-order-id="6666-6666-6666"]').click();
+      refund.onShow();
+
+      const $subject = document.getElementById('refund-subject');
+      return {
+        hash: location.hash,
+        options: [...$subject.options].map(($option) => ({ value: $option.value, label: $option.textContent })),
+        shown: !document.getElementById('refund-subject-picker').classList.contains('d-none'),
+        value: $subject.value,
+      };
+    }, FREE_ACCOUNT);
+
+    assert.strictEqual(picker.hash, '#refund', 'the click sends the page to the refund section');
+    assert.deepStrictEqual(picker.options.map(({ value }) => value), ['5555-5555-5555', '6666-6666-6666'], 'each refundable purchase is a subject, both of them');
+    assert.ok(picker.options[0].label.includes('100 Credits') && picker.options[1].label.includes('Launch Kit'), 'named by what was bought');
+    assert.strictEqual(picker.shown, true, 'the picker shows when there is a choice');
+    assert.strictEqual(picker.value, '6666-6666-6666', 'the order the customer pressed the button on is the one selected');
+  });
+
+  test('a refund on a picked purchase posts that order id', async (t) => {
+    // One endpoint, two subjects: the orderId is the ONLY thing that tells the
+    // route which one it is being asked for (payments/refund/post.js), and it is
+    // read off the picker at submit time, so nothing but sending the form sees it.
+    const page = await ordersPage([orderSummary('8888-8888-8888')]);
+
+    await page.call(async ({ account, orders, refund }, stored) => {
+      orders.init();
+      refund.init();
+
+      await orders.loadData();
+      await refund.loadData(account.userOf(stored));
+
+      document.querySelector('#orders-list [data-order-id="8888-8888-8888"]').click();
+      refund.onShow();
+    }, FREE_ACCOUNT);
+
+    assert.deepStrictEqual(await sendRefund(t, page, 'Bought the wrong one'), {
+      confirmed: true,
+      reason: REFUND_REASON,
+      feedback: 'Bought the wrong one',
+      orderId: '8888-8888-8888',
+    }, 'the body names the purchase, the reason and the confirmation, and nothing else');
+  });
+
+  test('a subscription refund posts no order id at all', async (t) => {
+    // An ABSENT orderId is what the route reads as "the subscription": an empty
+    // string would be a named order it could not find, so the key must not ride
+    const page = await ordersPage([]);
+
+    await page.call(async ({ account, refund }, stored) => {
+      refund.init();
+      await refund.loadData(account.userOf(stored));
+    }, { subscription: { product: { id: 'pro', name: 'Pro' }, status: 'cancelled' } });
+
+    assert.deepStrictEqual(await sendRefund(t, page, 'No longer needed'), {
+      confirmed: true,
+      reason: REFUND_REASON,
+      feedback: 'No longer needed',
+    }, 'the subscription subject is the ABSENCE of an orderId, never an empty one');
+  });
+
+  test('one fetch serves both sections', async () => {
+    const { call, requests } = await ordersPage([orderSummary('7777-7777-7777')]);
+
+    await call(async ({ account, orders, refund }, stored) => {
+      await orders.loadData();
+      await refund.loadData(account.userOf(stored));
+    }, FREE_ACCOUNT);
+
+    assert.strictEqual(requests(ORDERS).length, 1, 'the history is asked for once, through the read route');
   });
 });

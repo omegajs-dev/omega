@@ -1,7 +1,7 @@
 const powertools = require('node-powertools');
 const fetchFailure = require('../fetch-failure.js');
 const assertRefundLinkage = require('../refund-linkage.js');
-const env = require('../../env.js');
+const { envReader, instanceEnv } = require('../../env.js');
 // The one Omega instance, read at call time: this module first loads while
 // index.js is still evaluating (a circular require), when its export is not whole yet
 const instance = () => require('../../../index.js');
@@ -16,8 +16,8 @@ const EPOCH_ZERO_UNIX = powertools.timestamp(EPOCH_ZERO, { output: 'unix' });
 const UNIT_TO_FREQUENCY = { year: 'annually', month: 'monthly', week: 'weekly', day: 'daily' };
 
 
-// Cached config
-let cachedConfig = null;
+// The config of each env object, built on its first init()
+const cachedConfigs = new WeakMap();
 
 /**
  * Chargebee shared library
@@ -26,19 +26,21 @@ let cachedConfig = null;
 const Chargebee = {
   /**
    * Initialize or return the Chargebee config
-   * API key from CHARGEBEE_API_KEY env; site from payment.providers.chargebee.site in config (#893)
+   * API key from CHARGEBEE_API_KEY env; site from payment.providers.chargebee.site in config
+   * @param {object} [options]
+   * @param {object} [options.env] - The env object the key is read from (default `process.env`)
    * @returns {{ apiKey: string, site: string, baseUrl: string }}
    */
-  init() {
-    // A keyless deploy runs no live payments (#320) — before the config, and
+  init({ env = process.env } = {}) {
+    // A keyless deploy runs no live payments: asked before the config, and
     // before the cache below can hand one back
-    assertLicensedPayments('Chargebee');
+    assertLicensedPayments('Chargebee', { env });
 
-    if (cachedConfig) {
-      return cachedConfig;
+    if (cachedConfigs.has(env)) {
+      return cachedConfigs.get(env);
     }
 
-    const apiKey = env.get('CHARGEBEE_API_KEY');
+    const apiKey = envReader({ env }).get('CHARGEBEE_API_KEY');
 
     if (!apiKey) {
       throw new Error('CHARGEBEE_API_KEY environment variable is required');
@@ -52,13 +54,13 @@ const Chargebee = {
       throw new Error('payment.providers.chargebee.site is required in config/omega.json5');
     }
 
-    cachedConfig = {
+    cachedConfigs.set(env, {
       apiKey,
       site,
       baseUrl: `https://${site}.chargebee.com/api/v2`,
-    };
+    });
 
-    return cachedConfig;
+    return cachedConfigs.get(env);
   },
 
   /**
@@ -68,11 +70,12 @@ const Chargebee = {
    * Responses are JSON wrapped in a type key (e.g., { subscription: {...} })
    *
    * @param {string} endpoint - API path (e.g., '/subscriptions/sub_xxx')
-   * @param {object} options - { method, body (object to form-encode), headers }
+   * @param {object} [options] - { method, body (object to form-encode), headers }
+   * @param {object} [options.env] - The env object init() reads the key from (default `process.env`)
    * @returns {Promise<object>} Parsed JSON response
    */
-  async request(endpoint, options = {}) {
-    const config = this.init();
+  async request(endpoint, { env = process.env, ...options } = {}) {
+    const config = this.init({ env });
     const auth = Buffer.from(`${config.apiKey}:`).toString('base64');
 
     const fetchOptions = {
@@ -119,18 +122,20 @@ const Chargebee = {
    *
    * @param {string} resourceType - 'subscription' or 'invoice'
    * @param {string} resourceId - Chargebee resource ID
-   * @param {object} context - Additional context
+   * @param {object} context - Additional context ({ ctx }: the ctx's instance names the env)
    * @returns {object} Full Chargebee resource object
    */
   async fetchResource(resourceType, resourceId, context) {
+    const env = instanceEnv(context?.ctx?.omega);
+
     try {
       if (resourceType === 'subscription') {
-        const result = await this.request(`/subscriptions/${resourceId}`);
+        const result = await this.request(`/subscriptions/${resourceId}`, { env });
         return result.subscription || result;
       }
 
       if (resourceType === 'invoice') {
-        const result = await this.request(`/invoices/${resourceId}`);
+        const result = await this.request(`/invoices/${resourceId}`, { env });
         return result.invoice || result;
       }
 
@@ -150,8 +155,7 @@ const Chargebee = {
    */
   async resolveUidFromHostedPage(resourceId, ctx) {
     try {
-      this.init();
-      const result = await this.request('/hosted_pages?limit=25&sort_by[desc]=created_at');
+      const result = await this.request('/hosted_pages?limit=25&sort_by[desc]=created_at', { env: instanceEnv(ctx.omega) });
       const pages = result?.list || [];
 
       for (const entry of pages) {
@@ -195,13 +199,15 @@ const Chargebee = {
    *
    * @param {object} resource - Fetched subscription resource (has .id and .customer_id)
    * @param {object} meta - { uid, orderId } to backfill on the subscription + customer
+   * @param {object} [options]
+   * @param {object} [options.env] - The env object init() reads the key from (default `process.env`)
    */
-  async setMetaData(resource, meta = {}) {
-    this.init();
+  async setMetaData(resource, meta = {}, { env = process.env } = {}) {
     const metaBody = { meta_data: JSON.stringify(meta) };
 
     // Backfill subscription
     await this.request(`/subscriptions/${resource.id}`, {
+      env,
       method: 'POST',
       body: metaBody,
     });
@@ -209,6 +215,7 @@ const Chargebee = {
     // Backfill customer
     if (resource.customer_id) {
       await this.request(`/customers/${resource.customer_id}`, {
+        env,
         method: 'POST',
         body: metaBody,
       });
@@ -270,30 +277,11 @@ const Chargebee = {
   },
 
   /**
-   * What a Chargebee refund actually moved, read back from the credit note itself
+   * What a Chargebee refund actually moved, read back from Chargebee's own record:
+   * the credit note, or the transaction for a gateway refund issued without one.
    *
-   * The refund lives on the CREDIT NOTE, and the resource already in hand — the
-   * subscription or the invoice the refund belongs to — carries none of its fields.
-   * The amounts used to be read straight out of the webhook envelope (its credit
-   * note, or its transaction), so a payload naming an inflated total wrote that
-   * number onto the order and into the customer's refund email
-   * ([#510](https://github.com/Omega-JS-Stack/omega/issues/510)).
-   *
-   * The envelope's credit-note id is kept as the lookup KEY only — an identifier,
-   * the same trust level as the resourceId every lookup here starts from — and
-   * `GET /credit_notes/{id}` answers with the amounts.
-   *
-   * A gateway refund issued WITHOUT a credit note has a trusted record too: the
-   * transaction. Removing the untrusted `content.transaction` fallback and putting
-   * nothing in its place wrote `amount: null` onto the order and into the
-   * customer's refund email for a refund that plainly moved money
-   * ([#534](https://github.com/Omega-JS-Stack/omega/issues/534)), so the
-   * transaction's id is read the same way the credit note's is — as a key, never
-   * as an amount. An event naming neither has nothing to ask about, and the refund
-   * is recorded with no amount rather than with the payload's.
-   *
-   * Whichever record answers is linked back to the resource the event named
-   * ([refund-linkage.js](../refund-linkage.js)).
+   * The envelope gives the lookup KEY only, never an amount: a forged payload could
+   * name any total. The record must link back ([refund-linkage.js](../refund-linkage.js)).
    *
    * @param {object} resource - The resource already fetched from Chargebee (the record the refund must link back to)
    * @param {object} [options] - { raw, resourceType, ctx }
@@ -322,7 +310,7 @@ const Chargebee = {
     let record;
 
     try {
-      const result = await this.request(endpoint);
+      const result = await this.request(endpoint, { env: instanceEnv(options.ctx?.omega) });
       record = result[refundType] || result;
     } catch (e) {
       throw fetchFailure(e, { provider: 'chargebee', fn: 'getRefundDetails', resourceType: refundType, resourceId: refundId });
@@ -476,10 +464,8 @@ const Chargebee = {
 /**
  * The back-pointer a Chargebee refund record carries to the resource it credits
  *
- * A credit note names the subscription it was raised on and the invoice it
- * credits; a transaction names the subscription it settled and every invoice it
- * was applied to. Which one is the answer depends on what the EVENT resolved to
- * ([refund-linkage.js](../refund-linkage.js)).
+ * A record can name both a subscription and its invoices: which one is the answer
+ * depends on what the EVENT resolved to ([refund-linkage.js](../refund-linkage.js)).
  *
  * @param {object} record - The fetched credit note or transaction
  * @param {string} resourceType - The event's resource type ('subscription' | 'invoice')
@@ -582,7 +568,6 @@ function encodeFormData(params, prefix) {
 
 /**
  * Map Chargebee subscription status to unified status
- *
  * | Chargebee Status | Unified Status |
  * |------------------|----------------|
  * | active           | active         |

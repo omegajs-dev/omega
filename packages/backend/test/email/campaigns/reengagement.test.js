@@ -10,8 +10,11 @@
  * Plain-node: the real stage 1 and Marketing library, fake provider API.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/backend/test');
-const { fakeProviderApi, withProviderApi, campaignCtx, visibleText, rowSenders } = require('../../lib/_campaign-harness.js');
+const { describe, test, applyEnv } = require('@omega.js/backend/test');
+const { stageReengage } = require('../../../dist/omega/events/cron/helpers/marketing-prune.js');
+const { fakeProviderApi, PROVIDER_KEYS, withProviderApi, campaignCtx, visibleText, rowSenders } = require('../../lib/_campaign-harness.js');
+
+applyEnv(PROVIDER_KEYS);
 
 const HELLO = 'hello@acme.test';
 
@@ -45,10 +48,9 @@ async function runPrune({ verifiedSenders } = {}) {
   const handed = [];
   const answered = [];
 
-  await withProviderApi(api, async (load) => {
-    const { stageReengage } = load('events/cron/helpers/marketing-prune.js');
-    const ctx = campaignCtx(load);
-    const send = ctx.email.sendCampaign;
+  await withProviderApi(api, async () => {
+    const { ctx } = campaignCtx();
+    const send = ctx.email.sendCampaign.bind(ctx.email);
 
     ctx.email.sendCampaign = async (settings) => {
       handed.push(structuredClone(settings));

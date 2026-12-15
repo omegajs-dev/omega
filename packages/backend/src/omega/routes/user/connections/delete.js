@@ -28,11 +28,8 @@ export default async ({ ctx, user, data }) => {
 
   const storedToken = connection.record?.token;
 
-  // Revoking is BEST EFFORT and never gates the delete
-  // ([#793](https://github.com/Omega-JS-Stack/omega/issues/793)): the default
-  // step is the RFC 7009 POST, a provider that declares no `urls.revoke` answers
-  // `unsupported` (Spotify has no endpoint at all), and a provider that refuses
-  // throws — the user asked to be disconnected either way.
+  // Revoking is BEST EFFORT and never gates the delete: the user asked to be
+  // disconnected, whether the provider revokes, refuses or has no endpoint for it
   if (storedToken?.access_token) {
     const outcome = await Promise.resolve()
       .then(() => runStep(connectionProvider, 'revoke', buildGrantContext({

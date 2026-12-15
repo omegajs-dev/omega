@@ -1,24 +1,13 @@
 /**
- * Automation client: drives the OMEGA Companion extension (the OMEGA brand's
- * own extension target since #927, installed from the Chrome Web Store or
- * loaded unpacked) over its WebSocket protocol. The manager side is the SERVER: it listens
- * on the port the extension auto-connects to (ws://localhost:9876,
- * reconnecting every 5s), then sends OMEGA_AUTOMATE commands and awaits
- * OMEGA_AUTOMATE_RESULT responses by correlation id. The extension turns
- * the commands into trusted CDP input events (chrome.debugger), so the
- * automated pages can't tell a human from the manager.
+ * Automation client: drives the OMEGA Companion extension over its WebSocket
+ * protocol. The manager side is the SERVER: the extension connects to its port,
+ * takes OMEGA_AUTOMATE commands and answers each by correlation id.
  *
- * Port and timeouts are constructor-injectable (tests bind ephemeral
- * ports; OMEGA_EXTENSION_PORT overrides the default when 9876 is taken —
- * the extension side must be pointed at the same port).
+ * OMEGA_EXTENSION_PORT moves the port when 9876 is taken, and the extension
+ * must be pointed at the same one.
  *
- * Usage:
- *   const client = new AutomationClient();
  *   await client.connect();
  *   await client.navigate('https://example.com');
- *   await client.click('#submit');
- *   await client.type('input', 'hello');
- *   const result = await client.evaluate('document.title');
  *   await client.disconnect();
  */
 const { WebSocketServer } = require('ws');
@@ -29,16 +18,15 @@ const COMMAND_TIMEOUT = 30000;
 
 let cmdCounter = 0;
 
-/** The port the extension protocol runs on (env-overridable). */
-function resolveExtensionPort() {
-  return Number(process.env.OMEGA_EXTENSION_PORT) || DEFAULT_PORT;
+/** The port the extension protocol runs on, `env` (default: process.env) moving it. */
+function resolveExtensionPort({ env = process.env } = {}) {
+  return Number(env.OMEGA_EXTENSION_PORT) || DEFAULT_PORT;
 }
 
 class AutomationClient {
-  constructor(options = {}) {
-    this.port = options.port || resolveExtensionPort();
-    this.connectTimeout = options.connectTimeout || CONNECT_TIMEOUT;
-    this.commandTimeout = options.commandTimeout || COMMAND_TIMEOUT;
+  /** @param {{ env?: object }} [options] - The env the port is read from (default `process.env`) */
+  constructor({ env } = {}) {
+    this.port = resolveExtensionPort({ env });
     this.wss = null;
     this.ws = null;
     this.pending = new Map(); // id → { resolve, reject, timeout }
@@ -59,7 +47,7 @@ class AutomationClient {
         this.wss.close();
         this.wss = null;
         reject(new Error('Extension did not connect (timeout). Make sure the Omega extension is installed and enabled.'));
-      }, this.connectTimeout);
+      }, CONNECT_TIMEOUT);
 
       this.wss.on('error', (error) => {
         clearTimeout(timeout);
@@ -128,8 +116,8 @@ class AutomationClient {
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`Command "${command}" timed out after ${this.commandTimeout}ms`));
-      }, this.commandTimeout);
+        reject(new Error(`Command "${command}" timed out after ${COMMAND_TIMEOUT}ms`));
+      }, COMMAND_TIMEOUT);
 
       this.pending.set(id, { resolve, reject, timeout });
 

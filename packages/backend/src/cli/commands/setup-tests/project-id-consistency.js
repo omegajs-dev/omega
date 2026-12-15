@@ -8,19 +8,12 @@ const { writeJson } = require('@omega.js/devkit/write-json');
 const { buildDemoServiceAccount } = require('./service-account');
 
 /**
- * Ensures projectId is consistent across all configuration files:
- * - config/omega.json5 (cloud.config.projectId, resolved, so a
- *   brand-level cloud.config in a brand monorepo counts) — THE SOURCE OF
- *   TRUTH: config carries user choices, everything else is derived
- * - .firebaserc (projects.default) — derived artifact, rewritten from config
- * - service-account.json (project_id): derived for demo-*
- *   (regenerated fake), downloaded for real projects
- *
- * Mismatches cause tests to fail when running emulator in separate terminals
- * because different parts of the system connect to different Firestore
- * databases. Direction matters (dogfood friction #11): the old fixer wrote a
- * STALE .firebaserc value INTO the config (comment-stripping rewrite included)
- * — precedence is config → derived artifacts, never the reverse.
+ * One projectId across the config files; a mismatch connects parts of the system
+ * to different Firestore databases. The resolved omega.json5 (cloud.config) is THE
+ * SOURCE OF TRUTH, and the fix runs config to derived artifacts, never back:
+ * - .firebaserc (projects.default): rewritten from config
+ * - service-account.json (project_id): a regenerated fake for demo-*, downloaded
+ *   for a real project
  */
 class ProjectIdConsistencyTest extends BaseTest {
   getName() {
@@ -107,7 +100,7 @@ class ProjectIdConsistencyTest extends BaseTest {
     const omegaExists = hasOmegaConfig(projectPath) || !!findBrandRoot(projectPath);
     if (omegaExists) {
       try {
-        omegaProjectId = loadConfig(projectPath, 'backend').config.cloud?.config?.projectId || null;
+        omegaProjectId = loadConfig(projectPath, 'backend', { env: this.env }).config.cloud?.config?.projectId || null;
       } catch (e) {
         // Unloadable config — the omega-config test reports it; treat as missing here
       }

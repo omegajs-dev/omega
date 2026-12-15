@@ -69,8 +69,9 @@
       // `zip` is attached to the brand's releases repo; `store` is published to
       // that browser's store, which needs its API credentials (the manage walk
       // asks for them) plus, for chrome and edge, the listing id in
-      // `listings.<browser>.id`. `edge` ships the CHROME build: two stores, one
-      // chromium artifact.
+      // `listings.<browser>.id`, and for chrome your publisher ID in
+      // `listings.chrome.publisher`. `edge` ships the CHROME build: two stores,
+      // one chromium artifact.
       platforms: {
         chrome:  { formats: { zip: {}, store: {} } },
         firefox: { formats: { zip: {}, store: {} } },

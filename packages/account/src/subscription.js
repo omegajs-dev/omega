@@ -1,8 +1,5 @@
 /**
- * resolveSubscription — extracted verbatim from @omega.js/backend's User.resolveSubscription
- * (the superset: @omega.js/client's drifted copy lacked `everPaid`).
- *
- * Resolves calculated subscription fields that require derivation logic.
+ * resolveSubscription: the calculated subscription fields that require derivation logic.
  * Raw data (product.id, status, trial, cancellation) is on the account directly.
  * Returns: { plan, active, trialing, cancelling, everPaid }
  * - plan: the plan ID the user effectively has access to RIGHT NOW ('basic' if cancelled/suspended)

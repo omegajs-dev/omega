@@ -3,6 +3,7 @@
  * Admin-only endpoint for testing/debugging the inferContact pipeline
  */
 import { inferContact } from '../../../libraries/infer-contact.js';
+import { instanceEnv } from '../../../libraries/env.js';
 
 export default async ({ ctx, user, data }) => {
 
@@ -26,7 +27,7 @@ export default async ({ ctx, user, data }) => {
     emails
       .filter(Boolean)
       .map(async (email) => {
-        const result = await inferContact(email, ctx);
+        const result = await inferContact(email, ctx, { env: instanceEnv(ctx.omega) });
         return { email, ...result };
       })
   );

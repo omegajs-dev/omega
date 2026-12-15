@@ -1,14 +1,16 @@
 const fetch = require('wonderful-fetch');
-const env = require('../env.js');
+const { envReader } = require('../env.js');
 
 /**
  * @param {string} email
+ * @param {object} [options]
+ * @param {object} [options.env] - The env object the key is read from (default `process.env`)
  * @returns {Promise<{ valid: boolean, status?: string, subStatus?: string, error?: string, provider: string }>}
  */
-async function verify(email) {
+async function verify(email, { env } = {}) {
   try {
     const data = await fetch(
-      `https://api.zerobounce.net/v2/validate?api_key=${env.get('ZEROBOUNCE_API_KEY')}&email=${encodeURIComponent(email)}`,
+      `https://api.zerobounce.net/v2/validate?api_key=${envReader({ env }).get('ZEROBOUNCE_API_KEY')}&email=${encodeURIComponent(email)}`,
       { response: 'json', timeout: 60000 },
     );
 

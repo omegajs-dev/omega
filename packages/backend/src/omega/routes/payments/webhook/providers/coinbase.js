@@ -4,26 +4,16 @@
  *
  * Coinbase Commerce events: https://docs.cdp.coinbase.com/commerce-onchain/docs/webhooks
  *
- * The delivery is authenticated by the ONE `?key=` check every payment webhook
- * rides (Ian 2026-08-27, with [#634](https://github.com/Omega-JS-Stack/omega/issues/634)).
- * Coinbase signs its deliveries with an `X-CC-Webhook-Signature` header and this
- * framework does NOT verify it — there is no per-provider signature layer left
- * anywhere in the payment system, and the body is trusted for identifiers only:
- * every value that drives state comes from the charge the pipeline looks up.
+ * Coinbase signs its deliveries with an `X-CC-Webhook-Signature` header and we do NOT
+ * verify it, on purpose: the `?key=` check is the one boundary for every provider
+ * (docs/backend/payment-system.md § Webhook Verification), and the body is trusted for
+ * identifiers only.
  */
 
-// Events we process, mapped to their category. Every Coinbase Commerce event is
-// about a CHARGE, and a charge is a single payment — there is no subscription,
-// plan or billing agreement in this API at all, so nothing here can ever reach
-// the pipeline's subscription half ([#642](https://github.com/Omega-JS-Stack/omega/issues/642)).
-//
-// The siblings stay OUT, and each for its own reason: `charge:created` is our
-// OWN intent call answering, not a payment, and processing it would write an
-// order for a checkout nobody has paid for; `charge:delayed` and
-// `charge:resolved` are the two halves of the underpaid/overpaid lane, where
-// what the customer gets is a MERCHANT decision — they need that decision
-// specified before an event can act on one, the same rule that keeps PayPal's
-// CAPTURE.REVERSED out of its list.
+// Events we process. `charge:created` stays OUT: it is our OWN intent call answering, so
+// it would write an order for a checkout nobody paid for. `charge:delayed` and
+// `charge:resolved` stay OUT until it is decided what an under- or overpaid customer
+// gets.
 const SUPPORTED_EVENTS = new Set([
   'charge:confirmed',
   'charge:pending',

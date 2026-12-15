@@ -1,20 +1,14 @@
 /**
  * GET /omega/verts/serve - Serve a house vert unit (public)
  *
+ * Answers one self-contained HTML unit, or 204 on no fill. How one is picked:
+ * docs/backend/verts.md § Selection pipeline.
  * Query params:
- *   parent — the requesting page's host (eligibility + postMessage origin + UTM source fallback)
- *   brand  — the requesting brand's id (becomes the click's utm_source)
- *   tags   — comma-separated contextual tags (targeting match input)
- *   width  — optional unit width hint (px)
- *   height — optional unit height hint (px)
- *   theme  — optional 'light' | 'dark' (defaults to prefers-color-scheme)
- *   vertId   — optional pin to a specific vert (served only if eligible)
- *
- * Selection: eligibility (enabled + whitelist/blacklist + never-advertise-self)
- * → contextual match score (vert targeting tags vs request tags) → weighted
- * random among the top scorers. Responds with a self-contained HTML vert unit
- * (inline CSS/JS, postMessage reporting, no self-refresh — the host owns the
- * lifecycle), or 204 on no fill.
+ *   parent: the requesting page's host (eligibility, postMessage origin, utm_source fallback)
+ *   brand: the requesting brand's id (becomes the click's utm_source)
+ *   tags: comma-separated contextual tags, matched against a vert's targeting
+ *   width, height, theme: optional hints (px, px, 'light' | 'dark')
+ *   vertId: optional pin to a specific vert, served only if eligible
  */
 import { getInventory, selectVert, normalizeHost, normalizeOrigin, normalizeBrandId, parseTags, renderVertUnit } from '../utils.js';
 

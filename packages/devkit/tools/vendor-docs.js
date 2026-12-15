@@ -25,17 +25,10 @@ const LINK = /\[([^\]]+)\]\(([^)\s]+)\)/g;
 const NOT_A_PATH = /^([a-z][a-z0-9+.-]*:|#|\/|@)/i;
 
 /**
- * Rewrite one doc's links for the copy inside the manager package. A link
- * inside `docs/` keeps its shape, since the tree ships whole. A link out of it:
- *
- * | In the monorepo | Shipped as |
- * |---|---|
- * | `packages/<pkg>/<rest>` | the sibling package in the installed `@omega.js` scope |
- * | anything else (`agent-plugins/`, `brands/`, root files) | the link text alone |
- *
- * A sibling that isn't installed or never publishes leaves a dead relative
- * link, which beats a monorepo path that resolves nowhere. A locally linked
- * manager sits in `packages/`, so the same links land on the live sources.
+ * Rewrite one doc's links for the copy inside the manager package. A link inside
+ * `docs/` keeps its shape. `packages/<pkg>/<rest>` points at the sibling package in
+ * the installed `@omega.js` scope, dead when it isn't installed, and at the live
+ * sources for a locally linked manager. Any other link out ships as its text alone.
  *
  * @param {string} contents - The doc as written in the monorepo
  * @param {string} relativeFile - Its path inside `docs/` (posix separators)

@@ -8,9 +8,16 @@ const assert = require('node:assert/strict');
 const { describe, inApp } = require('@omega.js/desktop/test');
 
 describe('context-menu (main)', () => {
-  inApp('main', ({ test, after, steps, thrownBy, omega }) => {
+  inApp('main', ({ test, before, after, steps, thrownBy, omega }) => {
     const step = steps();
+    // A real hidden window, opened raw so nothing has attached to its webContents yet.
+    let win;
+    before(() => {
+      const { BrowserWindow } = require('electron');
+      win = new BrowserWindow({ show: false });
+    });
     after(() => {
+      win.destroy();
       // Reset to the built-in default fn so subsequent test runs aren't affected.
       omega.contextMenu._definitionFn = null;
     });
@@ -123,26 +130,27 @@ describe('context-menu (main)', () => {
     });
 
     test('definition fn receives omega, params, webContents (no manager key)', step(() => {
+      const { webContents } = win;
       let received;
       omega.contextMenu.define((arg) => {
         received = arg;
         arg.menu.item({ label: 'probe' });
       });
-      omega.contextMenu.buildItems({ x: 100, y: 200 }, { id: 'fake-wc' });
+      omega.contextMenu.buildItems({ x: 100, y: 200 }, webContents);
       return {
         sameOmega: received.omega === omega,
         manager: received.manager,
         params: received.params,
-        webContents: received.webContents,
+        sameWebContents: received.webContents === webContents,
         item: typeof received.menu.item,
         separator: typeof received.menu.separator,
         submenu: typeof received.menu.submenu,
       };
-    }), ({ sameOmega, manager, params, webContents, item, separator, submenu }) => {
+    }), ({ sameOmega, manager, params, sameWebContents, item, separator, submenu }) => {
       assert.strictEqual(sameOmega, true);
       assert.strictEqual(manager, undefined);
       assert.deepStrictEqual(params, { x: 100, y: 200 });
-      assert.deepStrictEqual(webContents, { id: 'fake-wc' });
+      assert.strictEqual(sameWebContents, true);
       assert.strictEqual(item, 'function');
       assert.strictEqual(separator, 'function');
       assert.strictEqual(submenu, 'function');
@@ -173,17 +181,14 @@ describe('context-menu (main)', () => {
     }), (value) => assert.strictEqual(value, true));
 
     test('attach is idempotent per webContents', step(() => {
-      // A stand-in webContents: the minimal surface attach() uses.
-      const calls = [];
-      const mockWC = {
-        on: (evt) => { calls.push(evt); },
-      };
-      omega.contextMenu.attach(mockWC);
-      omega.contextMenu.attach(mockWC); // second call should be a no-op
-      return { calls };
-    }), ({ calls }) => {
-      assert.strictEqual(calls.length, 1);
-      assert.strictEqual(calls[0], 'context-menu');
+      const { webContents } = win;
+      const before = webContents.listenerCount('context-menu');
+      omega.contextMenu.attach(webContents);
+      omega.contextMenu.attach(webContents); // second call should be a no-op
+      return { before, after: webContents.listenerCount('context-menu') };
+    }), ({ before, after }) => {
+      assert.strictEqual(before, 0);
+      assert.strictEqual(after, 1);
     });
 
     test('menu.useDefaults() ships id-tagged items (cut, copy, paste, ...)', step(() => {

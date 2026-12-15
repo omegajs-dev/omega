@@ -71,13 +71,14 @@ function isLegacy(brandRoot) {
  *
  * @param {string} brandRoot - The brand root.
  * @param {string[]} paths - Brand-relative paths.
+ * @param {object} options - `env`, the environment git runs in and is found on.
  * @returns {Set<string>} The ignored ones.
  */
-function ignoredPaths(brandRoot, paths) {
+function ignoredPaths(brandRoot, paths, { env }) {
   if (paths.length === 0) return new Set();
 
   // Exit 0 prints the ignored paths; 1 means none is, 128 no work tree, and no git reads no rule
-  const result = spawnSync('git', ['check-ignore', '--', ...paths], { cwd: brandRoot, encoding: 'utf8' });
+  const result = spawnSync('git', ['check-ignore', '--', ...paths], { cwd: brandRoot, encoding: 'utf8', env });
   return new Set(result.status === 0 ? result.stdout.split('\n').filter(Boolean) : []);
 }
 
@@ -103,9 +104,10 @@ function uninstalled(dir) {
  *
  * @param {string} brandRoot - The brand root.
  * @param {object} brand - The loadBrand() answer.
+ * @param {object} options - `env`, as ignoredPaths takes it.
  * @returns {{ answers: object|null, missing: { files: string[], targets: string[], config: string[], install: string[] } }}
  */
-function brandGaps(brandRoot, brand) {
+function brandGaps(brandRoot, brand, { env }) {
   const missing = { files: [], targets: [], config: [], install: [] };
   missing.config.push(...(brand.configError ? [brand.configError] : []), ...brand.configErrors);
 
@@ -126,7 +128,7 @@ function brandGaps(brandRoot, brand) {
   const absent = missing.targets.map((name) => `targets/${name}`);
   const gone = buildScaffoldPlan(answers).map((file) => file.path)
     .filter((relative) => !exists(relative) && !absent.some((dir) => isInside(dir, relative)));
-  const ignored = ignoredPaths(brandRoot, gone);
+  const ignored = ignoredPaths(brandRoot, gone, { env });
   missing.files = gone.filter((relative) => !ignored.has(relative));
 
   const manifestDirs = [brandRoot, ...answers.targets.filter((entry) => !missing.targets.includes(entry.name)).map((entry) => path.join(brandRoot, 'targets', entry.name))];
@@ -143,12 +145,13 @@ function brandGaps(brandRoot, brand) {
  *
  * @param {string} brandRoot - The brand root.
  * @param {object} config - The loaded brand config.
+ * @param {object} options - `env`, the environment the cascade loads into and is judged on.
  * @returns {Array<{ key: string, service: string, optional: boolean }>}
  */
-function missingEnv(brandRoot, config) {
-  loadEnvRoots([brandRoot, resolveCompany(brandRoot).dir], { environment: 'production' });
+function missingEnv(brandRoot, config, { env }) {
+  loadEnvRoots([brandRoot, resolveCompany(brandRoot, undefined, { env }).dir], { environment: 'production', env });
   const inputs = {};
-  return missingEnvKeys(config, process.env, { verb: 'manage' }).map(({ key, service }) => {
+  return missingEnvKeys(config, env, { verb: 'manage' }).map(({ key, service }) => {
     inputs[service] ||= serviceInputs(service);
     const row = inputs[service].find((input) => input.name === key);
     return { key, service, optional: row.gates === false };
@@ -169,15 +172,16 @@ function brandNext(missing) {
 
 /**
  * The state of the folder at `cwd`. Reads only: the one side effect is the
- * brand's env cascade loaded into process.env, the same load manage makes.
+ * brand's env cascade loaded into `env`, the same load manage makes.
  * The brand load skips its machine registry line.
  *
  * @param {string} cwd - The folder to judge.
  * @param {object} [options]
  * @param {function} [options.execFn] - The machine-tool probe (test seam)
+ * @param {object} [options.env] - The environment judged, and each tool is found on (default: process.env)
  * @returns {{ state: string, brandRoot: string|null, inTarget: string|null, brand: { id: string, name: string }|null, targets: Array<{ name: string, type: string }>, missing: { files: string[], targets: string[], config: string[], install: string[], env: Array<{ key: string, service: string, optional: boolean }>, tools: string[] }, next: string }}
  */
-function brandState(cwd, { execFn } = {}) {
+function brandState(cwd, { execFn, env = process.env } = {}) {
   const dir = path.resolve(cwd);
   const brandRoot = resolveBrandRoot(dir);
   const report = (state, fields = {}) => ({
@@ -201,19 +205,19 @@ function brandState(cwd, { execFn } = {}) {
 
   if (isLegacy(brandRoot)) return report('legacy', { inTarget });
 
-  const brand = loadBrand(brandRoot, { record: false });
-  const { answers, missing } = brandGaps(brandRoot, brand);
+  const brand = loadBrand(brandRoot, { record: false, env });
+  const { answers, missing } = brandGaps(brandRoot, brand, { env });
   const gaps = Object.values(missing).some((list) => list.length > 0);
   // Keys for going live are listed, but a brand runs locally without them: they never make it half-done.
   // Nor does a missing machine tool: `npm start` skips the target that needs it and boots the rest
-  const env = answers ? missingEnv(brandRoot, brand.config) : [];
-  const tools = answers ? [...new Set(missingMachineTools(answers.targets, { execFn }).map((miss) => miss.name))] : [];
+  const keys = answers ? missingEnv(brandRoot, brand.config, { env }) : [];
+  const tools = answers ? [...new Set(missingMachineTools(answers.targets, { execFn, env }).map((miss) => miss.name))] : [];
 
   return report(gaps ? 'half-done' : 'brand', {
     inTarget,
     brand: answers ? { id: answers.id, name: answers.name } : null,
     targets: answers ? answers.targets.map((entry) => ({ name: entry.name, type: entry.type })) : [],
-    missing: { ...missing, env, tools },
+    missing: { ...missing, env: keys, tools },
     next: brandNext(missing),
   });
 }

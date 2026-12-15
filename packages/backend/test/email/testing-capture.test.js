@@ -11,39 +11,44 @@
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
+const { isCapturing } = require('../../dist/omega/libraries/capture-gate.js');
 const capture = require('../../dist/test/utils/email-capture.js');
 const { TEMP_DIR_NAME } = require('../../dist/test/utils/test-mode-file.js');
 const assert = require('node:assert/strict');
-const { describe, test, emulator, withEnv, mkTmp } = require('@omega.js/backend/test');
+const { describe, test, emulator, ownEnv, mkTmp } = require('@omega.js/backend/test');
+const { Omega } = require('../../dist/omega/index.js');
+const { ownOmega, ownContext } = require('../lib/_own-omega.js');
 
-// A stand-in project root for the store tests, so they never disturb the real
+// A project root of the store tests' own, so they never disturb the real
 // project's `.temp/` (which the mailer case below uses for real).
 const SCRATCH_DIR = mkTmp('_test-omega-email-capture-');
-const scratchOmega = () => ({ cwd: path.join(SCRATCH_DIR, 'dist') });
+const scratchOmega = () => ownOmega({ cwd: path.join(SCRATCH_DIR, 'dist') });
 
-/** A testing ctx, and its extended twin */
-const testingCtx = { isTesting: () => true };
-const productionCtx = { isTesting: () => false };
+/** A ctx on a testing instance, and on a production one */
+const { ctx: testingCtx } = ownContext(ownOmega());
+const { ctx: productionCtx } = ownContext(ownOmega({ env: { OMEGA_ENVIRONMENT: 'production', GCLOUD_PROJECT: undefined } }));
 
 describe('Testing-mode email capture: the sink that stands in for SendGrid', () => {
-  test('testing-mode captures, extended mode and production do not', () => withEnv(['TEST_EXTENDED_MODE'], () => {
-    assert.strictEqual(capture.isCapturing(testingCtx), true, 'a testing send is captured');
-    assert.strictEqual(capture.isCapturing(productionCtx), false, 'a production send is delivered');
+  test('testing-mode captures, extended mode and production do not', () => {
+    const env = ownEnv(['TEST_EXTENDED_MODE']);
+
+    assert.strictEqual(isCapturing(testingCtx, { env }), true, 'a testing send is captured');
+    assert.strictEqual(isCapturing(productionCtx, { env }), false, 'a production send is delivered');
 
     // The lane that deliberately sends real mail is untouched by the capture.
-    withEnv({ TEST_EXTENDED_MODE: 'true' }, () => {
-      assert.strictEqual(capture.isCapturing(testingCtx), false, 'extended mode still delivers');
-    });
+    env.TEST_EXTENDED_MODE = 'true';
+    assert.strictEqual(isCapturing(testingCtx, { env }), false, 'extended mode still delivers');
 
     // Read per call, never cached: the test command flips this on a RUNNING
     // emulator through .temp/test-mode.json.
-    assert.strictEqual(capture.isCapturing(testingCtx), true, 'and flips back within the same process');
+    delete env.TEST_EXTENDED_MODE;
+    assert.strictEqual(isCapturing(testingCtx, { env }), true, 'and flips back within the same process');
 
     // The one direction a fallback must never take: a ctx that cannot answer
     // would read as "not testing", which hands a test's email to SendGrid.
-    assert.throws(() => capture.isCapturing({}), { message: /no isTesting/ }, 'a ctx that cannot answer fails loudly');
-    assert.throws(() => capture.isCapturing(null), { message: /no isTesting/ }, 'and so does no ctx at all');
-  }));
+    assert.throws(() => isCapturing({}, { env }), { message: /no isTesting/ }, 'a ctx that cannot answer fails loudly');
+    assert.throws(() => isCapturing(null, { env }), { message: /no isTesting/ }, 'and so does no ctx at all');
+  });
 
   test('the store sits beside the test-mode file, one project up from the staged tree', () => {
     const omega = scratchOmega();
@@ -54,7 +59,7 @@ describe('Testing-mode email capture: the sink that stands in for SendGrid', () 
     assert.strictEqual(capture.resolveProjectDir(omega), SCRATCH_DIR, 'the project root is the parent of omega.cwd');
     assert.strictEqual(capture.getCaptureFilePath(SCRATCH_DIR), path.join(SCRATCH_DIR, TEMP_DIR_NAME, capture.CAPTURE_FILENAME), 'and the store lives in the same .temp/ as test-mode.json');
 
-    assert.throws(() => capture.resolveProjectDir({}), { message: /omega\.cwd is unset/ }, 'a omega that never booted fails loudly rather than writing to some other directory');
+    assert.throws(() => capture.resolveProjectDir(new Omega()), { message: /omega\.cwd is unset/ }, 'an omega that never booted fails loudly rather than writing to some other directory');
   });
 
   test('records round-trip through the store, in send order, and clear empties it', () => {

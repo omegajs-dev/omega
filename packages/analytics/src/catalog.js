@@ -1,69 +1,14 @@
 /**
- * The event catalog — the SSOT for every analytics event OMEGA fires
- * ([#328](https://github.com/Omega-JS-Stack/omega/issues/328) §Architecture,
- * built by [#382](https://github.com/Omega-JS-Stack/omega/issues/382)).
- *
- * ONE entry per canonical event. Callers only ever speak canonical names and
- * canonical params; each adapter translates into its provider's own dialect,
- * because there is no unified cross-provider signature (Ian's constraint).
- *
- * MANDATORY BEFORE ANY EDIT BELOW (Ian 2026-08-27): every provider `name`,
- * `kind` and param shape in this file is checked LIVE against the platform's
- * own specification, never from memory. Open all six, read the event you are
- * touching, and confirm the name is spelled as the platform spells it, that
- * `kind: 'standard'` only claims an event the platform lists, and that the
- * shaper sends the parameters the platform documents for that event:
+ * The event catalog: the SSOT for every analytics event OMEGA fires, one entry per event.
+ * Every entry key, and the rest of the contract: docs/shared/analytics.md § The catalog contract.
+ * MANDATORY BEFORE ANY EDIT BELOW: check the event's `name`, `kind` and params LIVE against
+ * these specs, never from memory. A platform renames and retires events.
  *   GA4        https://support.google.com/analytics/answer/9267735
  *   Meta       https://www.facebook.com/business/help/402791146561655
  *   Meta pixel https://developers.facebook.com/docs/meta-pixel/reference
  *   TikTok     https://ads.tiktok.com/help/article/standard-events-parameters
  *   TikTok 2.0 https://business-api.tiktok.com/portal/docs?id=1771100865818625
- *   GA4 dedupe https://support.google.com/analytics/answer/12313109
- * A platform renames and retires events (TikTok retired CompletePayment for
- * Purchase); a mapping that was right when written can be wrong today. The
- * last link is the one that binds a PARAM rather than a name: GA4
- * deduplicates `purchase` on `transaction_id`, so a money event's id is one
- * CHARGE's ([#656](https://github.com/Omega-JS-Stack/omega/issues/656)).
- *
- * Entry shape:
- *   params     — the canonical param contract, documentation for callers.
- *                Drawn from the EXISTING call sites so a rewired site sends
- *                what it sends today.
- *   placement  — 'client' | 'server' | 'both'. Money and account truth fire
- *                server-side, UI actions client-side, signup both.
- *   providers  — per-provider mapping. A provider ABSENT from this object has
- *                no mapping: the adapter returns null and the facade logs the
- *                dev skip. Each mapping carries:
- *                  name — the provider's NATIVE event name
- *                  kind — 'standard' (the platform defines this event) or
- *                         'custom' (a deliberate custom event; the provider
- *                         fires its custom-event mechanism)
- *                  map  — OPTIONAL (params, context) => payload, only where
- *                         the provider's shape genuinely differs. Default is
- *                         pass-through.
- *                  method — OPTIONAL, browser only: the provider's own PIXEL
- *                         METHOD to call instead of its tracked-event command,
- *                         for the one signal a platform manages itself rather
- *                         than exposing as a trackable name (TikTok's
- *                         `ttq.page()`). The name and kind stay declared for the
- *                         catalog and the fire log; the transport calls the
- *                         method, with no name and no payload.
- *                  actionSource — OPTIONAL, Meta only: the `action_source` this
- *                         event's SERVER fire carries instead of the sender's
- *                         default `website`. Meta requires the field and makes
- *                         its accuracy a term of use, and its enum names the
- *                         case itself: `system_generated`, "for example, a
- *                         subscription renewal that's set to auto-pay each
- *                         month". A charge a card takes on its own had nobody
- *                         on a website to claim
- *                         ([#498](https://github.com/Omega-JS-Stack/omega/issues/498)).
- *
- * The canonical param vocabulary is GA4-flavoured (flat params plus an `items`
- * array), because that is what the live call sites and the backend's payment
- * webhook already build — so GA4 is pass-through and the maps live where the
- * other two platforms genuinely disagree: their commerce vocabulary (both spell
- * a cart as `content_ids` + `contents`, but the contents OBJECT is each
- * platform's own) and Search's `search_string`.
+ *   GA4 dedupe https://support.google.com/analytics/answer/12313109 (`transaction_id` is one CHARGE's)
  */
 
 // Drop keys a caller did not supply — a provider payload carrying
@@ -80,15 +25,10 @@ function compact(payload) {
 
 // ─── Shared provider shapers ────────────────────────────────────────────────
 
-// Meta's commerce vocabulary: content_ids + contents + num_items instead of
-// GA4's items[]. BOTH id carriers ride, because Meta accepts either and its
-// pixel reference asks for "contents or content_ids" on Purchase and Search
-// (plain `contents` on AddToCart) for Advantage+ catalog ads: the priced
-// objects are what a catalog campaign can match on
-// ([#498](https://github.com/Omega-JS-Stack/omega/issues/498)). The object's
-// field names are Meta's own (`id`, `quantity`, `item_price`), never GA4's;
-// `delivery_category` is the fourth and belongs to physical fulfilment, which a
-// subscription has none of.
+// Meta's commerce vocabulary: content_ids + contents + num_items instead of GA4's
+// items[]. BOTH id carriers ride: Meta accepts either, and the priced objects are what a
+// catalog campaign can match on. The object's field names are Meta's own (`id`,
+// `quantity`, `item_price`), never GA4's.
 function metaCommerce(params) {
   const items = Array.isArray(params.items) ? params.items : [];
 
@@ -118,22 +58,10 @@ function metaCommerce(params) {
   });
 }
 
-// TikTok's commerce vocabulary: a `contents` ARRAY of product objects, plus the
-// order's own content_type/value/currency. The pixel reference documents exactly
-// this shape — `ttq.track('AddToCart', { contents: [{ content_id, content_name,
-// quantity, price }], content_type: 'product', value, currency })`, with
-// `contents` "a list of content objects that represent relevant products in a
-// web event with product information" — and the flat single-item
-// `content_id`/`price`/`quantity` this sent before appears nowhere in it
-// ([#652](https://github.com/Omega-JS-Stack/omega/issues/652)).
-//
-// Events API 2.0 documents `content_ids` BESIDE `contents` in the same
-// `properties` object, and TikTok's standard-events page recommends `content_ids`
-// on every commerce event it lists, so both ride, as they do on Meta's half
-// ([#498](https://github.com/Omega-JS-Stack/omega/issues/498)). `content_type`
-// stays where 2.0 documents it, at the properties level: the per-item
-// `content_type` of the older Pixel SDK model is not in 2.0's contents object,
-// whose fields are price, content_id, content_name, content_category and brand.
+// TikTok's commerce vocabulary: a `contents` ARRAY of product objects beside
+// `content_ids`, which its standard-events page recommends on every commerce event.
+// `content_type` sits at the properties level, where Events API 2.0 documents it: the
+// per-item one belongs to the older Pixel SDK model.
 function tiktokCommerce(params) {
   const items = Array.isArray(params.items) ? params.items : [];
 
@@ -154,30 +82,22 @@ function tiktokCommerce(params) {
   });
 }
 
-// A churn moment's ad-platform half: an EXCLUSION-AUDIENCE signal, never money
-// ([#415](https://github.com/Omega-JS-Stack/omega/issues/415)). Neither platform
-// can subtract revenue, so a cancellation or a refund carrying its amount would
-// ADD to the return their ads manager reports — the exact opposite of the truth.
-// `value: 0` is the honest number on that side; GA4 keeps the real one, where a
-// refund is a standard event the revenue report knows how to net.
+// A churn moment's ad-platform half: an EXCLUSION-AUDIENCE signal, never money. Neither
+// platform can subtract revenue, so a cancellation or a refund carrying its amount would
+// ADD to the return their ads manager reports. GA4 keeps the real value and nets it.
 function metaAudienceSignal(params) {
-  // `contents` comes off whole: its `item_price` IS the amount, and Meta's
-  // object requires `id` + `quantity`, so a stripped one would be a malformed
-  // object rather than a quieter signal. `content_ids` already names the plan,
-  // which is the entire content of an exclusion audience
-  // ([#498](https://github.com/Omega-JS-Stack/omega/issues/498)).
+  // `contents` comes off whole: its `item_price` IS the amount, and Meta's object
+  // requires `id` + `quantity`, so a stripped one would be malformed. `content_ids`
+  // already names the plan, which is all an exclusion audience needs.
   const { contents, ...signal } = metaCommerce(params);
 
   return { ...signal, value: 0 };
 }
 
 function tiktokAudienceSignal(params) {
-  // TikTok's per-item `price` and `quantity` come off with the value: zeroing
-  // one field while the amount rides inside `contents` is not a zero-value
-  // signal. Meta's signal drops its own `contents` outright for the same reason,
-  // and TikTok's array stays because it is that platform's only id carrier
-  // besides `content_ids`. What is left is who and which plan, which is the
-  // whole point of the audience.
+  // TikTok's per-item `price` and `quantity` come off with the value: zeroing one field
+  // while the amount rides inside `contents` is not a zero-value signal. What is left
+  // is who and which plan, which is the whole point of the audience.
   const signal = tiktokCommerce(params);
 
   return compact({
@@ -271,24 +191,19 @@ const CATALOG = {
     },
   },
 
-  // Every platform hears the page view through THIS entry
-  // ([#409](https://github.com/Omega-JS-Stack/omega/issues/409)): the web
-  // loader's raw `fbq('track', 'PageView')` and `ttq.page()` at pixel init are
-  // retired, so a page view walks the same consent gate and the same catalog as
-  // every other event. Pass-through: a page's own params are all any of them
-  // wants, and each pixel reads the URL itself when a fire carries none.
+  // Every platform hears the page view through THIS entry, never a raw pixel call, so it
+  // walks the same consent gate as every other event. Pass-through: each pixel reads the
+  // URL itself when a fire carries none.
   page_view: {
     params: ['page_path', 'page_title', 'page_location'],
     placement: 'client',
     providers: {
       google: { name: 'page_view', kind: 'standard' },
       meta: { name: 'PageView', kind: 'standard' },
-      // TikTok's page view is a pixel METHOD it manages itself (`ttq.page()`),
-      // not a name in its trackable set — `ttq.track('Pageview')` appears
-      // nowhere in TikTok's documented surface, and sending it would risk a
-      // Pageview metric that silently reads zero. So the mapping names the
-      // METHOD and the browser transport calls exactly that; the name and the
-      // honest `custom` kind stay for the catalog and the fire log.
+      // TikTok's page view is a pixel METHOD it manages itself (`ttq.page()`).
+      // `ttq.track('Pageview')` is not in its documented surface and would risk a
+      // Pageview metric that silently reads zero. The transport calls the method; the
+      // name and the `custom` kind stay for the catalog and the fire log.
       tiktok: { name: 'Pageview', kind: 'custom', method: 'page' },
     },
   },
@@ -315,11 +230,8 @@ const CATALOG = {
     },
   },
 
-  // The pricing page's monthly/yearly switch. Both platforms define ViewContent
-  // as a PAGE or product view (Meta: "a visit to a web page you care about";
-  // TikTok: "when a visitor views a specific page") and a toggle is neither, so
-  // all three read it as the custom event it is
-  // ([#652](https://github.com/Omega-JS-Stack/omega/issues/652)).
+  // The pricing page's monthly/yearly switch. Both platforms define ViewContent as a
+  // PAGE or product view and a toggle is neither, so all three hear a custom event.
   pricing_toggle: {
     params: ['billing_type'],
     placement: 'client',
@@ -362,15 +274,10 @@ const CATALOG = {
 
   // ─── Commerce (server truth) ───
 
-  // Server is the truth: the backend's payment webhook owns the revenue. The
-  // BROWSER half is the retargeting signal the ad platforms need
-  // ([#386](https://github.com/Omega-JS-Stack/omega/issues/386)) — and GA4's
-  // too, since GA4 deduplicates `purchase` on `transaction_id`: both halves
-  // name the ORDER, so the browser adds the session, the campaign and the
-  // client id, and GA4 still counts one purchase
-  // ([#656](https://github.com/Omega-JS-Stack/omega/issues/656)). All three
-  // carry the same `<canonical>.<order id>` dedupe id for the two platforms
-  // that key on one.
+  // The backend's payment webhook owns the revenue; the BROWSER half adds the retargeting
+  // signal and GA4's session and campaign. Both halves name the ORDER, as `transaction_id`
+  // for GA4 and as the `<canonical>.<order id>` event id for the ad platforms, so each
+  // counts one purchase: docs/shared/analytics.md § The placement rule.
   purchase: {
     params: COMMERCE_PARAMS,
     placement: 'both',
@@ -384,17 +291,10 @@ const CATALOG = {
     },
   },
 
-  // A trial checkout's own conversion, and the SECOND event with a browser half
-  // ([#654](https://github.com/Omega-JS-Stack/omega/issues/654)): the
-  // confirmation page fired `purchase` for every checkout, so a $0 trial sent a
-  // browser Purchase beside this trial_start. The names, not the amounts, were
-  // the defect — two different event names never deduplicate, so each platform
-  // counted the pair as two conversions. The browser half is meta + tiktok —
-  // GA4's trial_start is a custom event the server owns outright, and there is
-  // no revenue for GA4 to deduplicate here.
-  //
-  // Value 0 on both platforms: a trial charges nothing, and both spell that out
-  // (Meta `fbq('track', 'StartTrial', { value: '0.00', currency: 'USD' })`).
+  // A trial checkout's own conversion, at value 0. Its browser half fires this name and
+  // never `purchase`: two different event names never deduplicate, so each platform would
+  // count two conversions. That half is Meta and TikTok only, since GA4's trial_start is
+  // a custom event with no dedupe, owned by the server.
   trial_start: {
     params: COMMERCE_PARAMS,
     placement: 'both',
@@ -409,17 +309,10 @@ const CATALOG = {
     },
   },
 
-  // The FIRST real charge after a trial — the funnel step the generic renewal
-  // branch used to swallow, which made a conversion indistinguishable from a
-  // routine renewal ([#407](https://github.com/Omega-JS-Stack/omega/issues/407)).
-  //
-  // GA4 hears its standard `purchase`, because this is where the money finally
-  // moves and revenue belongs in the revenue report; the pair `is_trial: true` +
-  // `is_recurring: false` is what marks it inside that stream, so the conversion
-  // is still countable on its own. The ad platforms already heard `StartTrial`
-  // at trial start, and every REAL CHARGE is a Purchase to both of them — the
-  // one event each documents `value` + `currency` for (Ian's money-event table,
-  // [#652](https://github.com/Omega-JS-Stack/omega/issues/652)).
+  // The FIRST real charge after a trial. Every REAL CHARGE is a purchase to all three
+  // platforms, so revenue lands in the revenue report; the pair `is_trial: true` +
+  // `is_recurring: false` marks it in GA4's stream, so the conversion is still countable
+  // on its own.
   trial_convert: {
     params: COMMERCE_PARAMS,
     placement: 'server',
@@ -430,12 +323,9 @@ const CATALOG = {
     },
   },
 
-  // The other end of the same funnel: a trial that ended without ever paying.
-  // GA4-only, and DELIBERATELY out of the exclusion lane the two entries below
-  // joined ([#415](https://github.com/Omega-JS-Stack/omega/issues/415)): a
-  // lapsed trialist is a win-back audience worth RETARGETING, not somebody to
-  // stop showing ads to. An ad platform optimizes toward conversions, so the
-  // failure itself buys nothing either.
+  // The other end of the same funnel: a trial that ended without ever paying. GA4-only,
+  // and DELIBERATELY out of the exclusion lane of the two entries below: a lapsed
+  // trialist is a win-back audience worth RETARGETING, not somebody to hide ads from.
   trial_lapse: {
     params: COMMERCE_PARAMS,
     placement: 'server',
@@ -492,14 +382,10 @@ const CATALOG = {
     },
   },
 
-  // A renewal and a recovered payment are CHARGES, so both ad platforms hear
-  // Purchase for the real amount. Neither is a Subscribe: Meta defines that as
-  // "the START of a paid subscription", and month two starts nothing — the
-  // mapping counted a new subscriber every month
-  // ([#652](https://github.com/Omega-JS-Stack/omega/issues/652)). GA4 keeps its
-  // standard `purchase` with `is_recurring`, and its `transaction_id` is THIS
-  // charge's, never the subscription's, or GA4 dedupes every renewal after the
-  // first away ([#656](https://github.com/Omega-JS-Stack/omega/issues/656)).
+  // A renewal and a recovered payment are CHARGES, so both ad platforms hear Purchase for
+  // the real amount. Neither is a Subscribe, which Meta defines as the START of a paid
+  // subscription. The `transaction_id` is THIS charge's, never the subscription's, or GA4
+  // dedupes every renewal after the first away.
   subscription_renew: {
     params: COMMERCE_PARAMS,
     placement: 'server',
@@ -522,11 +408,9 @@ const CATALOG = {
 
   // ─── Engagement ───
 
-  // Meta's Lead is exactly this ("a submission of information by a customer with
-  // the understanding that they may be contacted at a later date"), and TikTok's
-  // SubmitForm is the standard event for a form; its Contact means "when a
-  // visitor contacts you", which a lead form is not
-  // ([#652](https://github.com/Omega-JS-Stack/omega/issues/652)).
+  // Meta's Lead is exactly this ("a submission of information by a customer with the
+  // understanding that they may be contacted at a later date"), and TikTok's SubmitForm is
+  // the standard event for a form; its Contact means "when a visitor contacts you".
   generate_lead: {
     params: ['lead_source', 'subject'],
     placement: 'client',
@@ -569,11 +453,9 @@ const CATALOG = {
     },
   },
 
-  // Meta's SubmitApplication is "an application for a product, service or
-  // program you offer... a credit card, educational program or job" — feedback
-  // applies for nothing, so Meta hears a custom event. TikTok's SubmitForm
-  // ("when a visitor submits a form") fits as it stands
-  // ([#652](https://github.com/Omega-JS-Stack/omega/issues/652)).
+  // Meta's SubmitApplication is an application for a product, service or program, and
+  // feedback applies for nothing, so Meta hears a custom event. TikTok's SubmitForm
+  // ("when a visitor submits a form") fits as it stands.
   feedback_submit: {
     params: ['feedback_rating'],
     placement: 'client',
@@ -666,10 +548,8 @@ const CATALOG = {
 
   // ─── Exit popup ───
 
-  // The popup trio, all custom on both ad platforms
-  // ([#652](https://github.com/Omega-JS-Stack/omega/issues/652)): a popup is not
-  // a page view (TikTok's ViewContent is "when a visitor views a specific
-  // page"), a click is not Meta's Lead ("a submission of information"), and
+  // The popup trio, all custom on both ad platforms: a popup is not a page view (TikTok's
+  // ViewContent), a click is not Meta's Lead ("a submission of information"), and
   // ClickButton is not on TikTok's standard list at all.
   exit_popup_show: {
     params: ['event_category', 'event_label', 'page_path'],

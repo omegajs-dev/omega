@@ -35,10 +35,10 @@ async function flushEmulatorFirestore(admin) {
  * GCLOUD_PROJECT must AGREE with it (the runner host seeds both from one id), and
  * a disagreement or nothing to resolve throws rather than report a wipe that never happened.
  * @param {object} [admin] - Firebase admin instance (its default app names the project).
- * @param {object} [env] - Environment to read GCLOUD_PROJECT from (defaults to process.env).
+ * @param {object} [options] - `options.env` is read for GCLOUD_PROJECT (default `process.env`).
  * @returns {string} The project id to clear.
  */
-function resolveWipeProjectId(admin, env) {
+function resolveWipeProjectId(admin, { env = process.env } = {}) {
   let fromAdmin = null;
   try {
     fromAdmin = admin.app().options.projectId || null;
@@ -46,7 +46,7 @@ function resolveWipeProjectId(admin, env) {
     fromAdmin = null; // No admin, or no default app: the env is the only source left.
   }
 
-  const fromEnv = (env || process.env).GCLOUD_PROJECT || null;
+  const fromEnv = env.GCLOUD_PROJECT || null;
 
   if (fromAdmin && fromEnv && fromAdmin !== fromEnv) {
     throw new Error(`Refusing to wipe: GCLOUD_PROJECT is "${fromEnv}" but this process reads and writes project "${fromAdmin}"; clearing "${fromEnv}" would report success while every account survives`);

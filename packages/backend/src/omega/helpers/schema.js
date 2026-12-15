@@ -2,30 +2,13 @@
  * The ONE request-schema adapter: a route's schema file returns a plain field
  * declaration, and this turns it into a zod schema and validates with it.
  *
- * A declaration maps each input key to a field:
- *
- *   {
- *     name:    { type: 'string', required: true, clean: /[<>]/g, max: 80 },
- *     limit:   { type: 'number', default: 10, min: 1, max: 100 },
- *     tags:    { type: 'array', of: { type: 'string', max: 20 }, default: [], max: 5 },
- *     address: { type: 'object', fields: { zip: { type: 'string', pattern: /^\d{5}$/ } } },
- *     mode:    { type: 'string', enum: ['quick', 'full'], default: 'quick' },
- *     id:      { type: 'string', path: true },
- *     total:   { type: 'number', value: 0 },
- *   }
+ *   { limit: { type: 'number', default: 10, min: 1, max: 100 } }
  *
  * The declaration stays a plain object until it gets here, so a schema function
  * can split it on any request fact (`fields.limit.max = 200`) before zod sees it.
- *
- * Each field is a z.preprocess() pipe. The preprocess RESOLVES the value, and
- * defaults coerce and never reject: the sent value (or the default) is forced
- * to a single `type`, a value matching none of a type LIST takes the default,
- * numbers clamp to min/max, strings and arrays truncate at max, a forced
- * `value` wins, then `clean` runs. The preprocess also raises the refusals
- * (a missing `required` field; an out-of-list `enum` or a `pattern` miss on a
- * SENT value; a string or array shorter than `min`), and zod validates the
- * resolved shape underneath: its type, nested `fields` (unknown keys strip),
- * array items through `of`.
+ * Each field is a z.preprocess() pipe: the preprocess coerces the value and raises
+ * the refusals, then zod validates the resolved shape underneath. The whole field
+ * vocabulary: docs/backend/schemas.md.
  */
 const { z } = require('zod');
 const _ = require('lodash');
@@ -124,12 +107,10 @@ function fieldSchema(field, where, top) {
   return z.preprocess((raw, zctx) => resolveField(raw, field, zctx), shapeOf(field, where));
 }
 
-// The zod shape a resolved value must have. A single string, boolean or array
-// always resolves to its type, and an object with `fields` to an object. A
-// number, an open object and a type list can resolve to the author's default
-// as written (the fallback for a non-finite number, a non-object, a list
-// miss), so they also admit null and undefined. A key-absent optional would
-// silence the preprocess refusals, hence a union and never .optional().
+// The zod shape a resolved value must have. A number, an open object and a type
+// list can fall back to the author's default as written, so they also admit null
+// and undefined. A union, never .optional(): a key-absent optional would silence
+// the preprocess refusals.
 function shapeOf(field, where) {
   const types = [].concat(field.type);
   const bases = types.map((type) => baseSchema(type, field, where));

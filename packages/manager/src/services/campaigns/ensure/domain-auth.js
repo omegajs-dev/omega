@@ -74,6 +74,7 @@ module.exports = async function ensureDomainAuth(context) {
       intervalMs: 10000,
       message: 'Validating domain authentication (waiting for DNS propagation)',
       indent: '      ',
+      env: options.env,
     });
     valid = result.success;
   }

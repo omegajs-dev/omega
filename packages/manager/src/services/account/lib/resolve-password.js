@@ -1,22 +1,12 @@
 /**
- * Per-account password resolution — the owner-controlled channels, strongest
- * first (brand-account provisioning ownership, Ian 2026-07-10):
+ * Per-account password resolution, strongest channel first:
  *
- *   1. env    — OMEGA_ACCOUNT_PASSWORD__<EMAIL> (email uppercased, runs of
- *               non-alphanumerics → _), e.g. support@acme.com →
- *               OMEGA_ACCOUNT_PASSWORD__SUPPORT_ACME_COM. Rides the D15
- *               cascade, so a fixed password can live in the brand or
- *               company .env.
- *   2. hook   — config/hooks/account/password.js (brand root, else company
- *               root via the company stamp): ({ email, domain, apex, brand })
- *               → password. A company-wide formula lives in the OWNER'S tree,
- *               never in framework source. A broken hook throws — an owner
- *               who wrote one never gets silent fallback.
- *   3. seed   — derivePassword(ACCOUNT_PASSWORD_SEED, email, domain), the
- *               generated default. The seed is resolved LAZILY: only when
- *               some account actually falls through to this channel does it
- *               get generated + persisted to the brand .env — a brand fully
- *               covered by env/hook never grows a seed.
+ *   1. env:  OMEGA_ACCOUNT_PASSWORD__SUPPORT_ACME_COM pins support@acme.com,
+ *            from the brand or the company .env.
+ *   2. hook: config/hooks/account/password.js, in the brand or its company. A
+ *            broken hook throws: an owner who wrote one never gets a fallback.
+ *   3. seed: derived from ACCOUNT_PASSWORD_SEED, which is generated LAZILY, so a
+ *            brand fully covered by the other two never grows one.
  */
 const { randomBytes } = require('node:crypto');
 const chalk = require('chalk').default;
@@ -51,25 +41,24 @@ function passwordEnvVar(email) {
  * @param {string} spec.domain - Brand domain (hook context + seed derivation)
  * @param {Object} spec.brand - brandConfig.brand (hook context: id, name, url)
  * @param {boolean} spec.dryRun - Dry runs never generate/persist a seed
+ * @param {Object} [spec.env] - The env object the pins and the seed are read from, and a new seed lands in (default `process.env`)
  * @returns {(email: string) => Promise<{ password: string|null, source: string|null }>}
- *   password null only in a dry run that fell through to a not-yet-existing
- *   seed (the caller's "seed pending" path); source is 'env <VAR>',
- *   'hook <file>', or 'seed'.
+ *   password is null only in a dry run whose seed does not exist yet
  */
-function createPasswordResolver({ brandRoot, domain, brand, dryRun }) {
+function createPasswordResolver({ brandRoot, domain, brand, dryRun, env = process.env }) {
   let hook; // undefined = not looked up yet; null = no hook file
   let seed; // undefined = not resolved yet; null = dry run without one
 
   return async function resolvePassword(email) {
     // 1. Explicit env pin
     const envVar = passwordEnvVar(email);
-    if (process.env[envVar]) {
-      return { password: process.env[envVar], source: `env ${envVar}` };
+    if (env[envVar]) {
+      return { password: env[envVar], source: `env ${envVar}` };
     }
 
     // 2. Owner hook (loaded once; a broken hook throws out of the service)
     if (hook === undefined) {
-      hook = loadHook(brandRoot, HOOK_POINT);
+      hook = loadHook(brandRoot, HOOK_POINT, { env });
     }
     if (hook) {
       const password = await hook.fn({ email, domain, apex: getApexDomain(domain), brand });
@@ -81,14 +70,14 @@ function createPasswordResolver({ brandRoot, domain, brand, dryRun }) {
 
     // 3. Seed derivation — the seed materializes on first need
     if (seed === undefined) {
-      seed = process.env.ACCOUNT_PASSWORD_SEED || null;
+      seed = env.ACCOUNT_PASSWORD_SEED || null;
 
       if (!seed && dryRun) {
         console.log(`      ${chalk.cyan('[DRY RUN]')} Would generate ACCOUNT_PASSWORD_SEED and save it to the brand .env`);
       } else if (!seed) {
         seed = randomBytes(24).toString('base64url');
         writeEnvValue(brandRoot, 'ACCOUNT_PASSWORD_SEED', seed);
-        process.env.ACCOUNT_PASSWORD_SEED = seed;
+        env.ACCOUNT_PASSWORD_SEED = seed;
         console.log(`      ${chalk.green('✓')} Generated ACCOUNT_PASSWORD_SEED and saved to the brand .env`);
       }
     }

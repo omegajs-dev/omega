@@ -2,7 +2,7 @@
 // copied to a temp dir and staged so every writing op has work to plan, hashes
 // identically before and after the walk. Real files, the real runner.
 
-require('@omega.js/devkit/test/temp-home');
+require('../../lib/machine-floor.js');
 
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/devkit/test');
@@ -68,17 +68,17 @@ function treeHash(root) {
 }
 
 describe('workspace-dry-run', () => {
-  test('a dry-run workspace walk plans every write and leaves the brand tree byte-identical', async (t) => {
+  test('a dry-run workspace walk plans every write and leaves the brand tree byte-identical', async () => {
     // A machine whose plugin is behind: a real walk would update it, a dry run changes nothing
     const machine = createMachine({
       marketplaces: { omega: { source: 'github', repo: 'Omega-JS-Stack/omega' } },
       installed: { 'omega@omega': '0.0.1' },
     });
-    t.after(machine.activate());
+    const env = machine.claudeOnPath();
     const root = stageBrand();
     const before = treeHash(root);
 
-    const result = await runService('workspace', loadBrand(root), { dryRun: true });
+    const result = await runService('workspace', loadBrand(root, { env }), { dryRun: true, env });
 
     assert.deepStrictEqual(treeHash(root), before);
     assert.deepStrictEqual(machine.mutations(), [], 'the machine is never changed by a dry run');

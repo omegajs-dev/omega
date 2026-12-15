@@ -55,7 +55,6 @@ async function runDeploy(options) {
     for (const restore of restores) restore();
     if (cached) require.cache[resolved] = cached;
     else delete require.cache[resolved];
-    fs.rmSync(tmp, { recursive: true, force: true });
   }
 }
 
@@ -97,7 +96,6 @@ async function runDriftedDeploy() {
     for (const restore of restores) restore();
     if (cached) require.cache[resolved] = cached;
     else delete require.cache[resolved];
-    fs.rmSync(brand, { recursive: true, force: true });
   }
 }
 

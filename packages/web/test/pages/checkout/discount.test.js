@@ -5,14 +5,11 @@
  *
  * wonderful-fetch defaults `response` to `'raw'`: without `response: 'json'` every
  * body property reads `undefined` and every code falls into the invalid branch. So
- * the fetch stub MODELS that: a Response-shaped object unless 'json' was asked for.
- *
- * The REAL files run through esbuild (harness: auth/policy.test.js).
+ * the REAL library asks here, and only the payment route's answer is the case's.
  */
 const assert = require('node:assert/strict');
-const { describe, test, loadModule } = require('@omega.js/web/test');
-const { User } = require('../../../dist/vendor/account/index.js');
-const { DISCOUNT_ENTRY, DISCOUNT_STUBS } = require('../../lib/discount-entry.js');
+const { describe, test } = require('@omega.js/web/test');
+const { checkoutModules, DISCOUNT } = require('../../lib/checkout-boot.js');
 
 // The plan the summary prices against: $100 a year, the state's default cycle.
 const PRODUCT = { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10, annually: 100 } };
@@ -22,54 +19,20 @@ const PRODUCT = { id: 'premium', name: 'Premium', type: 'subscription', prices: 
 const TRIAL_PRODUCT = { ...PRODUCT, trial: { days: 14 } };
 
 /**
- * Apply one code against a stubbed server answer; hand back the discount UI
- * state, the mutated state, the request the module actually made, and the
- * bindings the receipt would have rendered from it.
- *
- * @param {string} code - what the shopper typed
- * @param {object} answer - the server's validate() body
- * @param {object} [product] - the product on the page (defaults to PRODUCT)
+ * A checkout with this in its state.
+ * @param {object} [product] - the product on the page
  * @param {object} [options] - `trialEligible`, the flag the trial routes read
  */
-async function applyCode(code, answer, product = PRODUCT, { trialEligible = false } = {}) {
-  const calls = [];
+async function checkoutFor(product = PRODUCT, { trialEligible = false } = {}) {
+  const checkout = await checkoutModules();
+  await checkout.bindings({ product, trialEligible });
 
-  globalThis.window = { location: { search: '' } };
-  const omega = {
-    getApiUrl: () => 'https://api.test',
-    auth: { user: new User() },
-  };
-  globalThis.__wonderfulFetch = async (url, options = {}) => {
-    calls.push({ url, options });
-
-    // wonderful-fetch's own contract: `response` defaults to 'raw', and a raw
-    // answer is the Response object — the body is only reachable via .json().
-    if (options.response === 'json') {
-      return answer;
-    }
-
-    return { ok: true, status: 200, headers: {}, json: async () => answer };
-  };
-
-  const bundle = await loadModule(DISCOUNT_ENTRY, { omega }, { stubs: DISCOUNT_STUBS });
-
-  bundle.state.product = product;
-  bundle.state.trialEligible = trialEligible;
-
-  const renders = [];
-  await bundle.applyDiscountCode(code, () => renders.push(bundle.state.discountUI));
-
-  return {
-    ui: bundle.state.discountUI,
-    state: bundle.state,
-    calls,
-    renders,
-    bindings: bundle.buildBindingsState(),
-  };
+  return checkout;
 }
 
 describe('checkout-discount', () => {
   test('discount: a code the server accepts is applied, not rejected', async () => {
+    const { applyCode } = await checkoutFor();
     const { ui, state } = await applyCode('save20', { valid: true, code: 'SAVE20', percent: 20 });
 
     assert.strictEqual(ui.success, true, 'a server answer of valid=true must reach the success state');
@@ -79,18 +42,20 @@ describe('checkout-discount', () => {
     assert.strictEqual(state.discountPercent, 20, 'and the percent is what the receipt rows price against');
   });
 
-  test('discount: the validate call asks wonderful-fetch to parse the body', async () => {
-    const { calls } = await applyCode('save20', { valid: true, code: 'SAVE20', percent: 20 });
+  test('discount: the validate call sends the normalized code to the discount route, once', async () => {
+    const { applyCode, requests } = await checkoutFor();
+    await applyCode(' save20 ', { valid: true, code: 'SAVE20', percent: 20 });
 
-    assert.strictEqual(calls.length, 1, 'one validation request per apply');
-    assert.strictEqual(calls[0].url, 'https://api.test/omega/payments/discount', 'the discount route');
-    assert.deepStrictEqual(calls[0].options.query, { code: 'SAVE20' }, 'the code is normalized before it is sent');
-    assert.strictEqual(calls[0].options.response, 'json', 'without this wonderful-fetch returns the raw Response and .valid is undefined forever');
+    const asked = requests(DISCOUNT);
+    assert.strictEqual(asked.length, 1, 'one validation request per apply');
+    assert.strictEqual(new URL(asked[0].url).origin, 'https://api.brand.test', 'on the brand\'s API');
+    assert.strictEqual(asked[0].query.code, 'SAVE20', 'the code is normalized before it is sent');
   });
 
   test('discount: a percent code prices the receipt against the percent', async () => {
     // The shape that always worked, pinned beside the amount shape below: the
     // two must stay computed the same way.
+    const { applyCode } = await checkoutFor();
     const { bindings } = await applyCode('save20', { valid: true, code: 'SAVE20', percent: 20, duration: 'once' });
 
     assert.strictEqual(bindings.checkout.discount.hasDiscount, true, 'the receipt shows a discount row');
@@ -104,6 +69,7 @@ describe('checkout-discount', () => {
     // no `percent` key at all (the seeded WELCOME10OFF): reading only
     // `result.percent` says "undefined% off" and reports no discount, while the
     // backend charges one.
+    const { applyCode } = await checkoutFor();
     const { ui, state, bindings } = await applyCode('welcome10off', { valid: true, code: 'WELCOME10OFF', amount: 10, duration: 'once' });
 
     assert.strictEqual(ui.success, true, 'a valid flat code is applied');
@@ -124,6 +90,7 @@ describe('checkout-discount', () => {
     // The receipt must not reduce the recurring row too: a $100 plan with a 15%
     // code would advertise a $85 renewal the backend charges $100 for. The
     // server's own `duration` decides it, in BOTH code shapes.
+    const { applyCode } = await checkoutFor();
     const percent = await applyCode('welcome15', { valid: true, code: 'WELCOME15', percent: 15, duration: 'once' });
 
     assert.strictEqual(percent.state.discountDuration, 'once', 'the server\'s duration reaches the state');
@@ -141,12 +108,8 @@ describe('checkout-discount', () => {
     // first invoice, the one the `once` coupon is attached to (stripe sends
     // `discounts: [{ coupon }]` beside `trial_period_days`). List price there
     // would promise a bigger first charge than the card will see.
-    const { bindings } = await applyCode(
-      'welcome15',
-      { valid: true, code: 'WELCOME15', percent: 15, duration: 'once' },
-      TRIAL_PRODUCT,
-      { trialEligible: true },
-    );
+    const { applyCode } = await checkoutFor(TRIAL_PRODUCT, { trialEligible: true });
+    const { bindings } = await applyCode('welcome15', { valid: true, code: 'WELCOME15', percent: 15, duration: 'once' });
 
     assert.strictEqual(bindings.order.total, '$0.00', 'nothing is due today: it is a free trial');
     assert.match(bindings.order.termsText, /charged \$85\.00/, 'the first charge after the trial carries the discount');
@@ -154,7 +117,8 @@ describe('checkout-discount', () => {
   });
 
   test('discount: a trial with no code quotes list price, unchanged', async () => {
-    const { bindings } = await applyCode('nope', { valid: false }, TRIAL_PRODUCT, { trialEligible: true });
+    const { applyCode } = await checkoutFor(TRIAL_PRODUCT, { trialEligible: true });
+    const { bindings } = await applyCode('nope', { valid: false });
 
     assert.strictEqual(bindings.checkout.discount.hasDiscount, false, 'no discount was applied');
     assert.match(bindings.order.termsText, /charged \$100\.00/, 'so the first charge is the list price');
@@ -166,8 +130,8 @@ describe('checkout-discount', () => {
     // product: the message AND the renewal date the terms line computes. Pinned
     // with a 3-day plan precisely because 3 is no framework constant a fallback
     // could reach for.
-    const short = { ...PRODUCT, trial: { days: 3 } };
-    const { bindings } = await applyCode('nope', { valid: false }, short, { trialEligible: true });
+    const { applyCode } = await checkoutFor({ ...PRODUCT, trial: { days: 3 } }, { trialEligible: true });
+    const { bindings } = await applyCode('nope', { valid: false });
 
     assert.strictEqual(bindings.order.trial.message, 'Start your 3-day free trial today!', 'the message states the real length');
 
@@ -178,6 +142,7 @@ describe('checkout-discount', () => {
   });
 
   test('discount: a code the server rejects still lands the error message', async () => {
+    const { applyCode } = await checkoutFor();
     const { ui, state, bindings } = await applyCode('nope', { valid: false });
 
     assert.strictEqual(ui.error, true, 'an invalid code is still an error');
@@ -191,9 +156,10 @@ describe('checkout-discount', () => {
   });
 
   test('discount: an empty code asks for one instead of calling the server', async () => {
-    const { ui, calls } = await applyCode('   ', { valid: true, code: 'X', percent: 5 });
+    const { applyCode, requests } = await checkoutFor();
+    const { ui } = await applyCode('   ', { valid: true, code: 'X', percent: 5 });
 
-    assert.strictEqual(calls.length, 0, 'an empty field is answered locally');
+    assert.strictEqual(requests(DISCOUNT).length, 0, 'an empty field is answered locally');
     assert.strictEqual(ui.error, true, 'and reads as an error');
     assert.strictEqual(ui.message, 'Please enter a discount code', 'with the prompt, not the rejection');
   });

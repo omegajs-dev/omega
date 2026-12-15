@@ -125,11 +125,9 @@ function parseOptions(args, lookup) {
     let value = arg.slice(index + 1).trim();
 
     if (lookup) {
-      // The ONE option parser (the image-tag lane in collections.js imports
-      // it too), on the preferLiteral rule: typed literals resolve typed
-      // (max_width=640 is the number), bare words keep their literal text
-      // unless they exist in context (class=hero works), dotted paths
-      // resolve — and a missing path yields null so a typo'd variable never
+      // The preferLiteral rule: typed literals resolve typed (max_width=640 is the number),
+      // bare words keep their literal text unless they exist in context (class=hero works),
+      // dotted paths resolve, and a missing path yields null so a typo'd variable never
       // renders its own name into the page.
       value = resolveInput(lookup, value, true);
     } else {

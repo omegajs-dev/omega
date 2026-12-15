@@ -2,25 +2,17 @@
  * Test: every test processor writes the pipeline doc the ROUTE writes
  *
  * The test provider's cancel, refund, plan and uncancel processors skip the HTTP
- * door and write `payments-webhooks/{eventId}` themselves — which makes them the
- * only writers of that document besides the webhook route, and the only ones
- * nothing verifies against it. The Stage 1 review found them spelling the metadata
- * block `received`/`processed` where the route spells it `created`/`completed`.
+ * door and write `payments-webhooks/{eventId}` themselves, so nothing else holds
+ * them to the route's shape. `metadata.created.timestampUNIX` is the pipeline's
+ * STALENESS CLOCK: `processPaymentEvent()` compares it against the order's last
+ * write to spot an out-of-order delivery.
  *
- * `metadata.created.timestampUNIX` is not decoration: it is the pipeline's
- * STALENESS CLOCK — the number `processPaymentEvent()` compares against the order's
- * last write to decide an out-of-order delivery. A synthetic doc that never wrote
- * it handed the clock nothing, and every test-processor event rode the now-fallback
- * as if it had just arrived. Harmless while the fallback holds, and exactly the
- * kind of drift that stops being harmless the moment the fallback changes.
- *
- * Plain-node (no emulator, no network): each processor is called directly against
- * the shared in-memory Firestore stand-in, and the document it left behind is the
- * assertion. The route's own doc is built beside them from the SAME source the
- * route uses, so this compares two real shapes rather than one shape and a copy of
- * itself in a fixture.
+ * Each processor runs over a project of its own on the emulator, where the run's
+ * trigger never picks its document up, and that document is the assertion.
  */
-const { buildAdmin, CONFIG } = require('../../lib/_webhook-harness.js');
+const { CONFIG } = require('../../lib/_webhook-harness.js');
+const { ownFirestore } = require('../../lib/_own-firestore.js');
+const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
 
 const cancelProcessor = require('../../../dist/omega/routes/payments/cancel/providers/test.js');
 const refundProcessor = require('../../../dist/omega/routes/payments/refund/providers/test.js');
@@ -68,30 +60,21 @@ function order() {
 }
 
 /**
- * Run one processor against the stand-in and hand back every payments-webhooks doc
+ * Run one processor in a project of its own and hand back every payments-webhooks doc
  * it wrote
  *
- * @param {function} act - `(ctx) => Promise` — the processor call under test
+ * @param {function} act - `(ctx) => Promise`, the processor call under test
  * @returns {Promise<object[]>} The synthetic pipeline documents
  */
 async function synthesize(act) {
-  const { admin, store } = buildAdmin({
-    seed: { [`payments-orders/${ORDER_ID}`]: order() },
+  const { admin, all } = await ownFirestore({
+    docs: { [`payments-orders/${ORDER_ID}`]: order() },
     authUids: [UID],
   });
 
-  const ctx = {
-    omega: { config: CONFIG, firebase: { admin } },
-    isProduction: () => false,
-    isTesting: () => true,
-    log: () => {},
-    warn: () => {},
-    error: () => {},
-  };
+  await act(ownContext(ownOmega({ config: CONFIG, admin })).ctx);
 
-  await act(ctx);
-
-  return [...store.entries()]
+  return [...await all()]
     .filter(([path]) => path.startsWith('payments-webhooks/'))
     .map(([, data]) => data);
 }

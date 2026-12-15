@@ -1,23 +1,12 @@
 /**
- * a PRODUCTION build ships no framework developer comments; dev keeps
- * every one of them for debuggability. Two lanes carry the guarantee and both
- * are pinned here, because both are byproducts of passes that exist for other
- * reasons and could be narrowed without anyone noticing:
+ * A PRODUCTION build ships no framework developer comments; dev keeps every one.
+ * Two lanes carry it, both byproducts of passes that exist for other reasons and
+ * could be narrowed without anyone noticing: the production-only HTML minify
+ * (src/minify-html.js), and the esbuild bundle (src/assets.js), which emits no
+ * source comment in EITHER mode, so only the production floor is pinned there.
  *
- *   HTML — the production-only minify transform ([minify-html.js](../src/minify-html.js),
- *          `keep_comments: false`), which restores IE conditional comments
- *          verbatim. Dev renders untouched, so the dev/prod SPLIT is this lane's.
- *   JS   — the esbuild bundle ([assets.js](../src/assets.js)). esbuild emits no
- *          source comment in EITHER mode (only its own `// <path>` banners
- *          when unminified), so there is no split to pin here — just the
- *          production floor. Third-party LEGAL comments survive on purpose
- *          (esbuild's default `legalComments: 'eof'`): licenses are the one
- *          comment class a build must keep shipping. What no bundler can
- *          reach is comment text inside a STRING (an iframe srcdoc's own
- *          source) — the accepted call's "where the bundler can".
- *
- * There is no config knob either way — a production build has no legitimate
- * reason to carry framework internals, and dev has no reason to hide them.
+ * Third-party LEGAL comments survive on purpose: a build must keep shipping
+ * licenses. Comment text inside a STRING is out of any bundler's reach.
  */
 const fs = require('node:fs');
 const path = require('node:path');

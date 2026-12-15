@@ -1,24 +1,14 @@
 /**
- * Social shortlink pages (#429) — a redirect page per
- * social (`/spotify`, `/youtube`, `/discord`, …) from the brand's socials
- * block, which the omega footer links site-wide. A brand never hand-writes
- * these pages: the `socials` config block IS the declaration.
+ * Social shortlink pages: a redirect page per entry of the brand's `socials`
+ * config block (`/spotify`, `/youtube`, …), never hand-written.
  *
  *   socials: {
- *     twitter: 'somiibo',                                   // handle
- *     spotify: { handle: 'somiibo', redirect: 'https://…' } // handle + its own target
+ *     twitter: 'acme',                                   // handle
+ *     spotify: { handle: 'acme', redirect: 'https://…' } // handle + its own target
  *   }
  *
- * The string form is a handle, exactly as every other socials consumer reads
- * it (JSON-LD sameAs, the footer row, `omega_social`) — the profile URL
- * derives from template-kit's platform patterns, the ONE home of that
- * mapping. The object form adds the case that pattern cannot express: a
- * destination that is NOT the profile URL (kirue's Spotify ARTIST page, where
- * the handle still names the profile sameAs points at).
- *
- * The generated pages ride the shared redirect-page shape (redirect-page.js):
- * source strings registered as virtual templates on the same lane as the
- * framework's default pages.
+ * The profile URL derives from template-kit's platform patterns. The object form
+ * is for a destination that is NOT the profile URL, which sameAs still points at.
  */
 const { SOCIAL_URLS } = require('@omega.js/template-kit/data/social-urls');
 const { redirectPage } = require('./redirect-page.js');

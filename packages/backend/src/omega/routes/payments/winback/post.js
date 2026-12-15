@@ -6,45 +6,13 @@ import isTrialing from '../cancel/_is-trialing.js';
 
 /**
  * POST /payments/winback
- * Applies the cancel-flow SAVE OFFER to the authenticated user's live
- * subscription, so the cancel they started never happens
- * ([#268](https://github.com/Omega-JS-Stack/omega/issues/268)).
+ * Applies the cancel-flow SAVE OFFER to the authenticated user's live subscription, as
+ * a coupon on the next invoice: plan, cadence and renewal date never change.
  *
- * The offer is the brand's (`payment.winback` in omega.json5 — 50% off the next
- * cycle by default) and it reaches the provider as a discount, through the same
- * coupon plumbing a checkout discount code rides. The subscription itself does
- * not change: the customer keeps the plan, the cadence and the renewal date they
- * already had, and the next invoice is the only thing that moves — so the only
- * thing this route writes onto the account is the discount itself
- * (`subscription.discount`, [#325]), never the plan, the cadence or the renewal.
- *
- * Claimed ONCE per subscription: the claim is recorded on
- * payments-orders/{orderId}.requests.winback, which is also what a second call
- * is refused against (`offer-already-claimed`) — an offer that could be taken
- * every time the cancel dialog opens is a permanent discount nobody agreed to.
- * A subscription with no order doc has nowhere to record it, so it is refused
- * (`offer-not-claimable`) rather than handed an offer with no memory.
- *
- * Cross-provider and CAPABILITY-GATED, the same shape uncancel uses: a provider
- * that can discount a live subscription exports applyOffer(), one that cannot
- * simply lacks the export, and the route refuses before dispatch rather than
- * letting the caller discover it as a provider error
- * ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
- *
- * EVERY refusal here carries a machine-readable code on the response properties
- * (`additional.code`), not just the capability gate's
- * ([#311](https://github.com/Omega-JS-Stack/omega/issues/311)): the client
- * pitches the offer off the ACCOUNT alone, so a state it cannot see — an
- * admin-granted subscription with no provider details, a brand that turned the
- * offer off since the page loaded — reaches accept, and a refusal it cannot name
- * leaves the customer in a dialog arming a retry that can never succeed. The
- * codes, in the order they are refused: `confirmation-required`,
- * `offer-disabled`, `no-active-subscription`, `trial-not-eligible`,
- * `cancellation-pending`, `missing-payment-details`, `unknown-provider`,
- * `not-supported-by-provider`, `offer-not-claimable`, `offer-already-claimed`.
- * All but the first are dead ends for that account: the billing card retires the
- * offer on them and opens the questionnaire the customer came for.
- * Requires authentication.
+ * EVERY refusal from the confirmation on carries its own `additional.code`. The client
+ * pitches the offer off the ACCOUNT alone, so it reaches states it cannot see, and a
+ * refusal it cannot name leaves the customer retrying something that can never succeed.
+ * The codes and what each does: docs/backend/payment-system.md § POST /payments/winback.
  */
 export default async ({ ctx, user, data }) => {
   // Require authentication
@@ -112,11 +80,9 @@ export default async ({ ctx, user, data }) => {
   const provider = subscription.payment?.provider;
   const resourceId = subscription.payment?.resourceId;
 
-  // A paid, active subscription can still carry NO provider details at all —
-  // granted by an admin, imported, a webhook backfill that never landed — and
-  // the client pitches what the account says, which is "paid and active". There
-  // is nothing to send a discount to, and no retry adds the details, so the
-  // refusal is a dead end the billing card retires the offer on ([#311]).
+  // A paid, active subscription can still carry NO provider details (granted by an
+  // admin, imported). There is nothing to send a discount to and no retry adds them, so
+  // the billing card retires the offer on this refusal.
   if (!provider || !resourceId) {
     ctx.log(`Winback rejected: uid=${uid}, missing provider=${provider} or resourceId=${resourceId}`);
     return ctx.respond('Subscription payment details not found', {
@@ -136,11 +102,9 @@ export default async ({ ctx, user, data }) => {
     });
   }
 
-  // The capability gate. A missing export is the provider saying it cannot
-  // discount a live subscription at all — a CLIENT fault to be branched on, not
-  // an outage to retry, so the code rides the response properties where every
-  // 4xx carries its machine-readable half, and the billing card retires the
-  // offer and lets the cancel through on it.
+  // The capability gate. A missing export is the provider saying it cannot discount a
+  // live subscription at all: the billing card branches on the code, retires the offer
+  // and lets the cancel through, rather than retrying it as an outage.
   if (typeof providerModule.applyOffer !== 'function') {
     ctx.log(`Winback not supported: uid=${uid}, provider=${provider}`);
     return ctx.respond('Your payment provider cannot apply this offer. Please use the billing portal to manage your subscription.', {
@@ -149,18 +113,9 @@ export default async ({ ctx, user, data }) => {
     });
   }
 
-  // One claim per subscription. The order doc is where the claim lives, so the
-  // check reads the same document the write below lands on.
-  //
-  // No order doc, no claim — and an offer whose claim cannot be RECORDED is an
-  // offer takeable every time the cancel dialog opens, each accept re-couponing
-  // the subscription. A subscription can reach here without one (created in the
-  // provider's dashboard, imported, a metadata backfill that never landed), so
-  // it is refused before dispatch rather than handed an offer this route cannot
-  // remember. The code rides the response properties the capability gate's does,
-  // so the billing card branches on it and lets the cancel through. It is read
-  // AFTER that gate: a provider that cannot discount at all is the more
-  // permanent answer, and it costs no read.
+  // One claim per subscription, recorded on the order doc. A subscription with no order
+  // (created in the provider's dashboard, imported) is refused before dispatch: an offer
+  // whose claim cannot be RECORDED could be taken every time the cancel dialog opens.
   const orderId = subscription.payment?.orderId;
 
   if (!orderId) {
@@ -175,12 +130,9 @@ export default async ({ ctx, user, data }) => {
   const orderRef = admin.firestore().doc(`payments-orders/${orderId}`);
   const orderDoc = await orderRef.get();
 
-  // A past claimant reaching the cancel flow again is pitched the offer anyway
-  // — the client reads the ACCOUNT, which carries no claim — so this refusal
-  // rides the same branchable code the two gates above do ([#310]). Without
-  // one, accepting shows an error toast and leaves the dialog armed for a retry
-  // that can never succeed; with it the billing card retires the offer and
-  // opens the questionnaire, which is what the customer came for.
+  // The order doc is the claim's memory, and the client reads only the ACCOUNT, so a past
+  // claimant can still be pitched the offer. The code lets the billing card retire it
+  // and open the questionnaire instead of arming a retry that can never succeed.
   if (orderDoc.exists && orderDoc.data().requests?.winback) {
     ctx.log(`Winback rejected: uid=${uid}, offer already claimed on payments-orders/${orderId}`);
     return ctx.respond('You have already claimed this offer', {
@@ -220,25 +172,10 @@ export default async ({ ctx, user, data }) => {
 
   ctx.log(`Stored winback claim on payments-orders/${orderId}: code=${discount.code}`);
 
-  // The ACCOUNT's half of the same claim ([#325]). The order doc is the offer's
-  // memory — what a second claim is refused against — but the billing card reads
-  // the account, and a saving that disappears on the next page load was never
-  // announced at all. The subscription itself still does not change: this is the
-  // discount riding it, not a new plan, a new cadence or a new renewal date.
-  //
-  // EVERY field is written, never the validate() result's own half-shape: the
-  // node can already carry a checkout code's discount, and a percent claim
-  // merging onto a stored amount would be read as the older, wrong number. And
-  // `source` is what makes the node safe to read as a claim at all — a checkout
-  // code sets the same shape, so only 'winback' is the cancel flow's signal.
-  //
-  // `resourceId` is the subscription it was applied TO, and it is what lets the
-  // claim ever END ([#333]). The unified webhook write carries no discount key,
-  // so the merge preserves this node forever: without the stamp, a customer who
-  // churned and resubscribed carried a spent claim into the new subscription,
-  // where `source: 'winback'` reads as "already claimed" and the save offer is
-  // silently never pitched again. Stamped, the webhook pipeline clears the node
-  // the moment the account's subscription is a different one.
+  // The ACCOUNT's half of the claim, which the billing card reads. EVERY field is written:
+  // a percent merging onto a stored amount would be read as the older, wrong number. Only
+  // `source` tells it from a checkout code, and `resourceId` is what lets the webhook
+  // pipeline clear it once the account's subscription is a different one.
   await admin.firestore().doc(`users/${uid}`).set({
     subscription: {
       discount: {
@@ -255,11 +192,9 @@ export default async ({ ctx, user, data }) => {
 
   ctx.log(`Stored the applied discount on users/${uid}: code=${discount.code}, sub=${resourceId}`);
 
-  // The experiment's server-side half. The offer is measured against the
-  // existing `subscription-winback` baseline (a returning subscriber the webhook
-  // pipeline already reads as a purchase), so the ACCEPT is recorded where that
-  // pipeline's events go — the client counts shown/declined, which never reach a
-  // server at all.
+  // The ACCEPT is recorded server-side, where the webhook pipeline's events go: the offer
+  // is measured against their `subscription-winback` baseline. The client counts shown and
+  // declined, which never reach a server at all.
   ctx.analytics.event('payments/winback', {
     code: discount.code,
     percent: discount.percent || null,

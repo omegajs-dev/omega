@@ -14,10 +14,11 @@ const logger = new Logger('purge');
 
 module.exports = async function (options) {
   options = options || {};
+  const { env } = options;
   const paths = consumerPaths();
-  const config = loadSiteData(paths.root);
+  const config = loadSiteData(paths.root, { env });
 
-  const result = await purgeZoneCache({ config, dryRun: Boolean(options.dryRun) });
+  const result = await purgeZoneCache({ config, dryRun: Boolean(options.dryRun), env });
 
   if (result.status === 'skipped') {
     logger.log(`Purge skipped — ${result.reason}`);

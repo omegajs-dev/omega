@@ -7,7 +7,7 @@
 // rewire cases run the REAL prepare-package, which overwrites `scripts.prepare`.
 
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, run, runOk, describeRun, withEnv, captureConsole, escapeRegex } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, run, runOk, describeRun, ownEnv, captureConsole, escapeRegex } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -18,13 +18,10 @@ const local = require('../../src/local');
 const GUARD = path.join(__dirname, '..', '..', 'tools', 'prepare-guard.js');
 
 /**
- * Write a scratch monorepo (package.json named "omega" + a packages/devkit
- * workspace, which is what isMonorepoRoot recognizes) holding one buildable
- * package whose prepare calls the gate and then a stand-in build:
- * `node -e "require('<guard>')() && require('<build>')()"`. The build appends a
- * line to builds.log, so "did prepare run?" is a file read, and the `&&` makes
- * the gate's own decision visible without prepare-package in the way (the
- * shipped script calls `run()`, which is the gate plus prepare-package).
+ * Write a scratch monorepo (the shape isMonorepoRoot recognizes) holding one
+ * buildable package whose prepare calls the gate `&&` a stand-in build, so the gate's
+ * own decision shows without prepare-package in the way. The build appends a line to
+ * builds.log, so "did prepare run?" is a file read.
  * @param {string} root - Directory to write the monorepo into.
  * @param {object} [options]
  * @param {boolean} [options.guarded] - Wire the guard into the prepare script.
@@ -119,15 +116,12 @@ function captured(t, fn) {
 
 /**
  * Write a scratch package prepare-package can build: src/, its config, and the
- * gated prepare script. The hooked variant mirrors the real packages exactly —
- * a TWO-command `after` array (a stand-in for the vendor hook, then rewire) —
- * because the gate only survives if prepare-package runs every entry.
+ * gated prepare script. The hooked variant has a TWO-command `after` array, because
+ * the gate only survives if prepare-package runs every entry.
  * @param {string} dir - Package directory.
  * @param {object} [options]
  * @param {boolean} [options.hooked] - Wire the after chain.
- * @param {boolean} [options.failing] - Make the FIRST after hook exit nonzero
- *   (what the vendor hook does on a bad reference), so the chain stops before
- *   the rewire entry ever runs.
+ * @param {boolean} [options.failing] - Make the FIRST after hook exit nonzero, so the rewire entry never runs.
  * @param {string} [options.prepare] - The prepare script to write (default the
  *   shipped gate; a scratch package needs the guard by absolute path).
  * @returns {string} The package directory.
@@ -614,10 +608,8 @@ describe('prepare-guard', () => {
     fs.writeFileSync(path.join(consumer, 'package.json'), `${JSON.stringify({ name: 'consumer', version: '1.0.0' }, null, 2)}\n`);
     fs.symlinkSync(packageDir, path.join(consumer, 'node_modules', '@omega.js', 'widget'), 'dir');
 
-    const healed = await withEnv(
-      { OMEGA_SKIP_FRESHNESS: undefined, OMEGA_FRESH_REEXEC: undefined },
-      () => local.ensureFreshLocalDist({ packageName: '@omega.js/widget', fromDir: consumer }),
-    );
+    const env = ownEnv(['OMEGA_SKIP_FRESHNESS', 'OMEGA_FRESH_REEXEC']);
+    const healed = await local.ensureFreshLocalDist({ packageName: '@omega.js/widget', fromDir: consumer, env });
 
     assert.strictEqual(healed.status, 'heal-failed', 'the prepare failure is still a loud stop');
     assert.strictEqual(prepareScript(packageDir), GATED_SCRIPT, 'the heal restored the gate its prepare stripped');

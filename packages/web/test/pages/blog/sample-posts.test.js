@@ -18,7 +18,7 @@ const bareData = JSON.parse(fs.readFileSync(path.join(BARE, 'site-data.json'), '
 /**
  * Build the bare (post-less) fixture and index rendered pages by URL.
  * @param {string} environment
- * @param {string} name - namespace for output/farm dirs
+ * @param {string} name - the build's name
  * @returns {Promise<Map<string, string>>}
  */
 function buildBare(environment, name) {

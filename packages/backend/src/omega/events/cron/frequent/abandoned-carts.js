@@ -40,17 +40,9 @@ export default async ({ ctx, omega, context }) => {
     const reminderIndex = data.reminderIndex || 0;
 
     try {
-      // A cart with checkout activity inside its own reminder window is not
-      // abandoned — the shopper asked for a provider session and is working
-      // through the checkout right now. The sweep mailed one of them 2 minutes
-      // before the purchase went through: the clock was set ONCE, when the
-      // checkout page opened, and nothing ever moved it
-      // ([#655](https://github.com/Omega-JS-Stack/omega/issues/655)).
-      //
-      // The window is the CURRENT reminder's own delay, so activity restarts the
-      // same clock the reminder was already waiting on rather than adding a
-      // second rule beside it. A cart nobody ever took to a checkout carries no
-      // activity at all and reads exactly as it did.
+      // A cart with checkout activity inside its reminder window is not abandoned: the
+      // shopper is in the checkout right now. The window is the CURRENT reminder's own
+      // delay, so activity restarts the clock that reminder was waiting on.
       const lastActivityAt = data.lastActivityAt || 0;
       const dueAfterActivity = lastActivityAt + REMINDER_DELAYS[reminderIndex];
 

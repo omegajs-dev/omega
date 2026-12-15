@@ -3,21 +3,26 @@
  * per-provider lanes: each provider's OWN engagement decides that provider's
  * removals (stage 2 is SendGrid-only, stage 3 is Beehiiv on its own stats).
  *
- * Plain-node (no emulator, no network): the real cron stages run against provider
- * modules swapped in the require cache, the seam since the cron requires them by
- * path. Firestore is a minimal in-memory stand-in. Both lanes call the providers'
- * DELETE paths, never an unsubscribe, which would revoke marketing consent for
- * good; the live provider surface is the extended contact-lifecycle suite.
+ * The real cron stages on a real instance, over a project of the case's own on the
+ * emulator. Each provider is a cloud, so its calls are swapped on the module the
+ * stages reach it through. Both lanes call the providers' DELETE paths, never an unsubscribe,
+ * which would revoke marketing consent for good; the live provider surface is the
+ * extended contact-lifecycle suite.
  */
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const cron = loadHandler(require.resolve('../../../dist/omega/events/cron/daily/marketing-prune.js'));
 const pruneHelpers = require('../../../dist/omega/events/cron/helpers/marketing-prune.js');
-const omega = require('../../../dist/omega/index.js');
-const sendgridProvider = require('../../../dist/omega/libraries/email/providers/sendgrid.js');
-const beehiivProvider = require('../../../dist/omega/libraries/email/providers/beehiiv.js');
+const { providerModule } = require('../../../dist/omega/libraries/email/providers/index.js');
 const assert = require('node:assert/strict');
-const { describe, test, withEnv } = require('@omega.js/backend/test');
-const { onPruneDay, fakeProviderApi, withProviderApi, campaignCtx } = require('../../lib/_campaign-harness.js');
+const { describe, test, applyEnv, ownEnv } = require('@omega.js/backend/test');
+const Context = require('../../../dist/omega/context.js');
+const { bootOmega } = require('../../lib/_boot-omega.js');
+const { onPruneDay, fakeProviderApi, PROVIDER_KEYS, withProviderApi, campaignCtx } = require('../../lib/_campaign-harness.js');
+const { ownFirestore } = require('../../lib/_own-firestore.js');
+const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
+const { failLookups } = require('../../lib/_firestore-faults.js');
+
+applyEnv(PROVIDER_KEYS);
 
 const {
   stagePrune,
@@ -37,83 +42,47 @@ function logKey() {
 }
 
 /**
- * Minimal in-memory Firestore stand-in: the stages only ever write one
- * prune-log doc per lane, and stage 3's paid exclusion reads users by email
- * (the marketing library's canonical lookup). An email absent from
- * `usersByEmail` is a pure newsletter contact with no account; one mapped to
- * an Error is a lookup that fails.
+ * A project of the case's own on the emulator: the `users` stage 3's paid
+ * exclusion looks up by email (an email no user holds is a pure newsletter
+ * contact), and `logged`, the run docs the lanes left. A `failing` email is the
+ * one fault laid over it: the emulator never refuses a lookup.
  */
-function buildAdmin(usersByEmail = {}) {
-  const writes = [];
+async function ownRun({ users = [], failing = [] } = {}) {
+  const { admin, all } = await ownFirestore({ docs: Object.fromEntries(users.map((user, index) => [`users/_test-prune-${index}`, user])) });
 
-  const admin = {
-    firestore: () => ({
-      collection: () => ({
-        where: (field, op, value) => ({
-          limit: () => ({
-            get: async () => {
-              const userDoc = usersByEmail[value];
+  failLookups(admin, failing);
 
-              if (userDoc instanceof Error) {
-                throw userDoc;
-              }
-
-              return userDoc
-                ? { empty: false, docs: [{ data: () => userDoc }] }
-                : { empty: true, docs: [] };
-            },
-          }),
-        }),
-      }),
-      doc: (path) => ({
-        set: async (data) => { writes.push({ path, data }); },
-      }),
-    }),
-  };
-
-  return { admin, writes };
-}
-
-function buildAssistant() {
-  const calls = { logs: [], errors: [] };
-
-  const ctx = {
-    log: (...args) => calls.logs.push(args.join(' ')),
-    error: (...args) => calls.errors.push(args.join(' ')),
-    debug: () => {},
-  };
-
-  return { ctx, calls };
-}
-
-/**
- * An Omega instance stub. The cron ENTRY runs stage 1, which sends the re-engagement
- * campaign through ctx.email: stages 2 and 3 never touch the mailer,
- * so the recorder stays optional.
- */
-function buildOmega(marketing, admin = null) {
   return {
-    config: { brand: BRAND, marketing },
-    firebase: { admin },
+    admin,
+    logged: async () => [...await all()].filter(([path]) => !path.startsWith('users/')).map(([path, data]) => ({ path, data })),
   };
-}
-
-/** The ctx with its email door recording every campaign the re-engage stage sends. */
-function withEmail(ctx, sentCampaigns) {
-  ctx.email = {
-    sendCampaign: async (campaign) => { sentCampaigns.push(campaign); return { success: true }; },
-  };
-
-  return ctx;
 }
 
 /**
- * Run a stage with the provider modules (and provider API keys) swapped for
- * the call, always restoring them: an ambient key must never let a stage
- * reach a real provider.
+ * The real ctx a prune runs on, its instance over `admin` with this marketing block.
+ * `written(level)` is the lines of that level.
  */
-async function withProviders({ sendgrid = {}, beehiiv = {}, env = {} }, run) {
+function pruneCtx(admin, marketing = NEWSLETTER_ENABLED) {
+  const { ctx, calls } = ownContext(ownOmega({ admin, config: { brand: BRAND, marketing } }));
+
+  return { ctx, written: (level) => calls.filter((call) => call.level === level).map(({ line }) => line) };
+}
+
+/** The whole cron entry on `ctx`, whose send (two clouds) keeps every campaign the re-engage stage hands it. */
+function runEntry(ctx, sentCampaigns) {
+  ctx.email.sendCampaign = async (campaign) => { sentCampaigns.push(campaign); return { success: true }; };
+
+  return cron({ ctx, omega: ctx.omega });
+}
+
+/**
+ * Run a stage with the provider modules swapped for the call, always
+ * restoring them.
+ */
+async function withProviders({ sendgrid = {}, beehiiv = {} }, run) {
   const originals = { sendgrid: {}, beehiiv: {} };
+  const sendgridProvider = providerModule('sendgrid');
+  const beehiivProvider = providerModule('beehiiv');
 
   for (const [name, fn] of Object.entries(sendgrid)) {
     originals.sendgrid[name] = sendgridProvider[name];
@@ -126,7 +95,7 @@ async function withProviders({ sendgrid = {}, beehiiv = {}, env = {} }, run) {
   }
 
   try {
-    return await withEnv(env, run);
+    return await run();
   } finally {
     for (const [name, fn] of Object.entries(originals.sendgrid)) {
       sendgridProvider[name] = fn;
@@ -139,21 +108,21 @@ async function withProviders({ sendgrid = {}, beehiiv = {}, env = {} }, run) {
 }
 
 /**
- * Run with a Beehiiv publication configured. getPublicationId() reads the
- * static config off the Omega instance constructor, so the tests that exercise the
- * real listSubscriptions have to put one there, and always put back what they
- * found.
+ * The real listSubscriptions against the fake Beehiiv API.
+ * @param {function(number): object} subscriptionPage - The API's nth page
+ * @param {object} [options] - What the caller asks for
+ * @returns {Promise<{result: object, calls: string[]}>} Its answer, and the urls it asked
  */
-async function withPublication(run) {
-  const original = omega.config;
+async function listSubscriptions(subscriptionPage, options) {
+  const api = fakeProviderApi({ subscriptionPage });
+  const result = await withProviderApi(api, () => {
+    // The provider reads its publication off the process's instance, which this boots
+    campaignCtx();
 
-  omega.config = { marketing: { newsletter: { providers: { beehiiv: { publicationId: 'pub_test' } } } } };
+    return providerModule('beehiiv').listSubscriptions(options);
+  });
 
-  try {
-    return await run();
-  } finally {
-    omega.config = original;
-  }
+  return { result, calls: api.subscriptionListings().map((call) => call.url) };
 }
 
 /** A SendGrid segment export contact (the shape getSegmentContacts returns). */
@@ -254,8 +223,8 @@ const INACTIVE_CASES = [
 describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane)', () => {
   // ─── 1. The bug: SendGrid-inactive emails must NOT leave Beehiiv ───
   test('stage 2: a SendGrid-inactive contact is deleted from SendGrid and left in Beehiiv', async () => {
-    const { admin, writes } = buildAdmin();
-    const { ctx } = buildAssistant();
+    const { admin, logged } = await ownRun();
+    const { ctx } = pruneCtx(admin);
     const deleted = [];
     const beehiivRemovals = [];
 
@@ -264,11 +233,13 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
       beehiiv: {
         removeContact: async (email) => { beehiivRemovals.push(email); return { success: true, deleted: true }; },
       },
-      env: { SENDGRID_API_KEY: 'test-key', BEEHIIV_API_KEY: 'test-key' },
-    }, () => stagePrune(buildOmega(NEWSLETTER_ENABLED, admin), ctx));
+    }, () => stagePrune(ctx.omega, ctx));
 
     assert.deepStrictEqual(beehiivRemovals, [], `SendGrid engagement must never delete a Beehiiv subscriber, removed: ${JSON.stringify(beehiivRemovals)}`);
     assert.deepStrictEqual(deleted, ['sg_1'], `The SendGrid delete still runs, got ${JSON.stringify(deleted)}`);
+
+    const writes = await logged();
+
     assert.strictEqual(writes.length, 1, `Stage 2 writes one prune log, got ${writes.length}`);
     assert.strictEqual(writes[0].path, `marketing-prune-logs/${BRAND.id}/runs/${logKey()}`, `The SendGrid lane keeps its run doc path, got ${writes[0].path}`);
     assert.deepStrictEqual(writes[0].data.emails, ['newsletter.reader@gmail.com'], 'The log keeps the deleted emails for recoverability');
@@ -286,20 +257,17 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
         },
       });
       const deleted = [];
-      const errors = [];
+      const { ctx, calls } = campaignCtx();
 
-      await withProviderApi(api, async (load) => {
-        const sendgrid = load('libraries/email/providers/sendgrid.js');
+      // Every export answers both; only the missing paid exclusion would let them be deleted
+      await withProviderApi(api, () => withProviders({
+        sendgrid: {
+          getSegmentContacts: async () => ({ success: true, contacts: [contact('cold@gmail.com', 'sg_cold'), contact('payer@gmail.com', 'sg_payer')] }),
+          bulkDeleteContacts: async (ids) => { deleted.push(...ids); return { success: true }; },
+        },
+      }, () => stagePrune(ctx.omega, ctx)));
 
-        // Every export answers both; only the missing paid exclusion would let them be deleted
-        sendgrid.getSegmentContacts = async () => ({ success: true, contacts: [contact('cold@gmail.com', 'sg_cold'), contact('payer@gmail.com', 'sg_payer')] });
-        sendgrid.bulkDeleteContacts = async (ids) => { deleted.push(...ids); return { success: true }; };
-
-        const { stagePrune: stage } = load('events/cron/helpers/marketing-prune.js');
-        const ctx = campaignCtx(load, { error: (...args) => errors.push(args.join(' ')) });
-
-        await stage(ctx.omega, ctx);
-      });
+      const errors = calls.filter(({ level }) => level === 'error').map(({ line }) => line);
 
       assert.deepStrictEqual(deleted, [], `paid query ${JSON.stringify(paidQuery)}: nobody is deleted`);
       assert.strictEqual(errors.length, 1, `paid query ${JSON.stringify(paidQuery)}: one error line, got ${JSON.stringify(errors)}`);
@@ -314,8 +282,8 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
     });
 
     const prune = async (paidExport) => {
-      const { admin } = buildAdmin();
-      const { ctx, calls } = buildAssistant();
+      const { admin } = await ownRun();
+      const { ctx, written } = pruneCtx(admin);
       const deleted = [];
       const answers = exports(paidExport);
 
@@ -329,10 +297,9 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
           },
           bulkDeleteContacts: async (ids) => { deleted.push(...ids); return { success: true }; },
         },
-        env: { SENDGRID_API_KEY: 'test-key' },
-      }, () => stagePrune(buildOmega(NEWSLETTER_ENABLED, admin), ctx));
+      }, () => stagePrune(ctx.omega, ctx));
 
-      return { deleted, errors: calls.errors };
+      return { deleted, errors: written('error') };
     };
 
     const failed = await prune({ success: false, error: 'Export job failed' });
@@ -363,8 +330,8 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
 
   // ─── 3. Stage 3 deletes exactly the Beehiiv-inactive subscribers ───
   test('stage 3: deletes the Beehiiv-inactive subscribers and nobody else', async () => {
-    const { admin, writes } = buildAdmin();
-    const { ctx } = buildAssistant();
+    const { admin, logged } = await ownRun();
+    const { ctx } = pruneCtx(admin);
     const removals = [];
     const listArgs = [];
 
@@ -385,19 +352,21 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
         },
         removeContact: async (email) => { removals.push(email); return { success: true, deleted: true }; },
       },
-      env: { BEEHIIV_API_KEY: 'test-key' },
-    }, () => stageNewsletterPrune(buildOmega(NEWSLETTER_ENABLED, admin), ctx));
+    }, () => stageNewsletterPrune(ctx.omega, ctx));
 
     assert.deepStrictEqual(removals, ['cold@gmail.com'], `Only the Beehiiv-inactive subscriber is deleted, got ${JSON.stringify(removals)}`);
     assert.deepStrictEqual(listArgs, [{ status: 'active', expand: ['stats'] }], `The lane reads Beehiiv's own per-subscriber stats, got ${JSON.stringify(listArgs)}`);
+
+    const writes = await logged();
+
     assert.strictEqual(writes[0]?.path, `marketing-prune-logs/${BRAND.id}/runs/${logKey()}-newsletter`, `The Beehiiv lane logs under its own run doc, got ${writes[0]?.path}`);
     assert.deepStrictEqual(writes[0].data.emails, ['cold@gmail.com'], 'The log keeps the deleted emails for recoverability');
   });
 
   // ─── 4. A quiet channel prunes nobody (the received-floor dormancy) ───
   test('stage 3: a channel that has barely sent prunes nobody', async () => {
-    const { admin, writes } = buildAdmin();
-    const { ctx } = buildAssistant();
+    const { admin, logged } = await ownRun();
+    const { ctx } = pruneCtx(admin);
     const removals = [];
 
     await withProviders({
@@ -411,17 +380,16 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
         }),
         removeContact: async (email) => { removals.push(email); return { success: true }; },
       },
-      env: { BEEHIIV_API_KEY: 'test-key' },
-    }, () => stageNewsletterPrune(buildOmega(NEWSLETTER_ENABLED, admin), ctx));
+    }, () => stageNewsletterPrune(ctx.omega, ctx));
 
     assert.deepStrictEqual(removals, [], `Dormancy is the guard working, got ${JSON.stringify(removals)}`);
-    assert.strictEqual(writes.length, 0, 'Nothing deleted means nothing logged');
+    assert.deepStrictEqual(await logged(), [], 'Nothing deleted means nothing logged');
   });
 
   // ─── 5. A failed listing deletes nothing ───
   test('stage 3: a failed listing deletes nobody', async () => {
-    const { admin } = buildAdmin();
-    const { ctx, calls } = buildAssistant();
+    const { admin } = await ownRun();
+    const { ctx, written } = pruneCtx(admin);
     const removals = [];
 
     await withProviders({
@@ -429,17 +397,16 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
         listSubscriptions: async () => ({ success: false, error: 'Publication not found' }),
         removeContact: async (email) => { removals.push(email); return { success: true }; },
       },
-      env: { BEEHIIV_API_KEY: 'test-key' },
-    }, () => stageNewsletterPrune(buildOmega(NEWSLETTER_ENABLED, admin), ctx));
+    }, () => stageNewsletterPrune(ctx.omega, ctx));
 
     assert.deepStrictEqual(removals, [], `A partial or failed read must never drive deletes, got ${JSON.stringify(removals)}`);
-    assert.strictEqual(calls.errors.length, 1, `The failed listing is logged loudly, got ${JSON.stringify(calls.errors)}`);
+    assert.strictEqual(written('error').length, 1, `The failed listing is logged loudly, got ${JSON.stringify(written('error'))}`);
   });
 
   // ─── 6. A subscriber who vanished mid-run is not counted as pruned ───
   test('stage 3: a subscriber already gone at delete time is not logged as pruned', async () => {
-    const { admin, writes } = buildAdmin();
-    const { ctx } = buildAssistant();
+    const { admin, logged } = await ownRun();
+    const { ctx } = pruneCtx(admin);
 
     await withProviders({
       beehiiv: {
@@ -456,8 +423,9 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
           ? { success: true, skipped: true, reason: 'Subscriber not found' }
           : { success: true, deleted: true }),
       },
-      env: { BEEHIIV_API_KEY: 'test-key' },
-    }, () => stageNewsletterPrune(buildOmega(NEWSLETTER_ENABLED, admin), ctx));
+    }, () => stageNewsletterPrune(ctx.omega, ctx));
+
+    const writes = await logged();
 
     assert.deepStrictEqual(writes[0]?.data.emails, ['cold@gmail.com'], `Only the subscribers this run actually deleted are logged, got ${JSON.stringify(writes[0]?.data.emails)}`);
     assert.strictEqual(writes[0]?.data.count, 1, `The recoverability count matches the deletes, got ${writes[0]?.data.count}`);
@@ -465,12 +433,8 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
 
   // ─── 7. Paying customers are never pruned (stage 2's exclusion, stage 3's data) ───
   test('stage 3: a paying account is skipped and the free ones still go', async () => {
-    const { admin, writes } = buildAdmin({
-      'payer@gmail.com': PAYING_USER,
-      'free@gmail.com': FREE_USER,
-      'cancelled@gmail.com': CANCELLED_USER,
-    });
-    const { ctx } = buildAssistant();
+    const { admin, logged } = await ownRun({ users: [PAYING_USER, FREE_USER, CANCELLED_USER] });
+    const { ctx } = pruneCtx(admin);
     const removals = [];
 
     await withProviders({
@@ -486,10 +450,12 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
         }),
         removeContact: async (email) => { removals.push(email); return { success: true, deleted: true }; },
       },
-      env: { BEEHIIV_API_KEY: 'test-key' },
-    }, () => stageNewsletterPrune(buildOmega(NEWSLETTER_ENABLED, admin), ctx));
+    }, () => stageNewsletterPrune(ctx.omega, ctx));
 
     assert.deepStrictEqual(removals, ['free@gmail.com', 'cancelled@gmail.com', 'noaccount@gmail.com'], `A paying account is never pruned, and nobody else is spared, got ${JSON.stringify(removals)}`);
+
+    const writes = await logged();
+
     assert.strictEqual(writes[0]?.data.skippedPaid, 1, `The run log counts the skipped payer, got ${writes[0]?.data.skippedPaid}`);
     assert.deepStrictEqual(writes[0]?.data.emails, ['free@gmail.com', 'cancelled@gmail.com', 'noaccount@gmail.com'], `The run log holds only the deleted emails, got ${JSON.stringify(writes[0]?.data.emails)}`);
   });
@@ -498,11 +464,8 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
     // A pre-account-model user document carries `plan` at the top level,
     // which the User refuses to construct. That one document is skipped;
     // the batch around it is still judged and the run completes.
-    const { admin, writes } = buildAdmin({
-      'legacy@gmail.com': { auth: { email: 'legacy@gmail.com' }, plan: { id: 'premium' } },
-      'free@gmail.com': FREE_USER,
-    });
-    const { ctx } = buildAssistant();
+    const { admin, logged } = await ownRun({ users: [{ auth: { email: 'legacy@gmail.com' }, plan: { id: 'premium' } }, FREE_USER] });
+    const { ctx } = pruneCtx(admin);
     const removals = [];
 
     await withProviders({
@@ -517,17 +480,16 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
         }),
         removeContact: async (email) => { removals.push(email); return { success: true, deleted: true }; },
       },
-      env: { BEEHIIV_API_KEY: 'test-key' },
-    }, () => stageNewsletterPrune(buildOmega(NEWSLETTER_ENABLED, admin), ctx));
+    }, () => stageNewsletterPrune(ctx.omega, ctx));
 
     assert.ok(removals.includes('free@gmail.com'), `The free account is still pruned, got ${JSON.stringify(removals)}`);
     assert.ok(removals.includes('noaccount@gmail.com'), `The contact with no account is still pruned, got ${JSON.stringify(removals)}`);
-    assert.strictEqual(writes.length, 1, 'The run finished and logged its deletions');
+    assert.strictEqual((await logged()).length, 1, 'The run finished and logged its deletions');
   });
 
   test('stage 3: an all-paying candidate set deletes nobody', async () => {
-    const { admin, writes } = buildAdmin({ 'payer@gmail.com': PAYING_USER });
-    const { ctx } = buildAssistant();
+    const { admin, logged } = await ownRun({ users: [PAYING_USER] });
+    const { ctx } = pruneCtx(admin);
     const removals = [];
 
     await withProviders({
@@ -538,16 +500,15 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
         }),
         removeContact: async (email) => { removals.push(email); return { success: true, deleted: true }; },
       },
-      env: { BEEHIIV_API_KEY: 'test-key' },
-    }, () => stageNewsletterPrune(buildOmega(NEWSLETTER_ENABLED, admin), ctx));
+    }, () => stageNewsletterPrune(ctx.omega, ctx));
 
     assert.deepStrictEqual(removals, [], `Nothing left to prune means no deletes, got ${JSON.stringify(removals)}`);
-    assert.strictEqual(writes.length, 0, 'Nothing deleted means nothing logged');
+    assert.deepStrictEqual(await logged(), [], 'Nothing deleted means nothing logged');
   });
 
   test('stage 3: a subscriber whose paid lookup fails is kept for that run', async () => {
-    const { admin } = buildAdmin({ 'unknown@gmail.com': new Error('firestore unavailable') });
-    const { ctx } = buildAssistant();
+    const { admin } = await ownRun({ failing: ['unknown@gmail.com'] });
+    const { ctx } = pruneCtx(admin);
     const removals = [];
 
     await withProviders({
@@ -558,15 +519,14 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
         }),
         removeContact: async (email) => { removals.push(email); return { success: true, deleted: true }; },
       },
-      env: { BEEHIIV_API_KEY: 'test-key' },
-    }, () => stageNewsletterPrune(buildOmega(NEWSLETTER_ENABLED, admin), ctx));
+    }, () => stageNewsletterPrune(ctx.omega, ctx));
 
     assert.deepStrictEqual(removals, [], `A subscriber we could not check is never deleted, got ${JSON.stringify(removals)}`);
   });
 
   test('stage 3: a lookup that works and finds no user stays a delete target beside a failed one', async () => {
-    const { admin } = buildAdmin({ 'unknown@gmail.com': new Error('firestore unavailable') });
-    const { ctx } = buildAssistant();
+    const { admin } = await ownRun({ failing: ['unknown@gmail.com'] });
+    const { ctx } = pruneCtx(admin);
     const removals = [];
 
     await withProviders({
@@ -580,93 +540,93 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
         }),
         removeContact: async (email) => { removals.push(email); return { success: true, deleted: true }; },
       },
-      env: { BEEHIIV_API_KEY: 'test-key' },
-    }, () => stageNewsletterPrune(buildOmega(NEWSLETTER_ENABLED, admin), ctx));
+    }, () => stageNewsletterPrune(ctx.omega, ctx));
 
     assert.deepStrictEqual(removals, ['noaccount@gmail.com'], `No user document is not a failed lookup, got ${JSON.stringify(removals)}`);
   });
 
   // ─── 8. The lane is gated on Beehiiv being configured ───
   test('stage 3: skips when the newsletter is disabled', async () => {
-    const { admin } = buildAdmin();
-    const { ctx } = buildAssistant();
+    const { admin } = await ownRun();
+    const { ctx } = pruneCtx(admin, { campaigns: { enabled: true }, newsletter: { enabled: false } });
     let listed = false;
 
     await withProviders({
       beehiiv: {
         listSubscriptions: async () => { listed = true; return { success: true, subscriptions: [] }; },
       },
-      env: { BEEHIIV_API_KEY: 'test-key' },
-    }, () => stageNewsletterPrune(
-      buildOmega({ campaigns: { enabled: true }, newsletter: { enabled: false } }, admin),
-      ctx,
-    ));
+    }, () => stageNewsletterPrune(ctx.omega, ctx));
 
     assert.strictEqual(listed, false, 'A disabled newsletter never reaches the provider');
   });
 
+  // This process holds both keys, so a role read off it would be on for every brand
+  test('each stage reads its provider\'s role off the instance\'s own env', async () => {
+    const run = async (stage, env) => {
+      const instance = bootOmega(undefined, { env });
+      const reached = [];
+
+      instance.config.marketing = NEWSLETTER_ENABLED;
+      instance.firebase.admin = (await ownRun()).admin;
+
+      await withProviders({
+        sendgrid: {
+          ...sendgridSeam([contact('cold@gmail.com', 'sg_1')], []),
+          resolveSegmentIds: async () => { reached.push('sendgrid'); return {}; },
+        },
+        beehiiv: {
+          listSubscriptions: async () => { reached.push('beehiiv'); return { success: true, subscriptions: [] }; },
+        },
+      }, () => stage(instance, new Context(instance, {}, { functionName: 'prune' })));
+
+      return reached;
+    };
+
+    assert.deepStrictEqual(await run(stagePrune, ownEnv()), ['sendgrid'], 'stage 2 runs for an instance that holds the key');
+    assert.deepStrictEqual(await run(stagePrune, ownEnv(['SENDGRID_API_KEY'])), [], 'and never for one that holds none');
+    assert.deepStrictEqual(await run(stageNewsletterPrune, ownEnv()), ['beehiiv'], 'stage 3 runs for an instance that holds the key');
+    assert.deepStrictEqual(await run(stageNewsletterPrune, ownEnv(['BEEHIIV_API_KEY'])), [], 'and never for one that holds none');
+  });
+
   // ─── 9. listSubscriptions: the pagination contract ───
   test('listSubscriptions: follows the cursor to the end', async () => {
-    const calls = [];
     const pages = [
       { data: [{ id: 'sub_1' }, { id: 'sub_2' }], has_more: true, next_cursor: 'cursor_2' },
       { data: [{ id: 'sub_3' }], has_more: false, next_cursor: null },
     ];
-
-    const request = async (url) => {
-      calls.push(url);
-      return pages[calls.length - 1];
-    };
-
-    const result = await withPublication(() => beehiivProvider.listSubscriptions(
-      { status: 'active', expand: ['stats'] },
-      request,
-    ));
+    const { result, calls } = await listSubscriptions((n) => pages[n - 1], { status: 'active', expand: ['stats'] });
 
     assert.strictEqual(result.success, true, `Expected a successful walk, got ${JSON.stringify(result)}`);
     assert.strictEqual(result.subscriptions.length, 3, `Every page's subscribers are collected, got ${result.subscriptions.length}`);
     assert.strictEqual(calls.length, 2, `The walk stops on has_more: false, got ${calls.length} calls`);
     assert.match(calls[0], /limit=100/, `The first page asks for a full page, got ${calls[0]}`);
     assert.match(calls[0], /status=active/, `The status filter rides the query, got ${calls[0]}`);
-    assert.match(calls[0], /expand\[\]=stats/, `The stats expand rides the query unencoded, got ${calls[0]}`);
+    assert.deepStrictEqual(new URL(calls[0]).searchParams.getAll('expand[]'), ['stats'], `The stats expand rides the query, got ${calls[0]}`);
     assert.ok(!calls[0].includes('cursor='), `The first page carries no cursor, got ${calls[0]}`);
     assert.match(calls[1], /cursor=cursor_2/, `The next page carries the returned cursor, got ${calls[1]}`);
   });
 
   test('listSubscriptions: an offset-paginated response fails instead of truncating', async () => {
     const full = { data: Array.from({ length: 100 }, (_, i) => ({ id: `sub_${i}` })), limit: 100, page: 1, total_pages: 3 };
-    let calls = 0;
-
-    const result = await withPublication(() => beehiivProvider.listSubscriptions({}, async () => {
-      calls++;
-      return full;
-    }));
+    const { result, calls } = await listSubscriptions(() => full);
 
     assert.strictEqual(result.success, false, `A response with no has_more and more pages behind it must fail, got ${JSON.stringify(result).slice(0, 120)}`);
     assert.match(result.error, /offset/i, `The error names the shape, got ${result.error}`);
-    assert.strictEqual(calls, 1, `The walk stops at the unexpected shape, got ${calls} calls`);
+    assert.strictEqual(calls.length, 1, `The walk stops at the unexpected shape, got ${calls.length} calls`);
 
     // The carve-out: one short page with nothing behind it is complete, not truncated.
-    const short = await withPublication(() => beehiivProvider.listSubscriptions({}, async () => ({
-      data: [{ id: 'sub_1' }, { id: 'sub_2' }],
-      limit: 100,
-    })));
+    const { result: short } = await listSubscriptions(() => ({ data: [{ id: 'sub_1' }, { id: 'sub_2' }], limit: 100 }));
 
     assert.strictEqual(short.success, true, `A single short page is a complete list, got ${JSON.stringify(short).slice(0, 120)}`);
     assert.strictEqual(short.subscriptions.length, 2, `Got ${short.subscriptions.length}`);
   });
 
   test('listSubscriptions: the page cap fails instead of truncating', async () => {
-    let calls = 0;
-
-    const result = await withPublication(() => beehiivProvider.listSubscriptions({}, async () => {
-      calls++;
-      return { data: [{ id: `sub_${calls}` }], has_more: true, next_cursor: `cursor_${calls}` };
-    }));
+    const { result, calls } = await listSubscriptions((n) => ({ data: [{ id: `sub_${n}` }], has_more: true, next_cursor: `cursor_${n}` }));
 
     assert.strictEqual(result.success, false, `A never-ending walk must fail, got ${JSON.stringify(result).slice(0, 120)}`);
     assert.match(result.error, /500 pages/, `The error names the cap, got ${result.error}`);
-    assert.strictEqual(calls, 500, `The cap stops the walk at 500 pages, got ${calls}`);
+    assert.strictEqual(calls.length, 500, `The cap stops the walk at 500 pages, got ${calls.length}`);
     assert.strictEqual(result.subscriptions, undefined, 'A capped walk reports no list at all, so nobody can prune from it');
   });
 
@@ -675,8 +635,8 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
   // runs unless it reads an explicit false: a config assembled outside
   // loadConfig()'s materialization still runs the monthly prune.
   test('entry: a marketing block with no prune key still runs every lane', async () => {
-    const { admin, writes } = buildAdmin();
-    const { ctx } = buildAssistant();
+    const { admin, logged } = await ownRun();
+    const { ctx } = pruneCtx(admin);
     const deleted = [];
     const removals = [];
     const sent = [];
@@ -690,18 +650,20 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
         }),
         removeContact: async (email) => { removals.push(email); return { success: true, deleted: true }; },
       },
-      env: { SENDGRID_API_KEY: 'test-key', BEEHIIV_API_KEY: 'test-key' },
-    }, () => cron({ ctx: withEmail(ctx, sent), omega: buildOmega(NEWSLETTER_ENABLED, admin) })));
+    }, () => runEntry(ctx, sent)));
 
     assert.deepStrictEqual(deleted, ['sg_1'], `An unmentioned prune is ON, so the SendGrid lane deletes, got ${JSON.stringify(deleted)}`);
     assert.deepStrictEqual(removals, ['cold@gmail.com'], `An unmentioned prune is ON, so the Beehiiv lane deletes, got ${JSON.stringify(removals)}`);
     assert.strictEqual(sent.length, 1, `The re-engagement campaign sends, got ${sent.length}`);
+
+    const writes = await logged();
+
     assert.strictEqual(writes.length, 2, `Both lanes log their run doc, got ${JSON.stringify(writes.map((write) => write.path))}`);
   });
 
   test('entry: prune.enabled = false books zero deletions', async () => {
-    const { admin, writes } = buildAdmin();
-    const { ctx, calls } = buildAssistant();
+    const { admin, logged } = await ownRun();
+    const { ctx, written } = pruneCtx(admin, PRUNE_DISABLED);
     const deleted = [];
     const removals = [];
     const sent = [];
@@ -715,19 +677,18 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
         }),
         removeContact: async (email) => { removals.push(email); return { success: true, deleted: true }; },
       },
-      env: { SENDGRID_API_KEY: 'test-key', BEEHIIV_API_KEY: 'test-key' },
-    }, () => cron({ ctx: withEmail(ctx, sent), omega: buildOmega(PRUNE_DISABLED, admin) })));
+    }, () => runEntry(ctx, sent)));
 
     assert.deepStrictEqual(deleted, [], `A brand that opted out deletes no SendGrid contact, got ${JSON.stringify(deleted)}`);
     assert.deepStrictEqual(removals, [], `A brand that opted out deletes no Beehiiv subscriber, got ${JSON.stringify(removals)}`);
     assert.deepStrictEqual(sent, [], `A brand that opted out sends no re-engagement campaign, got ${JSON.stringify(sent)}`);
-    assert.strictEqual(writes.length, 0, `Nothing ran, so nothing is logged, got ${JSON.stringify(writes)}`);
-    assert.ok(calls.logs.some((line) => line.includes('Marketing prune: disabled')), `The skip is logged, got ${JSON.stringify(calls.logs)}`);
+    assert.deepStrictEqual(await logged(), [], 'Nothing ran, so nothing is logged');
+    assert.ok(written('log').some((line) => line.includes('Marketing prune: disabled')), `The skip is logged, got ${JSON.stringify(written('log'))}`);
   });
 
   test('entry: prune.enabled = true runs every lane', async () => {
-    const { admin, writes } = buildAdmin();
-    const { ctx } = buildAssistant();
+    const { admin, logged } = await ownRun();
+    const { ctx } = pruneCtx(admin, PRUNE_ENABLED);
     const deleted = [];
     const removals = [];
     const sent = [];
@@ -741,12 +702,14 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
         }),
         removeContact: async (email) => { removals.push(email); return { success: true, deleted: true }; },
       },
-      env: { SENDGRID_API_KEY: 'test-key', BEEHIIV_API_KEY: 'test-key' },
-    }, () => cron({ ctx: withEmail(ctx, sent), omega: buildOmega(PRUNE_ENABLED, admin) })));
+    }, () => runEntry(ctx, sent)));
 
     assert.deepStrictEqual(deleted, ['sg_1'], `The SendGrid lane still deletes, got ${JSON.stringify(deleted)}`);
     assert.deepStrictEqual(removals, ['cold@gmail.com'], `The Beehiiv lane still deletes, got ${JSON.stringify(removals)}`);
     assert.strictEqual(sent.length, 1, `The re-engagement campaign still sends, got ${sent.length}`);
+
+    const writes = await logged();
+
     assert.deepStrictEqual(writes.map((write) => write.path), [
         `marketing-prune-logs/${BRAND.id}/runs/${logKey()}`,
         `marketing-prune-logs/${BRAND.id}/runs/${logKey()}-newsletter`,

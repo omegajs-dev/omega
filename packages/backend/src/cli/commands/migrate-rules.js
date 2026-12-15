@@ -14,17 +14,13 @@ const {
 } = require('../utils/compile-rules');
 
 /**
- * `omega migrate:rules` — the one-time move onto the compiled rules model
- * ([#522](https://github.com/Omega-JS-Stack/omega/issues/522)).
+ * `omega migrate:rules`: the one-time move onto the compiled rules model.
  *
  * A brand whose firebase.json still names its own `firestore.rules` deploys the
- * brand half alone. Adopting the compiled artifact adds the framework half and
- * modernizes the source, which CHANGES what the live project enforces — so it
- * is this verb's job, run alone and deliberately, never something another
- * verb heals on the way to a deploy (the target checks defer instead).
- *
- * Idempotent: a brand already on `dist/firestore.rules` is reported and left
- * alone.
+ * brand half alone. Adopting the compiled artifact CHANGES what the live project
+ * enforces, so this verb does it, run alone and deliberately, and the target
+ * checks defer instead. Idempotent: a brand already on `dist/firestore.rules` is
+ * reported and left alone.
  */
 class MigrateRulesCommand extends BaseCommand {
   async execute() {
@@ -32,7 +28,7 @@ class MigrateRulesCommand extends BaseCommand {
     const firebaseJSONPath = path.join(projectDir, 'firebase.json');
     const firebaseJSON = jetpack.read(firebaseJSONPath, 'json');
     // Each file as every line below prints it
-    const [brandRules, compiledRules, firebaseFile] = [BRAND_RULES_FILE, COMPILED_RULES_FILE, 'firebase.json'].map((file) => shownPath(file));
+    const [brandRules, compiledRules, firebaseFile] = [BRAND_RULES_FILE, COMPILED_RULES_FILE, 'firebase.json'].map((file) => shownPath(file, { env: this.env }));
 
     this.ui.header('Firestore rules migration', { subtitle: projectDir, subtitleColor: chalk.dim });
 
@@ -44,7 +40,7 @@ class MigrateRulesCommand extends BaseCommand {
     const deferred = deferredRulesTarget({ projectDir: projectDir, firebaseJSON: firebaseJSON });
 
     if (!deferred) {
-      this.ui.status('skip', `Nothing to migrate: ${firebaseFile} already points firestore.rules at ${chalk.bold(shownPath(firebaseJSON.firestore?.rules || COMPILED_RULES_FILE))}.`);
+      this.ui.status('skip', `Nothing to migrate: ${firebaseFile} already points firestore.rules at ${chalk.bold(shownPath(firebaseJSON.firestore?.rules || COMPILED_RULES_FILE, { env: this.env }))}.`);
       return;
     }
 
@@ -79,7 +75,7 @@ class MigrateRulesCommand extends BaseCommand {
     // `firebase deploy` read.
     firebaseJSON.firestore = { ...firebaseJSON.firestore, rules: COMPILED_RULES_FILE };
     writeJson(firebaseJSONPath, firebaseJSON);
-    this.ui.status('change', `${firebaseFile} now points firestore.rules at ${chalk.bold(compiledRules)} (was "${shownPath(deferred)}").`);
+    this.ui.status('change', `${firebaseFile} now points firestore.rules at ${chalk.bold(compiledRules)} (was "${shownPath(deferred, { env: this.env })}").`);
 
     compileFirestoreRules({ projectDir: projectDir });
     this.ui.status('pass', `Compiled ${compiledRules}.`);

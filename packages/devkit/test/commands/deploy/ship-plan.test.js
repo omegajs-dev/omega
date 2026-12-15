@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
 
 const { missingEnvKeys } = require('@omega.js/config');
-const { shipPlan, shipKeyRefusal, listingManualStep } = require('../../../src/ship-plan.js');
+const { shipPlan, shipKeyRefusal, listingPaths, listingManualStep } = require('../../../src/ship-plan.js');
 
 const DESKTOP = { targets: { desktop: { type: 'desktop' } } };
 
@@ -22,13 +22,13 @@ describe('ship-plan', () => {
     const chromeStore = plan.find((entry) => entry.platform === 'chrome' && entry.format === 'store');
     assert.strictEqual(chromeStore.kind, 'store');
     assert.deepStrictEqual(chromeStore.requires, ['CHROME_CLIENT_ID', 'CHROME_CLIENT_SECRET', 'CHROME_REFRESH_TOKEN']);
-    assert.deepStrictEqual(chromeStore.listing, ['listings.chrome.id']);
+    assert.deepStrictEqual(chromeStore.listing, ['listings.chrome.id', 'listings.chrome.publisher']);
     assert.strictEqual(chromeStore.path, 'platforms.chrome.formats.store');
     assert.strictEqual(chromeStore.label, 'Chrome Web Store');
     assert.match(chromeStore.console, /^https:\/\//);
 
     // The firefox listing is never asked for: AMO takes the manifest's gecko id,
-    // and the publish that creates the listing writes it back
+    // which the local scaffold pins into config
     assert.deepStrictEqual(plan.find((entry) => entry.platform === 'firefox' && entry.format === 'store').listing, []);
   });
 
@@ -114,17 +114,43 @@ describe('ship-plan', () => {
     const line = listingManualStep({
       label: 'Chrome Web Store',
       console: 'https://chrome.google.com/webstore/devconsole',
-      path: 'targets.extension.listings.chrome.id',
+      paths: ['targets.extension.listings.chrome.id'],
       asset: 'extension-chrome.zip',
     });
 
-    assert.match(line, /Chrome Web Store/);
+    assert.match(line, /Chrome Web Store has no listing id yet/);
     assert.match(line, /https:\/\/chrome\.google\.com\/webstore\/devconsole/);
     assert.match(line, /extension-chrome\.zip/);
     assert.match(line, /targets\.extension\.listings\.chrome\.id/);
     assert.match(line, /re-run/);
 
     // The walk has no asset to point at, so it prints the same line without one
-    assert.doesNotMatch(listingManualStep({ label: 'Chrome Web Store', console: 'https://x.test', path: 'targets.extension.listings.chrome.id' }), /upload/);
+    assert.doesNotMatch(listingManualStep({ label: 'Chrome Web Store', console: 'https://x.test', paths: ['targets.extension.listings.chrome.id'] }), /upload/);
+  });
+
+  test('ship-plan: a store\'s listing paths sort into those a target declares and those it lacks', () => {
+    const listing = ['listings.chrome.id', 'listings.chrome.publisher'];
+    const ID = 'targets.addon.listings.chrome.id';
+    const PUBLISHER = 'targets.addon.listings.chrome.publisher';
+
+    assert.deepStrictEqual(listingPaths({}, 'addon', listing), { declared: [], missing: [ID, PUBLISHER] });
+    assert.deepStrictEqual(listingPaths({ listings: { chrome: { id: 'item', publisher: '' } } }, 'addon', listing), { declared: [ID], missing: [PUBLISHER] });
+    // Firefox's store needs nothing before an upload
+    assert.deepStrictEqual(listingPaths({}, 'addon', []), { declared: [], missing: [] });
+  });
+
+  test('ship-plan: the manual step names every value a store lacks, and only those', () => {
+    const store = { label: 'Chrome Web Store', console: 'https://x.test', asset: 'extension-chrome.zip' };
+    const ID = 'targets.extension.listings.chrome.id';
+    const PUBLISHER = 'targets.extension.listings.chrome.publisher';
+
+    const both = listingManualStep({ ...store, paths: [ID, PUBLISHER] });
+    for (const said of [ID, PUBLISHER, 'listing id', 'publisher ID', 'extension-chrome.zip']) assert.ok(both.includes(said), `${said} in: ${both}`);
+
+    // A listing that exists is neither created nor uploaded by hand again
+    const publisher = listingManualStep({ ...store, paths: [PUBLISHER] });
+    assert.match(publisher, /Chrome Web Store has no publisher ID yet/);
+    assert.ok(publisher.includes(PUBLISHER), publisher);
+    assert.doesNotMatch(publisher, /create the listing|extension-chrome\.zip|listings\.chrome\.id/);
   });
 });

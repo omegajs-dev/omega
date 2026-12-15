@@ -1,20 +1,18 @@
 /**
- * Test: GET /user/orders — the account page's read path into payments-orders.
+ * Test: GET /user/orders, the account page's read path into payments-orders.
  *
- * `payments-orders` is admin-only to clients and a one-time purchase writes
- * nothing to users/{uid}, so no browser could see a one-time purchase at all —
- * while the confirmation copy and the receipt email both told the customer to
- * find it in their account. This route is the way in, and it is server-side
- * through the admin SDK: the Firestore rules are untouched, so the ownership
- * filter here IS the authorization.
+ * `payments-orders` is admin-only to clients, and a one-time purchase writes nothing to
+ * users/{uid}. This route reads it through the admin SDK, which bypasses the Firestore
+ * rules, so the ownership filter here IS the authorization.
  *
- * Called directly against the webhook suites' in-memory Firestore stand-in (no
- * emulator): the subject is which orders come back, in what order, and how
- * little of each one does.
+ * Called directly on a real instance, over a project of the case's own on the emulator, holding the orders the
+ * case names and no other.
  */
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../dist/omega/routes/user/orders/get.js'));
-const { buildAdmin } = require('../../lib/_webhook-harness.js');
+const { ownFirestore } = require('../../lib/_own-firestore.js');
+const { ownOmega } = require('../../lib/_own-omega.js');
+const { callHandler } = require('../../lib/_route-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -53,33 +51,18 @@ function caller(uid, { admin: isAdmin = false, authenticated = true } = {}) {
 }
 
 /**
- * Run the route against a seeded store
+ * Run the route over the seeded orders
  *
  * @param {object} options
  * @param {object} options.seed - payments-orders documents by path
  * @param {object} options.user - The resolved caller
-* @param {object} options.settings - The resolved request input
- * @returns {Promise<{ code: number|null, body: any, logs: string[] }>}
+ * @param {object} options.settings - The resolved request input
+ * @returns {Promise<{ code: number|null, body: any }>}
  */
 async function callRoute({ seed, user, settings }) {
-  const { admin } = buildAdmin({ seed: seed });
-  const logs = [];
-  const sent = { code: null, body: null };
+  const { admin } = await ownFirestore({ docs: seed });
 
-  const ctx = {
-    log: (...args) => logs.push(args.join(' ')),
-    warn: (...args) => logs.push(args.join(' ')),
-    error: (...args) => logs.push(args.join(' ')),
-    respond: (body, options) => {
-      sent.body = body;
-      sent.code = options?.code || 200;
-      return sent;
-    },
-  };
-
-  await handler({ ctx, omega: { firebase: { admin } }, user, data: settings });
-
-  return { ...sent, logs };
+  return callHandler({ omega: ownOmega({ admin }), handler, functionName: 'user-orders', user, data: settings });
 }
 
 describe('GET /user/orders: a caller reads their own purchase history', () => {

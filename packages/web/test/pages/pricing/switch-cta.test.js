@@ -7,20 +7,36 @@
  * billing section opens its change-plan modal on arrival, pinned in
  * pages/account/billing/plan-switcher.test.js.
  *
- * The REAL module through esbuild over a document that answers only the selectors
- * the page reads, with @omega.js/account resolving the subscription.
+ * The REAL module runs over the built pricing page, its visitor signed in through
+ * the real SDK. Every landing is a dead address, so the page stays to be read.
  */
 const assert = require('node:assert/strict');
-const { describe, test, loadModule } = require('@omega.js/web/test');
+const { describe, test, before, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const path = require('node:path');
-const { User } = require('../../../dist/vendor/account/index.js');
-const { WAKEUP_ROUTE } = require('@omega.js/client/modules/request.js');
+const { brandPage } = require('../../lib/brand-page.js');
+const { buildWith, miniData } = require('../../lib/build.js');
+const { builtBody } = require('../../lib/built-body.js');
 const { CORE_DIR } = require('../../lib/web-target.js');
-const { MOTION_STUB } = require('../../lib/client-stubs.js');
+const { googleAuth, CLOUD } = require('../../lib/google-auth.js');
 
-const PRICING_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'pricing', 'index.js');
+const PAGE_LIB = path.join(__dirname, '..', '..', 'lib', 'page');
+const MODULES = {
+  pricing: path.join(CORE_DIR, 'js', 'pages', 'pricing', 'index.js'),
+  visit: path.join(PAGE_LIB, 'auth.js'),
+  pixels: path.join(PAGE_LIB, 'pixels.js'),
+};
+
+const WAKEUP = 'GET /omega/health';
+const LANDINGS = ['/dashboard/account', '/payment/checkout'];
 
 const HOUR_FROM_NOW = Math.floor(Date.now() / 1000) + 3600;
+
+const PRODUCTS = [
+  { id: 'basic', name: 'Basic', type: 'subscription', prices: {} },
+  { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10, annually: 100 } },
+  { id: 'pro', name: 'Pro', type: 'subscription', prices: { monthly: 25, annually: 250 } },
+  { id: 'credits', name: 'Credits', type: 'one-time', prices: { once: 5 } },
+];
 
 /** An account on the premium plan, live. */
 const SUBSCRIBER = {
@@ -43,221 +59,134 @@ const CANCELLING = {
   },
 };
 
-/** One plan button, as much of it as the page reads and writes. */
-function makeButton(planId, planType) {
-  return {
-    dataset: { planId: planId, planType: planType },
-    disabled: false,
-    textContent: 'Get started',
-    click: null,
-    classList: {
-      add: () => {},
-      remove: () => {},
-    },
-    addEventListener(event, handler) {
-      if (event === 'click') this.click = handler;
-    },
-    closest: () => null,
-  };
-}
-
-/** One segment of the page's billing toggle. */
-function makeCadence(frequency, checked) {
-  return {
-    id: frequency,
-    dataset: { billing: frequency },
-    checked: checked,
-    change: null,
-    addEventListener(event, handler) {
-      if (event === 'change') this.change = handler;
-    },
-    closest: () => null,
-  };
-}
+// Built once, for every case's page.
+let pricingBody;
 
 /**
- * Load the REAL pricing page against one account and hand back its buttons plus
- * the URL a click navigates to.
+ * The REAL pricing page over one signed-in account, showing monthly prices.
  *
- * @param {object} account - the signed-in account (or null when signed out)
- * @returns {Promise<object>} { button(id), navigate(id), cadence(frequency) }
+ * @param {object} t - the case's context
+ * @param {object} account - the account's stored document
+ * @returns {Promise<object>} `button(id)`, `navigate(id)` and `cadence(frequency)` over it
  */
-async function loadPricingPage(account) {
-  const buttons = [makeButton('premium', 'subscription'), makeButton('pro', 'subscription'), makeButton('credits', 'one-time')];
-  const cadences = [makeCadence('monthly', true), makeCadence('annually', false)];
-
-  globalThis.document = {
-    getElementById: () => null,
-    querySelector: (selector) => {
-      if (selector.includes(':checked')) return cadences.find((cadence) => cadence.checked) || null;
-      const planId = /data-plan-id="([^"]+)"/.exec(selector)?.[1];
-      return planId ? buttons.find((button) => button.dataset.planId === planId) || null : null;
+async function loadPricingPage(t, account) {
+  const { call, requests } = await brandPage({
+    modules: MODULES,
+    url: 'https://brand.test/pricing',
+    html: pricingBody,
+    routes: {
+      ...googleAuth(),
+      [WAKEUP]: { body: '' },
+      ...Object.fromEntries(LANDINGS.map((landing) => [landing, { abort: true }])),
+      // The avatar a signed-in visitor wears in the nav
+      'https://ui-avatars.com/api/': { abort: true },
     },
-    querySelectorAll: (selector) => {
-      if (selector.includes('input[name="billing"]')) return cadences;
-      if (selector.includes('button[data-plan-id]')) return buttons;
-      return [];
-    },
-    addEventListener: () => {},
-  };
-
-  globalThis.window = {
-    location: { origin: 'https://brand.test', href: 'https://brand.test/pricing' },
-    matchMedia: () => ({ matches: false }),
-  };
-
-  // Every omega.request the page makes — today that is the wakeup ping alone
-  const requests = [];
-
-  const omega = {
-    config: { analytics: { providers: {} } },
-    dom: { ready: async () => {} },
-    request: async (url, options = {}) => { requests.push({ url, options }); },
-    auth: {
-      listen: (options, handler) => handler({ user: new User(account, { uid: 'u1' }), denied: false }),
-    },
-    sentry: { captureException: () => {} },
-    // A visitor who consented: what this suite is about is WHICH clicks count,
-    // not whether the visitor allowed counting (the consent gate is its own suite).
-    storage: {
-      get: (key, fallback) => (key === 'trackingConsent'
-        ? { analytics: true, marketing: true, region: 'opt-out', version: 1 }
-        : fallback),
-      set: () => {},
-    },
-  };
-
-  // Every analytics call the page makes, as `<network>:<event>` — a switch is
-  // not a purchase and must reach none of them with a cart event.
-  const tracked = [];
-  // The GA4 payloads beside the names, because an event can fire to all three
-  // and still describe the wrong thing.
-  const payloads = [];
-  globalThis.gtag = (kind, event, params) => { tracked.push(`gtag:${event}`); payloads.push({ event, params }); };
-  globalThis.fbq = (kind, event) => tracked.push(`fbq:${event}`);
-  globalThis.ttq = { track: (event) => tracked.push(`ttq:${event}`) };
-
-  // Loaded before the scheduler is swapped, so the bundler keeps real timers.
-  const page = await loadModule(PRICING_ENTRY, { omega }, { stubs: MOTION_STUB });
-
-  // The promo countdown's poll would outlive the test by a second and prove
-  // nothing: the page schedules it unconditionally.
-  const realSetTimeout = globalThis.setTimeout;
-  globalThis.setTimeout = () => 0;
-
-  try {
-    await page.default();
-  } finally {
-    globalThis.setTimeout = realSetTimeout;
-  }
+  });
+  await call(async ({ visit, pricing, pixels, omega }, config, stored) => {
+    await visit.boot(config, { account: stored });
+    omega.storage.set('trackingConsent', { analytics: true, marketing: true, region: 'opt-out', version: 1 });
+    await pricing.default();
+    document.getElementById('monthly').click();
+    // Last, so they count the case's own clicks alone
+    pixels.install();
+  }, { ...PAGE_CONFIG, environment: 'production', cloud: CLOUD }, account);
 
   return {
-    tracked,
-    payloads,
     requests,
-    button: (planId) => buttons.find((button) => button.dataset.planId === planId),
-    /** Click one plan's button and report where the browser was sent. */
-    navigate(planId) {
-      tracked.length = 0;
-      payloads.length = 0;
-      buttons.find((button) => button.dataset.planId === planId).click();
-      return globalThis.window.location.href;
-    },
-    /** Move the page's billing toggle, exactly as a click on it fires. */
-    cadence(frequency) {
-      cadences.forEach((segment) => { segment.checked = segment.dataset.billing === frequency; });
-      cadences.find((segment) => segment.dataset.billing === frequency).change.call(cadences.find((segment) => segment.dataset.billing === frequency));
+    /** One plan's button, as it reads. */
+    button: (planId) => call((modules, id) => {
+      const $button = document.querySelector(`button[data-plan-id="${id}"]`);
+      return { label: $button.textContent.trim(), disabled: $button.disabled, action: $button.dataset.planAction ?? null };
+    }, planId),
+    /** Move the page's billing toggle, exactly as a click on it does. */
+    cadence: (frequency) => call(({ pixels }, id) => {
+      document.getElementById(id).click();
+      pixels.told.length = 0;
+    }, frequency),
+    /** Click one plan's button, once a page; hands back where the browser was sent and what each network counted. */
+    async navigate(planId) {
+      const counted = await call(({ pixels }, id) => {
+        document.querySelector(`button[data-plan-id="${id}"]`).click();
+        return pixels.told;
+      }, planId);
+
+      const sent = () => LANDINGS.flatMap((landing) => requests(landing));
+      await t.waitFor(() => assert.strictEqual(sent().length, 1, 'the click set off once'), { timeout: SPAWN_TIMEOUT });
+      return { url: sent()[0].url, counted };
     },
   };
 }
 
 describe('pricing-switch-cta', () => {
-  test('pricing CTA: a subscriber\'s switch button goes to the billing tab, naming the plan and cadence', async () => {
-    const page = await loadPricingPage(SUBSCRIBER);
-
-    assert.strictEqual(page.button('pro').textContent, 'Switch to This Plan', 'the other plan reads as a switch, as it already did');
-    assert.strictEqual(page.navigate('pro'), 'https://brand.test/dashboard/account?product=pro&frequency=monthly#billing', 'and the click lands on the billing tab with the plan it meant, not in checkout, which would sell a second subscription');
-
-    // The cadence travels with it: whatever the pricing toggle is showing is the
-    // cadence the modal opens on.
-    page.cadence('annually');
-    assert.strictEqual(page.navigate('pro'), 'https://brand.test/dashboard/account?product=pro&frequency=annually#billing', 'the toggle\'s cadence rides along');
+  before(async () => {
+    const pages = await buildWith({ ...miniData, payment: { currency: 'USD', products: PRODUCTS } }, { activeTheme: 'classy' }, 'pricing-switch-cta');
+    pricingBody = builtBody(pages.get('/pricing'));
   });
 
-  test('pricing CTA: a plan switch is not a purchase: nothing is added to any cart', async () => {
+  test('pricing CTA: a subscriber\'s switch button goes to the billing tab, naming the plan and cadence', async (t) => {
+    const page = await loadPricingPage(t, SUBSCRIBER);
+
+    assert.strictEqual((await page.button('pro')).label, 'Switch to This Plan', 'the other plan reads as a switch');
+
     // A switch that fell through to the add-to-cart pair on its way out would
-    // give gtag/fbq/ttq each a cart event for a move that never reaches a
-    // checkout, so every switch click would inflate the funnel with a
-    // conversion that cannot convert.
-    const page = await loadPricingPage(SUBSCRIBER);
+    // give each network a cart event for a move that never reaches a checkout:
+    // a conversion that cannot convert.
+    const monthly = await page.navigate('pro');
+    assert.strictEqual(monthly.url, 'https://brand.test/dashboard/account?product=pro&frequency=monthly#billing', 'the click lands on the billing tab with the plan it meant, not in checkout, which would sell a second subscription');
+    assert.deepStrictEqual(monthly.counted, [], 'and emits no cart event at all');
 
-    page.navigate('pro');
-    assert.deepStrictEqual(page.tracked, [], 'a switch click emits no cart event at all');
-
-    // A real purchase still reports itself to all three.
-    page.navigate('credits');
-    assert.deepStrictEqual(page.tracked, ['gtag:add_to_cart', 'fbq:AddToCart', 'ttq:AddToCart'], 'a genuine checkout still fires add-to-cart everywhere it did');
+    // The plan in force is still the locked "Current Plan".
+    assert.deepStrictEqual(await page.button('premium'), { label: 'Current Plan', disabled: true, action: null }, 'the plan you are on names itself, and is not a button at all');
   });
 
-  test('a one-time product is added to the cart as `once`, not as a cadence', async () => {
+  test('pricing CTA: the toggle\'s cadence rides along with a switch', async (t) => {
+    const page = await loadPricingPage(t, SUBSCRIBER);
+
+    await page.cadence('annually');
+
+    assert.strictEqual((await page.navigate('pro')).url, 'https://brand.test/dashboard/account?product=pro&frequency=annually#billing', 'whatever the pricing toggle is showing is the cadence the modal opens on');
+  });
+
+  test('pricing CTA: a one-time product still checks out, added to the cart everywhere as `once`', async (t) => {
+    const page = await loadPricingPage(t, SUBSCRIBER);
+
+    assert.deepStrictEqual(await page.button('credits'), { label: 'Buy now', disabled: false, action: null }, 'a one-time product is a purchase, not a switch');
+
+    const { url, counted } = await page.navigate('credits');
+    assert.strictEqual(url, 'https://brand.test/payment/checkout?product=credits', 'so it goes to checkout, with no cadence to carry');
+    assert.deepStrictEqual(counted.map(([provider, , event]) => `${provider}:${event}`), ['gtag:add_to_cart', 'fbq:AddToCart', 'ttq:AddToCart'], 'a genuine checkout reports itself to all three');
+
     // An `item_variant` taken from the billing toggle for EVERY product would
     // call a one-time buy monthly in the funnel's first event while
     // begin_checkout, add_payment_info and purchase all say `once`: the same
     // product counted two different ways across one funnel.
-    const page = await loadPricingPage(VISITOR);
-
-    page.navigate('credits');
-    const [cart] = page.payloads;
-    assert.strictEqual(cart.event, 'add_to_cart', 'the click is a cart event');
-    assert.strictEqual(cart.params.items[0].item_category, 'one-time', 'categorized by what it is');
-    assert.strictEqual(cart.params.items[0].item_variant, 'once', 'and it names no cadence it will never be billed on');
-
-    // The toggle still names a plan's term.
-    page.navigate('pro');
-    assert.strictEqual(page.payloads[0].params.items[0].item_variant, 'monthly', 'a subscription still carries the cadence the toggle is on');
+    const [item] = counted[0][3].items;
+    assert.strictEqual(item.item_category, 'one-time', 'categorized by what it is');
+    assert.strictEqual(item.item_variant, 'once', 'and it names no cadence it will never be billed on');
   });
 
-  test('pricing CTA: a cancelling subscriber is offered no switch it cannot make', async () => {
+  test('pricing CTA: a visitor with no subscription checks out, and the page warmed the backend for it', async (t) => {
+    const page = await loadPricingPage(t, VISITOR);
+
+    // Every plan button on this page leads to checkout, whose first call is a
+    // backend POST, so the wakeup goes out on load rather than at the click.
+    await t.waitFor(() => assert.deepStrictEqual(page.requests(WAKEUP).map(({ query }) => query), [{ wakeup: 'true' }], 'one wakeup, at the one route every wakeup names'), { timeout: SPAWN_TIMEOUT });
+
+    assert.strictEqual((await page.button('pro')).label, 'Get started', 'nobody without a live subscription is switching anything');
+
+    const { url, counted } = await page.navigate('pro');
+    assert.strictEqual(url, 'https://brand.test/payment/checkout?product=pro&frequency=monthly', 'the checkout path carries the cadence');
+    assert.strictEqual(counted[0][3].items[0].item_variant, 'monthly', 'and so does the cart event');
+  });
+
+  test('pricing CTA: a cancelling subscriber is offered no switch it cannot make', async (t) => {
     // While a cancellation is scheduled the backend refuses a plan change and
     // the billing page hides its Change button, so "Switch to This Plan" would be
     // a promise ending in a modal that (correctly) refuses to open. The buttons
     // keep the CTA they were authored with.
-    const page = await loadPricingPage(CANCELLING);
+    const page = await loadPricingPage(t, CANCELLING);
 
-    assert.strictEqual(page.button('pro').textContent, 'Get started', 'no switch is advertised in the one state that cannot switch');
-    assert.strictEqual(page.button('pro').dataset.planAction, undefined, 'and nothing re-routes the click to a modal that will not open');
-    assert.strictEqual(page.button('premium').textContent, 'Current Plan', 'the plan they are on still names itself');
-    assert.strictEqual(page.button('premium').disabled, true, 'and is still not a button');
-  });
-
-  test('pricing CTA: the plan in force is still the locked "Current Plan"', async () => {
-    const page = await loadPricingPage(SUBSCRIBER);
-    const current = page.button('premium');
-
-    assert.strictEqual(current.textContent, 'Current Plan', 'the plan you are on names itself');
-    assert.strictEqual(current.disabled, true, 'and is not a button at all');
-    assert.strictEqual(current.dataset.planAction, undefined, 'so nothing re-routes it');
-  });
-
-  test('pricing CTA: a one-time product and a visitor with no subscription still check out', async () => {
-    const subscriber = await loadPricingPage(SUBSCRIBER);
-
-    assert.strictEqual(subscriber.button('credits').textContent, 'Get started', 'a one-time product is a purchase, not a switch');
-    assert.strictEqual(subscriber.navigate('credits'), 'https://brand.test/payment/checkout?product=credits', 'so it goes to checkout, with no cadence to carry');
-
-    const visitor = await loadPricingPage(VISITOR);
-
-    assert.strictEqual(visitor.button('pro').textContent, 'Get started', 'nobody without a live subscription is switching anything');
-    assert.strictEqual(visitor.navigate('pro'), 'https://brand.test/payment/checkout?product=pro&frequency=monthly', 'and the checkout path is exactly what it was');
-  });
-
-  test('the pricing page warms the backend on load', async () => {
-    // Every plan button on this page leads to checkout, whose first call is a
-    // backend POST, so the wakeup goes out now rather than at the click.
-    const { requests } = await loadPricingPage(VISITOR);
-
-    const wakeup = requests.find((request) => request.options.wakeup);
-    assert.ok(wakeup, 'the page fires the shared client wakeup helper');
-    assert.strictEqual(wakeup.url, WAKEUP_ROUTE, 'aimed at the one route every wakeup names');
+    assert.deepStrictEqual(await page.button('pro'), { label: 'Get started', disabled: false, action: null }, 'no switch is advertised in the one state that cannot switch, and nothing re-routes the click to a modal that will not open');
+    assert.deepStrictEqual(await page.button('premium'), { label: 'Current Plan', disabled: true, action: null }, 'the plan they are on still names itself, and is still not a button');
   });
 });

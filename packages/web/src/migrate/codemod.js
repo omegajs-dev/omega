@@ -1,23 +1,13 @@
 /**
- * codemod.js — walk a consumer's Liquid-bearing sources and apply the
- * migration rules (rules.js). One pass per file: rules run in order over the
- * full text; edits and findings accumulate per file for the report.
- *
- * THREE walks, because the rule tables answer to different file shapes:
- * - templates: `src/**` (.html, .md, .markdown, .liquid, .xml), assets skipped
- * - scripts:   `src/**` .js — the consumer asset layer (src/assets/js) plus the
- *   service-worker entry at the src root, carrying the client-runtime imports
- *   (#248). Template rules never run here (`page.title` in a script is an
- *   object property, not a frontmatter read).
- * - descriptors: EVERY `src/**` .json (assets included) — section descriptors
- *   (`_includes/**\/sections/*.json`) are the motivating case: they declare
- *   the client bindings and the signout class as DATA. Only the exact-token
- *   markup rule runs (JSON_RULES): skipping them left a HALF-rename — the
- *   JS selectors renamed, the descriptor that emits the class not (#248).
- *
- * The asset layer's OTHER concerns — the seed main.js deletion, the scss
- * package reference — stay in consumer-assets.js; this walk only rewrites text.
- * Build output and archive dirs are never touched by either walk.
+ * codemod.js: walk a consumer's src/ and apply the migration rules (rules.js),
+ * in order over each file's full text. THREE walks, one per file shape:
+ * - templates: the Liquid-bearing sources, assets skipped.
+ * - scripts: every .js, assets included. Template rules never run here, where
+ *   `page.title` is an object property, not a frontmatter read.
+ * - descriptors: every .json, assets included, with the exact-token rules only
+ *   (JSON_RULES): a section descriptor declares client bindings as DATA, and
+ *   skipping it leaves a half-rename.
+ * Asset deletions and the scss package reference live in consumer-assets.js.
  */
 const fs = require('node:fs');
 const path = require('node:path');

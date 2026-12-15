@@ -13,6 +13,7 @@ const intentProvider = require('../../../dist/omega/routes/payments/intent/provi
 const PayPal = require('../../../dist/omega/libraries/payment/providers/paypal.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
 
 const UID = '_test-paypal-buyer';
 const ORDER_ID = '_test-order-paypal-1';
@@ -32,12 +33,10 @@ const ORDER_RESPONSE = {
   ],
 };
 
-// The plans the manager's payment walk creates for this product: ONE infinite
-// REGULAR cycle each, which is why the discount cannot ride a cycle override
-// (re-pricing that cycle would re-price every renewal with it). A product WITH
-// trial days also gets a TRIAL twin per interval — the SAME catalog product, so
-// both twins sit in this one list and the checkout picks by trial-cycle
-// presence.
+// The plans the manager's payment walk creates: ONE infinite REGULAR cycle each, so
+// a discount cannot ride a cycle override (it would re-price every renewal). A trial
+// twin per interval sits in this one list too, since both share the catalog product:
+// the checkout picks by trial-cycle presence.
 const PLANS_RESPONSE = {
   plans: [
     {
@@ -87,12 +86,7 @@ const SUBSCRIPTION_RESPONSE = {
   ],
 };
 
-/** A logger the provider can talk to, with no omega behind it */
-function testCtx() {
-  const lines = [];
-
-  return { lines, log: (line) => lines.push(line), warn: (line) => lines.push(line), error: (line) => lines.push(line) };
-}
+const { ctx } = ownContext(ownOmega());
 
 /** Run fn with the library's HTTP call replaced by a stand-in, restored afterwards */
 async function withPayPalRequest(request, fn) {
@@ -136,7 +130,7 @@ function createIntent(options, calls) {
       discount: null,
       confirmationUrl: CONFIRMATION_URL,
       cancelUrl: CANCEL_URL,
-      ctx: testCtx(),
+      ctx,
       ...options,
     });
   });
@@ -316,7 +310,7 @@ describe('PayPal createIntent(): what the buyer is charged today', () => {
         discount: null,
         confirmationUrl: CONFIRMATION_URL,
         cancelUrl: CANCEL_URL,
-        ctx: testCtx(),
+        ctx,
       }));
     } catch (e) {
       threw = e;

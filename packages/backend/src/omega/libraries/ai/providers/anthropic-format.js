@@ -1,19 +1,10 @@
 /**
  * Shared pure formatting helpers for the two Claude providers (anthropic,
- * claude-code). Both hit the same Claude Messages API — only auth differs — so
- * the option-shape → request-body mapping lives here once.
+ * claude-code). Both hit the same Claude Messages API and differ only in auth.
  *
- * Handles the unified cross-provider message conventions:
- *   - { role: 'system'|'developer'|'user'|'assistant', content: string }
- *   - { role: 'assistant', content?, toolCalls: [{ id, name, arguments }] }
- *     → ctx turn with tool_use blocks
- *   - { role: 'tool', toolCallId, content } → tool_result block; consecutive
- *     tool turns merge into ONE user turn (the Messages API requires all
- *     results for an ctx turn in a single following user message)
- *   - raw Anthropic block arrays (content: [{ type, ... }]) pass through untouched
- *
- * All functions are pure — no network, no SDK — so they're unit-testable
- * without an ctx.
+ * Consecutive `tool` turns merge into ONE user turn: the Messages API requires all
+ * results for an assistant turn in a single following user message. The message
+ * conventions: docs/backend/ai-library.md.
  */
 const { normalizePrompt, loadContent } = require('../prompt.js');
 

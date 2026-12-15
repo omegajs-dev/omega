@@ -9,11 +9,7 @@ module.exports = function (payload, config) {
   const name = payload.name || '';
 
   return {
-    // spamFilter: {
-    //   ip: 3,
-    //   email: 3,
-    // },
-    // delay: 30000,
+    // Optional here: spamFilter: { ip: 3, email: 3 }, and delay: 30000 (ms)
     payload: {
       to: {
         email: payload.email,

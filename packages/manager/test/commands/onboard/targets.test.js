@@ -10,7 +10,7 @@ const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const {
-  folder, readConfig, pluginInstalled, CONSOLE_METHODS, quietly, driveWizard, pressEnterThrough, ENTER_THE_REST,
+  folder, readConfig, CONSOLE_METHODS, quietly, driveWizard, pressEnterThrough, ENTER_THE_REST,
 } = require('../../lib/onboard-seams.js');
 require('@omega.js/devkit/test/temp-home');
 const { recordBrand } = require('@omega.js/config');
@@ -19,8 +19,6 @@ const { runOnboard } = require('../../../src/onboard.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 const { missingMachineTools, machineToolLine } = require('@omega.js/devkit/machine-tools');
 const { toolProbe } = require('../../lib/tool-probe.js');
-
-pluginInstalled();
 
 const FLAGS = { name: 'Target Brand', url: 'https://targetbrand.test', manage: false };
 const REMOVAL_LINE = 'Removing a target is by hand: delete targets/web and its entry in config/omega.json5.';

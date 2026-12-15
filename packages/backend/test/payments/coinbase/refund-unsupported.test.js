@@ -1,22 +1,19 @@
 /**
  * Test: a crypto purchase cannot be refunded, and says so BEFORE the provider.
  *
- * Coinbase Commerce has no refund API: returning crypto is a manual transfer the
- * merchant makes from the dashboard, and nothing about it is ever attached to
- * the charge. The refusal therefore has to live where the account page reads it
- * too — `libraries/payment/refund-policy.js`, the ONE predicate the refund route
- * enforces and `GET /user/orders` answers `refundable` from — or the Orders list
- * offers a Refund button that can only ever fail.
+ * Coinbase Commerce has no refund API, so the refusal lives in
+ * `libraries/payment/refund-policy.js`: the ONE predicate the refund route enforces and
+ * `GET /user/orders` answers `refundable` from. Elsewhere, the Orders list would offer a
+ * Refund button that can only fail.
  *
- * The provider module still exists and still throws: a missing file would make
- * the route answer "Unknown provider", a different and wrong statement.
- *
- * Pure functions and a throwing stub — no emulator, no Firestore, no HTTP.
+ * The provider module still exists and throws: a missing file would make the route
+ * answer "Unknown provider", a wrong statement. No emulator, no Firestore, no HTTP.
  */
 const { oneTimeRefundRefusal } = require('../../../dist/omega/libraries/payment/refund-policy.js');
 const refundProvider = require('../../../dist/omega/routes/payments/refund/providers/coinbase.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
 
 /** A completed one-time order, the shape the webhook pipeline writes */
 function order(provider, overrides) {
@@ -96,7 +93,7 @@ describe('Coinbase Commerce refunds: the explicit unsupported path', () => {
       let threw = false;
 
       try {
-        await refundProvider[fn]({ resourceId: 'ch_x', uid: 'u1', order: order('coinbase'), ctx: { log() {} } });
+        await refundProvider[fn]({ resourceId: 'ch_x', uid: 'u1', order: order('coinbase'), ctx: ownContext(ownOmega()).ctx });
       } catch (e) {
         threw = true;
         assert.match(e.message, /no refund API/i, `${fn}() says what is missing`);

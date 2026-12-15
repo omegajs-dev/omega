@@ -19,14 +19,10 @@ const { runInWindow } = require('./window-run.js');
 const { endRun } = require('../../utils/end-run.js');
 const { handedValues } = require('@omega.js/devkit/test/handed');
 
-// macOS: suppress app activation BEFORE ready — launching a regular-policy app
-// steals keyboard focus app-wide even when no window is ever focused. This file
-// only initializes its instance after whenReady (too late: activation fires when
-// the app finishes launching), so flip the accessory policy here at require time.
-// This process is always a test run (runners/electron.js spawns it naming
-// OMEGA_ENVIRONMENT=testing, the one environment input), so
-// the shared predicate needs no instance. OMEGA_TEST_SHOW=1 opts back into normal
-// activation along with visible windows.
+// macOS: flip the accessory policy at require time. A launching regular-policy app steals
+// the keyboard focus even with no window focused, and the instance is only initialized
+// after whenReady, which is too late. runners/electron.js spawns this process with
+// OMEGA_ENVIRONMENT=testing, so the predicate needs no instance.
 if (process.platform === 'darwin' && require('../../utils/test-stealth.js')()) {
   app.dock.hide();
 }
@@ -46,12 +42,9 @@ global.__omegaTestSecondInstanceOrder = [];
 app.on('second-instance', () => { global.__omegaTestSecondInstanceOrder.push('brand'); });
 
 async function bootOmega() {
-  // Publish the harness's resolved DevTools port (see the appendSwitch block at
-  // the top of this file) for suites to consume. OVERWRITES any inherited
-  // OMEGA_CDP_PORT — a value from the developer's shell points at their dev app,
-  // not at this harness. Best-effort short poll: the file is written when
-  // Chromium starts the DevTools server during app startup, normally well
-  // before whenReady resolves.
+  // Publish the harness's own DevTools port for suites. It OVERWRITES an inherited
+  // OMEGA_CDP_PORT, which points at the developer's dev app. A short best-effort poll:
+  // Chromium normally writes the file well before whenReady resolves.
   for (let i = 0; i < 20; i += 1) {
     try {
       const port = Number(fs.readFileSync(path.join(devtoolsPortDir, 'DevToolsActivePort'), 'utf8').split('\n')[0]);
@@ -79,17 +72,10 @@ async function bootOmega() {
   // window must not end the run. The harness ends the run itself, with endRun.
   app.removeAllListeners('window-all-closed');
 
-  // Consumer-scheme containment. Main-layer suites exercise consumer code that
-  // loads `<brand.id>://` URLs (tab managers, internal pages), but the consumer's
-  // main.js — where the real protocol handler is registered — never runs in this
-  // harness. Chromium treats a load on an UNHANDLED scheme as an external
-  // protocol and hands it to the OS; if an installed copy of the app owns the
-  // scheme (e.g. /Applications/Brand.app on macOS), Launch Services LAUNCHES it
-  // mid-test-run. Two test-scoped layers:
-  //   1. A stub handler for the consumer's brand scheme on the default session —
-  //      brand:// loads commit in-process (blank page) instead of escaping.
-  //   2. Deny the 'openExternal' permission on every session (partitions
-  //      included) — no navigation can hand ANY scheme to the OS during tests.
+  // Consumer-scheme containment: the consumer's main.js never runs here, so `<brand.id>://`
+  // has no handler, and Chromium hands an unhandled scheme to the OS, which would LAUNCH an
+  // installed copy of the app mid-run. So the brand scheme gets a stub handler, and every
+  // session is denied 'openExternal'.
   try {
     const { session, protocol } = require('electron');
 
@@ -173,19 +159,10 @@ async function runRendererPayload(spec, omega) {
   // A real crash of the asking page, so a suite can see a lost renderer end its run.
   try { ipcMain.removeHandler('desktop:__test:crash-renderer'); } catch (_) { /* ignore */ }
   ipcMain.handle('desktop:__test:crash-renderer', (evt) => { evt.sender.forcefullyCrashRenderer(); });
-  // Analytics sender tap:
-  // renderer-originated omega.analytics() calls forward over IPC and must fire
-  // through main's ONE sender, so a renderer suite needs to read back what that
-  // sender was handed. The harness boots with no GA credentials (the sender is
-  // disabled), so enable it with harness ones — and replace the Measurement
-  // Protocol POST with a recorder FIRST, because a test run must never reach a
-  // real GA property. Everything upstream of that one transport call is the real
-  // path: the catalog resolution, main's client id, main's session enrichment.
-  //
-  // The recorder builds the WIRE payload the way the transport does (the same
-  // shared `core.buildPayload` the real `_send` calls, with the sender's own
-  // identity fields), so a suite asserts on `client_id` as GA would receive it
-  // rather than on a field the tap made up.
+  // Analytics sender tap, so a renderer suite can read back what main's ONE sender was
+  // handed. The POST is replaced by a recorder BEFORE the sender gets harness credentials,
+  // because a test run must never reach a real GA property. The recorder builds the WIRE
+  // payload with the transport's own `core.buildPayload`; everything above it is real.
   const analyticsCore = require('@omega.js/analytics/core');
   global.__omegaTestAnalyticsSends = [];
   omega.analytics.shutdown();

@@ -1,12 +1,10 @@
 # The publishing service, every ship credential in one ask
 
-The `publishing` service ([#867](https://github.com/Omega-JS-Stack/omega/issues/867)) owns
-what a brand needs before it can SHIP: the developer keys a store or a signing job cannot
-publish without, the per-listing ids a store assigns when a human creates the listing, and
-the Snap Store name. The name is the one thing it provisions, because `snapcraft` can
-register it; no other store creates a listing for us and no signing vendor mints a
-credential. What it owns otherwise is the ASK, at setup time, instead of a release that dies
-on a runner months later.
+- The `publishing` service ([#867](https://github.com/Omega-JS-Stack/omega/issues/867)) owns what a brand needs before it can SHIP:
+  - the developer keys a store or a signing job cannot publish without;
+  - the per-listing values only a human can get from a store: a listing's id, and Chrome's publisher ID;
+  - the Snap Store name, the one thing it provisions, because `snapcraft` can register it. No other store creates a listing for us and no signing vendor mints a credential.
+- What it owns otherwise is the ASK, at setup time, instead of a release that dies on a runner months later.
 
 It runs right after [certificates](certificates.md), which keeps the APPLE material: one
 Apple identity signs every mac format a company ships, so that belongs to the account, not to
@@ -41,7 +39,7 @@ page Enter-gated and takes the paste.
 | Operation | What it does |
 |---|---|
 | `keys` | Every developer key the declared formats need, asked through the shared setup contract and written to the brand `.env`. What is still missing FAILS, naming the key, the declaration that requires it, and this walk |
-| `listings` | The per-listing store ids (`targets.<name>.listings.<browser>.id`), asked through the config flow and written to `config/omega.json5`. A missing one is WARNED with the manual step |
+| `listings` | The per-listing store values, asked through the config flow and written to `config/omega.json5`: `targets.<name>.listings.<browser>.id` for Chrome and Edge, and `targets.<name>.listings.chrome.publisher`. One gate per store, then a paste per value. What is still missing is WARNED with the manual step |
 | `snap-name` | The Snap Store name `brand.id` (`@omega.js/config`'s `snapName`, the name the build pins and the site links), for a brand that ships the snap. It reads the names the account holds (`snapcraft names --format json`) first and registers (`snapcraft register <name> --yes`) only a name it does not hold. With `snapcraft` missing or logged out it opens the login page behind an Enter prompt, prints the manual step, and FAILS until that is done |
 
 ## The Snap Store name
@@ -58,8 +56,9 @@ reads the held names and prints the registration it would make. The step's runne
 ride the run options (`options.execFn`, `options.prompt`), so a test stands in for `snapcraft`
 and for the Enter prompt.
 
-A listing id is CONFIG, never `.env` ([#893](https://github.com/Omega-JS-Stack/omega/issues/893)):
-it is the id in the listing URL every user sees, so it is public by design.
+- A listing id is CONFIG, never `.env` ([#893](https://github.com/Omega-JS-Stack/omega/issues/893)): it is the id in the listing URL every user sees, so it is public by design.
+- Chrome's publisher ID sits beside it: it names the account that owns the listing and is no secret.
+
 `CHROME_EXTENSION_ID`, `FIREFOX_EXTENSION_ID` and `EDGE_PRODUCT_ID` are retired env keys and a
 `.env` that declares one fails the load. Firefox is never asked at all: its id IS the
 manifest's gecko id, derived from the brand facts, and the extension's local scaffold pins it
@@ -68,13 +67,13 @@ into `config/omega.json5` on its own.
 ## The three outcomes
 
 - **Interactive**: the uniform Provide / Skip for now / Disable permanently gate, then a paste
-  per key. "Skip for now" on a listing id is the sanctioned "not yet" (Ian 2026-09-10): the
-  listing does not exist until somebody makes one.
+  per key. "Skip for now" on a store's listing is the sanctioned "not yet": the listing does
+  not exist until somebody makes one, so the walk asks for nothing more of that store.
 - **Headless** (CI, a dry run, a piped boot): nothing is ever asked. A missing developer key
   for a shipped format is an ERROR naming the key and `omega manage --service publishing`,
   because a store with half its credentials is a publish that dies on a runner. A missing
-  listing id is a WARNING carrying the same manual step the publish prints.
-- **Idempotent**: a key already in the `.env` cascade and an id already in config are never
+  listing value is a WARNING carrying the same manual step the publish prints.
+- **Idempotent**: a key already in the `.env` cascade and a value already in config are never
   asked for again, and a converged brand's files are byte-identical after a run.
 
 ## Config and credentials
@@ -93,7 +92,7 @@ ship with.
 ## The other end of the same story
 
 The publish verbs read the same table and print the same lines:
-`omega publish` (desktop) refuses before it builds, and the extension publish refuses per
-store, attaches the zips to the brand's releases repo either way, and prints the manual step
-for a store whose listing does not exist yet. The contract is
+`omega publish` (desktop) refuses before it builds, and the extension publish attaches the zips
+to the brand's releases repo, refuses on any missing store key, and prints the manual step
+for a store whose listing values are not all in config yet. The contract is
 [deploys.md](../shared/deploys.md#publish-assets-stores-and-the-manual-step).

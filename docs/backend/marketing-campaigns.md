@@ -34,12 +34,17 @@
 - **Email**: dispatches through each role via `mailer.sendCampaign()`: the `campaigns` role's provider (SendGrid, a Single Send) and the `newsletter` role's (Beehiiv, a post). `settings.providers` names the roles to send through (`['campaigns']`, `['newsletter']`, as the admin calendar's checkboxes send them); omitted, every role that is on sends. The provider behind each role is its row in `@omega.js/config`'s `EMAIL_PROVIDERS` ([email-system.md](email-system.md#email-providers-and-roles)). A word in `settings.providers` that is no role fails the campaign with a coded 400 naming the word (keyed by that word in the results), and nothing is sent on any role
 - **One publish point**: `sendCampaign()` is the one place a campaign is published, generator campaigns included (the newsletter generator builds the content and creates no post). Its newsletter leg makes one post whose title is the campaign's `subject` (else its `name`), whose tags are the settings' `contentTags`, and which is a draft whenever the run is a testing one (`ctx.isTesting()`), whatever `sendAt` says
 - **Push**: dispatches to FCM via `notification.send()` (shared library). The icon falls back to `brand.images.brandmark` and is omitted when unset; the click target falls back to `brand.url` and throws when unset — a push never wears a framework identity.
+  - The emulator counts each token in `captured` and reaches no device ([test-framework.md](test-framework.md#push-notifications-are-captured-too)); `omega serve` and production send it.
+  - A captured push campaign reads `sent`: `Marketing.campaignSucceeded(results)` is the one rule every sender asks, and it takes a role that succeeded, a token sent or a token captured.
 - Content is **markdown** — converted to HTML at send time. Template variables resolved before conversion.
 
 ## Claim/Lease Lifecycle
 
-Every due campaign is **claimed** before any work happens: the cron transactionally flips `status: 'pending'` → `'processing'` (stamping `processingStartedAt`). A campaign another (overlapping) run already claimed is skipped — double-sends are impossible by construction.
+Every due campaign is **claimed** before any work happens: the cron transactionally flips `status: 'pending'` → `'processing'` (stamping `processingStartedAt`). A campaign another (overlapping) run already claimed is skipped, so two runs never send one campaign.
 
+- **The end state is the first write after the send answers** (`endCampaign()`), ahead of the newsletter's report and the history doc, on every lane.
+  - So nothing that fails later leaves a sent campaign at `processing`, where the reclaim below would send it again. A history doc that cannot be stored is logged and costs that record alone.
+  - Still open: when that end-state write itself fails, or the run dies between the send and it, the reclaim sends the campaign a second time.
 - Every terminal path writes a final status: `sent`/`failed` for one-offs, back to `pending` (with an advanced `sendAt`) for recurring
 - If a run dies mid-flight (crash, function timeout), the doc stays `processing` until the **stale-lease reclaim** flips it back to `pending` after `PROCESSING_LEASE_SECONDS` (30 min) — a natural retry backoff
 - Unknown campaign `type`s and unknown `generator`s are marked `failed` with an `error` field (a config typo must not retry every 10 minutes forever)
@@ -50,7 +55,7 @@ Every due campaign is **claimed** before any work happens: the cron transactiona
 ## Recurring Campaigns
 
 Campaigns with a `recurrence` field repeat automatically:
-- Cron fires → creates a **history doc** (same collection, `recurringId` set) → advances `sendAt` to next occurrence
+- Cron fires → sends → advances `sendAt` to the next occurrence → creates a **history doc** (same collection, `recurringId` set, or `generatedFrom` on a generator campaign)
 - Status returns to `pending` on the recurring template after each run, history docs are `sent`/`failed`
 - `_` prefix on IDs groups them at top of Firestore console
 
@@ -90,8 +95,8 @@ Campaigns with a `generator` field (e.g. `generator: 'newsletter'`) are handled 
 1. Frequent cron claims the generator campaign past its `sendAt`
 2. Runs the generator module (e.g., `generators/newsletter.js`)
 3. Sends the generated content immediately
-4. Stores a history record with generated content + send results (bulky byproducts — `article`, `structure`, `mjml`, image buffers — are stripped from the stored settings)
-5. Recurring: advances the template's `sendAt` to the next FUTURE occurrence and returns it to `pending`. One-off: finalized to `sent`/`failed` so it is never picked up again
+4. Recurring: advances the template's `sendAt` to the next FUTURE occurrence and returns it to `pending`. One-off: finalized to `sent`/`failed` so it is never picked up again
+5. Sends the newsletter's report, then stores a history record with generated content + send results (the bulky byproducts `article`, `structure`, `mjml` and the image buffers are stripped from the stored settings)
 
 **Empty-run retry cap:** when the generator yields nothing (no sources, filter dropped everything), the campaign returns to `pending` with `generatorAttempts` incremented and retries next run. After `GENERATOR_MAX_ATTEMPTS` (36 ≈ 6h at the 10-minute cadence) a recurring campaign skips to its next occurrence (counter reset); a one-off is marked `failed`.
 
@@ -218,7 +223,7 @@ Both lanes DELETE the contact/subscription and never unsubscribe it (an unsubscr
 
 Pipeline:
 1. Resolve sources: `resolveSources({ sources, count: sourceCount || 6, categories })` — the unified blog/newsletter resolver (source-resolver.js). Each pick is a RANDOM source from the entry's `sources` array; failures follow the type hierarchy ($feed → other feeds → $parent; $parent → other parent items; nothing falls to $brand). Firestore-checked so used items never repeat, session-checked so one issue never gets duplicates. See [docs/backend/ghostii.md](ghostii.md#source-picking--fallback-hierarchy) for the full hierarchy.
-2. **structure.js** — Generic dispatcher. Resolves the active template, merges `BASE_SCHEMA` (universal fields: subject, preheader, signoff, citations) with the template's own `schema` fragment, calls the template's `buildPrompt({brand, newsletterConfig, sources})` to get the AI brief, runs the AI call, and normalizes the result via the template's optional `normalize()`. Default provider: `openai` (override per-run only via `NEWSLETTER_PROVIDER_STRUCTURE` env).
+2. **structure.js** — Generic dispatcher. Resolves the active template, merges `BASE_SCHEMA` (universal fields: subject, preheader, signoff, citations) with the template's own `schema` fragment, calls the template's `buildPrompt({brand, newsletterConfig, sources})` to get the AI brief, runs the AI call, and normalizes the result via the template's optional `normalize()`. Default provider: `openai` (a brand picks another with `content.provider.structure`).
 3. **image-illustrator.js** (default): one flat-vector PNG per section in parallel (`Promise.all`), generated directly via `ctx.ai.image()` → `gpt-image-2`. Iterates `structure.sections`; templates whose content shape isn't section-based (e.g. field-report uses `dispatches`) populate `sections` in their `normalize()` step so this loop keeps working unchanged. The prompt enforces a clean flat 2D vector style (Stripe / Linear / undraw.co aesthetic) built from the brand palette (`content.theme.{primary,secondary,accent}Color`), on a white background, no text. **Legacy method:** set `marketing.newsletter.content.method.image = 'svg'` to use the older `svg-illustrator.js` (AI authors an `<svg>`, rasterized via `@resvg/resvg-js`). Both methods return the same `{ png: Buffer, fallback, meta }` contract.
 4. **mjml-template.js** — Resolves the template by name from `templates/index.js`, calls `template.build({structure, imagePaths, theme, ...})` for the MJML, compiles to email-safe HTML via the `mjml` package. Brand-domain links get UTM-tagged via the existing `tagLinks()` utility.
 5. Mark used: `trackContentSource()` per source into the local `content-sources` collection — ONLY after generation succeeds. No PUT to the parent; the child tracks its own usage.
@@ -268,7 +273,7 @@ Existing classic-shape templates (`clean`, `editorial`) share their schema via `
 
 `test/email/newsletter/generate.test.js` runs in **fixture mode by default** — it loads `test/fixtures/email/<active-template>.json` and renders straight through MJML. ~25-50ms, no AI, $0. This is what runs in CI and what you use for layout iteration.
 
-Set `TEST_EXTENDED_MODE=1` to switch to the full AI pipeline against real sources from the parent server. That mode requires `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OMEGA_ADMIN_KEY`, and a parent URL.
+Set `TEST_EXTENDED_MODE=1` to switch to the full AI pipeline against real sources from the parent server. That mode requires `OPENAI_API_KEY`, `OMEGA_ADMIN_KEY` and a parent URL, plus `ANTHROPIC_API_KEY` when a step's provider is `anthropic`.
 
 Per-brand customization lives under `marketing.newsletter.content` — nested under `newsletter` because the newsletter role owns the content pipeline. The whole pipeline is gated by `marketing.newsletter.enabled`. Each role names its vendor as a KEY under `providers` ([#425](https://github.com/Omega-JS-Stack/omega/issues/425)); provider-hung facts (the publication id) live inside it, while `enabled` and `content` stay role-level — `content` is generator config, not Beehiiv config:
 
@@ -291,7 +296,11 @@ marketing.newsletter = {
 }
 ```
 
-AI provider defaults live in code (openai for structure, anthropic for SVG — each chosen for what each model does best). Override per-run only via env: `NEWSLETTER_PROVIDER_STRUCTURE` / `NEWSLETTER_PROVIDER_SVG`. No per-brand override — every brand uses the same defaults.
+- **The AI provider of the filter, structure and SVG steps**: `openai`, unless the brand names another in `marketing.newsletter.content`.
+  - `provider.filter`, `provider.structure` and `provider.svg` each take `openai`, `anthropic` or `claude-code`.
+  - `model.filter`, `model.structure` and `model.svg` name the model. Unset, each step uses its own default for that provider.
+  - `provider.svg` is read only when `method.image` is `'svg'`. The default PNG illustrator always uses `openai`.
+  - The env vars `NEWSLETTER_PROVIDER_STRUCTURE` and `NEWSLETTER_PROVIDER_SVG` set the same keys for one run of the iteration test. No production run reads them.
 
 ## Asset hosting (production cron flow)
 

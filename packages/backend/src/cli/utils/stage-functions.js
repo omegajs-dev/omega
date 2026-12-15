@@ -1,45 +1,13 @@
 /**
- * stage-functions — the backend consumer build step (src/dist pillar).
+ * The backend consumer build step: `dist/` is GENERATED, staged fresh from the
+ * authored target tree. What lands there: docs/backend/build-system.md.
  *
- * `dist/` is GENERATED OUTPUT, staged fresh from the authored target tree:
- *
- *   src/**                → dist/**                 (1:1 copy, no transforms)
- *   package.json          → dist/package.json       (derived: name/engines/deps)
- *   config layers         → dist/config/omega.json5 (composeTargetConfig —
- *                           brand⊕local flattened, each layer overlaid by its
- *                           own omega.<environment>.json5 when the STAGE names
- *                           an environment (#856); the deployed runtime cannot
- *                           walk up past the upload boundary, cp100e)
- *   env cascade           → dist/.env               (COMPOSED: composeTargetEnv —
- *                           company ← brand ← target, each layer overlaid by its
- *                           own .env.<environment> file, filtered to the keys the
- *                           env schema names for `backend`; the STAGE names the
- *                           environment, #586)
- *   .nvmrc                → dist/.nvmrc
- *   service-account.json  → dist/service-account.json (target root, else the
- *                           brand's .omega/secrets/ — the key's ONE home)
- *   src/public/** OR      → dist/public/**          (consumer overrides win;
- *   templates/public/**                               defaults fill the gaps)
- *   firestore.rules +     → dist/firestore.rules    (COMPILED: the brand's rules
- *   the framework half                                spliced with the framework's,
- *                                                     a matching brand match block
- *                                                     MERGED in — compile-rules.js)
- *
- * firebase.json references `dist` as both `functions.source` and
- * `hosting.public` (as `dist/public`), so one staged tree feeds every
- * Firebase surface.
- *
- * The stage is a full re-stage on every call (consumer src is small), with a
- * preserve list for runtime artifacts that live inside dist/ between stages:
- * node_modules/ (self-test symlinks, legacy installs) and *.log
- * (dev/emulator/test/deploy logs — co-located with firebase-tools' logs by
- * design, see docs/backend/logging.md). Everything else is wiped first, so a file
- * deleted from src/ disappears from the stage and a stale composed config
- * can never shadow a brand edit.
- *
- * node_modules is NOT staged: local runs resolve up from dist/ to the target
- * root's install (plain Node resolution); deploys layer the devkit pack step
- * (packed file: deps + lockfile, cp100d's rule) on top of this stage.
+ * Config and .env are composed HERE, because the deployed runtime cannot walk up
+ * past the upload boundary to the brand root. Every call is a full re-stage: all
+ * but node_modules/ and *.log is wiped first, so a file deleted from src/ goes from
+ * the stage and a stale config never shadows a brand edit. node_modules is never
+ * staged: a local run resolves up to the target root's install, and a deploy adds
+ * the devkit pack step on top.
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
@@ -102,23 +70,16 @@ function stageDependencies(dependencies) {
  * Stage the authored target tree into dist/.
  * @param {object} options
  * @param {string} options.projectDir - The target root (firebaseProjectPath).
- * @param {string} [options.environment] - The environment the artifact is FOR:
- *   which `.env.<environment>` overlay composes into dist/.env (#586) AND which
- *   `omega.<environment>.json5` overlay composes into dist/config/omega.json5
- *   ([#856](https://github.com/Omega-JS-Stack/omega/issues/856)), one word for
- *   both halves of the upload. Each lane pins its own: a deploy 'production', a
- *   test lane 'testing', the local lanes (emulator, serve, mcp) 'development';
- *   omitted (a bare `omega build`) defaults to the running environment for .env
- *   and composes no config overlay.
- * @param {'licensed'|'keyless'} [options.licenseStatus] - The deploy-time license
- *   verdict ([#320](https://github.com/Omega-JS-Stack/omega/issues/320)), written
- *   into dist/.env as OMEGA_LICENSE_STATUS. DEPLOY ONLY: every local lane omits
- *   it, and an artifact with no status behaves exactly as it does today.
+ * @param {string} [options.environment] - The environment the artifact is FOR, its
+ *   .env and omega.json5 overlays alike, pinned by each lane. Omitted, .env takes
+ *   the running environment and the config no overlay.
+ * @param {'licensed'|'keyless'} [options.licenseStatus] - DEPLOY ONLY: dist/.env's OMEGA_LICENSE_STATUS.
  * @param {function} [options.log] - Line logger (silent by default).
+ * @param {object} [options.env] - The environment the layers are resolved in (default: process.env).
  * @returns {{ distDir: string, staged: string[] }} staged = relative paths written.
  */
 function stageFunctions(options) {
-  const projectDir = options.projectDir;
+  const { projectDir, env = process.env } = options;
   const log = options.log || (() => {});
   const srcDir = path.join(projectDir, 'src');
   const distDir = path.join(projectDir, 'dist');
@@ -132,13 +93,9 @@ function stageFunctions(options) {
     throw new Error(`No src/ under ${projectDir} — backend targets are src-first: authored code lives in src/ and dist/ is staged output (any verb scaffolds one, or move your functions code into src/)`);
   }
 
-  // The FRAMEWORK package is not a target: its own root carries a package.json
-  // beside a src/ dir, so it passes both checks above. A stray `npx omega
-  // <verb>` inside it (no target context, so the dispatcher runs the host CLI)
-  // otherwise wiped the framework's own dist/ — prepare-package's output, the
-  // CLI it is running from — and then died on the missing omega.json5, leaving
-  // the CLI unbootable ([#308](https://github.com/Omega-JS-Stack/omega/issues/308)).
-  // Refuse BEFORE the wipe: there is no target here to stage.
+  // The FRAMEWORK package passes both checks above (a package.json beside a src/),
+  // and a stray verb run inside it would wipe its own dist/, the very CLI it runs
+  // from. Refuse BEFORE the wipe.
   if (targetPackage.name === PACKAGE_JSON.name) {
     throw new Error(`Refusing to stage ${projectDir}: that is the ${PACKAGE_JSON.name} framework package itself, not a backend target. Its dist/ is build output of \`npm run prepare\`, never a stage target. Run omega commands from a backend TARGET root (the directory with src/ and config/omega.json5).`);
   }
@@ -149,13 +106,11 @@ function stageFunctions(options) {
     jetpack.remove(path.join(distDir, entry));
   }
 
-  // ─── Composed config (ONE compose feeds both the staged file and the
-  //     public boilerplate's brand url). A stale stage can never feed back
-  //     in: composeTargetConfig reads only the AUTHORED layers — dist/config
-  //     is not a config location (@omega.js/config CONFIG_LOCATIONS). The
-  //     STAGE names the environment here too (#856), so the config overlay
-  //     and the .env overlay below it are the same word. ───────────────────
-  const { config } = composeTargetConfig(projectDir, 'backend', { environment: options.environment });
+  // ─── Composed config: ONE compose feeds the staged file and the public
+  //     boilerplate's brand url. It reads only the AUTHORED layers, so a stale
+  //     stage never feeds back in, and it names the same environment as the
+  //     .env overlay below. ────────────────────────────────────────────────
+  const { config } = composeTargetConfig(projectDir, 'backend', { environment: options.environment, env });
 
   // ─── src/** → dist/** (excluding src/public — handled separately) ─────────
   jetpack.copy(srcDir, distDir, {
@@ -207,17 +162,13 @@ function stageFunctions(options) {
   );
   staged.push('config/omega.json5 (composed)');
 
-  // ─── Composed .env — the artifact's own env (#678) ───────────────────────
+  // ─── Composed .env: the artifact's own env ───────────────────────────────
   //     The brand root's .env is the ONE file humans and the manager edit;
-  //     the target's own .env is an optional per-key override. Every verb
-  //     that stages composes this file, so a brand-root key reaches the
-  //     upload without anyone remembering to run a manage first.
-  const composed = composeTargetEnv({ targetDir: projectDir, target: 'backend', environment: options.environment });
-  //     The composer resolves every key the target CLAIMS, because the secrets
-  //     publisher needs the `ci` values too; the artifact's own .env is the
-  //     narrower half ([#872](https://github.com/Omega-JS-Stack/omega/issues/872)).
-  //     artifactEnvValues drops the runner-only keys, so the license key the
-  //     deploy checks with rides the deploy PROCESS and never the upload.
+  //     the target's own .env is an optional per-key override.
+  const composed = composeTargetEnv({ targetDir: projectDir, target: 'backend', environment: options.environment, env });
+  //     The composer also resolves the runner-only keys, which the secrets
+  //     publisher needs. They are dropped here, so the license key the deploy
+  //     checks with never rides the upload.
   composed.values = artifactEnvValues('backend', composed.values);
   //     The one COMPUTED key in the file (#320): the deploy's license verdict,
   //     which no cascade layer can supply and no human writes. Deploy-only, so
@@ -230,7 +181,7 @@ function stageFunctions(options) {
   // secrets)
   const delivered = Object.keys(composed.values).map((key) => `${key} (${composed.sources[key]})`);
   staged.push(`.env (composed from the cascade${options.environment ? ` for ${options.environment}` : ''})`);
-  log(`Composed ${shownPath(`dist/${ENV_FILE}`)} with ${delivered.length} keys: ${delivered.join(', ') || 'none'}`);
+  log(`Composed ${shownPath(`dist/${ENV_FILE}`, { env })} with ${delivered.length} keys: ${delivered.join(', ') || 'none'}`);
 
   // ─── Target-root files that ride the artifact ────────────────────────────────
   const nvmrc = path.join(projectDir, '.nvmrc');
@@ -240,16 +191,10 @@ function stageFunctions(options) {
   }
 
   // ─── Firestore rules: the brand's source + the framework half, compiled ───
-  //     Rebuilt HERE (not just at setup) because the wipe above takes the
-  //     previous artifact with it, and firebase.json points the emulator and
-  //     `firebase deploy` at it — a stage that skipped this would leave both
-  //     reading nothing. The AUTHORED file is never touched; setup owns that.
-  //     An unmigrated (marker-block) source is refused there and reported —
-  //     the step is then not claimed here either.
-  //     A custom-server target has neither reader, and setup seeds it no rules
-  //     source (#614) — compiling one would only write an artifact nothing
-  //     deploys, under a warning telling it to run a setup that will not.
-  if (!isCustomProject(projectDir) && !compileFirestoreRules({ projectDir }).refused) {
+  //     Rebuilt on every stage: the wipe above took the last artifact, and
+  //     firebase.json points the emulator and the deploy at it. A refused
+  //     (unmigrated) source stages nothing; a custom server reads no rules.
+  if (!isCustomProject(projectDir, { env }) && !compileFirestoreRules({ projectDir }).refused) {
     staged.push(`${COMPILED_RULES_FILE.replace('dist/', '')} (compiled)`);
   }
 
@@ -260,7 +205,7 @@ function stageFunctions(options) {
     staged.push('service-account.json');
   }
 
-  log(`Staged ${shownPath('dist')}/ from ${shownPath('src')}/ (${staged.length} steps)`);
+  log(`Staged ${shownPath('dist', { env })}/ from ${shownPath('src', { env })}/ (${staged.length} steps)`);
   return { distDir, staged };
 }
 
@@ -268,16 +213,15 @@ function stageFunctions(options) {
  * The .env layers ABOVE the target that feed the composed dist/.env — the
  * brand root's and the company root's, resolved through the chain
  * (@omega.js/config resolveEnvChain), never a hard-coded `../../.env`. The
- * target's own .env is watched by name with the other target-root inputs.
- *
- * A standalone target has neither, so the list is empty
- * ([#678](https://github.com/Omega-JS-Stack/omega/issues/678)).
- *
+ * target's own .env is watched by name with the other target-root inputs. A
+ * standalone target has neither, so the list is empty.
  * @param {string} projectDir - The target root.
+ * @param {object} [options]
+ * @param {object} [options.env] - The environment the chain is resolved in (default: process.env).
  * @returns {Array<{ layer: string, path: string }>} Absolute .env paths.
  */
-function envWatchInputs(projectDir) {
-  const chain = resolveEnvChain(projectDir);
+function envWatchInputs(projectDir, { env = process.env } = {}) {
+  const chain = resolveEnvChain(projectDir, { env });
 
   return [
     { layer: 'brand', path: chain.brand },
@@ -286,26 +230,20 @@ function envWatchInputs(projectDir) {
 }
 
 /**
- * Watch every STAGE INPUT and re-stage on change — src/, the target manifest,
- * .env/.nvmrc/SA, the brand-root and company .env (the composed dist/.env's
- * upper layers), firestore.rules, and the config layers (target + brand
- * omega.json5, brand secrets). The Firebase emulator watches dist/ natively,
- * so a re-stage IS the hot reload: a brand-config edit reaches the running
- * emulator without a restart, and so does a brand rules edit (the re-stage
- * recompiles dist/firestore.rules, which the firestore emulator reloads). The target-root watch filters to named files so dist/ churn (our
- * own output) can never feed back into a re-stage loop.
+ * Watch every STAGE INPUT and re-stage on change: the Firebase emulator watches
+ * dist/ natively, so a re-stage IS the hot reload. The target-root watch filters to
+ * named files, or dist/ churn (our own output) would loop the re-stage.
  * @param {object} options
  * @param {string} options.projectDir
- * @param {string} [options.environment] - The environment every re-stage
- *   composes dist/.env for (#586) — the boot's own, so a hot reload never
- *   swaps the artifact's overlay under a running lane.
+ * @param {string} [options.environment] - The boot's own, so a reload never swaps the overlay under a running lane.
  * @param {function} [options.log]
  * @param {number} [options.debounceMs]
+ * @param {object} [options.env] - As stageFunctions takes it.
  * @returns {{ close: function }}
  */
 function watchAndStage(options) {
   const fs = require('fs');
-  const projectDir = options.projectDir;
+  const { projectDir, env = process.env } = options;
   const log = options.log || (() => {});
   const debounceMs = options.debounceMs || 250;
   const watchers = [];
@@ -315,8 +253,8 @@ function watchAndStage(options) {
     clearTimeout(timer);
     timer = setTimeout(() => {
       try {
-        stageFunctions({ projectDir, environment: options.environment });
-        log(`Re-staged ${shownPath('dist')}/ (${reason} changed)`);
+        stageFunctions({ projectDir, environment: options.environment, env });
+        log(`Re-staged ${shownPath('dist', { env })}/ (${reason} changed)`);
       } catch (error) {
         log(`Re-stage failed: ${error.message}`);
       }
@@ -330,11 +268,9 @@ function watchAndStage(options) {
 
   watch(path.join(projectDir, 'src'), restage('src'), { recursive: true });
 
-  // Target-root stage inputs by NAME (never react to dist/ or log churn). The
-  // `.env.<environment>` overlays are inputs too (#586), all three, because the
-  // target root is watched once for every lane and a re-stage is idempotent.
-  // The layer NAMES come from @omega.js/config's envLayerFiles, the one home of
-  // the `.env` + overlay spelling ([#681](https://github.com/Omega-JS-Stack/omega/issues/681)).
+  // Target-root stage inputs by NAME (never react to dist/ or log churn). All three
+  // `.env.<environment>` overlays are in, since one watch serves every lane and a
+  // re-stage is idempotent.
   const TARGET_ROOT_INPUTS = new Set([
     'package.json', '.nvmrc', 'service-account.json', BRAND_RULES_FILE,
     ...ENV_ENVIRONMENTS.flatMap((environment) => envLayerFiles(ENV_FILE, environment)),
@@ -343,14 +279,11 @@ function watchAndStage(options) {
     if (TARGET_ROOT_INPUTS.has(filename)) restage(filename)();
   });
 
-  // The composed .env's upper layers: a brand-root edit restages exactly like a
-  // target .env edit, so a running dev server picks the new key up (#678). The
-  // lane's OWN overlay counts as that layer's .env (#586); another
-  // environment's file is not in this artifact and must not re-stage it. That
-  // pair IS what envLayerFiles answers, so it is asked rather than spelled out
-  // ([#681](https://github.com/Omega-JS-Stack/omega/issues/681)).
+  // The composed .env's upper layers: a brand-root edit restages like a target .env
+  // edit. Only the lane's OWN overlay counts: another environment's file is not in
+  // this artifact and must not re-stage it.
   const laneNames = new Set(envLayerFiles(ENV_FILE, options.environment));
-  for (const input of envWatchInputs(projectDir)) {
+  for (const input of envWatchInputs(projectDir, { env })) {
     watch(path.dirname(input.path), (event, filename) => {
       if (laneNames.has(filename)) restage(`${input.layer} ${filename}`)();
     });

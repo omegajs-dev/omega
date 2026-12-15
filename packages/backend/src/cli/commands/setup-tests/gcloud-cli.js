@@ -15,7 +15,7 @@ class GcloudCliTest extends BaseTest {
 
   async run() {
     try {
-      await powertools.execute('gcloud --version', { log: false });
+      await powertools.execute('gcloud --version', { log: false, config: { env: this.env } });
       return true;
     } catch (error) {
       return 'warn';

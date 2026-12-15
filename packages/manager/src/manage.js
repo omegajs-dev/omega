@@ -1,15 +1,11 @@
 /**
- * The manage orchestrator — omega-manager's src/manage/index.js reborn for
- * brand monorepos. Resolves the brand root from the cwd, loads the brand
- * (omega.json5 + enabled targets + target dirs), then walks SERVICE_ORDER running
- * each service's operations idempotently. Every provisioned fact a service
- * resolves lands in config/omega.json5 (secrets in .env) as it goes;
- * transient output lands in .omega/runs/{timestamp}.json; the summary
- * prints last.
+ * The manage orchestrator: load the brand, then walk SERVICE_ORDER running each
+ * service's operations idempotently. A provisioned fact lands in
+ * config/omega.json5 (a secret in .env) as it is resolved, and transient output
+ * in .omega/runs/{timestamp}.json.
  *
- * One walk, one brand: a company is a LAYER a brand inherits
- * ([#677](https://github.com/Omega-JS-Stack/omega/issues/677)), never a
- * second kind of root, so `omega manage` always runs exactly one brand.
+ * One walk, one brand: a company is a LAYER a brand inherits, never a second
+ * kind of root.
  */
 
 const chalk = require('chalk').default;
@@ -98,19 +94,18 @@ async function runService(serviceName, brand, options = {}) {
 
 /**
  * Run all services (in order) against the brand monorepo containing startDir.
- *
  * @param {string} startDir - Any directory inside the brand monorepo
- * @param {Object} options - { service?, lane? ('boot' = the local slice a dev
- *   boot needs; omitted = every service), continueOnError?, dryRun?, verbose?,
- *   strict? (preflight failures fail hard instead of skipping),
- *   migration? (true = all, string = one), execute? (the migrations write
- *   gate — without it the run only audits), limit?, ids? (migrations service),
- *   resetAssets? (true = both kinds, string = 'logos'/'templates'; assets
- *   service), force? (ignore the update service's incremental cache and
- *   rebuild every target), execFn? (the machine-tool probe; tests inject it) }
+ * @param {Object} options - { service?, lane? ('boot' = the local slice a dev boot needs),
+ *   continueOnError?, dryRun?, verbose?, strict? (a preflight failure fails hard),
+ *   migration? (true = all, string = one), execute? (without it the migrations only audit),
+ *   limit?, ids? (migrations), resetAssets? (true = both kinds, or 'logos'/'templates'),
+ *   force? (rebuild every target, ignoring the update cache), execFn? (the machine-tool
+ *   probe; tests inject it), env? (what the run reads its secrets from and lands a minted
+ *   one in, each service at `context.options.env`; default process.env) }
  * @returns {{ hasErrors: boolean, results: Object, brand: Object }}
  */
 async function runManage(startDir, options = {}) {
+  const { env = process.env } = options;
   const brandRoot = resolveBrandRoot(startDir);
 
   if (!brandRoot) {
@@ -120,13 +115,10 @@ async function runManage(startDir, options = {}) {
     );
   }
 
-  // One vocabulary (#443): the apps/ → targets/ rename is a ONE-TIME
-  // migration, never healing inside a run. The brand it fixes cannot be
-  // walked — discovery fails loud on the old shape and every service below
-  // reads targets/ — so this ONE migration runs ALONE, ahead of the load that
-  // would throw on it, and stops there. It is registered like every other
-  // migration too (operations.js OPERATIONS.migrations), so a bare `--migration`
-  // walk re-checks it on a converged brand.
+  // The apps/ → targets/ rename runs ALONE, ahead of the brand load: discovery
+  // fails loud on the old shape, so a walk could never reach the migration that
+  // fixes it. It is registered like every other one too, so a bare `--migration`
+  // re-checks it on a converged brand.
   if (options.migration === ensureTargetsRename.MIGRATION_NAME) {
     console.log('');
     console.log(chalk.bold.cyan(`🚀 Omega Manager ${chalk.dim(`— migration: ${ensureTargetsRename.MIGRATION_NAME}`)}`));
@@ -137,32 +129,24 @@ async function runManage(startDir, options = {}) {
     return { hasErrors: false, results: { migrations: result }, brand: null };
   }
 
-  // Company layer: a brand naming `company: { id }` inherits that company's own
-  // `company/` tree ([#677](https://github.com/Omega-JS-Stack/omega/issues/677)),
-  // resolved by @omega.js/config's ONE resolver: its config is the layer
-  // between manager DEFAULTS and the brand file, and its .env fills the gaps
-  // under the brand .env.
-  const company = resolveCompany(brandRoot);
+  // A brand naming `company: { id }` inherits that company's `company/` tree: its
+  // config sits between the manager DEFAULTS and the brand file, and its .env
+  // under the brand .env
+  const company = resolveCompany(brandRoot, undefined, { env });
 
-  // Secrets chain: shell env > brand .env > company .env — the shared
-  // cascade (files load strongest-first, never overriding what's set), each
-  // layer overlaid by its own `.env.<environment>` file
-  // ([#586](https://github.com/Omega-JS-Stack/omega/issues/586)). The manage
-  // walk judges every key on the RESOLVED cascade, so a value that lives only
-  // in an overlay must be visible here or the mint lane would re-mint it.
-  //
+  // Secrets chain: shell env > brand .env > company .env, strongest first.
   // `production` is PINNED, never the shell's answer: manage reconciles REAL
-  // infrastructure with production credentials, and the mint lane has to see
-  // the key it would otherwise re-mint.
+  // infrastructure, and a key that lives only in an overlay must be visible here
+  // or the mint lane would re-mint it.
   loadEnvRoots([
     brandRoot,
     company.dir,
-  ], { environment: 'production' });
+  ], { environment: 'production', env });
 
   // The company layer itself is folded by @omega.js/config off the same
   // `company: { id }` (#83/#677): loadBrand takes no company argument, and what
   // we resolved here is provenance and the .env chain.
-  const brand = loadBrand(brandRoot);
+  const brand = loadBrand(brandRoot, { env });
 
   // Company-shared resources (Apple signing material, the shared PSD
   // templates) live in the company TREE, which services resolve via
@@ -218,32 +202,20 @@ async function runManage(startDir, options = {}) {
   // leaves it to the dev leg skip, so `omega dev` prints it once. An invalid
   // config is the workspace service's report, so it names no tools.
   if (options.lane !== 'boot' && brand.configErrors.length === 0) {
-    for (const miss of missingMachineTools(targetEntries(brand.config), { execFn: options.execFn })) {
+    for (const miss of missingMachineTools(targetEntries(brand.config), { execFn: options.execFn, env })) {
       console.log(`  ${chalk.yellow('⚠')} ${machineToolLine(miss)}`);
     }
   }
   console.log(`  ${chalk.dim('Services:')} ${options.service || servicesToRun.join(chalk.dim(' → '))}`);
 
-  // Lockstep (#794): the @omega.js family ships ONE version, so a brand
-  // running a framework from one release beside a client from another is
-  // refused HERE — before any service reconciles anything on top of two
-  // copies of the runtime and two copies of the config validator. `file:`
-  // links (the local era) and targets with nothing installed are exempt.
+  // Lockstep: a brand mixing @omega.js versions is refused HERE, before any
+  // service reconciles on top of two runtimes and two config validators
   assertFamilyVersions({ brandRoot, targets: brand.targets });
 
-  // Preflight (the REQUIRES registry): check the enabled services' declared
-  // env vars + Google scopes up front — ONE consolidated fix walkthrough
-  // instead of N mid-run skips. Failing services skip (the cycle continues —
-  // absorb, never crash) unless the run can collect the fix itself
-  // (interactive paste/consent flows) or --strict makes them fail hard.
-  // A lane narrows the WALK, never the preflight (#228): preflight is local
-  // (env presence + token-store read, zero network), and its walkthrough is
-  // how a boot names what the full setup still owes. Gates are only consulted
-  // for the services this run actually walks, so an unwalked finding records
-  // nothing and fails nothing.
-  // The company rides along (#910): a shared credential's home is the company
-  // `.env` every sibling brand inherits, so that is the file each fix line
-  // sends the operator to, with the brand `.env` as the override.
+  // ONE consolidated fix walkthrough instead of N mid-run skips. A lane narrows
+  // the WALK, never the preflight: it is local (zero network), and it is how a
+  // boot names what the full setup still owes. Only a walked service's gate is
+  // consulted, so an unwalked finding fails nothing.
   const preflight = runPreflight({
     services: options.service ? [options.service] : SERVICE_ORDER,
     brandConfig: brand.config,

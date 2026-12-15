@@ -6,28 +6,24 @@
  * It takes a PATH, and the 400 is what makes it one: an absolute URL, a
  * protocol-relative `//host`, a backslash, whitespace or a `javascript:` scheme
  * is an off-site destination for a value the browser is about to be sent to.
- * Offline: the routes are called directly with a hand-rolled ctx, a recording
- * Firestore stand-in, and a brand-directory fixture provider whose grant steps
- * are overrides: no emulator, no network, no provider.
+ * The routes are called directly in a lane of the case's own (_connections-lane.js),
+ * so a tokenize leg spends the very session its authorize leg stored.
  */
-const path = require('path');
-const jetpack = require('fs-jetpack');
-
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const getRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/get.js'));
 const postRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/post.js'));
 const { decryptState } = require('../../../../dist/omega/routes/user/connections/_state.js');
 const assert = require('node:assert/strict');
-const { describe, test, after, applyEnv, mkTmp } = require('@omega.js/backend/test');
-const { recordingFirestore } = require('../../../lib/_recording-firestore.js');
+const { describe, test, applyEnv } = require('@omega.js/backend/test');
+const { connectionsLane } = require('../../../lib/_connections-lane.js');
 
 const PROVIDER_ID = 'return-fixture-784';
 const PROVIDER_ENV_KEY = 'RETURN_FIXTURE_784';
 const CALLER_UID = 'caller-784';
 const RETURN_URL = '/dashboard/channels?tab=live#connections';
 
-// The credentials the lane resolves for the fixture provider, put back after the file.
-const restoreEnv = applyEnv({
+// The credentials the lane resolves for the fixture provider.
+applyEnv({
   [`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_ID`]: 'client-id-784',
   [`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_SECRET`]: 'client-secret-784',
 });
@@ -44,93 +40,47 @@ const PROVIDER_SOURCE = [
   '};',
 ].join('\n');
 
-/** The lane, wired: a brand provider dir, a recording Firestore, and a ctx. */
-function lane(docs) {
-  const cwd = mkTmp('omega-connections-784-');
-
-  jetpack.write(path.join(cwd, 'connections', `${PROVIDER_ID}.js`), PROVIDER_SOURCE);
-
-  const { admin, writes } = recordingFirestore({ docs: docs || {} });
-
-  const omega = {
-    cwd,
-    firebase: { admin },
-    project: { websiteUrl: 'https://brand.test' },
-    config: {},
-  };
-
-  const responses = [];
-
-  const ctx = {
-    omega,
-    metadata: () => ({}),
-    log() {},
-    respond: (message, options) => {
-      responses.push({ message, options: options || {} });
-      return { message, options: options || {} };
-    },
-    redirect: (url) => ({ url }),
-    meta: { startTime: { timestamp: 'now', timestampUNIX: 1 } },
-  };
-
-  return { ctx, writes, responses };
-}
-
 /** The caller, as authenticate() resolved them. */
 function userFor(uid) {
   return { authenticated: true, auth: { uid }, roles: { admin: false } };
 }
 
-/** The last thing the route answered. */
-function answered(responses) {
-  return responses[responses.length - 1] || {};
-}
-
 /**
- * One authorize leg: the encrypted state it minted, and the CSRF token it
- * stored — everything tokenize needs to spend it.
+ * One authorize leg: its lane, the encrypted state it minted, and every document
+ * it stored, the one-time session tokenize spends among them.
  */
 async function authorize(settings) {
-  const { ctx, writes, responses } = lane();
+  const lane = await connectionsLane({ providers: { [PROVIDER_ID]: PROVIDER_SOURCE } });
 
   await getRoute({
-    ctx,
+    ctx: lane.ctx,
     user: userFor(CALLER_UID),
     data: { provider: PROVIDER_ID, action: 'authorize', redirect: false, ...settings },
   });
 
-  const response = answered(responses);
-  const session = writes.find((entry) => entry.path === `usage/${CALLER_UID}`);
+  const response = lane.answered();
   const url = response.message && response.message.url;
 
   return {
+    lane,
     response,
-    writes,
-    csrf: session && session.payload.connections[PROVIDER_ID].csrf,
+    stored: [...await lane.all()],
     encryptedState: url ? new URL(url).searchParams.get('state') : null,
   };
 }
 
-/** The tokenize leg that spends an authorize leg's state. */
-async function tokenize({ csrf, encryptedState }) {
-  const { ctx, responses } = lane({
-    [`usage/${CALLER_UID}`]: { connections: { [PROVIDER_ID]: { csrf, verifier: null, createdAt: Date.now() } } },
-  });
-
+/** The tokenize leg that spends an authorize leg's state and session. */
+async function tokenize({ lane, encryptedState }) {
   await postRoute({
-    ctx,
+    ctx: lane.ctx,
     user: userFor(CALLER_UID),
     data: { action: 'tokenize', code: 'auth-code-784', encryptedState },
   });
 
-  return answered(responses);
+  return lane.answered();
 }
 
 describe('Connections: the optional returnUrl path on authorize', () => {
-  after(() => {
-    restoreEnv();
-  });
-
   test('a-valid-returnurl-rides-the-state-and-comes-back-at-tokenize', async () => {
     const leg = await authorize({ returnUrl: RETURN_URL });
 
@@ -142,7 +92,8 @@ describe('Connections: the optional returnUrl path on authorize', () => {
     const state = decryptState(leg.encryptedState);
 
     assert.strictEqual(state.returnUrl, RETURN_URL, 'the state carries the path, query and hash included');
-    assert.strictEqual(JSON.stringify(leg.writes).includes(RETURN_URL), false, 'and the one-time session stores nothing of it');
+    assert.deepStrictEqual(leg.stored.map(([docPath]) => docPath), [`usage/${CALLER_UID}`], 'the one-time session is all that is stored');
+    assert.strictEqual(JSON.stringify(leg.stored).includes(RETURN_URL), false, 'and it holds nothing of the path');
 
     const tokenized = await tokenize(leg);
 
@@ -161,7 +112,7 @@ describe('Connections: the optional returnUrl path on authorize', () => {
     assert.match(leg.response.message, /returnUrl/, `and the message names the parameter: ${leg.response.message}`);
     assert.match(leg.response.message, /\//, `and states the rule it broke: ${leg.response.message}`);
     assert.strictEqual(leg.response.message.includes(value), false, "the caller's value is not echoed back into the page's error");
-    assert.strictEqual(leg.writes.length, 0, 'and nothing was minted: no session, no state');
+    assert.deepStrictEqual(leg.stored, [], 'and nothing was minted: no session, no state');
   });
 
   test('status-refuses-a-returnurl-it-would-otherwise-ignore', async () => {
@@ -169,7 +120,7 @@ describe('Connections: the optional returnUrl path on authorize', () => {
 
     assert.strictEqual(leg.response.options.code, 400, `status does not take a returnUrl: ${leg.response.message}`);
     assert.match(leg.response.message, /authorize/, 'and the message names the action that does');
-    assert.strictEqual(leg.writes.length, 0, 'and nothing was written');
+    assert.deepStrictEqual(leg.stored, [], 'and nothing was written');
   });
 
   test('no-returnurl-means-no-returnurl-in-the-tokenize-answer', async () => {

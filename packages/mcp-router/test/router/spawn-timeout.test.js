@@ -7,7 +7,7 @@
  * is unusable for the rest of the session. The proof is two calls: each one
  * fails AT the timeout, and each one started its own child.
  *
- * The timeout is shrunk through its env seam (MCP_ROUTER_SPAWN_TIMEOUT_MS);
+ * The timeout is shrunk through the user's setting (MCP_ROUTER_SPAWN_TIMEOUT_MS);
  * the shipped 30s default is untouched.
  */
 
@@ -19,7 +19,7 @@ const path = require('node:path');
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
 
-const { writeOverlay } = require('../lib/helpers.js');
+const { writeOverlay, routerEnv } = require('../lib/helpers.js');
 
 const HANG_SERVER = path.join(__dirname, '..', 'fixtures', 'hang-server.js');
 const ROUTER = path.join(__dirname, '..', '..', 'src', 'router.js');
@@ -61,11 +61,7 @@ describe('spawn-timeout', () => {
     await client.connect(new StdioClientTransport({
       command: process.execPath,
       args: [ROUTER],
-      env: {
-        ...process.env,
-        MCP_ROUTER_SERVERS_DIR: overlayDir,
-        MCP_ROUTER_SPAWN_TIMEOUT_MS: String(TIMEOUT_MS),
-      },
+      env: routerEnv(overlayDir, { MCP_ROUTER_SPAWN_TIMEOUT_MS: String(TIMEOUT_MS) }),
       stderr: 'ignore',
     }));
   });

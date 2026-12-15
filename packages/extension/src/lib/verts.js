@@ -1,17 +1,8 @@
 /**
- * Vert auto-bind (ads-system phase 4) — wires the shared client verts module to
- * every [data-omega-vert] element on the page: present at boot, or inserted
- * later (MutationObserver). Each element is handed to omega.verts.mount()
- * with the type PINNED to 'house' — extension surfaces never run the AdSense
- * provider lane (store policy + the MV3 extension_pages CSP blocks the remote
- * script), so the whole ladder is the house/company inventory: lazy arming
- * near the viewport, sandboxed iframe to /omega/verts/serve, origin-validated
- * postMessage, host-owned rotation/staleness recovery, no-fill collapse.
- * All lifecycle logic lives in @omega.js/client (modules/verts.js) — this file
- * only binds the element vocabulary.
- *
- * Called from the page contexts' initialize() (src/page-context.js) after the
- * client boots:  wireAds(this);
+ * Vert auto-bind: hands every [data-omega-vert] element, present at boot or
+ * inserted later, to omega.verts.mount(). The type is PINNED to 'house': store
+ * policy and the MV3 extension_pages CSP both rule out the AdSense script.
+ * The lifecycle lives in @omega.js/client (modules/verts.js).
  *
  * Content scripts deliberately do NOT auto-wire (same rule as lib/icons.js):
  * scanning a HOST page's whole DOM would mount verts into arbitrary websites.

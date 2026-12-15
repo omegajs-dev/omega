@@ -1,30 +1,14 @@
 /**
- * core — the ONE place GA4 Measurement Protocol semantics live
- * (C4 cp106b; Ian: "unify it and have it in one place").
+ * core: the ONE place GA4 Measurement Protocol semantics live. Pure functions with no
+ * DOM, storage or transport, shared by every surface. CJS on purpose: desktop's main
+ * process require()s it, and the ESM browser module imports it with standard interop.
  *
- * Pure functions, zero runtime assumptions: no DOM, no storage, no
- * transport. @omega.js/client's browser engine and @omega.js/desktop's
- * main-process lib both consume THIS module, so identity math and payload
- * shape can never drift between surfaces again. It moved here from the client
- * ([#382](https://github.com/Omega-JS-Stack/omega/issues/382)) so the server
- * side reaches it without importing the frontend runtime.
- *
- * Cross-surface identity:
  *   deviceId  = the host's stored id, its seed strategy, or a fresh uuidv4
- *   client_id = uuidv5(deviceId, namespace)   — same device+surface, same GA client
+ *   client_id = uuidv5(deviceId, namespace), the same device+surface, same GA client
  *   namespace = uuidv5(projectId, uuidv5.URL)
- *   user_id   = uuidv5(firebaseUid, namespace) — same human, every surface
- * Raw uids/device ids never leave the machine; without a namespace the
- * user_id stays null (never the raw value).
- *
- * `deriveDeviceId` is where the chain starts and the only step that touches a
- * host's world — so its persistence and its seed strategy are INJECTED
- * ([#396](https://github.com/Omega-JS-Stack/omega/issues/396)), which keeps this
- * module as assumption-free as the rest of it.
- *
- * CJS on purpose: desktop's Electron main process require()s it directly
- * (via the package's dist exports); the ESM browser module imports it with
- * standard interop.
+ *   user_id   = uuidv5(firebaseUid, namespace), the same human on every surface
+ * A raw uid never leaves the machine: without a namespace the user_id stays null.
+ * The device id per surface: docs/shared/analytics.md § The device id every `client_id` starts from.
  */
 
 const { v4: uuidv4, v5: uuidv5 } = require('uuid');
@@ -32,25 +16,14 @@ const { v4: uuidv4, v5: uuidv5 } = require('uuid');
 const GA_ENDPOINT = 'https://www.google-analytics.com/mp/collect';
 
 /**
- * The stable per-install device id every surface's client_id is hashed from —
- * ONE derivation, on the `createRequest(deps)` mold: what differs per target is
- * WHERE it persists and WHAT it seeds from, and both are handed in.
- *
- * The walk is stored → seed → uuidv4. Storage wins so an id survives whatever
- * the seed does next (desktop stays put across a NIC swap or a VPN); the seed is
- * what gives a wiped install continuity (desktop's first non-internal MAC), and
- * a host with none — a browser, where nothing about the machine is readable —
- * generates one and persists it. The floor is the `uuid` package's `v4`, which
- * yields a REAL uuid in every runtime this ships to: it uses the platform's
- * `crypto.randomUUID` where that exists and `getRandomValues` where it does not
- * (an insecure origin), so no surface ever falls back to a random-looking string.
- *
+ * The stable per-install device id every surface's client_id is hashed from. The walk
+ * is stored → seed → uuidv4: storage wins so the id survives a seed that changes (a NIC
+ * swap, a VPN), and the seed gives a wiped install its old id back.
  * @param {object} deps - The host's world.
  * @param {function(): string|null} deps.get - Read the persisted id.
  * @param {function(string): void} deps.set - Persist a freshly derived id.
- * @param {function(): string|null} [deps.seed] - The target's id source, asked
- *   only when nothing is stored. Anything falsy falls through to the uuid.
- * @returns {string} The raw device id — never sent anywhere as-is.
+ * @param {function(): string|null} [deps.seed] - Asked only when nothing is stored.
+ * @returns {string} The raw device id, hashed with `deriveClientId` before it is sent.
  */
 function deriveDeviceId(deps) {
   if (typeof deps?.get !== 'function' || typeof deps?.set !== 'function') {

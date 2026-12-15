@@ -25,7 +25,6 @@ const DEFAULT_TEMPLATE = 'clean';
 
 /**
  * Render the newsletter to email-safe HTML.
- *
  * @param {object} args
  * @param {object} args.brand - { name, id, url }
  * @param {object} args.newsletterConfig - marketing.newsletter.content (theme, template, ...)

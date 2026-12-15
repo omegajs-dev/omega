@@ -141,12 +141,26 @@ function stageBrandTarget() {
  * packages/devkit workspace, three framework packages that ship the `omega` bin and
  * a `./cli` (extension devDepends on web, the shape that misread as a target), two
  * of them testing through that `./cli`, one suite each, and web on the kit's
- * runner, the manager, and a package with neither.
+ * runner, the manager, and a package with neither. Each CLI file writes its package's
+ * name to the marker; run as a program, it adds how it was started to calls.log and
+ * exits on the code in exit-code.txt, when the case wrote one.
  * @returns {{ root: string, marker: string }}
  */
 function stageMonorepo() {
   const root = mkTmp('omega-bin-mono-');
   const marker = path.join(root, 'marker.txt');
+  const asProgram = `
+const fs = require('node:fs');
+const path = require('node:path');
+if (require.main === module) {
+  module.exports.run();
+  const root = ${JSON.stringify(root)};
+  const call = { command: process.execPath, args: process.argv.slice(1), cwd: process.cwd(), envNames: Object.keys(process.env) };
+  fs.appendFileSync(path.join(root, 'calls.log'), JSON.stringify(call) + '\\n');
+  const exitCode = path.join(root, 'exit-code.txt');
+  if (fs.existsSync(exitCode)) process.exitCode = Number(fs.readFileSync(exitCode, 'utf8'));
+}
+`;
   fs.mkdirSync(path.join(root, '.git'));
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'omega', workspaces: ['packages/*'] }));
 
@@ -156,8 +170,7 @@ function stageMonorepo() {
     fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify(manifest));
     fs.writeFileSync(
       path.join(dir, 'dist', 'cli-run.js'),
-      `module.exports = { run() { require('fs').writeFileSync(${JSON.stringify(marker)}, ${JSON.stringify(manifest.name)}); } };\n`
-        + 'if (require.main === module) module.exports.run();\n'
+      `module.exports = { run() { require('fs').writeFileSync(${JSON.stringify(marker)}, ${JSON.stringify(manifest.name)}); } };\n${asProgram}`
     );
   };
   const framework = (name, deps = {}, test = 'node dist/cli-run.js test') => ({ name, bin: { omega: 'bin/omega' }, exports: { './cli': './dist/cli-run.js' }, scripts: { test }, devDependencies: deps });
@@ -176,15 +189,18 @@ function stageMonorepo() {
 }
 
 /**
- * Run the dispatcher in process at <root>, its child runs recorded, none started.
+ * Run the dispatcher in process at <root>, each package's CLI file a real child.
  * @param {object} t - The case
  * @param {string} root - The monorepo root it runs in
  * @param {string[]} argv - What was typed after `omega`
- * @param {number} [status] - The exit code each recorded child answers
- * @returns {Promise<{code: number|undefined, calls: object[], errors: string}>} The dispatcher's answer, each child's command, args and options, and its error lines
+ * @param {number} [status] - The exit code each child ends on
+ * @returns {Promise<{code: number|undefined, calls: object[], errors: string}>} The dispatcher's answer, how each
+ *   child was started (`command`, `args`, `cwd`, `envNames`), and the dispatcher's error lines
  */
 async function dispatchAt(t, root, argv, status = 0) {
-  const calls = [];
+  const log = path.join(root, 'calls.log');
+  fs.writeFileSync(log, '');
+  fs.writeFileSync(path.join(root, 'exit-code.txt'), String(status));
   const errors = captureConsole(t, ['error']);
   const cwd0 = process.cwd();
   process.chdir(root);
@@ -193,8 +209,8 @@ async function dispatchAt(t, root, argv, status = 0) {
       hostName: '@omega.js/web',
       hostRun: () => { throw new Error('the host never runs at the monorepo root'); },
       argv,
-      spawn: (command, args, options) => { calls.push({ command, args, options }); return { status }; },
     });
+    const calls = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
     return { code, calls, errors: errors.join('\n') };
   } finally {
     process.chdir(cwd0);
@@ -867,9 +883,9 @@ describe('omega-bin', () => {
       [path.join(root, 'packages', 'extension', 'dist', 'cli-run.js'), 'test'],
     ], 'backend before extension (the registry order), each through its own CLI file, never the dispatcher');
     assert.strictEqual(calls[0].command, process.execPath);
-    assert.strictEqual(calls[0].options.cwd, path.join(root, 'packages', 'backend'));
-    assert.strictEqual(calls[0].options.env, undefined, 'the child inherits this process env');
-    assert.strictEqual(process.env.OMEGA_ROOT_DISPATCH, undefined, 'no env marker rides into the children');
+    assert.strictEqual(calls[0].cwd, path.join(root, 'packages', 'backend'));
+    assert.deepStrictEqual(Object.keys(process.env).filter((name) => !calls[0].envNames.includes(name)), [], 'the child inherits this process env');
+    assert.strictEqual(calls[0].envNames.includes('OMEGA_ROOT_DISPATCH'), false, 'no env marker rides into the children');
   });
 
   test('run(): a path typed at the monorepo root picks its package, which is handed the path from its own folder', async (t) => {
@@ -877,7 +893,7 @@ describe('omega-bin', () => {
     const cli = (name) => path.join(root, 'packages', name, 'dist', 'cli-run.js');
 
     const one = await dispatchAt(t, root, ['test', 'packages/backend/test/rules']);
-    assert.deepStrictEqual(one.calls.map((call) => [call.options.cwd, ...call.args]), [[path.join(root, 'packages', 'backend'), cli('backend'), 'test', 'test/rules']], one.errors);
+    assert.deepStrictEqual(one.calls.map((call) => [call.cwd, ...call.args]), [[path.join(root, 'packages', 'backend'), cli('backend'), 'test', 'test/rules']], one.errors);
 
     const two = await dispatchAt(t, root, ['test', EXTENSION_SUITE, BACKEND_SUITE]);
     assert.deepStrictEqual(two.calls.map((call) => call.args), [[cli('backend'), 'test', 'test/rules/notes.test.js'], [cli('extension'), 'test', 'test/build/commands/dispatch.test.js']], two.errors);
@@ -895,7 +911,7 @@ describe('omega-bin', () => {
     const whole = await dispatchAt(t, root, ['test', 'packages']);
     assert.strictEqual(whole.code, 0, whole.errors);
     assert.deepStrictEqual(named(whole.errors), ['manager', 'web'], whole.errors);
-    assert.deepStrictEqual(whole.calls.map((call) => path.basename(call.options.cwd)), ['backend', 'extension']);
+    assert.deepStrictEqual(whole.calls.map((call) => path.basename(call.cwd)), ['backend', 'extension']);
 
     for (const args of [['packages/backend/test/rules'], ['--target=backend']]) {
       const { errors } = await dispatchAt(t, root, ['test', ...args]);

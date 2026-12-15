@@ -1,12 +1,9 @@
 /**
- * Testing service tests — per-target local checks and live checks against
- * recording fetch/exec fakes (injected via options, the same seam runManage
- * exposes), with the check pipeline, retry loop, and version comparison
- * real. Proves the all-green pass set, retry pins on network errors and
- * non-2xx statuses, the framework-version states (up to date / outdated /
- * unpublished / not installed), the shared-Firebase and no-URL gates,
- * working-tree and GitHub Actions outcomes, the dry-run zero-network
- * guarantee, and the honest error on missing build output.
+ * Testing service tests: the per-target local checks and the live ones, asked
+ * over real HTTP of a server on this machine (live-site.js), their waits between
+ * tries real too. Only `exec` is recorded, since npm and gh reach the network.
+ * Holds the all-green pass set, the retries, the framework-version states, the
+ * gates, the working tree and GitHub Actions outcomes, and a dry run that asks nobody.
  */
 const assert = require('node:assert/strict');
 const { describe, test, captureConsole } = require('@omega.js/devkit/test');
@@ -15,13 +12,14 @@ const jetpack = require('fs-jetpack');
 
 // The machine registry is per-machine state: this file's fixtures write into a
 // temp home, never the developer's ~/.omega.
-require('@omega.js/devkit/test/temp-home');
+require('../../lib/machine-floor.js');
 
 const { SERVICE_ORDER, OPERATIONS } = require('../../../src/config.js');
 const { compareVersions, installedVersion, parseWorkingTree } = require('../../../src/services/testing/lib/checks.js');
 const {
-  HOMEPAGE, GIT_CMD, stageBrand, seedDeployRecord, brandConfig, stageWebTarget, stageBackendTarget, fakeFetch, fakeExec, runService,
+  HOMEPAGE, GIT_CMD, stageBrand, seedDeployRecord, brandConfig, stageWebTarget, stageBackendTarget, fakeExec, runService,
 } = require('../../lib/testing-fixtures.js');
+const { liveSite, HANG_UP } = require('../../lib/live-site.js');
 
 const API_URL = 'https://api.fixture-brand.test/omega/health';
 // A brand with no domain of its own: brand.url is its GitHub Pages address
@@ -52,14 +50,14 @@ describe('testing', () => {
   });
 
   // ─── Full stack all-green ────────────────────────────────────────────────────
-  test('testing: web + backend all green — exact pass set, single npm view per package, one fetch per URL', async () => {
+  test('testing: web + backend all green — exact pass set, single npm view per package, one fetch per URL', async (t) => {
     const root = stageBrand();
     const targets = [
       stageWebTarget(root, { declared: '^1.0.0', installed: '1.0.0' }),
       stageBackendTarget(root, { installed: '5.9.0' }),
     ];
-    const fetch = fakeFetch({
-      [HOMEPAGE]: { status: 200 },
+    const fetch = await liveSite(t, {
+      [HOMEPAGE]: 200,
       [API_URL]: { status: 200, body: { status: 'healthy', backendVersion: '5.9.0' } },
     });
     const exec = fakeExec({
@@ -103,10 +101,10 @@ describe('testing', () => {
   });
 
   // ─── Framework version states ────────────────────────────────────────────────
-  test('testing: outdated framework → warned with the version delta', async () => {
+  test('testing: outdated framework → warned with the version delta', async (t) => {
     const root = stageBrand();
     const targets = [stageWebTarget(root, { declared: '^1.0.0', installed: '1.0.0' })];
-    const fetch = fakeFetch({ [HOMEPAGE]: { status: 200 } });
+    const fetch = await liveSite(t, { [HOMEPAGE]: 200 });
     const exec = fakeExec({ 'npm view @omega.js/web version': '1.2.0\n', [GIT_CMD]: '' });
 
     const report = await runService(brandConfig(), { root, targets, fetch, exec });
@@ -117,10 +115,10 @@ describe('testing', () => {
     ]);
   });
 
-  test('testing: unpublished framework (npm view fails) dims out — no warning, no pass entry', async () => {
+  test('testing: unpublished framework (npm view fails) dims out — no warning, no pass entry', async (t) => {
     const root = stageBrand();
     const targets = [stageWebTarget(root, { declared: '^1.0.0', installed: '1.0.0' })];
-    const fetch = fakeFetch({ [HOMEPAGE]: { status: 200 } });
+    const fetch = await liveSite(t, { [HOMEPAGE]: 200 });
     const exec = fakeExec({
       'npm view @omega.js/web version': new Error('404 Not Found - @omega.js/web'),
       [GIT_CMD]: '',
@@ -133,10 +131,10 @@ describe('testing', () => {
     assert.deepStrictEqual(report.output.results.warned, []);
   });
 
-  test('testing: framework declared via file: but not installed → dim note, npm never consulted', async () => {
+  test('testing: framework declared via file: but not installed → dim note, npm never consulted', async (t) => {
     const root = stageBrand();
     const targets = [stageWebTarget(root, { declared: 'file:../../packages/web' })];
-    const fetch = fakeFetch({ [HOMEPAGE]: { status: 200 } });
+    const fetch = await liveSite(t, { [HOMEPAGE]: 200 });
     const exec = fakeExec({ [GIT_CMD]: '' });
 
     const report = await runService(brandConfig(), { root, targets, fetch, exec });
@@ -146,11 +144,11 @@ describe('testing', () => {
   });
 
   // ─── Homepage ────────────────────────────────────────────────────────────────
-  test('testing: homepage network error on a DEPLOYED brand retries 3× then fails the service', async () => {
+  test('testing: homepage network error on a DEPLOYED brand retries 3× then fails the service', async (t) => {
     const root = stageBrand();
     seedDeployRecord(root, 'web');
     const targets = [stageWebTarget(root)];
-    const fetch = fakeFetch({ [HOMEPAGE]: new Error('getaddrinfo ENOTFOUND fixture-brand.test') });
+    const fetch = await liveSite(t, { [HOMEPAGE]: HANG_UP });
     const exec = fakeExec({ [GIT_CMD]: '' });
 
     const report = await runService(brandConfig(), { root, targets, fetch, exec });
@@ -158,15 +156,15 @@ describe('testing', () => {
     assert.strictEqual(report.status, 'error');
     assert.deepStrictEqual(fetch.calls, [HOMEPAGE, HOMEPAGE, HOMEPAGE]);
     assert.deepStrictEqual(report.output.results.failed, [
-      { name: 'web: homepage', error: `${HOMEPAGE} → getaddrinfo ENOTFOUND fixture-brand.test` },
+      { name: 'web: homepage', error: `${HOMEPAGE} → other side closed` },
     ]);
     assert.match(report.error, /web: homepage/);
   });
 
-  test('testing: homepage 500 then 200 — non-2xx retries and recovers', async () => {
+  test('testing: homepage 500 then 200 — non-2xx retries and recovers', async (t) => {
     const root = stageBrand();
     const targets = [stageWebTarget(root)];
-    const fetch = fakeFetch({ [HOMEPAGE]: [{ status: 500 }, { status: 200 }] });
+    const fetch = await liveSite(t, { [HOMEPAGE]: [500, 200] });
     const exec = fakeExec({ [GIT_CMD]: '' });
 
     const report = await runService(brandConfig(), { root, targets, fetch, exec });
@@ -177,10 +175,10 @@ describe('testing', () => {
   });
 
   // ─── API health ──────────────────────────────────────────────────────────────
-  test('testing: shared Firebase project → API health dims out, zero fetches', async () => {
+  test('testing: shared Firebase project → API health dims out, zero fetches', async (t) => {
     const root = stageBrand();
     const targets = [stageBackendTarget(root)];
-    const fetch = fakeFetch({});
+    const fetch = await liveSite(t, {});
     const exec = fakeExec({ 'npm view @omega.js/backend version': '5.9.0\n', [GIT_CMD]: '' });
 
     const report = await runService(brandConfig({ cloud: { shared: true }, targets: { backend: { type: 'backend' } } }), { root, targets, fetch, exec });
@@ -189,11 +187,11 @@ describe('testing', () => {
     assert.deepStrictEqual(fetch.calls, []);
   });
 
-  test('testing: a brand on a default Pages host probes its API at the project\'s Cloud Functions address', async () => {
+  test('testing: a brand on a default Pages host probes its API at the project\'s Cloud Functions address', async (t) => {
     const root = stageBrand();
     const targets = [stageBackendTarget(root, { installed: '5.9.0' })];
     const healthUrl = 'https://us-central1-dreamr-app.cloudfunctions.net/omega_api/omega/health';
-    const fetch = fakeFetch({ [healthUrl]: { status: 200, body: { status: 'healthy', backendVersion: '5.9.0' } } });
+    const fetch = await liveSite(t, { [healthUrl]: { status: 200, body: { status: 'healthy', backendVersion: '5.9.0' } } });
     const exec = fakeExec({ 'npm view @omega.js/backend version': '5.9.0\n', [GIT_CMD]: '' });
     const config = brandConfig({
       brand: { id: 'fixture-brand', name: 'Fixture Brand', url: PAGES_URL },
@@ -210,7 +208,7 @@ describe('testing', () => {
   test('testing: a brand on a default Pages host with no project id skips the API health with the one reason, zero fetches', async (t) => {
     const root = stageBrand();
     const targets = [stageBackendTarget(root, { installed: '5.9.0' })];
-    const fetch = fakeFetch({});
+    const fetch = await liveSite(t, {});
     const exec = fakeExec({ 'npm view @omega.js/backend version': '5.9.0\n', [GIT_CMD]: '' });
     const config = brandConfig({
       brand: { id: 'fixture-brand', name: 'Fixture Brand', url: PAGES_URL },
@@ -225,10 +223,10 @@ describe('testing', () => {
     assert.strictEqual(lines.some((line) => line.includes(PAGES_REASON)), true, 'the skip names the default-address reason');
   });
 
-  test('testing: deployed backend older than npm latest → warned', async () => {
+  test('testing: deployed backend older than npm latest → warned', async (t) => {
     const root = stageBrand();
     const targets = [stageBackendTarget(root, { installed: '5.9.0' })];
-    const fetch = fakeFetch({ [API_URL]: { status: 200, body: { backendVersion: '5.0.0' } } });
+    const fetch = await liveSite(t, { [API_URL]: { status: 200, body: { backendVersion: '5.0.0' } } });
     const exec = fakeExec({ 'npm view @omega.js/backend version': '5.9.0\n', [GIT_CMD]: '' });
 
     const report = await runService(brandConfig({ targets: { backend: { type: 'backend' } } }), { root, targets, fetch, exec });
@@ -239,11 +237,11 @@ describe('testing', () => {
     ]);
   });
 
-  test('testing: API returning 503 on a DEPLOYED brand retries 3× then fails', async () => {
+  test('testing: API returning 503 on a DEPLOYED brand retries 3× then fails', async (t) => {
     const root = stageBrand();
     seedDeployRecord(root, 'backend');
     const targets = [stageBackendTarget(root, { installed: null })];
-    const fetch = fakeFetch({ [API_URL]: { status: 503 } });
+    const fetch = await liveSite(t, { [API_URL]: 503 });
     const exec = fakeExec({ 'npm view @omega.js/backend version': '5.9.0\n', [GIT_CMD]: '' });
 
     const report = await runService(brandConfig({ targets: { backend: { type: 'backend' } } }), { root, targets, fetch, exec });
@@ -256,13 +254,10 @@ describe('testing', () => {
   });
 
   // ─── Never-deployed vs deployed-but-down ─────────────────
-  test('testing: never-deployed brand — live misses NUDGE (warned), never error', async () => {
+  test('testing: never-deployed brand — live misses NUDGE (warned), never error', async (t) => {
     const root = stageBrand();
     const targets = [stageWebTarget(root), stageBackendTarget(root)];
-    const fetch = fakeFetch({
-      [HOMEPAGE]: new Error('getaddrinfo ENOTFOUND fixture-brand.test'),
-      [API_URL]: new Error('getaddrinfo ENOTFOUND api.fixture-brand.test'),
-    });
+    const fetch = await liveSite(t, { [HOMEPAGE]: HANG_UP, [API_URL]: HANG_UP });
     const exec = fakeExec({ 'npm view @omega.js/backend version': '5.9.0\n', [GIT_CMD]: '' });
 
     const report = await runService(brandConfig(), { root, targets, fetch, exec });
@@ -274,10 +269,10 @@ describe('testing', () => {
     assert.match(nudges[0].warning, /omega deploy/);
   });
 
-  test('testing: record-less brand with a LIVE site passes and ADOPTS the deploy record', async () => {
+  test('testing: record-less brand with a LIVE site passes and ADOPTS the deploy record', async (t) => {
     const root = stageBrand();
     const targets = [stageWebTarget(root)];
-    const fetch = fakeFetch({ [HOMEPAGE]: { status: 200 } });
+    const fetch = await liveSite(t, { [HOMEPAGE]: 200 });
     const exec = fakeExec({ [GIT_CMD]: '' });
 
     const report = await runService(brandConfig(), { root, targets, fetch, exec });
@@ -287,10 +282,10 @@ describe('testing', () => {
     assert.strictEqual(records.web.adopted, true, 'live hit on a record-less brand writes the record (fresh clones self-heal)');
   });
 
-  test('testing: no brand.url → homepage and API health warn, zero fetches', async () => {
+  test('testing: no brand.url → homepage and API health warn, zero fetches', async (t) => {
     const root = stageBrand();
     const targets = [stageWebTarget(root), stageBackendTarget(root)];
-    const fetch = fakeFetch({});
+    const fetch = await liveSite(t, {});
     const exec = fakeExec({ 'npm view @omega.js/backend version': '5.9.0\n', [GIT_CMD]: '' });
 
     const config = brandConfig();
@@ -306,10 +301,10 @@ describe('testing', () => {
   });
 
   // ─── Repo-level checks ───────────────────────────────────────────────────────
-  test('testing: dirty working tree → warned with the file count', async () => {
+  test('testing: dirty working tree → warned with the file count', async (t) => {
     const root = stageBrand();
     const targets = [stageWebTarget(root)];
-    const fetch = fakeFetch({ [HOMEPAGE]: { status: 200 } });
+    const fetch = await liveSite(t, { [HOMEPAGE]: 200 });
     const exec = fakeExec({ [GIT_CMD]: ' M src/a.js\n?? notes.txt\n' });
 
     const report = await runService(brandConfig(), { root, targets, fetch, exec });
@@ -332,10 +327,10 @@ describe('testing', () => {
     ]);
   });
 
-  test('testing: not a git repository → working tree check silently absent', async () => {
+  test('testing: not a git repository → working tree check silently absent', async (t) => {
     const root = stageBrand();
     const targets = [stageWebTarget(root)];
-    const fetch = fakeFetch({ [HOMEPAGE]: { status: 200 } });
+    const fetch = await liveSite(t, { [HOMEPAGE]: 200 });
     const exec = fakeExec({ [GIT_CMD]: new Error('fatal: not a git repository') });
 
     const report = await runService(brandConfig(), { root, targets, fetch, exec });
@@ -349,10 +344,10 @@ describe('testing', () => {
     assert.ok(!names.includes('working tree'));
   });
 
-  test('testing: GitHub Actions success, the exact gh command on `<brand.id>-omega`', async () => {
+  test('testing: GitHub Actions success, the exact gh command on `<brand.id>-omega`', async (t) => {
     const root = stageBrand();
     const targets = [stageWebTarget(root)];
-    const fetch = fakeFetch({ [HOMEPAGE]: { status: 200 } });
+    const fetch = await liveSite(t, { [HOMEPAGE]: 200 });
     const exec = fakeExec({
       [GIT_CMD]: '',
       [GH_CMD]: '[{"status":"completed","conclusion":"success","name":"Build"}]',
@@ -365,10 +360,10 @@ describe('testing', () => {
     assert.ok(exec.calls.some(([cmd]) => cmd === GH_CMD));
   });
 
-  test('testing: the run list reads the brand\'s OWN owner, whichever it is', async () => {
+  test('testing: the run list reads the brand\'s OWN owner, whichever it is', async (t) => {
     const root = stageBrand();
     const targets = [stageWebTarget(root)];
-    const fetch = fakeFetch({ [HOMEPAGE]: { status: 200 } });
+    const fetch = await liveSite(t, { [HOMEPAGE]: 200 });
     const cmd = 'gh run list --repo Acme-Org/fixture-brand-omega --limit 1 --json status,conclusion,name';
     const exec = fakeExec({
       [GIT_CMD]: '',
@@ -384,10 +379,10 @@ describe('testing', () => {
     assert.ok(exec.calls.some(([c]) => c === cmd));
   });
 
-  test('testing: failed GitHub Actions run → error', async () => {
+  test('testing: failed GitHub Actions run → error', async (t) => {
     const root = stageBrand();
     const targets = [stageWebTarget(root)];
-    const fetch = fakeFetch({ [HOMEPAGE]: { status: 200 } });
+    const fetch = await liveSite(t, { [HOMEPAGE]: 200 });
     const exec = fakeExec({
       [GIT_CMD]: '',
       [GH_CMD]: '[{"status":"completed","conclusion":"failure","name":"Build"}]',
@@ -401,14 +396,14 @@ describe('testing', () => {
     ]);
   });
 
-  test('testing: in-progress GitHub Actions run → warned; gh unavailable → dim, still success', async () => {
+  test('testing: in-progress GitHub Actions run → warned; gh unavailable → dim, still success', async (t) => {
     const root = stageBrand();
     const targets = [stageWebTarget(root)];
 
     const inProgress = await runService(brandConfig({ repo: { provider: 'github', owner: 'sandbox-org' } }), {
       root,
       targets,
-      fetch: fakeFetch({ [HOMEPAGE]: { status: 200 } }),
+      fetch: await liveSite(t, { [HOMEPAGE]: 200 }),
       exec: fakeExec({ [GIT_CMD]: '', [GH_CMD]: '[{"status":"in_progress","conclusion":null,"name":"Build"}]' }),
     });
     assert.strictEqual(inProgress.status, 'warned');
@@ -419,20 +414,20 @@ describe('testing', () => {
     const unavailable = await runService(brandConfig({ repo: { provider: 'github', owner: 'sandbox-org' } }), {
       root,
       targets,
-      fetch: fakeFetch({ [HOMEPAGE]: { status: 200 } }),
+      fetch: await liveSite(t, { [HOMEPAGE]: 200 }),
       exec: fakeExec({ [GIT_CMD]: '', [GH_CMD]: new Error('gh: command not found') }),
     });
     assert.strictEqual(unavailable.status, 'success');
   });
 
   // ─── Dry run / local failures ────────────────────────────────────────────────
-  test('testing: dry-run — zero network, local checks still run', async () => {
+  test('testing: dry-run — zero network, local checks still run', async (t) => {
     const root = stageBrand();
     const targets = [
       stageWebTarget(root, { declared: '^1.0.0', installed: '1.0.0' }),
       stageBackendTarget(root),
     ];
-    const fetch = fakeFetch({});
+    const fetch = await liveSite(t, {});
     const exec = fakeExec({ [GIT_CMD]: '' });
 
     const report = await runService(
@@ -454,10 +449,10 @@ describe('testing', () => {
     ]);
   });
 
-  test('testing: missing build output → honest error naming the update service', async () => {
+  test('testing: missing build output → honest error naming the update service', async (t) => {
     const root = stageBrand();
     const targets = [stageWebTarget(root, { dist: false })];
-    const fetch = fakeFetch({ [HOMEPAGE]: { status: 200 } });
+    const fetch = await liveSite(t, { [HOMEPAGE]: 200 });
     const exec = fakeExec({ [GIT_CMD]: '' });
 
     const report = await runService(brandConfig(), { root, targets, fetch, exec });
@@ -469,10 +464,10 @@ describe('testing', () => {
   });
 
   // ─── Recorded reason ────────────────────────────────────────────────────────
-  test('testing: the recorded reason carries every warned check\'s name AND its warning', async () => {
+  test('testing: the recorded reason carries every warned check\'s name AND its warning', async (t) => {
     const root = stageBrand();
     const targets = [stageWebTarget(root, { declared: '^1.0.0', installed: '1.0.0' })];
-    const fetch = fakeFetch({ [HOMEPAGE]: { status: 200 } });
+    const fetch = await liveSite(t, { [HOMEPAGE]: 200 });
     const exec = fakeExec({
       'npm view @omega.js/web version': '1.2.0\n',
       [GIT_CMD]: ' M src/a.js\n?? notes.txt\n',

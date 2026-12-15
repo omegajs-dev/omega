@@ -17,7 +17,7 @@ const { layeredFileImporter, sectionsImporter } = require('../../dist/assets.js'
 const { buildSite, buildWith: sharedBuildWith, miniData } = require('../lib/build.js');
 const { WEB, CORE_DIR, THEMES_DIR } = require('../lib/web-target.js');
 
-// Namespace this file's Eleventy output dirs (test files run concurrently)
+// This file's builds, by its own name
 const buildWith = (siteData, overrides) => sharedBuildWith(siteData, overrides, 'shell-test');
 
 describe('shell', () => {

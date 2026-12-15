@@ -1,39 +1,13 @@
 /**
- * @omega.js/config platforms: the ONE shipping vocabulary and the ONE format
- * table ([#867](https://github.com/Omega-JS-Stack/omega/issues/867)), the
- * successor of desktop-artifacts.js.
+ * @omega.js/config platforms: the ONE shipping vocabulary and the ONE format table. The
+ * packaging, the site's download links and the list of ship credentials derive from it.
  *
- * The vocabulary is the CLIENT's (@omega.js/client's `getPlatform()` /
- * `getBrowser()`): platforms `mac`, `windows`, `linux`, `chrome`, `firefox`,
- * `edge`; formats `dmg`, `nsis`, `deb`, `appimage`, `snap`, `zip`, `store`.
- * `mac`, never `macos`, because that is the word a stored login record, a
- * download card and a `/download/<platform>` URL already carry. Node's
- * `darwin`/`win32` and electron-builder's `mac`/`win`/`AppImage`/`nsis` are
- * FOREIGN vocabularies, each translated at exactly one point (the desktop
- * framework's `utils/platform.js` for Node's, its `gulp/tasks/build-config.js`
- * for electron-builder's).
- *
- * Two things live here, and every target reads them the same way:
- *
- *   1. PLATFORMS: what a target can ship to at all.
- *   2. FORMATS: per target, platform and format, what that format IS
- *      (`kind: 'asset'` = a file on the brand's releases repo, with an `ext`;
- *      `kind: 'store'` = a publish to somebody's store), the env keys it
- *      cannot ship without (`requires`), and the per-listing CONFIG paths a
- *      store needs before it can accept an upload (`listing`, #893: the ids
- *      are config, never .env keys).
- *
- * A brand DECLARES what it ships in one shape on both targets:
- * `targets.<name>.platforms.<platform>.formats.<format>`. Presence is the
- * switch, every platform and format defaults ON, and a default is dropped with
- * `false` (the `certificates: false` idiom). Per-format settings live inside
- * the format (`linux.formats.snap.channels`,
- * `firefox.formats.store.channel`), which is why the declaration is an object
- * and not a list.
- *
- * Everything that ships derives from here: the desktop build's electron-builder
- * target lists, the website's `/download/<platform>/<format>` links, and the
- * manage walk's per-brand list of ship credentials.
+ * The vocabulary is the CLIENT's (`getPlatform()` / `getBrowser()`): `mac`, never `macos`,
+ * because a stored login record and a `/download/<platform>` URL already carry that word.
+ * Node's and electron-builder's words are FOREIGN, each translated at one point in desktop
+ * (`utils/platform.js`, `gulp/tasks/build-config.js`).
+ * How a brand declares what it ships, and every field of the table:
+ * docs/shared/config.md § The shipping declaration.
  */
 
 const { ENV_SCHEMA, envSchemaEntry } = require('./env-schema.js');
@@ -77,16 +51,10 @@ function windowsCloudProviderKeys(provider) {
   return ENV_SCHEMA.filter((entry) => entry.requiredWhen && entry.requiredWhen.text === gate).map((entry) => entry.name);
 }
 
-// Every format each platform ships, in offer order. `requires` names env keys
-// (the env schema is the one home of what each is and where it is minted);
-// `listing` names CONFIG paths (#893). A `store` also carries the two facts a
-// human needs when its listing does not exist yet: the store's `label` and the
-// `console` page that creates the listing, so the manage walk's Enter-to-open
-// ask and the publish's manual step read one home instead of two tables.
-//
-// Deliberately absent on desktop: the mac auto-update ZIP. electron-updater
-// fetches it from the feed and nobody links it, so it is a build detail of the
-// mac leg rather than something a brand declares.
+// Every format each platform ships, in offer order. `requires` names env keys, `listing`
+// names CONFIG paths, and a `store` carries the `label` and `console` page a human creates
+// its listing on. Deliberately absent: the mac auto-update ZIP, which electron-updater
+// fetches from the feed and nobody links, so no brand declares it.
 const FORMATS = {
   desktop: {
     mac: {
@@ -111,15 +79,14 @@ const FORMATS = {
   extension: {
     chrome: {
       zip: { kind: 'asset', ext: 'zip', requires: [], listing: [] },
-      store: { kind: 'store', requires: ['CHROME_CLIENT_ID', 'CHROME_CLIENT_SECRET', 'CHROME_REFRESH_TOKEN'], listing: ['listings.chrome.id'], label: 'Chrome Web Store', console: 'https://chrome.google.com/webstore/devconsole' },
+      // The store's API addresses an item under the account that owns it, so it needs both.
+      store: { kind: 'store', requires: ['CHROME_CLIENT_ID', 'CHROME_CLIENT_SECRET', 'CHROME_REFRESH_TOKEN'], listing: ['listings.chrome.id', 'listings.chrome.publisher'], label: 'Chrome Web Store', console: 'https://chrome.google.com/webstore/devconsole' },
     },
     firefox: {
       zip: { kind: 'asset', ext: 'zip', requires: [], listing: [] },
-      // Firefox's id IS the manifest's gecko id, so a brand that declared none
-      // still publishes and its `listing` is empty: this store needs nothing
-      // before it can accept an upload, and the id is ours anyway (the local
-      // scaffold pins the derived `listings.firefox.id` into config, #893).
-      // Nothing ever asks for it.
+      // Firefox's id IS the manifest's gecko id, so this store needs nothing before it can
+      // accept an upload: `listing` is empty and nothing ever asks for the id (the local
+      // scaffold pins the derived `listings.firefox.id` into config).
       store: { kind: 'store', requires: ['FIREFOX_API_KEY', 'FIREFOX_API_SECRET'], listing: [], label: 'Firefox Add-ons', console: 'https://addons.mozilla.org/en-US/developers/addon/submit/distribution' },
     },
     edge: {
@@ -158,19 +125,15 @@ function formatKeys(target, platform, format, config) {
 }
 
 /**
- * Everything a config ships for a target, read off the declaration.
+ * Everything a config ships for a target, read off the declaration. Every platform and
+ * format defaults ON, so the only thing that drops one is a literal `false`. A key the
+ * vocabulary does not carry is ignored here: the validator names it as undeclared.
  *
- * Presence is the switch and every platform and format defaults ON, so the
- * only thing that drops one is a literal `false`. A key the vocabulary does not
- * carry is ignored here (the validator names it as undeclared); nothing is
- * invented from it.
- *
- * @param {object} config - A resolved target config (the declaration is read at
- *   `config.platforms`, which is where `targets.<name>.platforms` resolves to).
+ * @param {object} config - A resolved target config (read at `config.platforms`, where
+ *   `targets.<name>.platforms` resolves to).
  * @param {string} target - Target type ('desktop' | 'extension').
- * @returns {Array<{ platform: string, format: string, options: object }>} In
- *   offer order; `options` is the format's own settings block ({} when it has
- *   none).
+ * @returns {Array<{ platform: string, format: string, options: object }>} In offer order;
+ *   `options` is the format's own settings block ({} when it has none).
  */
 function enabledFormats(config, target) {
   const enabled = [];
@@ -261,31 +224,16 @@ function sanitizeProductName(productName) {
 }
 
 /**
- * One asset's versionless filename: `<Product>-<platform>-<format>.<ext>`
- * ([#620](https://github.com/Omega-JS-Stack/omega/issues/620)).
- *
- * Names carry NO version, which is the whole point: GitHub's
- * `/releases/latest/download/<asset>` only resolves when the asset name is the
- * same in every release, so releasing a desktop version never touches the
- * website and the published URLs never change. electron-updater is unaffected:
- * it reads the feed files (`latest-mac.yml`, `latest.yml`), which name whatever
- * artifact the build produced.
- *
- * Nothing puts an arch back into a name that omits one (electron-builder's
- * macro expander only REPLACES a `${arch}` token where it appears), so these
- * names support exactly the default build: a UNIVERSAL mac, a SINGLE linux
- * arch, and windows' multi-arch NSIS installer, which merges every arch into
- * one file anyway. build-config refuses any other arch set rather than let two
+ * One asset's versionless filename: `<Product>-<platform>-<format>.<ext>`. NO version,
+ * because GitHub's `/releases/latest/download/<asset>` only resolves a name that is the
+ * same in every release. NO arch either, so only the default arch set fits (universal mac,
+ * one linux arch, one merged NSIS): build-config refuses any other rather than let two
  * builds collide on one name.
- *
  * @param {string} productName - Raw product name (sanitized here).
  * @param {string} platform - Platform key (mac, windows, linux).
  * @param {string} format - Format key (dmg, nsis, deb, appimage).
- * @param {string} [ext] - Extension override: pass electron-builder's literal
- *   `${ext}` to get a TEMPLATE that covers every target sharing the platform's
- *   fallback.
- * @returns {string} The filename ('' for a store format, or with no product
- *   name to build it from).
+ * @param {string} [ext] - Override; electron-builder's literal `${ext}` makes a TEMPLATE.
+ * @returns {string} The filename ('' for a store format, or with no product name).
  */
 function desktopArtifactName(productName, platform, format, ext) {
   const product = sanitizeProductName(productName);

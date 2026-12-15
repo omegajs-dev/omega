@@ -15,7 +15,7 @@ class BuildCommand extends BaseCommand {
     this.attachVerbLog('build');
     await this.runEnsureTarget();
 
-    const { staged } = stageFunctions({ projectDir: self.firebaseProjectPath });
+    const { staged } = stageFunctions({ projectDir: self.firebaseProjectPath, env: this.env });
 
     this.log(chalk.bold('\n  Staged dist/ from the authored tree:'));
     for (const step of staged) {

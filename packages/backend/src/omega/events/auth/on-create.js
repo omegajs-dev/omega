@@ -2,42 +2,20 @@ import { retryWrite, runAuthHook, MAX_RETRIES } from './utils.js';
 import { buildUserDoc, isUserDoc, extractProviderName } from '../../libraries/user-doc.js';
 
 /**
- * onCreate - Create user doc
+ * onCreate: create the user doc, for ALL user creations, the Admin SDK's included.
+ * Non-critical work (welcome emails, marketing contact) belongs to the user/signup
+ * endpoint, which the frontend calls after account creation.
  *
- * This function fires for ALL user creations (including Admin SDK).
- * It creates the user doc in Firestore.
- *
- * Key behaviors:
- * - Checks if user doc already exists (auth.uid) → skips if exists (handles test accounts, provider linking)
- * - Retries up to 3 times with exponential backoff on failure
- *
- * If the user signed up via a provider (Google, Facebook, etc.), their display name
- * is extracted and stored as personal.name.first/last on the user doc.
- *
- * Non-critical work (welcome emails, marketing contact) is handled
- * by the user/signup endpoint, which the frontend calls after account creation.
- *
- * Available parameters (1st gen):
- *
- * user (UserRecord — firebase-admin):
- *   uid, email, emailVerified, displayName, photoURL, phoneNumber, disabled,
- *   metadata: { creationTime, lastSignInTime, lastRefreshTime },
- *   providerData: [{ uid, displayName, email, photoURL, providerId, phoneNumber }],
- *   passwordHash, passwordSalt, customClaims, tenantId, tokensValidAfterTime, multiFactor
- *
- * context (EventContext — NOT AuthEventContext, no ipAddress/userAgent/locale):
- *   eventId, eventType, timestamp, resource: { service, name }, params
+ * `context` is an EventContext, NOT an AuthEventContext: no ipAddress, userAgent or
+ * locale. What it and `user` carry: docs/backend/auth-hooks.md.
  */
 export default async ({ ctx, omega, user, context }) => {
   const startTime = Date.now();
   const admin = omega.firebase.admin;
 
-  // The uid and nothing else — the one spelling the other three auth triggers
-  // carry since the #657 sweep, so the family reads the same way
-  // ([#710](https://github.com/Omega-JS-Stack/omega/issues/710)). The email is
-  // legal on a log line, but it is not what NAMES this invocation, and the
-  // account it belongs to is one debug line away. The full UserRecord
-  // (passwordHash, providerData, metadata) and the event context go with it.
+  // The uid and nothing else, as the other three auth triggers log it. The full
+  // UserRecord (passwordHash, providerData) and the event context are one level
+  // down, at debug.
   ctx.log(`onCreate: ${user.uid}`);
   ctx.debug(`onCreate: ${user.uid} record`, user, context);
 
@@ -60,12 +38,9 @@ export default async ({ ctx, omega, user, context }) => {
     return;
   }
 
-  // Extract name from provider data (e.g., Google, Facebook, GitHub). WHETHER a
-  // name came back, never the name itself: a person's first/last is their PII,
-  // and this line lands in Cloud Logging for the whole retention window
-  // (docs/shared/logging.md § PII — identifier not payload,
-  // [#710](https://github.com/Omega-JS-Stack/omega/issues/710)). The parsed
-  // name stays one debug line down.
+  // Extract the name from provider data (Google, Facebook, GitHub). The line says
+  // WHETHER a name came back, never the name: it is PII, and Cloud Logging keeps it
+  // (docs/shared/logging.md § PII and secrets).
   const providerName = extractProviderName(user);
 
   ctx.log(`onCreate: Inferred name from provider for ${user.uid}: ${providerName ? 'yes' : 'no'}`);
@@ -95,14 +70,10 @@ export default async ({ ctx, omega, user, context }) => {
     // The user/signup endpoint will handle creating the doc if it's missing
   }
 
-  // The SERVER half of `sign_up` does NOT fire here
-  // ([#577](https://github.com/Omega-JS-Stack/omega/issues/577)). A trigger has
-  // no HTTP request behind it, so a registration fired from here reached Meta
-  // and TikTok with no IP, no user agent, no platform cookies and an attribution
-  // the browser had not posted yet — around 4/10 on Meta's match quality. It
-  // fires from `routes/user/signup` instead, the post-auth request that carries
-  // all four (`libraries/analytics/signup.js`). Adding it back here would count
-  // every registration twice.
+  // The SERVER half of `sign_up` does NOT fire here: a trigger has no IP, user agent
+  // or platform cookies, and the browser has not posted its attribution yet. It fires
+  // from `routes/user/signup` (`libraries/analytics/signup.js`), so adding it here
+  // would count every registration twice.
 
   // Run consumer hook (non-blocking — errors logged but don't fail)
   await runAuthHook('on-create', { omega, ctx, user, context }).catch(e => {

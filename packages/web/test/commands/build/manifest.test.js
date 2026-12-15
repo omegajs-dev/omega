@@ -11,9 +11,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, runOk } = require('@omega.js/web/test');
+const { describe, test, mkTmp, ownEnv, runOk } = require('@omega.js/web/test');
 
-const { setEnvironment } = require('../../../dist/vendor/config/environment.js');
 const { writeBuildMeta } = require('../../../dist/service-worker.js');
 
 const { WEB, CORE_DIR, BASE_THEME, CLIENT_DIR, CLIENT_ENTRY } = require('../../lib/web-target.js');
@@ -27,12 +26,11 @@ const SITE_DATA = {
 
 /** Build the meta into a throwaway dir and read the emitted /build.json back. */
 function emit(overrides = {}) {
-  // The lane NAMES the environment, and the manifest records that one answer
-  // rather than a loose option of its own: `omega build` is production.
-  setEnvironment(overrides.environment || 'production');
-
   const outDir = mkTmp('omega-build-meta-');
   const returned = writeBuildMeta({
+    // The lane NAMES the environment, and the manifest records that one answer
+    // rather than a loose option of its own: `omega build` is production.
+    env: ownEnv({ OMEGA_ENVIRONMENT: 'production' }),
     siteData: SITE_DATA,
     outDir,
     version: '2.4.0',

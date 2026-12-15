@@ -1,27 +1,27 @@
 /**
- * Shared fixtures for the migrations service tests: method-level recording fakes
- * of the FirestoreREST client and the auth admin, a service runner, and a users
- * doc already converged to the account schema.
+ * Shared fixtures for the migrations suites: the service run on a case's own
+ * project (emulator-projects.js), and the documents more than one suite stores:
+ * a user and a notification already converged, and the legacy attribution with
+ * the touch it folds into.
  */
+const { join } = require('node:path');
+const jetpack = require('fs-jetpack');
 const { mkTmp } = require('@omega.js/devkit/test');
+const { SERVICE_ACCOUNT_REL } = require('@omega.js/devkit/service-account');
 
 const { OPERATIONS } = require('../../src/config.js');
 const { DEFAULT_USER } = require('../../src/services/migrations/lib/user-schema.js');
 const service = require('../../src/services/migrations/index.js');
 
 const CREATION_TIME = '2024-03-01T00:00:00.000Z';
-const USER_RECORD = {
-  uid: 'uid-1',
-  email: 'user@fixture-brand.test',
-  providerData: [],
-  metadata: { creationTime: CREATION_TIME },
-};
 
 /** { timestamp, timestampUNIX } from an ISO string. */
 const tsObj = (iso) => ({
   timestamp: new Date(iso).toISOString(),
   timestampUNIX: Math.round(Date.parse(iso) / 1000),
 });
+
+const emailOf = (uid) => `${uid}@fixture-brand.test`;
 
 function stageBrand() {
   return mkTmp('omega-migrations-');
@@ -36,66 +36,39 @@ function brandConfig(overrides = {}) {
   };
 }
 
-/** Method-level recording fake: a call with no configured response throws LOUDLY. */
-function makeFake(name, methods, mutating, responses) {
-  const api = { calls: [] };
+/** One run of the service; with a `project`, the brand holds that project's service account. */
+async function runService(config, { root = stageBrand(), project, options = { migration: true } } = {}) {
+  if (project) jetpack.write(join(root, SERVICE_ACCOUNT_REL), project.serviceAccount);
 
-  for (const method of methods) {
-    api[method] = async (...args) => {
-      api.calls.push({ method, args });
-      if (!(method in responses)) {
-        throw new Error(`${name}: unexpected call ${method}(${JSON.stringify(args[0])})`);
-      }
-      const responder = responses[method];
-      return typeof responder === 'function' ? responder(...args) : structuredClone(responder);
-    };
-  }
-
-  api.mutations = () => api.calls.filter((c) => mutating.has(c.method));
-  api.of = (method) => api.calls.filter((c) => c.method === method);
-  return api;
-}
-
-function fakeAuth(responses = {}) {
-  return makeFake('fakeAuth', ['getUser'], new Set(), responses);
-}
-
-function fakeFirestore(responses = {}) {
-  const api = makeFake('fakeFirestore',
-    ['countDocs', 'listDocs', 'getDocWithMeta', 'getDoc', 'patchDoc', 'deleteDoc'],
-    new Set(['patchDoc', 'deleteDoc']), responses);
-  api.projectId = 'fixture-project';
-  return api;
-}
-
-/** A single-page collection: countDocs + one listDocs page holding `docs`. */
-function collectionOf(docs, extraResponses = {}) {
-  return fakeFirestore({
-    countDocs: docs.length,
-    listDocs: { docs, nextPageToken: null },
-    patchDoc: {},
-    deleteDoc: {},
-    ...extraResponses,
-  });
-}
-
-async function runService(config, { root, auth, firestore, options } = {}) {
   return service.run({
     brandId: 'fixture-brand',
-    brandRoot: root || stageBrand(),
+    brandRoot: root,
     brandConfig: config,
     operations: OPERATIONS.migrations,
-    options: options !== undefined ? options : { migration: true },
+    options,
     serviceData: {},
-    authAdmin: auth,
-    firestore,
   });
 }
 
-/** A users doc already converged to the @omega.js/account schema (auth creation time reconciled). */
-function convergedUser(id = 'uid-1') {
+/**
+ * A project of the case's own, off the suite's emulators.
+ *
+ * @param {object} google - startProjects' answer
+ * @param {Object<string, object>} docs - The documents it holds, a data per path
+ * @param {string[]} [uids] - The accounts Firebase Auth knows, each created at CREATION_TIME
+ * @returns {Promise<object>}
+ */
+async function projectWith(google, docs, uids = []) {
+  const project = google.project();
+  await project.seedAll(docs);
+  for (const uid of uids) await project.addUser({ uid, email: emailOf(uid), password: 'fixture-password', createdAt: CREATION_TIME });
+  return project;
+}
+
+/** A users document already converged to the @omega.js/account schema (auth creation time reconciled). */
+function convergedUser(uid = 'uid-1') {
   const data = structuredClone(DEFAULT_USER);
-  data.auth = { uid: id, email: USER_RECORD.email, temporary: false };
+  data.auth = { uid, email: emailOf(uid), temporary: false };
   data.affiliate.code = 'abc1234';
   data.api = { clientId: 'client-1', privateKey: 'f'.repeat(64) };
   data.metadata = { created: tsObj(CREATION_TIME), updated: tsObj('2024-04-01T00:00:00.000Z') };
@@ -108,10 +81,61 @@ function convergedUser(id = 'uid-1') {
       revokedAt: { timestamp: null, timestampUNIX: null, source: null, ip: null, text: null },
     },
   };
-  return { id, createTime: '2024-03-01T00:00:00.000000Z', updateTime: '2024-04-01T00:00:00.000000Z', data };
+  return data;
+}
+
+/** A notifications document already in the canonical shape. */
+function convergedNotification() {
+  return {
+    token: 'tok-1',
+    owner: 'uid-1',
+    tags: ['news'],
+    attribution: {},
+    metadata: { created: tsObj('2023-05-01T00:00:00.000Z'), updated: tsObj('2023-06-01T00:00:00.000Z') },
+    context: {
+      client: {
+        language: 'en', mobile: false, device: null, platform: 'MacIntel', browser: null,
+        vendor: null, runtime: null, userAgent: 'UA', url: 'https://fixture-brand.test/',
+      },
+    },
+  };
+}
+
+/** The legacy attribution: one `utm` blob, last-tagged-wins, no first/last touch. */
+function legacyAttribution() {
+  return {
+    affiliate: {
+      code: 'AFF1234',
+      timestamp: '2024-02-01T00:00:00.000Z',
+      url: 'https://fixture-brand.test/?aff=AFF1234',
+      page: '/',
+    },
+    utm: {
+      tags: { utm_source: 'newsletter', utm_medium: 'email' },
+      timestamp: '2024-02-02T00:00:00.000Z',
+      url: 'https://fixture-brand.test/pricing?utm_source=newsletter',
+      page: '/pricing',
+    },
+  };
+}
+
+/** The touch that blob folds into: no clickIds/referrer husks, they were never captured. */
+function foldedTouch() {
+  return {
+    tags: { utm_source: 'newsletter', utm_medium: 'email' },
+    referrer: null,
+    url: 'https://fixture-brand.test/pricing?utm_source=newsletter',
+    page: '/pricing',
+    timestamp: '2024-02-02T00:00:00.000Z',
+  };
+}
+
+/** What that attribution is once folded: the affiliate untouched, the blob gone. */
+function foldedAttribution() {
+  return { affiliate: legacyAttribution().affiliate, first: foldedTouch(), last: foldedTouch() };
 }
 
 module.exports = {
-  CREATION_TIME, USER_RECORD, tsObj, stageBrand, brandConfig,
-  fakeAuth, fakeFirestore, collectionOf, runService, convergedUser,
+  CREATION_TIME, tsObj, emailOf, stageBrand, brandConfig, runService, projectWith,
+  convergedUser, convergedNotification, legacyAttribution, foldedTouch, foldedAttribution,
 };

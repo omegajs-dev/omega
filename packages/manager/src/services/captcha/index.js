@@ -1,25 +1,13 @@
 /**
- * Captcha service (`captcha.providers.recaptcha`) — validates the brand's
- * OWN classic reCAPTCHA keys (de-ITW: every brand mints its own key in its
- * own GCP project — never a company-shared key; interactive runs ASK for the
- * keys via the cp114 paste flow, pointing at the GCP reCAPTCHA console).
+ * Captcha service (`captcha.providers.recaptcha`): validates the brand's OWN
+ * classic reCAPTCHA keys, never a company-shared key.
  *
- * Classic reCAPTCHA has no key-management API, so the key's domain list
- * can't be reconciled; this service proves what it can (the secret key
- * in .env is valid, via the documented siteverify endpoint) and prints the
- * console link + domains for the manual half. Interactive runs open the
- * console and confirm the domain list once, stamping config (#434).
+ * Classic reCAPTCHA has no key-management API, so this proves what it can (the
+ * secret) and prints the console link for the domain list.
  *
- * It also owns the ORPHAN-SECRET warning (#507): the secret in .env without
- * `captcha.providers.recaptcha.siteKey` in config — see the guard below. The
- * reverse direction is the env schema's shared `requiredWhen` rule (#626).
- *
- * Auth: the SITE key is config (`captcha.providers.recaptcha.siteKey`), because
- * every page that carries a form renders it: it is public by definition, so it
- * is asked for through the config flow and landed in omega.json5
- * ([#893](https://github.com/Omega-JS-Stack/omega/issues/893)). The SECRET key
- * is RECAPTCHA_SECRET_KEY in the brand .env, asked for through the env flow.
- * Missing either → interactive runs ask; non-interactive runs skip with guidance.
+ * The SITE key is config, public because every page with a form renders it; the
+ * SECRET is RECAPTCHA_SECRET_KEY in the brand .env. A missing half is asked for,
+ * or skipped with guidance (docs/manager/captcha.md).
  */
 const chalk = require('chalk').default;
 const { defaultAddressReason } = require('@omega.js/config');
@@ -63,21 +51,12 @@ module.exports.run = createServiceRunner({
       },
     });
 
-    // The ORPHAN SECRET half (#507): RECAPTCHA_SECRET_KEY set with no
-    // captcha.providers.recaptcha.siteKey in config is a silent 403 on every
-    // protected POST, because the backend enforces verification the moment the
-    // secret exists and the client has no key to mint a token with (the
-    // playground's live checkout, 2026-08-22). This service is the ONE place
-    // that sees both halves, so it still says this direction out loud whenever
-    // nobody could be asked for the key above.
-    //
-    // The REVERSE direction (a site key requiring its secret) is the env
-    // schema's `requiredWhen` rule now
-    // ([#626](https://github.com/Omega-JS-Stack/omega/issues/626)): warned
-    // brand-wide by the workspace env-rules op, and refused by a production
-    // backend boot. Neither half = the sanctioned unkeyed brand (#17), which
-    // stays green and skips below.
-    const configuredSecret = process.env.RECAPTCHA_SECRET_KEY || null;
+    // The ORPHAN SECRET: the backend enforces verification the moment the secret
+    // exists, so with no site key every protected POST is a silent 403. This is
+    // the ONE place that sees both halves; the reverse direction is the env
+    // schema's `requiredWhen` rule. Neither half is fine, and skips below.
+    const { env = process.env } = context.options || {};
+    const configuredSecret = env.RECAPTCHA_SECRET_KEY || null;
     if (configuredSecret && !configuredSiteKey) {
       console.log(`      ${chalk.yellow('⚠')} RECAPTCHA_SECRET_KEY is set but captcha.providers.recaptcha.siteKey is missing from config — the client sends an empty token and every protected POST 403s. Paste the site key into config/omega.json5: ${recaptchaConsoleUrl(context.brandConfig, configuredSiteKey)}`);
     }
@@ -89,11 +68,10 @@ module.exports.run = createServiceRunner({
     const gate = await requestServiceInput(context, serviceInputSpec('captcha'));
     if (gate) return gate;
     const siteKey = configuredSiteKey;
-    const secretKey = process.env.RECAPTCHA_SECRET_KEY;
 
     // Tests inject a fake client via context.recaptchaApi
     return {
-      recaptchaApi: context.recaptchaApi || new RecaptchaAPI({ secretKey }),
+      recaptchaApi: context.recaptchaApi || new RecaptchaAPI({ env }),
       siteKey,
       domain: url,
     };

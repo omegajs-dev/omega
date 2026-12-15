@@ -14,20 +14,10 @@ const stripeWinback = require('../../../../dist/omega/routes/payments/winback/pr
 const winback = require('../../../../dist/omega/libraries/payment/winback.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator } = require('@omega.js/backend/test');
+const { ownContext } = require('../../../lib/_own-omega.js');
 
 const UID = '_test-winback-coupon-uid';
 const RESOURCE_ID = 'sub_test_winback_coupon';
-
-/**
- * The ctx a provider receives. `omega` is the runner's REAL one — the coupon
- * builder reads the brand's currency off its resolved config.
- */
-function buildCtx(omega) {
-  return {
-    omega,
-    log: () => {},
-  };
-}
 
 /** Run fn with the library's SDK replaced by a stand-in, restored afterwards */
 async function withStripeSdk(sdk, fn) {
@@ -80,7 +70,8 @@ async function applyOffer(omega, discount) {
     uid: UID,
     subscription: { product: { id: 'premium' }, payment: { provider: 'stripe', resourceId: RESOURCE_ID } },
     discount: discount,
-    ctx: buildCtx(omega),
+    // On the run's own instance: the coupon builder reads the brand's currency off its config
+    ctx: ownContext(omega).ctx,
   }));
 
   return captured;

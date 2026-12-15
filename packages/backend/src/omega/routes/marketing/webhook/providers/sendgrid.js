@@ -1,30 +1,13 @@
 /**
  * SendGrid webhook provider
  *
- * SendGrid sends an array of events per POST. This module parses the array,
- * decides which events represent an unsubscribe (revocation of marketing consent),
- * and exposes a per-event handler that:
- *   1. Looks up the user by email in this brand's Firestore (silent skip if not found)
- *   2. Writes consent.marketing.status = 'revoked' to the user doc, source: 'sendgrid'
- *   3. Calls Beehiiv to remove the contact too (cross-provider sync — idempotent on 404)
+ * Decides which SendGrid events revoke marketing consent, and revokes it. The event
+ * types: docs/backend/consent.md § 4. Provider webhooks.
  *
- * Supported event types (anything else is silently ignored):
- *   - 'unsubscribe'         — user clicked the unified unsubscribe link
- *   - 'group_unsubscribe'   — user unsubscribed from a specific ASM group
- *   - 'spamreport'          — user marked email as spam
- *   - 'bounce'              — ONLY when bounce_classification is 'Invalid Address' (hard bounce).
- *                              Technical bounces (DMARC, TLS, DNS) are sender-side issues and
- *                              should NOT revoke the recipient's consent.
- *   - 'dropped'             — ONLY when bounce_classification is 'Invalid Address'.
- *
- * Note: 'group_unsubscribe' is the most common one (matches our ASM-link flow), and since
- * an unsubscribe group is account-global across every brand sharing the SendGrid account,
- * an unsub from the marketing group legitimately removes the user from marketing across
- * the entire account.
- *
- * No idempotency ledger — the revoke + cross-provider remove are idempotent, so a
- * provider retry re-runs safely with the same end state.
+ * An unsubscribe group is global to the SendGrid account, so a 'group_unsubscribe'
+ * takes the user off marketing for every brand sharing that account, on purpose.
  */
+const { isCapturing } = require('../../../../libraries/capture-gate.js');
 
 const REVOKE_EVENT_TYPES = new Set([
   'unsubscribe',
@@ -169,7 +152,7 @@ async function handleEvent({ omega, ctx, parsed }) {
   ctx.log(`sendgrid webhook: revoked consent.marketing for ${uid} (${email}) — eventType=${eventType}`);
 
   // Cross-provider sync: also remove from Beehiiv (best-effort, idempotent on 404)
-  const shouldCallExternalAPIs = !ctx.isTesting() || process.env.TEST_EXTENDED_MODE;
+  const shouldCallExternalAPIs = !isCapturing(ctx);
 
   if (shouldCallExternalAPIs) {
     try {

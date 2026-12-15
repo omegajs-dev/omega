@@ -13,9 +13,8 @@ const fs = require('fs');
 const vm = require('vm');
 const assert = require('node:assert/strict');
 const { describe, test, steps, mkTmp } = require('@omega.js/desktop/test');
+const { SRC: DIST, inProject, endOf } = require('../../lib/_in-project.js');
 
-const FRAMEWORK_ROOT = path.join(__dirname, '..', '..', '..');
-const DIST = path.join(FRAMEWORK_ROOT, 'dist');
 const TASK = path.join(DIST, 'gulp', 'tasks', 'bundle.js');
 const PAGE_TEMPLATE = path.join(DIST, 'config', 'page-template.html');
 
@@ -81,25 +80,10 @@ async function inStagedProject(fn) {
     '',
   ].join('\n'));
 
-  // The process has one cwd and the build reads it with no root in its place: borrow it, hand it back.
-  const oldCwd = process.cwd();
-  const flush = () => {
-    for (const key of Object.keys(require.cache)) {
-      if (key.startsWith(DIST + path.sep)) delete require.cache[key];
-    }
-  };
-
-  flush();
-  try {
-    process.chdir(tmp);
-    const task = require(TASK);
-    await new Promise((resolve, reject) => task((error) => (error ? reject(error) : resolve())));
-    return await fn(tmp);
-  } finally {
-    process.chdir(oldCwd);
-    flush();
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
+  return inProject(tmp, async (task) => {
+    assert.strictEqual(await endOf(task), null);
+    return fn(tmp);
+  }, TASK);
 }
 
 describe('build json bake: one wrapper, one dist/build.js for the renderer', () => {

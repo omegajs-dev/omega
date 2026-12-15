@@ -4,13 +4,10 @@ const build = require('../build.js');
 const logger = build.logger('build');
 const { ensureTarget } = require('./lib/ensure-target.js');
 
-// The consumer's `build` script is `omega build` — this verb owns the pipeline
-// and the build-mode flag; it must never shell back to that script (that would
-// recurse). `npm run gulp -- <task>` is the one safe shell-out: the consumer's
-// `gulp` script is bare `gulp`, so there's no alias to recurse through. The
-// gulp `build` series does no cleaning of its own, so the verb owns that step
-// too. Desktop runs the same model through utils/build-pipeline.js because
-// three verbs share it there; extension has two plans (this and dev) and both run through runPlan here.
+// The consumer's `build` script is `omega build`, so this verb must never shell
+// back to it: that would recurse. `npm run gulp -- <task>` is the safe way out,
+// since the consumer's `gulp` script is bare `gulp`. The gulp `build` series
+// cleans nothing, so the verb owns that step too.
 function plan(options = {}) {
   return {
     env: { OMEGA_BUILD_MODE: 'true' },
@@ -30,17 +27,23 @@ function gulpCommand(task, args = []) {
 // record the order without running a real gulp build.
 const RUNNERS = {
   clean: (options) => require('./clean.js')(options),
-  gulp: (options, step) => runProgram(gulpCommand(step.task, step.args)),
+  gulp: (options, step) => runProgram(gulpCommand(step.task, step.args), { env: options.env }),
 };
 
+/**
+ * Run a plan's steps in order.
+ * @param {{env?: object, steps: object[]}} plan - The plan; its `env` is written into the run's.
+ * @param {object} [options] - The verb's, handed to every step.
+ * @param {object} [options.env] - The environment of the run (default: process.env).
+ * @param {object} [runners] - Step implementations (tests).
+ */
 async function runPlan(plan, options, runners) {
-  options = options || {};
+  const env = options?.env || process.env;
+  options = { ...options, env };
   runners = runners || RUNNERS;
 
-  // Set in-process so every child (gulp → esbuild → the packager) inherits them.
-  Object.entries(plan.env || {}).forEach(([key, value]) => {
-    process.env[key] = value;
-  });
+  // Set in place so every child (gulp → esbuild → the packager) inherits them.
+  Object.assign(env, plan.env);
 
   for (const step of plan.steps) {
     const runner = runners[step.type];
@@ -55,14 +58,14 @@ async function runPlan(plan, options, runners) {
   }
 }
 
-module.exports = async function (options) {
+module.exports = async function (options = {}) {
   // Log
   logger.log('Running production build...');
 
   // The local scaffold BEFORE the pipeline (#675): the gulp `defaults` task
   // ensures too, but gulp itself is one of the peer deps the ensure installs,
   // so a fresh consumer outside any node_modules hoist never reaches it.
-  await ensureTarget({ log: (line) => logger.log(line), warn: (line) => logger.warn(line) });
+  await ensureTarget({ log: (line) => logger.log(line), warn: (line) => logger.warn(line), env: options.env });
 
   await runPlan(plan(options), options);
 };

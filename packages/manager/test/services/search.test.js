@@ -7,7 +7,7 @@
  * (omega-manager resubmitted every run), and the dry-run guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, applyEnv } = require('@omega.js/devkit/test');
+const { describe, test, applyEnv } = require('@omega.js/devkit/test');
 
 const { OPERATIONS, DEFAULTS } = require('../../src/config.js');
 const service = require('../../src/services/search/index.js');
@@ -15,7 +15,7 @@ const { makeBrandRoot, readConfigSource } = require('../lib/config-fixture.js');
 const { openTtyPrompt } = require('../lib/interactive.js');
 
 // Tests must never see real credentials from the shell environment
-after(applyEnv({ GOOGLE_CLIENT_ID: undefined, GOOGLE_CLIENT_SECRET: undefined, CLOUDFLARE_TOKEN: undefined }));
+applyEnv({ GOOGLE_CLIENT_ID: undefined, GOOGLE_CLIENT_SECRET: undefined, CLOUDFLARE_TOKEN: undefined });
 
 const DOMAIN = 'fixture-brand.test';
 const PROPERTY_URL = `sc-domain:${DOMAIN}`;

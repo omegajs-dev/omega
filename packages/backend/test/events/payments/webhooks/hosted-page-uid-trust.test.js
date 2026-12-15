@@ -1,23 +1,13 @@
 /**
  * Test: the hosted page is consulted BEFORE a payload uid is believed
  *
- * A Chargebee hosted-page checkout does not forward `meta_data` to the
- * subscription, so the provider's record carries no uid and the payload's claim
- * steers with a loud warn.
- * But Chargebee DOES hold a second authoritative source for exactly those
- * subscriptions — the hosted page's `pass_thru_content` — and the lookup that
- * reads it was gated on `!uid`, so it was consulted only when the payload claimed
- * nothing: never in the one case where a claim needed checking.
+ * A Chargebee hosted-page checkout forwards no `meta_data` to the subscription, so the
+ * uid lives on the hosted page's `pass_thru_content`. A hit STEERS, and a payload that
+ * disagrees is refused. A miss falls back to the payload with a warn: the scan covers
+ * the last 25 pages, so it means "not in the window", never "not this uid".
  *
- * The lookup runs first now. A hit STEERS — and a payload that disagrees with it
- * is refused, the same refusal a mismatched record earns. A miss still falls back
- * to the payload with the warn: the scan covers only the last 25 hosted pages, so
- * "no page found" honestly means "not in the window", never "not this uid".
- *
- * Plain-node control-flow test (no emulator, no network): the real trigger module
- * runs against the shared in-memory Firestore stand-in (_webhook-harness.js).
- * Chargebee's credentials + HTTP call are the one thing stubbed — the transport
- * boundary. Everything inward runs for real.
+ * The real trigger runs on the emulator (_webhook-harness.js), with only Chargebee's
+ * credentials + HTTP call stubbed.
  */
 const { runTrigger } = require('../../../lib/_webhook-harness.js');
 const Chargebee = require('../../../../dist/omega/libraries/payment/providers/chargebee.js');

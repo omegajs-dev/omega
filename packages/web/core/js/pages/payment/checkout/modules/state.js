@@ -7,21 +7,15 @@ import omega from '@omega.js/web/runtime';
 // All supported billing frequencies: a copy of @omega.js/config's SUBSCRIPTION_CADENCES, which a browser bundle cannot import
 export const FREQUENCIES = ['daily', 'weekly', 'monthly', 'annually'];
 
-// What a one-time buy bills on, which is nothing: `once` is not a cadence and
-// is deliberately not in FREQUENCIES. It is still the word every reader
-// downstream keys on — the intent payload, the intent doc, the confirmation
-// URL, the receipt copy, the purchase pixel's `item_category` — so it is
-// spelled here once ([#668](https://github.com/Omega-JS-Stack/omega/issues/668)).
+// What a one-time buy bills on: `once` is not a cadence and is deliberately not in
+// FREQUENCIES. Every reader downstream still keys on the word (the intent, the
+// confirmation URL, the receipt, the purchase pixel), so it is spelled here once.
 export const ONE_TIME_FREQUENCY = 'once';
 
-// The third answer a trial-eligibility check can produce, and it is NOT the
-// same as "not eligible": the check timed out or failed, so nobody knows. The
-// DISPLAY reads it conservatively (no trial quoted, the full amount due today
-// — rule 3 never quotes a price the server has not confirmed), while the
-// intent payload still ASKS for the trial, because the route re-checks and
-// silently downgrades a buyer who does not qualify. Losing a trial to a slow
-// network would cost a qualifying buyer their offer for nothing
-// (Ian 2026-08-27, [#637](https://github.com/Omega-JS-Stack/omega/issues/637)).
+// The third answer a trial-eligibility check can produce, NOT the same as "not
+// eligible": the check timed out or failed, so nobody knows. The DISPLAY quotes no
+// trial and the full amount, while the intent payload still ASKS for the trial
+// (api.js trialForPayload), since the route re-checks.
 export const TRIAL_ELIGIBILITY_UNKNOWN = 'unknown';
 
 // Minimal mutable state
@@ -145,17 +139,10 @@ export function getAvailableFrequencies(product) {
 }
 
 /**
- * What this checkout bills on — the ONE place the answer is decided, for the
- * product being bought and for every product it is ever switched to.
- *
- * A one-time buy has no cadence to choose, so it is `once` OUTRIGHT: the URL
- * param and the price list only ever decide a SUBSCRIPTION's term. Falling
- * through to the cadence lane sent `frequency=annually` on a one-time checkout
- * — a product with no annual price, so the fallback picked the default — and
- * that word rode the intent payload all the way to the confirmation URL, where
- * the page polled the account for a plan a one-time purchase never writes and
- * sat on "still processing" until it timed out
- * ([#668](https://github.com/Omega-JS-Stack/omega/issues/668)).
+ * What this checkout bills on, the ONE place the answer is decided. A one-time buy
+ * is `once` OUTRIGHT, whatever the URL says: a cadence on it would reach the
+ * confirmation page, which would then poll the account for a plan the purchase
+ * never writes.
  *
  * @param {object|null} product - the catalog product being bought
  * @param {string|null} frequencyParam - the URL's `frequency`, if any
@@ -221,13 +208,10 @@ export function buildBindingsState() {
   // because the page has to know when the set is EMPTY
   const paymentMethods = offeredPaymentMethods(product, fullyDiscounted);
 
-  // A brand selling through PayPal (and crypto) alone has NO method left once a
-  // code covers the price, and the page's only "no payment methods" sentence is
-  // an init-time read of the provider CONFIG — so the grid just emptied and the
-  // page said nothing (#786). The sentence goes where the remedy is: the
-  // discount field's own error line, which keeps the code removable. The
-  // page-level error surface is not reusable here — it HIDES the whole checkout
-  // (`@hide checkout.error.show`), taking the discount field with it.
+  // A brand selling through PayPal or crypto alone has NO method left once a code
+  // covers the price. The sentence goes on the discount field's own error line,
+  // where the code stays removable: the page-level error HIDES the whole checkout
+  // (`@hide checkout.error.show`), the discount field included.
   const noMethodsLeft = fullyDiscounted && !Object.values(paymentMethods).some(Boolean);
   const blockedMessage = noMethodsLeft
     ? `Discount code ${state.discountCode} covers the full price, and no payment method here can take a $0.00 charge. Remove the code to continue.`
@@ -254,12 +238,9 @@ export function buildBindingsState() {
         annualMonthlyRate: formatCurrency(annualPrice ? annualPrice / 12 : null),
         savingsBadge: savingsPercent > 0 ? `Save ${savingsPercent}%` : '',
         showSavingsBadge: savingsPercent > 0,
-        // `once` is not a cadence (#558, the checkout-side sibling of #282):
-        // `cycle` is the URL default for EVERY product, so pricing a one-time
-        // buy by cycle quoted "$0.00 annually" under a $49.99 product while
-        // the rows beneath it said $49.99. calculatePrices() is the one place
-        // that knows the `once` key, and its subtotal is the list price the
-        // summary line names.
+        // Never price a one-time buy by `cycle`: `once` is not a cadence, so the
+        // line would read "$0.00". calculatePrices() is the one place that knows
+        // the `once` key, and its subtotal is the list price.
         frequencyPaymentText: isSubscription
           ? `${formatCurrency(cyclePrice)} ${frequencyLabels[cycle] || cycle}`
           : `${formatCurrency(prices.subtotal)} one-time`,
@@ -287,11 +268,9 @@ export function buildBindingsState() {
         message: state.error.message,
       },
     },
-    // The half the SERVER decides (#637). Its own bindings root because a root
-    // key is this system's unit of deferral: the page's build-config paint
-    // publishes `checkout` alone, which leaves every spot below still wearing
-    // its skeleton until trial eligibility has answered. Everything here reads
-    // differently depending on that one answer, so it is written exactly once.
+    // The half the SERVER decides. Its own bindings root, because the build-config
+    // paint publishes `checkout` alone: every spot below keeps its skeleton until
+    // trial eligibility has answered, so it is written exactly once.
     order: {
       total: formatCurrency(prices.total),
       totalDueText: `${formatCurrency(prices.total)} due today`,
@@ -352,12 +331,9 @@ function buildTermsText(product, cycle, hasFreeTrial, prices, hasDiscount) {
   const discountNote = hasDiscount ? ' Discount code applies to first payment only.' : '';
 
   if (hasFreeTrial) {
-    // The charge that lands when the trial ends is the FIRST invoice, and a
-    // first-payment code is attached to exactly that one (the intent route
-    // sends the `once` coupon alongside the trial — intent/providers/
-    // stripe.js). So the trial line prices the first charge DISCOUNTED and
-    // names the renewal price separately; quoting list price here promised a
-    // bigger first charge than the card will see (#254).
+    // The charge that lands when the trial ends is the FIRST invoice, the one a
+    // first-payment code is attached to (the backend's intent/providers/stripe.js).
+    // So this line prices it DISCOUNTED and names the renewal price separately.
     const firstCharge = prices.subtotal - prices.discountAmount;
     const renewalNote = firstCharge !== prices.recurring
       ? ` It renews at ${formatCurrency(prices.recurring)} after that.`

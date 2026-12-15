@@ -1,15 +1,11 @@
 /**
- * the sidebar's project selector opened INSIDE the rail's own scroll
- * box: `.omega-shell__sidebar` carried `overflow-y: auto`, so the absolutely
- * positioned `.dropdown-menu` was cut at the rail's edges — long `owner/name`
- * entries truncated where the sidebar meets the content column, the bottom of
- * a 14-entry menu swallowed by the first dashboard card.
+ * The sidebar's project selector opens an absolutely positioned menu, which any
+ * clipping ancestor would cut at the rail's edges.
  *
- * The escape is structural, so it holds on every skin and at every width: the
- * rail itself never clips, the scroll moved down to `.omega-shell__sidebar-scroll`
- * (nav + bottom slot), the selector is pinned ABOVE that region with no
- * clipping ancestor left between it and the viewport, and the rail carries an
- * explicit stacking order so an open menu paints over the content column.
+ * The escape is structural, so it holds on every skin and at every width: the rail
+ * itself never clips, the scroll lives on `.omega-shell__sidebar-scroll` below the
+ * selector, and the rail carries an explicit stacking order so an open menu paints
+ * over the content column.
  */
 const fs = require('node:fs');
 const path = require('node:path');

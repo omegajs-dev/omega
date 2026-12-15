@@ -20,7 +20,7 @@ class IndexesCommand extends BaseCommand {
       }
 
       // Run the command
-      await powertools.execute(`firebase firestore:indexes > ${finalPath}`, { log: true })
+      await powertools.execute(`firebase firestore:indexes > ${finalPath}`, { log: true, config: { env: this.env } })
         .then((output) => {
           const newIndexes = jetpack.read(finalPath, 'json');
 

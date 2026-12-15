@@ -58,12 +58,9 @@ function healPackageScripts(pkg) {
   return { scripts, changes };
 }
 
-// The command #675 retired. Every pre-#675 framework `projectScripts` chained
-// it — as the head (`npx omega setup && npx omega emulator`), mid-chain
-// (`npx omega clean && npx omega setup && npm run gulp --`), or alone
-// (`setup: 'npx omega setup'`). The command is gone, so any script still
-// naming it dies at `Unknown command "setup"` (#707): the segment is
-// framework-authored residue, never consumer intent.
+// A retired command older frameworks chained into a target's scripts, at the
+// head, mid-chain or alone. A script still naming it dies at
+// `Unknown command "setup"`; the segment was never the consumer's own.
 const RETIRED_SETUP_COMMAND = 'npx omega setup';
 
 /**
@@ -87,37 +84,16 @@ function withoutRetiredSetup(value) {
 }
 
 /**
- * Sync a TARGET manifest's scripts to the scripts its framework writes (the
- * verb table's, its `projectScripts` merged over them). ONE ownership policy:
- * a key the framework writes is FRAMEWORK-owned and takes the default value on
- * every run, since the walk and the framework's own ensureTarget agree, so a
- * hand-edited standard script is rewritten either way and hook points are the
- * customization seam. A key the framework never writes is the consumer's own
- * and is never touched.
- *
- * Two rules, in order:
- *
- * 1. One-time migration (#707): a value still naming the retired
- *    `npx omega setup` (#675) is framework-authored residue — it takes the
- *    manifest's current value, or, for a key the manifest no longer declares,
- *    just loses that leg (and the key goes when nothing is left to run). Once
- *    rewritten nothing matches again, so no standing machinery accrues.
- * 2. Overwrite-to-default for every declared key. This also covers the
- *    onboard→dev cycle break (#675): the framework's ensureTarget writes these
- *    on the first verb run, but the dev fan-out reaches that verb THROUGH
- *    these scripts, so a freshly scaffolded target needs them before any verb
- *    has ever run.
- *
- * `brandOwnedKeys` carves the exception out per key, never per target: a
- * custom-server backend (#584) names its own `start`/`deploy` because those
- * verbs refuse in that mode, so those keys are skipped by BOTH rules — never
- * written, never scaffolded, not even a placeholder to delete.
- *
+ * Sync a TARGET manifest's scripts to the scripts its framework writes. A key
+ * the framework writes takes its value on every run, a hand edit included; any
+ * other key is the consumer's own and only loses a retired `npx omega setup`.
+ * A fresh target needs this walk: the dev fan-out reaches the verb that would
+ * write its scripts THROUGH those scripts.
  * @param {Object} pkg - parsed target package.json
  * @param {Object} projectScripts - the scripts the framework writes into a target
- * @param {string[]} [brandOwnedKeys] - declared keys this target owns instead
- * @returns {{ scripts: Object, changes: string[], skipped: string[] }}
- *   skipped = the brand-owned keys the framework declares, for the report
+ * @param {string[]} [brandOwnedKeys] - declared keys this target owns, never written here
+ *   (a custom-server backend's `start` and `deploy`)
+ * @returns {{ scripts: Object, changes: string[], skipped: string[] }} skipped = the brand-owned keys
  */
 function syncTargetScripts(pkg, projectScripts, brandOwnedKeys = []) {
   const scripts = { ...((pkg || {}).scripts || {}) };

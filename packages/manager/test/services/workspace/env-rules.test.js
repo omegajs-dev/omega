@@ -7,7 +7,7 @@
 // It WARNS, never fails: a half-configured brand is a normal step on the way.
 
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, withEnv, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv, captureConsole } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execSync } = require('node:child_process');
@@ -29,20 +29,17 @@ function writeBrand(config) {
   return root;
 }
 
-// Run the op against a brand fixture with the named keys forced absent/present,
-// capturing the lines it prints and restoring the process env afterwards.
-async function runOp(t, config, { env = {}, stage } = {}) {
+// Run the op against a brand fixture, on an env of its own with the named keys
+// forced absent (a null value) or present, capturing the lines it prints.
+async function runOp(t, config, { env: vars = {}, stage } = {}) {
   const brandRoot = writeBrand(config);
   if (stage) stage(brandRoot);
-  // A null value forces the key absent
-  const vars = Object.fromEntries(Object.entries(env).map(([name, value]) => [name, value ?? undefined]));
+  const env = ownEnv(Object.fromEntries(Object.entries(vars).map(([name, value]) => [name, value ?? undefined])));
 
   const lines = captureConsole(t);
-  return withEnv(vars, async () => {
-    const brand = loadBrand(brandRoot);
-    const result = await envRulesOp({ brandRoot: brand.root, brandConfig: brand.config, options: {} });
-    return { result, lines, keys: result.output.envRules.violations.map((violation) => violation.key) };
-  });
+  const brand = loadBrand(brandRoot, { env });
+  const result = await envRulesOp({ brandRoot: brand.root, brandConfig: brand.config, options: { env } });
+  return { result, lines, keys: result.output.envRules.violations.map((violation) => violation.key) };
 }
 
 // The CANONICAL brand shape (brands/playground-omega): the GA4 stream id is
@@ -67,13 +64,9 @@ const GA_KEYS = {
 };
 
 // ─── The DERIVED signing keys ────────────────────────────────────────
-//
-// CSC_LINK and APPLE_API_KEY are never pasted: the repo service's secrets op
-// derives both from the brand's signing tree, the same derivation the
-// desktop env load runs. This op asked `process.env` raw, so the two ops
-// disagreed on every company brand: one published CSC_LINK while the other
-// called it missing. Real material only, the way signing-env's own tests
-// build it, because the password gate is the real container check.
+// CSC_LINK and APPLE_API_KEY are derived from the brand's signing tree, never
+// pasted, so this op must not call them missing. Real material only, because the
+// password gate is the real container check.
 const SIGNING_PASSWORD = 'fixture-password';
 const SIGNING_KEY_ID = 'FIXKEY1234';
 
@@ -186,12 +179,9 @@ describe('env-rules', () => {
   });
 
   test('env-rules op: a target-less entry sees the PER-TARGET value too', async (t) => {
-    // The canonical Sentry shape: the monitoring service provisions one project
-    // per surface and writes the DSN to targets.<t>.monitoring.providers.sentry.dsn,
-    // leaving the shared slot null (brands/playground-omega is exactly this). A
-    // brand-ROOT read of monitoring.providers.sentry.dsn therefore saw nothing,
-    // so SENTRY_AUTH_TOKEN — the key the service needs to have provisioned any
-    // of it — was never owed on the shape brands actually carry.
+    // The canonical Sentry shape: the monitoring service writes each DSN under its
+    // target and leaves the shared slot null, so a brand-ROOT read alone would
+    // never owe SENTRY_AUTH_TOKEN on the shape brands actually carry.
     const { keys } = await runOp(t, {
       brand: { id: 'fixture' },
       monitoring: { providers: { sentry: { dsn: null } } },

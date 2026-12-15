@@ -1,29 +1,12 @@
 /**
  * Every internal link the DEFAULT pages emit lands on a page the same build
- * wrote.
+ * wrote: a break here is the framework's own, so no consumer could fix it. The bare
+ * fixture's only page is `/`, so every other URL IS a framework default.
  *
- * kirue's dist-side resolver found ten framework-owned links that 404 in a
- * standard brand build — the page, the link and the missing route all belong
- * to `@omega.js/web`, so no consumer could fix them. Nothing on this side read
- * a link and asked whether the thing on the other end exists, so the breaks
- * shipped green. This is that question, asked in the framework: build the
- * defaults over the bare fixture (its only page of its own is `/`, so every
- * other URL here IS a framework default) and resolve every href/src the built
- * pages carry.
- *
- * The URL contract is omega's flat, extensionless one: `/foo` is served by
- * `foo.html` or `foo/index.html`, so the emitted URL set is the resolution
- * table, and a relative value resolves against its emitting page's directory.
- *
- * SCOPE: assets are out of reach here and skipped on purpose — the fixture
- * build injects a synthetic manifest (`/assets/js/main-TEST.js`) and writes no
- * asset tree, so an asset href proves nothing about the real build. A dist
- * walk is where asset paths get checked; this is the pages half.
- *
- * The resolver itself is `src/link-resolver.js`, the ONE home it shares with
- * the native `omega test` check.
- * This file supplies the half that is its own: the emitted URL set as the
- * resolution table, with assets excused.
+ * The resolver is `src/link-resolver.js`, shared with the `omega test` check; this
+ * file supplies the emitted URL set as its resolution table. Assets are skipped on
+ * purpose: the fixture build injects a synthetic manifest and writes no asset tree,
+ * so an asset href proves nothing here.
  */
 const fs = require('node:fs');
 const path = require('node:path');

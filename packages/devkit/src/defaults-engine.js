@@ -31,7 +31,6 @@ const RULE_DEFAULTS = {
 
 /**
  * Scaffold a framework defaults tree into a consumer project.
- *
  * @param {object} config
  * @param {string} config.defaultsDir - Absolute root of the defaults tree (e.g. <framework>/dist/defaults)
  * @param {string} config.outputDir - Absolute consumer project root to scaffold into
@@ -277,12 +276,10 @@ function resolveOptions(relativePath, fileMap) {
   return options;
 }
 
-// JSON5 defaults merge: framework defaults provide shape and
-// order; the consumer's values win unless they're the literal string 'default';
-// consumer-only keys survive at every nesting level, EXCEPT one holding the
-// 'default' sentinel, which is the framework's own unset marker and drops (#926).
-// A JSON5 file carries no framework-block marker, so that sentinel is the only
-// signal telling a key the framework retired from a key the consumer added.
+// Framework defaults give shape and order; the consumer's values win, and its own
+// keys survive at every level, unless the value is the literal 'default', the
+// framework's unset marker. A JSON5 file has no framework block, so that sentinel is
+// the only signal telling a key the framework retired from one the consumer added.
 function mergeJson5Defaults(existingConfig, newConfig) {
   const merged = { ...newConfig };
 
@@ -318,13 +315,10 @@ function mergeJson5Defaults(existingConfig, newConfig) {
   return merged;
 }
 
-// The merge WRITE: the consumer's JSON5 is hand-edited, so the merged object is
-// never re-stringified over it (that stripped every comment and the trailing
-// newline, #928). The merge result is diffed against the file on disk and the
-// differences go through @omega.js/config's comment-preserving editor, so only
-// the changed value spans move, every other byte survives, and an unchanged merge
-// returns the source untouched so the engine's idempotency check skips the write.
-// Output always ends with exactly one newline.
+// The merge WRITE: the consumer's JSON5 is hand-edited, so the merged object is never
+// re-stringified over it, which would strip every comment. Only the differences go
+// through @omega.js/config's comment-preserving editor; an unchanged merge returns the
+// source untouched, so the engine skips the write.
 function mergeJson5Text(existingText, defaultsText) {
   const JSON5 = require('json5');
   const { applyConfigEdits, applyConfigRemovals } = require('@omega.js/config');
@@ -348,10 +342,9 @@ function mergeJson5Text(existingText, defaultsText) {
 }
 
 // Diff the merged object against the one on disk into editor operations: dot-paths
-// to set (a leaf whose value differs, plus a key or whole branch the file lacks)
-// and dot-paths to delete (a key the merge dropped, #926's `default` sentinel).
-// Two objects at the same path recurse; anything else (primitive, array, or a
-// branch landing where the file has no object) is one value the editor writes whole.
+// to set and dot-paths to delete (a key the merge dropped). Two objects at the same
+// path recurse; anything else (a primitive, an array, a branch landing where the
+// file has no object) is one value the editor writes whole.
 function diffConfigPaths(existing, merged, prefix, edits, removals) {
   const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 

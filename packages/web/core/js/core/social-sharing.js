@@ -262,11 +262,9 @@ export default function ({ omega }) {
           $icon.classList.remove('fa-check');
           $icon.classList.add(`fa-${copyIconName}`);
         }
-        // The label to put back is the platform's OWN name, never whatever the
-        // button reads at revert time: reading the DOM meant a second click
-        // inside this 2000ms window captured 'Copied!' as the original and
-        // renamed the button permanently
-        // ([#727](https://github.com/Omega-JS-Stack/omega/issues/727)).
+        // The label to put back is the platform's OWN name, never read off the
+        // button: a second click inside this 2000ms window would capture 'Copied!'
+        // as the original and rename the button for good.
         if ($label) {
           $label.textContent = platforms.copy.name;
         }

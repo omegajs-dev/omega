@@ -45,11 +45,8 @@ export default () => {
 };
 
 /* @dev-only:start */
-/**
- * The palette's Download section: pick a platform the modal actually carries
- * instructions for, and open its walkthrough. The options come from the modal
- * in the page, so the list is whatever this brand ships.
- */
+// The palette's Download section: open one platform's walkthrough. The options
+// come from the modal in the page, so the list is whatever this brand ships.
 function buildDownloadDevSection(doc) {
   const wrap = doc.createElement('div');
   wrap.className = 'omega-devbar__fields';

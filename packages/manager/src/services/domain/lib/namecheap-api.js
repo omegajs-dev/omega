@@ -36,8 +36,9 @@ function isWhitelistError(error) {
 
 class NamecheapAPI {
   constructor(options = {}) {
-    this.username = options.username || process.env.NAMECHEAP_USERNAME;
-    this.apiKey = options.apiKey || process.env.NAMECHEAP_API_KEY;
+    const { env = process.env } = options;
+    this.username = options.username || env.NAMECHEAP_USERNAME;
+    this.apiKey = options.apiKey || env.NAMECHEAP_API_KEY;
 
     if (!this.username || !this.apiKey) {
       throw new Error('Namecheap API not configured. Set NAMECHEAP_USERNAME and NAMECHEAP_API_KEY in the brand .env');

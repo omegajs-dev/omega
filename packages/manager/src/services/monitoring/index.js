@@ -1,19 +1,11 @@
 /**
- * Monitoring service (Sentry provider) — one error-monitoring project per enabled target
- * (web/backend/desktop/extension), with each project's DSN landed in
- * targets.<name>.monitoring.providers.sentry.dsn via the comment-preserving
- * writeback — the exact key every framework's runtime reads through the config
- * merge chain. DSNs are public by design (schema-pinned); only the auth token
- * is a secret.
+ * Monitoring service (Sentry provider): one error-monitoring project per enabled
+ * target, its DSN landed in targets.<name>.monitoring.providers.sentry.dsn, the
+ * key every framework's runtime reads. A DSN is public by design.
  *
- * Gates: `monitoring.providers.sentry` present (the monitor is a KEY under
- * `providers` since #425 — no entry means none chosen and this service skips,
- * exactly what a null provider meant) + SENTRY_AUTH_TOKEN in the brand .env —
- * a PERSONAL auth token with org:read, project:read, project:write, team:read,
- * team:write (Sentry's "organization tokens" are CI-scoped and cannot create
- * teams or projects, cp136). The projects operation resolves the org (config
- * wins, else the token's lone visible org) and writes it back to
- * monitoring.providers.sentry.org.
+ * SENTRY_AUTH_TOKEN must be a PERSONAL auth token: Sentry's "organization
+ * tokens" are CI-scoped and cannot create teams or projects. Its scopes:
+ * docs/manager/monitoring.md.
  */
 const { chosenProvider } = require('@omega.js/config');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
@@ -47,7 +39,7 @@ module.exports.run = createServiceRunner({
     }
 
     return {
-      sentryApi: context.sentryApi || new SentryAPI(),
+      sentryApi: context.sentryApi || new SentryAPI({ env: context.options?.env }),
     };
   },
 });

@@ -1,21 +1,14 @@
-// Tests for the publishing service:
-// the manage walk's owner of every SHIP credential, which is the store API
-// keys, the snap login, the Windows signing set, and the per-listing ids.
-//
-// Nothing here is a list this service types. The ask list is DERIVED from the
-// brand's own declaration (`targets.<name>.platforms.<platform>.formats`)
-// through @omega.js/config's format table, so a brand that drops a store is
-// never asked for its keys and a brand that adds one is asked without anybody
-// editing the manager. The human half of every ask (label, mint page, hint)
-// comes from the env schema, which is its one home.
+// Tests for the publishing service, the manage walk's owner of every SHIP
+// credential: the store API keys, the snap login, the Windows signing set and the
+// per-listing ids. The ask list is DERIVED from the brand's own declaration
+// through @omega.js/config's format table, never typed.
 //
 // The three outcomes: an interactive run pastes, a run that CANNOT ask fails
-// loudly naming the key and the walk (a shipped store with no credential is a
-// publish that dies in CI), and a listing id only a human can create is warned
-// with the manual step instead.
+// loudly naming the key, and a listing id only a human can create is warned about
+// with the manual step.
 
 const assert = require('node:assert/strict');
-const { describe, test, mock, mkTmp, withEnv, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, mock, mkTmp, ownEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -40,9 +33,11 @@ const SHIP_KEYS = [
   'EDGE_CLIENT_ID', 'EDGE_API_KEY',
 ];
 
-/** Run <fn> with every ship key cleared, then `vars` on top, in withEnv's order; each is put back after. */
-const withShipEnv = (vars, fn) => withEnv(SHIP_KEYS, () => withEnv(vars, fn));
+// Tests must never see real credentials from the shell environment
+applyEnv(SHIP_KEYS);
+
 const EDGE_KEYS = { EDGE_CLIENT_ID: 'edge-client', EDGE_API_KEY: 'edge-key' };
+const CHROME_KEYS = { CHROME_CLIENT_ID: 'chrome-client', CHROME_CLIENT_SECRET: 'chrome-secret', CHROME_REFRESH_TOKEN: 'chrome-refresh' };
 
 /** Stub the real browser launch: pressEnterToOpen's seam and the config flow's. */
 function stubBrowser() {
@@ -67,13 +62,14 @@ function noCommands(file) {
   throw new Error(`this case runs no command, got ${file}`);
 }
 
+/** One run's context, on an env of its own that holds no ship key unless `options` names one. */
 function context(brandRoot, brandConfig, options = {}) {
   return {
     brandId: 'b',
     brandRoot,
     brandConfig,
     operations: OPERATIONS.publishing,
-    options: { execFn: noCommands, ...options },
+    options: { execFn: noCommands, env: ownEnv(), ...options },
   };
 }
 
@@ -150,10 +146,9 @@ async function runSnapBrand(t, world, { brandConfig = snapBrand() } = {}) {
   const prompt = { pressEnterToOpen: async (url) => { asked.push(url); return true; } };
 
   try {
-    return await withShipEnv({ SNAPCRAFT_STORE_CREDENTIALS: 'snap-blob', PATH: guardedPath() }, async () => {
-      const result = await run({ ...context(brandRoot, brandConfig, { execFn: world, prompt }), brandId: SNAP_ID });
-      return { result, printed: lines.join('\n'), opened: [...asked, ...browser.opened] };
-    });
+    const env = ownEnv({ SNAPCRAFT_STORE_CREDENTIALS: 'snap-blob', PATH: guardedPath() });
+    const result = await run({ ...context(brandRoot, brandConfig, { execFn: world, prompt, env }), brandId: SNAP_ID });
+    return { result, printed: lines.join('\n'), opened: [...asked, ...browser.opened] };
   } finally {
     tty.close();
     browser.restore();
@@ -171,6 +166,16 @@ function edgeOnlyBrand() {
   };
 
   return { brandRoot: makeBrandRoot(source), brandConfig };
+}
+
+/** The same brand shipping just the Chrome store, with the `listings` it already declares. */
+function chromeOnlyBrand(listings) {
+  const brandConfig = {
+    brand: { id: 'b' },
+    targets: { extension: { type: 'extension', platforms: { firefox: false, edge: false }, ...(listings ? { listings } : {}) } },
+  };
+
+  return { brandRoot: makeBrandRoot(`${JSON.stringify(brandConfig, null, 2)}\n`), brandConfig };
 }
 
 describe('publishing', () => {
@@ -243,7 +248,7 @@ describe('publishing', () => {
   test('publishing: a brand with no desktop or extension target skips before any ask', async () => {
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n  targets: { web: { type: "web" } },\n}\n');
 
-    const result = await withShipEnv({}, () => run(context(brandRoot, { brand: { id: 'b' }, targets: { web: { type: 'web' } } })));
+    const result = await run(context(brandRoot, { brand: { id: 'b' }, targets: { web: { type: 'web' } } }));
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /no desktop or extension target/);
   });
@@ -252,7 +257,7 @@ describe('publishing', () => {
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
     const brandConfig = { publishing: { enabled: false }, targets: { extension: { type: 'extension' } } };
 
-    const result = await withShipEnv({}, () => run(context(brandRoot, brandConfig)));
+    const result = await run(context(brandRoot, brandConfig));
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /publishing\.enabled/);
   });
@@ -272,22 +277,21 @@ describe('publishing', () => {
     const tty = openTtyPrompt();
     const browser = stubBrowser();
     try {
-      await withShipEnv({}, async () => {
-        const running = run(context(brandRoot, brandConfig, { execFn: snapcraftWorld({ names: ['b'] }) }));
-        await tty.answer('Set up now?', '\r');                                     // Provide
-        await tty.answer('Press Enter to open the Snap Store credentials page', '\r');
-        await tty.answer('Paste SNAPCRAFT_STORE_CREDENTIALS', 'snap-blob\r');
-        const result = await running;
+      const env = ownEnv();
+      const running = run(context(brandRoot, brandConfig, { execFn: snapcraftWorld({ names: ['b'] }), env }));
+      await tty.answer('Set up now?', '\r');                                     // Provide
+      await tty.answer('Press Enter to open the Snap Store credentials page', '\r');
+      await tty.answer('Paste SNAPCRAFT_STORE_CREDENTIALS', 'snap-blob\r');
+      const result = await running;
 
-        assert.strictEqual(result.status, 'success');
-        assert.strictEqual(process.env.SNAPCRAFT_STORE_CREDENTIALS, 'snap-blob');
-        assert.deepStrictEqual(browser.opened, ['https://snapcraft.io/account']);
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual(env.SNAPCRAFT_STORE_CREDENTIALS, 'snap-blob');
+      assert.deepStrictEqual(browser.opened, ['https://snapcraft.io/account']);
 
-        const env = fs.readFileSync(path.join(brandRoot, '.env'), 'utf8');
-        assert.match(env, /EXISTING_KEY="keep-me"/);
-        assert.match(env, /SNAPCRAFT_STORE_CREDENTIALS="snap-blob"/);
-        assert.strictEqual(readConfigSource(brandRoot), source, 'a key is never config');
-      });
+      const envText = fs.readFileSync(path.join(brandRoot, '.env'), 'utf8');
+      assert.match(envText, /EXISTING_KEY="keep-me"/);
+      assert.match(envText, /SNAPCRAFT_STORE_CREDENTIALS="snap-blob"/);
+      assert.strictEqual(readConfigSource(brandRoot), source, 'a key is never config');
     } finally {
       tty.close();
       browser.restore();
@@ -300,21 +304,19 @@ describe('publishing', () => {
     const tty = openTtyPrompt();
     const browser = stubBrowser();
     try {
-      await withShipEnv(EDGE_KEYS, async () => {
-        const running = run(context(brandRoot, brandConfig));
-        await tty.answer('Set up now?', '\r');                                     // Provide
-        await tty.answer('Microsoft Edge Add-ons listing id', 'edge-product-guid\r');
-        const result = await running;
+      const running = run(context(brandRoot, brandConfig, { env: ownEnv(EDGE_KEYS) }));
+      await tty.answer('Set up now?', '\r');                                     // Provide
+      await tty.answer('Microsoft Edge Add-ons listing id', 'edge-product-guid\r');
+      const result = await running;
 
-        assert.strictEqual(result.status, 'success');
-        assert.deepStrictEqual(browser.opened, ['https://partner.microsoft.com/dashboard/microsoftedge/']);
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(browser.opened, ['https://partner.microsoft.com/dashboard/microsoftedge/']);
 
-        // The id is CONFIG, and the brand's own file is EDITED
-        const source = readConfigSource(brandRoot);
-        assert.match(source, /id: "edge-product-guid"/);
-        assert.match(source, /\/\/ keep me/);
-        assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
-      });
+      // The id is CONFIG, and the brand's own file is EDITED
+      const source = readConfigSource(brandRoot);
+      assert.match(source, /id: "edge-product-guid"/);
+      assert.match(source, /\/\/ keep me/);
+      assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
     } finally {
       tty.close();
       browser.restore();
@@ -327,19 +329,120 @@ describe('publishing', () => {
     const tty = openTtyPrompt();
     const browser = stubBrowser();
     try {
-      await withShipEnv(EDGE_KEYS, async () => {
-        const running = run(context(brandRoot, brandConfig));
-        await tty.answer('Set up now?', `${DOWN_ARROW}\r`);                             // Skip for now: not yet
-        const result = await running;
+      const running = run(context(brandRoot, brandConfig, { env: ownEnv(EDGE_KEYS) }));
+      await tty.answer('Set up now?', `${DOWN_ARROW}\r`);                             // Skip for now: not yet
+      const result = await running;
 
-        assert.strictEqual(result.status, 'warned');
-        assert.match(result.warned[0].reason, /targets\.extension\.listings\.edge\.id/);
-        assert.doesNotMatch(readConfigSource(brandRoot), /listings/);
-      });
+      assert.strictEqual(result.status, 'warned');
+      assert.match(result.warned[0].reason, /targets\.extension\.listings\.edge\.id/);
+      assert.doesNotMatch(readConfigSource(brandRoot), /listings/);
     } finally {
       tty.close();
       browser.restore();
     }
+  });
+
+  test('publishing: a Chrome store is asked for its listing id and its publisher ID, and both land in config', async () => {
+    const { brandRoot, brandConfig } = chromeOnlyBrand();
+
+    const tty = openTtyPrompt();
+    const browser = stubBrowser();
+    try {
+      const running = run(context(brandRoot, brandConfig, { env: ownEnv(CHROME_KEYS) }));
+      await tty.answer('Set up now?', '\r');
+      await tty.answer('Chrome Web Store listing id:', 'chrome-item\r');
+      await tty.answer('Chrome Web Store publisher ID:', 'chrome-publisher\r');
+      const result = await running;
+
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual(browser.opened.length, 1, 'both values are on the one dashboard, opened once');
+      const source = readConfigSource(brandRoot);
+      assert.match(source, /id: "chrome-item"/);
+      assert.match(source, /publisher: "chrome-publisher"/);
+    } finally {
+      tty.close();
+      browser.restore();
+    }
+  });
+
+  test('publishing: "not yet" on the listing id asks for nothing else of that store, and the manual step names both', async (t) => {
+    const { brandRoot, brandConfig } = chromeOnlyBrand();
+
+    const tty = openTtyPrompt();
+    const browser = stubBrowser();
+    const lines = captureConsole(t, ['log']);
+    try {
+      const running = run(context(brandRoot, brandConfig, { env: ownEnv(CHROME_KEYS) }));
+      await tty.answer('Set up now?', `${DOWN_ARROW}\r`);
+      const result = await running;
+
+      assert.strictEqual(result.status, 'warned');
+      for (const key of ['id', 'publisher']) {
+        assert.ok(result.warned[0].reason.includes(`targets.extension.listings.chrome.${key}`), result.warned[0].reason);
+        assert.ok(lines.some((line) => line.includes('Chrome Web Store has no') && line.includes(`targets.extension.listings.chrome.${key}`)), lines.join('\n'));
+      }
+      assert.doesNotMatch(readConfigSource(brandRoot), /listings/);
+    } finally {
+      tty.close();
+      browser.restore();
+    }
+  });
+
+  test('publishing: Disable on a store\'s listing drops the store, with no manual step and no warning', async (t) => {
+    const { brandRoot, brandConfig } = chromeOnlyBrand();
+
+    const tty = openTtyPrompt();
+    const browser = stubBrowser();
+    const lines = captureConsole(t, ['log']);
+    try {
+      const running = run(context(brandRoot, brandConfig, { env: ownEnv(CHROME_KEYS) }));
+      await tty.answer('Set up now?', `${DOWN_ARROW}${DOWN_ARROW}\r`);
+      const result = await running;
+
+      assert.strictEqual(result.status, 'success');
+      assert.match(readConfigSource(brandRoot), /store: false/);
+      assert.strictEqual(lines.some((line) => line.includes('Chrome Web Store has no')), false, lines.join('\n'));
+    } finally {
+      tty.close();
+      browser.restore();
+    }
+  });
+
+  test('publishing: the ask speaks of creating a listing only while the listing id is missing', async (t) => {
+    const lines = captureConsole(t, ['log']);
+    const asked = async (listings) => {
+      const { brandRoot, brandConfig } = chromeOnlyBrand(listings);
+      const tty = openTtyPrompt();
+      const browser = stubBrowser();
+      lines.length = 0;
+      try {
+        const running = run(context(brandRoot, brandConfig, { env: ownEnv(CHROME_KEYS) }));
+        await tty.answer('Set up now?', `${DOWN_ARROW}\r`);
+        await running;
+      } finally {
+        tty.close();
+        browser.restore();
+      }
+      return lines.join('\n');
+    };
+
+    assert.match(await asked(), /first upload[^]*listing does not exist yet/);
+
+    const publisherOnly = await asked({ chrome: { id: 'chrome-item' } });
+    assert.match(publisherOnly, /For the publisher ID/);
+    assert.doesNotMatch(publisherOnly, /first upload|listing does not exist/);
+  });
+
+  test('publishing: a listing with no publisher ID warns with the one config path it lacks', async (t) => {
+    const { brandRoot, brandConfig } = chromeOnlyBrand({ chrome: { id: 'chrome-item' } });
+
+    const lines = captureConsole(t);
+    const result = await run(context(brandRoot, brandConfig, { dryRun: true, env: ownEnv(CHROME_KEYS) }));
+
+    assert.strictEqual(result.status, 'warned');
+    assert.match(result.warned[0].reason, /targets\.extension\.listings\.chrome\.publisher/);
+    assert.doesNotMatch(result.warned[0].reason, /listings\.chrome\.id/);
+    assert.match(lines.join('\n'), /Chrome Web Store has no publisher ID yet/);
   });
 
   test('publishing: everything present is asked for nothing and writes nothing', async () => {
@@ -351,7 +454,7 @@ describe('publishing', () => {
     };
     const tty = openTtyPrompt();
     try {
-      const result = await withShipEnv(EDGE_KEYS, () => run(context(brandRoot, brandConfig)));
+      const result = await run(context(brandRoot, brandConfig, { env: ownEnv(EDGE_KEYS) }));
 
       assert.strictEqual(result.status, 'success');
       assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false, 'nothing was written');
@@ -366,7 +469,7 @@ describe('publishing', () => {
   test('publishing: a headless run FAILS on a missing developer key, naming the key and the walk', async () => {
     const { brandRoot, brandConfig } = edgeOnlyBrand();
 
-    const result = await withShipEnv({}, () => run(context(brandRoot, brandConfig, { dryRun: true })));
+    const result = await run(context(brandRoot, brandConfig, { dryRun: true }));
 
     assert.strictEqual(result.status, 'error');
     assert.match(result.error, /EDGE_CLIENT_ID \(required by platforms\.edge\.formats\.store\)/);
@@ -380,7 +483,7 @@ describe('publishing', () => {
     const { brandRoot, brandConfig } = edgeOnlyBrand();
 
     const lines = captureConsole(t);
-    const result = await withShipEnv(EDGE_KEYS, () => run(context(brandRoot, brandConfig, { dryRun: true })));
+    const result = await run(context(brandRoot, brandConfig, { dryRun: true, env: ownEnv(EDGE_KEYS) }));
 
     assert.strictEqual(result.status, 'warned');
     assert.match(result.warned[0].reason, /targets\.extension\.listings\.edge\.id/);
@@ -395,7 +498,7 @@ describe('publishing', () => {
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
     const brandConfig = { brand: { id: 'b' }, targets: { desktop: { type: 'desktop' } } };
 
-    const result = await withShipEnv({}, () => run(context(brandRoot, brandConfig, { dryRun: true })));
+    const result = await run(context(brandRoot, brandConfig, { dryRun: true }));
 
     assert.strictEqual(result.status, 'error');
     assert.match(result.error, /SNAPCRAFT_STORE_CREDENTIALS \(required by platforms\.linux\.formats\.snap\b/);
@@ -409,7 +512,7 @@ describe('publishing', () => {
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
     const brandConfig = { brand: { id: 'b' }, targets: { desktop: { type: 'desktop', platforms: { linux: false, windows: false } } } };
 
-    const result = await withShipEnv({}, () => run(context(brandRoot, brandConfig, { dryRun: true })));
+    const result = await run(context(brandRoot, brandConfig, { dryRun: true }));
 
     assert.strictEqual(result.status, 'success');
     assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);

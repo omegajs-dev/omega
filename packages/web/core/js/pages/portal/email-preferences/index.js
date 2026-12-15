@@ -12,11 +12,10 @@ import { event } from '__main_assets__/js/libs/analytics.js';
 // Module
 export default () => {
   return new Promise(async function (resolve) {
-    // Warm the backend the moment the page loads: an unsubscribe arrives from
-    // an email, clicks once, and that click is a POST to
-    // `/omega/marketing/email-preferences`. Fire-and-forget and
-    // unauthenticated — the backend answers a wakeup before it loads a route
-    // ([#644](https://github.com/Omega-JS-Stack/omega/issues/644)).
+    // Warm the backend the moment the page loads: a visitor arrives from an email
+    // and clicks once, and that click would pay for a cold function.
+    // Fire-and-forget and unauthenticated: the backend answers a wakeup before it
+    // loads a route.
     omega.request(WAKEUP_ROUTE, { wakeup: true });
 
     // Initialize when DOM is ready

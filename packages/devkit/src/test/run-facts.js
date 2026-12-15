@@ -24,11 +24,12 @@ function writeRunFacts(dir, facts) {
 
 /**
  * Read the facts the verb wrote for this run.
- * @param {object} [env] - The environment naming the file (default process.env).
+ * @param {object} [options]
+ * @param {object} [options.env] - The environment naming the file (default: process.env).
  * @returns {object} The facts.
  * @throws {Error} When no run named a file: the suite ran outside `npx omega test`.
  */
-function readRunFacts(env = process.env) {
+function readRunFacts({ env = process.env } = {}) {
   const file = env[RUN_FACTS_ENV];
   if (!file) {
     throw new Error(`${RUN_FACTS_ENV} is not set: a suite that reads the run's facts runs under \`npx omega test\`, which writes them before any suite starts`);

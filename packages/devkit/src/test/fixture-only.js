@@ -13,11 +13,11 @@ const { isInside } = require('../typed-path.js');
 
 /**
  * @param {string} fixture - The bundled fixture's folder.
- * @param {object} [env] - The environment naming the facts file (default process.env).
+ * @param {object} [options] - `env`, as readRunFacts takes it.
  * @returns {false|string} False when the root is the fixture or inside it, else why the case skips.
  */
-function fixtureOnly(fixture, env = process.env) {
-  const root = readRunFacts(env).boot.projectRoot;
+function fixtureOnly(fixture, { env = process.env } = {}) {
+  const root = readRunFacts({ env }).boot.projectRoot;
   const resolved = root ? path.resolve(root) : null;
   if (resolved && isInside(fixture, resolved)) return false;
   return `asserts the bundled fixture ${fixture}, and this run boots ${resolved || 'nothing'}`;

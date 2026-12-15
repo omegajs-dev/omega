@@ -21,48 +21,33 @@ const { PATHS } = require('./paths.js');
 const { writeJson } = require('@omega.js/devkit/write-json');
 
 /**
- * Build a consumer site end to end.
- * @param {object} options
- * @param {string} options.consumerDir - the consumer site (Eleventy input dir)
- * @param {object} options.siteData - raw site data (resolved omega config shape)
- * @param {string} options.outDir - output dir (cleared first)
- * @param {string} options.clientEntry - @omega.js/client entry for the `@omega.js/client` esbuild alias
- * @param {string} [options.version] - the consumer package version (build meta / service worker, and the OMEGA_BUILD_JSON bake the client reads)
- * @param {string} [options.packageName] - the consumer package name (the bake's `package` block, #894)
- * @param {string} [options.siteAssetsDir] - the consumer's own asset layer (js/pages page modules)
- * @param {string} [options.themesDir] - default: packaged themes
- * @param {string} [options.coreDir] - default: packaged core
- * @param {string} [options.defaultsDir] - default: packaged default pages
- * @param {string} [options.activeTheme] - default: siteData.theme.id
- * @param {Array<{src: string, dest: string}>} [options.staticDirs] - verbatim static copies (resolveStaticDirs), later entries win
- * @param {{ cacheDir: string, log?: function }} [options.imagemin] - responsive image matrix over the copied images (omit to skip — dev and `web.imagemin.enabled: false`)
- * @param {string} [options.layoutMode] - 'virtual' (default) or 'farm'
- * @param {string} [options.farmDir] - symlink-farm target (farm mode)
- * @param {boolean} [options.skipPurge] - skip the PurgeCSS pass
- * @param {string} [options.manifestPath] - also write the asset manifest here (the dev config reads it)
- * @param {string} [options.pathPrefix] - the base path the site is served under (#355) — default `process.env.OMEGA_PATH_PREFIX`, then the domain root
- * @param {object} [options.license] - the deploy-time license stamp (#320) the verb resolved → site.license (default: keyless)
- * @param {function} [options.onPhase] - (name, seconds) callback after each phase
+ * Build a consumer site end to end. `outDir` is cleared first.
+ * @param {object} options - consumerDir (Eleventy input), siteData (resolved config), outDir, clientEntry (the client alias)
+ * @param {string} [options.version] - the consumer package version; `packageName` is its name (both go in the page bake)
+ * @param {string} [options.themesDir] - packaged by default, as `coreDir` and `defaultsDir` are; `activeTheme` defaults to siteData.theme.id; `layoutMode` is 'virtual' (default) or 'farm', which links into `farmDir`
+ * @param {Array<{src: string, dest: string}>} [options.staticDirs] - verbatim copies, later entries win; `siteAssetsDir` is the consumer's asset layer
+ * @param {{ cacheDir: string, log?: function }} [options.imagemin] - the responsive image matrix (omit to skip); `skipPurge` skips PurgeCSS
+ * @param {string} [options.pathPrefix] - base path (default OMEGA_PATH_PREFIX, then the root); `license` is the stamp for site.license
+ * @param {function} [options.onPhase] - (name, seconds) after each phase; `manifestPath` also writes the asset manifest there
+ * @param {object} [options.env] - the environment object the whole build reads (default process.env); `environment` is written to it first
  * @returns {Promise<{ timings: object, htmlCount: number, manifest: object, pathPrefix: string }>}
  */
 async function buildSite(options) {
-  // The environment (#717, one module since
-  // [#817](https://github.com/Omega-JS-Stack/omega/issues/817)): a lane that
-  // named one (`omega build` is production, `omega dev` is development) makes
-  // it THE input for this process, and everything downstream reads that one
-  // answer instead of each re-testing a loose `options.environment`.
-  const environment = options.environment ? setEnvironment(options.environment) : getEnvironment();
+  const { env = process.env } = options;
+  // A lane that named an environment makes it THE input of this `env`, and
+  // everything downstream reads that one answer, never `options.environment`.
+  const environment = options.environment ? setEnvironment(options.environment, { env }) : getEnvironment({ env });
   const themesDir = options.themesDir || PATHS.themes;
   const coreDir = options.coreDir || PATHS.core;
   const defaultsDir = options.defaultsDir || PATHS.defaults;
   const activeTheme = options.activeTheme || (options.siteData.theme && options.siteData.theme.id) || 'classy';
   const themeLayerDirs = resolveThemeLayers({ activeTheme, consumerDir: options.consumerDir, themesDir });
-  // Base path (#355), read ONCE here and handed to both emit lanes. The env var
+  // Base path, read ONCE here and handed to both emit lanes. The env var
   // is the publisher's channel (workkit's publish derives it from the Pages
   // API); `omega dev` never comes through here, so the dev server keeps serving
   // at the root no matter what the environment says.
   const pathPrefix = resolvePathPrefix(
-    options.pathPrefix === undefined ? process.env.OMEGA_PATH_PREFIX : options.pathPrefix,
+    options.pathPrefix === undefined ? env.OMEGA_PATH_PREFIX : options.pathPrefix,
   );
 
   const timings = {};
@@ -92,6 +77,7 @@ async function buildSite(options) {
       outDir: options.outDir,
       clientEntry: options.clientEntry,
       pathPrefix,
+      env,
     })
   );
   manifest.favicons = hasFaviconSet(options.staticDirs);
@@ -106,7 +92,7 @@ async function buildSite(options) {
     writeBuildMeta({
       siteData: options.siteData,
       outDir: options.outDir,
-      environment,
+      env,
       version: options.version,
       consumerDir: options.consumerDir,
       clientEntry: options.clientEntry,
@@ -116,6 +102,7 @@ async function buildSite(options) {
       consumerDir: options.consumerDir,
       outDir: options.outDir,
       clientEntry: options.clientEntry,
+      env,
     });
   });
 
@@ -125,6 +112,7 @@ async function buildSite(options) {
     const icons = emitIcons({
       outDir: options.outDir,
       coreIconsDir: path.join(coreDir, 'icons'),
+      env,
     });
     emitLanguageFlags({ outDir: options.outDir });
     return icons;
@@ -162,6 +150,7 @@ async function buildSite(options) {
           layoutMode: options.layoutMode,
           farmDir: options.farmDir,
           assetManifest: manifest,
+          env,
           environment,
           version: options.version,
           packageName: options.packageName,

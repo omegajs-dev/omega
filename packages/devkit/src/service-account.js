@@ -1,20 +1,11 @@
 /**
- * The Firebase service-account key's ONE lookup
- * ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)), and the ONE
- * spelling of every path under the brand's secrets folder
- * ([#897](https://github.com/Omega-JS-Stack/omega/issues/897)).
+ * The Firebase service-account key's ONE lookup, and the ONE spelling of every path
+ * under the brand's secrets folder (the Google OAuth client's included).
  *
- * The key is a FILE the cloud manage service mints, never a `.env` value, so
- * everything that needs it (the backend stage, the deploy-roles read, the
- * secrets publish that sends it to a runner) resolves the same two candidates
- * in the same order: the target root's own, then the brand's secrets folder.
- * It lived in the backend's stage helper while the backend was its only reader;
- * the shared secrets publisher reads it now, and devkit never requires a
- * framework, so the lookup lives here and the backend imports it.
- *
- * The Google OAuth client the authentication service writes obeys the same
- * folder rule, so it is named here too: a rename of the folder is one edit,
- * not a hunt through every manager and backend reader.
+ * The key is a FILE the cloud manage service mints, never a `.env` value. Two
+ * candidates, in order: the target root's own, then the brand's secrets folder. It
+ * lives here because the shared secrets publisher reads it too, and devkit never
+ * requires a framework.
  */
 const path = require('node:path');
 const jetpack = require('fs-jetpack');

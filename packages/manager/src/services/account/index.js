@@ -1,20 +1,11 @@
 /**
- * Account service — required accounts exist in the brand's Firebase Auth
- * with the expected (derived) passwords, carry the admin role + highest
- * plan on their Firestore user doc, and no one else holds the admin role.
- * Runs after update (deploy) because signup/marketing calls hit the live
- * brand backend.
+ * Account service: the `account.admins` exist in the brand's Firebase Auth with
+ * the expected passwords, carry the admin role + highest plan, and no one else
+ * holds the admin role. It runs after update because the signup and marketing
+ * calls hit the live brand backend.
  *
- * De-ITW'd from omega-manager: the account list was the hardcoded company
- * ADMIN_EMAILS in config.js (personal Gmail addresses) — the port reads
- * account.admins from config, defaulting to support@{domain} only (a
- * company's own list lives in its company omega.json5 and replaces the
- * default whole). The password formula was a company-specific scheme in
- * code — passwords now resolve per account through the owner channels
- * (OMEGA_ACCOUNT_PASSWORD__* env var → config/hooks/account/password.js →
- * lazy ACCOUNT_PASSWORD_SEED derivation; see lib/resolve-password.js).
- * firebase-admin is replaced by the Identity Toolkit REST API +
- * FirestoreREST over the brand's own service account.
+ * A company's admin list replaces the default one whole. The password channels:
+ * docs/manager/account.md.
  */
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -66,20 +57,14 @@ module.exports.run = createServiceRunner({
     const apiKey = context.brandConfig.cloud?.config?.apiKey || null;
     const apiBaseUrl = apiAddress(context.brandConfig.brand.url, context.brandConfig.cloud?.config?.projectId);
 
-    // Tests inject fakes via context
-    let authAdmin = context.authAdmin;
-    let firestore = context.firestore;
-    let accountBackend = context.accountBackend;
-    if (!authAdmin) {
-      if (!jetpack.exists(join(context.brandRoot, SERVICE_ACCOUNT_REL))) {
-        return { skip: true, reason: `no service account at ${SERVICE_ACCOUNT_REL} (run the cloud service first)` };
-      }
-
-      const serviceAccount = loadServiceAccount(SERVICE_ACCOUNT_REL, context.brandRoot);
-      authAdmin = createAuthAdmin(serviceAccount);
-      firestore = new FirestoreREST(serviceAccount);
-      accountBackend = createBackendClient({ authAdmin, apiKey, apiBaseUrl });
+    if (!jetpack.exists(join(context.brandRoot, SERVICE_ACCOUNT_REL))) {
+      return { skip: true, reason: `no service account at ${SERVICE_ACCOUNT_REL} (run the cloud service first)` };
     }
+
+    const serviceAccount = loadServiceAccount(SERVICE_ACCOUNT_REL, context.brandRoot);
+    const authAdmin = createAuthAdmin(serviceAccount);
+    const firestore = new FirestoreREST(serviceAccount);
+    const accountBackend = createBackendClient({ authAdmin, apiKey, apiBaseUrl });
 
     // Lazy channels: nothing (hook load, seed generation) happens until an
     // account actually needs a password — a skipped or fully env/hook-covered
@@ -90,6 +75,7 @@ module.exports.run = createServiceRunner({
       domain,
       brand: context.brandConfig.brand,
       dryRun,
+      env: context.options?.env,
     });
 
     return { authAdmin, firestore, accountBackend, admins, domain, apiKey, resolvePassword };

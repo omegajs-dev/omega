@@ -10,7 +10,8 @@ const SENDGRID_API_BASE = 'https://api.sendgrid.com/v3';
 
 class SendGridAPI {
   constructor(options = {}) {
-    this.apiKey = options.apiKey || process.env.SENDGRID_API_KEY;
+    const { env = process.env } = options;
+    this.apiKey = options.apiKey || env.SENDGRID_API_KEY;
   }
 
   async makeRequest(endpoint, options = {}) {

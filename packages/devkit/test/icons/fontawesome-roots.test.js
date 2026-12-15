@@ -22,7 +22,7 @@ try {
 
 describe('fontawesome-roots', () => {
   test('no env override: Pro npm set when installed, otherwise the free floor alone', () => {
-    const fa = resolveFontAwesomeRoots({});
+    const fa = resolveFontAwesomeRoots({ env: {} });
     if (proInstalled) {
       assert.strictEqual(fa.source, 'pro');
       assert.strictEqual(fa.svgsDirs.length, 2);
@@ -41,7 +41,7 @@ describe('fontawesome-roots', () => {
     fs.mkdirSync(path.join(root, 'metadata'), { recursive: true });
     fs.writeFileSync(path.join(root, 'metadata', 'icon-families.json'), '{}');
 
-    const fa = resolveFontAwesomeRoots({ OMEGA_FONTAWESOME_ROOT: root });
+    const fa = resolveFontAwesomeRoots({ env: { OMEGA_FONTAWESOME_ROOT: root } });
     assert.strictEqual(fa.source, 'env');
     assert.strictEqual(fa.svgsDirs[0], path.join(root, 'svgs'));
     assert.strictEqual(fa.svgsDirs.length, proInstalled ? 3 : 2);
@@ -53,7 +53,7 @@ describe('fontawesome-roots', () => {
     const root = mkTmp('omega-fa-');
     fs.mkdirSync(path.join(root, 'svgs', 'solid'), { recursive: true });
 
-    const fa = resolveFontAwesomeRoots({ OMEGA_FONTAWESOME_ROOT: root });
+    const fa = resolveFontAwesomeRoots({ env: { OMEGA_FONTAWESOME_ROOT: root } });
     assert.strictEqual(fa.source, 'env');
     assert.ok(!fa.aliasFile.startsWith(root));
     assert.match(fa.aliasFile, /metadata[\/\\]icon-families\.json$/);
@@ -62,7 +62,7 @@ describe('fontawesome-roots', () => {
   test('a dir without svgs/ is a misconfiguration — ignored, chain falls through', () => {
     const root = mkTmp('omega-fa-');
 
-    const fa = resolveFontAwesomeRoots({ OMEGA_FONTAWESOME_ROOT: root });
+    const fa = resolveFontAwesomeRoots({ env: { OMEGA_FONTAWESOME_ROOT: root } });
     assert.notStrictEqual(fa.source, 'env');
     assert.ok(!fa.svgsDirs.includes(path.join(root, 'svgs')));
   });

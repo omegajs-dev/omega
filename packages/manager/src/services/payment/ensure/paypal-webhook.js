@@ -42,7 +42,7 @@ const ENABLED_EVENTS = [
 
 module.exports = async function ensurePayPalWebhook(context) {
   const { brandConfig, paypalApi: api, options } = context;
-  const dryRun = options?.dryRun || false;
+  const { dryRun = false, env = process.env } = options || {};
 
   if (!api) {
     console.log(`      ${chalk.dim('⊘ PayPal not configured')}`);
@@ -55,14 +55,14 @@ module.exports = async function ensurePayPalWebhook(context) {
     return {};
   }
 
-  if (!process.env.OMEGA_WEBHOOK_KEY) {
+  if (!env.OMEGA_WEBHOOK_KEY) {
     // Unreachable by design (#635): the key is OMEGA's own (`generated:` in
     // the env schema) and the payment service's setup mints it through the
     // shared contract before any operation runs. Absent here = broken wiring.
     throw new Error('OMEGA_WEBHOOK_KEY absent after the payment setup ran — its REQUIRES entry or its requestServiceInput call is missing');
   }
 
-  const desiredUrl = buildWebhookUrl(brandConfig, 'paypal');
+  const desiredUrl = buildWebhookUrl(brandConfig, 'paypal', undefined, { env });
 
   const { webhooks = [] } = await api.listWebhooks();
 

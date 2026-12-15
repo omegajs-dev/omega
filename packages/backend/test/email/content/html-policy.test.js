@@ -13,33 +13,8 @@ const prepare = require('../../../dist/omega/libraries/email/prepare.js');
 const { buildCampaignDoc } = require('../../../dist/omega/routes/marketing/campaign/utils.js');
 const { validate } = require('../../../dist/omega/helpers/schema.js');
 const assert = require('node:assert/strict');
-const { describe, test, applyEnv } = require('@omega.js/backend/test');
-
-// A transactional build signs its unsubscribe link, so the file needs a key.
-applyEnv({ UNSUBSCRIBE_HMAC_KEY: process.env.UNSUBSCRIBE_HMAC_KEY || 'test-key' });
-
-// The internal lane's build runs for real so the passthrough is proven all the way to
-// the SendGrid payload, not just at renderContent().
-function transactionalBuild(settings) {
-
-  const Transactional = require('../../../dist/omega/libraries/email/transactional/index.js');
-  const omega = {
-    config: {
-      brand: { id: 'testbrand', name: 'Test Brand', url: 'https://test.dev', contact: { email: 'hello@test.dev' }, images: {} },
-      // The account's unsubscribe group ids — every send resolves one from config
-      marketing: { campaigns: { providers: { sendgrid: { groups: { orders: 900001, hello: 900002, account: 900003, marketing: 900004, security: 900005, newsletter: 900006, internal: 900007 } } } } },
-    },
-    project: { websiteUrl: 'https://test.dev' },
-    firebase: { admin: {} },
-  };
-  const ctx = { omega, log: () => {}, error: () => {} };
-
-  return new Transactional(ctx).build({
-    to: 'user@test.dev',
-    template: 'card',
-    ...settings,
-  }).then((email) => email.content[0].value);
-}
+const { describe, test } = require('@omega.js/backend/test');
+const { builtHtml } = require('../../lib/_built-email.js');
 
 describe('Email internal-only send fields (content.html, html, contentHtml, trustedContent)', () => {
   // ---------- The external lanes reject it ----------
@@ -178,8 +153,9 @@ describe('Email internal-only send fields (content.html, html, contentHtml, trus
   });
 
   // ---------- The internal lane keeps working ----------
+  // Its build runs for real, so the passthrough is proven all the way to the SendGrid payload
   test('internal caller still gets its pre-rendered html into the payload', async () => {
-    const html = await transactionalBuild({
+    const html = await builtHtml({
       subject: 'Internal',
       data: { content: { html: '<p id="prerendered">first-party <b>html</b></p>' } },
     });
@@ -191,7 +167,7 @@ describe('Email internal-only send fields (content.html, html, contentHtml, trus
   test('internal caller still gets the top-level html override into the payload', async () => {
     // The override is closed to the API lane only; build() still honors it for
     // a first-party caller that hands over a complete document.
-    const html = await transactionalBuild({
+    const html = await builtHtml({
       subject: 'Internal',
       html: '<html><body id="whole-document">first-party</body></html>',
     });

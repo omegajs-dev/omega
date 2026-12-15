@@ -409,7 +409,7 @@ describe('ensureTarget(): the verbs scaffold the target, once, then quietly', ()
       assert.strictEqual(jetpack.exists(path.join(dir, 'firebase.json')), false, 'no consumer artifact appears');
 
       // The verb aligns no peers either: the framework's own manifest is not a consumer's
-      assert.deepStrictEqual(await runVerbRecordingPeers(dir), [], 'no peer install runs on the framework\'s own tree');
+      assert.strictEqual((await runVerbRecordingPeers(dir)).length, 0, 'no peer install runs on the framework\'s own tree');
     } finally {
       jetpack.remove(dir);
     }

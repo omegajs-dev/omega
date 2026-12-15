@@ -14,13 +14,8 @@ export default() => ({
   trackingConsent: { type: 'object', default: null },
   discount: { type: 'string', default: null },
   supplemental: { type: 'object', default: {} },
-  // Checkout simulation — honored ONLY by the test provider (itself
-  // non-production), ignored everywhere else. Request-only: it is never
-  // persisted onto the intent or the order.
-  //
-  // `abandon` is the checkout nobody finishes: the session is created and the
-  // provider never sends an event, because none happened. It is the only way to
-  // reach the state the abandoned-cart lane exists for
-  // ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+  // Checkout simulation, honored ONLY by the test provider (itself non-production) and
+  // never persisted onto the intent or the order. `abandon` is the checkout nobody
+  // finishes: the session is created and no event ever comes.
   simulate: { type: 'string', default: null, enum: ['decline', 'abandon'] },
 });

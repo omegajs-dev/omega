@@ -49,6 +49,9 @@ npx omega test --extended               # extended suites against REAL external 
 | `test/boot/` | `extension()` in Node, or `inApp('boot', { view }, fn)` | the **consumer's** packaged extension loaded unpacked; with a view, inside that built view | end to end: does the actual extension load, does the worker come up, your own views |
 
 - The folder is a convention: the call a file makes decides where it runs.
+- **One of the framework's own `test/build/` suites may run its real contexts too**, through `omegaExtension()` in [`test/lib/_omega-extension.js`](../../packages/extension/test/lib/_omega-extension.js), for a case about the framework and not about one built extension.
+  - It bundles a scratch extension with a one-line entry per context through the real `bundle` task, loads it in Chrome, and answers `inWorker(fn, ...args)`, `openPage(t, context)` and `close()`. No host but this machine answers it.
+  - `test/build/runtime/messaging.test.js` sends messages between its real popup and its real worker.
 - What `fn` is handed: `{ test, before, after, steps, waitFor, thrownBy }`, plus `page` (the page's `window`) on `view` and `boot`. The list has one home, `src/test/drivers.js`.
 - `inApp('boot', ...)` always takes a `{ view }`: a boot file with no view runs in Node through `extension()`.
 
@@ -57,16 +60,12 @@ npx omega test --extended               # extended suites against REAL external 
 - Every layer hands your test the **real** runtime, never a hand-rolled fake.
   - **No mock `omega`, no fake `chrome`/`browser` objects, no stubbed background or popup contexts.** `background` cases run inside a real MV3 service worker with the real `chrome.*` API; `view` cases inside a real Chromium page with the real DOM and real `chrome.runtime` messaging; `boot` loads the consumer's real packaged extension.
   - **Pure functions (zero I/O) are the only thing you call directly.** A regex map in `lib/*.js`, a string formatter, a config-shape validator: `require` it and assert on its output in a `test/build/` suite.
-- **Real external APIs are GATED, NOT mocked.** Tests that hit a real external service (Firebase, push, any network call) are gated behind extended mode.
-  - **Normal mode** (`npx omega test`) **SKIPS** them **in-source**: a Node case calls `t.skip('extended mode off')` when `TEST_EXTENDED_MODE` is not `'true'`. Never stand up a fake Firebase or fake fetch to make a normal-mode run go green.
+- **A normal run never calls a real external service** (Firebase, push, any network call): the case gives its answer, or skips. `--extended` calls the real one ([Allowed stand-ins](../shared/testing.md#allowed-stand-ins)).
+  - To skip, a Node case calls `t.skip('extended mode off')` when `TEST_EXTENDED_MODE` is not `'true'`.
   - **Extended mode** (`npx omega test --extended` or `TEST_EXTENDED_MODE=true`) runs the same code against the **real** service. `TEST_EXTENDED_MODE` is the shared, unprefixed name across all OMEGA frameworks; the verb sets it for the run and prints the shared warning with the extension's two lines.
   - **Anything an extended test creates externally MUST be cleaned up by the test**, in an `after` hook. Leave no residue in the real backend.
 
-### The ONLY two exceptions where a narrow stub is allowed
-
-- Mock **nothing** by default. Where the real dependency genuinely cannot run in the test environment, stub the *smallest possible seam* (one method, one module), restore it at once, and comment *why*:
-  1. **A side effect that would destroy the test run itself**: a process exit, a destructive clean, or a *recursive re-invocation of a CLI command* (running the real `test`/`clean`/`setup` command from inside a test re-enters the runner). Stub that one call, assert the dispatch logic, then restore. The door's `stubModule` is the one way to stub a module.
-  2. **A real dependency the test environment can't provide**: a `test/build/` unit test may hand a minimal stub to verify a narrow side effect, but an in-app layer MUST still cover the wired path where one exists.
+- **What a test may replace is one list, shared by every framework**: [Allowed stand-ins](../shared/testing.md#allowed-stand-ins). On the extension that is mostly another browser (Firefox's `browser`), a gulp build the case only has to reach, and the stores and GitHub behind a publish. The door's `stubModule` is the one way to replace a module.
 - If you can run it for real, you must.
 
 ## Test coverage: every surface gets a test (HARD RULE)

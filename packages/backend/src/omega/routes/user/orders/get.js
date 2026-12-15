@@ -3,17 +3,10 @@ import { summarize } from './summarize.js';
 /**
  * GET /user/orders - The caller's own purchase history
  *
- * `payments-orders` is admin-only to clients (firestore.rules), and a one-time
- * purchase writes NOTHING to users/{uid} — so a browser could not see a one-time
- * purchase at all, while the confirmation copy and the receipt email both told
- * the customer to find it in their account
- * ([#672](https://github.com/Omega-JS-Stack/omega/issues/672)).
- *
- * This is the read path, server-side through the admin SDK: the rules stay as
- * they are (no collection is opened to clients), and the ownership filter below
- * is the whole authorization. A caller only ever reads their own orders unless
- * they are an admin asking about somebody else, the same shape
- * `GET /user/subscription` and `GET /user/sessions` use.
+ * A one-time purchase writes NOTHING to users/{uid} and `payments-orders` is admin-only
+ * to clients (firestore.rules), so this is the only way a browser sees one. It reads
+ * through the admin SDK, past the rules: the ownership check and the `owner` filter
+ * below are the whole authorization.
  */
 export default async ({ ctx, omega, user, data }) => {
   const admin = omega.firebase.admin;
@@ -31,11 +24,9 @@ export default async ({ ctx, omega, user, data }) => {
     return ctx.respond('Admin required', { code: 403 });
   }
 
-  // ONE equality filter, then the sort and the cut in JS: ordering in the query
-  // would need an owner+created composite index, and a purchase history is a
-  // handful of documents per account — this query has no business asking a brand
-  // to deploy an index for it (the same call the abandoned-checkout journey's
-  // webhook lookup makes).
+  // ONE equality filter, then the sort and the cut in JS: ordering in the query would
+  // need a composite index every brand has to deploy, for a handful of documents per
+  // account
   const snapshot = await admin.firestore()
     .collection('payments-orders')
     .where('owner', '==', uid)

@@ -2,7 +2,7 @@
  * copy-legacy-env tests: key selection, the idempotent copy plan written in
  * the one KEY="value" form (quoted multi-line values included), and the
  * no-value-leak guarantee.
- * Run: node --test scripts/copy-legacy-env.test.js
+ * Run: npm test -- scripts/copy-legacy-env.test.js
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');

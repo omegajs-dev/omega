@@ -1,27 +1,14 @@
 const isTrialing = require('../_is-trialing.js');
+const { instanceEnv } = require('../../../../libraries/env.js');
 
 /**
  * PayPal cancel provider
- * Cancels a subscription — immediately if trialing, at period end otherwise.
  *
- * Note: PayPal does not have "cancel at period end" like Stripe. Cancellation
- * stops the billing agreement right away, and for a PAID subscription the
- * subscriber keeps access until the end of the period they already paid for
- * (PayPal's default behavior, and ours — the pipeline leaves the future
- * `expires` in place).
- *
- * A TRIAL is where the two part company
- * ([#267](https://github.com/Omega-JS-Stack/omega/issues/267)): access ends NOW,
- * because there is no paid-for period to serve out. PayPal exposes no second
- * cancel mode to ask for that, so the call itself is necessarily the same one —
- * the immediacy is enforced on OUR side, in the unified transform: for a
- * subscription still inside its trial window `calculatePeriodEnd()` returns null
- * (libraries/payment/providers/paypal.js), so the cancellation webhook resolves
- * the subscription to `cancelled` with nothing pending and no future expiry,
- * instead of pricing a "remaining period" off a setup-fee payment. The
- * `subscription-cancelled` transition only shapes the email that follows. The
- * branch is here so the intent is stated at the call site and the logs say which
- * cancel this was, exactly as the Stripe and Chargebee providers do.
+ * PayPal has one cancel and no "at period end": the billing agreement stops right
+ * away. A PAID subscriber keeps access to the end of the paid period and a TRIAL ends
+ * now, and OUR side makes that difference: `calculatePeriodEnd()` in
+ * libraries/payment/providers/paypal.js. The trial branch here only names the reason
+ * PayPal records and the log line.
  */
 module.exports = {
   /**
@@ -39,6 +26,7 @@ module.exports = {
     const trialing = isTrialing(subscription);
 
     await PayPalLib.request(`/v1/billing/subscriptions/${resourceId}/cancel`, {
+      env: instanceEnv(ctx.omega),
       method: 'POST',
       body: JSON.stringify({
         reason: trialing

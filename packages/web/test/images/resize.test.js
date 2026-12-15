@@ -13,17 +13,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {
-  describe, test, before, mkTmp,
+  describe, test, before, mkTmp, ownEnv,
 } = require('@omega.js/web/test');
 const sharp = require('sharp');
 const jetpack = require('fs-jetpack');
-// The lane NAMES the environment:
-// the engine reads
-// that ONE input instead of a loose `options.environment`, and a fixture build
-// with no verb above it is a development build, which is what it always was.
-const { setEnvironment } = require('../../dist/vendor/config/environment.js');
 const { processImages, devImageFallback } = require('../../dist/imagemin.js');
-const { WEB, CLIENT_ENTRY } = require('../lib/web-target.js');
+const { CLIENT_ENTRY } = require('../lib/web-target.js');
 
 let sourceDir; // pristine sources (simulates src/assets/images post-copy)
 let imagesDir; // the working dist/assets/images tree processImages mutates
@@ -164,9 +159,9 @@ describe('imagemin', () => {
     await sharp({ create: { width: 800, height: 600, channels: 3, background: { r: 60, g: 60, b: 200 } } })
       .jpeg().toFile(path.join(jetpack.dir(path.join(consumerAssets, 'images')).path(), 'photo.jpg'));
 
-    const outDir = path.join(WEB, '.omega', 'imagemin-build');
-    setEnvironment('development');
+    const outDir = path.join(base, 'dist');
     const result = await buildSite({
+      env: ownEnv({ OMEGA_ENVIRONMENT: 'development' }),
       consumerDir: SITE,
       siteData,
       outDir,

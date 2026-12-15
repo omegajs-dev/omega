@@ -6,7 +6,7 @@
 // 42xxx range so parallel suites/CI don't collide with real services.
 
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, freePort } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, freePort, applyEnv } = require('@omega.js/devkit/test');
 const dgram = require('node:dgram');
 const fs = require('node:fs');
 const net = require('node:net');
@@ -26,6 +26,9 @@ const {
   envPort,
   envPorts,
 } = require('../../src/ports.js');
+
+// This process publishes one port, so a read that misses the env it was handed shows.
+applyEnv({ OMEGA_FIRESTORE_PORT: '5108' });
 
 /** Bind a real blocker on a port; returns close(). host defaults to
  * 127.0.0.1; pass null for a wildcard listener, '::1' for v6-loopback. */
@@ -277,21 +280,28 @@ describe('ports', () => {
     assert.strictEqual(envName('hosting'), 'OMEGA_HOSTING_PORT');
     const env = portsToEnv({ hosting: 5102, auth: 9100 });
     assert.deepStrictEqual(env, { OMEGA_HOSTING_PORT: '5102', OMEGA_AUTH_PORT: '9100' });
-    assert.strictEqual(envPort('hosting', env), 5102);
-    assert.strictEqual(envPort('auth', env), 9100);
-    assert.strictEqual(envPort('firestore', env), null);
-    assert.strictEqual(envPort('hosting', { OMEGA_HOSTING_PORT: 'garbage' }), null);
+    assert.strictEqual(envPort('hosting', { env }), 5102);
+    assert.strictEqual(envPort('auth', { env }), 9100);
+    assert.strictEqual(envPort('firestore', { env }), null);
+    assert.strictEqual(envPort('hosting', { env: { OMEGA_HOSTING_PORT: 'garbage' } }), null);
+  });
+
+  test('with no env, envPort and envPorts read the process', () => {
+    assert.strictEqual(envPort('firestore'), 5108);
+    assert.strictEqual(envPorts().firestore, 5108);
   });
 
   test('envPorts: the whole injected map back out, garbage and foreign vars dropped', () => {
-    assert.deepStrictEqual(envPorts(portsToEnv({ hosting: 5102, auth: 9100 })), { hosting: 5102, auth: 9100 });
+    assert.deepStrictEqual(envPorts({ env: portsToEnv({ hosting: 5102, auth: 9100 }) }), { hosting: 5102, auth: 9100 });
     assert.deepStrictEqual(envPorts({
-      OMEGA_AUTH_PORT: '9100',
-      OMEGA_HOSTING_PORT: 'garbage',
-      OMEGA_ENVIRONMENT: 'testing',
-      PORT: '3000',
+      env: {
+        OMEGA_AUTH_PORT: '9100',
+        OMEGA_HOSTING_PORT: 'garbage',
+        OMEGA_ENVIRONMENT: 'testing',
+        PORT: '3000',
+      },
     }), { auth: 9100 });
-    assert.deepStrictEqual(envPorts({}), {});
+    assert.deepStrictEqual(envPorts({ env: {} }), {});
   });
 
   // ---- classic defaults sanity

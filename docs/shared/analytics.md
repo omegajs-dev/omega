@@ -294,6 +294,9 @@ confirmation URL ([#654](https://github.com/Omega-JS-Stack/omega/issues/654)).
 | Everything else (cancel, uncancel, plan change, lapse) | the subscription id | A GA4 CUSTOM event with no dedupe, and the subscription really is its subject |
 | THE EXCEPTION — the trial-lapse sweep's own `trial_convert` (`events/cron/daily/trial-lapse-sweep.js`) | the subscription id | The provider never announced the charge (PayPal fires no trial-end event at all), so this path has no invoice to name. `trial.outcome` is stamped once, which keeps it to one fire |
 
+- **Known gap: the refund of a subscription's first charge.** The refund names that charge's invoice, while its purchase went out under the order id, so GA4 books the refund without netting the two.
+- **A renewal, recovery, trial conversion or subscription refund whose webhook names no charge id** takes the webhook delivery's id, never the order's.
+
 Revenue is the server's, because a browser cannot be trusted with it; a registration's GA4
 count is the browser's, because that is where the funnel it belongs to lives.
 

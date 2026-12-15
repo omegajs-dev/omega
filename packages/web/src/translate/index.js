@@ -1,24 +1,12 @@
 /**
- * Site translation — post-build: reads built pages from dist/, translates
- * every text unit through @omega.js/devkit/translate (per-string committed
- * cache in <consumer>/translations/, provider from config), and writes
- * /{lang}/... copies with localized <html lang|dir>, canonical/og tags,
- * rewritten internal links, and hreflang alternates stitched into both the
- * copies and the originals, replacing any set an earlier pass left there
- * (only the languages actually produced — hreflang
- * never lies; a pair with no translation, cold or failed, ships the source
- * page unadvertised at its path rather than a mixed-language copy). No GitHub-branch cache, no separate
- * credentials: the cache is part of the repo, and the default claude provider
- * rides the local Claude Code install.
+ * Site translation, post-build: reads built pages from dist/, translates every
+ * text unit through the committed cache and the configured provider, and writes
+ * /{lang}/... copies (docs/shared/translation.md § Web).
  *
- * The framework's OWN default pages are excluded from all of that — from the
- * PROVIDER, that is (#605). They still get their copies, from the translations
- * packaged with @omega.js/web (#621, ./packaged-defaults.js): the same chrome
- * on every brand is translated once, in the framework, and read back here for
- * free.
- *
- * dist/sitemap.xml is rewritten afterwards (./sitemap.js) so the produced
- * copies are listed with the same hreflang story the pages carry.
+ * hreflang never lies: only the languages actually produced are listed, and a
+ * pair with no translation ships the source page unadvertised at its path, never
+ * a mixed-language copy. The framework's OWN default pages never reach the
+ * provider; their copies come from ./packaged-defaults.js.
  */
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -252,22 +240,15 @@ function insertAlternates($, languages, defaultLang, route, baseUrl) {
 }
 
 /**
- * Build one translated copy on a fresh DOM: apply the translations
- * positionally over the collector's walk, then localize the document chrome
- * and rewrite the internal links.
+ * Build one translated copy on a fresh DOM, localizing its chrome and links.
  * @param {object} options
  * @param {string} options.sourceHtml - the built source page
- * @param {Array<string|undefined>} options.translated - translations aligned with
- *   collectTextNodes order; undefined leaves that node in the source language
- * @param {string} options.lang - target language
- * @param {string} options.defaultLang - source language code
- * @param {string} options.route - the page's route
+ * @param {Array<string|undefined>} options.translated - in collectTextNodes order; undefined keeps the source text
+ * @param {string} options.lang - target language; `defaultLang` is the source one
+ * @param {string} options.route - the page's route; `isExcluded` is the route exclusion test
  * @param {string} options.baseUrl - site origin (carries the base path when mounted)
- * @param {Function} options.isExcluded - route exclusion test
  * @param {string} options.pathPrefix - the base path the site is served under
- * @param {string} [options.textLang] - the language the copy's TEXT is in
- *   (default: lang); an untranslated copy passes the source language, so its
- *   <html lang|dir> and og:locale name the text a reader actually gets (#953)
+ * @param {string} [options.textLang] - the language the TEXT is in (default: lang), for <html lang|dir> and og:locale
  * @returns {object} cheerio root, ready for alternates + write
  */
 function renderCopy(options) {
@@ -330,27 +311,15 @@ function copyTargetRel(relPath, lang) {
 }
 
 /**
- * Produce /{lang}/ copies of the framework's OWN default pages from the
- * translations PACKAGED with @omega.js/web (#621).
- *
- * These routes stay excluded from provider calls — the auth, account, payment
- * and portal chrome never costs a brand a token — but the copy the framework
- * wrote is copy the framework already translated, so the copies ship anyway,
- * offline, from the committed package cache. A string the package does not
- * carry (copy the consumer overrode, a page the framework has not regenerated
- * for) stays in the source language and is COUNTED, never guessed at; a route
- * the package carries nothing for at all (the legal boilerplate, by design)
- * gets no copy, so hreflang keeps telling the truth.
+ * Produce /{lang}/ copies of the framework's OWN default pages from the packaged
+ * translations, with no provider call. A string the package lacks stays in the
+ * source language and is COUNTED; a route it carries nothing for gets no copy.
  * @param {object} options
- * @param {string} options.outDir - built site dir
- * @param {string[]} options.files - default-route pages, relative to outDir
- * @param {object} options.settings - resolved translation settings
+ * @param {string} options.outDir - built site dir; `files` are the default-route pages relative to it
+ * @param {object} options.settings - resolved translation settings; `logger` is devkit's
  * @param {string} options.brand - the consuming brand's name (sentinel swap)
- * @param {string} options.baseUrl - site origin
- * @param {Function} options.isExcluded - route exclusion test
- * @param {string} options.pathPrefix - the base path the site is served under
+ * @param {string} options.baseUrl - site origin; `pathPrefix` and `isExcluded` as in renderCopy
  * @param {string} options.packagedRoot - the packaged translations root
- * @param {object} options.logger - devkit logger
  * @returns {{ produced: Map<string, string[]>, pages: number, strings: number, misses: number }}
  */
 function translateDefaultPages(options) {
@@ -423,24 +392,17 @@ function translateDefaultPages(options) {
 /**
  * Translate the built site into every configured language.
  * @param {object} options
- * @param {string} options.root - consumer project root (translations/ cache home)
- * @param {string} options.outDir - built site dir (dist)
+ * @param {string} options.root - consumer project root (the translations/ cache); `outDir` is the built dist
  * @param {object} options.config - resolved config (translation, brand, socials, url)
  * @param {object} [options.logger] - devkit logger (silent when omitted)
- * @param {Function} [options.send] - provider send override (tests)
- * @param {string} [options.only] - translate only the page whose route/relPath matches
- * @param {boolean} [options.cachedOnly] - never call the provider: a page
- *   with any cold (uncached) string ships its copy UNTRANSLATED, unadvertised
- *   (listed in stats.skippedCold), instead of a mixed-language one; `omega build`
- *   runs this way, explicit `omega translate` owns live-LLM translation (friction #24)
- * @param {string} [options.packagedRoot] - the default-page translations
- *   packaged with @omega.js/web (#621); default: the ones in this install
- * @returns {Promise<object>} stats: { skipped?, pages, languages, newStrings,
- *   cachedStrings, failures (page-language pairs shipped untranslated), usage,
- *   skippedCold, defaultPages, packagedStrings, packagedMisses }
+ * @param {Function} [options.send] - provider send override (tests); `only` limits the pass to the page whose route/relPath matches
+ * @param {boolean} [options.cachedOnly] - never call the provider: a page with a cold string ships untranslated
+ * @param {object} [options.env] - the CI check's environment, where a runner is cache-only too, and the provider's (default: process.env)
+ * @param {string} [options.packagedRoot] - the default-page translations (default: this install's)
+ * @returns {Promise<object>} run stats; `failures` and `skippedCold` are pairs shipped untranslated
  */
 async function translateSite(options) {
-  const { root, outDir, config } = options;
+  const { root, outDir, config, env } = options;
   const logger = options.logger || { log: () => {}, warn: () => {}, error: () => {} };
 
   const settings = resolveTranslationSettings(config);
@@ -450,7 +412,7 @@ async function translateSite(options) {
 
   const provider = options.send
     ? { name: 'custom', model: '', send: options.send }
-    : resolveProvider({ provider: settings.provider, model: settings.model });
+    : resolveProvider({ provider: settings.provider, model: settings.model, env });
 
   const baseUrl = (config.url || config.brand?.url || 'http://localhost').replace(/\/+$/, '');
   const brand = config.brand?.name;
@@ -470,12 +432,9 @@ async function translateSite(options) {
   const allFiles = allHtml.filter((relPath) => !isExcluded(routeOf(relPath)));
   const files = options.only ? allFiles.filter(onlyFilter) : allFiles;
 
-  // The framework's OWN default pages (#621): excluded above from provider
-  // calls, collected here for the packaged-cache pass. A system folder, a
-  // language folder from a previous run and a route collision are out; the
-  // BRAND's include list is not consulted at all, because the framework's
-  // default pages are the framework's and its list scopes its own pages (the
-  // #858 ruling). The chrome is translated once, on the framework side.
+  // The framework's OWN default pages: excluded above from provider calls,
+  // collected here for the packaged-cache pass. The BRAND's include list is not
+  // consulted, because it scopes the brand's own pages.
   const guardedFolders = [...SYSTEM_EXCLUDED_FOLDERS, ...Object.keys(LANGUAGE_NAMES)];
   const defaultRoutes = defaultExcludedRoutes();
   const allDefaultFiles = allHtml.filter((relPath) => {
@@ -510,12 +469,10 @@ async function translateSite(options) {
     const producedLangs = [];
     const copies = [];
 
-    // A pair with no translation still lands the SOURCE page at its path
-    // (#953): every produced copy of another page links there, so a missing
-    // file is a dead link. It is untranslated, so it is never advertised: it
-    // joins neither producedLangs (hreflang) nor translatedRoutes (sitemap).
-    // `translated: []` leaves every node untouched (the collector normalizes
-    // whitespace, so writing `strings` back would reflow the source)
+    // A pair with no translation still lands the SOURCE page at its path, because
+    // other copies link there. It joins neither producedLangs (hreflang) nor
+    // translatedRoutes (sitemap). `translated: []` leaves every node untouched:
+    // writing `strings` back would reflow the source's whitespace.
     const writeUntranslated = (lang) => {
       const $ = renderCopy({ sourceHtml, translated: [], lang, defaultLang: settings.default, textLang: settings.default, route, baseUrl, isExcluded, pathPrefix });
       jetpack.write(path.join(outDir, copyTargetRel(relPath, lang)), $.html());
@@ -537,6 +494,7 @@ async function translateSite(options) {
           rootDir: cacheRoot,
           send: provider.send,
           brand,
+          env,
         });
       } catch (e) {
         // Ship the pair untranslated, exactly like a cold cache under

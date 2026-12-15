@@ -1,29 +1,13 @@
 /**
- * AI brandmark generation via MrLogo (mrlogo.ai — a sibling ITW product) —
- * the fallback when a brand has no assets/logo/brandmark.svg yet. MrLogo is
- * OURS, so the endpoint is a product constant (like the Ghostii client's
- * write URL) and auth rides the same credential ladder as the other product
- * services (forms/chat/email — Ian 2026-07-14: no config options,
- * "use an API key or service account or whatever slapform, chatsy,
- * replyify use"):
+ * AI brandmark generation via MrLogo, a sibling product, for a brand with no
+ * assets/logo/brandmark.svg yet. The credentials, strongest first:
  *
- *   1. MRLOGO_SERVICE_ACCOUNT (path to MrLogo's service-account JSON,
- *      absolute or brand-root-relative) — full auto: ensures the brand's
- *      OWN MrLogo product user (email = brand.contact.email, canonical
- *      account shape via lib/product-create) and calls the API with that
- *      user's api.privateKey. New users land on MrLogo's basic plan
- *      (100 credits), plenty for brandmark generation.
- *   2. MRLOGO_API_KEY — an existing MrLogo account's api.privateKey used
- *      directly. Verified against the live wire contract: MrLogo's backend
- *      authenticate() resolves a non-JWT Bearer value by querying
- *      users.api.privateKey, and MrLogo's logos route rides that auth.
- *   3. LOGO_API_ID_TOKEN — a pasted Firebase ID token (manual escape
- *      hatch; ID tokens expire hourly, so the durable tiers rank first).
+ *   1. MRLOGO_SERVICE_ACCOUNT: the path to MrLogo's service-account JSON. Full
+ *      auto: the brand gets its OWN MrLogo user, and the call uses its key.
+ *   2. MRLOGO_API_KEY: an existing account's api.privateKey.
+ *   3. LOGO_API_ID_TOKEN: a pasted Firebase ID token, last since it expires hourly.
  *
- * No credentials → the assets service skips with guidance (generate at
- * mrlogo.ai by hand and drop the SVG in assets/logo/). The API returns a
- * monochrome SVG (preferred) or color SVG URL; the download lands at
- * assets/logo/brandmark.svg as committed collateral.
+ * With none of them the assets service skips with guidance.
  */
 const { randomUUID } = require('node:crypto');
 const chalk = require('chalk').default;
@@ -38,36 +22,27 @@ const { createPasswordResolver } = require('../../account/lib/resolve-password.j
 const MRLOGO_API_URL = 'https://api.mrlogo.ai/backend-manager/logos';
 const MRLOGO_URL = 'https://mrlogo.ai';
 
-function apiUrl() {
-  return process.env.MRLOGO_API_URL || MRLOGO_API_URL;
+function apiUrl({ env = process.env } = {}) {
+  return env.MRLOGO_API_URL || MRLOGO_API_URL;
 }
 
 /**
- * Resolve the logo API's Bearer credential down the product ladder, or null
- * when no tier is configured. The SA tier ensures the brand's own MrLogo
- * product user and uses ITS api.privateKey — MrLogo's auth accepts a privateKey
- * and an ID token through the same Authorization header.
+ * Resolve the logo API's Bearer credential down the ladder, or null when no tier
+ * is configured. One Authorization header takes a privateKey and an ID token alike.
  *
  * @param {object} spec
  * @param {object} spec.brandConfig - Merged brand config
  * @param {string} spec.brandRoot - Brand root (SA paths + password channels)
- * @param {object} [spec.db] - FirestoreREST test seam (with authAdmin)
- * @param {object} [spec.authAdmin] - auth-admin test seam
  * @param {function} spec.log - line logger
+ * @param {object} [spec.env] - The env object the credentials are read from (default `process.env`)
  * @returns {Promise<{ token: string, source: string }|null>}
  */
-async function resolveLogoAuth({ brandConfig, brandRoot, db, authAdmin, log }) {
-  // Tier 1 — operator SA: mint/reuse the brand's own product user
-  if (!db) {
-    const envPath = process.env.MRLOGO_SERVICE_ACCOUNT;
-    if (envPath) {
-      const serviceAccount = loadServiceAccount(envPath, brandRoot);
-      db = new FirestoreREST(serviceAccount);
-      authAdmin = createAuthAdmin(serviceAccount);
-    }
-  }
-
-  if (db && authAdmin) {
+async function resolveLogoAuth({ brandConfig, brandRoot, log, env = process.env }) {
+  // Tier 1, operator SA: mint/reuse the brand's own product user
+  if (env.MRLOGO_SERVICE_ACCOUNT) {
+    const serviceAccount = loadServiceAccount(env.MRLOGO_SERVICE_ACCOUNT, brandRoot);
+    const db = new FirestoreREST(serviceAccount);
+    const authAdmin = createAuthAdmin(serviceAccount);
     const brand = brandConfig.brand || {};
     const email = brand.contact?.email;
     if (!email) {
@@ -83,6 +58,7 @@ async function resolveLogoAuth({ brandConfig, brandRoot, db, authAdmin, log }) {
         domain: new URL(brand.url || 'https://invalid.test').hostname,
         brand,
         dryRun: false,
+        env,
       }),
       log,
     });
@@ -96,25 +72,26 @@ async function resolveLogoAuth({ brandConfig, brandRoot, db, authAdmin, log }) {
   }
 
   // Tier 2 — an existing account's api.privateKey, used directly
-  if (process.env.MRLOGO_API_KEY) {
-    return { token: process.env.MRLOGO_API_KEY, source: 'MRLOGO_API_KEY' };
+  if (env.MRLOGO_API_KEY) {
+    return { token: env.MRLOGO_API_KEY, source: 'MRLOGO_API_KEY' };
   }
 
   // Tier 3 — pasted Firebase ID token (expires hourly)
-  if (process.env.LOGO_API_ID_TOKEN) {
-    return { token: process.env.LOGO_API_ID_TOKEN, source: 'LOGO_API_ID_TOKEN' };
+  if (env.LOGO_API_ID_TOKEN) {
+    return { token: env.LOGO_API_ID_TOKEN, source: 'LOGO_API_ID_TOKEN' };
   }
 
   return null;
 }
 
 /**
- * Generate the brandmark via the logo API and write it to brandmarkPath.
+ * Generate the brandmark via the logo API and write it to brandmarkPath. The
+ * API's address is MRLOGO_API_URL when `env` (default `process.env`) names one.
  *
  * @returns {boolean} whether the SVG landed
  */
-async function generateBrandmark({ brandConfig, brandmarkPath, direction, token }) {
-  const response = await fetch(apiUrl(), {
+async function generateBrandmark({ brandConfig, brandmarkPath, direction, token, env }) {
+  const response = await fetch(apiUrl({ env }), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

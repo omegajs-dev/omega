@@ -202,14 +202,10 @@ function handlePlanSelection(button) {
     return;
   }
 
-  // A signed-in subscriber switching plans has nothing to check out: the live
-  // subscription moves, prorated, from the billing page's change-plan modal.
-  // The account page opens on its billing tab and the section reads these
-  // params back to open that modal preselected ([#236]).
-  //
-  // This returns BEFORE the add-to-cart pair below on purpose: no cart is
-  // involved and no purchase follows, so firing `add_to_cart` at three
-  // networks would put a conversion event on every plan switch.
+  // A subscriber switching plans has nothing to check out: the billing section
+  // reads these params and opens its change-plan modal preselected. Returns BEFORE
+  // the add-to-cart pair below on purpose, or every plan switch would fire a
+  // conversion event at three networks.
   if (button.dataset.planAction === 'switch') {
     const switchUrl = new URL('/dashboard/account', window.location.origin);
     switchUrl.searchParams.set('product', planId);
@@ -268,11 +264,8 @@ function trackAddToCart(planId, planName, price, billingType, planType) {
     item_id: planId,
     item_name: planName,
     item_category: planType || 'subscription',
-    // The cadence toggle says nothing about a one-time product: the checkout
-    // link above already drops the param for one, and `begin_checkout` and
-    // `purchase` both name it `once`, so quoting the toggle's cadence here made
-    // the funnel's FIRST event the only one calling a one-time buy monthly
-    // ([#668](https://github.com/Omega-JS-Stack/omega/issues/668)).
+    // The cadence toggle says nothing about a one-time product: `begin_checkout`
+    // and `purchase` both name it `once`, so this event must too.
     item_variant: isSubscription ? billingType : ONE_TIME_FREQUENCY,
     price: price,
     quantity: 1
@@ -375,21 +368,18 @@ function setupCurrentPlanIndicator() {
       $currentButton.classList.add('btn-adaptive');
     }
 
-    // A subscription with a cancellation already scheduled cannot switch at
-    // all — the providers swap the price and leave the schedule standing, so
-    // the backend refuses it and the billing page hides its Change button
-    // ([#237]). Offering "Switch to this plan" here would promise a move that
-    // ends in a modal that will not open: those buttons keep the CTA they were
-    // authored with.
+    // A subscription with a scheduled cancellation cannot switch: the backend
+    // refuses it and the billing page hides its Change button, so "Switch to this
+    // plan" would lead to a modal that will not open. Those buttons keep the CTA
+    // they were authored with.
     if (user.subscription.cancellation.pending === true) {
       return;
     }
 
-    // Update other subscription buttons to "Switch to this plan" — one-time
-    // products and the enterprise contact button keep their own CTAs. The
-    // stamped action is what re-routes the click: a subscriber switching plans
-    // is not buying a second one, so the button goes to the billing page's own
-    // switcher rather than through checkout ([#236]).
+    // Update other subscription buttons to "Switch to this plan"; one-time
+    // products and the enterprise contact button keep their own CTAs. The stamped
+    // action sends the click to the billing page's switcher, never to checkout: a
+    // subscriber switching plans is not buying a second one.
     document.querySelectorAll('button[data-plan-id]').forEach(($button) => {
       if ($button.dataset.planId === user.plan || $button.dataset.planId === 'enterprise' || $button.dataset.planType !== 'subscription') {
         return;
@@ -419,11 +409,9 @@ function adjustNavbarOffset() {
   // bleeding into it (the nav's margin transition makes the push-down glide)
   const bannerOffset = $promoBanner.offsetHeight;
 
-  // Push navbar down to make room for banner. The NAV is the only thing that
-  // moves: the banner is nav chrome, and adding its height to the opening
-  // section's padding too dropped the whole page a second into the visit
-  // ([#764](https://github.com/Omega-JS-Stack/omega/issues/764)). The page's
-  // own CSS holds whatever room the banner needs.
+  // Push navbar down to make room for banner. ONLY the nav moves: adding the
+  // height to the opening section's padding too would drop the whole page a second
+  // into the visit. The page's own CSS holds whatever room the banner needs.
   $nav.style.marginTop = `${bannerOffset}px`;
 }
 

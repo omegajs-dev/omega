@@ -19,11 +19,10 @@ const serviceWorker = self;
 // level before the instance exists, so `this` is undefined in there.
 const installLogger = new LoggerLite('install');
 
-// Cache warming is DISABLED (same call as the web SW: page speed wins,
-// nothing reads it): this cache is write-only, one caches.open, zero reads
-// anywhere in the extension, and no context even sends 'update-cache' today.
-// The machinery stays wired (updateCache + the message command) so this
-// single flag re-enables it if an offline lane ever lands.
+// Cache warming is DISABLED, as in the web service worker: nothing in the
+// extension reads this cache and no context sends 'update-cache'. The
+// machinery stays wired (updateCache + the message command), so this one flag
+// turns it on if an offline lane ever needs it.
 const CACHE_WARMING_ENABLED = false;
 
 // ⚠️⚠️⚠️ CRITICAL: Setup global listeners BEFORE any async operations ⚠️⚠️⚠️
@@ -285,17 +284,17 @@ function setupGlobalHandlers() {
   serviceWorker.addEventListener('notificationclick', (event) => {
     // Get the properties of the notification
     const notification = event.notification;
-    const data = (notification.data && notification.data.FCM_MSG ? notification.data.FCM_MSG.data : null) || {};
-    const payload = (notification.data && notification.data.FCM_MSG ? notification.data.FCM_MSG.notification : null) || {};
+    // The message, under FCM_MSG on a notification Firebase drew
+    const message = notification.data?.FCM_MSG || {};
 
     // Get the click action
-    const clickAction = payload.click_action || data.click_action || '/';
+    const clickAction = message.notification?.click_action
+      || message.data?.click_action
+      || message.fcmOptions?.link
+      || '/';
 
     // Log
-    console.log('notificationclick event', event);
-    console.log('notificationclick data', data);
-    console.log('notificationclick payload', payload);
-    console.log('notificationclick clickAction', clickAction);
+    console.log('notificationclick', clickAction, event);
 
     // Handle the click
     event.waitUntil(

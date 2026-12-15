@@ -10,7 +10,7 @@ const gulp  = require('gulp');
 const sharp = require('sharp');
 const jetpack = require('fs-jetpack');
 const assert = require('node:assert/strict');
-const { describe, test, withEnv, mkTmp } = require('@omega.js/extension/test');
+const { describe, test, ownEnv, mkTmp } = require('@omega.js/extension/test');
 const { stageProject, inProject } = require('../../../dist/test/utils/package-project.js');
 
 const RGB = { red: { r: 255, g: 0, b: 0 }, green: { r: 0, g: 255, b: 0 }, blue: { r: 0, g: 0, b: 255 } };
@@ -27,7 +27,8 @@ async function runIcons(dir) {
   gulp.on('error', listener);
   try {
     // The lane keys the task's build module reads at load.
-    return await withEnv({ OMEGA_ENVIRONMENT: undefined, OMEGA_BUILD_MODE: 'true' }, () => inProject(dir, (task) => new Promise((resolve) => task(resolve)), 'gulp/tasks/icons.js'));
+    const env = ownEnv({ OMEGA_ENVIRONMENT: undefined, OMEGA_BUILD_MODE: 'true' });
+    return await inProject(dir, (task) => new Promise((resolve) => task(resolve)), 'gulp/tasks/icons.js', { env });
   } finally {
     gulp.off('error', listener);
   }
@@ -39,14 +40,14 @@ function brandmarkSvg(colour, width = 100, height = 100) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="${width}" height="${height}" fill="rgb(${r},${g},${b})"/></svg>`;
 }
 
-// An extension target inside a brand monorepo whose brandmark is red and wider than tall.
+// The folder of an extension target inside a brand monorepo whose brandmark is red and wider than tall.
 function stageBrand() {
   const root = mkTmp('extension-icons-brand-');
   const projectRoot = path.join(root, 'targets', 'extension');
   jetpack.write(path.join(root, 'config', 'omega.json5'), `{ brand: { id: 'staged', name: 'Staged' }, targets: { extension: { type: 'extension' } } }`);
   jetpack.write(path.join(root, 'assets', 'logo', 'brandmark.svg'), brandmarkSvg('red', 150, 100));
   jetpack.write(path.join(projectRoot, 'package.json'), '{ "name": "staged-ext", "version": "1.0.0" }');
-  return { root, projectRoot };
+  return projectRoot;
 }
 
 // A solid-colour PNG of the target's own at config/icon.png.
@@ -79,71 +80,51 @@ const icon = (projectRoot, size) => path.join(projectRoot, 'dist', 'assets', 'im
 
 describe('icons task: config/icon.* wins, else the brand brandmark, and only dist/ is written', () => {
   test('no config/icon.*: the icon sizes come from the brand brandmark, square, the mark contained on a clear ground', async () => {
-    const { root, projectRoot } = stageBrand();
-    try {
-      const failure = await runIcons(projectRoot);
+    const projectRoot = stageBrand();
+    const failure = await runIcons(projectRoot);
 
-      assert.ok(!failure);
-      for (const size of [16, 128]) {
-        const { width, height } = await sharp(icon(projectRoot, size)).metadata();
-        assert.deepStrictEqual([width, height], [size, size]);
-        assert.strictEqual(await colourAt(icon(projectRoot, size)), 'red');
-        assert.strictEqual(await colourAt(icon(projectRoot, size), 0.5, 0), 'clear');
-      }
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
+    assert.ok(!failure);
+    for (const size of [16, 128]) {
+      const { width, height } = await sharp(icon(projectRoot, size)).metadata();
+      assert.deepStrictEqual([width, height], [size, size]);
+      assert.strictEqual(await colourAt(icon(projectRoot, size)), 'red');
+      assert.strictEqual(await colourAt(icon(projectRoot, size), 0.5, 0), 'clear');
     }
   });
 
   test('config/icon.png is the source over the brand brandmark', async () => {
-    const { root, projectRoot } = stageBrand();
-    try {
-      await ownPng(projectRoot, 'green');
+    const projectRoot = stageBrand();
+    await ownPng(projectRoot, 'green');
 
-      const failure = await runIcons(projectRoot);
+    const failure = await runIcons(projectRoot);
 
-      assert.ok(!failure);
-      assert.strictEqual(await colourAt(icon(projectRoot, 128)), 'green');
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    assert.ok(!failure);
+    assert.strictEqual(await colourAt(icon(projectRoot, 128)), 'green');
   });
 
   test('config/icon.svg and config/icon.png both present: the svg is the source', async () => {
-    const { root, projectRoot } = stageBrand();
-    try {
-      jetpack.write(path.join(projectRoot, 'config', 'icon.svg'), brandmarkSvg('blue'));
-      await ownPng(projectRoot, 'green');
+    const projectRoot = stageBrand();
+    jetpack.write(path.join(projectRoot, 'config', 'icon.svg'), brandmarkSvg('blue'));
+    await ownPng(projectRoot, 'green');
 
-      const failure = await runIcons(projectRoot);
+    const failure = await runIcons(projectRoot);
 
-      assert.ok(!failure);
-      assert.strictEqual(await colourAt(icon(projectRoot, 128)), 'blue');
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    assert.ok(!failure);
+    assert.strictEqual(await colourAt(icon(projectRoot, 128)), 'blue');
   });
 
   test('no brand root and no config/icon.*: the build does not fail', async () => {
     const tmp = stageProject({});
-    try {
-      assert.ok(!(await runIcons(tmp)));
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    assert.ok(!(await runIcons(tmp)));
   });
 
   test('deriving from the brand brandmark writes nothing into the target source tree', async () => {
-    const { root, projectRoot } = stageBrand();
-    try {
-      const before = sourceTree(projectRoot);
+    const projectRoot = stageBrand();
+    const before = sourceTree(projectRoot);
 
-      const failure = await runIcons(projectRoot);
+    const failure = await runIcons(projectRoot);
 
-      assert.ok(!failure);
-      assert.deepStrictEqual(sourceTree(projectRoot), before);
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    assert.ok(!failure);
+    assert.deepStrictEqual(sourceTree(projectRoot), before);
   });
 });

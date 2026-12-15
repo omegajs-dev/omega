@@ -10,7 +10,7 @@ const { stripDevBlocks, START_MARKER, END_MARKER } = require('../../dist/vendor/
 const { stripDevBlocksPlugin } = require('../../dist/vendor/devkit/strip-dev-blocks-plugin.js');
 const { buildAssets } = require('../../dist/assets.js');
 
-const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('../lib/web-target.js');
+const { CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('../lib/web-target.js');
 
 // An entry bundle plus every chunk it transitively imports — what the browser
 // actually evaluates for that page (same read as asset-layers.test.js).
@@ -31,8 +31,7 @@ function readGraph(outDir, manifestUrl) {
 // A real page's bundle graph, built the way a brand builds it.
 async function buildPageGraph(dev, name, page) {
   const themeRoots = [path.join(THEMES_DIR, 'classy'), BASE_THEME];
-  const outDir = path.join(WEB, '.omega', `${name}-${process.pid}`);
-  fs.rmSync(outDir, { recursive: true, force: true });
+  const outDir = mkTmp(`omega-${name}-`);
   const manifest = await buildAssets({
     layers: [...themeRoots, CORE_DIR],
     themeRoots,
@@ -46,9 +45,7 @@ async function buildPageGraph(dev, name, page) {
   });
   // Every layer's module for the page — the graph the browser evaluates
   // is all of them.
-  const graph = manifest.js.pages[page].map((url) => readGraph(outDir, url)).join('\n');
-  fs.rmSync(outDir, { recursive: true, force: true });
-  return graph;
+  return manifest.js.pages[page].map((url) => readGraph(outDir, url)).join('\n');
 }
 
 describe('strip-dev-blocks', () => {
@@ -72,8 +69,7 @@ describe('strip-dev-blocks', () => {
     ].join('\n'));
 
     const build = async (dev, name) => {
-      const outDir = path.join(WEB, '.omega', name);
-      fs.rmSync(outDir, { recursive: true, force: true });
+      const outDir = mkTmp(`omega-${name}-`);
       const manifest = await buildAssets({
         layers: [layer],
         themeRoots: [],

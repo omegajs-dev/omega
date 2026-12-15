@@ -1,12 +1,8 @@
 // Read the OMEGA_BUILD_JSON snapshot back OUT of a built artifact.
 //
-// Since [#743](https://github.com/Omega-JS-Stack/omega/issues/743) the snapshot
-// is ONE file again, `build.js` at the artifact's root: two plain statements
-// assigning `self.OMEGA_BUILD_JSON` and its `config.dev` map, which the page
-// template loads with a script tag and background.js with importScripts.
-// Anything that INSPECTS a built artifact (the build-lane tests, the
-// extension-auth e2e lane) needs the same answer a browser gets, so it RUNS
-// that file the way a browser would rather than regexing the text.
+// The snapshot is ONE file, `build.js` at the artifact's root: plain statements
+// assigning `self.OMEGA_BUILD_JSON`. A test that inspects a built artifact needs
+// the answer a browser gets, so this RUNS the file rather than regexing it.
 
 const fs = require('fs');
 const vm = require('vm');

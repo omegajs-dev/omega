@@ -1,77 +1,14 @@
 /**
- * The `.env` → GitHub Actions secrets publisher, once, for every target that
- * publishes plain string secrets
- * ([#627](https://github.com/Omega-JS-Stack/omega/issues/627) review).
+ * The `.env` → GitHub Actions secrets publisher for every target. What differs per
+ * target type is a seam in target-seams.js.
  *
- * Web built it first (#189) and the extension needed the same thing (#680), so
- * for one wave there were two near-byte-identical copies — same five skip
- * cases, same declared-repo guard, same `gh` transport, same wording. This is
- * the ONE copy; each framework binds it with its own target string and nothing
- * else.
+ * Key set and values both come off the target's COMPOSED env: FILES only, never the
+ * shell, so CI gets what the brand's files say. The repo is the one the brand's
+ * CONFIG names, never an inferred git remote: a fork or a cloned starter would
+ * publish this brand's `.env` to a stranger's Actions.
  *
- *   1. DERIVE: the KEY SET is @omega.js/config'sONE delivery primitive, read
- *      off the schema AND the composed values (`publishSecretKeys(target,
- *      { values })`): every entry whose `delivery` names the target, plus the
- *      `match` family members this brand actually configured
- *      ([#876](https://github.com/Omega-JS-Stack/omega/issues/876)) and the
- *      keys the schema does not know at all, a consumer's own
- *      ([#835](https://github.com/Omega-JS-Stack/omega/issues/835)). Still not
- *      "whatever the composed .env holds": a declared key this target does not
- *      deliver, and every `machineLocal` one, stay home.
- *   2. COLLECT — the VALUES come from the target's COMPOSED env
- *      (`composeTargetEnv`, [#678](https://github.com/Omega-JS-Stack/omega/issues/678)):
- *      company ← brand ← target `.env`, the brand-side layers schema-filtered
- *      to the keys that target reads with `deliverAs` applied (a brand's
- *      GOOGLE_ANALYTICS_SECRET_WEB arrives as GOOGLE_ANALYTICS_SECRET). FILES
- *      only — the shell is never a source, so CI gets what the brand's files
- *      say under any shell. `machineLocal` keys (#454) need no filter here: the
- *      schema drops them from the delivered set itself.
- *   3. GUARD — secrets belong to the repo whose Actions run the workflow, and
- *      the only acceptable proof of which repo that is, is the brand's own
- *      config (`repo.owner`, the SOURCE repo). An inferred git remote is not proof: a
- *      target vendored into a framework/test monorepo, a cloned starter still
- *      pointing at the template author, or any fork would publish this brand's
- *      `.env` to a stranger's Actions. A checkout that could be the brand's own
- *      and whose origin names another repo REFUSES on `repoDrift`'s one line
- *      ([#934](https://github.com/Omega-JS-Stack/omega/issues/934)), the
- *      same refusal the deploy lane and the manage walk make.
- *   4. PUBLISH — each collected key becomes a repo Actions secret via devkit's
- *      `gh` boundary (values on stdin, never logged).
- *
- * Every skip is LOUD (a line, never silence). A missing/signed-out `gh` is NOT
- * a skip: the publish throws the boundary's state line (install gh, or sign
- * it in) plus the `omega deploy --no-secrets` opt-out.
- *
- * A key the SCHEMA says this target's config requires (`required` /
- * `requiredWhen`, @omega.js/config's missingEnvKeys) and the cascade resolves EMPTY
- * stops the publish outright ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)):
- * the run that reads those secrets is the one that signs a release, and half a
- * signing set on a runner is a green build nobody can install. Nothing is
- * pushed on that path, so the fix and the re-run are one step, not a partial
- * state to reason about. A key that is merely absent and NOT required gets one
- * line naming it.
- *
- * There is no per-framework BIND any more
- * ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)): the four files
- * that passed a target string and a seam were four places to forget a rule, and
- * the standalone `omega push-secrets` verb they backed is gone with them. The
- * seams live HERE, in one table keyed by target type, and every caller (each
- * framework's deploy precheck, the manager's repo walk) makes the same call.
- *
- *   desktop  `resolveValue` base64-encodes a secret that names a FILE
- *            (#682: `CSC_LINK` points at a `.p12` and CI needs the bytes), and
- *            `deriveValues` fills the signing paths from the signing tree, by
- *            the ONE derivation the desktop env load runs
- *            (`@omega.js/devkit/signing-env`), so no operator pastes a path.
- *   backend  `extraSecrets`: the deploy credential is a service-account FILE
- *            the cloud manage service mints (#872), so there is nothing in the
- *            cascade to compose it from and it arrives already valued.
- *   web, extension  plain strings, no seam.
- *
- * `dryRun` ([#895](https://github.com/Omega-JS-Stack/omega/issues/895)) prints
- * the key NAMES that would publish, the derived lines and any refusal, and
- * sends nothing. The refusal still THROWS in a dry run: a plan that cannot be
- * made is loud.
+ * Every skip prints a line. A REQUIRED key with no value stops the whole publish,
+ * dry run included: half a signing set is a green build nobody can install.
  */
 const { composeTargetEnv, loadConfig, sourceRepo, repoMissing, missingEnvKeys } = require('@omega.js/config');
 const { publishSecretKeys } = require('@omega.js/config/env-delivery');
@@ -82,27 +19,19 @@ const { findInstallRoot } = require('./local.js');
 const { targetSeams } = require('./target-seams.js');
 
 /**
- * The target's COMPOSED env, with the bind's own derivations applied to it.
- *
- * PRODUCTION, named rather than sniffed: these values fuel the runner's release
- * build, and the composer would otherwise default to whatever environment this
- * shell happens to be
- * ([#586](https://github.com/Omega-JS-Stack/omega/issues/586)): the same
- * determinism the "FILES only, never the shell" rule above buys.
- *
- * Everything that reads the cascade reads it through HERE (the required-key
- * check and the collection both), so a derived value is as real as a typed one
- * to each of them ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)).
- *
+ * The target's COMPOSED env, the derivations applied to it, for the required-key
+ * check and the collection both. PRODUCTION, named rather than sniffed: these values
+ * fuel the runner's release build, whatever environment this shell happens to be.
  * @param {object} options
  * @param {string} options.targetDir - The target root.
  * @param {string} options.target - Target name.
  * @param {function} [options.deriveValues] - The derive seam (see collectTargetSecrets).
  * @param {object} [options.logger] - `{ log, warn, error }`; each derivation prints one line.
+ * @param {object} options.env - The environment the machine's brand registry is found by: never a source of a value.
  * @returns {{ values: object, fixes: Object<string, string> }}
  */
-function composeValues({ targetDir, target, deriveValues, logger }) {
-  const { values } = composeTargetEnv({ targetDir, target, environment: 'production' });
+function composeValues({ targetDir, target, deriveValues, logger, env }) {
+  const { values } = composeTargetEnv({ targetDir, target, environment: 'production', env });
 
   const { derived = [], fixes = {} } = (deriveValues ? deriveValues(values) : null) || {};
   for (const { key, value } of derived) {
@@ -113,32 +42,23 @@ function composeValues({ targetDir, target, deriveValues, logger }) {
 }
 
 /**
- * The publishable secrets for a target: the delivery set the ONE primitive
- * answers for it (schema names, family members, the consumer's own keys),
- * valued from the same composed env the set is read off. An empty value never
- * claims a key.
- *
+ * The publishable secrets for a target: the schema's delivery set for it and the
+ * consumer's own keys, valued from the composed env. An empty value claims no key.
  * @param {object} options
  * @param {string} options.targetDir - The target root (its .env is the local layer).
  * @param {string} options.target - Target name ('web', 'extension', …).
- * @param {function} [options.resolveValue] - `(value, key) => string`, the seam
- *   applied to each collected value before it travels (desktop base64-encodes
- *   its file-path signing secrets). A falsy return DROPS the key, exactly as an
- *   empty composed value does.
- * @param {function} [options.deriveValues] - `(values) => { derived, fixes }`, the
- *   seam applied to the COMPOSED map before anything reads it: a bind may VALUE
- *   a key the cascade left empty (desktop derives its signing paths from the
- *   dispersed artifacts) and may name, per key it could NOT value, the fix line
- *   the refusal should carry. `derived` is `[{ key, value }]` (already written
- *   into the map); `fixes` is `key → sentence`.
+ * @param {function} [options.resolveValue] - `(value, key) => string`, on each value; a falsy return DROPS the key.
+ * @param {function} [options.deriveValues] - `(values) => { derived, fixes }`, on the composed map: `derived` is
+ *   `[{ key, value }]`, already written into the map; `fixes` is `key → sentence` for a key it could NOT value.
+ * @param {object} [options.env] - The environment the files are resolved in (default: process.env).
  * @returns {Object<string, string>} key → value, ready to publish.
  */
 function collectTargetSecrets(options) {
-  const { targetDir, target, logger } = options;
-  const seams = targetSeams({ target, targetDir });
+  const { targetDir, target, logger, env = process.env } = options;
+  const seams = targetSeams({ target, targetDir, env });
   const resolveValue = 'resolveValue' in options ? options.resolveValue : seams.resolveValue;
   const deriveValues = 'deriveValues' in options ? options.deriveValues : seams.deriveValues;
-  const { values } = composeValues({ targetDir, target, deriveValues, logger });
+  const { values } = composeValues({ targetDir, target, deriveValues, logger, env });
 
   const secrets = {};
   // The key set and the values come from ONE composition (#835, #876): a
@@ -164,31 +84,30 @@ function collectTargetSecrets(options) {
  * delivered to this target, judged on its COMPOSED env. The bind's
  * derivations run FIRST, so a key the dispersed files answer is not missing
  * and one they could not value carries that seam's fix line.
- * @param {object} options
+ * @param {object} options - `deriveValues`, the derive seam, and `env`, both as collectTargetSecrets takes them.
  * @param {string} options.targetDir - The target root.
  * @param {string} options.target - Target name.
- * @param {function} [options.deriveValues] - The derive seam (see collectTargetSecrets).
  * @returns {Array<{ key, path, text, fix }>} The rows' `path` and `text`, plus the seam's fix.
  */
 function missingRequiredSecrets(options) {
-  const { targetDir, target } = options;
+  const { targetDir, target, env = process.env } = options;
   const deriveValues = 'deriveValues' in options
     ? options.deriveValues
-    : targetSeams({ target, targetDir }).deriveValues;
+    : targetSeams({ target, targetDir, env }).deriveValues;
 
   let config;
   try {
     // PRODUCTION, the same environment `composeValues` composes for: the rules
     // and the values have to be read off ONE config, or a developer machine's
     // `config/omega.development.json5` decides whether a release publish
-    // refuses ([#895](https://github.com/Omega-JS-Stack/omega/issues/895)).
-    config = loadConfig(targetDir, target, { environment: 'production' }).config;
+    // refuses.
+    config = loadConfig(targetDir, target, { environment: 'production', env }).config;
   } catch (e) {
     // No loadable config: there is no declaration to owe anything to.
     return [];
   }
 
-  const { values, fixes } = composeValues({ targetDir, target, deriveValues });
+  const { values, fixes } = composeValues({ targetDir, target, deriveValues, env });
 
   return missingEnvKeys(config, values, { target, verb: 'deploy' })
     .map(({ key, path, text }) => ({ key, path, text, fix: fixes[key] || null }));
@@ -196,48 +115,42 @@ function missingRequiredSecrets(options) {
 
 /**
  * The target's resolved PRODUCTION config, like every other read this publish
- * makes (#895): the repo a release's secrets belong to is the one the
+ * makes: the repo a release's secrets belong to is the one the
  * production config names. Null when it doesn't load.
  *
  * @param {object} options
  * @param {string} options.targetDir - The target root.
  * @param {string} options.target - Target name ('web', 'extension', …).
+ * @param {object} options.env - As collectTargetSecrets takes it.
  * @returns {object|null}
  */
-function productionConfig(options) {
+function productionConfig({ targetDir, target, env }) {
   try {
-    return loadConfig(options.targetDir, options.target, { environment: 'production' }).config || null;
+    return loadConfig(targetDir, target, { environment: 'production', env }).config || null;
   } catch (e) {
     return null;
   }
 }
 
 /**
- * The `omega deploy` precheck: publish the target's collected `.env` values as
- * repo Actions secrets.
- *
- * @param {object} options
+ * The `omega deploy` precheck: publish the target's `.env` values as Actions secrets.
+ * @param {object} options - Beside the keys below, the tests' overrides: `resolveValue`, `deriveValues`
+ *   and `extraSecrets` for the target's own seams, and `execFn` for the `gh` call.
  * @param {string} options.targetDir - The target root.
  * @param {string} options.target - Target name ('web', 'extension', …).
  * @param {object} options.logger - `{ log, warn, error }`.
- * @param {object} [options.env] - Env map (default: process.env).
- * @param {boolean} [options.dryRun] - Print the plan (key NAMES, the derived
- *   lines, any refusal) and send nothing (#895).
- * @param {function} [options.resolveValue] - Value seam override (tests).
- * @param {function} [options.deriveValues] - Derive seam override (tests).
- * @param {Object<string, string>} [options.extraSecrets] - Override for the
- *   target's already-valued keys, merged OVER the composed set (tests).
- * @param {function} [options.execFn] - Injectable `gh` exec (tests).
+ * @param {object} [options.env] - The environment `gh` and git run in and the files are resolved in (default: process.env).
+ * @param {boolean} [options.dryRun] - Print the plan (key NAMES only) and send nothing.
  * @returns {{ skipped: string }|{ planned: string[] }|{ published: string[], failed: Array<object> }}
+ * @throws {Error} When a required key has no value, or the origin is another repo.
  */
 function publishTargetSecrets(options) {
   options = options || {};
-  const { targetDir, target, logger, dryRun } = options;
-  const env = options.env || process.env;
+  const { targetDir, target, logger, dryRun, env = process.env } = options;
 
-  // The target type's own shape differences, in ONE table (#891). A caller
+  // The target type's own shape differences, in ONE table. A caller
   // passes a seam only to stub it.
-  const seams = targetSeams({ target, targetDir });
+  const seams = targetSeams({ target, targetDir, env });
   const resolveValue = 'resolveValue' in options ? options.resolveValue : seams.resolveValue;
   const deriveValues = 'deriveValues' in options ? options.deriveValues : seams.deriveValues;
   const extraSecrets = 'extraSecrets' in options ? options.extraSecrets : seams.extraSecrets;
@@ -249,13 +162,10 @@ function publishTargetSecrets(options) {
     return { skipped: 'ci' };
   }
 
-  // The schema's set, plus the caller's own already-valued keys. An extra has
-  // no `.env` home to compose from (backend's deploy credential is a FILE the
-  // firebase service mints, #872), so it arrives valued and travels verbatim:
-  // `resolveValue` is the COMPOSED half's seam and would only mangle it. An
-  // empty extra claims no key, exactly as an empty composed value does.
-  // The config's OWN requirements first: a half set is never published (#891)
-  const missing = missingRequiredSecrets({ targetDir, target, deriveValues });
+  // The config's OWN requirements first: a half set is never published. Then the
+  // schema's set plus the already-valued extras, which travel verbatim:
+  // `resolveValue` is the COMPOSED half's seam and would only mangle them.
+  const missing = missingRequiredSecrets({ targetDir, target, deriveValues, env });
   if (missing.length > 0) {
     // ONE line shape per key, whatever answers it: `<KEY> (required by <path>):
     // <the fix>`. A key a bind can DERIVE names the producer that delivers the
@@ -272,7 +182,7 @@ function publishTargetSecrets(options) {
     );
   }
 
-  const secrets = { ...collectTargetSecrets({ targetDir, target, resolveValue, deriveValues, logger }) };
+  const secrets = { ...collectTargetSecrets({ targetDir, target, resolveValue, deriveValues, logger, env }) };
   for (const [key, value] of Object.entries(extraSecrets || {})) {
     if (value) secrets[key] = value;
   }
@@ -283,25 +193,18 @@ function publishTargetSecrets(options) {
     return { skipped: 'no-secrets' };
   }
 
-  const config = productionConfig({ targetDir, target });
+  const config = productionConfig({ targetDir, target, env });
   const source = config ? sourceRepo(config) : null;
   if (!source) {
     logger.warn(`Skipping secret publication: this brand names no GitHub repo in config. ${repoMissing('source')} Then re-run \`omega deploy\`.`);
     return { skipped: 'no-declared-repo' };
   }
 
-  // The ONE origin gate the deploy lane and the manage walk use
-  // ([#934](https://github.com/Omega-JS-Stack/omega/issues/934)): the brand
-  // root's own origin (the local remote, which the boot prelude has already
-  // healed onto GitHub's redirect) must BE the derived source repo, or the
-  // publish REFUSES on the one drift line, because arming a repo that is not
-  // the derived one is the harm itself. No `.git` AT the brand root is nothing
-  // to compare: a NESTED brand's remote is the enclosing repo's by
-  // construction, and its deploy pushes to the derived repo regardless
-  // ([#872](https://github.com/Omega-JS-Stack/omega/issues/872)). A checkout
-  // with no GitHub origin (nobody pushed it yet, or it is hosted elsewhere) has
-  // no repo to arm, so it skips.
-  const origin = assertOriginMatches({ dir: findInstallRoot(targetDir), config });
+  // The ONE origin gate: the brand root's own origin must BE the derived source repo,
+  // or the publish REFUSES. No `.git` AT the brand root is nothing to compare (a
+  // NESTED brand's remote is the enclosing repo's). A checkout with no GitHub origin
+  // has no repo to arm, so it skips.
+  const origin = assertOriginMatches({ dir: findInstallRoot(targetDir), config, env });
   if (origin.reason === 'no-origin' || origin.reason === 'foreign-remote') {
     logger.warn(`Skipping secret publication: no GitHub remote here (${origin.reason})`);
     return { skipped: 'no-remote' };
@@ -309,11 +212,9 @@ function publishTargetSecrets(options) {
 
   const repo = source.slug;
 
-  // The PLAN, and nothing else (#895): what the composition answered, by NAME.
-  // It runs after the refusal and the two guards above on purpose, so a dry run
-  // is a real preview of whether the deploy would publish at all: every one of
-  // them is a READ, and a plan naming keys the real run would skip is a promise
-  // the deploy cannot keep.
+  // The PLAN, by key NAME. After the refusal and the two guards on purpose, all of
+  // them READS: a plan naming keys the real run would skip is a promise the deploy
+  // cannot keep.
   if (dryRun) {
     logger.log(`DRY RUN, would publish ${keys.length} secret(s) for ${target}: ${keys.join(', ')}`);
     return { planned: keys };
@@ -321,7 +222,7 @@ function publishTargetSecrets(options) {
 
   logger.log(`Publishing ${keys.length} secret(s) to ${repo}: ${keys.join(', ')}`);
 
-  const result = publishActionsSecrets({ repo, secrets, logger, execFn: options.execFn });
+  const result = publishActionsSecrets({ repo, secrets, logger, execFn: options.execFn, env });
   logger.log(`Published ${result.published.length}/${keys.length} secret(s) to ${repo}`);
 
   return result;

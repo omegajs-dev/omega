@@ -57,6 +57,7 @@ async function handleUnverified(context, destination, retryWrite) {
       promptMessage: `Verify ${chalk.cyan(destination)} in Cloudflare Email Routing (check the inbox).`,
       waitMessage: 'Checking verification',
       indent: '      ',
+      env: options.env,
       check: async () => {
         try {
           await retryWrite();

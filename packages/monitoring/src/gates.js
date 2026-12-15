@@ -16,15 +16,17 @@ const { isProduction, isTesting } = require('@omega.js/config/environment');
  *   instance carrying the baked `config`, or none on a Node host)
  * @param {string} input - the input's name, for the testing reason
  *   (`OMEGA_ENVIRONMENT` on Node, `config.environment` on a page)
+ * @param {object} [options]
+ * @param {object} [options.env] - the env object to read (default: the process's own, if any)
  * @returns {{ killed: boolean, killedReason: string|null, isProduction: boolean, allowInDev: boolean }}
  */
-function readEnvironmentGates(host, input) {
-  const killedReason = isTesting.call(host) ? `test run (${input}=testing)` : null;
+function readEnvironmentGates(host, input, { env } = {}) {
+  const killedReason = isTesting.call(host, { env }) ? `test run (${input}=testing)` : null;
 
   return {
     killed:       !!killedReason,
     killedReason,
-    isProduction: isProduction.call(host),
+    isProduction: isProduction.call(host, { env }),
     allowInDev:   false,
   };
 }

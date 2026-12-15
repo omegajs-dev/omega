@@ -1,35 +1,13 @@
 /**
- * hero-animations.js — the hero's custom-animation slot
- * ([#441](https://github.com/Omega-JS-Stack/omega/issues/441), Ian's ruling
- * 2026-08-25).
+ * hero-animations.js: the hero's custom-animation slot, one folder at
+ * `src/_hero/<name>/` (docs/web/sections.md § Asset lanes). The layer chain
+ * resolves it, and the FIRST folder with an `index.html` wins the whole entry,
+ * so markup and assets travel together.
  *
- * A brand that wants a moving hero visual makes ONE folder and names it:
- *
- *   src/_hero/orbit/
- *     index.html   the markup
- *     style.scss   its styles   → the main sheet, like a section's scss
- *     script.js    its behavior → the main bundle, like a section's js
- *
- *   {% section "marketing/hero" %}
- *   demo:
- *     enabled: true
- *     type: custom
- *     name: orbit
- *   {% endsection %}
- *
- * Resolution is the layer chain, exactly like `_sections`/`_components`:
- * consumer first, then the theme layers — so a brand overrides a shipped
- * animation by owning the name, and the FIRST folder with an `index.html` wins
- * the whole entry (markup and assets travel together).
- *
- * Why this is not a third `KINDS` entry: a hero animation is not a composable
- * band. It has no args schema, no gallery, no demo variants, and Ian named its
- * files after what they ARE (`style`, `script`) rather than after the folder.
- * What it DOES share is the asset lane — the collector returns the same
- * `{ kind, id, scss, js }` shape `collectSectionAssets` does, so the sass
- * `omega:sections` importer and the main bundle's `bootSections` registry take
- * it with no special case: the markup carries `data-omega-hero="<name>"` and
- * `script.js` inits per element like any section module.
+ * Not a third `KINDS` entry: an animation is no composable band, with no args
+ * schema, gallery or demo variants. The collector still returns
+ * `collectSectionAssets`' shape, so the sass importer and `bootSections` take it
+ * with no special case.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -83,15 +61,11 @@ function collectHeroAnimations(baseDirs) {
 }
 
 /**
- * Register `{% hero_animation <name expression> %}` on a LiquidJS engine — the
- * ONE reader of the folder, used by the `marketing/hero` section's custom demo
- * branch. It is a TAG rather than a global because section markup is
- * context-free by contract: page globals never reach it, and registered tags do.
- *
- * The markup renders in an empty scope for the same reason a section does — the
- * `omega_*` tags and filters work, the calling page's data does not leak in.
- * The wrapper carries `data-omega-hero="<name>"`, which is what boots the
- * folder's `script.js` (runtime/boot.js `bootSections`).
+ * Register `{% hero_animation <name expression> %}` on a LiquidJS engine. A TAG
+ * rather than a global, because section markup is context-free: page globals
+ * never reach it, registered tags do. The markup renders in an empty scope, and
+ * the wrapper's `data-omega-hero="<name>"` is what boots the folder's `script.js`
+ * (runtime/boot.js `bootSections`).
  *
  * @param {object} engine - LiquidJS engine (Eleventy's, via amendLibrary)
  * @param {object} options

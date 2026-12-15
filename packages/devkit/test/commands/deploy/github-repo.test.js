@@ -1,14 +1,16 @@
 /**
- * The GitHub repo boundary. The `gh` seam is stubbed everywhere: the
- * suite must never touch a real repo. Pins: the exact argv (an array, never a
- * shell string), create vs reconcile vs dry-run plan, the Pages lane's pending
- * answer before the first deploy, and the plan read that decides a website
- * repo's visibility.
+ * The GitHub repo boundary. The `gh` seam is stubbed everywhere, or a stand-in
+ * program first on a case's own PATH: the suite must never touch a real repo.
+ * Pins: the exact argv (an array, never a shell string), create vs reconcile vs
+ * dry-run plan, the Pages lane's pending answer before the first deploy, and the
+ * plan read that decides a website repo's visibility.
  */
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, ownEnv, writeTree } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 
-const { gh, getRepo, ensureRepo, getPages, ensurePages, ownerPlan, ghState, assertGhReady } = require('../../../src/github-repo.js');
+const { gh, ghJson, httpStatus, isNotFound, getRepo, ensureRepo, getPages, ensurePages, ownerPlan, ghState, assertGhReady } = require('../../../src/github-repo.js');
 
 const quiet = { log() {} };
 
@@ -71,6 +73,14 @@ describe('github-repo', () => {
     assert.throws(() => gh(['api', 'orgs/nope'], { execFn }), { message: /gh api orgs\/nope failed: .*Not Found/ });
   });
 
+  test('gh: an env of the caller\'s own names the gh that runs, and reaches it', { skip: process.platform === 'win32' && 'no shell-script stand-in on Windows' }, () => {
+    const bin = writeTree({ gh: '#!/bin/sh\necho "stand-in gh: $* as $GH_TOKEN"\n' }, 'stand-in-gh-');
+    fs.chmodSync(path.join(bin, 'gh'), 0o755);
+    const env = ownEnv({ PATH: `${bin}${path.delimiter}${process.env.PATH}`, GH_TOKEN: 'own-token' });
+
+    assert.strictEqual(gh(['api', 'user'], { env }).trim(), 'stand-in gh: api user as own-token');
+  });
+
   test('gh: a timeout option bounds the call, and a call that hits it fails like any other', () => {
     const seen = [];
     const execFn = (file, args, opts) => {
@@ -87,6 +97,36 @@ describe('github-repo', () => {
     assert.strictEqual(seen[0], undefined, 'no timeout unless asked: an ensure may take as long as it takes');
     assert.throws(() => gh(['api', 'user'], { execFn, timeout: 5 }), { message: /gh api user failed: .*ETIMEDOUT/ });
     assert.strictEqual(seen[1], 5, 'the timeout reaches the exec');
+  });
+
+  test('ghJson: the body parsed, null when gh printed nothing, and a body that is not JSON raises the JSON error', () => {
+    const { execFn } = ghStub({ 'api user': '{"login":"acme"}\n', 'api empty': '\n', 'api page': '<html>Bad gateway</html>' });
+
+    assert.deepStrictEqual(ghJson(['api', 'user'], { execFn }), { login: 'acme' });
+    assert.strictEqual(ghJson(['api', 'empty'], { execFn }), null);
+    assert.throws(() => ghJson(['api', 'page'], { execFn }), { name: 'SyntaxError' });
+  });
+
+  test('httpStatus and isNotFound: the status gh printed on stderr, whichever line, never a 404 in the call or the message', () => {
+    const failed = (args, stderr) => {
+      try {
+        return gh(args, { execFn: () => { throw Object.assign(new Error('gh exited 1'), { stderr: Buffer.from(stderr) }); } });
+      } catch (error) {
+        return error;
+      }
+    };
+    const rows = [
+      [failed(['api', 'repos/acme/tool'], 'gh: Not Found (HTTP 404)\n'), 404],
+      [failed(['api', 'repos/acme/tool'], 'a newer gh is out\ngh: Not Found (HTTP 404)\n'), 404],
+      [failed(['api', 'repos/acme/tool-404'], 'gh: Server Error (HTTP 500)\n'), 500],
+      [failed(['api', 'repos/acme/tool-404'], 'error connecting to api.github.com\n'), null],
+      [new SyntaxError('HTTP 404 is not valid JSON'), null],
+    ];
+
+    for (const [error, status] of rows) {
+      assert.strictEqual(httpStatus(error), status, error.message);
+      assert.strictEqual(isNotFound(error), status === 404, error.message);
+    }
   });
 
   test('getRepo/getPages: a 404 is the answer "it does not exist", never a failure', () => {

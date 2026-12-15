@@ -1,29 +1,13 @@
 /**
- * .env cascade — the secrets mirror of the omega.json5 hierarchy (D15).
+ * .env cascade: the secrets mirror of the omega.json5 hierarchy.
  *
- * Weakest → strongest: company .env ← brand .env ← local .env ← shell.
+ * Weakest → strongest: company .env ← brand .env ← local .env ← shell, on the walk
+ * load.js owns. Every layer is TWO files, its `.env` and the `.env.<environment>` overlay
+ * that wins over it, and only the RUNNING environment's overlay is ever read.
  *
- * Same walk as the config cascade (load.js owns it): a target inside a brand
- * monorepo ({brand}/targets/{target}) layers the brand root's .env under its own,
- * and a brand naming a company (`company: { id }`) layers that company's own
- * `company/.env` underneath that (#677). Loading uses dotenv's no-override semantics: keys
- * already in process.env (the shell) always win, and files apply
- * innermost-first, so local beats brand beats company.
- *
- * Every layer is TWO files, not one
- * ([#586](https://github.com/Omega-JS-Stack/omega/issues/586)): its `.env` and
- * the `.env.<environment>` overlay that wins over it — the widespread standard
- * (Next.js, Vite, Rails dotenv, dotenv-flow). The environment names are exactly
- * what envEnvironment() returns, so there is ONE vocabulary between the file
- * name and the runtime's own answer, and only the RUNNING environment's overlay
- * is ever read. Every key is equal: whatever the overlay holds wins, values are
- * trusted, no key gets special treatment.
- *
- * Secrets are DEFINED once at their source level (a brand-wide GH_TOKEN in
- * the brand .env, a company-wide key in the company .env) and RESOLVED here
- * at runtime/build. Only a target that physically ships an env file still
- * gets one materialized (dist/.env rides the Firebase deploy artifact —
- * composeTargetEnv below builds it from this same chain, on every verb).
+ * Secrets are DEFINED once at their source level and RESOLVED here. Only a target that
+ * physically ships an env file gets one materialized (composeTargetEnv below).
+ * The contract: docs/shared/config.md § The .env cascade.
  */
 
 const fs = require('node:fs');
@@ -40,40 +24,30 @@ const { ENV_ENVIRONMENTS } = require('./environment.js');
 const { ENV_FILE } = require('@omega.js/devkit/env-file');
 
 /**
- * The AMBIENT environment answer: what a lane resolves when nothing named one
- * for it. It is the PRODUCER of the one input, never a second reader of it:
- * `environment.js` owns the runtime answer (one input, `OMEGA_ENVIRONMENT`, no
- * guessing), and this is the sniff a lane runs ONCE to decide what to set
- * ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)). It is also the
- * default for the two overlay selections below (`.env.<environment>` and
- * `config/omega.<environment>.json5`), so a compose that was told nothing
- * follows the same answer the runtime will give.
- *
- * An already-set `OMEGA_ENVIRONMENT` wins outright, so the producer and the
- * reader can never disagree inside one process; a test lane names `testing`
- * there and nowhere else. Otherwise: `ENVIRONMENT=production`, then the
- * development signals, else production.
+ * The AMBIENT environment answer: the sniff a lane runs ONCE to decide what to set, and
+ * the default overlay selection. It is the PRODUCER of `OMEGA_ENVIRONMENT`, never a
+ * second reader of it (`environment.js` is the reader), so a value already set wins.
  *
  * The final `else` is PRODUCTION on purpose: a deployed Cloud Function has no
  * FUNCTIONS_EMULATOR and often no ENVIRONMENT var, so "no signal" IS the normal
- * production state. Defaulting to development would make every deployed
- * function skip real side effects (emails/analytics/webhooks).
- *
+ * production state. Defaulting to development would make every deployed function skip
+ * real side effects (emails/analytics/webhooks).
+ * @param {object} [options] - `env`: the env object to read (default `process.env`).
  * @returns {'testing'|'production'|'development'} The environment.
  */
-function envEnvironment() {
-  // The one input, when a lane already named it (#817).
-  if (ENV_ENVIRONMENTS.includes(process.env.OMEGA_ENVIRONMENT)) {
-    return process.env.OMEGA_ENVIRONMENT;
+function envEnvironment({ env = process.env } = {}) {
+  // The one input, when a lane already named it.
+  if (ENV_ENVIRONMENTS.includes(env.OMEGA_ENVIRONMENT)) {
+    return env.OMEGA_ENVIRONMENT;
   }
-  if (process.env.ENVIRONMENT === 'production') {
+  if (env.ENVIRONMENT === 'production') {
     return 'production';
   } else if (
-    process.env.ENVIRONMENT === 'development'
-    || process.env.FUNCTIONS_EMULATOR === true
-    || process.env.FUNCTIONS_EMULATOR === 'true'
-    || process.env.TERM_PROGRAM === 'Apple_Terminal'
-    || process.env.TERM_PROGRAM === 'vscode'
+    env.ENVIRONMENT === 'development'
+    || env.FUNCTIONS_EMULATOR === true
+    || env.FUNCTIONS_EMULATOR === 'true'
+    || env.TERM_PROGRAM === 'Apple_Terminal'
+    || env.TERM_PROGRAM === 'vscode'
   ) {
     return 'development';
   } else {
@@ -103,20 +77,19 @@ function envLayerFiles(envPath, environment) {
  * web/desktop/extension, the functions dir for a backend (its .env rides
  * the deploy artifact). Brand discovery normalizes a target subdir (functions/,
  * dist/) → target root, same as the config loader.
- *
  * @param {string} startDir
+ * @param {object} [options] - `env`: the env object that names the machine home (default `process.env`).
  * @returns {{ local: string, brand: string|null, company: string|null }}
  *   Absolute .env paths (existence not checked here).
  */
-function resolveEnvChain(startDir) {
+function resolveEnvChain(startDir, { env = process.env } = {}) {
   const targetDir = path.resolve(startDir);
   const brandRoot = findBrandRoot(targetDir);
-  // The company is named by the BRAND's config; when startDir IS a brand root
-  // (no targets/ walk above it), its own config names it. The layer is the
-  // company TREE's `.env`, named whether or not it exists: this resolves paths,
-  // and an `.env.<environment>` overlay (#586) derives from the base name, so a
-  // company that ships only an overlay still layers.
-  const company = resolveCompany(brandRoot || targetDir);
+  // The company is named by the BRAND's config; when startDir IS a brand root, its own
+  // config names it. The layer's `.env` path is named whether or not it exists, because
+  // the `.env.<environment>` overlay derives from it: a company that ships only an
+  // overlay still layers.
+  const company = resolveCompany(brandRoot || targetDir, undefined, { env });
 
   return {
     local: path.join(targetDir, ENV_FILE),
@@ -125,48 +98,53 @@ function resolveEnvChain(startDir) {
   };
 }
 
-// Key OWNERSHIP, remembered instead of inferred
-// ([#724](https://github.com/Omega-JS-Stack/omega/issues/724)). The no-override
-// rule below is what makes the shell win, but after a boot load EVERY key is
-// "already in process.env", so presence alone can no longer tell a shell value
-// from a file value — which is why a reload used to have to skip edits. Two
-// sets keep the answer: what process.env carried BEFORE this process read its
-// first file (shell-owned, forever), and what a file layer has put there since
-// (file-owned, the only keys reloadEnv may drop and re-read).
-let shellOwnedKeys = null;
-const fileOwnedKeys = new Set();
+// Key OWNERSHIP per env object, remembered because presence cannot answer it: after a boot
+// load EVERY key is "already set". `shell`, forever: what the object carried BEFORE its
+// first file was read. `file`: what a file layer has put there since, the only keys
+// reloadEnv may drop and re-read.
+const ownership = new WeakMap();
 
 /**
- * Record a key a file layer just delivered into process.env (#724).
+ * One env object's ownership record. The first ask fixes its `shell` set: no
+ * file was read into it yet, so whatever it carries came from outside.
  *
- * A key the shell brought stays shell-owned even if something deleted it and a
- * file layer then supplied it — reloadEnv must never rewrite one.
- *
- * @param {string} key
+ * @param {object} env
+ * @returns {{ shell: Set<string>, file: Set<string> }}
  */
-function markFileOwned(key) {
-  if (!shellOwnedKeys.has(key)) fileOwnedKeys.add(key);
+function ownedKeys(env) {
+  if (!ownership.has(env)) ownership.set(env, { shell: new Set(Object.keys(env)), file: new Set() });
+
+  return ownership.get(env);
 }
 
 /**
- * Load an ordered list of .env files (strongest first) with dotenv's
- * no-override semantics: keys already in process.env (the shell, or a
- * stronger file) always win, so load order = precedence. Null/missing
- * entries skip silently.
+ * Record a key a file layer just delivered into an env object.
  *
- * One rule on top of plain dotenv (dogfood friction #20): a file layer's
- * EMPTY value (`KEY=` / `KEY=""`) never claims the key — empty means
- * "documented here, value supplied by another layer", so a scaffolded
- * local .env full of placeholders can't shadow the brand root's real
- * values. Only the shell can deliberately set a key to empty.
+ * A key the shell brought stays shell-owned even if something deleted it and a
+ * file layer then supplied it: reloadEnv must never rewrite one.
  *
+ * @param {object} env
+ * @param {string} key
+ */
+function markFileOwned(env, key) {
+  const owned = ownedKeys(env);
+  if (!owned.shell.has(key)) owned.file.add(key);
+}
+
+/**
+ * Load an ordered list of .env files (strongest first) with dotenv's no-override
+ * semantics: keys already in the env object always win, so load order = precedence.
+ * A null or missing entry skips silently.
+ * One rule on top of plain dotenv: a file layer's EMPTY value (`KEY=""`) never claims the
+ * key, so a placeholder can't shadow a real value from another layer. Only the shell can
+ * deliberately set a key to empty.
  * @param {Array<string|null>} envPaths
+ * @param {object} [options] - `env`: the env object to load into (default `process.env`).
  * @returns {string[]} The files that existed and were loaded.
  */
-function loadEnvChain(envPaths) {
-  // The first chain load in the process fixes the shell-owned set: nothing here
-  // has read a file yet, so whatever process.env carries came from outside (#724)
-  if (shellOwnedKeys === null) shellOwnedKeys = new Set(Object.keys(process.env));
+function loadEnvChain(envPaths, { env = process.env } = {}) {
+  // Asked before any file is read, so the shell-owned set is fixed first
+  ownedKeys(env);
 
   const loaded = [];
 
@@ -175,9 +153,9 @@ function loadEnvChain(envPaths) {
 
     const parsed = parseEnvFile(envPath);
     for (const [key, value] of Object.entries(parsed)) {
-      if (value === '' || key in process.env) continue;
-      process.env[key] = value;
-      markFileOwned(key);
+      if (value === '' || key in env) continue;
+      env[key] = value;
+      markFileOwned(env, key);
     }
 
     loaded.push(envPath);
@@ -188,39 +166,28 @@ function loadEnvChain(envPaths) {
 
 /**
  * Load the .env cascade for a list of LAYER ROOTS, strongest root first: each
- * root's `.env` plus the `.env.<environment>` overlay that wins over it (#586).
+ * root's `.env` plus the `.env.<environment>` overlay that wins over it. The
+ * known-layers counterpart of loadEnv, for a walk that already knows its chain.
  *
- * The known-layers counterpart of loadEnv, which starts from a target dir and
- * DISCOVERS its chain. The manager's walks already know theirs — the brand
- * root, then the company root under it — and only need them loaded in order;
- * a null root (a standalone brand's missing company layer) skips.
- *
- * @param {Array<string|null>} roots - Layer roots, strongest first.
+ * @param {Array<string|null>} roots - Layer roots, strongest first; a null root skips.
  * @param {object} [options]
+ * @param {object} [options.env] - The env object to load into (default `process.env`).
  * @param {string} [options.environment] - The environment whose overlay applies
  *   (defaults to the running one).
  * @returns {string[]} The files that existed and were loaded.
  */
-function loadEnvRoots(roots, { environment = envEnvironment() } = {}) {
+function loadEnvRoots(roots, { env = process.env, environment = envEnvironment({ env }) } = {}) {
   // Strongest first, so a layer's overlay is offered before its own base
-  return loadEnvChain(roots.flatMap((root) => envLayerFiles(root && path.join(root, ENV_FILE), environment).reverse()));
+  return loadEnvChain(roots.flatMap((root) => envLayerFiles(root && path.join(root, ENV_FILE), environment).reverse()), { env });
 }
 
 /**
- * Apply the schema's `deliverAs` renames to a value map, in place — the ONE
- * place the rename lives ([#678](https://github.com/Omega-JS-Stack/omega/issues/678)).
+ * Apply the schema's `deliverAs` renames to a value map, in place: the ONE place the
+ * rename lives. The brand-level name (`GOOGLE_ANALYTICS_SECRET_WEB`) becomes the runtime
+ * name (`GOOGLE_ANALYTICS_SECRET`). A value already sitting under the delivered name WINS
+ * (the shell, or a human's explicit answer); the source name is consumed either way.
  *
- * Per entry that carries `deliverAs` and names `target`: the brand-level name
- * (`GOOGLE_ANALYTICS_SECRET_WEB`) becomes the runtime name
- * (`GOOGLE_ANALYTICS_SECRET`) — a target only ever sees the one it reads, so
- * the source name is consumed. A value already sitting under the delivered
- * name WINS (the shell, or a human's explicit answer); the source name is
- * consumed either way.
- *
- * Backend rides it through composeTargetEnv's dist/.env; every other target
- * rides it through loadEnv, which delivers into process.env at CLI boot.
- *
- * @param {Object<string, string>} values - Mutated in place (a parsed layer, or process.env).
+ * @param {Object<string, string>} values - Mutated in place (a parsed layer, or an env object).
  * @param {string} target - Target name ('backend', 'web', …).
  * @returns {string[]} The delivered names that were set.
  */
@@ -243,79 +210,61 @@ function applyDeliverAs(values, target) {
 }
 
 /**
- * Resolve + load the full .env cascade for a project dir:
- * shell > local .env > brand .env > company .env, each layer's
- * `.env.<environment>` overlay winning over its own `.env` (#586).
- *
- * Pass the caller's `target` and the schema's `deliverAs` renames land in
- * process.env too — the web/desktop/extension half of the delivery the
- * backend gets from composeTargetEnv's dist/.env. Without a target nothing is
- * renamed.
+ * Resolve + load the full .env cascade for a project dir: shell > local > brand >
+ * company, each layer's `.env.<environment>` overlay winning over its own `.env`.
  *
  * @param {string} startDir - See resolveEnvChain.
- * @param {object} [options]
- * @param {string} [options.target] - Target name ('web', 'desktop', …).
+ * @param {object} [options] - `env`: the env object to load into (default `process.env`).
+ * @param {string} [options.target] - Target name ('web', 'desktop', …): lands the schema's
+ *   `deliverAs` renames in that object too. Without it nothing is renamed.
  * @param {string} [options.environment] - The environment whose overlay applies
  *   (defaults to the running one).
  * @returns {{ chain: { local: string, brand: string|null, company: string|null }, loaded: string[] }}
  */
-function loadEnv(startDir, { target, environment = envEnvironment() } = {}) {
-  const chain = resolveEnvChain(startDir);
+function loadEnv(startDir, { target, env = process.env, environment = envEnvironment({ env }) } = {}) {
+  const chain = resolveEnvChain(startDir, { env });
   // Strongest first, so a layer's overlay is offered before its own base
   const files = ['local', 'brand', 'company']
     .flatMap((layer) => envLayerFiles(chain[layer], environment).reverse());
-  const loaded = loadEnvChain(files);
-  // A delivered name INHERITS its source key's ownership (#724): it carries a
-  // file layer's value under a second key, so it is normally file-owned too —
-  // otherwise an edited source value could not reach it. But the rename CONSUMES
-  // the source key, so once the shell exported that source name, the delivered
-  // name is the only place the shell's value still lives; calling it file-owned
-  // would let a reload drop it (gone when no file declares the source, replaced
-  // by the file's value when one does).
+  const loaded = loadEnvChain(files, { env });
+  // A delivered name INHERITS its source key's ownership, so it is normally file-owned and
+  // an edited source value reaches it. But the rename CONSUMES the source key: once the
+  // shell exported that name, the delivered one is the only place the shell's value still
+  // lives, and calling it file-owned would let a reload drop it.
   if (target) {
+    const owned = ownedKeys(env);
     const shellSourced = new Set(ENV_SCHEMA
-      .filter((entry) => entry.deliverAs && entry.targets.includes(target) && shellOwnedKeys.has(entry.name))
+      .filter((entry) => entry.deliverAs && entry.targets.includes(target) && owned.shell.has(entry.name))
       .map((entry) => entry.deliverAs));
 
-    for (const key of applyDeliverAs(process.env, target)) {
+    for (const key of applyDeliverAs(env, target)) {
       // Inheritance is the whole answer, so a shell-sourced delivery also CLEARS
       // a file-owned mark an earlier load left on that name
-      if (shellSourced.has(key)) fileOwnedKeys.delete(key);
-      else markFileOwned(key);
+      if (shellSourced.has(key)) owned.file.delete(key);
+      else markFileOwned(env, key);
     }
   }
   return { chain, loaded };
 }
 
 /**
- * Re-read the .env cascade for a project dir so EDITED file values land
- * ([#724](https://github.com/Omega-JS-Stack/omega/issues/724)) — the reload
- * half of loadEnv, same arguments, same answer.
- *
- * loadEnv alone cannot honor an edit: its no-override rule sees the key the
- * boot load put there and skips it. So this DROPS every file-owned key first —
- * the ones a file layer delivered, never one the shell brought — and then runs
- * the same load. Consequences, all of them the file being re-read rather than
- * merged onto the old set:
- *   - an EDITED value lands, and so does a NEW key;
- *   - a key DROPPED from the file is dropped from the process;
- *   - a SHELL-set key is untouched, whatever any file now says.
- *
- * It re-reads the chain it is GIVEN, so a process that loaded several projects'
- * cascades keeps only the reloaded one's file keys. The dev lanes' `.env`
- * watchers (#681) are the caller, and each watches its own single target.
+ * Re-read the .env cascade for a project dir so EDITED file values land. loadEnv alone
+ * cannot: its no-override rule skips the key the boot load put there. So this DROPS every
+ * file-owned key first, never one the shell brought, then runs the same load. It re-reads
+ * only the chain it is GIVEN: an env object that took several keeps the reloaded one's.
  *
  * @param {string} startDir - See resolveEnvChain.
- * @param {object} [options] - See loadEnv.
+ * @param {object} [options] - See loadEnv, `env` included.
  * @param {string} [options.target] - Target name ('web', 'desktop', …).
  * @param {string} [options.environment] - The environment whose overlay applies.
  * @returns {{ chain: { local: string, brand: string|null, company: string|null }, loaded: string[] }}
  */
-function reloadEnv(startDir, { target, environment = envEnvironment() } = {}) {
-  for (const key of fileOwnedKeys) delete process.env[key];
-  fileOwnedKeys.clear();
+function reloadEnv(startDir, { target, env = process.env, environment = envEnvironment({ env }) } = {}) {
+  const owned = ownedKeys(env);
+  for (const key of owned.file) delete env[key];
+  owned.file.clear();
 
-  return loadEnv(startDir, { target, environment });
+  return loadEnv(startDir, { target, env, environment });
 }
 
 /**
@@ -353,47 +302,19 @@ function deliveringEntry(key, target) {
 }
 
 /**
- * Compose the env a target's own artifact ships with
- * ([#678](https://github.com/Omega-JS-Stack/omega/issues/678)).
- *
- * FILES ONLY, never the shell: company .env ← brand .env ← target .env, the
- * same chain resolveEnvChain walks, strongest last. The brand root's .env is
- * the ONE file humans and the manager edit; a target's own .env is an optional
- * per-key override a human writes. Nothing here reads or writes process.env —
- * a build must produce the same artifact under any shell.
- *
- * Each layer is its `.env` plus the `.env.<environment>` overlay that wins over
- * it (#586), so ONE flat artifact ships for ONE environment: a deploy composes
- * base + production, the emulator base + development, a test lane base + testing
- * — and no other environment's file ever rides along.
- *
- * The two brand-side layers are FILTERED by the env schema (the only filter
- * there is): a key rides down when some entry claims it — by name or by
- * pattern — names this target, and sits in a file group. The TARGET layer
- * passes through unfiltered: placing a key in the target's own .env IS the
- * targeting. A key NO entry claims at all is the consumer's own
- * ([#835](https://github.com/Omega-JS-Stack/omega/issues/835)) and rides down
- * to every target: the schema never heard of it, so it names no target to be
- * filtered by, and a consumer who wants one on a single target has that
- * target's own .env. `deliverAs` renames on arrival in EVERY layer (the per-target GA4
- * secrets), so a human writing the brand-level name in the target's own .env
- * gets the one delivered key, overriding the brand's.
- *
- * An empty value never claims a key, the same rule loadEnvChain applies: empty
- * means "documented here, valued by another layer".
- *
- * @param {object} options
+ * Compose the env a target's own artifact ships with, from FILES ONLY: no value comes from
+ * `env`, because a build must produce the same artifact under any shell. The env schema
+ * filters the two brand-side layers, `deliverAs` renames in EVERY layer, and an empty value
+ * never claims a key: docs/shared/config.md § The env schema, `targets:`.
+ * @param {object} options - `env` names only the machine home and the running environment.
  * @param {string} options.targetDir - The target root (its .env is the local layer).
  * @param {string} options.target - Target name ('backend', 'web', …).
- * @param {string} [options.environment] - The environment whose overlay composes
- *   (defaults to the running one).
+ * @param {string} [options.environment] - The overlay's environment (default: the running one).
  * @returns {{ values: Object<string, string>, sources: Object<string, string> }}
- *   `sources` maps each delivered key to the layer it came from
- *   (`company`/`brand`/`target`) — an overlay reports as its own layer, for
- *   logging by key NAME only.
+ *   `sources` maps each key to its layer (`company`/`brand`/`target`), for logging by NAME.
  */
-function composeTargetEnv({ targetDir, target, environment = envEnvironment() }) {
-  const chain = resolveEnvChain(targetDir);
+function composeTargetEnv({ targetDir, target, env = process.env, environment = envEnvironment({ env }) }) {
+  const chain = resolveEnvChain(targetDir, { env });
   const values = {};
   const sources = {};
 
@@ -415,11 +336,9 @@ function composeTargetEnv({ targetDir, target, environment = envEnvironment() })
   for (const { file, layer, filtered } of files) {
     const claimed = {};
     for (const [key, value] of Object.entries(parseEnvFile(file))) {
-      // The filter is on DECLARED keys: an entry that does not name this
-      // target keeps its key home. A key the schema knows nothing about is the
-      // CONSUMER's own (#835), has no target of its own to be judged by, and
-      // rides down to every target; a consumer who wants one on a single
-      // target puts it in that target's .env, which passes unfiltered anyway.
+      // The filter is on DECLARED keys: an entry that does not name this target keeps its
+      // key home. A key the schema knows nothing about is the CONSUMER's own, names no
+      // target to be judged by, and rides down to every target.
       if (filtered && envSchemaEntry(key) && !deliveringEntry(key, target)) continue;
       claimed[key] = value;
     }

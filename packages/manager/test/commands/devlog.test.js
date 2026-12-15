@@ -6,7 +6,7 @@
  * resolution + dry-run path. No live GitHub or Ghostii calls.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, runOk, withEnv } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, runOk, ownEnv, changedEnvNames } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -15,7 +15,7 @@ const { recordBrand } = require('@omega.js/config');
 // The machine registry is per-machine state: this file's fixtures write into a
 // temp home, never the developer's ~/.omega. Tests that need their own
 // home still override it per test.
-require('@omega.js/devkit/test/temp-home');
+require('../lib/machine-floor.js');
 
 const { DEFAULTS } = require('../../src/config.js');
 const { loadBrand } = require('../../src/lib/brand.js');
@@ -71,6 +71,12 @@ function ghCommit(message, { login = 'ian', authorName = 'Ian' } = {}) {
     author: { login },
   };
 }
+
+/** runDevlog's deps on a brand with no commit to write about: every listing and probe returns []. */
+const EMPTY_WINDOW = {
+  githubApi: fakeApi([]),
+  generatePost: async () => { throw new Error('must not generate'); },
+};
 
 const FRESH = () => new Date(Date.now() - 60 * 60 * 1000).toISOString();
 const SINCE = () => new Date(Date.now() - 5 * 24 * 60 * 60 * 1000);
@@ -403,10 +409,7 @@ describe('devlog', () => {
     const tmp = mkTmp('omega-devlog-empty-');
     const brandRoot = stageBrandDir(tmp, 'alpha', { config: devlogConfig('alpha') });
 
-    const report = await runDevlog(brandRoot, {}, {
-      githubApi: fakeApi([]), // every listing/probe returns []
-      generatePost: async () => { throw new Error('must not generate'); },
-    });
+    const report = await runDevlog(brandRoot, {}, EMPTY_WINDOW);
 
     assert.deepStrictEqual(report, { published: false, commits: 0 });
   });
@@ -422,14 +425,32 @@ describe('devlog', () => {
     fs.writeFileSync(path.join(brandRoot, '.env.development'), 'DEVLOG_FIXTURE_KEY="from-the-development-overlay"\n');
     fs.writeFileSync(path.join(brandRoot, '.env.production'), 'DEVLOG_FIXTURE_KEY="from-the-production-overlay"\n');
 
-    await withEnv({ DEVLOG_FIXTURE_KEY: undefined, OMEGA_ENVIRONMENT: undefined, ENVIRONMENT: 'development' }, async () => {
-      await runDevlog(brandRoot, {}, {
-        githubApi: fakeApi([]),
-        generatePost: async () => { throw new Error('must not generate'); },
-      });
+    const env = ownEnv({ DEVLOG_FIXTURE_KEY: undefined, OMEGA_ENVIRONMENT: undefined, ENVIRONMENT: 'development' });
+    await runDevlog(brandRoot, { env }, EMPTY_WINDOW);
 
-      assert.strictEqual(process.env.DEVLOG_FIXTURE_KEY, 'from-the-production-overlay', 'the devlog lane pins production: a development shell never swaps the overlay');
-    });
+    assert.strictEqual(env.DEVLOG_FIXTURE_KEY, 'from-the-production-overlay', 'the devlog lane pins production: a development shell never swaps the overlay');
+  });
+
+  test('devlog: a run handed an env loads the brand\'s keys into it, and process.env holds what it held before', async () => {
+    const brandRoot = stageBrandDir(mkTmp('omega-devlog-own-env-'), 'alpha', { config: devlogConfig('alpha') });
+    fs.writeFileSync(path.join(brandRoot, '.env'), 'DEVLOG_OWN_ENV_KEY="from-the-brand"\n');
+    const before = { ...process.env };
+
+    const env = ownEnv();
+    await runDevlog(brandRoot, { env }, EMPTY_WINDOW);
+
+    assert.strictEqual(env.DEVLOG_OWN_ENV_KEY, 'from-the-brand');
+    assert.deepStrictEqual(changedEnvNames(before), []);
+  });
+
+  test('devlog: a run handed no env loads the brand\'s keys into process.env', async () => {
+    const brandRoot = stageBrandDir(mkTmp('omega-devlog-process-env-'), 'alpha', { config: devlogConfig('alpha') });
+    // Left in process.env by the run; no other case reads this name
+    fs.writeFileSync(path.join(brandRoot, '.env'), 'DEVLOG_PROCESS_ENV_KEY="from-the-brand"\n');
+
+    await runDevlog(brandRoot, {}, EMPTY_WINDOW);
+
+    assert.strictEqual(process.env.DEVLOG_PROCESS_ENV_KEY, 'from-the-brand');
   });
 
   test('devlog: --dry-run previews to the brand\'s .omega/devlog/', async () => {
@@ -471,16 +492,12 @@ describe('devlog', () => {
     fs.writeFileSync(path.join(companyBrandRoot, 'company', '.env'), 'DEVLOG_COMPANY_KEY="from-the-company"\nDEVLOG_SHARED_KEY="from-the-company"\n');
     fs.writeFileSync(path.join(brandRoot, '.env'), 'DEVLOG_SHARED_KEY="from-the-brand"\n');
 
-    await withEnv({ OMEGA_HOME: path.join(tmp, 'home'), DEVLOG_COMPANY_KEY: undefined, DEVLOG_SHARED_KEY: undefined }, async () => {
-      recordBrand({ id: 'fixture-co', root: companyBrandRoot, name: 'Fixture Co', url: 'https://fixture-co.test' });
+    const env = ownEnv({ OMEGA_HOME: path.join(tmp, 'home'), DEVLOG_COMPANY_KEY: undefined, DEVLOG_SHARED_KEY: undefined });
+    recordBrand({ id: 'fixture-co', root: companyBrandRoot, name: 'Fixture Co', url: 'https://fixture-co.test' }, { env });
 
-      await runDevlog(brandRoot, {}, {
-        githubApi: fakeApi([]),
-        generatePost: async () => { throw new Error('must not generate'); },
-      });
+    await runDevlog(brandRoot, { env }, EMPTY_WINDOW);
 
-      assert.strictEqual(process.env.DEVLOG_COMPANY_KEY, 'from-the-company', 'the company layer fills the gap');
-      assert.strictEqual(process.env.DEVLOG_SHARED_KEY, 'from-the-brand', 'the brand still wins over its company');
-    });
+    assert.strictEqual(env.DEVLOG_COMPANY_KEY, 'from-the-company', 'the company layer fills the gap');
+    assert.strictEqual(env.DEVLOG_SHARED_KEY, 'from-the-brand', 'the brand still wins over its company');
   });
 });

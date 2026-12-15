@@ -1,16 +1,6 @@
 /**
- * The brand's ONE version:
- * the brand root package.json is the master and every target follows it.
- * `omega bump` is the only writer; every framework's `omega deploy` refuses a
- * target whose number has drifted from the root's.
- *
- * What these tests hold it to:
- *   - a bump writes the root, EVERY target (one with no version gains one) and
- *     the brand lock's entries, at exact numbers;
- *   - a read changes no file, and a second read sees no drift;
- *   - the drift refusal names the target and the fix;
- *   - outside a brand there is nothing to compare, so the check is quiet;
- *   - a brand root with no version is a refusal naming the file and the fix.
+ * The brand's ONE version: the brand root package.json is the master, `omega bump`
+ * the only writer, and `omega deploy` refuses a target that drifted from it.
  *
  * Real files in a throwaway tree: nothing here is stubbed.
  */

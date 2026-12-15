@@ -1,14 +1,11 @@
 /**
  * Test: Firestore Security Rules - Notification Documents
- * Tests that security rules correctly protect notification data
  *
- * Contract (the doc id IS the push token — a high-entropy capability):
- * - get: anyone who knows the token (existence check before create; device re-check)
- * - list: DENIED for non-admins — tokens can never be harvested by query
- * - create: token field must equal the doc id; owner must be null (anonymous
- *   subscribe) or the caller's own uid — never someone else's
- * - update: token must equal the doc id AND stay immutable; owner may only
- *   become null or the caller's own uid
+ * Contract (the doc id IS the push token, so knowing it is the capability):
+ * - get: anyone who knows the token
+ * - list: DENIED for non-admins, so tokens can never be harvested by query
+ * - create, update: the token field equals the doc id, and the owner is null (an
+ *   anonymous subscribe) or the caller's own uid, never someone else's
  * - delete: admin only
  *
  * @see templates/firestore.framework.rules (compiled into dist/firestore.rules)

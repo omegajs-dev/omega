@@ -1,19 +1,13 @@
 #!/usr/bin/env node
 
 /**
- * @omega.js/backend MCP Server (Stdio Transport)
+ * The stdio MCP server: a running backend's routes as MCP tools (docs/backend/mcp.md).
  *
- * Exposes OMEGA Backend routes as MCP tools so Claude (or any MCP client)
- * can interact with a running @omega.js/backend instance — local or production.
+ *   npx omega mcp                    # admin with OMEGA_ADMIN_KEY, public-only without
+ *   npx omega mcp --token <api-key>  # user-level
  *
- * Usage:
- *   npx omega mcp                    # admin (uses OMEGA_ADMIN_KEY)
- *   npx omega mcp --token <api-key>  # user-level (uses API key)
- *   npx omega mcp                    # public-only (no OMEGA_ADMIN_KEY, no token)
- *
- * Environment variables:
- *   OMEGA_BACKEND_URL              - @omega.js/backend server URL (default: the classic hosting port on localhost)
- *   OMEGA_ADMIN_KEY  - Admin API key for authentication
+ * OMEGA_BACKEND_URL names the server; the default is the classic hosting port on
+ * localhost.
  */
 const { Server } = require('@modelcontextprotocol/sdk/server/index.js');
 const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
@@ -35,21 +29,23 @@ const DEFAULT_BASE_URL = `http://localhost:${CLASSIC_PORTS.hosting}`;
  * @param {string} options.adminKey - Admin API key
  * @param {string} options.userToken - User API key (for user-level connections)
  * @param {string} options.cwd - The staged dist/ directory (for consumer tool discovery)
+ * @param {object} [options.env] - The env object the server URL and the keys are read from (default `process.env`)
  */
 async function startServer(options) {
   options = options || {};
 
+  const { env = process.env } = options;
   const baseUrl = options.baseUrl
-    || process.env.OMEGA_BACKEND_URL
+    || env.OMEGA_BACKEND_URL
     || DEFAULT_BASE_URL;
   const adminKey = options.adminKey
-    || process.env.OMEGA_ADMIN_KEY
+    || env.OMEGA_ADMIN_KEY
     || '';
   const userToken = options.userToken || '';
 
   // Determine auth role
   const token = adminKey || userToken || '';
-  const authInfo = resolveAuthInfo(token);
+  const authInfo = resolveAuthInfo(token, { env });
 
   if (authInfo.role === 'public') {
     console.error('[@omega.js/backend:mcp] No key or token set. Only public tools will be available.');
@@ -73,7 +69,7 @@ async function startServer(options) {
   // Create the MCP server
   const server = new Server(
     {
-      name: 'omega-backend',
+      name: PACKAGE_JSON.name,
       version: PACKAGE_JSON.version,
     },
     {

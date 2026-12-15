@@ -1,11 +1,9 @@
 // Unit tests for src/logger.js — timestamped, tag-scoped console logger.
 
 const assert = require('node:assert/strict');
-const { describe, test, withEnv, captureConsole } = require('@omega.js/devkit/test');
-require('../lib/_sweep-temp.js');
+const { describe, test, ownEnv, captureConsole, writeTree } = require('@omega.js/devkit/test');
 const path = require('node:path');
 const chalk = require('chalk').default;
-const jetpack = require('fs-jetpack');
 const Logger = require('../../src/logger');
 const { stripAnsi } = require('../../src/attach-log-file');
 
@@ -14,6 +12,18 @@ function printed(t, method, fn) {
   const lines = captureConsole(t, [method]);
   fn();
   return stripAnsi(lines.at(-1));
+}
+
+// A logger factory that lives in a package of its own, `@omega.js/pretend`, two folders below its manifest.
+function pretendPackage() {
+  const root = writeTree({
+    'package.json': JSON.stringify({ name: '@omega.js/pretend' }),
+    'nested/deep/construct.js': [
+      `const Logger = require(${JSON.stringify(require.resolve('../../src/logger'))});`,
+      'module.exports = (name) => new Logger(name);',
+    ].join('\n'),
+  }, 'devkit-logger-');
+  return require(path.join(root, 'nested', 'deep', 'construct.js'));
 }
 
 describe('logger', () => {
@@ -34,31 +44,21 @@ describe('logger', () => {
   });
 
   test('the package segment comes from the CONSTRUCTING file\'s nearest package.json', (t) => {
-    const root = path.join(__dirname, '..', '..', '.temp', `logger-${process.pid}`);
-    const dir = jetpack.dir(path.join(root, 'nested', 'deep')).cwd();
-    jetpack.write(path.join(root, 'package.json'), { name: '@omega.js/pretend' });
-    jetpack.write(path.join(dir, 'construct.js'), [
-      `const Logger = require(${JSON.stringify(require.resolve('../../src/logger'))});`,
-      "module.exports = () => new Logger('watcher');",
-    ].join('\n'));
-
-    const logger = require(path.join(dir, 'construct.js'))();
+    const logger = pretendPackage()('watcher');
     const line = printed(t, 'log', () => logger.log('from a pretend package'));
     assert.match(line, /^\[\d{2}:\d{2}:\d{2}\] \[@omega\.js\/pretend:watcher\] /);
-
-    jetpack.remove(root);
   });
 
   test('derivation failure falls back to the devkit package segment', (t) => {
-    // No usable stack → no constructing file to walk up from.
+    const construct = pretendPackage();
+    // No frame in the stack, so no constructing file to walk up from. The limit
+    // is the whole process's alone, so it is put back.
     const originalLimit = Error.stackTraceLimit;
     Error.stackTraceLimit = 0;
-    const capture = t.mock.method(Error, 'captureStackTrace', () => {});
     let logger;
     try {
-      logger = new Logger('orphan');
+      logger = construct('orphan');
     } finally {
-      capture.mock.restore();
       Error.stackTraceLimit = originalLimit;
     }
     const line = printed(t, 'log', () => logger.log('still logs'));
@@ -84,11 +84,13 @@ describe('logger', () => {
   });
 
   test('debug() prints only while OMEGA_DEBUG is set, read live per line', (t) => {
-    const logger = new Logger('debug-scope');
+    const env = ownEnv(['OMEGA_DEBUG']);
+    const logger = new Logger('debug-scope', { env });
 
     const lines = captureConsole(t, ['debug']);
-    withEnv({ OMEGA_DEBUG: undefined }, () => logger.debug('hidden'));
-    withEnv({ OMEGA_DEBUG: '0' }, () => logger.debug('shown'));
+    logger.debug('hidden');
+    env.OMEGA_DEBUG = '0';
+    logger.debug('shown');
 
     assert.strictEqual(lines.length, 1);
     assert.match(stripAnsi(lines[0]), /^\[\d{2}:\d{2}:\d{2}\] \[@omega\.js\/devkit:debug-scope\] shown$/);

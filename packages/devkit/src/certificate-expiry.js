@@ -1,22 +1,10 @@
 /**
- * How long a signing certificate has left: the ONE expiry reader
- * ([#892](https://github.com/Omega-JS-Stack/omega/issues/892)).
- *
- * Two places used to parse `openssl x509 -enddate` with their own regex and
- * their own date math (the manager's `validateManualCertificate`, the desktop's
- * `validate-certs` provisioning-profile block), and neither could read a `.p12`
- * at all, so the walk that PRODUCES the signing material never said how long it
- * had left. One function answers for both container shapes:
- *
- *   .cer / .pem   openssl x509 -enddate           (openssl 3 auto-detects DER/PEM)
- *   .p12          openssl pkcs12 -nokeys + x509   (the cert half, then the same read)
+ * How long a signing certificate has left: the ONE expiry reader, for a `.cer`
+ * or `.pem` and for the cert half of a `.p12`.
  *
  * The password rides an env var (`-passin env:`), never argv and never a shell
- * string, exactly as the manager's export and the desktop's signing lookup pass
- * theirs.
- *
- * It THROWS on a file it cannot read: an unreadable certificate is not "zero
- * days left", it is a broken invariant the caller must report as its own error.
+ * string. It THROWS on a file it cannot read: an unreadable certificate is not
+ * "zero days left", and the caller reports it as its own error.
  */
 const { execFileSync } = require('node:child_process');
 const { extname } = require('node:path');
@@ -31,23 +19,21 @@ const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const EXPIRY_WARN_DAYS = 30;
 
 /**
- * The certificate half of a .p12, as PEM.
- *
- * Two openssl families answer differently: OpenSSL 3 needs `-legacy` for the
- * legacy-format containers the manager exports (macOS `security import` needs
- * that format), while stock macOS /usr/bin/openssl is LibreSSL, which rejects
- * the `-legacy` FLAG but reads legacy containers natively. A flag rejection is
- * retried without it; anything else is the caller's error.
+ * The certificate half of a .p12, as PEM. OpenSSL 3 needs `-legacy` for the containers the manager exports (macOS
+ * `security import` needs that format); stock macOS openssl is LibreSSL, which
+ * rejects the FLAG but reads them natively. So a rejected flag is retried without it.
  *
  * @param {string} filePath - Path to the .p12.
- * @param {string} password - Password that opens it.
+ * @param {object} options
+ * @param {string} options.password - Password that opens it.
+ * @param {object} options.env - The environment openssl runs in and is found on.
  * @returns {string} PEM text.
  */
-function p12Certificate(filePath, password) {
+function p12Certificate(filePath, { password, env }) {
   const run = (extra) => execFileSync(
     'openssl',
     ['pkcs12', ...extra, '-in', filePath, '-nokeys', '-passin', `env:${PASSWORD_ENV}`],
-    { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, [PASSWORD_ENV]: password } },
+    { encoding: 'utf8', stdio: 'pipe', env: { ...env, [PASSWORD_ENV]: password } },
   );
 
   try {
@@ -62,15 +48,15 @@ function p12Certificate(filePath, password) {
 
 /**
  * When a certificate expires, and how many days that is from now.
- *
  * @param {string} filePath - A .cer, .pem or .p12 on disk.
  * @param {object} [options]
  * @param {string} [options.password] - The .p12 password (ignored for a .cer/.pem).
+ * @param {object} [options.env] - The environment openssl runs in and is found on (default: process.env).
  * @returns {{ expiresAt: Date, daysLeft: number }} `daysLeft` is negative for an
  *   expired certificate.
  * @throws {Error} When the file is missing, unopenable, or carries no date.
  */
-function certificateExpiry(filePath, { password = '' } = {}) {
+function certificateExpiry(filePath, { password = '', env = process.env } = {}) {
   if (!filePath || !jetpack.exists(filePath)) {
     throw new Error(`certificateExpiry: no file at ${filePath}`);
   }
@@ -83,11 +69,13 @@ function certificateExpiry(filePath, { password = '' } = {}) {
       ? execFileSync('openssl', ['x509', '-enddate', '-noout'], {
         encoding: 'utf8',
         stdio: 'pipe',
-        input: p12Certificate(filePath, password),
+        input: p12Certificate(filePath, { password, env }),
+        env,
       })
       : execFileSync('openssl', ['x509', '-enddate', '-noout', '-in', filePath], {
         encoding: 'utf8',
         stdio: 'pipe',
+        env,
       });
   } catch (error) {
     throw new Error(`certificateExpiry: could not read ${filePath}: ${error.message}`);

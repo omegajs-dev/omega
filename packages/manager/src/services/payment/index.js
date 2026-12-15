@@ -1,30 +1,13 @@
 /**
- * Payment service — reconciles the brand's payment providers to
- * payment.products: Stripe (account settings, products + prices, webhook,
- * plus manual-guidance Radar/dispute checks), PayPal (catalog products +
- * billing plans, webhook), and Chargebee (item family → items → item prices,
- * webhook). Product IDs are written back to omega.json5
- * (payment.products[id=…] — comment-preserving) and mirrored in state.
+ * Payment service: reconciles the brand's Stripe, PayPal and Chargebee to
+ * payment.products, and asks for the Coinbase Commerce key.
  *
- * Coinbase Commerce (crypto, #642) reconciles NOTHING — no catalog, no webhook
- * API — so it has no operations and no client; its whole surface here is the
- * credential ask, gated on payment.providers.coinbase.enabled.
+ * A provider with missing credentials is asked for (lib/provider-setup.js), else
+ * skipped per operation with a dim note; the service only skips when NO provider
+ * is configured.
  *
- * Auth is per provider, from config + the brand .env:
- *   - Stripe:    STRIPE_SECRET_KEY
- *   - PayPal:    payment.providers.paypal.clientId + PAYPAL_CLIENT_SECRET
- *   - Chargebee: payment.providers.chargebee.site + CHARGEBEE_API_KEY
- *   - Coinbase:  COINBASE_COMMERCE_API_KEY (no public half at all)
- * When an enabled provider's credentials are missing, interactive runs
- * offer the setup flow (lib/provider-setup.js — dashboard browser open,
- * public keys land in omega.json5, secrets in the brand .env); otherwise
- * the provider is skipped per-operation with a dim note. The service only
- * skips when NO provider is configured. The webhook operations additionally
- * need OMEGA_WEBHOOK_KEY, which the setup MINTS through the shared contract
- * (it is OMEGA's own key, #635) rather than asking anyone for.
- *
- * --provider=stripe|paypal|chargebee|coinbase narrows the run to one provider's
- * operations (omega-manager's flag, unchanged).
+ * --provider=stripe|paypal|chargebee|coinbase narrows the run to one provider.
+ * Operations, keys and gotchas: docs/manager/payment.md.
  */
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 
@@ -60,57 +43,48 @@ module.exports.run = createServiceRunner({
     }
     const wanted = (name) => !providerFilter || providerFilter === name;
 
-    // Resolve each provider; when an enabled one is missing credentials,
-    // interactive runs offer the setup flow (which lands them in
-    // omega.json5 + the brand .env + process.env) before giving up.
-    // Unconfigured ones stay null and their operations print a dim note.
-    // Tests inject fake clients via context.stripeApi / paypalApi /
-    // chargebeeApi (injected clients never trigger the flow).
+    // Read again after each ask: the setup flow lands the keys in the in-memory
+    // config and the run's env. An unconfigured provider stays null, and its
+    // operations print a dim note. An injected test client never triggers the ask.
     const providers = () => context.brandConfig.payment.providers || {};
+    const { env = process.env } = context.options || {};
 
     let stripeApi = null;
     if (wanted('stripe') && providers().stripe !== false) {
-      if (!context.stripeApi && (!process.env.STRIPE_SECRET_KEY || !providers().stripe?.publishableKey)) {
+      if (!context.stripeApi && (!env.STRIPE_SECRET_KEY || !providers().stripe?.publishableKey)) {
         await providerSetupFlow(context, 'stripe');
       }
       if (providers().stripe !== false) {
         stripeApi = context.stripeApi
-          || (process.env.STRIPE_SECRET_KEY ? new StripeAPI(process.env.STRIPE_SECRET_KEY) : null);
+          || (env.STRIPE_SECRET_KEY ? new StripeAPI(env.STRIPE_SECRET_KEY) : null);
       }
     }
 
     let paypalApi = null;
     if (wanted('paypal') && providers().paypal !== false) {
-      if (!context.paypalApi && (!providers().paypal?.clientId || !process.env.PAYPAL_CLIENT_SECRET)) {
+      if (!context.paypalApi && (!providers().paypal?.clientId || !env.PAYPAL_CLIENT_SECRET)) {
         await providerSetupFlow(context, 'paypal');
       }
       const clientId = providers().paypal !== false ? providers().paypal?.clientId : null;
       paypalApi = context.paypalApi
-        || (clientId && process.env.PAYPAL_CLIENT_SECRET ? new PayPalAPI(clientId, process.env.PAYPAL_CLIENT_SECRET) : null);
+        || (clientId && env.PAYPAL_CLIENT_SECRET ? new PayPalAPI(clientId, env.PAYPAL_CLIENT_SECRET) : null);
     }
 
     let chargebeeApi = null;
     if (wanted('chargebee') && providers().chargebee !== false) {
-      if (!context.chargebeeApi && (!providers().chargebee?.site || !process.env.CHARGEBEE_API_KEY)) {
+      if (!context.chargebeeApi && (!providers().chargebee?.site || !env.CHARGEBEE_API_KEY)) {
         await providerSetupFlow(context, 'chargebee');
       }
       const site = providers().chargebee !== false ? providers().chargebee?.site : null;
       chargebeeApi = context.chargebeeApi
-        || (site && process.env.CHARGEBEE_API_KEY ? new ChargebeeAPI(site, process.env.CHARGEBEE_API_KEY) : null);
+        || (site && env.CHARGEBEE_API_KEY ? new ChargebeeAPI(site, env.CHARGEBEE_API_KEY) : null);
     }
 
-    // Coinbase Commerce (crypto, [#642](https://github.com/Omega-JS-Stack/omega/issues/642))
-    // has NO operations and therefore no API client: a charge is created ad hoc
-    // at checkout, there is no product catalog to reconcile, and the webhook
-    // endpoint is set by hand in its dashboard (the API manages none). Its whole
-    // manage-time surface is the CREDENTIAL, so the shared setup contract asks
-    // for it right here (#608) and nothing below reads it.
-    //
-    // Gated on the provider being switched ON, because `enabled` IS the whole
-    // switch for this one (there is no public datum to gate on — the API key is
-    // the entire credential): a brand that never turned crypto on is never asked
-    // for a key it has no use for.
-    if (wanted('coinbase') && providers().coinbase?.enabled === true && !process.env.COINBASE_COMMERCE_API_KEY) {
+    // Coinbase Commerce has NO operations: no product catalog, and no API for its
+    // webhook. Asking for the key is all there is, and nothing below reads it.
+    // Gated on `enabled`, the whole switch of a provider with no public half: a
+    // brand that never turned crypto on is never asked.
+    if (wanted('coinbase') && providers().coinbase?.enabled === true && !env.COINBASE_COMMERCE_API_KEY) {
       await providerSetupFlow(context, 'coinbase');
     }
 

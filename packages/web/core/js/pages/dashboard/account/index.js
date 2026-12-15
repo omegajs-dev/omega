@@ -19,12 +19,10 @@ import { event } from '__main_assets__/js/libs/analytics.js';
 // Module
 export default () => {
   return new Promise(async function (resolve) {
-    // Warm the backend the moment the page loads: every section here acts
-    // through it — the billing portal, a plan switch, a cancel, a refund, an
-    // API key, a data request, the delete — and each of those is one click on a
-    // function that may be cold. Fire-and-forget and unauthenticated: the
-    // backend answers a wakeup before it loads a route or authenticates
-    // ([#644](https://github.com/Omega-JS-Stack/omega/issues/644)).
+    // Warm the backend the moment the page loads: every section here acts through
+    // it, and each click would land on a function that may be cold.
+    // Fire-and-forget and unauthenticated: the backend answers a wakeup before it
+    // loads a route or authenticates.
     omega.request(WAKEUP_ROUTE, { wakeup: true });
 
     // Initialize when DOM is ready
@@ -94,12 +92,9 @@ async function initializeAccount() {
     }
   });
 
-  // Setup auth listener. Dev-testing subscription states = sign in as a
-  // seeded emulator persona (email + TEST_ACCOUNT_PASSWORD) — the old
-  // ?_dev_subscription= mock fixtures are gone (N6). The page carries NO dev
-  // control of its own (#343): the referrals and the sessions a persona shows
-  // are the ones the backend seeded onto it, so the palette's persona
-  // dropdown is the whole affordance.
+  // Setup auth listener. The page carries NO dev control of its own: to test a
+  // subscription state, sign in as a seeded emulator persona from the dev
+  // palette. What it shows is what the backend seeded.
   omega.auth.listen({}, async (state) => {
     console.log('Auth state with account data:', state);
 

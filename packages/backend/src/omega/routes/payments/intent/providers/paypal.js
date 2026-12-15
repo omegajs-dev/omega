@@ -2,15 +2,13 @@
  * PayPal intent provider
  * Creates PayPal subscriptions (Billing API) and one-time orders (Orders API v2)
  */
+const { instanceEnv } = require('../../../../libraries/env.js');
 const { chargeableAmount } = require('../../../../libraries/payment/discount-codes.js');
 
 module.exports = {
   /**
    * Create a PayPal payment intent (subscription or one-time order)
-   *
-   * @param {object} options
-   * @param {string} options.uid - User's UID
-   * @param {string} options.orderId - Internal order ID
+   * @param {object} options - Also the user's `uid`, our `orderId` and the request's `ctx`
    * @param {object} options.product - Full product object from config
    * @param {string} options.productId - Product ID from config (e.g., 'premium')
    * @param {string} options.frequency - 'monthly' or 'annually' (subscriptions only)
@@ -18,7 +16,6 @@ module.exports = {
    * @param {object} options.discount - Validated discount result, or null (comes off the first charge on both paths)
    * @param {string} options.confirmationUrl - Success redirect URL
    * @param {string} options.cancelUrl - Cancel redirect URL
-   * @param {object} options.ctx - Assistant instance for logging
    * @returns {object} { id, url, raw }
    */
   async createIntent({ uid, orderId, product, productId, frequency, trial, discount, confirmationUrl, cancelUrl, ctx }) {
@@ -38,16 +35,14 @@ module.exports = {
  * Create a PayPal subscription via the Billing Subscriptions API
  */
 async function createSubscriptionIntent({ uid, orderId, product, productId, frequency, trial, discount, confirmationUrl, cancelUrl, ctx, PayPalLib }) {
+  const env = instanceEnv(ctx.omega);
+
   // Whether this buyer is actually granted the trial, by the same rule the
   // confirmation URL quotes the total with in routes/payments/intent/post.js
   const takingTrial = !!(trial && product.trial?.days);
 
-  // What the customer is charged TODAY: a free trial charges nothing (the plan's
-  // own trial cycle does that, and no setup fee rides beside it), otherwise a
-  // validated code comes off the first cycle — and a code that covers the whole
-  // period is refused there rather than sent as a $0.00 setup fee PayPal will
-  // not take ([#786](https://github.com/Omega-JS-Stack/omega/issues/786)) —
-  // computed FIRST, so that refusal lands before PayPal is called at all.
+  // What the customer is charged TODAY. Computed FIRST, so a code that covers the whole
+  // period (PayPal takes no $0.00 setup fee) is refused before PayPal is called at all.
   const listPrice = product.prices?.[frequency];
   const firstCharge = takingTrial
     ? 0
@@ -57,7 +52,7 @@ async function createSubscriptionIntent({ uid, orderId, product, productId, freq
   // matches by interval + amount + trial-cycle presence). A trial is a property
   // of the PLAN on PayPal, so which TWIN this resolves to is what grants or
   // withholds the free cycle ([#761](https://github.com/Omega-JS-Stack/omega/issues/761)).
-  const planId = await PayPalLib.resolvePlanId(product, frequency, takingTrial);
+  const planId = await PayPalLib.resolvePlanId(product, frequency, takingTrial, { env });
 
   ctx.log(`PayPal subscription: planId=${planId}, uid=${uid}, trial=${takingTrial}, trialDays=${product.trial?.days || 'none'}`);
 
@@ -74,37 +69,14 @@ async function createSubscriptionIntent({ uid, orderId, product, productId, freq
     },
   };
 
-  // When billing starts, and what starts it: a discounted first period, or the
-  // plan's own trial cycle (trials live on the plan, not on this call). Neither
-  // arm firing means no `start_time` at all, which is PayPal's own "start now".
-  //
-  // A trial-configured product is no longer carved out of the discount, and
-  // nothing nudges `start_time` to "skip" a trial any more: the plan resolved
-  // above is the TWIN matching what this buyer was granted, so a returning buyer
-  // skipping the trial is on a plan with no free cycle on it, and deferring its
-  // start defers a PAID period. The old nudge skipped nothing — the free cycle
-  // was on the plan either way, which is the whole of
-  // [#761](https://github.com/Omega-JS-Stack/omega/issues/761).
+  // No `start_time` means PayPal's own "start now". Never set one to skip a trial: the
+  // plan resolved above already matches what this buyer was granted, so moving the
+  // start only defers a PAID period.
   if (!takingTrial && firstCharge < listPrice) {
-    // PayPal's Subscriptions API has no coupon object, and the plan the manager
-    // created carries ONE infinite REGULAR cycle (the trial twin carries a TRIAL
-    // cycle ahead of it, but a discounted checkout is never on that twin), so
-    // neither shape the create call offers can discount only the first payment:
-    // `plan.billing_cycles`
-    // overrides a cycle by `sequence` (it carries no tenure_type or frequency,
-    // so it cannot ADD a cheaper first one) and re-pricing that single cycle
-    // would ride every renewal with it, while pricing a TRIAL cycle at the
-    // discount would make a PAYING subscriber read as trialing everywhere the
-    // backend asks — `resolveTrial()` in libraries/payment/providers/paypal.js
-    // calls any TRIAL cycle a claimed trial, which revokes access the moment
-    // they cancel and makes the winback offer refuse them.
-    //
-    // So the discounted first period is charged at approval as the plan
-    // override's SETUP FEE, and the plan's own cycles are told to start one
-    // period later: the customer pays the discounted amount today, PayPal bills
-    // the plan's list price from the next period on, and the renewal price the
-    // account carries stays the config price — the `duration: 'once'` semantics
-    // every other provider gives ([#759](https://github.com/Omega-JS-Stack/omega/issues/759)).
+    // PayPal has no coupon object, so the discounted first period is charged today as the
+    // plan's SETUP FEE and the plan's own cycles start one period later. Never price a
+    // TRIAL cycle at the discount instead: `resolveTrial()` would read a PAYING customer as
+    // trialing (docs/backend/payment-system.md § Discounts and the first charge).
     subscriptionParams.start_time = nextPeriodStart(frequency).toISOString();
     subscriptionParams.plan = {
       payment_preferences: {
@@ -129,6 +101,7 @@ async function createSubscriptionIntent({ uid, orderId, product, productId, freq
 
   // Create the subscription
   const subscription = await PayPalLib.request('/v1/billing/subscriptions', {
+    env,
     method: 'POST',
     body: JSON.stringify(subscriptionParams),
   });
@@ -187,14 +160,9 @@ async function createOneTimeIntent({ uid, orderId, product, productId, discount,
     throw new Error(`No one-time price configured for ${product.id}`);
   }
 
-  // A v2 Order is a price WE compute: PayPal has no coupon object on it, and
-  // nothing on its hosted page to apply one, so a code the route validated has
-  // to come off here. Leaving it out charged the full price while the
-  // confirmation page, which discounts the same way in
-  // routes/payments/intent/post.js, quoted the discounted one
-  // ([#758](https://github.com/Omega-JS-Stack/omega/issues/758)). A code that
-  // covers the whole price is refused before the order is created: a v2 Order
-  // has no zero amount ([#786](https://github.com/Omega-JS-Stack/omega/issues/786)).
+  // A v2 Order has no coupon object, so a validated code has to come off the price here,
+  // or the buyer pays in full while the confirmation page quotes the discounted amount.
+  // A code that covers the whole price is refused: a v2 Order has no zero amount.
   const amount = chargeableAmount(listPrice, discount, { provider: 'paypal' });
 
   const brandName = ctx.omega?.config?.brand?.name || product.name || productId;
@@ -223,6 +191,7 @@ async function createOneTimeIntent({ uid, orderId, product, productId, discount,
   };
 
   const order = await PayPalLib.request('/v2/checkout/orders', {
+    env: instanceEnv(ctx.omega),
     method: 'POST',
     body: JSON.stringify(orderParams),
   });

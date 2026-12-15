@@ -29,11 +29,9 @@ const SURFACES = ['core', 'defaults', 'themes', 'scaffold'];
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'bootstrap']);
 const SCAN_EXTENSIONS = new Set(['.html', '.md', '.liquid', '.json', '.json5', '.txt', '.xml', '.js']);
 
-// The census is src/config-sections.js's `templateReads` — the SAME one the
-// engine's build guard and `omega migrate`'s rule 24 run. One home, so
-// this lane and a consumer's build can never disagree about what a read is: a
-// hostname, a filename, a fenced code sample and a `{% raw %}` body are not
-// reads on any of the three.
+// The census is src/config-sections.js's `templateReads`, the SAME one the
+// engine's build guard and `omega migrate`'s rule 24 run, so this lane and a
+// consumer's build can never disagree about what a read is.
 
 function walk(dir) {
   const files = [];

@@ -49,15 +49,17 @@ function productImage(brandConfig) {
  * @param {Object} brandConfig - Merged brand config
  * @param {string} provider - 'stripe' | 'paypal' | 'chargebee'
  * @param {string} [brandId] - Included as &brand= (chargebee only)
+ * @param {Object} [options]
+ * @param {Object} [options.env] - The env object holding the key (default `process.env`)
  * @returns {string} Webhook URL, on the brand's `apiAddress`
  * @throws {Error} When the brand url derives no API address
  */
-function buildWebhookUrl(brandConfig, provider, brandId) {
+function buildWebhookUrl(brandConfig, provider, brandId, { env = process.env } = {}) {
   const api = apiAddress(brandConfig.brand.url, brandConfig.cloud?.config?.projectId);
   if (!api) {
     throw new Error(`brand.url ${brandConfig.brand.url} derives no API address for the ${provider} webhook: a default Pages host needs cloud.config.projectId`);
   }
-  const key = process.env.OMEGA_WEBHOOK_KEY;
+  const key = env.OMEGA_WEBHOOK_KEY;
   const brandParam = brandId ? `&brand=${brandId}` : '';
 
   return `${api}/omega/payments/webhook?provider=${provider}${brandParam}&key=${key}`;

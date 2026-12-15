@@ -8,18 +8,12 @@ const MAX_RETRIES = 5;
 const SWEEP_LIMIT = 100;
 
 /**
- * Failed payment webhook retry cron job
+ * Failed payment webhook retry cron job. The webhook route answers the provider 200 as
+ * soon as the event is stored, so a doc the trigger marked `failed` is never delivered
+ * again. This flips it back to `pending`, which the trigger picks up; its staleness and
+ * previously-completed guards make a second pass a no-op, never a second email.
  *
- * The webhook route answers the provider 200 the moment the event is stored, so a
- * doc the onWrite trigger marked `failed` is never delivered again: a transient fault
- * (a provider API blip, a lost Firestore write) drops the payment silently.
- *
- * This flips those docs back to `pending`, which is exactly what the trigger picks
- * up. Reprocessing is safe — the trigger's staleness guard and its previously-completed
- * guard make a second pass a no-op rather than a second charge or a second email.
- *
- * At the ceiling the doc is dead-lettered ONCE, loudly, and left alone: something
- * permanent is wrong with it and it needs a human, not another pass.
+ * At the ceiling the doc is dead-lettered ONCE, loudly, and left for a human.
  */
 export default async ({ ctx, omega, context }) => {
   const admin = omega.firebase.admin;

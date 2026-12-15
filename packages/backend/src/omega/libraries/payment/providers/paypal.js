@@ -1,7 +1,7 @@
 const powertools = require('node-powertools');
 const fetchFailure = require('../fetch-failure.js');
 const assertRefundLinkage = require('../refund-linkage.js');
-const env = require('../../env.js');
+const { envReader, instanceEnv } = require('../../env.js');
 // The one Omega instance, read at call time: this module first loads while
 // index.js is still evaluating (a circular require), when its export is not whole yet
 const instance = () => require('../../../index.js');
@@ -19,10 +19,34 @@ const FREQUENCY_TO_INTERVAL = { annually: 'YEAR', monthly: 'MONTH', weekly: 'WEE
 const LIVE_URL = 'https://api-m.paypal.com';
 const SANDBOX_URL = 'https://api-m.sandbox.paypal.com';
 
-// Cached access token, expiry, and resolved base URL
-let cachedToken = null;
-let tokenExpiresAt = 0;
-let resolvedBaseUrl = null;
+// The session of each env object: its access token, expiry, and resolved base URL
+const sessions = new WeakMap();
+
+/**
+ * The session kept for an env object, empty before its first auth
+ * @param {object} env - The env object the client secret is read from
+ * @returns {{ token: string|null, expiresAt: number, baseUrl: string|null }}
+ */
+function sessionOf(env) {
+  if (!sessions.has(env)) {
+    sessions.set(env, { token: null, expiresAt: 0, baseUrl: null });
+  }
+
+  return sessions.get(env);
+}
+
+/**
+ * Keep an auth's token on its session until it expires
+ * @param {object} session - The session, from sessionOf()
+ * @param {object} result - PayPal's token answer
+ * @returns {string} The access token
+ */
+function keepToken(session, result) {
+  session.token = result.access_token;
+  session.expiresAt = Date.now() + (result.expires_in * 1000);
+
+  return session.token;
+}
 
 /**
  * Try to authenticate against a specific PayPal endpoint
@@ -59,22 +83,26 @@ const PayPal = {
   /**
    * Initialize or return a PayPal access token
    * Tries both live and sandbox endpoints in parallel on first auth
+   * @param {object} [options]
+   * @param {object} [options.env] - The env object the secret is read from (default `process.env`)
    * @returns {Promise<string>} Access token
    */
-  async init() {
-    // A keyless deploy runs no live payments (#320) — before the token, and
+  async init({ env = process.env } = {}) {
+    // A keyless deploy runs no live payments: asked before the token, and
     // before the cache below can hand one back
-    assertLicensedPayments('PayPal');
+    assertLicensedPayments('PayPal', { env });
+
+    const session = sessionOf(env);
 
     // Return cached token if still valid (with 60s buffer)
-    if (cachedToken && Date.now() < tokenExpiresAt - 60000) {
-      return cachedToken;
+    if (session.token && Date.now() < session.expiresAt - 60000) {
+      return session.token;
     }
 
     // The client id is PUBLIC (every checkout page ships it), so config is its
-    // one home and this reads it straight (#893); the secret half stays in .env
+    // one home and this reads it straight; the secret half stays in .env
     const clientId = instance().config?.payment?.providers?.paypal?.clientId;
-    const clientSecret = env.get('PAYPAL_CLIENT_SECRET');
+    const clientSecret = envReader({ env }).get('PAYPAL_CLIENT_SECRET');
 
     if (!clientId) {
       throw new Error('payment.providers.paypal.clientId is required in config/omega.json5');
@@ -87,52 +115,41 @@ const PayPal = {
     const auth = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
 
     // First auth — try both endpoints in parallel to detect environment
-    if (!resolvedBaseUrl) {
-      const [liveResult, sandboxResult] = await Promise.all([
+    if (!session.baseUrl) {
+      const [live, sandbox] = await Promise.all([
         tryAuth(auth, LIVE_URL),
         tryAuth(auth, SANDBOX_URL),
       ]);
 
-      if (liveResult) {
-        resolvedBaseUrl = LIVE_URL;
-        cachedToken = liveResult.access_token;
-        tokenExpiresAt = Date.now() + (liveResult.expires_in * 1000);
-        return cachedToken;
-      }
-
-      if (sandboxResult) {
-        resolvedBaseUrl = SANDBOX_URL;
-        cachedToken = sandboxResult.access_token;
-        tokenExpiresAt = Date.now() + (sandboxResult.expires_in * 1000);
-        return cachedToken;
+      if (live || sandbox) {
+        session.baseUrl = live ? LIVE_URL : SANDBOX_URL;
+        return keepToken(session, live || sandbox);
       }
 
       throw new Error('PayPal auth failed on both live and sandbox — check your client ID and secret');
     }
 
     // Subsequent auths — use the resolved endpoint
-    const result = await tryAuth(auth, resolvedBaseUrl);
+    const result = await tryAuth(auth, session.baseUrl);
 
     if (!result) {
-      throw new Error(`PayPal auth failed (${resolvedBaseUrl})`);
+      throw new Error(`PayPal auth failed (${session.baseUrl})`);
     }
 
-    cachedToken = result.access_token;
-    tokenExpiresAt = Date.now() + (result.expires_in * 1000);
-
-    return cachedToken;
+    return keepToken(session, result);
   },
 
   /**
    * Make an authenticated PayPal API request
    * @param {string} endpoint - API path (e.g., '/v1/billing/subscriptions/I-xxx')
-   * @param {object} options - fetch options (method, body, etc.)
+   * @param {object} [options] - fetch options (method, body, etc.)
+   * @param {object} [options.env] - The env object init() reads the secret from (default `process.env`); never sent on
    * @returns {Promise<object>} Parsed JSON response
    */
-  async request(endpoint, options = {}) {
-    const token = await this.init();
+  async request(endpoint, { env = process.env, ...options } = {}) {
+    const token = await this.init({ env });
 
-    const response = await fetch(`${resolvedBaseUrl}${endpoint}`, {
+    const response = await fetch(`${sessionOf(env).baseUrl}${endpoint}`, {
       ...options,
       headers: {
         'Authorization': `Bearer ${token}`,
@@ -157,27 +174,27 @@ const PayPal = {
   },
 
   /**
-   * Fetch the latest resource from PayPal's API
-   * PayPal's answer is the only trusted source — a lookup that fails throws the
-   * classified failure ([../fetch-failure.js](../fetch-failure.js)) instead of
-   * degrading to the webhook payload
+   * Fetch the latest resource from PayPal's API; a lookup that fails throws the
+   * classified failure ([../fetch-failure.js](../fetch-failure.js))
    *
    * For orders: captures the payment first (moves funds), then returns the captured order
    *
    * @param {string} resourceType - 'subscription', 'order', or 'sale'
    * @param {string} resourceId - PayPal resource ID (e.g., 'I-xxx', an order ID, or a sale ID)
-   * @param {object} context - Additional context (e.g., { config })
+   * @param {object} context - Additional context ({ ctx }: the ctx's instance names the env)
    * @returns {object} Full PayPal resource object
    */
   async fetchResource(resourceType, resourceId, context) {
+    const env = instanceEnv(context?.ctx?.omega);
+
     try {
       if (resourceType === 'subscription') {
-        const sub = await this.request(`/v1/billing/subscriptions/${resourceId}`);
+        const sub = await this.request(`/v1/billing/subscriptions/${resourceId}`, { env });
 
         // Fetch the plan to get product_id (subscription doesn't include it)
         if (sub.plan_id) {
           try {
-            const plan = await this.request(`/v1/billing/plans/${sub.plan_id}`);
+            const plan = await this.request(`/v1/billing/plans/${sub.plan_id}`, { env });
             sub._plan = plan;
           } catch (e) {
             // Plan fetch failed — continue without it
@@ -189,11 +206,7 @@ const PayPal = {
 
       if (resourceType === 'order') {
         // Capture the order to move funds, then return the captured state
-        const captured = await this.request(`/v2/checkout/orders/${resourceId}/capture`, {
-          method: 'POST',
-        });
-
-        return captured;
+        return await this.request(`/v2/checkout/orders/${resourceId}/capture`, { env, method: 'POST' });
       }
 
       if (resourceType === 'capture') {
@@ -201,16 +214,14 @@ const PayPal = {
         // framework's own v2 Orders flow carries our custom_id directly, so
         // there is nothing to fold — one read is the whole answer
         // ([#240](https://github.com/Omega-JS-Stack/omega/issues/240)).
-        return await this.request(`/v2/payments/captures/${resourceId}`);
+        return await this.request(`/v2/payments/captures/${resourceId}`, { env });
       }
 
       if (resourceType === 'sale') {
         // The refund of a one-time purchase names the SALE it reversed. A v1 sale
-        // carries the money and the payment behind it, never our custom_id — the
-        // parent payment's transaction is the only place uid/orderId/productId
-        // live, so fold it onto the sale the way the subscription case folds its
-        // plan ([#224](https://github.com/Omega-JS-Stack/omega/issues/224)).
-        const sale = await this.request(`/v1/payments/sale/${resourceId}`);
+        // can lack our custom_id, and then the parent payment's transaction is the
+        // only place uid/orderId/productId live, so fold it onto the sale.
+        const sale = await this.request(`/v1/payments/sale/${resourceId}`, { env });
 
         // v1 sometimes spells the field `custom` — normalize before deciding a
         // second read is needed, so identifiers already in hand are never dropped
@@ -220,7 +231,7 @@ const PayPal = {
 
         if (!sale.custom_id && sale.parent_payment) {
           try {
-            const payment = await this.request(`/v1/payments/payment/${sale.parent_payment}`);
+            const payment = await this.request(`/v1/payments/payment/${sale.parent_payment}`, { env });
             const transaction = payment.transactions?.[0];
             const custom = transaction?.custom_id || transaction?.custom || null;
 
@@ -359,25 +370,18 @@ const PayPal = {
   },
 
   /**
-   * Resolve a PayPal plan ID from product config at runtime
-   * Fetches plans for the PayPal product ID and matches by interval + amount +
-   * TRIAL-cycle presence — the manager's own matching rule
+   * Resolve a PayPal plan ID by interval + amount + TRIAL-cycle presence, the
+   * manager's own matching rule. PayPal puts a trial on the PLAN, so a product with
+   * trial days has twin plans per interval, and `trial` picks between them.
    *
-   * PayPal puts a trial on the PLAN, never on the subscribe call, so a product
-   * with trial days carries a TWIN pair per interval: one with the TRIAL cycle
-   * and one without. `trial` picks between them, which is the only way a buyer
-   * who is not owed a trial gets a plan with no free cycle on it
-   * ([#761](https://github.com/Omega-JS-Stack/omega/issues/761)). A trial
-   * product whose skip-trial twin has not been minted yet (the manager walk has
-   * not run since) throws rather than falling back to the trial twin — the fix
-   * is a manage run, never a free period nobody granted.
-   *
+   * A missing twin throws, never falls back to the trial one: the fix is a manage run.
    * @param {object} product - Product from config
    * @param {string} frequency - 'monthly', 'annually', etc.
    * @param {boolean} [trial=false] - Whether this checkout is taking the trial
+   * @param {object} [options.env] - The env object init() reads the secret from (default `process.env`)
    * @returns {Promise<string>} PayPal plan ID
    */
-  async resolvePlanId(product, frequency, trial = false) {
+  async resolvePlanId(product, frequency, trial = false, { env = process.env } = {}) {
     if (product.archived) {
       throw new Error(`Product ${product.id} is archived`);
     }
@@ -397,6 +401,7 @@ const PayPal = {
     // Fetch plans with full details (Prefer header includes billing_cycles in list response)
     // TODO: Paginate — page_size=20 only returns first page. Fine for now (each product has ~2-4 plans in 1:1 model) but will break if a product ever accumulates >20 plans.
     const response = await this.request(`/v1/billing/plans?product_id=${paypalProductId}&page_size=20&total_required=true`, {
+      env,
       headers: { 'Prefer': 'return=representation' },
     });
     const plans = response.plans || [];
@@ -469,22 +474,9 @@ const PayPal = {
   /**
    * What a PayPal refund actually moved, read back from PayPal's own refund record
    *
-   * The resource already in hand is no use here: it is the sale or the capture the
-   * refund reversed — the ORIGINAL payment, whose amount is the purchase price and
-   * not the refund's, which is simply wrong for a partial refund. And the amounts
-   * used to come from the webhook envelope, so a payload naming an inflated total
-   * wrote that number onto the order and into the customer's refund email
-   * ([#510](https://github.com/Omega-JS-Stack/omega/issues/510)).
-   *
-   * So the refund is fetched by its OWN id — the one the parser keeps beside the
-   * resourceId it reassigned to the sale/capture — and only the id comes from the
-   * event, the same trust level as the resourceId every lookup here starts from.
-   * v2 capture refunds read at `/v2/payments/refunds/{id}`; v1 sale refunds (both
-   * the one-time and the subscription path) at `/v1/payments/refund/{id}`.
-   *
-   * The record that answers has to point BACK at the sale or capture the event
-   * named, or it is another order's refund and the event is refused
-   * ([../refund-linkage.js](../refund-linkage.js)).
+   * Only the refund id comes from the event, never an amount. The sale or capture in
+   * hand is the ORIGINAL payment, so its amount is wrong for a partial refund.
+   * The record must link back to it ([../refund-linkage.js](../refund-linkage.js)).
    *
    * @param {object} resource - The resource the refund reversed, as PayPal answered for it (the record it must link back to)
    * @param {object} [options] - { refundId, eventType, resourceType, raw, ctx }
@@ -514,19 +506,14 @@ const PayPal = {
     let refund;
 
     try {
-      refund = await this.request(endpoint);
+      refund = await this.request(endpoint, { env: instanceEnv(options.ctx?.omega) });
     } catch (e) {
       throw fetchFailure(e, { provider: 'paypal', fn: 'getRefundDetails', resourceType: 'refund', resourceId: refundId });
     }
 
     // The refund is a SECOND record, keyed by an id the payload chose: without a
     // link back to the sale or capture this event is about, an unrelated refund
-    // from the same account would have booked its amount onto this order
-    // ([#532](https://github.com/Omega-JS-Stack/omega/issues/532)). PayPal writes
-    // that link both ways round — a v1 refund names its `sale_id`, a v2 refund
-    // links `up` to its capture. A refund of a SUBSCRIPTION's sale names the sale,
-    // never the billing agreement the event resolved to, so there is nothing to
-    // compare and the linkage helper says so out loud.
+    // from the same account would book its amount onto this order.
     assertRefundLinkage({
       provider: 'paypal',
       refundType: 'refund',
@@ -539,11 +526,7 @@ const PayPal = {
     });
 
     return {
-      // v1 spells the amount `total`/`currency`, v2 spells it
-      // `value`/`currency_code` — a v2 capture refund read only the v1
-      // spelling and landed a null amount on the order record and the
-      // customer's refund email
-      // ([#240](https://github.com/Omega-JS-Stack/omega/issues/240)).
+      // v1 spells the amount `total`/`currency`, v2 spells it `value`/`currency_code`
       amount: refund?.amount?.total || refund?.amount?.value || refund?.total_refunded_amount?.value || null,
       currency: refund?.amount?.currency || refund?.amount?.currency_code || 'USD',
       reason: refund?.reason_code || null,
@@ -647,16 +630,10 @@ function parseCustomId(customId) {
 /**
  * Is this subscription still INSIDE its free trial?
  *
- * The trial WINDOW is the answer, not the payment record: conversion happens at
- * the trial's end, so a subscription whose trial end is still ahead of it cannot
- * have converted, whatever money has changed hands. A plan carrying a setup fee
- * charges one on day zero, and reading that fee as a paid billing period is what
- * made a cancelled trial look like a paid term with time left on it
- * ([#267](https://github.com/Omega-JS-Stack/omega/issues/267)).
- *
- * A trial with no computable end (no `start_time`) reads FALSE — this decides
- * whether access is revoked, and missing data must never be the thing that
- * revokes it.
+ * The trial WINDOW is the answer, not the payment record: a plan with a setup fee
+ * charges on day zero, and that fee is not a paid billing period.
+ * A trial with no computable end (no `start_time`) reads FALSE: this decides whether
+ * access is revoked, and missing data must never revoke it.
  *
  * @param {object} raw - Raw PayPal subscription (with _plan attached)
  * @returns {boolean}
@@ -715,8 +692,7 @@ function calculatePeriodEnd(raw) {
 
 /**
  * Map PayPal subscription status to unified status
- *
- * | PayPal Status    | Unified Status |
+ * | PayPal Status   | Unified Status |
  * |------------------|----------------|
  * | ACTIVE           | active         |
  * | SUSPENDED        | suspended      |

@@ -1,20 +1,14 @@
 /**
  * Test: the admin publish writes to the DEPLOY branch and dispatches there.
  *
- * CI only ever builds `omega-deploy`,
- * where the last local deploy left the framework tarballs, the rewritten
- * manifests and the lockfile. So an admin publish that committed the post to
- * the default branch and dispatched THAT branch built nothing on a brand
- * running local (unpublished) framework packages: the runner's install hit a
- * `file:` spec naming a folder on the developer's machine. Both halves move
- * here: the write goes to both branches, and the dispatch names the deploy one.
+ * CI only ever builds `omega-deploy`, where the last local deploy left the framework
+ * tarballs and the rewritten manifests. On the default branch the runner's install would
+ * hit a `file:` spec naming a folder on the developer's machine, so the write goes to
+ * both branches and the dispatch names the deploy one.
  *
- * All THREE writers are pinned, because the admin routes write repo content
- * three ways: the post CREATE (a Git Trees commit carrying the article and its
- * images), the post EDIT and the content route (contents-API file writes).
- *
- * Offline by construction: Octokit is a recorder, `fetch` is stubbed for the
- * dispatch, and the branch name is read from devkit rather than typed.
+ * All THREE writers are pinned: the post CREATE (a Git Trees commit), the post EDIT and
+ * the content route (contents-API writes). Offline: Octokit is a recorder and `fetch`
+ * is stubbed.
  */
 const dispatchDeploy = require('../../../../dist/omega/routes/admin/post/dispatch-deploy.js');
 const { commitAll } = require('../../../../dist/omega/routes/admin/post/commit-all.js');
@@ -22,10 +16,10 @@ const { uploadPost } = require('../../../../dist/omega/routes/admin/post/upload-
 const { uploadContent } = require('../../../../dist/omega/routes/admin/repo/content/upload-content.js');
 const { SNAPSHOT_REF } = require('../../../../dist/vendor/devkit/deploy.js');
 const assert = require('node:assert/strict');
-const { describe, test, withEnv } = require('@omega.js/backend/test');
+const { describe, test, applyEnv } = require('@omega.js/backend/test');
+const { ownOmega, ownContext } = require('../../../lib/_own-omega.js');
 
-/** A ctx that records what the route said. */
-const recordingCtx = (said) => ({ log: (line) => said.push(String(line)), warn: (line) => said.push(String(line)) });
+applyEnv({ GH_TOKEN: 'fixture-dispatch-token' });
 
 /**
  * An Octokit double: every write recorded, the ONE branch-exists read
@@ -92,13 +86,13 @@ function octokitDouble({ deployBranch = true, held = {}, refStatus = 404 } = {})
   };
 }
 
-/** Run `body` with a stubbed global fetch and a GH_TOKEN, then put both back. */
+/** Run `body` with a stubbed global fetch, then put it back. */
 async function offline(body, fetchFn) {
   const savedFetch = globalThis.fetch;
   globalThis.fetch = fetchFn || (async () => ({ status: 204, text: async () => '' }));
 
   try {
-    return await withEnv({ GH_TOKEN: 'fixture-dispatch-token' }, body);
+    return await body();
   } finally {
     globalThis.fetch = savedFetch;
   }
@@ -107,11 +101,11 @@ async function offline(body, fetchFn) {
 describe('admin publish: both branches written, the deploy branch dispatched', () => {
   test('dispatch: the ref is the DEPLOY branch, never the default one', async () => {
     const requests = [];
-    const said = [];
+    const { ctx, logs: said } = ownContext(ownOmega());
     const { octokit } = octokitDouble();
 
     const settings = await offline(
-      () => dispatchDeploy(recordingCtx(said), octokit, {
+      () => dispatchDeploy(ctx, octokit, {
         deploy: true, target: 'web', githubUser: 'acme', githubRepo: 'acme-omega',
       }),
       async (url, init) => { requests.push({ url, body: JSON.parse(init.body) }); return { status: 204, text: async () => '' }; },
@@ -124,11 +118,11 @@ describe('admin publish: both branches written, the deploy branch dispatched', (
 
   test('dispatch: no deploy branch yet is a LOUD failure, never a build of main', async () => {
     const requests = [];
-    const said = [];
+    const { ctx, logs: said } = ownContext(ownOmega());
     const { octokit } = octokitDouble({ deployBranch: false });
 
     const settings = await offline(
-      () => dispatchDeploy(recordingCtx(said), octokit, {
+      () => dispatchDeploy(ctx, octokit, {
         deploy: true, target: 'web', githubUser: 'acme', githubRepo: 'acme-omega',
       }),
       async (url) => { requests.push(url); return { status: 204, text: async () => '' }; },
@@ -140,11 +134,11 @@ describe('admin publish: both branches written, the deploy branch dispatched', (
   });
 
   test('the POST write lands on the default branch AND the deploy branch', async () => {
-    const said = [];
+    const { ctx, logs: said } = ownContext(ownOmega());
     const { octokit, writes } = octokitDouble({ held: { [`${SNAPSHOT_REF}:web/src/_posts/2026/post.md`]: 'sha-on-deploy' } });
     const settings = { githubUser: 'acme', githubRepo: 'acme-omega', body: 'The body.' };
 
-    await uploadPost(recordingCtx(said), octokit, settings, {
+    await uploadPost(ctx, octokit, settings, {
       path: 'web/src/_posts/2026/post.md',
       sha: 'sha-on-default',
       frontmatter: 'title: Post',
@@ -162,13 +156,13 @@ describe('admin publish: both branches written, the deploy branch dispatched', (
   });
 
   test('the CONTENT write lands on the default branch AND the deploy branch', async () => {
-    const said = [];
+    const { ctx, logs: said } = ownContext(ownOmega());
     const { octokit, writes } = octokitDouble();
     const settings = {
       githubUser: 'acme', githubRepo: 'acme-omega', repoPath: 'web/src/_data/x.json', content: '{"a":1}',
     };
 
-    await uploadContent(recordingCtx(said), octokit, settings);
+    await uploadContent(ctx, octokit, settings);
 
     assert.strictEqual(writes.length, 2, `both branches were written, got ${writes.length}`);
     assert.strictEqual(writes[0].branch, 'default');
@@ -180,7 +174,7 @@ describe('admin publish: both branches written, the deploy branch dispatched', (
   // The CREATE route commits the article AND its images in ONE Git Trees
   // commit, so it reaches the deploy branch as a tree, not a file write.
   test('the CREATE commit lands on the default branch AND the deploy branch, reusing its blobs', async () => {
-    const said = [];
+    const { ctx, logs: said } = ownContext(ownOmega());
     const { octokit, git } = octokitDouble();
     const settings = { githubUser: 'acme', githubRepo: 'acme-omega' };
     const files = [
@@ -188,7 +182,7 @@ describe('admin publish: both branches written, the deploy branch dispatched', (
       { path: 'web/src/_posts/2026/2026-09-14-post.md', content: 'cG9zdA==', encoding: 'base64' },
     ];
 
-    await commitAll(recordingCtx(said), octokit, settings, files);
+    await commitAll(ctx, octokit, settings, files);
 
     assert.strictEqual(git.blobs.length, 2, `one blob per file, uploaded ONCE for both branches, got ${git.blobs.length}`);
     assert.strictEqual(git.refs.length, 2, 'two refs moved');
@@ -206,11 +200,11 @@ describe('admin publish: both branches written, the deploy branch dispatched', (
   });
 
   test('no deploy branch: the CREATE commit stays on the default branch and says so', async () => {
-    const said = [];
+    const { ctx, logs: said } = ownContext(ownOmega());
     const { octokit, git } = octokitDouble({ deployBranch: false });
     const settings = { githubUser: 'acme', githubRepo: 'acme-omega' };
 
-    await commitAll(recordingCtx(said), octokit, settings, [
+    await commitAll(ctx, octokit, settings, [
       { path: 'web/src/_posts/2026/2026-09-14-post.md', content: 'cG9zdA==', encoding: 'base64' },
     ]);
 
@@ -225,13 +219,13 @@ describe('admin publish: both branches written, the deploy branch dispatched', (
   // answers 401, and swallowing that would land the post on the default
   // branch alone with a warning naming the wrong fix.
   test('a 401 on the deploy-branch read PROPAGATES, never reads as no branch', async () => {
-    const said = [];
+    const { ctx, logs: said } = ownContext(ownOmega());
     const { octokit, writes } = octokitDouble({ deployBranch: false, refStatus: 401 });
     const settings = { githubUser: 'acme', githubRepo: 'acme-omega', body: 'The body.' };
     let thrown = null;
 
     try {
-      await uploadPost(recordingCtx(said), octokit, settings, {
+      await uploadPost(ctx, octokit, settings, {
         path: 'web/src/_posts/2026/post.md', sha: 'sha-on-default', frontmatter: 'title: Post',
       });
     } catch (error) {
@@ -245,11 +239,11 @@ describe('admin publish: both branches written, the deploy branch dispatched', (
   });
 
   test('no deploy branch: the write lands on the default branch alone and says so', async () => {
-    const said = [];
+    const { ctx, logs: said } = ownContext(ownOmega());
     const { octokit, writes } = octokitDouble({ deployBranch: false });
     const settings = { githubUser: 'acme', githubRepo: 'acme-omega', body: 'The body.' };
 
-    await uploadPost(recordingCtx(said), octokit, settings, {
+    await uploadPost(ctx, octokit, settings, {
       path: 'web/src/_posts/2026/post.md', sha: 'sha-on-default', frontmatter: 'title: Post',
     });
 

@@ -16,6 +16,7 @@ const sharp = require('sharp');
 const images = require('../../../../dist/omega/routes/admin/post/images.js');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/backend/test');
+const { ownOmega, ownContext } = require('../../../lib/_own-omega.js');
 
 const { resizeImage, IMAGE_MAX_DIMENSION, IMAGE_JPEG_QUALITY } = images;
 
@@ -38,15 +39,7 @@ async function makeJpeg(width, height) {
   return filepath;
 }
 
-// Minimal ctx stub — resizeImage only uses omega.require + log.
-function makeAssistant() {
-  return {
-    log: () => {},
-    omega: {
-      require: (mod) => require(mod),
-    },
-  };
-}
+const { ctx } = ownContext(ownOmega());
 
 describe('routes/admin/post/images.resizeImage', () => {
   // ─── Constants exposed ───
@@ -61,7 +54,7 @@ describe('routes/admin/post/images.resizeImage', () => {
     const filepath = await makeJpeg(800, 600);
     const sizeBefore = jetpack.inspect(filepath).size;
 
-    const result = await resizeImage(makeAssistant(), filepath);
+    const result = await resizeImage(ctx, filepath);
 
     assert.strictEqual(result.resized, false, 'Small image should not be resized');
     assert.strictEqual(result.width, 800, 'Width should be reported as-is');
@@ -76,7 +69,7 @@ describe('routes/admin/post/images.resizeImage', () => {
   test('image-exactly-at-max-passes-through', async () => {
     const filepath = await makeJpeg(IMAGE_MAX_DIMENSION, 1000);
 
-    const result = await resizeImage(makeAssistant(), filepath);
+    const result = await resizeImage(ctx, filepath);
 
     assert.strictEqual(result.resized, false, 'Image exactly at the limit should not be resized');
     assert.strictEqual(result.width, IMAGE_MAX_DIMENSION, 'Width unchanged');
@@ -89,7 +82,7 @@ describe('routes/admin/post/images.resizeImage', () => {
     // 8000x4000 landscape → long edge is width → clamp to 2048, height scales to 1024
     const filepath = await makeJpeg(8000, 4000);
 
-    const result = await resizeImage(makeAssistant(), filepath);
+    const result = await resizeImage(ctx, filepath);
 
     assert.strictEqual(result.resized, true, 'Oversized landscape should be resized');
     assert.strictEqual(result.width, IMAGE_MAX_DIMENSION, 'Width clamped to IMAGE_MAX_DIMENSION');
@@ -108,7 +101,7 @@ describe('routes/admin/post/images.resizeImage', () => {
     // 4000x8000 portrait → long edge is height → clamp to 2048, width scales to 1024
     const filepath = await makeJpeg(4000, 8000);
 
-    const result = await resizeImage(makeAssistant(), filepath);
+    const result = await resizeImage(ctx, filepath);
 
     assert.strictEqual(result.resized, true, 'Oversized portrait should be resized');
     assert.strictEqual(result.width, IMAGE_MAX_DIMENSION / 2, 'Width scaled proportionally');
@@ -123,7 +116,7 @@ describe('routes/admin/post/images.resizeImage', () => {
     const filepath = await makeJpeg(16384, 10576);
     const sizeBefore = jetpack.inspect(filepath).size;
 
-    const result = await resizeImage(makeAssistant(), filepath);
+    const result = await resizeImage(ctx, filepath);
 
     assert.strictEqual(result.resized, true, 'Huge image should be resized');
     assert.strictEqual(result.width, IMAGE_MAX_DIMENSION, 'Long edge clamped to IMAGE_MAX_DIMENSION');
@@ -141,7 +134,7 @@ describe('routes/admin/post/images.resizeImage', () => {
   test('square-oversized-is-resized-to-square', async () => {
     const filepath = await makeJpeg(8000, 8000);
 
-    const result = await resizeImage(makeAssistant(), filepath);
+    const result = await resizeImage(ctx, filepath);
 
     assert.strictEqual(result.resized, true, 'Oversized square should be resized');
     assert.strictEqual(result.width, IMAGE_MAX_DIMENSION, 'Width clamped');

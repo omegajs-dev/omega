@@ -1,19 +1,11 @@
 /**
- * Language flag aliases for the client-side switcher (#129).
+ * Language flag aliases for the client-side switcher, which renders in the
+ * BROWSER from the page's hreflang tags: `assets/icons/flags/lang/<code>.svg`
+ * means a row needs only its code and no language-to-country map of its own.
  *
- * The retired footer dropdown drew its flags at BUILD time, through the core
- * flag set and the language→country map. The switcher renders in the BROWSER
- * from the page's own hreflang tags, so no build-time lookup can run for it —
- * but the flag set already ships:
- * emitIcons copies `core/icons/` wholesale, so `core/icons/flags/us.svg` lands
- * at `assets/icons/flags/us.svg` in every build and dev boot.
- *
- * This pass writes LANGUAGE-named copies into their own namespace,
- * `assets/icons/flags/lang/<code>.svg`, so a browser row needs only its hreflang
- * code and carries no map of its own. The map stays template-kit's — the one
- * home. The namespace is not cosmetic: language codes and country codes share
- * a space (`ar` is Arabic AND Argentina, `ca` is Catalan AND Canada), so
- * writing aliases beside the country set would overwrite real flags.
+ * The `lang/` namespace is load-bearing: language and country codes share a space
+ * (`ar` is Arabic AND Argentina), so aliases beside the country set would
+ * overwrite real flags.
  */
 const fs = require('node:fs');
 const path = require('node:path');

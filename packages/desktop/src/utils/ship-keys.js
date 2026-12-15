@@ -18,11 +18,7 @@ const logger = build.logger('ship-keys');
  * @returns {Array<object>} The ship plan (what this brand ships).
  * @throws {Error} Naming every missing key, its declaration, and the walk.
  */
-function assertShipKeys(options) {
-  options = options || {};
-
-  const config = options.config || build.getConfig();
-  const env = options.env || process.env;
+function assertShipKeys({ env = process.env, config = build.getConfig({ env }) } = {}) {
   const plan = shipPlan(config, 'desktop');
 
   const missing = missingEnvKeys(config, env, { target: 'desktop', verb: 'publish' });

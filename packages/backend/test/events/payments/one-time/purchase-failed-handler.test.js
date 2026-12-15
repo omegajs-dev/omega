@@ -6,40 +6,36 @@
  * unlike `checkout-declined` the failure reaches the customer only through
  * this handler.
  *
- * Called directly, and the email library is RECORDED rather than run, for the
+ * Called directly on a real instance, its mail run up to the capture, for the
  * same reasons its purchase-refunded twin is.
  */
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../../dist/omega/events/firestore/payments-webhooks/transitions/one-time/purchase-failed.js'));
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { ownMailer } = require('../../../lib/_own-omega.js');
 
 const ORDER_ID = '5544-3322-1100';
 
-function context(logs, sent) {
-  return {
+/** Run the handler over the failed order; answers its log lines, what it mailed and how each mail ended. */
+async function runHandler() {
+  const { ctx, logs, sent, statuses } = ownMailer();
+
+  await handler({
     before: null,
     after: { product: { id: 'credits-100', name: '100 Credits' }, status: 'failed' },
     order: { id: ORDER_ID, type: 'one-time', unified: { product: { id: 'credits-100' }, payment: { price: 9.99 } } },
     uid: '_test-purchase-failed-uid',
     userDoc: { auth: { uid: '_test-purchase-failed-uid', email: 'buyer@test.dev' } },
-    ctx: {
-      log: (line) => logs.push(line),
-      error: (line) => logs.push(line),
-      email: { send: async (payload) => { sent.push(payload); return { status: 'sent' }; } },
-      omega: {
-        config: { brand: { name: 'Test Brand' } },
-      },
-    },
-  };
+    ctx,
+  });
+
+  return { logs, sent, ended: await statuses() };
 }
 
 describe('One-time purchase-failed handler', () => {
   test('records-the-order-that-failed', async () => {
-    const logs = [];
-
-    await handler(context(logs, []));
-
+    const { logs } = await runHandler();
     const line = logs.find((entry) => entry.includes('one-time/purchase-failed'));
 
     assert.ok(line, `The handler should log the transition, got: ${logs.join(' | ')}`);
@@ -47,11 +43,10 @@ describe('One-time purchase-failed handler', () => {
   });
 
   test('sends-the-failed-payment-email-the-subscription-twin-sends', async () => {
-    const sent = [];
-
-    await handler(context([], sent));
+    const { sent, ended } = await runHandler();
 
     assert.strictEqual(sent.length, 1, `A failed purchase owes the customer exactly one email, got ${sent.length}`);
+    assert.deepStrictEqual(ended, ['captured'], 'It builds and renders whole');
 
     const email = sent[0];
 

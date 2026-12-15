@@ -1,17 +1,10 @@
 /**
- * The fresh brand-template clone, end to end.
+ * The fresh brand-template clone, end to end. It installs only @omega.js/manager,
+ * which depends on @omega.js/backend, so npm's hoist can put the BACKEND's file
+ * behind `node_modules/.bin/omega`: `npx omega onboard` must reach the manager anyway.
  *
- * The report: clone `Omega-JS-Stack/brand-template` (a README and nothing
- * else), `npm i --save-dev @omega.js/manager`, run the template's own
- * `npx omega onboard`, and the BACKEND's CLI answered `Unknown command`. The
- * manager depends on @omega.js/backend, so npm's hoist put the backend's file
- * behind `node_modules/.bin/omega`, and the dispatcher's contextless lane ran
- * the host it found there instead of the installed manager.
- *
- * Real files, real process: the bin file npm would link, the manager package as
- * it really ships, and the clone's own cwd. Both packages run from their built
- * dist/ here (that is what a published install carries), so a monorepo checkout
- * needs its `npm run prepare` before this case is meaningful.
+ * Real files, real process. Both packages run from their built dist/ here, so a
+ * monorepo checkout needs its `npm run prepare` before this case is meaningful.
  */
 const assert = require('node:assert/strict');
 const { describe, test, writeLinkedTree, run, describeRun } = require('@omega.js/devkit/test');

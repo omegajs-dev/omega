@@ -50,10 +50,11 @@ const NO_MATCH_EXIT_CODE = 3;
 /**
  * The exit code a no-match run ends on, given its environment.
  *
- * @param {object} [env] - The environment to read (defaults to process.env)
+ * @param {object} [options]
+ * @param {object} [options.env] - The environment to read (default: process.env)
  * @returns {number} NO_MATCH_EXIT_CODE inside a brand-root fan-out, else 1
  */
-function noMatchExitCode(env = process.env) {
+function noMatchExitCode({ env = process.env } = {}) {
   return env[FANOUT_ENV] ? NO_MATCH_EXIT_CODE : 1;
 }
 

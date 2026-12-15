@@ -1,15 +1,9 @@
 // Optional consumer extension hook, called AFTER @omega.js/desktop's built-in macOS
-// notarization has already run. No-op by default.
+// notarization has already run, with the full electron-builder afterSign context.
+// Use it to archive or upload the notarized .app, or to send a notification.
 //
-// Use this for: custom stapling, archiving the notarized .app, notifications, uploading the
-// notarized artifact to a secondary location.
-//
-// Receives the full electron-builder afterSign context.
-//
-// IMPORTANT: This file is NOT the notarization entrypoint. @omega.js/desktop's electron-builder integration
-// uses its own internal notarize hook as the afterSign entrypoint, then calls into this file
-// as a final step. You can never accidentally break notarization by editing this. At worst,
-// a thrown error here fails the build loudly.
+// This file is NOT the notarization entrypoint, so an edit here can never break
+// notarization. At worst, a thrown error fails the build loudly.
 
 export default async (context) => {
   // No-op by default. Add your post-notarize logic here.

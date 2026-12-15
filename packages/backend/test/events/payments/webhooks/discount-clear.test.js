@@ -1,22 +1,13 @@
 /**
  * Test: a persisted discount belongs to the subscription it was applied to.
  *
- * The winback claim writes `users/{uid}.subscription.discount` and nothing ever
- * cleared it. The unified webhook write carries no discount key at all, so the
- * merge PRESERVES the node forever, and a customer who churns and resubscribes
- * carried `source: 'winback'` into the new subscription, where the billing
- * card's pitch gate reads it as "already claimed" and silently never offers the
- * save again, though the backend would grant a fresh one.
+ * The webhook's merge write carries no discount key, so an old winback claim would ride
+ * into a new subscription, where the billing card reads `source: 'winback'` as already
+ * claimed and never offers the save again. The claim stamps the subscription it
+ * discounted (`discount.resourceId`), and a webhook for a DIFFERENT one clears it.
  *
- * The claim stamps the subscription it discounted (`discount.resourceId`), so
- * the pipeline can tell the two apart: a webhook for a DIFFERENT subscription is
- * a new subscription, and a new subscription is a clean slate.
- *
- * Plain-node control-flow test (no emulator, no network): the real trigger runs
- * against the shared in-memory Firestore stand-in, which is what lets one test
- * start from an exact prior account state (a live claim stamped with a
- * subscription that is already gone) without minting a persona and a payment
- * history per permutation.
+ * The real trigger runs on the emulator, over a project of the run's own seeded with an
+ * exact prior account state (_webhook-harness.js).
  */
 const { runTrigger } = require('../../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');

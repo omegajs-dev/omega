@@ -2,19 +2,10 @@ const crypto = require('crypto');
 const { FieldValue } = require('firebase-admin/firestore');
 const { REFRESH_TIMEOUT_MS } = require('./_grant.js');
 
-// ============================================================================
-// The refresh lease ([#783](https://github.com/Omega-JS-Stack/omega/issues/783))
-//
-// A backend never runs as one process: Cloud Functions scales to as many
-// instances as the traffic asks for, and two of them refreshing the SAME user's
-// SAME provider at once spend a one-time refresh token twice (Twitch rotates
-// its own on every use). The loser's exchange is refused and the token it stores
-// is dead. A per-process lock cannot see the other instance; Firestore can, so
-// the lease is a NOTE ON THE RECORD, taken in a transaction.
-//
-// It lives beside the route helpers rather than inside post.js so `delete` can
-// take the same lease later — revoking under a running refresh is the same race.
-// ============================================================================
+// The refresh lease. Two instances refreshing the SAME account at once would spend a
+// one-time refresh token twice, and a per-process lock cannot see the other instance, so
+// the lease is a NOTE ON THE RECORD, taken in a Firestore transaction
+// (docs/backend/connections.md § Concurrent refreshes).
 
 // A lease older than this is STALE and anybody may take it: an instance that
 // crashed mid-refresh (or was evicted) never runs its own clear, and a record
@@ -25,14 +16,9 @@ const LEASE_TTL_SECONDS = 30;
 const LEASE_POLL_MS = 500;
 const LEASE_WAIT_MS = 10000;
 
-// The lease has to OUTLIVE the call it protects. The winner holds it across the
-// provider's refresh POST, and that call has its own timeout: if the timeout were
-// the longer of the two, a slow provider would let the lease expire under a
-// running refresh, a second caller would win it, and both would spend the same
-// one-time refresh token — exactly the race the lease exists to stop. So the
-// relationship is asserted here, at load, against the one home of the timeout:
-// a programmer changing either number learns at boot, not from a dead token in
-// production.
+// The lease has to OUTLIVE the provider call it protects, or a slow provider lets a
+// second caller win it under a running refresh. Asserted at load, so whoever changes
+// either number learns at boot, not from a dead token in production.
 if (LEASE_TTL_SECONDS * 1000 <= REFRESH_TIMEOUT_MS) {
   throw new Error(`Connections refresh lease: LEASE_TTL_SECONDS (${LEASE_TTL_SECONDS}s) must exceed the refresh step's REFRESH_TIMEOUT_MS (${REFRESH_TIMEOUT_MS}ms) — a lease that expires under a running refresh lets a second caller spend the same one-time refresh token`);
 }
@@ -120,40 +106,21 @@ async function clearRefreshLease({ admin, uid, provider, id }) {
 }
 
 /**
- * Wait for the caller that WON the lease to finish. A loser runs no grant step at
- * all: the refresh token is one-time, and the winner is already spending it.
+ * Wait for the caller that WON the lease to finish: the refresh token is one-time, and
+ * the winner is already spending it. `abandoned` means the winner's call failed, so the
+ * stored token is the PRE-refresh one: a conflict to report, never a token to return.
  *
- * The wait has THREE outcomes, and only one of them is a token:
- *
- *   - `refreshed` — `updated.timestampUNIX` moved past what it was at entry. The
- *     winner wrote, and the record now holds a token this caller can answer with.
- *   - `abandoned` — the note is gone but the stamp never moved: the winner's
- *     provider call failed (or its lease expired) and the stored token is the
- *     PRE-refresh one. Answering it as a success would hand a caller a token that
- *     may be expired, and a rotating provider may already have invalidated it, so
- *     this is a conflict to report — never a token to return.
- *   - `timeout` — neither happened inside the window.
- *
- * `pollMs`/`timeoutMs` are the contract above, as parameters so the offline case
- * can drive a timeout without waiting ten real seconds.
- *
- * @param {object} options
- * @param {object} options.admin - The firebase-admin library
- * @param {string} options.uid - The user the connection belongs to
- * @param {string} options.provider - The provider key
- * @param {string} options.id - The linked account's identity id
+ * @param {object} options - `admin`, the `uid`, the `provider` key and the account's `id`
  * @param {number} options.since - The `updated.timestampUNIX` seen at entry
- * @param {number} [options.pollMs] - Milliseconds between reads
- * @param {number} [options.timeoutMs] - Milliseconds before giving up
  * @returns {Promise<{outcome: 'refreshed'|'abandoned'|'timeout', token: object|null}>}
  *   The outcome, and the stored token on `refreshed` alone
  */
-async function awaitRefreshedToken({ admin, uid, provider, id, since, pollMs = LEASE_POLL_MS, timeoutMs = LEASE_WAIT_MS }) {
+async function awaitRefreshedToken({ admin, uid, provider, id, since }) {
   const docRef = admin.firestore().doc(`users/${uid}`);
   const startTime = Date.now();
 
   while (true) {
-    await new Promise((resolve) => setTimeout(resolve, pollMs));
+    await new Promise((resolve) => setTimeout(resolve, LEASE_POLL_MS));
 
     const record = connectionRecord(await docRef.get(), provider, id);
 
@@ -167,7 +134,7 @@ async function awaitRefreshedToken({ admin, uid, provider, id, since, pollMs = L
       return { outcome: 'abandoned', token: null };
     }
 
-    if (Date.now() - startTime >= timeoutMs) {
+    if (Date.now() - startTime >= LEASE_WAIT_MS) {
       return { outcome: 'timeout', token: null };
     }
   }

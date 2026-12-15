@@ -3,14 +3,13 @@
  * an authored `icon: 'fa-brands fa-github'` renders as the icon it names, with
  * no name-to-markup lookup in between.
  */
-const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 const jetpack = require('fs-jetpack');
 
 const { buildSite, miniData, MINI } = require('../lib/build.js');
-const { WEB } = require('../lib/web-target.js');
+const { ownSite } = require('../lib/own-site.js');
 
 /** The one link column the fixture override declares, as rendered markup. */
 function linkColumn(html) {
@@ -20,12 +19,8 @@ function linkColumn(html) {
 }
 
 describe('footer-link-icons', () => {
-  test('a bare fa-* link icon renders, with no icons map in config', async (t) => {
-    // The fixture copy lives UNDER cwd, the farm gotcha engine.js documents.
-    const root = path.join(WEB, '.omega', `footer-link-icons-site-${process.pid}`);
-    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-
-    jetpack.copy(MINI, root, { overwrite: true });
+  test('a bare fa-* link icon renders, with no icons map in config', async () => {
+    const root = ownSite(MINI);
     jetpack.write(
       path.join(root, '_includes', 'frontend', 'sections', 'footer.json'),
       JSON.stringify({

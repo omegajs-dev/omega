@@ -15,22 +15,17 @@ const path = require('node:path');
 const cheerio = require('cheerio');
 const sharp = require('sharp');
 const assert = require('node:assert/strict');
-const { describe, test, before, mkTmp } = require('@omega.js/web/test');
+const { describe, test, before, mkTmp, ownEnv } = require('@omega.js/web/test');
 
-// The lane NAMES the environment:
-// the engine reads
-// that ONE input instead of a loose `options.environment`, and a fixture build
-// with no verb above it is a development build, which is what it always was.
-const { setEnvironment } = require('../../dist/vendor/config/environment.js');
 const { findBrandRoot } = require('../../dist/vendor/config/index.js');
 const { buildSite } = require('../../dist/build.js');
 const { resolveStaticDirs, copyStaticAssets, hasFaviconSet } = require('../../dist/static-assets.js');
 const build = require('../../dist/commands/build.js');
 const { ensureTarget } = require('../../dist/commands/lib/ensure-target.js');
 
-const { webTarget, WEB, CLIENT_ENTRY } = require('../lib/web-target.js');
+const { webTarget, CLIENT_ENTRY } = require('../lib/web-target.js');
 const SITE = path.join(__dirname, '..', 'fixtures', 'contract-site');
-const OUT = path.join(WEB, '.omega', 'static-gaps');
+const OUT = mkTmp('omega-static-gaps-');
 const siteData = JSON.parse(fs.readFileSync(path.join(SITE, 'site-data.json'), 'utf8'));
 
 let assetsRoot; // the consumer's src/assets stand-in
@@ -53,6 +48,7 @@ function place(segments, content) {
  */
 async function buildFixture(outDir, staticDirs) {
   await buildSite({
+    env: ownEnv({ OMEGA_ENVIRONMENT: 'development' }),
     consumerDir: SITE,
     siteData: {
       ...siteData,
@@ -173,7 +169,6 @@ describe('static', () => {
     place(['css', 'main.scss'], 'raw-source-must-not-ship');
     place(['fonts', 'unreferenced.woff2'], 'pruned-face-must-not-return');
 
-    setEnvironment('development');
     await buildFixture(OUT, await resolveStaticDirs({ brandRoot: null, assetsDir: assetsRoot }));
   });
 

@@ -1,20 +1,9 @@
 /**
- * Classic newsletter content schema — used by `clean` and `editorial`.
+ * Classic newsletter content schema, shared by `clean` and `editorial`. A template
+ * with a different content shape (field-report) declares its own.
  *
- * Both templates consume the same shape:
- *   - intro: 1-2 sentence preamble
- *   - sections: list of {title, body, image_prompt}
- *
- * Defined here so adding a new field (e.g. an eyebrow per section) updates
- * every classic-style template at once. Templates with fundamentally
- * different content shapes (Field Report, Postcard, Almanac) declare their
- * own schema instead.
- *
- * NOTE: CTAs / outbound links are intentionally NOT part of the schema. The
- * AI cannot reliably author URLs without inventing them (it can't browse the
- * brand's site and has no real source URLs), so we forbid the field entirely.
- * Newsletters are self-contained — link out from the rendered HTML manually
- * (sponsorship blocks, footer) rather than from generated section bodies.
+ * CTAs / outbound links are intentionally NOT part of the schema: the AI cannot
+ * browse the brand's site, so any URL it authored would be invented.
  */
 const CLASSIC_SCHEMA = {
   required: ['intro', 'sections'],

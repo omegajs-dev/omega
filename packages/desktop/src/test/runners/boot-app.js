@@ -14,7 +14,7 @@ const { startProgram } = require('@omega.js/devkit/start-program');
 const { linkFixtureDeps, LINK_TYPE } = require('@omega.js/devkit/test/fixture-links');
 const distSnapshot = require('../utils/dist-snapshot.js');
 const { NO_ELECTRON_REASON, resolveElectron } = require('./app-child.js');
-const { PACKAGE_ROOT } = require('../../utils/package-root.js');
+const { PACKAGE_ROOT, PACKAGE_JSON } = require('../../utils/package-root.js');
 
 // The framework's dist/: the harness, the build's gulpfile and the fixture links resolve from it.
 const FRAMEWORK_DIST_ROOT = path.resolve(__dirname, '..', '..');
@@ -29,17 +29,25 @@ const GULPFILE = '@omega.js/desktop/gulp';
  * Stage, fingerprint and build the app of `projectRoot`. A throw on the way
  * removes the links it made before it passes on.
  * @param {string} projectRoot - The project the boot suites boot.
- * @param {object} [stop] - The run's hearStop.
+ * @param {{stop?: object, env?: object}} [run] - The run's hearStop, and the environment the build runs in (default: process.env).
  * @returns {Promise<{boot: {projectRoot: string, appRoot: string, frameworkDistRoot: string, distSnapshotBefore: string}|{error: string}, unlink: () => void}>}
  *   The built app (`error` says why none can boot) and the undo that removes its links after the run.
  */
-async function prepareBootApp(projectRoot, stop) {
-  // The bundled fixture ships as source only; a real consumer gets no link.
-  const unlink = ensureFixtureDeps(projectRoot, PACKAGE_ROOT);
+async function prepareBootApp(projectRoot, { stop, env = process.env } = {}) {
+  // Link the framework and electron (the gulpfile, esbuild's `require('@omega.js/desktop/main')`,
+  // the electron binary) where the project's require climb cannot reach them; a real consumer
+  // gets no link. A failed link is told, not thrown: the gulp build or the electron lookup
+  // surfaces a clearer error.
+  const unlink = linkFixtureDeps({
+    project:   projectRoot,
+    framework: { name: PACKAGE_JSON.name, root: PACKAGE_ROOT },
+    deps:      ['electron'],
+    warn:      (line) => console.log(chalk.gray(`      [boot] ${line}`)),
+  });
   try {
     const testApp = stageTestApp(projectRoot);
     const distSnapshotBefore = distSnapshot(path.join(projectRoot, 'dist'));
-    const error = await buildTestApp(projectRoot, testApp, stop);
+    const error = await buildTestApp(projectRoot, testApp, { stop, env });
     const boot = error ? { error } : { projectRoot, appRoot: testApp.appRoot, frameworkDistRoot: FRAMEWORK_DIST_ROOT, distSnapshotBefore };
     return { boot, unlink };
   } catch (thrown) {
@@ -53,13 +61,13 @@ async function prepareBootApp(projectRoot, stop) {
  * Electron that boots it, or why the boot layer skips (`skip`) or fails (`error`).
  * `done` removes the links the build made, once the run ends.
  * @param {string} projectRoot - The project the boot suites boot.
- * @param {{stop?: object}} [run] - The run's hearStop.
+ * @param {{stop?: object, env?: object}} [run] - As prepareBootApp takes it.
  * @returns {Promise<{boot: {projectRoot: string, appRoot: string, frameworkDistRoot: string, distSnapshotBefore: string, bin: string}|{skip: string}|{error: string}, done?: () => void}>}
  */
-async function bootFacts(projectRoot, { stop } = {}) {
+async function bootFacts(projectRoot, { stop, env } = {}) {
   const bin = resolveElectron(projectRoot);
   if (!bin) return { boot: { skip: NO_ELECTRON_REASON } };
-  const { boot, unlink } = await prepareBootApp(projectRoot, stop);
+  const { boot, unlink } = await prepareBootApp(projectRoot, { stop, env });
   return { boot: boot.error ? boot : { ...boot, bin }, done: unlink };
 }
 
@@ -67,17 +75,27 @@ async function bootFacts(projectRoot, { stop } = {}) {
  * Build the staged app, unless OMEGA_TEST_SKIP_BUILD=1 says a build already ran.
  * @param {string} projectRoot - The project being booted.
  * @param {{distRoot: string, bundlePath: string}} testApp - From stageTestApp.
- * @param {object} [stop] - The run's hearStop.
+ * @param {{stop?: object, env: object}} run - As prepareBootApp takes it.
  * @returns {Promise<string|null>} Why the boot cannot run, or null when the bundle is ready.
  */
-async function buildTestApp(projectRoot, testApp, stop) {
+async function buildTestApp(projectRoot, testApp, { stop, env }) {
   // Always rebuild: a staleness heuristic (mtimes) is defeated by backdating, restores
   // and copies, and a silently stale bundle is worse than a slow run.
-  if (process.env.OMEGA_TEST_SKIP_BUILD !== '1') {
+  if (env.OMEGA_TEST_SKIP_BUILD !== '1') {
     console.log(chalk.gray('      Building bundle for boot tests...'));
     // A fresh build gets a fresh output: a prior run's leftovers would keep existence checks green.
     fs.rmSync(testApp.distRoot, { recursive: true, force: true });
-    const code = await runGulpBuild(projectRoot, testApp.distRoot, stop);
+    // The same gulp pipeline `npm run build` uses, with OMEGA_BUILD_OUTPUT (utils/dist-root.js,
+    // the one seam) redirecting every output path into the staged test app. Its output streams
+    // inline, so the build's ~10s show progress.
+    const gulpfile = require.resolve(GULPFILE, { paths: [projectRoot] });
+    const { code } = await startProgram('npx', ['gulp', '--cwd', projectRoot, '--gulpfile', gulpfile, 'build'], {
+      cwd:   projectRoot,
+      env:   { ...env, OMEGA_BUILD_MODE: 'true', OMEGA_BUILD_OUTPUT: testApp.distRoot },
+      stdio: ['ignore', 'inherit', 'inherit'],
+      ownGroup: true,
+      stop,
+    }).closed;
     return code === 0 ? null : `boot tests aborted: the gulp build failed (exit ${code})`;
   }
   // Loud, not skipped: an absent test build means the build the operator promised never ran.
@@ -85,21 +103,6 @@ async function buildTestApp(projectRoot, testApp, stop) {
     return `boot tests aborted: OMEGA_TEST_SKIP_BUILD=1 but no test build at ${testApp.bundlePath}. Run the boot tests once without it (or build with OMEGA_BUILD_OUTPUT=${testApp.distRoot}).`;
   }
   return null;
-}
-
-// Shell out to the same gulp pipeline `npm run build` uses, with OMEGA_BUILD_OUTPUT
-// (utils/dist-root.js, the one seam) redirecting every output path into the staged
-// test app. Its output streams inline, so the build's ~10s show progress. Answers its exit code.
-async function runGulpBuild(projectRoot, outputRoot, stop) {
-  const gulpfile = require.resolve(GULPFILE, { paths: [projectRoot] });
-  const { code } = await startProgram('npx', ['gulp', '--cwd', projectRoot, '--gulpfile', gulpfile, 'build'], {
-    cwd:   projectRoot,
-    env:   { ...process.env, OMEGA_BUILD_MODE: 'true', OMEGA_BUILD_OUTPUT: outputRoot },
-    stdio: ['ignore', 'inherit', 'inherit'],
-    ownGroup: true,
-    stop,
-  }).closed;
-  return code;
 }
 
 /**
@@ -145,16 +148,4 @@ function stageTestApp(projectRoot) {
   return { appRoot, distRoot, bundlePath: path.join(distRoot, 'main.bundle.js') };
 }
 
-// Link the framework and electron (the gulpfile, esbuild's `require('@omega.js/desktop/main')`,
-// the electron binary) where the project's require climb cannot reach them. A failed link
-// is told, not thrown: the gulp build or the electron lookup surfaces a clearer error.
-function ensureFixtureDeps(projectRoot, desktopRoot) {
-  return linkFixtureDeps({
-    project:   projectRoot,
-    framework: { name: '@omega.js/desktop', root: desktopRoot },
-    deps:      ['electron'],
-    warn:      (line) => console.log(chalk.gray(`      [boot] ${line}`)),
-  });
-}
-
-module.exports = { prepareBootApp, bootFacts, FRAMEWORK_DIST_ROOT, FIXTURE_PROJECT };
+module.exports = { prepareBootApp, bootFacts, FIXTURE_PROJECT };

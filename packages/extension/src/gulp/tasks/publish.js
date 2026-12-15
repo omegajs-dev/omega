@@ -13,7 +13,7 @@ const { startProgram, askedToStop } = require('@omega.js/devkit/start-program');
 const { amoMetadata } = require('./utils/amo.js');
 const { listingId, listingConfigPath } = require('../../lib/listings.js');
 const { FORMATS, missingEnvKeys } = require('@omega.js/config');
-const { shipPlan, shipKeyRefusal, listingManualStep } = require('@omega.js/devkit/ship-plan');
+const { shipPlan, shipKeyRefusal, listingPaths, listingManualStep } = require('@omega.js/devkit/ship-plan');
 const { writeJson } = require('@omega.js/devkit/write-json');
 
 // Load package
@@ -43,7 +43,7 @@ function getBrowserFilter() {
   return null;
 }
 
-// Paths per BUILD (#867): two of them, `chrome` and `firefox`, named in OMEGA's
+// Paths per BUILD: two of them, `chrome` and `firefox`, named in OMEGA's
 // browser vocabulary. Edge publishes the chrome build, so it has no path of its
 // own.
 const PATHS = {
@@ -55,6 +55,13 @@ const PATHS = {
     zip: path.join(process.cwd(), 'packaged', 'firefox', 'extension.zip'),
     raw: path.join(process.cwd(), 'packaged', 'firefox', 'raw'),
   },
+};
+
+// The store tools npx runs, each at the ONE version its lane was proved on: a
+// tool's new release changes a publish only when the version here moves.
+const STORE_TOOLS = {
+  chrome: 'chrome-webstore-upload-cli@4.0.2',
+  firefox: 'web-ext@10.7.0',
 };
 
 // Which BUILD each store uploads. Two builds, three stores: edge ships the
@@ -76,30 +83,33 @@ function targetName() {
   return targetNameFromDir(process.cwd()) || 'extension';
 }
 
-// The resolved config every store lane reads its listing id from (#893).
-function resolveConfig(options) {
-  return (options && options.config) || build.getConfig();
+// The resolved config a lane was handed, else the consumer's, read in the lane's `env`.
+function resolveConfig({ config, env }) {
+  return config || build.getConfig({ env });
 }
 
-// The store's own id, or a refusal naming the ONE place it is declared. Chrome
-// and Edge assign theirs when a human creates the listing, so nothing here can
-// mint one: the fix is a paste into config (the manage walk asks for it, #867).
-function requireListingId(config, browser, store) {
-  const id = listingId(config, browser);
+// The step a human has before a store can take an upload, or null when it can.
+// Chrome and Edge assign what their `listing` names, so nothing here can mint it.
+// Firefox's is empty: the manifest's gecko id addresses AMO.
+function listingStep(config, browser, target) {
+  const { label, console: consoleUrl, listing } = FORMATS.extension[browser].store;
+  const { missing } = listingPaths(config, target, listing);
 
-  if (!id) {
-    throw new Error(`Missing the ${store} listing id: set ${listingConfigPath(targetName(), browser)} in config/omega.json5 (it is the id in the listing URL).`);
-  }
-
-  return id;
+  return missing.length > 0 ? listingManualStep({ label, console: consoleUrl, paths: missing, asset: releaseAsset(browser) }) : null;
 }
 
-// The stores this task can talk to, for DISPLAY: the name and the pages a
-// human visits. Whether a store ships at all is the brand's DECLARATION
-// (#867), read in storeLanes below, and the name plus the console page come
-// from @omega.js/config's format table so the walk that asks for the listing id
-// and the step printed here name one page. Brave has no store of its own: it
-// installs from the Chrome Web Store, so it is a NOTE, never a lane.
+// What a store lane addresses its upload with, or a refusal with that same step.
+function requireListing(config, browser) {
+  const step = listingStep(config, browser, targetName());
+  if (step) throw new Error(step);
+
+  return config.listings[browser];
+}
+
+// The stores this task can talk to, for DISPLAY only: storeLanes below decides
+// which ones ship. Names and console pages come from @omega.js/config's format
+// table, the one the manage walk reads too. Brave installs from the Chrome Web
+// Store, so it is a note, never a lane.
 const STORES = {
   chrome: {
     name: FORMATS.extension.chrome.store.label,
@@ -125,31 +135,22 @@ const STORES = {
 };
 
 /**
- * Which stores this publish uploads to, and which are left to a human
- * ([#867](https://github.com/Omega-JS-Stack/omega/issues/867)).
- *
- * The brand's DECLARATION is the switch, not a credential's presence: a store
- * it kept is one it means to ship to, so a missing developer key is a refusal
- * (a half-credentialed store is a release that dies on a runner) and never a
- * store that quietly drops off the run. A store whose LISTING does not exist
- * yet is different in kind: nothing here can create one, so its zip rides the
- * GitHub release (already uploaded by the time this runs) and the manual step
- * says what a human does next.
- *
+ * Which stores this publish uploads to, and which are left to a human. The
+ * brand's DECLARATION is the switch, so a missing developer key refuses; a
+ * missing listing becomes a manual step, since only a human can create one.
  * @param {object} [options]
  * @param {object} [options.config] - Resolved config (default: the consumer's).
  * @param {object} [options.env] - Env map (default: process.env).
  * @param {string} [options.target] - Target name (default: this target's folder).
  * @param {string[]} [options.browsers] - The `--browser` filter, when one was passed.
- * @returns {{ publish: string[], manual: string[] }} Browsers to publish to,
- *   and one printable line per store a human has to create the listing for.
- * @throws {Error} When a declared store has no developer key. Nothing uploads.
+ * @returns {{ publish: string[], manual: string[] }} Browsers, and printable manual steps.
+ * @throws {Error} When a declared store has no developer key.
  */
 function storeLanes(options) {
   options = options || {};
 
+  const { env = process.env } = options;
   const config = resolveConfig(options);
-  const env = options.env || process.env;
   const target = options.target || targetName();
 
   const stores = shipPlan(config, 'extension')
@@ -169,25 +170,17 @@ function storeLanes(options) {
   const manual = [];
 
   for (const store of stores) {
-    // A store with no `listing` needs nothing before it can accept an upload:
-    // firefox addresses AMO with the manifest's gecko id (#893).
-    if (store.listing.length > 0 && !listingId(config, store.platform)) {
-      manual.push(listingManualStep({
-        label: store.label,
-        console: store.console,
-        path: listingConfigPath(target, store.platform),
-        asset: releaseAsset(store.platform),
-      }));
-      continue;
-    }
+    const step = listingStep(config, store.platform, target);
 
-    publish.push(store.platform);
+    if (step) manual.push(step);
+    else publish.push(store.platform);
   }
 
   return { publish, manual };
 }
 
-// Main publish task
+// Main publish task. Gulp hands a task its callback alone, so it and the filter above
+// read process.env itself.
 async function publish(complete) {
   // Check if publish mode is enabled
   if (!process.env.OMEGA_IS_PUBLISH) {
@@ -220,12 +213,9 @@ async function publish(complete) {
   // Log version
   logger.log(`Publishing version ${project.version}`);
 
-  // The durable artifact channel goes FIRST, right off the zips (#883): it is
-  // the one channel this brand owns, and it used to run after the store gate,
-  // so a brand whose store lanes refuse (the throw below) or a single failed
-  // store upload left the release repo with nothing at all. It is also what
-  // makes the manual step below actionable: the zip a human uploads by hand to
-  // a listing that does not exist yet is already published here.
+  // The GitHub release goes FIRST, so a store lane that refuses or fails below
+  // never leaves the release repo empty. The manual step below also needs it:
+  // the zip a human uploads by hand is the one published here.
   await publishToGitHubRelease();
 
   // Get browser filter from --browser flag
@@ -238,7 +228,7 @@ async function publish(complete) {
 
   // What the DECLARATION says ships, minus the stores whose listing a human
   // still has to create. A declared store with no developer key throws here,
-  // before a single upload (#867).
+  // before a single upload.
   const lanes = storeLanes({ browsers: browserFilter });
 
   for (const step of lanes.manual) {
@@ -248,7 +238,7 @@ async function publish(complete) {
   const enabledStores = lanes.publish;
 
   if (enabledStores.length === 0) {
-    if (browserFilter && browserFilter.length > 0) {
+    if (browserFilter && browserFilter.length > 0 && lanes.manual.length === 0) {
       logger.error(`No matching stores for --browser=${browserFilter.join(',')}. Available: chrome, firefox, edge`);
       throw new Error(`No matching stores for --browser=${browserFilter.join(',')}`);
     }
@@ -275,18 +265,18 @@ async function publish(complete) {
   return complete();
 }
 
+// An error line as node prints it, without its wrapping: one with no stack stands in
+// brackets, and one with a cause or fields of its own opens a block.
+function errorWords(line) {
+  return line.replace(/ \{$/, '').replace(/^\[(\w*Error:.*?)\]?$/, '$1');
+}
+
 /**
- * The one line a failed store prints on its table row and in the task's throw
- * ([#940](https://github.com/Omega-JS-Stack/omega/issues/940)).
- *
+ * The one line a failed store prints on its table row and in the task's throw.
  * A store that already holds this version is a FAILED publish, never a pass:
- * the code being published did not land. Its line says why and that a version
- * bump is the fix. Every other rejection keeps the store's own words, trimmed
- * to the line a human reads: the last non-empty line that is not npm's own, a
- * JSON body or a stack frame (web-ext's `WebExtError:` line, the detail line
- * of chrome-webstore-upload-cli's itemError), else the first non-empty line,
- * so a JSON-only body never lands a whole block on the table row.
- *
+ * the code did not land. Any other rejection keeps the store's own words: the
+ * line that states the error, else the last one a human reads (no npm error,
+ * JSON body or stack frame), else the first. Never a progress line, never a link.
  * @param {string} store - The store key (`chrome`, `firefox`, `edge`).
  * @param {string} message - The store lane's error message.
  * @returns {string} The reason line.
@@ -297,10 +287,27 @@ function failureReason(store, message) {
     return `version ${project.version} already exists on ${STORES[store].name}. Bump version in package.json and deploy again.`;
   }
 
-  const lines = message.split('\n').map((line) => line.trim()).filter(Boolean);
-  const human = lines.filter((line) => !/^npm (warn|error|notice)\b/.test(line) && !/^[{}[\]"]/.test(line) && !line.startsWith('at '));
+  // No line that says why: a progress line, a bare link, npm's own warnings
+  const lines = message.split('\n').map((line) => line.trim())
+    .filter((line) => line && !/^(Fetching|Uploading|Publishing)\b.*\.\.\.$|^https?:\/\/\S+$|^npm (warn|notice)\b/.test(line));
+  const isHuman = (line) => /\p{L}/u.test(line) && !/^npm error\b|^[{}[\]"]|^at /.test(line);
 
-  return human[human.length - 1] || lines[0] || message;
+  // web-ext and node say `<Name>Error:`, and chrome-webstore-upload-cli puts the store's words
+  // behind a cross, its own advice below them. Words that open on a line break leave it alone.
+  const stated = lines.findIndex((line) => /^(❌|\[?\w*Error:)/.test(line));
+  if (stated !== -1) {
+    const below = lines.slice(stated + 1);
+    const words = errorWords(lines[stated]).replace(/^❌\s*/, '');
+    const reason = /^(\w*Error:|https?:\/\/\S+)?$/.test(words) ? below.find(isHuman) : words;
+    const cause = below.find((line) => line.startsWith('[cause]: '));
+    if (reason) return cause ? `${reason} (${errorWords(cause.replace('[cause]: ', ''))})` : reason;
+  }
+
+  // The answer an upload got, which node prints on one line or one line a key
+  const answer = message.match(/\buploadState: '?\w+'?/);
+  if (answer) return answer[0];
+
+  return lines.filter(isHuman).pop() || lines.find((line) => /\p{L}/u.test(line) && !/^\[?\w*Error:$/.test(line)) || 'the tool gave no reason';
 }
 
 /**
@@ -308,7 +315,7 @@ function failureReason(store, message) {
  * when any store rejected the upload.
  *
  * @param {string[]} stores - The store lanes to publish to (storeLanes().publish).
- * @param {object} [options] - Passed straight to each store lane (`config`, `executeFn`, `stop`).
+ * @param {object} [options] - Passed straight to each store lane (`config`, `env`, `executeFn`, `stop`).
  * @returns {Promise<void>}
  * @throws {Error} When any store failed.
  */
@@ -362,29 +369,14 @@ async function publishStores(stores, options) {
 }
 
 /**
- * Upload the built zips to the brand's ONE public releases repo
- * ([#883](https://github.com/Omega-JS-Stack/omega/issues/883)).
- *
- * Artifact channel = GitHub releases (D9 addendum 2): the same channel desktop
- * distributes installers through, and where the site's download links point.
- * Store uploads happen above for every store the brand DECLARES (#867); these
- * zips are the durable, downloadable fallback, and the one a human uploads by
- * hand to a store whose listing does not exist yet.
- *
- * It runs HERE rather than as a shell block in the scaffolded workflow: the
- * repo is DERIVED (`<brand.id>-releases` under `repo.owner`), so no YAML types a
- * repo name, and a laptop publish and a CI publish do the same thing. The tag
- * is namespaced by TARGET (`<target name>-v<version>`), so a brand shipping two
- * extensions gets one release per target on the one repo.
- *
- * The build writes one zip per browser target (packaged/<target>/extension.zip)
- * and a release asset is named by its basename, so each is copied to a
- * target-stamped name before upload instead of clobbering the others.
- *
+ * Upload the built zips to the brand's ONE public releases repo, where the
+ * site's download links point (docs/extension/publishing.md). The tag carries the
+ * target name, and each zip is copied to a per-browser name, the asset's own.
  * @param {object} [options]
  * @param {object} [options.config] - Resolved config (default: the consumer's).
  * @param {string} [options.version] - Version to tag (default: the project's).
  * @param {string} [options.target] - Target name (default: this target's folder, else `extension`).
+ * @param {object} [options.env] - The environment `gh` runs in, its GITHUB_SHA the commit named (default: process.env).
  * @param {function} [options.execFn] - Injectable `gh` exec (tests).
  * @returns {Promise<{ repo: string, tag: string, assets: string[] }>} What was published.
  */
@@ -394,8 +386,8 @@ async function publishToGitHubRelease(options) {
   const { gh } = require('@omega.js/devkit/github-repo');
   const { releasesRepo, repoMissing, targetNameFromDir } = require('@omega.js/config');
 
-  const config = options.config || build.getConfig();
-  const releases = releasesRepo(config);
+  const { env = process.env } = options;
+  const releases = releasesRepo(resolveConfig(options));
 
   // Half an address publishes nowhere: this is the address a download button on
   // the site is already pointing at, so it is named, never guessed.
@@ -406,8 +398,8 @@ async function publishToGitHubRelease(options) {
   const version = options.version || project.version;
   const target = options.target || targetNameFromDir(process.cwd()) || 'extension';
   const tag = `${target}-v${version}`;
-  const run = (args) => gh([...args, '--repo', releases.slug], { execFn: options.execFn });
-  const commit = process.env.GITHUB_SHA ? ` (built from ${process.env.GITHUB_SHA})` : '';
+  const run = (args) => gh([...args, '--repo', releases.slug], { execFn: options.execFn, env });
+  const commit = env.GITHUB_SHA ? ` (built from ${env.GITHUB_SHA})` : '';
 
   logger.log(`Uploading packages to ${releases.slug} (${tag})...`);
 
@@ -435,13 +427,15 @@ async function publishToGitHubRelease(options) {
 /**
  * A store CLI's upload as a publish step: a stop lets it finish.
  * @param {string} command - The command line.
- * @param {{stop?: object}} options - The publish's hearStop.
+ * @param {{stop?: object, keys: object, env?: object}} options - The publish's hearStop, and the
+ *   store's keys by the names the tool reads them under: its environment holds them over `env`
+ *   (default: process.env), since any program on the machine can read a command line.
  * @param {function} onStart - Handed the child.
  * @returns {Promise<string>} Its stdout.
  * @throws {Error} Its stderr, when it exits non-zero.
  */
-async function storeCli(command, { stop }, onStart) {
-  const { child, closed } = startProgram(command, [], { shell: true, stdio: ['ignore', 'pipe', 'pipe'], finishes: true, stop });
+async function storeCli(command, { stop, keys, env = process.env }, onStart) {
+  const { child, closed } = startProgram(command, [], { shell: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...env, ...keys }, finishes: true, stop });
   const printed = { stdout: '', stderr: '' };
   for (const name of ['stdout', 'stderr']) child[name].on('data', (chunk) => { printed[name] += chunk; });
   onStart(child);
@@ -453,19 +447,19 @@ async function storeCli(command, { stop }, onStart) {
 
 /**
  * Run a store CLI and, on failure, throw with its stdout ahead of its stderr:
- * chrome-webstore-upload-cli prints its real error to stdout, and a stderr that
- * is only npx's warn line would headline that line. failureReason reads the last
- * human line, so stderr keeps the last word when it has one.
+ * chrome-webstore-upload-cli prints an error the store did not word to stdout,
+ * and npx's warn line is then all its stderr holds. failureReason picks the line.
  * @param {string} command - The command line.
- * @param {object} options - The lane's: `executeFn` (tests) and `stop`.
+ * @param {object} keys - The store's keys, by the names the tool reads them under.
+ * @param {object} options - The lane's: `env`, `executeFn` (tests) and `stop`.
  * @returns {Promise<string>} The command's stdout.
  * @throws {Error} The CLI's stdout and stderr, when it exits non-zero.
  */
-async function runStoreCli(command, { executeFn = storeCli, stop }) {
+async function runStoreCli(command, keys, { executeFn = storeCli, stop, env }) {
   let stdout = '';
 
   try {
-    return await executeFn(command, { stop }, (child) => {
+    return await executeFn(command, { stop, keys, env }, (child) => {
       child.stdout.on('data', (chunk) => { stdout += chunk; });
     });
   } catch (e) {
@@ -476,12 +470,12 @@ async function runStoreCli(command, { executeFn = storeCli, stop }) {
 /**
  * Publish to the Chrome Web Store.
  *
- * The item id comes from config (`targets.<name>.listings.chrome.id`, #893)
- * and the API credential from `.env`: the id is in the listing URL every user
- * sees, the credential is a secret.
+ * The item id and the publisher ID are public and come from config
+ * (`targets.<name>.listings.chrome`). The API credential is a secret, from `.env`.
  *
  * @param {object} [options]
  * @param {object} [options.config] - Resolved config (default: the consumer's).
+ * @param {object} [options.env] - The environment holding the credential, and the tool's own (default: process.env).
  * @param {function} [options.executeFn] - Injectable shell exec (tests).
  * @returns {Promise<void>}
  */
@@ -489,30 +483,29 @@ async function publishToChrome(options) {
   options = options || {};
 
   // Get credentials from env
-  const clientId = process.env.CHROME_CLIENT_ID;
-  const clientSecret = process.env.CHROME_CLIENT_SECRET;
-  const refreshToken = process.env.CHROME_REFRESH_TOKEN;
+  const { env = process.env } = options;
+  const clientId = env.CHROME_CLIENT_ID;
+  const clientSecret = env.CHROME_CLIENT_SECRET;
+  const refreshToken = env.CHROME_REFRESH_TOKEN;
 
   // Validate
   if (!clientId || !clientSecret || !refreshToken) {
     throw new Error('Missing Chrome credentials. Set CHROME_CLIENT_ID, CHROME_CLIENT_SECRET, CHROME_REFRESH_TOKEN in .env');
   }
 
-  const extensionId = requireListingId(resolveConfig(options), 'chrome', 'Chrome Web Store');
+  const { id, publisher } = requireListing(resolveConfig(options), 'chrome');
 
   chromeLogger.log('Uploading to Chrome Web Store...');
 
   // Use chrome-webstore-upload-cli with the chrome build
   const command = [
-    'npx chrome-webstore-upload-cli',
+    `npx ${STORE_TOOLS.chrome}`,
     `--source "${PATHS.chrome.zip}"`,
-    `--extension-id "${extensionId}"`,
-    `--client-id "${clientId}"`,
-    `--client-secret "${clientSecret}"`,
-    `--refresh-token "${refreshToken}"`,
+    `--extension-id "${id}"`,
+    `--publisher-id "${publisher}"`,
   ].join(' ');
 
-  await runStoreCli(command, options);
+  await runStoreCli(command, { CLIENT_ID: clientId, CLIENT_SECRET: clientSecret, REFRESH_TOKEN: refreshToken }, options);
 
   chromeLogger.log('Upload complete');
 }
@@ -522,8 +515,7 @@ async function publishToChrome(options) {
  *
  * AMO uses the manifest's `browser_specific_settings.gecko.id` as the add-on's
  * GUID, so the id a first publish creates the listing under is known before it
- * runs ([#893](https://github.com/Omega-JS-Stack/omega/issues/893)). The
- * package task puts the config's `listings.firefox.id` there when the brand
+ * runs. The package task puts the config's `listings.firefox.id` there when the brand
  * declares one and derives it from the brand facts otherwise, so this reads
  * the artifact rather than re-deriving anything.
  *
@@ -536,26 +528,14 @@ function packagedGeckoId() {
 }
 
 /**
- * Publish to Firefox Add-ons (AMO).
- *
- * A FIRST publish (no `listings.firefox.id` in config) is the one that CREATES
- * the listing, and AMO refuses to create one without a summary, a category and
- * a license ([#884](https://github.com/Omega-JS-Stack/omega/issues/884)): the
- * credentials-only call came back "Bad Request" after a green build. So that
- * publish writes the three fields to `.temp/amo-metadata.json` and hands the
- * path to `web-ext sign` as `--amo-metadata`. Every UPDATE passes no metadata:
- * AMO reuses the listing the first version made, addressed by the packaged
- * manifest's gecko id (web-ext's sign has no `--id` option; it reads the id
- * from `--source-dir`).
- *
- * Nothing is written back ([#893](https://github.com/Omega-JS-Stack/omega/issues/893)):
- * this runs on the runner's throwaway checkout of the mirror, so a config write
- * here never reached the brand tree and every deploy created the add-on again.
- * The id is the brand's own derived value, pinned into config/omega.json5 on
- * the laptop by the local scaffold (commands/lib/ensure-target.js).
- *
+ * Publish to Firefox Add-ons (AMO). A FIRST publish (no `listings.firefox.id`)
+ * creates the listing, which AMO refuses without a summary, a category and a
+ * license, so only that one passes `--amo-metadata`. Never write the id back to
+ * config here: on a runner the checkout is thrown away. The local scaffold pins
+ * it (commands/lib/ensure-target.js).
  * @param {object} [options]
  * @param {object} [options.config] - Resolved config (default: the consumer's).
+ * @param {object} [options.env] - See publishToChrome.
  * @param {function} [options.executeFn] - Injectable shell exec (tests).
  * @returns {Promise<void>}
  */
@@ -565,9 +545,10 @@ async function publishToFirefox(options) {
   const config = resolveConfig(options);
 
   // Get credentials from env
-  const apiKey = process.env.FIREFOX_API_KEY;
-  const apiSecret = process.env.FIREFOX_API_SECRET;
-  const channel = process.env.FIREFOX_CHANNEL || 'listed';
+  const { env = process.env } = options;
+  const apiKey = env.FIREFOX_API_KEY;
+  const apiSecret = env.FIREFOX_API_SECRET;
+  const channel = env.FIREFOX_CHANNEL || 'listed';
 
   // Validate
   if (!apiKey || !apiSecret) {
@@ -613,20 +594,17 @@ async function publishToFirefox(options) {
   // --artifacts-dir to prevent leaving web-ext-artifacts folder in project root
   const artifactsDir = path.join(process.cwd(), '.temp', 'web-ext-artifacts');
   const command = [
-    'npx web-ext sign',
+    `npx ${STORE_TOOLS.firefox} sign`,
     `--source-dir "${PATHS.firefox.raw}"`,
     `--artifacts-dir "${artifactsDir}"`,
-    `--api-key "${apiKey}"`,
-    `--api-secret "${apiSecret}"`,
     `--channel "${channel}"`,
     '--approval-timeout 0', // Don't wait for approval - it can take hours
-    // No `--id`: web-ext's sign has no such option (run 34738385576 died on
-    // "Unknown argument: id"); the packaged manifest's gecko id under
-    // --source-dir is what addresses the listing, create and update alike.
+    // web-ext's sign has no `--id` option; the packaged manifest's gecko id addresses the listing
     metadataPath ? `--amo-metadata "${metadataPath}"` : '',
   ].filter(Boolean).join(' ');
 
-  await runStoreCli(command, options);
+  // web-ext reads every option it was not given from `WEB_EXT_<OPTION>`
+  await runStoreCli(command, { WEB_EXT_API_KEY: apiKey, WEB_EXT_API_SECRET: apiSecret }, options);
 
   // Clean up artifacts dir
   jetpack.remove(artifactsDir);
@@ -637,26 +615,28 @@ async function publishToFirefox(options) {
 /**
  * Publish to Microsoft Edge Add-ons.
  *
- * The product id comes from config (`targets.<name>.listings.edge.id`, #893)
+ * The product id comes from config (`targets.<name>.listings.edge.id`)
  * and the API credential from `.env`.
  *
  * @param {object} [options]
  * @param {object} [options.config] - Resolved config (default: the consumer's).
+ * @param {object} [options.env] - The environment holding the credential (default: process.env).
  * @returns {Promise<void>}
  */
 async function publishToEdge(options) {
   options = options || {};
 
   // Get credentials from env
-  const clientId = process.env.EDGE_CLIENT_ID;
-  const apiKey = process.env.EDGE_API_KEY;
+  const { env = process.env } = options;
+  const clientId = env.EDGE_CLIENT_ID;
+  const apiKey = env.EDGE_API_KEY;
 
   // Validate
   if (!clientId || !apiKey) {
     throw new Error('Missing Edge credentials. Set EDGE_CLIENT_ID, EDGE_API_KEY in .env');
   }
 
-  const productId = requireListingId(resolveConfig(options), 'edge', 'Microsoft Edge Add-ons');
+  const { id: productId } = requireListing(resolveConfig(options), 'edge');
 
   // Helper for Edge API requests
   const edgeHeaders = {

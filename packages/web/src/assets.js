@@ -1,57 +1,13 @@
 /**
- * The @omega.js/web asset pipeline over ordered LAYER ROOTS (site → active
- * theme → base → core). Each layer root follows one convention:
+ * The asset pipeline over ordered LAYER ROOTS (site, active theme, base, core).
+ * A layer ships `main`, `pages/` and `layouts/` under `js/` and `css/`; a theme
+ * layer also ships `_theme.scss` and `_theme.js`.
  *
- *   <layer>/js/main.js        - the main-bundle module (core ships the default)
- *   <layer>/js/pages/**       - page modules (index.js per page dir, or flat)
- *   <layer>/js/layouts/**     - layout modules, keyed by layout name
- *   <layer>/css/main.scss     - the main-bundle entry (core ships the default)
- *   <layer>/css/pages/**      - page styles (same shape as js/pages)
- *   <layer>/css/layouts/**    - layout styles (same shape as js/layouts)
- *   <layer>/_theme.scss       - theme layers only: the theme's sass entry
- *   <layer>/_theme.js         - theme layers only: the theme's js module
- *
- * ONE RULE for page and layout assets, JS and CSS alike (#624): EVERY layer
- * that ships a file for a key is built, and they all LOAD, in layer order —
- * core, then the base theme, then the active theme, then the consumer. Nothing
- * replaces anything: a framework page script always runs, the theme decorates,
- * the consumer adds. So a manifest key holds a LIST in load order:
- *   { js: { main, firstPaint, pages: {key: [url]}, layouts: {key: [url]} },
- *     css: { main, critical, pages: {key: [sheet]}, layouts: {key: [sheet]} } }
- * A css `sheet` is `{ href }`, a hashed file like the js lanes, or (under
- * INLINE_MAX_BYTES) `{ inline }` carrying the compiled css itself, which the
- * head prints as a `<style>` block where the link stood (#767).
- * `css.critical` is css TEXT the same way: the first-paint subset the head
- * inlines so the main sheet can load deferred (#750).
- * Each layer's output carries a suffix naming its owning layer (core: none,
- * a theme: `.<theme id>`, the consumer: `.site`), so two layers' bundles for
- * one key never collide — content hashes aside, dev mode's stable names need it.
- *
- * The site-wide `main.js` / `main.scss` are the one REPLACE lane: the first
- * layer that ships one wins, and it extends the layers below it by importing
- * the same name (`import coreMain from 'omega:main'`, `@use 'omega:main'`).
- *
- * Special import specifiers (resolved by esbuild plugin):
- *   @omega.js/client             → the @omega.js/client entry (options.clientEntry)
- *   @omega.js/web/runtime        → the web runtime instance (runtime/omega.js)
- *   omega:<name>            → the same name from the layers strictly BELOW the
- *                             importing file's OWN layer (the JS twin of sass's
- *                             `omega:` importer, which stays skip-self)
- *   __main_assets__/js/...  → the core layer (framework runtime modules)
- *   __main_assets__/themes/…→ the packaged themes dir (e.g. bootstrap js)
- *   __theme__/...           → active theme root, base fallback
- *   <framework dependency>  → resolved from @omega.js/web's own installation,
- *                             so consumer code imports @tanstack/charts & friends bare
- *
- * Every js entry is wrapped in a boot stub around the runtime handshake
- * (runtime/boot.js): the main bundle calls bootMain(mod) (the web runtime's
- * initialize + global module), page bundles call bootPage(mod), which
- * awaits the main boot before running the page module with
- * ({ omega, options }), and layout bundles call bootLayout(mod) with the
- * module's namespace, whose default export is optional. Bundles are ESM with code splitting: the web runtime
- * instance and the boot runtime land in a shared chunk that evaluates once per page,
- * so every bundle sees the SAME initialized instance (webpack's single
- * module graph, reproduced with `<script type="module">` semantics).
+ * Page and layout files never replace each other: every layer's file for a key
+ * loads, core first and the consumer last, so a manifest key holds a LIST.
+ * `main` is the one REPLACE lane: the first layer wins, and it extends the
+ * layers below by importing `omega:main`.
+ * The whole contract: docs/web/index.md § Key contracts.
  */
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -76,9 +32,7 @@ const logger = new Logger('assets');
 // A page file is an ENTRY when it's a per-page index.js/index.scss, or a flat
 // file at most two segments below pages/ (pages/index.js, pages/blog/[slug].js).
 // Deeper non-index files are helpers (checkout modules/, account sections/),
-// and underscore basenames are shared partials in BOTH languages (sass's own
-// convention, mirrored for js: pages/legal/_document.js backs the terms/
-// cookies/privacy entries without being an entry itself).
+// and an underscore basename is a shared partial, in js as in sass.
 function isPageEntry(rel) {
   const base = path.basename(rel);
   if (base.startsWith('_')) return false;
@@ -128,13 +82,10 @@ function laneEntries(providers, keyOf, suffixOf) {
 const WILDCARD_SEGMENT = /^\[[^\]/]+\]$/;
 
 /**
- * Resolve one manifest bucket's entry for a key (spec §7). Precedence: exact
- * key, the per-page-dir `<key>/index` spelling, then wildcard keys — a `[name]`
- * segment matches exactly one URL segment (a trailing `/index` on the wildcard
- * key is the per-page-dir spelling and never consumes a URL segment). Among
- * wildcard matches the most-literal key wins; ties break lexicographically for
- * determinism. Pages key on the URL, layouts on the layout name; both resolve
- * here, because they are one rule.
+ * Resolve one manifest bucket's entry for a key: the exact key, then
+ * `<key>/index`, then wildcard keys, where a `[name]` segment matches exactly
+ * one URL segment and a trailing `/index` never consumes one. The most-literal
+ * wildcard wins; ties break by name, so the result never varies.
  * @param {object|undefined} map - manifest bucket (js.pages / js.layouts / css.pages / css.layouts)
  * @param {string} base - the key ('/' → 'index', /blog/hi → 'blog/hi', a layout's name)
  * @returns {Array<string|object>|null} the lane's entries in load order (js urls,
@@ -162,31 +113,13 @@ function resolvePageAsset(map, base) {
 /**
  * Build the js + css bundles for a site, returning the asset manifest.
  * @param {object} options
- * @param {string[]} options.layers - ordered layer roots (site → active theme → base → core)
- * @param {string[]} options.themeRoots - the theme layer dirs within `layers`
- *   (resolveThemeLayers output — consumer-local theme dirs can't be derived)
- * @param {string} options.themesDir - the themes dir (for __main_assets__/themes)
- * @param {string} options.coreDir - the core layer root (for __main_assets__)
- * @param {string} options.outDir - the site output dir (_site)
- * @param {string} options.clientEntry - path to @omega.js/client's entry (aliased as `@omega.js/client`)
- * @param {string[]} [options.sectionRoots] - section/component/hero-animation
- *   resolution bases (consumer dir, then theme layers — registerSectionTags'
- *   order). Feeds the spec §7 asset lanes: every entry's section.scss (and
- *   every `_hero/<name>/style.scss`, #441) compiles into the main sheet via
- *   `omega:sections` (PurgeCSS self-trims unused ones) and every section.js /
- *   `script.js` bundles into the main bundle behind DOM-presence init
- *   (data-omega-section/-component/-hero attributes, boot.js bootSections)
- * @param {string} [options.pathPrefix] - the base path the built site is served
- *   under (#355): emitted stylesheets' `url()` targets are written under it.
- *   Manifest URLs stay root-relative — the HTML pass mounts them (src/path-prefix.js)
- * @param {boolean} [options.dev] - dev mode: stable (un-hashed) names, no minify —
- *   asset rebuilds keep their URLs so rendered HTML stays valid without a re-render
- * @param {function} [options.warn] - warning sink for the theme fall-through
- *   guard and the js/modules/ notice (default the devkit logger)
- * @param {'css'|'js'} [options.only] - rebuild just one half (dev watcher
- *   narrowing: a css-only rebuild writes no js files, so the dev server
- *   hot-swaps stylesheets instead of full-reloading; dev's stable names make
- *   the partial manifest harmless). Omit for the full build.
+ * @param {string[]} options.layers - ordered layer roots; `options.themeRoots` names the theme dirs among them
+ * @param {string} options.outDir - site output dir; `themesDir`, `coreDir` and `clientEntry` back the import aliases
+ * @param {string[]} [options.sectionRoots] - section/component/hero roots, consumer first, then theme layers
+ * @param {string} [options.pathPrefix] - base path for emitted `url()`s; manifest URLs stay root-relative
+ * @param {boolean} [options.dev] - stable names, no minify, so rendered HTML survives an asset rebuild
+ * @param {function} [options.warn] - warning sink (default the devkit logger); `env` is the environment bundle() reads (default: process.env)
+ * @param {'css'|'js'} [options.only] - one half; css-only writes no js, so dev hot-swaps instead of reloading
  * @returns {Promise<{ js: object, css: object }>}
  */
 async function buildAssets(options) {
@@ -257,11 +190,9 @@ async function buildAssets(options) {
       keyBySpecifier.set(mainJs, ['main']);
     }
 
-    // The first-paint entry (#585): layered like main.js, but deliberately NOT
-    // wrapped in the boot stub — the stub's runtime import is what pulls
-    // the web runtime into the shared chunk, and this script exists precisely
-    // to run without it. Plain entry, its own tiny bundle, loaded from the head
-    // ahead of the main bundle.
+    // The first-paint entry: layered like main.js, but deliberately NOT wrapped
+    // in the boot stub. The stub's import pulls in the web runtime, and this
+    // script exists to run without it, from the head, ahead of the main bundle.
     const firstPaintJs = collectLayered(jsDirs, /^first-paint\.js$/).get('first-paint.js');
     if (firstPaintJs) {
       entryPoints['first-paint'] = firstPaintJs;
@@ -273,20 +204,10 @@ async function buildAssets(options) {
     const bootPlugin = {
       name: 'omega-boot',
       setup(build) {
-        // Boot stubs: main → bootMain (initialize + global module), page
-        // modules → bootPage (awaits the main boot), layout modules →
-        // bootLayout. The runtime import is what pulls the web runtime
-        // instance into the shared chunk.
-        //
-        // A LAYOUT module is handed to the runtime as its NAMESPACE, so
-        // shipping no default export is legal there: layout chrome that must
-        // act BEFORE the client is ready runs at import time and boots nothing
-        // (the redirect layout's hop, which cannot wait on the firebase
-        // runtime). The stub never names `default` for one, because esbuild
-        // proves that access undefined and warns on every build (#742); the
-        // optional default is read at RUNTIME, inside bootLayout. Main and page
-        // modules keep the default import, where a missing export is a typo and
-        // esbuild says so.
+        // Boot stubs around runtime/boot.js. A LAYOUT module is handed over as
+        // its NAMESPACE: its default export is optional, and naming `default`
+        // here makes esbuild warn on every build. Main and page modules keep the
+        // default import, where a missing export is a typo esbuild reports.
         build.onResolve({ filter: /^omega-boot:/ }, (args) => ({
           path: args.path.slice('omega-boot:'.length),
           namespace: 'omega-boot',
@@ -320,21 +241,10 @@ async function buildAssets(options) {
           return { resolveDir: path.dirname(args.path), contents: lines.join('\n') };
         });
 
-        // `omega:<name>` — the JS twin of sass's layered `omega:` importer:
-        // the SAME relative name resolved from the layers BELOW the importing
-        // file. That is how a consumer `js/main.js` EXTENDS the framework's
-        // site-wide bundle instead of replacing it: `import coreMain from
-        // 'omega:main'`, matching `@use 'omega:main'` on the css side.
-        //
-        // BELOW is literal here: the scan starts one layer UNDER the importer's
-        // own, so a theme's main.js reaches core and can never resolve upward
-        // into the consumer layer that extends it (a cycle, and core drops out
-        // of the graph entirely). The sass importer deliberately stays
-        // skip-self — `@use` is a configure-and-extend contract sass resolves
-        // per file, and no theme sheet has needed the stricter rule; changing
-        // it there is its own decision, not a side effect of this one. An
-        // importer outside every layer (a node_modules file) matches no layer
-        // and scans the whole chain.
+        // `omega:<name>` resolves from the layers strictly BELOW the importer's
+        // own: resolving upward would be a cycle that drops core out of the
+        // graph. The sass twin only skips the importing file itself. An importer
+        // outside every layer scans the whole chain.
         build.onResolve({ filter: /^omega:/ }, (args) => {
           const name = args.path.slice('omega:'.length);
           const importer = path.resolve(args.importer);
@@ -348,12 +258,10 @@ async function buildAssets(options) {
           return null;
         });
 
-        // The walk includes each shadowed packaged theme (withShadowedTwins,
-        // #773): a consumer theme standing in for `classy` and shipping no
-        // `_theme.js` means to INHERIT the skin — Bootstrap on window, the
-        // tooltip and hero-form boots — exactly as its `_theme.scss` inherits
-        // the sheet. Base's floor still answers for a theme with a NEW id,
-        // which shadows nothing.
+        // The walk includes each shadowed packaged theme: a consumer theme
+        // standing in for `classy` with no `_theme.js` INHERITS that skin's
+        // behaviors, as its `_theme.scss` inherits the sheet. Base still answers
+        // for a theme with a new id, which shadows nothing.
         const themeResolveRoots = withShadowedTwins(themeRoots, options);
         // Asset alias: __theme__ → active theme (base fallback)
         build.onResolve({ filter: /^__theme__\// }, (args) => {
@@ -384,25 +292,21 @@ async function buildAssets(options) {
       chunkNames: 'chunks/[name]-[hash]',
       plugins: [bootPlugin, consumerAliasPlugin({ coreDir: options.coreDir, themesDir: options.themesDir, clientEntry: options.clientEntry })],
       define: { 'process.env.NODE_ENV': options.dev ? '"development"' : '"production"' },
+      env: options.env,
     });
 
     // Entry URLs, and `js.imports`: each entry's static chunks, the page's
     // modulepreload list.
     readEntryOutputs(result.metafile, options.outDir, keyBySpecifier, manifest.js);
 
-    // ---- Orphaned page modules (#469): a consumer `js/pages/` file that is
-    // neither an ENTRY nor an INPUT of one is dead code — the build stays green
-    // and the page it was written for ships with no JS. A page file one level
-    // too deep (js/pages/dashboard/agents/edit.js, 4 segments) lands here every time.
-    // The bundle graph is the judge, not the path: deep helpers are legitimate
-    // (payment/checkout/modules/, dashboard/account/sections/) and stay silent
-    // because their page entry imports them. Framework layers are out of scope
-    // — a production build strips `@dev-only` blocks BEFORE esbuild records
-    // inputs, so core's dev-block-only helpers read as orphans there.
+    // ---- Orphaned page modules: a consumer `js/pages/` file no entry imports is
+    // dead code, and its page ships with no JS. The bundle graph judges, not the
+    // path. Framework layers are skipped: `@dev-only` blocks are stripped before
+    // esbuild records inputs, so core's dev-only helpers would read as orphans.
     const bundled = new Set(Object.keys(result.metafile.inputs).map((input) => path.resolve(input)));
     const orphans = notEntries.filter((abs) => !bundled.has(abs));
+    const warn = options.warn || logger.warn.bind(logger);
     if (orphans.length) {
-      const warn = options.warn || logger.warn.bind(logger);
       warn(
         `js/pages/ modules NOTHING loads — not page entries, and no entry imports them, so these `
         + `pages ship with no JS: ${orphans.join(', ')}\n`
@@ -414,17 +318,13 @@ async function buildAssets(options) {
       );
     }
 
-    // ---- `js/modules/` is not an asset lane (#249, #624). It was the
-    // framework's own standalone-IIFE lane at fixed URLs until the layout lane
-    // replaced its last user (the redirect script), and a consumer's copy was
-    // never built at all. Nothing here builds one now — but a directory that
-    // silently ships nothing is the trap #249 was filed for, so the build names
-    // it. Shared code goes in `js/libs/`, imported normally (docs/web/libs.md).
+    // ---- `js/modules/` is not an asset lane: nothing builds it, and a directory
+    // that silently ships nothing is a trap, so the build names it. Shared code
+    // goes in `js/libs/`, imported normally (docs/web/libs.md).
     const strayModuleDirs = options.layers
       .map((layer) => path.join(layer, 'js', 'modules'))
       .filter((dir) => fs.existsSync(dir) && fs.readdirSync(dir).some((file) => file.endsWith('.js')));
     if (strayModuleDirs.length) {
-      const warn = options.warn || logger.warn.bind(logger);
       warn(
         `js/modules/ is not an asset lane — nothing builds these directories, so their files ship `
         + `nowhere: ${strayModuleDirs.join(', ')}\n`
@@ -457,11 +357,9 @@ async function buildAssets(options) {
     fs.writeFileSync(path.join(options.outDir, outRel), css);
     return `/${outRel}`;
   };
-  // #767: a page or layout sheet small enough to carry in the document ships
-  // as css TEXT (`{ inline }`) rather than a url (`{ href }`): the same
-  // pipeline bytes, base path and all, just never a request. Dev is exempt for
-  // #750's reason: a stable blocking link is what keeps a watch rebuild
-  // flash-free.
+  // A small page or layout sheet ships as css TEXT (`{ inline }`) rather than a
+  // url (`{ href }`), so it never costs a request. Dev is exempt: a stable
+  // blocking link is what keeps a watch rebuild flash-free.
   const inlineOrEmitCss = (rawCss, rel) => {
     const css = escapeStyleText(prefixCss(rawCss, pathPrefix));
     if (!options.dev && Buffer.byteLength(css) <= INLINE_MAX_BYTES) return { inline: css };
@@ -513,20 +411,10 @@ async function buildAssets(options) {
     ['pages', laneEntries(collectProviders(cssDirs, /^pages\/.*\.scss$/), (rel) => (isPageEntry(rel) ? pageKey(rel) : null), layerSuffix)],
     ['layouts', laneEntries(collectProviders(cssDirs, /^layouts\/.*\.scss$/), layoutKey, layerSuffix)],
   ];
-  //
-  // A sheet that compiles to NOTHING (core's pricing, 404 and alternatives
-  // files are empty) is never emitted: the head links every page sheet as a
-  // render-blocking stylesheet, and on Slow 4G that empty request queued
-  // behind the font preloads and held the page's first paint a second past
-  // the home page's (#763 proof). No rules, no link.
-  //
-  // And a sheet SMALL enough is never a request either (#767): the round trip
-  // costs about a second on that connection whatever the sheet weighs, so a
-  // compiled sheet at or under INLINE_MAX_BYTES rides the manifest as css text
-  // and the head prints it as a <style> block where its link stood. Each entry
-  // is `{ inline }` or `{ href }`, in the same load order (#624). The split
-  // is per sheet, so a heavy layer keeps its link beside a light one's block
-  // without moving either in the cascade.
+  // A sheet that compiles to NOTHING is never emitted: the head links page sheets
+  // as render-blocking, so even an empty request holds the first paint. A small
+  // one inlines (INLINE_MAX_BYTES). The split is per sheet and keeps load order,
+  // so a heavy layer's link sits beside a light one's block.
   for (const [bucket, lanes] of cssLanes) {
     for (const [key, entries] of lanes) {
       const sheets = entries
@@ -537,16 +425,10 @@ async function buildAssets(options) {
     }
   }
 
-  // ---- Fonts: every layer's fonts/ dir lands at /assets/fonts (first layer
-  // wins — a consumer's file beats the theme's vendored face), and a
-  // consumer-local theme is followed by the packaged theme it shadows, whose
-  // faces it inherits through the hatch (fontLayers, #773). Stable names
-  // by design: @font-face src URLs are written in theme css. The union is
-  // then PRUNED to faces some emitted stylesheet actually references — a
-  // sibling theme imports classy's token-pure floor but not its faces, so
-  // the base layer's woff2s were pure artifact fat (cp199 parked finding).
-  // Partial builds (options.only) skip the prune: their css set is not the
-  // full picture.
+  // ---- Fonts: every layer's fonts/ dir lands at /assets/fonts, first layer
+  // wins, names never hashed because theme css writes the src URLs. The union is
+  // then pruned to faces some sheet references. A partial build (options.only)
+  // skips the prune: its css set is not the full picture.
   const fontDirs = fontLayers(options).map((layer) => path.join(layer, 'fonts')).filter((dir) => fs.existsSync(dir));
   const copiedFonts = [];
   for (const [rel, abs] of collectLayered(fontDirs)) {
@@ -569,10 +451,8 @@ async function buildAssets(options) {
       }
     };
     readCssTree(path.join(options.outDir, 'assets', 'css'));
-    // The tree is no longer the whole picture (#767): a page or layout sheet
-    // small enough to inline never reaches disk, it rides the manifest as css
-    // text. Its `url(…woff2)` is a real reference to a real file, so a face
-    // only that sheet declares would look unreferenced and be deleted out
+    // The tree is not the whole picture: an inlined sheet never reaches disk, and
+    // a face only that sheet declares would look unreferenced and be deleted out
     // from under the page that needs it.
     cssText += inlinedSheetCss(manifest.css);
     for (const rel of copiedFonts) {
@@ -583,22 +463,10 @@ async function buildAssets(options) {
     }
   }
 
-  // ---- Font preloads (#765): the first-paint faces the head preloads, read
-  // off the compiled sheet's @font-face rules (see firstPaintFontFaces) and
-  // kept to the ones a browser can actually FETCH. A local face names a file
-  // this build writes, and the inheritance hatch hands a partial theme the
-  // default skin's @font-face rules without its font FILES (fonts are skin
-  // assets, #177) — so the rule alone would name four files nothing wrote,
-  // and a preload for a face that is not there is a guaranteed 404. The one
-  // theme that DOES get the files is a consumer-local theme shadowing a
-  // packaged id: fontLayers walks the dir it shadows, so its inherited faces
-  // are fetchable and stay in the list (#773).
-  // The local URLs stay ROOT-RELATIVE like every other manifest URL: the html
-  // transform is the one place a manifest URL becomes markup, and prefixing
-  // both would mount it twice (path-prefix.js). A face hosted on another
-  // origin (absolute or protocol-relative src) rides through untouched — the
-  // browser can fetch it, and the head's loop already emits the crossorigin
-  // the spec asks for.
+  // ---- Font preloads: the first-paint faces, kept to the ones a browser can
+  // FETCH. A theme can inherit @font-face rules without their files, and a
+  // preload for a file nothing wrote is a sure 404. Local URLs stay
+  // root-relative: the html pass mounts them (path-prefix.js).
   const fetchable = (url) => (
     ABSOLUTE_URL.test(url) ? true : fs.existsSync(path.join(options.outDir, url.slice(1)))
   );
@@ -673,30 +541,12 @@ function coversBasicLatin(descriptor) {
 }
 
 /**
- * The first-paint faces of a compiled stylesheet (#765) — the woff2 files the
- * head preloads so glyphs are ready when the layout paints (no system-font
- * flash on a cold cache).
- *
- * The source is what the CSS DECLARES, never what the files are named: a theme
- * that vendors ONE variable face, or names its files its own way, is covered
- * the day it ships, and nothing has a naming convention to keep. A face is a
- * first-paint face when it declares no `unicode-range` (it covers everything)
- * or when one of its ranges reaches basic latin. The `-latin-ext` subsets and
- * their kin stay out: they cover glyphs the first viewport's copy does not
- * use, and every extra preload competes with the ones it does.
- *
- * BOTH styles ride the list (#467): every display headline renders its accent
- * as an <em> (heading/masthead, the hero's headline_accent), so the first
- * viewport asks for the italic face as surely as the normal one.
- *
- * woff2 only — the one format the head's `type="font/woff2"` link names.
- * Sorted and deduped: the emitted HTML must be deterministic.
- *
- * A src the head cannot mount — anything neither root-relative nor absolute
- * nor protocol-relative — is SKIPPED and named: a page-relative `url(../fonts/
- * x.woff2)` resolves against the PAGE, so `/blog/post/` would ask for a path
- * the site never wrote, and a silently wrong preload is the failure mode this
- * rule exists to end.
+ * The first-paint faces of a compiled stylesheet: the woff2 files the head
+ * preloads. The rule reads what the CSS DECLARES, never a file name: a face with
+ * no `unicode-range`, or one reaching basic latin. Italic faces count too, since
+ * headlines render their accent as an <em>. A page-relative src is skipped and
+ * named, because it resolves against the PAGE.
+ * The contract: docs/web/index.md § Key contracts.
  * @param {string} css - a compiled bundle, URLs as the sheet carries them
  * @param {function} [warn] - warning sink (default the devkit logger)
  * @returns {string[]} the face URLs, deduped and sorted
@@ -764,32 +614,13 @@ const FONT_TOKEN_DECLARATION = /--omega-font-[a-z0-9-]*\s*:\s*([^;}]+)/gi;
 const FONTS_MOUNT = '/assets/fonts/';
 
 /**
- * Generate a metric-matched fallback face per vendored family (#768) and name
- * it in the stacks: the transform that ends the swap-time reflow.
- *
- * `font-display: swap` paints the system fallback first and the real face when
- * it lands. Unless the two occupy the same lines, every paragraph moves: the
- * #763 proof measured /terms at CLS 0.158, one shift at 3.1 s on the body copy.
- * So for each family the sheet vendors, this reads the FONT FILE's metrics
- * (src/font-metrics.js), reads the same five numbers for the system family the
- * theme's own stack already names next, and emits
- *
- *   @font-face{font-family:"Inter Fallback";src:local("Helvetica Neue");
- *     size-adjust:…;ascent-override:…;descent-override:…;line-gap-override:…}
- *
- * That is the fontaine / next-font formula: size-adjust is the width ratio of
- * the two faces, and each vertical override is the web face's own proportion
- * divided by it (an override is read against the ALREADY adjusted em).
- *
- * The input is the COMPILED sheet, so a consumer theme's own faces get this
- * with nothing to declare, and no scss source names a fallback family. It runs
- * before the critical extractor, so the inlined block and the deferred sheet
- * agree, which is the one thing that makes the swap free.
- *
- * A family the lane cannot cover is SKIPPED, never fatal: a face whose file
- * this build does not ship has nothing to measure (the #177 inheritance hatch,
- * silent, the way the preload lane drops those too), and a stack that names no
- * system family the metrics table knows is named in one warning.
+ * Generate a metric-matched fallback face per vendored family and name it in
+ * the stacks, so the font swap moves no text (docs/shared/theming.md).
+ * It must run BEFORE the critical extractor: the swap is free only when the
+ * inlined block and the deferred sheet carry the same faces and stacks.
+ * A family it cannot cover is skipped, never fatal: silently when this build
+ * ships no file to measure, with one warning when the stack names no system
+ * family the metrics table knows.
  * @param {string} css - the compiled main bundle
  * @param {object} options - buildAssets options (layers, warn)
  * @returns {string} the sheet, with the generated faces appended
@@ -862,16 +693,9 @@ function vendoredFaces(css, layers) {
 
 /**
  * The layer chain the FONT lanes walk: every asset layer, and behind each
- * consumer-local theme the packaged theme it SHADOWS
- * ([#773](https://github.com/Omega-JS-Stack/omega/issues/773)).
- *
- * A tier-2 theme wins its id whole (`resolveThemeLayers`), and the
- * `@forward 'omega:theme'` hatch hands it the packaged skin's `@font-face`
- * rules — which name files that live in the very dir the consumer theme
- * replaced. Inheriting the sheet has to imply inheriting the files it points
- * at, or every one of those URLs 404s and the preload lane drops the faces as
- * unfetchable. The twin sits directly BEHIND its shadower, so a consumer face
- * of the same name still wins.
+ * consumer-local theme the packaged theme it SHADOWS. `@forward 'omega:theme'`
+ * hands that theme the packaged `@font-face` rules, whose files live in the dir
+ * it replaced: without the twin every one of those URLs is a 404.
  * @param {object} options - buildAssets options ({ layers, themeRoots, themesDir })
  * @returns {string[]} layer roots, in order
  */
@@ -881,15 +705,10 @@ function fontLayers(options) {
 
 /**
  * A layer list with the PACKAGED theme each consumer-local theme shadows
- * inserted directly behind it
- * ([#773](https://github.com/Omega-JS-Stack/omega/issues/773)).
- *
- * A tier-2 theme wins its id whole (`resolveThemeLayers`), which means the dir
- * it replaced is no longer in any chain — so anything the consumer theme
- * INHERITS rather than ships (the skin's faces through the scss hatch, the
- * skin's `_theme.js` behaviors) would resolve past it to base and be lost. The
- * twin sits between them: the consumer's own file still wins, and base is
- * still the floor for a theme with a NEW id, which shadows nothing.
+ * inserted directly behind it. A consumer theme wins its id whole, so the dir it
+ * replaced is in no chain, and what it INHERITS from there (font files,
+ * `_theme.js` behaviors) would resolve past it to base and be lost. The
+ * consumer's own file still wins; a theme with a new id shadows nothing.
  * @param {string[]} roots - layer roots, in order
  * @param {object} options - { themeRoots, themesDir }
  * @returns {string[]} roots, each shadowing theme followed by its twin
@@ -966,14 +785,10 @@ function firstKnownSystemFamily(stack, family) {
   }
   if (!known.length) return null;
 
-  // Every measured family the stack names, in stack order, becomes a local()
-  // source of the ONE generated face: `local()` resolves only where that font
-  // is installed (Helvetica Neue is macOS-only, Arial and Georgia ship on
-  // Windows too), and a face with no resolvable source is skipped by font
-  // matching, which would hand the swap to an UNADJUSTED tail entry. The
-  // overrides are computed against the first family; the others differ from it
-  // by about a percent of size-adjust, which is still a swap that moves
-  // nothing visible, where no source at all is the whole 0.158 CLS back.
+  // Every measured family in the stack becomes a local() source of the ONE face:
+  // `local()` resolves only where that font is installed, and a face with no
+  // source falls to an UNADJUSTED stack entry. The overrides are the first
+  // family's; the others sit within about a percent, which moves nothing visible.
   return { name: known[0].family, metrics: known[0], names: known.map((entry) => entry.family) };
 }
 
@@ -1106,15 +921,10 @@ async function purgeCss(options) {
     // classes at build time (#66 — they survive `omega dev`, which never purges).
     content: [path.join(options.outDir, '**/*.html'), path.join(options.outDir, '**/*.js')],
     css: [cssFile],
-    // The omega namespace is runtime-driven — app-shell.js stamps data-shell-*
-    // and the motion engine stamps data-omega-inview / data-omega-scrolled /
-    // data-omega-active client-side — so the content scan can never see those
-    // states. Keep every omega-namespaced rule.
-    // greedy: the framework's own runtime-stamped namespace. standard:
-    // Bootstrap's JS-toggled transition classes — added at runtime, absent
-    // from the rendered HTML the content scan reads, so without the safelist
-    // the collapse/fade transitions get purged and snap.
-    // A brand adds its own on top through targets.web.purgecss.safelist.
+    // The content scan cannot see what JS stamps at runtime: the omega namespace
+    // (greedy) and Bootstrap's toggled transition classes (standard), which
+    // without the safelist are purged and snap. A brand adds its own through
+    // targets.web.purgecss.safelist.
     safelist: mergeSafelist(options.purgecss && options.purgecss.safelist),
   });
 
@@ -1122,13 +932,10 @@ async function purgeCss(options) {
   return { before, after: Buffer.byteLength(results[0].css) };
 }
 
-// The FIRST-PAINT template set (#750): the markup a visitor sees before
-// scrolling, per layer root — the root/base layout chrome, the marketing nav,
-// the app shell's topbar and sidebar, and every layer's hero section. The
-// subset is chosen by MARKUP rather than by a hand-kept selector list, so a
-// theme (or a consumer that overrides one of these files) gets ITS OWN nav and
-// hero rules inlined with no per-theme bookkeeping — and every class the nav
-// and hero really render carries its rules, which is what keeps CLS at zero.
+// The FIRST-PAINT template set: the markup a visitor sees before scrolling, per
+// layer root. The subset is chosen by MARKUP, never by a hand-kept selector
+// list, so a theme or a consumer override gets its OWN nav and hero rules
+// inlined, and no class they render waits for the deferred sheet.
 const CRITICAL_TEMPLATES = [
   path.join('_layouts', 'core', 'root.html'),
   path.join('_layouts', '**', 'core', 'base.html'),
@@ -1141,13 +948,10 @@ const CRITICAL_TEMPLATES = [
   path.join('_components', 'heading', 'masthead', 'component.html'),
 ];
 
-// Every band a template stamps `data-omega-first-paint` (#763, #467): the SAME
-// attribute that starts a band's reveals at parse time selects its critical css,
-// so a template that opts a band in is never listed above by hand. Only the
-// band's own markup feeds the extractor, never the rest of its page: a whole
-// page layout drags its below-the-fold vocabulary (pricing's accordion) into
-// the inline block. A band that paints with the document needs its sizing in
-// the block, or the headline paints at the UA size and jumps.
+// Every band a template stamps `data-omega-first-paint`, so an opted-in band is
+// never listed above by hand. Only the band's own markup feeds the extractor: a
+// whole page layout would drag its below-the-fold css into the inline block.
+// Without its sizing in the block, a headline paints at the UA size and jumps.
 const FIRST_PAINT_BAND_GLOB = path.join('{_layouts,_sections,_components,_includes}', '**', '*.html');
 const FIRST_PAINT_BAND_REGEX = /<section\b[^>]*\bdata-omega-first-paint\b[^>]*>[\s\S]*?<\/section>/g;
 
@@ -1163,23 +967,16 @@ function firstPaintBands(roots) {
   }));
 }
 
-// The inline block's byte budget. It is a WIRE number: the packaged themes
-// measure 64 KB (neobrutalism) to 71 KB (newsflash, classy 68 KB), which gzip to
-// 12-15 KB — about one initial congestion window, arriving WITH the HTML
-// instead of costing the round trip this whole lane exists to remove. 72 KiB
-// sits just above the heaviest packaged theme, so the warning means a sheet
-// really has outgrown the mechanism. Over budget the build says so and still
-// ships it: a heavier theme is that theme's call, not a reason to fail a
-// consumer's build.
+// The inline block's byte budget: just above the heaviest packaged theme, which
+// gzips to about one initial congestion window, so it arrives WITH the HTML.
+// Over budget the build warns and still ships it: a heavier theme is that
+// theme's call, not a reason to fail a consumer's build.
 const CRITICAL_MAX_BYTES = 72 * 1024;
 
 // A page or layout sheet at or under this size ships INLINE instead of as a
-// link (#767). The cost of the link is the ROUND TRIP, not the bytes: the
-// request queues behind the HTML and the font preloads, so the #763 proof
-// measured /terms, which ships one 1 KB page sheet, first-painting a second
-// past the home page's, which ships none. 8 KB is the crossover: below it the css is
-// cheaper carried in the document than fetched, above it the document pays
-// for bytes every page repeats.
+// link: a link costs a ROUND TRIP behind the HTML and the font preloads whatever
+// it weighs. 8 KB is the crossover; above it the document pays for bytes every
+// page repeats.
 const INLINE_MAX_BYTES = 8 * 1024;
 
 /**
@@ -1219,37 +1016,14 @@ async function extractCriticalCss(options) {
     css: [{ raw: options.css, name: 'main.css' }],
     // Every @font-face stays: the kept rules name their family through
     // `var(--omega-font-*)`, which PurgeCSS cannot follow, so `fontFace: true`
-    // pruned all of them to an empty shell and the preloaded faces went
-    // undeclared until the deferred sheet landed, a swap-time reflow. The
-    // eight declarations cost about a kilobyte. Keyframes still prune.
+    // would prune them all and leave the preloaded faces undeclared until the
+    // deferred sheet lands.
     fontFace: false,
     keyframes: true,
-    // Only the JS-toggled lane of the framework safelist: the collapsed mobile
-    // menu's `.collapse:not(.show)` guard is a first-paint rule (an expanded
-    // link list pushes the hero down). The greedy `omega-` lane is deliberately
-    // NOT here — it would pull every section's styles into the inline block.
-    //
-    // Plus the motion lane, and ONLY it (#763): every reveal rule is scoped
-    // `html[data-omega-motion] …` and resolved by `data-omega-inview`, and
-    // neither token is ever in rendered markup for the scan to find (the same
-    // reason the site-wide safelist exists) — so the extractor purged the whole
-    // lane. Inline, that meant the first-paint band's copy painted VISIBLE, the
-    // head's starter stamped it, and the deferred sheet landed on an
-    // already-stamped element: no fade ever ran. The hide rule IS the
-    // transition's starting state, so it belongs in the block that paints.
-    // Greedy: the pattern has to keep a rule the token only appears in one
-    // compound of (`html[data-omega-motion] [data-omega-reveal][data-omega-inview]`).
-    //
-    // Plus two rules the markup scan cannot reach (#763 proof, playground home
-    // at CLS 0.27 → 0.07):
-    // - the skip link's utility class. body.html renders it BEFORE every band,
-    //   and unstyled it is a line of text that pushes the whole page down until
-    //   the deferred sheet hides it. The rest of body.html is the alert bars,
-    //   `hidden` until a script shows them, whose icon vocabulary would cost
-    //   11 KB of block, so the file is not scanned: the one class is kept.
-    // - the dotfield canvas, which its module CREATES at runtime. Without its
-    //   positioning rule the canvas lands in flow whenever the module beats the
-    //   deferred sheet, and the hero copy drops by the canvas height.
+    // First-paint rules the markup scan cannot reach: the collapsed mobile menu,
+    // the reveal lane's hidden start state (docs/shared/theming.md), the skip
+    // link, and the canvas a module creates. Never the greedy `omega-` lane: it
+    // would pull every section's styles into the inline block.
     safelist: {
       standard: PURGE_SAFELIST.standard,
       greedy: [/data-omega-(motion|reveal|inview)/, /visually-hidden-focusable/, /omega-dotfield__canvas/],
@@ -1269,23 +1043,12 @@ async function extractCriticalCss(options) {
 }
 
 /**
- * Sass FileImporter resolving `omega:<name>` through the ordered layer roots
- * (first layer containing _<name>.scss / <name>.scss at its root or under
- * css/ wins). `omega:theme` → the active theme's _theme.scss. A candidate
- * that IS the requesting file is skipped, so a consumer main.scss can
- * `@use 'omega:main' with (…)` to configure and extend the main bundle from
- * the layers below it.
- * @param {string[]} layers - layer roots
- * @returns {object}
- */
-/**
- * Sass importer synthesizing `omega:sections` — the §7 css lane. The module
- * body is a generated @use list over every layer-resolved section.scss /
- * component.scss / hero style.scss (deterministic kind+id order), so core main.scss pulls the
- * whole library with ONE line and PurgeCSS self-trims sections a site never
- * renders. Empty library → empty module (the @use is always safe).
+ * Sass importer synthesizing `omega:sections`: a generated @use list over every
+ * section, component and hero sheet, so core main.scss pulls the whole library
+ * with ONE line and PurgeCSS trims what a site never renders. An empty library
+ * is an empty module, so the @use is always safe.
  * @param {Array<{scss: string|null}>} sectionAssets - collectSectionAssets output
- *   plus collectHeroAnimations' (#441 — one lane, same shape)
+ *   plus collectHeroAnimations', one shape
  * @returns {object}
  */
 function sectionsImporter(sectionAssets) {
@@ -1304,6 +1067,14 @@ function sectionsImporter(sectionAssets) {
   };
 }
 
+/**
+ * Sass FileImporter resolving `omega:<name>` through the ordered layer roots:
+ * the first layer holding _<name>.scss or <name>.scss, at its root or under
+ * css/, wins. The requesting file itself is skipped, so a consumer main.scss can
+ * `@use 'omega:main' with (…)` to extend the main bundle from the layers below.
+ * @param {string[]} layers - layer roots
+ * @returns {object}
+ */
 function layeredFileImporter(layers) {
   const { pathToFileURL, fileURLToPath } = require('node:url');
   return {

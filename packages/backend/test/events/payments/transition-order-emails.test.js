@@ -2,24 +2,12 @@
  * Test: every payments transition that owes the customer an email actually sends
  * one, and it names what they bought.
  *
- * Until the mailer grew its testing-mode capture there was no way to assert this
- * offline: the webhook pipeline gates its whole handler dispatch on
- * `ctx.isTesting()` (`shouldRunHandlers` in on-write.js — a coarse gate that also
- * covers payment analytics and the marketing sync, so it is NOT the email seam and
- * stays), and the webhook suites could only count the `handler skipped (testing
- * mode)` log line. The product name a receipt exists to state
- * was proved by
- * nothing.
+ * The webhook pipeline runs no handler in an ordinary test run (`shouldRunHandlers` in
+ * on-write.js), so each handler module is called DIRECTLY here. The REAL `ctx.email`
+ * runs, brand, template data and MJML render included, and the assertions read the
+ * mailer's testing-mode capture.
  *
- * So the transition is driven the way the framework already drives one in a test:
- * the handler module is called DIRECTLY, exactly as
- * `purchase-failed-handler.test.js` and `transition-promo-lines.test.js` do. What
- * changes here is that the email door is NOT swapped — the REAL `ctx.email`
- * runs, through the real brand, the real template data and the real MJML render,
- * and the capture is what the assertions read.
- *
- * Plain-node (no emulator, no network): an order email addresses a user DOCUMENT,
- * so the send resolves no uid against Firestore and touches nothing but the store.
+ * An order email addresses a user DOCUMENT, so the send looks up no uid in Firestore.
  */
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const newSubscription = loadHandler(require.resolve('../../../dist/omega/events/firestore/payments-webhooks/transitions/subscription/new-subscription.js'));

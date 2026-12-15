@@ -6,8 +6,8 @@
  * empty. The checkout state module's `FREQUENCIES` decides what may say
  * "subscription".
  *
- * The REAL state module runs through esbuild with the client stubbed (harness:
- * verify.test.js); the layout assertions run against the real build.
+ * The REAL state module reads no page and no client, so it runs here as it is;
+ * the layout assertions run against the real build.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');
@@ -18,7 +18,7 @@ const STATE_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'payment', 'confirmation'
 
 /** The bindings state for one redirect, as the page would build it. */
 async function bindingsFor({ frequency, hasFreeTrial = false, status = 'confirmed' }) {
-  const modules = await loadModule(STATE_ENTRY, { omega: {} });
+  const modules = await loadModule(STATE_ENTRY);
 
   Object.assign(modules.state, {
     orderId: 'ORD-282',

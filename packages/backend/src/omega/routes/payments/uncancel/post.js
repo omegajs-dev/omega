@@ -5,16 +5,10 @@ import loadProvider from '../../../libraries/load-provider.js';
  * POST /payments/uncancel
  * Withdraws a scheduled cancellation, so the authenticated user's subscription
  * renews as normal instead of ending at the close of the current billing period.
- * Delegates to the provider (e.g., Stripe) to clear cancel_at_period_end.
- * The resulting webhook triggers the Firestore pipeline which updates subscription
- * state — this route writes no subscription state of its own, exactly like cancel.
- * Clears the cancellation request on payments-orders/{orderId}.requests.cancellation.
- * Requires authentication.
  *
- * Cross-provider and CAPABILITY-GATED: a provider that can resume a subscription
- * exports uncancel(), one that cannot simply lacks the export, and the route
- * refuses before dispatch rather than letting the caller discover it as a provider
- * error ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+ * The route writes no subscription state: the provider clears the cancellation and its
+ * webhook drives the pipeline. A provider that cannot resume a subscription lacks the
+ * uncancel() export (docs/backend/payment-system.md § Capability gating).
  */
 export default async ({ ctx, user, data }) => {
   // Require authentication

@@ -2,16 +2,17 @@
  * Test: Coinbase Commerce createIntent().
  *
  * The intent provider asks Coinbase for a hosted CHARGE and hands the checkout
- * its `hosted_url` to redirect to. The HTTP call is the one thing stubbed here —
- * a real charge needs live Coinbase Commerce credentials (real provider calls
- * are gated behind extended mode, never mocked). Everything under test runs for
- * real: the one-time guard, the price the charge is created at, and the metadata
- * the webhook pipeline later reads its identifiers back out of.
+ * its `hosted_url` to redirect to. The HTTP call is the one thing replaced here:
+ * the case gives Coinbase's answer, since a real charge is a call to a cloud and
+ * needs live Coinbase Commerce credentials. Everything under test runs for real:
+ * the one-time guard, the price the charge is created at, and the metadata the
+ * webhook pipeline later reads its identifiers back out of.
  */
 const intentProvider = require('../../../dist/omega/routes/payments/intent/providers/coinbase.js');
 const Coinbase = require('../../../dist/omega/libraries/payment/providers/coinbase.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
 
 const UID = '_test-coinbase-buyer';
 const ORDER_ID = '_test-order-coinbase-1';
@@ -33,12 +34,7 @@ const CHARGE_RESPONSE = {
   },
 };
 
-/** A logger the provider can talk to, with no omega behind it */
-function testCtx() {
-  const lines = [];
-
-  return { lines, log: (line) => lines.push(line), warn: (line) => lines.push(line), error: (line) => lines.push(line) };
-}
+const { ctx } = ownContext(ownOmega());
 
 /** Run fn with the library's HTTP call replaced by a stand-in, restored afterwards */
 async function withCoinbaseRequest(request, fn) {
@@ -74,7 +70,7 @@ function createIntent(options, calls, response = CHARGE_RESPONSE) {
       discount: null,
       confirmationUrl: CONFIRMATION_URL,
       cancelUrl: CANCEL_URL,
-      ctx: testCtx(),
+      ctx,
       ...options,
     });
   });

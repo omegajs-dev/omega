@@ -8,14 +8,13 @@
  * the two ways a file can be there and unusable.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, runOk } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv, runOk } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
 const { deriveSigningEnv, signingPathCandidates, CERT_REL } = require('../../src/signing-env.js');
 const { certsSourceDir } = require('../../src/signing-tree.js');
-const { takeScratchHome } = require('@omega.js/devkit/test/scratch-home');
 
 const PASSWORD = 'fixture-password';
 const KEY_ID = 'FIXKEY1234';
@@ -32,17 +31,20 @@ runOk('openssl', [
 ]);
 const P12 = jetpack.read(path.join(FIXTURE_DIR, 'fixture.p12'), 'buffer');
 
+/** A case's own env: no signing key of this machine's, its machine home at `home`, then `vars`. */
+function signingEnv(home, vars = {}) {
+  return { ...ownEnv(['CSC_LINK', 'CSC_KEY_PASSWORD', 'APPLE_API_KEY', 'APPLE_API_KEY_ID']), OMEGA_HOME: home, ...vars };
+}
+
 /**
  * A brand monorepo on disk: `<root>/config/omega.json5` (findBrandRoot needs
  * it) and a desktop target under `targets/`. `company` stages a SECOND brand
  * whose `company/` tree this one inherits, registered in a temp machine home so
- * the resolver can find it.
+ * the resolver can find it. `envWith(vars)` is an env on that home.
  */
 function stage(t, { company = false, config = {} } = {}) {
   const root = mkTmp('omega-brand-');
-  const giveBack = takeScratchHome();
-
-  t.after(() => giveBack());
+  const home = mkTmp('omega-home-');
 
   const brandConfig = { brand: { id: 'fixture-brand' }, ...config };
   jetpack.write(path.join(root, 'config', 'omega.json5'), JSON.stringify(brandConfig));
@@ -59,7 +61,7 @@ function stage(t, { company = false, config = {} } = {}) {
     jetpack.dir(path.join(parentRoot, 'company'));
 
     // The machine registry is how a sibling's `company: { id }` resolves.
-    jetpack.write(path.join(process.env.OMEGA_HOME, 'brands.json'), JSON.stringify({
+    jetpack.write(path.join(home, 'brands.json'), JSON.stringify({
       'parent-brand': { root: parentRoot, name: 'Parent', url: 'https://parent.test' },
     }));
 
@@ -71,15 +73,15 @@ function stage(t, { company = false, config = {} } = {}) {
     companyTree = certsSourceDir(path.join(parentRoot, 'company'));
   }
 
-  return { root, targetDir, brandTree: certsSourceDir(root), companyTree };
+  return { root, targetDir, brandTree: certsSourceDir(root), companyTree, envWith: (vars) => signingEnv(home, vars) };
 }
 
 describe('signing-env', () => {
   test('signing-env: derives CSC_LINK from the BRAND tree when the password opens it', (t) => {
-    const { targetDir, brandTree } = stage(t);
+    const { targetDir, brandTree, envWith } = stage(t);
     jetpack.write(path.join(brandTree, CERT_REL), P12);
 
-    const env = { CSC_KEY_PASSWORD: PASSWORD };
+    const env = envWith({ CSC_KEY_PASSWORD: PASSWORD });
     const { derived, problems } = deriveSigningEnv({ env, targetDir });
 
     assert.deepStrictEqual(problems, []);
@@ -89,21 +91,21 @@ describe('signing-env', () => {
   });
 
   test('signing-env: the COMPANY tree wins over the brand tree', (t) => {
-    const { targetDir, brandTree, companyTree } = stage(t, { company: true });
+    const { targetDir, brandTree, companyTree, envWith } = stage(t, { company: true });
     jetpack.write(path.join(brandTree, CERT_REL), P12);
     jetpack.write(path.join(companyTree, CERT_REL), P12);
 
-    const env = { CSC_KEY_PASSWORD: PASSWORD };
+    const env = envWith({ CSC_KEY_PASSWORD: PASSWORD });
     deriveSigningEnv({ env, targetDir });
 
     assert.strictEqual(env.CSC_LINK, path.join(companyTree, CERT_REL));
   });
 
   test('signing-env: an explicit CSC_LINK always wins and is never overwritten', (t) => {
-    const { targetDir, brandTree } = stage(t);
+    const { targetDir, brandTree, envWith } = stage(t);
     jetpack.write(path.join(brandTree, CERT_REL), P12);
 
-    const env = { CSC_LINK: 'config/certs/mine.p12', CSC_KEY_PASSWORD: PASSWORD };
+    const env = envWith({ CSC_LINK: 'config/certs/mine.p12', CSC_KEY_PASSWORD: PASSWORD });
     const { derived } = deriveSigningEnv({ env, targetDir });
 
     assert.deepStrictEqual(derived, []);
@@ -111,10 +113,10 @@ describe('signing-env', () => {
   });
 
   test('signing-env: a .p12 the password does not open is a PROBLEM, and the key stays unset', (t) => {
-    const { targetDir, brandTree } = stage(t);
+    const { targetDir, brandTree, envWith } = stage(t);
     jetpack.write(path.join(brandTree, CERT_REL), P12);
 
-    const env = { CSC_KEY_PASSWORD: 'the-wrong-password' };
+    const env = envWith({ CSC_KEY_PASSWORD: 'the-wrong-password' });
     const { derived, problems } = deriveSigningEnv({ env, targetDir });
 
     assert.deepStrictEqual(derived, []);
@@ -125,10 +127,10 @@ describe('signing-env', () => {
   });
 
   test('signing-env: a .p12 with no CSC_KEY_PASSWORD at all is a PROBLEM, not a silent skip', (t) => {
-    const { targetDir, brandTree } = stage(t);
+    const { targetDir, brandTree, envWith } = stage(t);
     jetpack.write(path.join(brandTree, CERT_REL), P12);
 
-    const { derived, problems } = deriveSigningEnv({ env: {}, targetDir });
+    const { derived, problems } = deriveSigningEnv({ env: envWith(), targetDir });
 
     assert.deepStrictEqual(derived, []);
     assert.strictEqual(problems.length, 1);
@@ -136,20 +138,20 @@ describe('signing-env', () => {
   });
 
   test('signing-env: no tree at all derives nothing and reports nothing', (t) => {
-    const { targetDir } = stage(t);
+    const { targetDir, envWith } = stage(t);
 
-    assert.deepStrictEqual(deriveSigningEnv({ env: { CSC_KEY_PASSWORD: PASSWORD }, targetDir }), { derived: [], problems: [] });
+    assert.deepStrictEqual(deriveSigningEnv({ env: envWith({ CSC_KEY_PASSWORD: PASSWORD }), targetDir }), { derived: [], problems: [] });
   });
 
   test('signing-env: APPLE_API_KEY is derived from AuthKey_<id>.p8, and an unset id skips the key', (t) => {
-    const { targetDir, brandTree } = stage(t);
+    const { targetDir, brandTree, envWith } = stage(t);
     jetpack.write(path.join(brandTree, `AuthKey_${KEY_ID}.p8`), 'authkey-bytes');
 
-    const withoutId = {};
+    const withoutId = envWith();
     assert.deepStrictEqual(deriveSigningEnv({ env: withoutId, targetDir }).derived, []);
     assert.strictEqual(withoutId.APPLE_API_KEY, undefined, 'no id means no filename to look for');
 
-    const env = { APPLE_API_KEY_ID: KEY_ID };
+    const env = envWith({ APPLE_API_KEY_ID: KEY_ID });
     const { derived } = deriveSigningEnv({ env, targetDir });
 
     assert.deepStrictEqual(derived, [{ key: 'APPLE_API_KEY', value: path.join(brandTree, `AuthKey_${KEY_ID}.p8`) }]);
@@ -157,15 +159,16 @@ describe('signing-env', () => {
 
   test('signing-env: a target outside a brand derives nothing', () => {
     const outside = mkTmp('omega-loose-');
+    const home = mkTmp('omega-home-');
 
-    assert.deepStrictEqual(deriveSigningEnv({ env: { CSC_KEY_PASSWORD: PASSWORD }, targetDir: outside }), { derived: [], problems: [] });
-    assert.deepStrictEqual(signingPathCandidates({ env: {}, targetDir: outside }), []);
+    assert.deepStrictEqual(deriveSigningEnv({ env: signingEnv(home, { CSC_KEY_PASSWORD: PASSWORD }), targetDir: outside }), { derived: [], problems: [] });
+    assert.deepStrictEqual(signingPathCandidates({ env: signingEnv(home), targetDir: outside }), []);
   });
 
   test('signing-env: the candidate paths name both tiers, company first', (t) => {
-    const { targetDir, brandTree, companyTree } = stage(t, { company: true });
+    const { targetDir, brandTree, companyTree, envWith } = stage(t, { company: true });
 
-    const candidates = signingPathCandidates({ env: { APPLE_API_KEY_ID: KEY_ID }, targetDir });
+    const candidates = signingPathCandidates({ env: envWith({ APPLE_API_KEY_ID: KEY_ID }), targetDir });
 
     assert.deepStrictEqual(candidates.map((entry) => entry.key), ['CSC_LINK', 'APPLE_API_KEY']);
     assert.deepStrictEqual(candidates[0].paths, [path.join(companyTree, CERT_REL), path.join(brandTree, CERT_REL)]);

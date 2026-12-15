@@ -7,8 +7,8 @@ const { runTargetChecks } = require('../utils/target-checks');
 // emulate, so its `start` is the brand's own server command.
 class DevCommand extends EmulatorCommand {
   async execute() {
-    if (refuseWhenCustom(this.main.firebaseProjectPath, 'dev')) return 1;
-    if (refuseWhenToolsMissing(this.main.firebaseProjectPath, 'dev', ['java', 'firebase'])) return 1;
+    if (refuseWhenCustom(this.main.firebaseProjectPath, 'dev', { env: this.env })) return 1;
+    if (refuseWhenToolsMissing(this.main.firebaseProjectPath, 'dev', ['java', 'firebase'], { env: this.env })) return 1;
 
     // The brand's `start` is this verb, so the first boot audits the target here
     // (`omega emulator` stays check-free for the harness and the self-test).

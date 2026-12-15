@@ -1,7 +1,6 @@
 const fetch = require('wonderful-fetch');
 const moment = require('moment');
 const { hashEmail, hashPhoneE164, hashGA4Name, hashGA4Street, ga4Place, ga4PostalCode, ga4Country } = require('../libraries/analytics/match-data.js');
-const env = require('../libraries/env.js');
 let uuidv5;
 
 // The identity the server itself sends as (the boot event)
@@ -80,12 +79,7 @@ class Analytics {
       operating_system: {
         value: self.request.platform,
       },
-      // os_version: {
-      //   value: 'None',
-      // },
-      // os_with_version: {
-      //   value: 'None',
-      // },
+      // Not sent: os_version, os_with_version
       platform: {
         value: 'web',
       },
@@ -132,50 +126,23 @@ class Analytics {
           : self.ctx.meta.startTime.timestamp).format('YYYY-MM-DD'),
       },
 
-      // ds? 'app
-      // uid?
-      // uip?
-      // ua?
-      // dr? (referrer)
+      // The IP, the user agent and the referrer are event params, set in event() below.
     };
 
-    // Fix user data
+    // The repeated fields ride as BARE STRINGS on purpose: GA4 takes a singular value in
+    // place of an array, and an account here never has several.
     // https://developers.google.com/analytics/devguides/collection/ga4/uid-data
     // https://stackoverflow.com/questions/68636233/ga4-measurement-protocol-does-not-display-user-data-location-screen-resolution
-    //
-    // The repeated fields ride as BARE STRINGS on purpose, verified against that
-    // reference ([#410](https://github.com/Omega-JS-Stack/omega/issues/410)): "As
-    // a convenience shortcut, all repeated fields inside the `user_data` object
-    // (such as `address`, `sha256_email_address`, `sha256_phone_number`) can be
-    // passed a singular value instead of an array." An array is only for the
-    // multiple values an account here never has.
     self.userData = {
-      // Hashing the RAW address silently missed every account whose email was
-      // stored with a capital or a stray space in it
-      // ([#397](https://github.com/Omega-JS-Stack/omega/issues/397)): a match key
-      // is the digest of the NORMALIZED value, trimmed and lowercased, which is
-      // the one normalization every platform agrees on. Same home as the phone
-      // below — `libraries/analytics/match-data.js` is where a platform's match
-      // spec is written down once.
+      // Never hash the RAW value: a match key is the digest of the NORMALIZED one, and a
+      // capital or a stray space makes it miss silently. Each key's rule has one home,
+      // `libraries/analytics/match-data.js`.
       sha256_email_address: hashEmail(authUser?.auth?.email) || undefined,
-      // The schema's field is `personal.telephone.national` — this read used to say
-      // `.number`, which no account has ever carried, so the key was never sent at
-      // all ([#388](https://github.com/Omega-JS-Stack/omega/issues/388)). The
-      // normalization + the `0`-default guard belong to the conversion match block
-      // (`libraries/analytics/match-data.js`), which is where a platform's phone
-      // spec is written down once: GA4's Measurement Protocol hashes E.164 WITH
-      // the plus, the same digest TikTok takes.
+      // GA4's Measurement Protocol hashes E.164 WITH the plus, the same digest TikTok takes
       sha256_phone_number: hashPhoneE164(authUser?.personal?.telephone) || undefined,
-      // GA4's ADDRESS block, every key normalized by GA4's own rule and no other
-      // platform's ([#577](https://github.com/Omega-JS-Stack/omega/issues/577)):
-      // names and street hashed with digits and symbols removed; city, region,
-      // postal code and country in the CLEAR, the country uppercase. The rules
-      // live with the other match specs (`libraries/analytics/match-data.js`).
-      //
-      // The ACCOUNT's own location wins over the request's geolocation: an
-      // address is where the person is, not where the exit node they browsed
-      // through is — but the request stays the fallback, because a signed-in
-      // account that never filled in a profile still has a city worth sending.
+      // GA4's ADDRESS block, by GA4's own rules and no other platform's: names and street
+      // are hashed; city, region, postal code and country go in the CLEAR. The ACCOUNT's own
+      // location wins over the request's geolocation, which may be a VPN's exit node.
       address: {
         // Names were hashed RAW, the same silent miss the email had (#403): GA4
         // matches the digest of the normalized name, so an account storing `Ada`
@@ -198,7 +165,7 @@ class Analytics {
 
     // Set id and secret
     self.analyticsId = self.ctx.omega.config.analytics?.providers?.google?.id;
-    self.analyticsSecret = env.get('GOOGLE_ANALYTICS_SECRET');
+    self.analyticsSecret = self.ctx.omega.env.get('GOOGLE_ANALYTICS_SECRET');
 
     // Check if we have the required properties
     if (!self.analyticsId) {
@@ -262,7 +229,7 @@ class Analytics {
     uuidv5 = uuidv5 || require('uuid').v5;
 
     // Get namespace
-    const namespace = env.get('OMEGA_NAMESPACE') || undefined;
+    const namespace = ctx.omega.env.get('OMEGA_NAMESPACE') || undefined;
 
     // Generate id
     return id && namespace
@@ -278,7 +245,6 @@ class Analytics {
     const userProperties = self.userProperties;
     const userData = self.userData;
 
-    // Fix payload
     // https://support.google.com/analytics/answer/13316687?hl=en#zippy=%2Cweb
     // https://support.google.com/analytics/answer/9268042?sjid=4476481583372132143-NC
     // https://developers.google.com/analytics/devguides/collection/protocol/ga4/reference/events#screen_view
@@ -329,37 +295,11 @@ class Analytics {
     // payload.params.engagement_time_msec = 1;
     payload.params.debug_mode = false;
     payload.params.session_id = ctx.id;
-    // payload.params.campaign = 'your_campaign';
-    // payload.params.source = 'your_source';
-    // payload.params.medium = 'your_medium';
-    // payload.params.term = 'your_term';
-    // payload.params.content = 'your_content';
+    // The campaign params (campaign, source, medium, term, content) arrive in the caller's
+    // payload, put there by @omega.js/analytics' GA4 adapter. Never set them here.
 
+    // City and country sent as event params, a worked example:
     // https://stackoverflow.com/questions/75998626/city-is-not-populating-in-ga4-measurement-protocol-api
-    // {
-    //     "client_id": "6909975079.1681323722",
-    //     "events": [
-    //         {
-    //             "name": "page_view",
-    //             "params": {
-    //                 "page_title": "Wedding: QR Code",
-    //                 "hostname": "scan.example.com",
-    //                 "landing_page": "/eRCU",
-    //                 "page_location": "https://scan.example.com/eRCU",
-    //                 "page_referrer": "https://scan.example.com/eRCU",
-    //                 "city": "Mumbai",
-    //                 "continent_code": "AS",
-    //                 "country_code": "IN",
-    //                 "country": "India",
-    //                 "latitude": "19.0748",
-    //                 "longitude": "72.8856",
-    //                 "session_id": 1681313623,
-    //                 "engagement_time_msec": 264,
-    //                 "ip_address": "XX.36.XXX.14"
-    //             }
-    //         }
-    //     ]
-    // }
 
     // Build url and body
     const url = `https://www.google-analytics.com/mp/collect?measurement_id=${self.analyticsId}&api_secret=${self.analyticsSecret}`;
@@ -404,13 +344,8 @@ class Analytics {
   }
 }
 
-/*
-Unlike gtag, which automatically hashes sensitive user-provided data, the Measurement Protocol requires a developer to hash sensitive user-provided data using a secure one-way hashing algorithm called SHA256 and encode it using hex string format prior to calling the API.
-
-All user data fields starting with the sha256 prefix in their name should be only populated with hashed and hex-encoded values.
-
-The hashing itself lives in `libraries/analytics/match-data.js`, with the normalization each key's spec asks for.
-*/
+// Unlike gtag, the Measurement Protocol never hashes for us: every field named `sha256_`
+// takes a SHA256 hex digest only, from `libraries/analytics/match-data.js`.
 
 Analytics.SERVER_UUID = SERVER_UUID;
 

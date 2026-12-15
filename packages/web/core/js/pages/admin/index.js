@@ -9,11 +9,9 @@ import { loadCharts, chart } from '__main_assets__/js/libs/charts.js';
 import omega from '@omega.js/web/runtime';
 import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
 
-// The plan doughnut paints STATUS hues, not the categorical ramp (#74, Ian's
-// triage call): the slices mean healthy/attention/trouble, and the ramp would
-// trade that meaning for a set of colors that only say "different". Passed as
-// var() tokens so the helper's resolveColor reads them off the live sheet —
-// brand ramp and dark mode follow with no work here.
+// The plan doughnut paints STATUS hues, not the categorical ramp: the slices mean
+// healthy, attention or trouble, and the ramp only says "different". var() tokens,
+// so the brand ramp and dark mode follow on their own.
 const PLAN_HUES = [
   'var(--omega-accent)',
   'var(--omega-ok)',

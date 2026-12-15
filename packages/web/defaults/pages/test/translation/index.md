@@ -42,8 +42,7 @@ By vising {{ brand }}, you agree to comply.
 
 ## This is an input
 <div class="form-group">
-  <label for="test-email" class="visually-hidden">Your email</label>
-  <input type="email" id="test-email" name="email" class="form-control" placeholder="Your email">
+  <input type="email" class="form-control" placeholder="Your email" aria-label="Email address" name="email">
 </div>
 
 ## This button has a title

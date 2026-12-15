@@ -7,17 +7,15 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/web/test');
+const { describe, test, mkTmp } = require('@omega.js/web/test');
 
 const { purgeCss } = require('../../dist/assets.js');
-const { WEB } = require('../lib/web-target.js');
 
 describe('purge-css-js-content', () => {
   test('purge content: classes referenced only from built JS survive', async () => {
-    const outDir = path.join(WEB, '.omega', 'purge-js-content-test-out');
+    const outDir = mkTmp('omega-purge-js-content-');
     const cssDir = path.join(outDir, 'assets', 'css');
     const jsDir = path.join(outDir, 'assets', 'js');
-    fs.rmSync(outDir, { recursive: true, force: true });
     fs.mkdirSync(cssDir, { recursive: true });
     fs.mkdirSync(jsDir, { recursive: true });
 

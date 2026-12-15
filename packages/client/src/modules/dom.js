@@ -1,3 +1,11 @@
+/**
+ * The page this code runs on: the one "no document" default.
+ * @returns {Document|null} the global document, or null where there is none (a worker, Node)
+ */
+export function pageDocument() {
+  return typeof document !== 'undefined' ? document : null;
+}
+
 // Load external script dynamically
 export function loadScript(options) {
   return new Promise((resolve, reject) => {

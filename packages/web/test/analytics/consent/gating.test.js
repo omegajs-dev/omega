@@ -7,106 +7,63 @@
  * pushes an `update` even when nothing loads. Each pixel hears the PAGE VIEW from the
  * catalog, once per page load; GA4 is left to its own `config` command.
  *
- * The REAL loader and facade run through esbuild as ONE entry, so a grant in the test
- * reaches the same consent-state instance the loader subscribed to.
+ * The providers' scripts are asked for and answered with nothing, so each queue
+ * stays as the page filled it.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, loadModule, applyEnv } = require('@omega.js/web/test');
+const { describe, test, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const path = require('node:path');
-const { get: _get, set: _set } = require('lodash');
 const { ANALYTICS_PROVIDERS, clientConfig } = require('../../../dist/vendor/config/index.js');
 
+const { brandPage } = require('../../lib/brand-page.js');
 const { CORE_DIR } = require('../../lib/web-target.js');
-const { entryModule } = require('../../lib/entry-module.js');
 const CORE_JS = path.join(CORE_DIR, 'js');
 
-// The client's analytics module is the REAL one, as analytics/blocked.test.js
-// drives it: the catalog is what decides which provider hears a page view, so
-// stubbing it would prove nothing.
-
-// Everything the loader writes onto the page, cleared between boots.
-const PAGE_GLOBALS = ['dataLayer', 'gtag', 'fbq', '_fbq', 'ttq', 'TiktokAnalyticsObject'];
+const MODULES = {
+  loader: path.join(CORE_JS, 'core', 'analytics-loader.js'),
+  consent: path.join(CORE_JS, 'libs', 'tracking-consent.js'),
+  gate: path.join(__dirname, '..', '..', 'lib', 'page', 'gating.js'),
+};
 
 const IDS = { google: 'G-TEST123', meta: '1234567890', tiktok: 'TTTEST' };
 
-const ENTRY = entryModule(CORE_JS, [
-  `export { default } from './core/analytics-loader.js';`,
-  `export { setTrackingConsent, getTrackingConsent } from './libs/tracking-consent.js';`,
-].join('\n'));
+// The host each provider's script comes from.
+const SCRIPT_HOSTS = { 'www.googletagmanager.com': 'google', 'connect.facebook.net': 'meta', 'analytics.tiktok.com': 'tiktok' };
 
-// Each boot names its own region; the describe's `after` puts TZ back.
-let restoreTz = () => {};
+/** Boot the real loader in one region with one set of configured ids; `answer` is the visitor's, in a later click. */
+async function boot({ timeZone = 'America/New_York', ids = IDS, storage = {} } = {}) {
+  const { call, requests } = await brandPage({ timeZone, modules: MODULES });
 
-/**
- * Boot the real loader in one region with one set of configured ids, and hand
- * back the seams: what was injected, and what was queued for gtag.
- */
-async function boot({ timeZone, ids = IDS, storage = {} } = {}) {
-  restoreTz();
-  restoreTz = applyEnv({ TZ: timeZone || 'America/New_York' });
-
-  const injected = [];
-
-  // A page's `window` IS its global object, and the guarded transport checks the
-  // BARE names (`typeof fbq`) an ad blocker leaves undefined — so the
-  // harness has to be one object too, or a pixel this loader just installed
-  // would read as blocked and the facade's page view would deliver nowhere.
-  for (const name of PAGE_GLOBALS) {
-    delete globalThis[name];
-  }
-
-  globalThis.window = globalThis;
-  // The page's own analytics host reads the platform cookies at fire time.
-  globalThis.document = { cookie: '' };
-  const omega = {
+  await call(async ({ loader, omega }, config, stored) => {
+    omega.storage.set('', stored);
+    await omega.initialize(config);
+    loader.default({ omega });
+  }, {
+    ...PAGE_CONFIG,
     // The build's own bake, so the provider rows ride it as analytics.capabilities
-    config: clientConfig({
+    ...clientConfig({
       analytics: {
-        providers: {
-          google: ids.google ? { id: ids.google } : {},
-          meta: ids.meta ? { id: ids.meta } : {},
-          tiktok: ids.tiktok ? { id: ids.tiktok } : {},
-        },
+        providers: Object.fromEntries(Object.keys(IDS).map((provider) => [provider, ids[provider] ? { id: ids[provider] } : {}])),
       },
     }),
-    dom: {
-      loadScript: (options) => {
-        injected.push(options.src);
-        return Promise.resolve({});
-      },
-    },
-    storage: {
-      get: (keyPath, defaultValue) => _get(storage, keyPath, defaultValue),
-      set: (keyPath, value) => _set(storage, keyPath, value),
-      remove: (keyPath) => _set(storage, keyPath, undefined),
-    },
-  };
-
-  const bundle = await loadModule(ENTRY, { omega });
-
-  bundle.default({ omega });
+  }, storage);
 
   return {
-    injected,
-    storage,
-    setTrackingConsent: bundle.setTrackingConsent,
-    // dataLayer holds `arguments` objects, exactly as the real snippet pushes.
-    dataLayer: () => (globalThis.window.dataLayer || []).map((entry) => Array.from(entry)),
-    consentCommands: () => (globalThis.window.dataLayer || [])
-      .map((entry) => Array.from(entry))
-      .filter(([command]) => command === 'consent'),
-    // What each pixel was actually told, in the order it was told: the Meta
-    // queue holds `arguments` objects, the TikTok queue plain arrays.
-    metaCalls: () => (globalThis.fbq ? globalThis.fbq.queue : []).map((entry) => Array.from(entry)),
-    tiktokCalls: () => (globalThis.ttq || []).map((entry) => Array.from(entry)),
-    // Which provider each injected src belongs to.
-    loaded: () => injected.map((src) => {
-      if (src.includes('googletagmanager')) return 'google';
-      if (src.includes('connect.facebook.net')) return 'meta';
-      if (src.includes('analytics.tiktok.com')) return 'tiktok';
-      return src;
-    }),
+    requests,
+    answer: (choices) => call(({ consent }, given) => { consent.setTrackingConsent(given); }, choices),
+    async read() {
+      const { injected, dataLayer, meta, tiktok } = await call(({ gate }) => gate.read());
+      return {
+        injected,
+        dataLayer,
+        // Which provider each injected script belongs to, in order.
+        loaded: injected.map((src) => SCRIPT_HOSTS[new URL(src).host] ?? src),
+        consentCommands: (dataLayer ?? []).filter(([command]) => command === 'consent'),
+        metaCalls: meta,
+        tiktokCalls: tiktok,
+      };
+    },
   };
 }
 
@@ -114,157 +71,18 @@ const DENIED = { ad_storage: 'denied', ad_user_data: 'denied', ad_personalizatio
 const GRANTED = { ad_storage: 'granted', ad_user_data: 'granted', ad_personalization: 'granted', analytics_storage: 'granted' };
 
 describe('consent-gating', () => {
-  after(() => {
-    restoreTz();
-    delete globalThis.window;
-    delete globalThis.document;
-
-    for (const name of PAGE_GLOBALS) {
-      delete globalThis[name];
-    }
-  });
-
-  test('opt-in region: nothing loads, and Consent Mode is denied by default', async () => {
-    const gate = await boot({ timeZone: 'Europe/Berlin' });
-
-    assert.deepStrictEqual(gate.loaded(), [], 'no provider script is injected before a grant');
-    assert.deepStrictEqual(gate.consentCommands(), [['consent', 'default', DENIED]], 'the default is queued, denied');
-
-    // Queued BEFORE anything else gtag-related, which is the whole point: gtag.js
-    // reads the head of dataLayer when it loads.
-    assert.strictEqual(gate.dataLayer()[0][1], 'default', 'the consent default is the first thing in dataLayer');
-  });
-
-  test('opt-in region: Accept injects the loaders and updates Consent Mode', async () => {
-    const gate = await boot({ timeZone: 'Europe/Berlin' });
-
-    gate.setTrackingConsent({ analytics: true, marketing: true });
-
-    assert.deepStrictEqual(gate.loaded().sort(), ['google', 'meta', 'tiktok'], 'all three load, with no reload');
-    assert.deepStrictEqual(gate.consentCommands(), [['consent', 'default', DENIED], ['consent', 'update', GRANTED]], 'and the tag is told the flags flipped');
-
-    assert.ok(gate.injected.some((src) => src.includes(`id=${IDS.google}`)), 'gtag.js carries the configured id');
-    assert.ok(gate.injected.some((src) => src.includes(`sdkid=${IDS.tiktok}`)), 'the TikTok pixel carries its sdkid');
-    assert.ok(gate.dataLayer().some((entry) => entry[0] === 'config' && entry[1] === IDS.google), 'GA4 is configured');
-    assert.deepStrictEqual(gate.metaCalls()[0], ['init', IDS.meta], 'the Meta pixel is initialized');
-  });
-
-  // ─── The page view ───
-  test('the page view is the facade\'s fire, never a raw pixel call', async () => {
-    // Meta's and TikTok's page view rides the facade like every other event, so
-    // it passes the catalog, the per-event consent gate and the dedupe ids,
-    // never a raw `fbq('track', 'PageView')` / `ttq.page()` from the loader.
-    const gate = await boot({ timeZone: 'America/New_York' });
-
-    assert.deepStrictEqual(gate.metaCalls(), [['init', IDS.meta], ['track', 'PageView', {}]], 'Meta hears its standard PageView through the transport, once, after the init');
-
-    assert.deepStrictEqual(gate.tiktokCalls(), [['page']], 'TikTok keeps its own documented method: the catalog names it and the TRANSPORT calls it');
-
-    assert.deepStrictEqual(gate.dataLayer().filter(([command]) => command === 'event'), [], 'GA4 counts the page view off its own `config` command, so nothing fires it a second time');
-  });
-
-  test('a page view is counted once per pixel, however often consent is re-saved', async () => {
-    const gate = await boot({ timeZone: 'Europe/Berlin' });
-
-    gate.setTrackingConsent({ analytics: true, marketing: true });
-    gate.setTrackingConsent({ analytics: true, marketing: true });
-
-    assert.deepStrictEqual(gate.metaCalls().filter(([command]) => command === 'track'), [['track', 'PageView', {}]]);
-    assert.deepStrictEqual(gate.tiktokCalls(), [['page']]);
-  });
-
   test('the loader itself counts nothing: it makes no raw call', () => {
     // TikTok's half looks the same ON THE WIRE as a raw `ttq.page()`, which is the
     // point of the mapping, so the loader gets its own pin. It fires no pixel
     // itself: the fire belongs to the facade, behind the catalog and the
     // per-event consent gate.
-    const loader = fs.readFileSync(path.join(CORE_JS, 'core', 'analytics-loader.js'), 'utf8');
+    const loader = fs.readFileSync(MODULES.loader, 'utf8');
     // Comment lines dropped: a call NAMED in that file's prose is no call.
     const code = loader.split('\n').filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line)).join('\n');
 
     assert.ok(!/ttq\.page\(/.test(code), 'no raw ttq.page() at pixel init');
     assert.ok(!/fbq\('track'/.test(code), 'no raw fbq track at pixel init');
     assert.ok(code.includes('countPageView('), 'the page view goes through the facade');
-  });
-
-  test('a denied marketing category counts no page view at all', async () => {
-    const gate = await boot({ timeZone: 'Europe/Berlin' });
-
-    gate.setTrackingConsent({ analytics: true, marketing: false });
-
-    assert.deepStrictEqual(gate.loaded(), ['google'], 'no marketing pixel exists to count one');
-    assert.deepStrictEqual(gate.metaCalls(), [], 'and nothing is queued for one that never installed');
-    assert.deepStrictEqual(gate.tiktokCalls(), []);
-  });
-
-  test('a category is gated on its OWN provider: analytics alone loads GA4 alone', async () => {
-    const gate = await boot({ timeZone: 'Europe/Berlin' });
-
-    gate.setTrackingConsent({ analytics: true, marketing: false });
-
-    assert.deepStrictEqual(gate.loaded(), ['google'], 'the marketing pair stays unloaded');
-    assert.deepStrictEqual(gate.consentCommands().at(-1), ['consent', 'update', { ...DENIED, analytics_storage: 'granted' }], 'the ad_* flags stay denied; only analytics_storage flips');
-  });
-
-  test('each provider loads on its own row\'s consent category, and no other', async () => {
-    const rows = Object.values(ANALYTICS_PROVIDERS);
-
-    for (const row of rows) {
-      const gate = await boot({ timeZone: 'Europe/Berlin' });
-
-      gate.setTrackingConsent({ analytics: false, marketing: false, [row.consentCategory]: true });
-
-      const sameCategory = rows.filter((other) => other.consentCategory === row.consentCategory).map((other) => other.id).sort();
-      assert.deepStrictEqual(gate.loaded().sort(), sameCategory, `granting ${row.consentCategory} alone loads ${row.id} and only the providers that share its category`);
-    }
-  });
-
-  test('opt-out region: everything loads at boot and Consent Mode is granted', async () => {
-    const gate = await boot({ timeZone: 'America/New_York' });
-
-    assert.deepStrictEqual(gate.loaded().sort(), ['google', 'meta', 'tiktok'], 'no wait: the banner is informational here');
-    assert.deepStrictEqual(gate.consentCommands(), [['consent', 'default', GRANTED]]);
-  });
-
-  test('opt-out region: a Customize opt-out updates Consent Mode, and never loads more', async () => {
-    const gate = await boot({ timeZone: 'America/New_York' });
-
-    gate.setTrackingConsent({ analytics: false, marketing: false });
-
-    // Revoking cannot unload a running script (there is no such thing), so the
-    // promise is the tag being TOLD, and nothing new arriving.
-    assert.deepStrictEqual(gate.loaded().sort(), ['google', 'meta', 'tiktok'], 'no second injection');
-    assert.deepStrictEqual(gate.consentCommands().at(-1), ['consent', 'update', DENIED], 'the tag is told to stop');
-  });
-
-  test('a stored decision is honored at boot, ahead of the region default', async () => {
-    const storage = {
-      trackingConsent: { analytics: false, marketing: false, region: 'opt-out', timestamp: '2026-08-19T00:00:00.000Z', version: 1 },
-    };
-
-    const gate = await boot({ timeZone: 'America/New_York', storage });
-
-    assert.deepStrictEqual(gate.loaded(), [], 'a visitor who opted out stays opted out on every later page');
-    assert.deepStrictEqual(gate.consentCommands(), [['consent', 'default', DENIED]]);
-  });
-
-  test('a re-grant of a loaded category never injects twice', async () => {
-    const gate = await boot({ timeZone: 'Europe/Berlin' });
-
-    gate.setTrackingConsent({ analytics: true, marketing: false });
-    gate.setTrackingConsent({ analytics: true, marketing: false });
-    gate.setTrackingConsent({ analytics: true, marketing: true });
-
-    assert.deepStrictEqual(gate.loaded().sort(), ['google', 'meta', 'tiktok'], 'one script per provider, ever');
-  });
-
-  test('an unconfigured provider is never loaded, and no id means no queue at all', async () => {
-    const partial = await boot({ timeZone: 'America/New_York', ids: { google: IDS.google } });
-    assert.deepStrictEqual(partial.loaded(), ['google'], 'only the configured provider loads');
-
-    const none = await boot({ timeZone: 'America/New_York', ids: {} });
-    assert.deepStrictEqual(none.loaded(), []);
-    assert.strictEqual(globalThis.window.dataLayer, undefined, 'nothing configured, nothing installed');
   });
 
   test('the chrome ships no provider loader of its own', () => {
@@ -277,5 +95,143 @@ describe('consent-gating', () => {
     assert.ok(!foot.includes('connect.facebook.net'), 'no Meta pixel snippet in the chrome');
     assert.ok(!foot.includes('analytics.tiktok.com'), 'no TikTok pixel snippet in the chrome');
     assert.ok(!foot.includes('facebook.com/tr?id='), 'and no ungated <noscript> tracking pixel');
+  });
+
+  test('opt-in region: nothing loads, and Consent Mode is denied by default', async () => {
+    const { loaded, consentCommands, dataLayer } = await (await boot({ timeZone: 'Europe/Berlin' })).read();
+
+    assert.deepStrictEqual(loaded, [], 'no provider script is injected before a grant');
+    assert.deepStrictEqual(consentCommands, [['consent', 'default', DENIED]], 'the default is queued, denied');
+
+    // Queued BEFORE anything else gtag-related, which is the whole point: gtag.js
+    // reads the head of dataLayer when it loads.
+    assert.strictEqual(dataLayer[0][1], 'default', 'the consent default is the first thing in dataLayer');
+  });
+
+  test('opt-in region: Accept injects the loaders and updates Consent Mode', async (t) => {
+    const gate = await boot({ timeZone: 'Europe/Berlin' });
+
+    await gate.answer({ analytics: true, marketing: true });
+    const { loaded, injected, consentCommands, dataLayer, metaCalls } = await gate.read();
+
+    assert.deepStrictEqual(loaded.toSorted(), ['google', 'meta', 'tiktok'], 'all three load, with no reload');
+    assert.deepStrictEqual(consentCommands, [['consent', 'default', DENIED], ['consent', 'update', GRANTED]], 'and the tag is told the flags flipped');
+
+    assert.ok(injected.some((src) => src.includes(`id=${IDS.google}`)), 'gtag.js carries the configured id');
+    assert.ok(injected.some((src) => src.includes(`sdkid=${IDS.tiktok}`)), 'the TikTok pixel carries its sdkid');
+    assert.ok(dataLayer.some((entry) => entry[0] === 'config' && entry[1] === IDS.google), 'GA4 is configured');
+    assert.deepStrictEqual(metaCalls[0], ['init', IDS.meta], 'the Meta pixel is initialized');
+
+    await t.waitFor(() => assert.deepStrictEqual(gate.requests().map(({ url }) => url).toSorted(), injected.toSorted(), 'the browser asks for each of them'), { timeout: SPAWN_TIMEOUT });
+  });
+
+  // ─── The page view ───
+  test('the page view is the facade\'s fire, never a raw pixel call', async () => {
+    // Meta's and TikTok's page view rides the facade like every other event, so
+    // it passes the catalog, the per-event consent gate and the dedupe ids,
+    // never a raw `fbq('track', 'PageView')` / `ttq.page()` from the loader.
+    const { metaCalls, tiktokCalls, dataLayer } = await (await boot({ timeZone: 'America/New_York' })).read();
+
+    assert.deepStrictEqual(metaCalls, [['init', IDS.meta], ['track', 'PageView', {}]], 'Meta hears its standard PageView through the transport, once, after the init');
+
+    assert.deepStrictEqual(tiktokCalls, [['page']], 'TikTok keeps its own documented method: the catalog names it and the TRANSPORT calls it');
+
+    assert.deepStrictEqual(dataLayer.filter(([command]) => command === 'event'), [], 'GA4 counts the page view off its own `config` command, so nothing fires it a second time');
+  });
+
+  test('a page view is counted once per pixel, however often consent is re-saved', async () => {
+    const gate = await boot({ timeZone: 'Europe/Berlin' });
+
+    await gate.answer({ analytics: true, marketing: true });
+    await gate.answer({ analytics: true, marketing: true });
+    const { metaCalls, tiktokCalls } = await gate.read();
+
+    assert.deepStrictEqual(metaCalls.filter(([command]) => command === 'track'), [['track', 'PageView', {}]]);
+    assert.deepStrictEqual(tiktokCalls, [['page']]);
+  });
+
+  test('a denied marketing category counts no page view at all', async () => {
+    const gate = await boot({ timeZone: 'Europe/Berlin' });
+
+    await gate.answer({ analytics: true, marketing: false });
+    const { loaded, metaCalls, tiktokCalls } = await gate.read();
+
+    assert.deepStrictEqual(loaded, ['google'], 'no marketing pixel exists to count one');
+    assert.deepStrictEqual(metaCalls, [], 'and nothing is queued for one that never installed');
+    assert.deepStrictEqual(tiktokCalls, []);
+  });
+
+  test('a category is gated on its OWN provider: analytics alone loads GA4 alone', async () => {
+    const gate = await boot({ timeZone: 'Europe/Berlin' });
+
+    await gate.answer({ analytics: true, marketing: false });
+    const { loaded, consentCommands } = await gate.read();
+
+    assert.deepStrictEqual(loaded, ['google'], 'the marketing pair stays unloaded');
+    assert.deepStrictEqual(consentCommands.at(-1), ['consent', 'update', { ...DENIED, analytics_storage: 'granted' }], 'the ad_* flags stay denied; only analytics_storage flips');
+  });
+
+  test('each provider loads on its own row\'s consent category, and no other', async () => {
+    const rows = Object.values(ANALYTICS_PROVIDERS);
+
+    for (const row of rows) {
+      const gate = await boot({ timeZone: 'Europe/Berlin' });
+
+      await gate.answer({ analytics: false, marketing: false, [row.consentCategory]: true });
+      const { loaded } = await gate.read();
+
+      const sameCategory = rows.filter((other) => other.consentCategory === row.consentCategory).map((other) => other.id).sort();
+      assert.deepStrictEqual(loaded.toSorted(), sameCategory, `granting ${row.consentCategory} alone loads ${row.id} and only the providers that share its category`);
+    }
+  });
+
+  test('opt-out region: everything loads at boot and Consent Mode is granted', async () => {
+    const { loaded, consentCommands } = await (await boot({ timeZone: 'America/New_York' })).read();
+
+    assert.deepStrictEqual(loaded.toSorted(), ['google', 'meta', 'tiktok'], 'no wait: the banner is informational here');
+    assert.deepStrictEqual(consentCommands, [['consent', 'default', GRANTED]]);
+  });
+
+  test('opt-out region: a Customize opt-out updates Consent Mode, and never loads more', async () => {
+    const gate = await boot({ timeZone: 'America/New_York' });
+
+    await gate.answer({ analytics: false, marketing: false });
+    const { loaded, consentCommands } = await gate.read();
+
+    // Revoking cannot unload a running script (there is no such thing), so the
+    // promise is the tag being TOLD, and nothing new arriving.
+    assert.deepStrictEqual(loaded.toSorted(), ['google', 'meta', 'tiktok'], 'no second injection');
+    assert.deepStrictEqual(consentCommands.at(-1), ['consent', 'update', DENIED], 'the tag is told to stop');
+  });
+
+  test('a stored decision is honored at boot, ahead of the region default', async () => {
+    const storage = {
+      trackingConsent: { analytics: false, marketing: false, region: 'opt-out', timestamp: '2026-08-19T00:00:00.000Z', version: 1 },
+    };
+
+    const { loaded, consentCommands } = await (await boot({ timeZone: 'America/New_York', storage })).read();
+
+    assert.deepStrictEqual(loaded, [], 'a visitor who opted out stays opted out on every later page');
+    assert.deepStrictEqual(consentCommands, [['consent', 'default', DENIED]]);
+  });
+
+  test('a re-grant of a loaded category never injects twice', async () => {
+    const gate = await boot({ timeZone: 'Europe/Berlin' });
+
+    await gate.answer({ analytics: true, marketing: false });
+    await gate.answer({ analytics: true, marketing: false });
+    await gate.answer({ analytics: true, marketing: true });
+    const { loaded } = await gate.read();
+
+    assert.deepStrictEqual(loaded.toSorted(), ['google', 'meta', 'tiktok'], 'one script per provider, ever');
+  });
+
+  test('an unconfigured provider is never loaded, and no id means no queue at all', async () => {
+    const partial = await (await boot({ timeZone: 'America/New_York', ids: { google: IDS.google } })).read();
+    assert.deepStrictEqual(partial.loaded, ['google'], 'only the configured provider loads');
+
+    const none = await (await boot({ timeZone: 'America/New_York', ids: {} })).read();
+    assert.deepStrictEqual(none.loaded, []);
+    assert.strictEqual(none.dataLayer, null, 'nothing configured, nothing installed');
   });
 });

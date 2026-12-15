@@ -1,15 +1,10 @@
-// The notarization TOOLS: submit, staple, and PROVE, in one place
-// ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)).
+// The notarization TOOLS both hooks share: submit, staple, and PROVE. Each reads
+// the tool's own report and throws unless it says the words that mean success,
+// so a hook that returns has PROVED its artifact is notarized, stapled, and
+// accepted by Gatekeeper.
 //
-// Proof run one shipped an unsigned, unnotarized mac app on a green build
-// because every rung assumed instead of checking. These three do the opposite:
-// each one reads the tool's own report and throws unless it says the words that
-// mean success. A hook that returns without throwing has PROVED its artifact is
-// notarized, stapled, and accepted by Gatekeeper.
-//
-// Both hooks (afterSign for the .app, artifactBuildCompleted for each .dmg) run
-// every command through the `run` seam a test replaces with a fake `xcrun` /
-// `spctl`; nothing here is global state.
+// Every command runs through the `run` seam, which a test replaces with a fake
+// `xcrun` / `spctl`.
 
 const { spawn } = require('child_process');
 
@@ -28,11 +23,12 @@ const ASSESS_FLAGS = {
  * answer, never an exception to lose (a runner that rejects on exit code
  * threw the verdict away with it).
  *
+ * @param {object} [options] - `env`, the environment each command runs in (default: process.env).
  * @returns {function(string): Promise<string>}
  */
-function toolRunner() {
+function toolRunner({ env } = {}) {
   return (command) => new Promise((resolve) => {
-    const child = spawn(command, { shell: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(command, { shell: true, stdio: ['ignore', 'pipe', 'pipe'], env });
     let output = '';
     child.stdout.on('data', (data) => { output += data; });
     child.stderr.on('data', (data) => { output += data; });

@@ -1,7 +1,7 @@
 /**
  * The npx hook (PreToolUse Bash): an omega CLI run through the registry
  * fetcher is refused where no installed omega bin resolves.
- * Run: node --test scripts/agent-plugins-npx.test.js
+ * Run: npm test -- scripts/agent-plugins-npx.test.js
  */
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, run, describeRun } = require('@omega.js/devkit/test');

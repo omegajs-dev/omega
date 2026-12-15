@@ -1,11 +1,10 @@
 #!/usr/bin/env node
 /**
- * The router — ONE stdio MCP server that proxies many upstream MCP servers.
+ * The router: ONE stdio MCP server that proxies many upstream MCP servers.
  *
- * A session pays for one always-loaded endpoint; every upstream's tools come
- * from a cached schema on disk, and its child process is spawned LAZILY, on
- * the first tool call that needs it. Tools surface to the client as
- * `<upstream>__<tool>` (a Claude session sees `mcp__mcp-router__<upstream>__<tool>`).
+ * Every upstream's tools come from a cached schema on disk, and its child process
+ * is spawned LAZILY, on the first tool call that needs it. Tools surface to the
+ * client as `<upstream>__<tool>`.
  *
  * Per-session control lives in the `router__*` meta-tools: activating or
  * deactivating an upstream changes THIS session's visible tool list and never
@@ -140,13 +139,10 @@ const killUpstream = async (name, { wait = false } = {}) => {
     log('warn', `Upstream "${name}" (pid ${pid}): no process table could be read, or the child is already gone, so nothing will be forced after the grace`);
   }
 
-  // The slot is emptied when the close STARTS, not when it finishes: a close
-  // runs for seconds against a child that will not go politely, and a call
-  // landing in that window used to be handed the closing client and fail. With
-  // the slot already empty it takes the lazy-spawn path and gets a fresh
-  // child, and the sweep's next tick sees nothing left to close here. The
-  // transport's own onclose guard stays right — it finds the slot moved on and
-  // leaves it alone.
+  // The slot is emptied when the close STARTS, not when it finishes: a close can
+  // run for seconds, and a call landing in that window would be handed the closing
+  // client and fail. With the slot empty it takes the lazy-spawn path instead, and
+  // the transport's own onclose guard finds the slot moved on and leaves it alone.
   const client = state.client;
   state.client = null;
   state.transport = null;
@@ -186,15 +182,14 @@ const killUpstream = async (name, { wait = false } = {}) => {
 
 // ---------- Idle close ----------
 
-// How long an upstream's child may sit unused before the router closes it. A
-// session is open for hours and calls an upstream for minutes: the child used
-// to live for the whole session, which is 2.5 cores of browser for a day of
-// chat. Closing costs one cold spawn on the next call and nothing else.
-// MCP_ROUTER_IDLE_MS is the test seam, alongside the one in oneshot.js.
+// How long an upstream's child may sit unused before the router closes it: a
+// session is open for hours and calls an upstream for minutes. Closing costs one
+// cold spawn on the next call and nothing else.
+// MCP_ROUTER_IDLE_MS is the user's setting for it (README).
 const IDLE_MS = Number(process.env.MCP_ROUTER_IDLE_MS) || 15 * 60 * 1000;
 
-// Derived from the limit (never faster than a second) so the seam shrinks the
-// sweep with it: a test does not wait out a cadence tuned for 15 minutes.
+// Derived from the limit (never faster than a second), so a shorter one is
+// swept for as promptly as it asks.
 const IDLE_SWEEP_MS = Math.max(1000, Math.floor(IDLE_MS / 4));
 
 /**
@@ -498,13 +493,10 @@ main().catch((err) => {
   process.exit(1);
 });
 
-// Graceful shutdown — kill any spawned upstreams.
-//
-// ONE run, whatever asks for it: a host tears down by ending stdin, then
-// SIGTERM a moment later, then SIGKILL. That signal lands while the first run
-// is still waiting out its grace, and a second run would find every slot
-// already emptied by the first, await nothing, and exit(0) on top of the timers
-// that had yet to kill the trees. So every trigger gets the SAME promise.
+// Graceful shutdown, ONE run whatever asks for it: a host ends stdin, then sends
+// SIGTERM a moment later, while the first run is still waiting out its grace. A
+// second run would find every slot empty and exit(0) before the timers had killed
+// the trees, so every trigger gets the SAME promise.
 let shuttingDown = null;
 
 const shutdown = () => (shuttingDown ??= (async () => {
@@ -512,11 +504,9 @@ const shutdown = () => (shuttingDown ??= (async () => {
   // The ceiling: a close that never settles must not hold the router past the
   // host's own SIGKILL, where the exit stops being ours to make.
   setTimeout(() => process.exit(0), 6000).unref();
-  // Session end is the EVERYDAY close, so the grace is waited out here rather
-  // than skipped: exiting the moment close() returns leaves whatever a
-  // hard-killed wrapper started — a browser, most of the time — running with
-  // nothing left that knows its pid. The graces run concurrently, so this
-  // costs the one grace period, once.
+  // The grace is waited out rather than skipped: exiting the moment close()
+  // returns leaves whatever a hard-killed wrapper started (most often a browser)
+  // running with nothing left that knows its pid. The graces run concurrently.
   await Promise.all(Object.keys(session).map((name) => killUpstream(name, { wait: true })));
   process.exit(0);
 })());

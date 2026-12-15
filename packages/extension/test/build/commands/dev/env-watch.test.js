@@ -5,6 +5,7 @@
 // Offline by construction: temp dirs and path resolution only, and the watcher
 // is closed before the case returns.
 
+const { OMEGA_HOME } = require('../../../../dist/vendor/devkit/test/temp-home.js');
 const path = require('path');
 const fs = require('fs');
 const jetpack = require('fs-jetpack');
@@ -12,7 +13,7 @@ const jetpack = require('fs-jetpack');
 const SRC = path.join(__dirname, '..', '..', '..', '..', 'dist');
 const serveTask = require(path.join(SRC, 'gulp', 'tasks', 'serve.js'));
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, applyEnv } = require('@omega.js/extension/test');
+const { describe, test, mkTmp } = require('@omega.js/extension/test');
 const { ENV_FILE } = require('../../../../dist/vendor/devkit/env-file.js');
 
 // An extension target inside a brand monorepo whose brand names a COMPANY:
@@ -28,17 +29,15 @@ function seedBrand() {
   jetpack.write(path.join(parentRoot, 'config', 'omega.json5'), '{ brand: { id: "fixture-co" }, company: { id: "self" } }');
   jetpack.write(path.join(companyRoot, ENV_FILE), '');
   jetpack.write(path.join(brandRoot, 'config', 'omega.json5'), '{ brand: { id: "fixture" }, company: { id: "fixture-co" }, targets: { extension: { type: "extension" } } }');
-  jetpack.write(path.join(root, 'home', 'brands.json'), JSON.stringify({ 'fixture-co': { root: parentRoot } }));
+  jetpack.write(path.join(OMEGA_HOME, 'brands.json'), JSON.stringify({ 'fixture-co': { root: parentRoot } }));
   jetpack.dir(targetDir);
 
-  const restore = applyEnv({ OMEGA_HOME: path.join(root, 'home') });
-
-  return { companyRoot, brandRoot, targetDir, restore };
+  return { companyRoot, brandRoot, targetDir };
 }
 
 describe('env-watch: the dev lane watches every layer of the .env chain', () => {
   test('the serve watcher lists company, brand and target: overlays included', () => {
-    const { companyRoot, brandRoot, targetDir, restore } = seedBrand();
+    const { companyRoot, brandRoot, targetDir } = seedBrand();
     const watcher = serveTask.watchEnvSources(targetDir, { environment: 'development' });
 
     try {
@@ -55,7 +54,6 @@ describe('env-watch: the dev lane watches every layer of the .env chain', () => 
       ]);
     } finally {
       watcher.close();
-      restore();
     }
   });
 

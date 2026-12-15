@@ -8,7 +8,7 @@
 const VERIFY_URL = 'https://www.google.com/recaptcha/api/siteverify';
 
 class RecaptchaAPI {
-  constructor({ secretKey = process.env.RECAPTCHA_SECRET_KEY } = {}) {
+  constructor({ env = process.env, secretKey = env.RECAPTCHA_SECRET_KEY } = {}) {
     this.secretKey = secretKey;
   }
 

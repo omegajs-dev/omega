@@ -1,21 +1,11 @@
 /**
- * Service-worker build step + build-meta emission (the master-service-worker
- * successor's plumbing half; the browser half lives in sw/omega.js).
+ * Service-worker build step + build-meta emission; the browser half lives in
+ * sw/omega.js. Every build, dev included, emits `/service-worker.js` and
+ * `/build.json` (the client's version check and the /status page read it).
  *
- * Every build — dev included — emits to the site root:
- *   /service-worker.js  - esbuild iife bundle of the consumer's
- *                         src/service-worker.js (or the packaged default
- *                         entry), registered by @omega.js/client at scope '/'
- *                         (at scope '<prefix>/' when the site is mounted
- *                         under a base path — #360)
- *   /build.json         - the build manifest (@omega.js/client's version check
- *                         fetches it, and the /status page reads it)
- *
- * The SW's own config is NOT here (#743): it importScripts the ONE `/build.js`
- * the engine writes, the same snapshot every page loads, and reads its brand id
- * and buildTime off it. That is what names its cache (`<brand>-<buildTime>`),
- * the takeover mechanism for one localhost port serving different projects over
- * time.
+ * The SW's own config is NOT here: it importScripts the ONE `/build.js` the engine
+ * writes, and names its cache `<brand>-<buildTime>` off it. That name is how one
+ * localhost port can serve different projects over time.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -89,15 +79,17 @@ function packageVersions(clientEntry) {
 }
 
 /**
- * The commit the site was built from — `git rev-parse` in the consumer tree.
+ * The commit the site was built from: `git rev-parse` in the consumer tree.
  * An absent repo is an EXPECTED external condition (a tarball, a CI checkout
  * with no .git, a brand that never ran `git init`), so this answers null
  * rather than failing a build over it.
  *
  * @param {string} [consumerDir] - anywhere inside the consumer's repo
+ * @param {object} [options]
+ * @param {object} [options.env] - the environment git runs in and is found on (default: process.env)
  * @returns {string|null} the short sha, or null when there is no repo
  */
-function resolveCommit(consumerDir) {
+function resolveCommit(consumerDir, { env = process.env } = {}) {
   if (!consumerDir) {
     return null;
   }
@@ -107,6 +99,7 @@ function resolveCommit(consumerDir) {
       cwd: consumerDir,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
+      env,
     }).trim() || null;
   } catch {
     return null;
@@ -120,6 +113,7 @@ function resolveCommit(consumerDir) {
  * @param {string} options.outDir - the site output dir
  * @param {string} [options.clientEntry] - @omega.js/client entry (firebase version source)
  * @param {boolean} [options.dev] - dev mode: no minify
+ * @param {object} [options.env] - the environment bundle() reads (default: process.env)
  * @returns {Promise<string>} the service worker URL ('/service-worker.js')
  */
 async function buildServiceWorker(options) {
@@ -146,26 +140,20 @@ async function buildServiceWorker(options) {
       // The head's `/build.js?cb=` value: one per build process, so page and worker agree
       __OMEGA_BUILD_STAMP__: JSON.stringify(CACHE_TIMESTAMP),
     },
+    env: options.env,
   });
 
   return '/service-worker.js';
 }
 
 /**
- * Emit /build.json (the version check + the /status page) into outDir.
- *
- * The SW's config transport is NOT here any more (#743): the service worker
- * importScripts the ONE `/build.js` the engine writes, the same snapshot every
- * page loads. What stays is this manifest, which describes the BUILD (commit,
- * packages, assets) for the client's version check and the /status page.
+ * Emit /build.json, the manifest describing this BUILD, into outDir.
  * @param {object} options
  * @param {object} options.siteData - resolved omega config (brand/cloud)
  * @param {string} options.outDir
- * @param {string} [options.environment] - the build's environment (#717, read through the one surface)
+ * @param {object} [options.env] - the environment object that names the build's, and git runs in (default: process.env)
  * @param {string} [options.version] - the consumer package version
- * @param {object} [options.manifest] - buildAssets() manifest (main bundle
- *   URLs — consumed by the SW's cache warm, which is currently disabled
- *   behind its CACHE_WARMING_ENABLED flag; kept so a flag flip just works)
+ * @param {object} [options.manifest] - buildAssets() manifest, for the SW's cache warm (off behind CACHE_WARMING_ENABLED)
  * @param {string} [options.consumerDir] - the consumer site src (the commit lookup's cwd)
  * @param {string} [options.clientEntry] - @omega.js/client entry (version source)
  * @returns {object} the emitted meta
@@ -179,7 +167,7 @@ function writeBuildMeta(options) {
   const meta = {
     brand: site.brand?.id || 'default',
     name: site.brand?.name || site.brand?.id || 'default',
-    environment: getEnvironment(),
+    environment: getEnvironment({ env: options.env }),
     version: options.version || '0.0.0',
     // `timestamp` is the key @omega.js/client's version check reads
     timestamp: now.toISOString(),
@@ -191,7 +179,7 @@ function writeBuildMeta(options) {
     theme: site.theme?.id || null,
     packages: packageVersions(options.clientEntry),
     repo: source ? { user: source.owner, name: source.name } : null,
-    commit: resolveCommit(options.consumerDir),
+    commit: resolveCommit(options.consumerDir, { env: options.env }),
     assets: {
       js: options.manifest?.js?.main || null,
       css: options.manifest?.css?.main || null,

@@ -2,7 +2,7 @@
  * The guard hook (PreToolUse Write|Edit): the upstream-first boundary that
  * refuses a consumer brand's edit to a generated file or a shadow copy of a
  * framework file.
- * Run: node --test scripts/agent-plugins-guard.test.js
+ * Run: npm test -- scripts/agent-plugins-guard.test.js
  */
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, run, describeRun } = require('@omega.js/devkit/test');

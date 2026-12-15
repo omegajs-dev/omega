@@ -14,7 +14,6 @@ const { composeTargetWorkflows, renderInstallFirewall, renderInstallWorkspace } 
 
 // Load package
 const package = build.getPackage('main');
-const config = build.getConfig('project');
 const rootPathPackage = build.getRootPath('main');
 
 // Get clean versions — the pinned consumer Node (omega.nodeRuntime), NOT
@@ -64,10 +63,8 @@ const FILE_MAP = {
   },
 
   // Marker-section merges (framework owns Default, consumer owns Custom).
-  // The target-root .env is NOT scaffolded ([#678](https://github.com/Omega-JS-Stack/omega/issues/678)):
-  // the brand root's .env is the one file humans and the manager edit, a target
-  // .env is an optional per-key override a HUMAN writes, and no machine writes a
-  // target .env — so the template is gone.
+  // A target-root .env is never scaffolded: the brand root's .env is the one file
+  // the manager edits, and a target's is an optional override a HUMAN writes.
   '_.gitignore': {
     mergeLines: true,
   },
@@ -120,7 +117,7 @@ const STORE_DESCRIPTION_CAP = 200;
 // already the one-sentence brand line, so it seeds appDescription whenever it
 // FITS the store cap — every consumer used to hand-edit this one field (#573).
 // Anything longer (or absent) keeps the generic phrasing.
-function resolveAppDescription() {
+function resolveAppDescription(config) {
   const description = (config.brand?.description || '').trim();
 
   if (description && description.length <= STORE_DESCRIPTION_CAP) {
@@ -138,34 +135,27 @@ function escapeSingleQuoted(value) {
   return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\r?\n/g, ' ');
 }
 
-function siteTokenTransform(contents, item, composed) {
+function siteTokenTransform(contents, item, { config, composed }) {
   const ext = path.extname(item.name).toLowerCase().slice(1);
   if (!TEMPLATE_EXTENSIONS.includes(ext)) {
     return contents;
   }
 
   try {
-    // The firewall step is devkit's, rendered wherever a workflow is WRITTEN
-    // ([#872](https://github.com/Omega-JS-Stack/omega/issues/872)): this pass
-    // writes a STANDALONE target's own copy, and composeWorkflow renders the
-    // same token on the brand-root copy. The action and its pin live in ONE
-    // place, so the template restates neither.
+    // The firewall step is devkit's, the one home of the action and its pin. This
+    // pass renders it for a STANDALONE target's own workflow copy, and
+    // composeWorkflow renders the same token on the brand-root copy.
     return renderInstallFirewall(template(contents, {
       site: config,
       versions: cleanVersions.versions,
       extension: {
         name: escapeSingleQuoted((config.brand?.name || '').trim()),
-        description: escapeSingleQuoted(resolveAppDescription()),
+        description: escapeSingleQuoted(resolveAppDescription(config)),
       },
-      // The publish workflow's env block is GENERATED from the env schema
-      // ([#627](https://github.com/Omega-JS-Stack/omega/issues/627)) — one
-      // `KEY: ${{ secrets.KEY }}` line per key the schema delivers to the
-      // extension, at the token's two-space indent. The workflow scaffolds with
-      // overwrite: true, so every verb re-renders it from the current schema.
-      // The brand's COMPOSED production values ride along
-      // ([#835](https://github.com/Omega-JS-Stack/omega/issues/835)): they name
-      // the keys the schema cannot, which here is the consumer's own `.env`
-      // lines. NAMES only, never a value.
+      // The publish workflow's env block: one `KEY: ${{ secrets.KEY }}` line per
+      // key the env schema delivers to the extension, at the token's two-space
+      // indent. `composed` adds the consumer's own `.env` keys, which the schema
+      // cannot name. NAMES only, never a value.
       githubSecrets: renderSecretsBlock('extension', { indent: '  ', values: composed }),
     }, {
       brackets: ['[', ']'],
@@ -183,17 +173,17 @@ function scaffoldDefaults(options) {
   options = options || {};
   const outputDir = options.outputDir || path.resolve('./');
 
-  // Layer-aware config (cp121c/cp122d): brand targets carry NO local-layer
-  // omega.json5 — the brand file's `targets.*` is the per-target home, and
-  // that file is the STANDALONE escape hatch only. Inside a brand
-  // monorepo the template's config must not scaffold at all (the old
-  // targets-only seed kept resurrecting deleted local files on every setup).
+  // A brand target carries NO omega.json5 of its own: the brand file's
+  // `targets.*` is its home. The template's config scaffolds for a STANDALONE
+  // project only, or every verb would bring a deleted local file back.
   const fileMap = { ...FILE_MAP };
   const { composeTargetEnv, resolveSeedMode } = require('@omega.js/config');
   const seed = resolveSeedMode(outputDir);
   // The composed half both lanes render with (#835): the brand's PRODUCTION
   // values, whose NAMES are the consumer's own keys the schema never declared.
-  const { values: composed } = composeTargetEnv({ targetDir: outputDir, target: 'extension', environment: 'production' });
+  const { values: composed } = composeTargetEnv({ targetDir: outputDir, target: 'extension', environment: 'production', env: options.env });
+  // What both lanes' site tokens render from, read per run in the caller's `env`
+  const tokens = { config: build.getConfig({ env: options.env }), composed };
   if (!seed.standalone) {
     fileMap['config/omega.json5'] = { skip: true };
     // In a brand the BRAND ROOT is the one doc home: per-target CHANGELOG.md
@@ -212,15 +202,11 @@ function scaffoldDefaults(options) {
     outputDir,
     files: options.files || null,
     fileMap,
-    // The workspace flag is devkit's, rendered wherever a workflow is WRITTEN
-    // ([#872](https://github.com/Omega-JS-Stack/omega/issues/872),
-    // [#898](https://github.com/Omega-JS-Stack/omega/issues/898)): this pass
-    // writes a STANDALONE target's own copy, which is its own repo root and
-    // declares no workspaces, so the token renders to nothing. The brand-root
-    // copy gets the flag inside composeWorkflow below, which is why this
-    // render sits HERE and not in siteTokenTransform, the transform both lanes
-    // share.
-    transform: (contents, item) => renderInstallWorkspace(siteTokenTransform(contents, item, composed)),
+    // The workspace flag renders HERE, not in siteTokenTransform, because both
+    // lanes share that transform: a STANDALONE copy declares no workspaces, so
+    // its token renders to nothing, while composeWorkflow gives the brand-root
+    // copy the real flag.
+    transform: (contents, item) => renderInstallWorkspace(siteTokenTransform(contents, item, tokens)),
     logger,
   });
 
@@ -234,7 +220,7 @@ function scaffoldDefaults(options) {
       sourceDir: path.join(rootPathPackage, 'dist', 'defaults', '.github', 'workflows'),
       targetDir: outputDir,
       brandRoot: seed.brandRoot,
-      transform: (contents, name) => siteTokenTransform(contents, { name }, composed),
+      transform: (contents, name) => siteTokenTransform(contents, { name }, tokens),
       logger: workflowLogger,
     });
   }
@@ -242,11 +228,9 @@ function scaffoldDefaults(options) {
   return result;
 }
 
-// Main task — the LOCAL half of the retired `omega setup` on the gulp lane
-// ([#675](https://github.com/Omega-JS-Stack/omega/issues/675)). A full pass runs
-// ensureTarget (scripts, node check, peer deps, this scaffold, locality), so
-// `npm start` and every gulp build heal the consumer tree on the way past. The
-// watcher's single-file passes re-scaffold that ONE file and nothing else.
+// Main task. A full pass runs ensureTarget, which calls the scaffold above, so
+// `npm start` and every gulp build heal the consumer tree on the way past. A
+// watcher pass re-scaffolds its ONE file and nothing else.
 async function defaults(complete, changedFile) {
   // Log
   logger.log('Starting...');

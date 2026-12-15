@@ -1,28 +1,13 @@
 /**
- * identity — the match keys a signed-in visitor is recognized BY, normalized the
- * way each platform's own spec demands
- * ([#328](https://github.com/Omega-JS-Stack/omega/issues/328)).
+ * identity: the match keys a signed-in visitor is recognized BY. The normalizer is per
+ * provider and only the hash is shared, because the platforms disagree: Meta hashes a
+ * phone as bare digits, TikTok as E.164 WITH the `+`.
  *
- * Every ad platform matches on a SHA-256 of a NORMALIZED value, and normalized
- * is not one rule. Meta's advanced matching wants a phone as bare digits —
- * country code included, no `+`, no punctuation — while TikTok's pixel wants the
- * E.164 form WITH the `+`. Same person, two digests, so the normalizer is per
- * provider and only the hash is shared. Email is the one value everybody
- * normalizes alike: trimmed and lowercased.
- *
- * RAW PII NEVER LEAVES: a caller hashes here and hands the pixel the digest.
- * `external_id` is not PII, and it is per provider like the rest
- * ([#410](https://github.com/Omega-JS-Stack/omega/issues/410)): META's spec only
- * RECOMMENDS hashing and its own Pixel example passes a bare id, so Meta gets
- * the RAW uid — exactly what the SERVER sends as `identity.externalId`
- * (@omega.js/backend's `libraries/analytics/match-data.js`). TIKTOK's Events API
- * REQUIRES the digest, so both halves send the SHA-256 of that same uid,
- * normalized by `normalizeExternalId()` below. Either way the browser half and
- * the server half of one person link only because both carry the same value.
- *
- * Pure and runtime-neutral like the rest of the package's pieces: no DOM, no
- * transport, no state. CJS, so the backend can require() it and the browser
- * bundles import it with standard interop.
+ * RAW PII NEVER LEAVES: a caller hashes here and hands the pixel the digest. The uid is
+ * not PII, and Meta takes it RAW where TikTok REQUIRES its digest. The browser half and
+ * the server half (the backend's `libraries/analytics/match-data.js`) of one person link
+ * only because both carry the same value. Every key: docs/shared/analytics.md § Match quality.
+ * CJS, so the backend can require() it and the browser bundles can import it.
  */
 
 // The node digest's specifier, held in a VARIABLE on purpose: the web bundle is

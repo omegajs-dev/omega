@@ -23,14 +23,16 @@ function makeExtendedModeWarning(detailLines = EXTENDED_MODE_LINES) {
 }
 
 /**
- * A verb's `--extended`: set TEST_EXTENDED_MODE for this process and every child
+ * A verb's `--extended`: set TEST_EXTENDED_MODE for the run and every child
  * it starts, then hand each warning line to `warn`.
  *
  * @param {function(string): void} warn - Prints one line (the verb's logger)
  * @param {string[]} [detailLines] - As makeExtendedModeWarning takes them
+ * @param {object} [options]
+ * @param {object} [options.env] - The run's environment, which it is set on (default: process.env)
  */
-function startExtendedMode(warn, detailLines) {
-  process.env.TEST_EXTENDED_MODE = 'true';
+function startExtendedMode(warn, detailLines, { env = process.env } = {}) {
+  env.TEST_EXTENDED_MODE = 'true';
   makeExtendedModeWarning(detailLines).forEach((line) => warn(line));
 }
 

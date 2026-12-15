@@ -17,11 +17,10 @@ const PACKAGE = '@omega.js/client';
 export function createLogger(module) {
   const tag = `[${PACKAGE}:${module}]`;
 
-  // GETTERS returning a BOUND console method, not wrapper arrows: devtools
-  // attributes a line to the frame that called console, so a wrapper would make
-  // every line in the app read as coming from this file. Binding hands the real
-  // call site back. Resolution stays at ACCESS time, so a test (or a consumer)
-  // that swaps console[method] still sees its own stub.
+  // GETTERS returning a BOUND console method, not wrapper arrows: devtools names
+  // the frame that called console, so a wrapper would make every line read as
+  // coming from this file. Resolved at ACCESS time, so a test that swaps
+  // console[method] still sees its own stub.
   const logger = { tag };
   for (const method of ['log', 'info', 'warn', 'error', 'debug']) {
     Object.defineProperty(logger, method, {

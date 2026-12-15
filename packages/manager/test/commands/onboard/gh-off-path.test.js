@@ -4,12 +4,12 @@
  * withOrigin cannot spawn names the spawn error, never `undefined`.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, run, runOk, applyEnv, withOrigin } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, run, runOk, ownEnv, applyEnv, withOrigin } = require('@omega.js/devkit/test');
 const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { activate } = require('../../lib/fake-gh.js');
+const { ghOnPath } = require('../../lib/fake-gh.js');
 
 /**
  * The machine's real git binary, asked of git before any case narrows PATH:
@@ -17,34 +17,25 @@ const { activate } = require('../../lib/fake-gh.js');
  */
 const REAL_GIT = path.join(run('git', ['--exec-path']).stdout.trim(), 'git');
 
-/** Narrow PATH to `entries` for one case, handing the original back after it. */
-function usePath(t, entries) {
-  t.after(applyEnv({ PATH: entries.join(path.delimiter) }));
-}
+// The whole file runs on a PATH with no git and no gh, which withOrigin reads from the process
+applyEnv({ PATH: mkTmp('omega-no-git-') });
 
 describe('fake-gh', () => {
-  test('withoutGh: on a PATH whose only git sits beside gh, gh is not found and git --version still runs', (t) => {
+  test('withoutGh: on a PATH whose only git sits beside gh, gh is not found and git --version still runs', () => {
     assert.ok(REAL_GIT, 'this machine has a git on PATH');
     const shared = mkTmp('omega-fake-gh-shared-');
     fs.writeFileSync(path.join(shared, 'gh'), '#!/bin/sh\necho "gh version 0.0.0 (shared)"\n', { mode: 0o755 });
     fs.symlinkSync(REAL_GIT, path.join(shared, 'git'));
-    // Registered ahead of usePath's restore: Node runs after functions oldest first, so the original PATH comes back last.
-    const undo = [];
-    t.after(() => { while (undo.length) undo.pop()(); });
-    usePath(t, [shared]);
-    const { withoutGh, restore } = activate();
-    undo.push(restore);
 
-    undo.push(withoutGh());
+    const env = ghOnPath(ownEnv({ PATH: shared })).withoutGh();
 
-    const gh = childProcess.spawnSync('gh', ['--version'], { encoding: 'utf8' });
+    const gh = childProcess.spawnSync('gh', ['--version'], { encoding: 'utf8', env });
     assert.strictEqual(gh.error && gh.error.code, 'ENOENT', 'gh is off PATH');
-    assert.match(runOk('git', ['--version']), /^git version /, 'git still spawns');
+    assert.match(runOk('git', ['--version'], { env }), /^git version /, 'git still spawns');
   });
 
-  test('withOrigin: a git that cannot start names ENOENT, never undefined', (t) => {
+  test('withOrigin: a git that cannot start names ENOENT, never undefined', () => {
     const dir = mkTmp('omega-seam-git-');
-    usePath(t, [mkTmp('omega-no-git-')]);
 
     assert.throws(() => withOrigin(dir, 'https://github.com/someone/acme-omega.git'), (error) => {
       assert.match(error.message, /ENOENT/);

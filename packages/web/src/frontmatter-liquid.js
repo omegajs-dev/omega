@@ -1,44 +1,30 @@
 /**
- * Frontmatter-value Liquid rendering (cached) — the Eleventy home for
- * jekyll-uj-powertools' variable_resolver behavior: corpus frontmatter carries
- * `{{ site.* }}` refs in values ("… - {{ site.brand.name }}").
+ * Liquid inside frontmatter VALUES. A value's variable ROOTS pick its lane:
+ * site-only values render against the CONSTANT site global and cache by raw
+ * source; per-page values and the consumer's `_data` globals render uncached
+ * against the caller's scope.
  *
- * Site-only values render against the CONSTANT site global and cache by raw
- * source — across 1030 posts most frontmatter templates repeat. Every other
- * value bypasses the cache: per-page values (`page.*`, `resolved.*`, and the
- * page's own pagination alias — #544) render against the caller's per-page
- * scope, and a value reaching for the consumer's `_data` globals (#542)
- * renders against the SAME cascade a template render gets. Which lane a value
- * takes is decided by its variable ROOTS, read with LiquidJS's own analyzer.
- *
- * The context-free omega_* filters are registered here too: LiquidJS drops an
- * unknown filter SILENTLY (the value passes through un-filtered), so a
- * frontmatter value reaching for one used to lose it with no signal — the
- * taxonomy pages' `meta.title` needs omega_title_case (#294). Only the pure
- * filter pack: the omega_* TAGS need the collection/icon wiring the render
- * engine owns, and nothing may render a section at frontmatter time.
+ * The context-free omega_* filters are registered here because LiquidJS drops an
+ * unknown filter SILENTLY. The omega_* TAGS stay out: they need the wiring the
+ * render engine owns, and nothing may render a section at frontmatter time.
  */
 const { Liquid } = require('liquidjs');
 const { FILTER_NAMES } = require('@omega.js/template-kit/filters');
 const { jekyllCompat: { COMPAT_REPLACEMENTS, jekyllFilter } } = require('@omega.js/template-kit');
 
-// Engine-machinery keys the frontmatter walker must never enter: dynamic
-// permalinks belong to Eleventy, and the rest hold globals or other
-// templates' raw content (which may contain unregistered tags).
-// sectionLibrary is the showcase's data source — its demo args liquify at
-// the section tag's CALL SITE, never at frontmatter time (walking here would
-// bake the first page's rendering into the shared global).
+// Engine-machinery keys the frontmatter walker must never enter: Eleventy renders
+// dynamic permalinks, and the rest hold globals or other templates' raw content.
+// Walking sectionLibrary would bake the first page's rendering into the shared
+// global: its demo args liquify at the section tag's call site.
 const DEFAULT_SKIP = new Set([
   'permalink', 'pagination', 'collections', 'eleventy', 'pkg', 'page',
   'content', 'site', 'assetManifest', 'eleventyComputed', 'resolved',
   'sectionLibrary',
 ]);
 
-// Per-page refs: `page.*` (the real sweet-saucy recipe meta) and `resolved.*`
-// (layout defaults templating on the merged cascade — cover's align knob,
-// the base alternative competitor values). These render UNCACHED against
-// the caller's per-page scope; the raw-string cache would serve the first
-// page's rendering to every page.
+// Per-page refs: `page.*` and `resolved.*` (layout defaults templating on the
+// merged cascade). These render UNCACHED against the caller's per-page scope: the
+// raw-string cache would serve the first page's rendering to every page.
 const PER_PAGE_ROOTS = new Set(['page', 'resolved']);
 
 // The same test on the raw source, for the values LiquidJS cannot parse (a
@@ -163,16 +149,11 @@ function createFrontmatterResolver(options) {
 
   /**
    * Deep-walk a frontmatter data object, rendering every string value that
-   * contains Liquid refs, in place. The engine-machinery keys (DEFAULT_SKIP:
-   * collections, pagination, permalink, globals…) are left alone — Eleventy
-   * renders dynamic permalinks itself, and machinery subtrees contain other
-   * templates' raw content.
-   *
-   * This is the CACHE-TIME pass, which is why `meta` walks strict (#544): it
-   * is the subtree whose values render once, cache, and ship into every page's
-   * head. Everything else keeps rendering whatever the cascade gives it.
+   * contains Liquid refs, in place. The DEFAULT_SKIP keys are left alone. `meta`
+   * walks strict: its values render once, cache, and ship into every page's head.
+   * Everything else renders whatever the cascade gives it.
    * @param {object} data
-   * @param {object} [context] - { globals: the data cascade (#542), defer: Set of per-page roots (a pagination alias), file: inputPath }
+   * @param {object} [context] - { globals: the data cascade, defer: Set of per-page roots (a pagination alias), file: inputPath }
    */
   function resolveData(data, context) {
     const seen = new WeakSet();

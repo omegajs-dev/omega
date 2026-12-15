@@ -6,89 +6,20 @@
  * date) render in every paid state, and a value the subscription never recorded
  * shows the muted placeholder.
  *
- * The harness drives the REAL file through esbuild, and every account is a real
- * `User` from @omega.js/account, so "cancelling" means what it means live.
+ * The REAL section runs in a page, and every account is a real `User` from
+ * @omega.js/account, so "cancelling" means what it means live.
  */
 const assert = require('node:assert/strict');
-const { describe, test, loadModule } = require('@omega.js/web/test');
-const path = require('node:path');
-const { User } = require('../../../../dist/vendor/account/index.js');
-const { CORE_DIR } = require('../../../lib/web-target.js');
-const { FORM_MANAGER_STUB } = require('../../../lib/client-stubs.js');
-
-const BILLING_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'dashboard', 'account', 'sections', 'billing.js');
-
-const PAYMENT_CONFIG = {
-  currency: 'USD',
-  products: [
-    { id: 'basic', name: 'Basic', type: 'subscription', prices: {} },
-    { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10, annually: 100 } },
-    { id: 'pro', name: 'Pro', type: 'subscription', prices: { monthly: 25, annually: 250 } },
-  ],
-};
+const { describe, test } = require('@omega.js/web/test');
+const { billingStates, paidAccount, FREE_ACCOUNT } = require('../../../lib/billing-page.js');
 
 const HOUR_FROM_NOW = Math.floor(Date.now() / 1000) + 3600;
-
-/** A paid subscription in whatever state the case needs. */
-function paidAccount(subscription) {
-  return new User({
-    subscription: {
-      product: { id: 'premium', name: 'Premium' },
-      payment: { frequency: 'monthly', price: 10, provider: 'stripe' },
-      expires: { timestampUNIX: HOUR_FROM_NOW },
-      ...subscription,
-    },
-  }, { uid: 'u1' });
-}
-
-/** The minimum client the section reaches for, plus the captured calls. */
-function makeClient() {
-  const updates = [];
-  const notifications = [];
-
-  const client = {
-    updates,
-    notifications,
-    bindings: { update: (state) => updates.push(state) },
-    utilities: {
-      showNotification: (message, type) => notifications.push({ message, type }),
-      escapeHTML: (value) => value,
-    },
-    request: async () => ({}),
-  };
-
-  return client;
-}
-
-/** Load the REAL section against one stub client, hand back its bindings state. */
-async function billingStateFor(account) {
-  const client = makeClient();
-
-  globalThis.document = {
-    getElementById: () => null,
-    querySelector: () => null,
-    querySelectorAll: () => [],
-    addEventListener: () => {},
-  };
-  // A billing page with no plan-switch request in its URL — the section reads
-  // `?product=` on load, and a browser always has a location to read.
-  globalThis.window = {
-    location: { pathname: '/dashboard/account', search: '', hash: '#billing' },
-    history: { replaceState: () => {} },
-  };
-  const billing = await loadModule(BILLING_ENTRY, { omega: client }, { stubs: FORM_MANAGER_STUB });
-
-  await billing.loadData(account, PAYMENT_CONFIG);
-
-  return client.updates.at(-1).billing;
-}
-
 const TERM_END = Math.floor(Date.now() / 1000) + (86400 * 20);
 const ENDED_AT = Math.floor(Date.now() / 1000) - 86400;
 
-/** The date exactly as the section formats it. */
+/** The date exactly as the section formats it, in the page's own language. */
 function shown(timestampUNIX) {
-  return new Date(timestampUNIX * 1000).toLocaleDateString();
+  return new Date(timestampUNIX * 1000).toLocaleDateString('en-US');
 }
 
 // The three slots of the details row, as the bindings receive them: a known
@@ -129,7 +60,7 @@ describe('billing-actions', () => {
       },
       {
         what: 'a free account',
-        account: new User({ subscription: { status: 'active', product: { id: 'basic', name: 'Basic' } } }, { uid: 'u1' }),
+        account: FREE_ACCOUNT,
         buttons: { upgrade: true, change: false, manage: false, cancel: false, uncancel: false },
       },
       {
@@ -157,10 +88,9 @@ describe('billing-actions', () => {
       },
     ];
 
-    for (const testCase of cases) {
-      const state = await billingStateFor(testCase.account);
-      assert.deepStrictEqual(state.buttons, testCase.buttons, testCase.what);
-    }
+    const states = await billingStates(cases.map(({ account }) => account));
+
+    cases.forEach(({ what, buttons }, index) => assert.deepStrictEqual(states[index].buttons, buttons, what));
   });
 
   test('billing details: every paid state shows all three slots: price, cadence, honest date', async () => {
@@ -217,21 +147,16 @@ describe('billing-actions', () => {
         // Free accounts are unchanged: the whole row stays hidden, so what the
         // slots would have said never reaches a screen.
         what: 'a free account has no billing details at all',
-        account: new User({ subscription: { status: 'active', product: { id: 'basic', name: 'Basic' } } }, { uid: 'u1' }),
+        account: FREE_ACCOUNT,
         details: { ...row({ dateLabel: 'Next billing', date: '', amount: '', cadence: '' }), visible: false },
       },
     ];
 
-    for (const testCase of cases) {
-      const state = await billingStateFor(testCase.account);
-      assert.deepStrictEqual(state.details, testCase.details, testCase.what);
+    const states = await billingStates(cases.map(({ account }) => account));
 
-      // Nothing a subscription failed to record may reach the user as a
-      // language-level accident.
-      for (const [slot, value] of Object.entries(state.details)) {
-        assert.ok(!/undefined|NaN/.test(String(value)), `${testCase.what}: ${slot} must never print an internal blank`);
-      }
-    }
+    // The row spells every slot out, so nothing a subscription failed to record
+    // reaches the user as a language-level accident (`undefined`, `NaN`).
+    cases.forEach(({ what, details }, index) => assert.deepStrictEqual(states[index].details, details, what));
   });
 
   test('an applied discount is announced on the card, in words', async () => {
@@ -275,11 +200,8 @@ describe('billing-actions', () => {
       },
     ];
 
-    for (const testCase of cases) {
-      const state = await billingStateFor(testCase.account);
+    const states = await billingStates(cases.map(({ account }) => account));
 
-      assert.deepStrictEqual(state.discount, testCase.discount, testCase.what);
-      assert.ok(!/undefined|NaN/.test(`${state.discount.label}${state.discount.when}`), `${testCase.what}: never an internal blank`);
-    }
+    cases.forEach(({ what, discount }, index) => assert.deepStrictEqual(states[index].discount, discount, what));
   });
 });

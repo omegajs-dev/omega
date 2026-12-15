@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {
-  describe, test, mkTmp, captureConsole, assertStubsLoaded,
+  describe, test, mkTmp, ownEnv, captureConsole, assertStubsLoaded,
 } = require('@omega.js/web/test');
 
 const DEPLOY = require.resolve('../../../dist/commands/deploy.js');
@@ -22,7 +22,7 @@ const devkitDeploy = require('../../../dist/vendor/devkit/deploy.js');
 const devkitFollow = require('../../../dist/vendor/devkit/deploy-follow.js');
 const devkitRecord = require('../../../dist/vendor/devkit/deploy-record.js');
 const attachLogFile = require('../../../dist/vendor/devkit/attach-log-file.js');
-const { withoutCI } = require('../../../dist/vendor/devkit/test/without-ci.js');
+const { CI_FLAGS } = require('../../../dist/vendor/devkit/ci.js');
 const ensureTargetLib = require('../../../dist/commands/lib/ensure-target.js');
 const deployPrecheckLib = require('../../../dist/commands/lib/deploy-precheck.js');
 
@@ -107,7 +107,7 @@ async function runDeploy(t, follower, options = {}) {
   let error = null;
   try {
     // The tee declines under a runner; the cases read logs/deploy.log on every machine.
-    await withoutCI(() => require(DEPLOY)(options));
+    await require(DEPLOY)({ ...options, env: ownEnv(CI_FLAGS) });
   } catch (e) {
     error = e;
   } finally {

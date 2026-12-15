@@ -1,16 +1,10 @@
 /**
- * The Namecheap IP-whitelist walkthrough (#698).
+ * The Namecheap IP-whitelist walkthrough.
  *
- * Namecheap refuses every API call from an IP that is not on its whitelist, so
- * a new machine — or the same machine on a new network — fails the domain
- * service on every run. Rather than warn forever, an interactive walk drives
- * the fix in place: the house open-and-poll idiom gates on Enter, opens the
- * apiaccess ROOT page (enable, key reset and whitelist all live there), names
- * the IP to add, and RE-CHECKS the refused call — ENTER checks now, `s` steps
- * aside.
- *
- * Non-interactive and dry runs never sit here: they print the page and the IP
- * and hand the warn back to the caller, exactly as before.
+ * Namecheap refuses every API call from an IP that is not on its whitelist, so a
+ * new machine, or the same one on a new network, fails the domain service on
+ * every run. A terminal run opens the page, names the IP to add and RE-CHECKS
+ * the refused call; any other prints both and hands the warn back.
  */
 const chalk = require('chalk').default;
 const { openBrowserAndPoll } = require('@omega.js/devkit/flows');
@@ -53,6 +47,7 @@ async function walkWhitelist(error, retry, options = {}) {
     },
     intervalMs: 10000,
     indent: '      ',
+    env: options.env,
   });
 
   if (result.success) {

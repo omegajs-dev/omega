@@ -124,11 +124,8 @@ const omegaLanguage = {
 };
 
 // {% omega_translation_url lang, page.url %} - language-prefixed URL honoring
-// site.translation { default, languages }.
-// It does NOT answer exclusion (#858): `translation.exclude` is retired, and
-// the include list that replaced it is glob-matched against the framework's
-// own derived exclusions, the socials redirects and each page's own stamp,
-// none of which a template tag can see. The ONE honest answer lives in the
+// site.translation { default, languages }. It does NOT answer whether the page is
+// translated at all, which a template tag cannot see: the ONE honest answer lives in the
 // build's link rewriter (@omega.js/web src/translate/index.js).
 const omegaTranslationUrl = {
   block: false,

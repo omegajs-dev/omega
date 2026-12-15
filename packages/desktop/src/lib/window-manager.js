@@ -1,32 +1,9 @@
-// Window manager — named-window registry over BrowserWindow.
+// Window manager: named-window registry over BrowserWindow. The options, their defaults and
+// the bounds persistence: docs/desktop/windows.md.
 //
-// **Lazy creation.** @omega.js/desktop does NOT auto-create any windows. Consumers call
-// `omega.windows.create('main', opts?)` from their main.js when they want UI
-// to surface — typically right after `omega.initialize()` resolves, but may
-// be deferred (e.g. agent apps that only show UI when the user clicks the tray).
-//
-// Defaults baked in (no JSON config required):
-//   main      → { width: 1024, height: 720, hideOnClose: true,  view: 'main' }
-//   any other → { width: 800,  height: 600, hideOnClose: false, view: name   }
-//
-// Override at the call site:
-//   omega.windows.create('main',     { width: 1280, height: 800 });
-//   omega.windows.create('settings', { width: 600,  height: 480 });
-//
-// `view` resolves to `<projectRoot>/dist/views/<view>/index.html`.
-//
-// Optional config (only if you need to override defaults persistently):
-//   "windows": { "main": { "width": 1280, "height": 800 } }
-// — overrides flow into create() unless overridden again at call site.
-//
-// macOS dock auto-show: when `LSUIElement: true` is baked at build time
-// (`startup.mode = 'hidden'`), the app launches with NO dock icon. The first
-// time `create()` or `show()` runs, @omega.js/desktop calls `app.dock.show()` so the icon
-// appears alongside the window.
-//
-// Bounds persistence: every named window's position + size is saved to storage
-// on resize/move/close and restored on the next create(). Disable per-window
-// with `persistBounds: false`. Storage key: `windows.<name>.bounds`.
+// @omega.js/desktop NEVER auto-creates a window: the consumer's main.js calls
+// `omega.windows.create('main')` when it wants UI, which a menubar app may put off for
+// good. An option resolves framework default, then config `windows.<name>`, then call site.
 
 const path = require('path');
 const LoggerLite = require('./logger-lite.js');
@@ -59,12 +36,9 @@ const windowManager = {
       });
     }
 
-    // macOS: when the user clicks the dock icon or double-clicks the running app
-    // (e.g. CleanMyMac-style: launches hidden at login as tray-only, but double-clicking
-    // opens the main window), surface `main`. We only show — never create — so @omega.js/desktop's "no
-    // auto-create" contract holds. The consumer is expected to have called
-    // `windows.create('main', { show: !startup.isLaunchHidden() })` at boot, which puts
-    // the window in the registry but invisible in hidden-mode launches.
+    // macOS: a dock click or a double-click on the running app surfaces `main`. Show only,
+    // NEVER create: the consumer called `windows.create('main', { show:
+    // !startup.isLaunchHidden() })` at boot, so a hidden launch has it registered already.
     if (process.platform === 'darwin') {
       windowManager._electron.app.on('activate', () => {
         const main = windowManager.get('main');
@@ -155,13 +129,9 @@ const windowManager = {
     // Info.plist flag, not by skipTaskbar on individual windows.
     const skipTaskbar = config.skipTaskbar === true;
 
-    // Inset titlebar by default. Mac → traffic lights inset into the window, Windows →
-    // native min/max/close overlay drawn by the OS in the corner of our chrome region,
-    // Linux → native frame (no override). Override per-window via config.windows.<name>.
-    //   titleBar: 'inset' (default) | 'native' (frame:true everywhere)
-    // Consumers needing finer control (custom overlay color, frame:false everywhere)
-    // can pass `electronBuilder`-style options via config.windows.<name>.titleBarOverlay
-    // / config.windows.<name>.frame.
+    // titleBar 'inset' (the default): traffic lights inset on mac, the OS's own overlay
+    // buttons on Windows, a native frame on Linux. 'native' is a full system frame
+    // everywhere (docs/desktop/windows.md § Inset titlebar).
     const titleBarMode = config.titleBar || 'inset';
     const isMac        = process.platform === 'darwin';
     const isWin        = process.platform === 'win32';
@@ -227,11 +197,8 @@ const windowManager = {
     // An outside link opens in the system browser, never in this window.
     externalLinks.attach(win.webContents, path.join(appRoot, 'dist'));
 
-    // ALL event listeners must attach BEFORE `await loadFile()` below — otherwise the
-    // window can be in the registry but missing close/resize/etc. listeners during the
-    // ~ms window between BrowserWindow construction and load completion. Boot tests +
-    // any code that inspects/interacts with the window via the registry before await
-    // resolves would see an inconsistent state.
+    // ALL event listeners must attach BEFORE `await loadFile()` below: code that reads the
+    // registry during the load would else get a window with no close/resize listeners.
 
     // Show when ready (unless config says otherwise).
     win.once('ready-to-show', () => {
@@ -264,21 +231,10 @@ const windowManager = {
       win.on('close', () => windowManager._saveBoundsNow(name));
     }
 
-    // Hide-on-close vs quit-on-close.
-    //
-    // Default `hideOnClose: true` for the `main` window — Discord-style behavior on
-    // every platform (X = hide, real quit only via Cmd+Q / menu Quit / tray Quit /
-    // auto-updater install). Other named windows default to `false` (X = close).
-    // Consumers override per-window via config.windows.<name>.hideOnClose.
-    //
-    // Three escape hatches let a close-event ACTUALLY close:
-    //   1. `omega._allowQuit` — set by omega.quit({ force: true }) and by the
-    //      auto-updater before installNow().
-    //   2. `omega._isQuitting` — set by app.on('before-quit'), so any quit path
-    //      Electron knows about (Cmd+Q, role:'quit' menu, app.quit() programmatic,
-    //      OS shutdown) flows through naturally.
-    //   3. `win._emForceClose` — per-window override for one-off "close this for
-    //      real" scenarios.
+    // With hideOnClose the X hides the window. Three flags let a close event REALLY close:
+    // `omega._allowQuit` (a forced quit, the auto-updater), `omega._isQuitting` (every quit
+    // path Electron knows) and `win._emForceClose` (this one window). Who sets each:
+    // docs/desktop/windows.md § Hide-on-close.
     const hideOnClose = config.hideOnClose === true;
 
     win.on('close', (event) => {
@@ -421,22 +377,9 @@ const windowManager = {
   },
 
   // ── Test stealth ──────────────────────────────────────────────────────────
-  // In Testing mode windows surface INVISIBLY so test runs don't interrupt the
-  // developer: shown INACTIVE (keyboard focus never leaves their editor),
-  // opacity 0, and click-through (real OS clicks pass through to whatever is
-  // underneath; synthetic test input — executeJavaScript, sendInputEvent — is
-  // unaffected). Set OMEGA_TEST_SHOW=1 to surface windows normally and watch a
-  // run live.
-  //
-  // Deliberately NOT hide()/minimize(): occluded windows get throttled by
-  // Chromium — requestAnimationFrame pauses and document.visibilityState flips
-  // to 'hidden' — so tests would exercise a DIFFERENT runtime. An opacity-0,
-  // shown-inactive window keeps rendering, focus semantics, and timers
-  // identical to a visible one.
-  //
-  // App-level activation (macOS launching a test process and yanking keyboard
-  // focus app-wide) is suppressed separately — main.js flips the app to the
-  // accessory activation policy under the same predicate.
+  // In a test run windows surface INVISIBLY, so the developer keeps the keyboard; the
+  // recipe and why it is never hide(): utils/stealth-window.js. OMEGA_TEST_SHOW=1 shows
+  // them. main.js suppresses the app-level activation under the same predicate.
   _isStealth() {
     return require('../utils/test-stealth.js')(windowManager._omega);
   },
@@ -470,11 +413,9 @@ const windowManager = {
     dock.show();
   },
 
-  // Inverse of _ensureDockVisible, for LSUIElement apps only (startup.mode='hidden'):
-  // when the LAST visible window hides, drop the dock icon (and with it the Cmd+Tab
-  // entry) so the app disappears completely again — dock and UI appear and vanish
-  // TOGETHER. Normal-mode apps keep their dock icon for life; quit paths are left
-  // alone. No-op off macOS. Wired to every named window's 'hide' event.
+  // Inverse of _ensureDockVisible, for startup.mode='hidden' apps on macOS only: when the
+  // LAST visible window hides, the dock icon (and the Cmd+Tab entry) goes with it. Quit
+  // paths are left alone.
   _maybeRehideDock() {
     if (process.platform !== 'darwin') return;
     const omega = windowManager._omega;

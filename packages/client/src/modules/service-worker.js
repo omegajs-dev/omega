@@ -39,11 +39,10 @@ class ServiceWorker {
         return null;
       }
 
-      // Mount the script and the scope under the page's base path (#360): a
-      // worker served at /<prefix>/service-worker.js can only claim
-      // /<prefix>/. The prefix rides the script URL as a query param because
-      // the worker has no document to read the stamp from — it reads it back
-      // off self.location.search. No prefix leaves both untouched.
+      // Mount the script and the scope under the page's base path: a worker served
+      // at /<prefix>/service-worker.js can only claim /<prefix>/. The prefix rides
+      // the script URL as a query param because the worker has no document to
+      // read it from. No prefix leaves both untouched.
       const prefix = pathPrefix();
       const configuredPath = options.path || this.omega.config.serviceWorker?.config?.path || '/service-worker.js';
       const swPath = prefix && configuredPath.startsWith('/') && !configuredPath.startsWith('//')
@@ -74,18 +73,8 @@ class ServiceWorker {
       // Wait for service worker to be ready and send config
       await navigator.serviceWorker.ready;
 
-      // Send config to active service worker
-      // Removed due to issues init'ing firebase asynchronously in SW (now config is fetched directly in SW)
-      // if (registration.active) {
-      //   try {
-      //     this.postMessage({
-      //       command: 'update-config',
-      //       payload: config
-      //     });
-      //   } catch (error) {
-      //     console.warn('Could not send config to service worker:', error);
-      //   }
-      // }
+      // Never post the config to the worker: it would have to boot Firebase
+      // asynchronously. The worker reads its config itself.
 
       // Resolve with registration
       return registration;

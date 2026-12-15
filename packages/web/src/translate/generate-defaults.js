@@ -1,30 +1,14 @@
 /**
- * Generate the default-page translations packaged with @omega.js/web (#621).
+ * Generate the default-page translations packaged with @omega.js/web: a framework
+ * maintenance tool, run by hand in this repo when the default pages change or a
+ * language is added (docs/shared/translation.md).
  *
  *   npm run translate:defaults                              (in packages/web)
  *   node src/translate/generate-defaults.js --languages es,fa,de
  *
- * A framework maintenance tool, not a consumer verb: it is the ONLY thing that
- * ever calls a provider for the framework's own default pages, and it runs in
- * this repo, by hand, when the default pages change or a language is added.
- *
- * What it does, in one pass:
- *  1. Renders the packaged defaults tree through the REAL production build
- *     (./build.js) against a throwaway consumer whose brand name is the
- *     fixture token — no brand repo is touched, and the render itself makes
- *     zero provider calls because the translation pass is not part of it.
- *  2. Harvests each default route's strings with the SAME collector the
- *     translation pass uses, normalizing the fixture brand to the sentinel so
- *     one packaged entry serves every brand (./packaged-defaults.js).
- *  3. Translates only the strings the packaged cache does not already carry —
- *     across ALL routes at once, so the header/footer chrome every default page
- *     repeats is paid for exactly once.
- *  4. Writes them back per route, pruned to the current sources.
- *
- * Idempotent: a re-run translates only what is missing, so adding a language or
- * a page costs exactly what it adds. A provider failure, or a translation that
- * lost the brand sentinel, STOPS the run — a packaged file is never written
- * with partial or invented content.
+ * Idempotent: a re-run translates only what is missing. A provider failure, or a
+ * translation that lost the brand sentinel, STOPS the run, so a packaged file is
+ * never written with partial or invented content.
  */
 const path = require('node:path');
 const jetpack = require('fs-jetpack');

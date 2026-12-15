@@ -9,7 +9,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { stripVTControlCharacters } = require('node:util');
 const {
-  describe, test, mkTmp, alive, captureWrites, withEnv, SPAWN_TIMEOUT,
+  describe, test, mkTmp, alive, captureWrites, ownEnv, SPAWN_TIMEOUT,
 } = require('@omega.js/desktop/test');
 const {
   driveApp, idleBudget, lastRuntimeLogLine, EVENT_PREFIX,
@@ -87,7 +87,7 @@ const timer = setInterval(() => {
   test('a launch slower than its case\'s own limit leaves that case the whole of it', async () => {
     // The app starts inside the launch's 4s and its case ends inside its own 3s, both silent: 5.2s in all.
     const cases = [{ ...CASES[0], timeout: 3000 }];
-    const idleMs = withEnv({ OMEGA_TEST_BOOT_TIMEOUT_MS: '4000' }, () => idleBudget(cases));
+    const idleMs = idleBudget(cases, { env: ownEnv({ OMEGA_TEST_BOOT_TIMEOUT_MS: '4000' }) });
     const { lines, drive } = launch(`
 const started = () => setTimeout(() => { ${passed(CASES[0])} }, 2000);
 setTimeout(started, 3200);
@@ -98,9 +98,10 @@ setTimeout(started, 3200);
   });
 
   test('a case that states no limit counts for the 30s the app gives it, and a launch with no case for none', () => {
-    const budgets = withEnv(['OMEGA_TEST_BOOT_TIMEOUT_MS'], () => [
+    const env = ownEnv(['OMEGA_TEST_BOOT_TIMEOUT_MS']);
+    const budgets = [
       [], [{ id: '0' }], [{ id: '0', timeout: 30000 }], [{ id: '0', timeout: 1000 }],
-    ].map((cases) => idleBudget(cases)));
+    ].map((cases) => idleBudget(cases, { env }));
 
     assert.deepEqual(budgets, [60000, 90000, 90000, 61000]);
   });

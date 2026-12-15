@@ -7,7 +7,7 @@
  * file this test owns: hashing the developer's registry would race every other
  * process on the machine.
  *
- * Run: node --test test/runner/env/temp-home.test.js
+ * Run: npm test -- test/runner/env/temp-home.test.js
  */
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, run, runOk, describeRun } = require('@omega.js/devkit/test');

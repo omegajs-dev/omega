@@ -1,22 +1,12 @@
 /**
- * Update fingerprints (#445) — the two input sets that decide whether a target
- * still needs its build, each hashed to one string:
+ * Update fingerprints: the two input sets that decide whether a target still needs
+ * its build, each hashed to one string from stat walks alone.
  *
- *   files      — a sweep of the target's own tree (relative path + size + mtime
- *                per file): the assets service's mtime-diff precedent scaled
- *                from a file to a directory. Installed deps, build output,
- *                logs and the machinery dirs are excluded, so a build never
- *                re-dirties its own inputs. The merge-chain files ABOVE the
- *                target (brand and company omega.json5 + .env) fold in too —
- *                the build reads them, and a brand-config edit that left every
- *                target "converged" would serve stale output silently.
- *   frameworks — every declared `@omega.js/*` dependency's installed identity:
- *                the version string for an npm install, and for a LOCAL LINK
- *                (which points into the monorepo, where the version stands
- *                still between builds) the link target's version plus a sweep
- *                of its build output.
- *
- * Both are stat walks — no file contents are ever read.
+ * - `files`: the target's own tree, less what a build writes, plus the
+ *   merge-chain files ABOVE it: a brand-config edit that left a target
+ *   "converged" would serve stale output silently.
+ * - `frameworks`: every declared `@omega.js/*` dependency's version, plus a sweep
+ *   of its build output for a LOCAL LINK, whose version stands still.
  */
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
@@ -104,12 +94,9 @@ function frameworkFingerprint(targetPath) {
 }
 
 /**
- * The pair of fingerprints cached per target.
- *
- * Chain entries are labelled (not path-keyed) so the digest survives a brand
- * directory move the way the sweep's relative paths do; an absent file hashes
- * as absent, so growing a .env later dirties the fingerprint like an edit.
- *
+ * The pair of fingerprints cached per target. Chain entries are labelled, not
+ * path-keyed, so the digest survives a brand directory move; an absent file
+ * hashes as absent, so growing a .env later dirties it like an edit.
  * @param {string} targetPath - The target root.
  * @param {Array<{ label: string, file: string }>} [chainFiles] - Merge-chain
  *   files outside the target tree that its build reads (brand/company config

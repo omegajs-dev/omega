@@ -1,26 +1,14 @@
 const isAlreadyGone = require('./provider-errors.js');
 
 /**
- * The ONE way a provider library reports a lookup it could not answer.
+ * The ONE way a provider library reports a lookup it could not answer. Never fall back
+ * to the payload the WEBHOOK carried: whoever posted the event supplied it, and the
+ * provider's own answer is the only trusted source.
  *
- * `fetchResource()` used to swallow its own failure and hand back the payload the
- * WEBHOOK carried, flagged stale — so an unverified object supplied by whoever
- * posted the event drove real subscription state and real conversions. The
- * provider's own answer is the only trusted source, so a lookup that fails
- * produces no resource at all ([#506](https://github.com/Omega-JS-Stack/omega/issues/506)).
+ * - `notFound: true`: the provider does not have it, so the pipeline refuses the event.
+ * - `notFound: false`: a timeout, a 5xx, an expired key, so the pipeline defers and retries.
  *
- * What the caller still needs is WHICH failure it was, because the two have
- * opposite outcomes:
- *
- * - **not found** (`notFound: true`) — the provider affirmatively does not have
- *   this resource. Nothing will ever make it processable, so the pipeline refuses
- *   the event and acknowledges it rather than redelivering forever.
- * - **unreachable** (`notFound: false`) — a timeout, a 5xx, an expired key. The
- *   answer exists; this attempt could not read it. The pipeline defers, and the
- *   retry ladder is the reconciliation mechanism.
- *
- * The split itself is [provider-errors.js](provider-errors.js), so every provider
- * classifies by the same rule instead of each naming its own not-found shape.
+ * The split is provider-errors.js; the pipeline is docs/backend/payment-system.md.
  */
 
 /**

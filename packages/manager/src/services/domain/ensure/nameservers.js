@@ -1,15 +1,10 @@
 /**
- * Ensure the registrar's nameservers point to Cloudflare.
+ * Ensure the registrar's nameservers point to Cloudflare: set through the API
+ * where the registrar has one. For a manual registrar an active zone proves they
+ * are set, and a pending one prints the values and warns.
  *
- * Flow:
- * 1. Fetch the Cloudflare zone to get its assigned nameservers
- * 2. namecheap: read current nameservers via API, set them when mismatched
- * 3. manual registrars: an active zone proves they're already set (success);
- *    a pending zone prints the values to set and returns warned
- *
- * omega-manager split SLD/TLD by popping the last dot-label, which breaks
- * multi-part TLDs (mybrand.co.uk → SLD "mybrand.co", TLD "uk"); this port
- * uses the public suffix list instead.
+ * A domain splits by the public suffix list, never by its last dot: that breaks
+ * a multi-part TLD (mybrand.co.uk).
  */
 const chalk = require('chalk').default;
 const psl = require('psl');
@@ -65,7 +60,7 @@ module.exports = async function ensureNameservers(context) {
   // initializing — wait for its nameservers instead of leaving the registrar
   // to a second run (#662). Bounded: the poll gives up on its own.
   if ((zone.name_servers || []).length === 0 && canPrompt(options)) {
-    zone = await waitForAssignedNameservers(cloudflareApi, zoneName, zone);
+    zone = await waitForAssignedNameservers(cloudflareApi, zoneName, zone, options);
   }
 
   const required = [...(zone.name_servers || [])].sort();
@@ -104,7 +99,7 @@ module.exports = async function ensureNameservers(context) {
  * @returns {Promise<object>} - The zone: the assigned one, or the bare zone
  *   handed in when the wait ran out or was skipped.
  */
-async function waitForAssignedNameservers(api, zoneName, zone) {
+async function waitForAssignedNameservers(api, zoneName, zone, { env } = {}) {
   let reads = 0;
   let assigned = null;
 
@@ -121,6 +116,7 @@ async function waitForAssignedNameservers(api, zoneName, zone) {
     intervalMs: ZONE_NS_INTERVAL_MS,
     message: `Waiting for Cloudflare to assign nameservers for ${zoneName}`,
     indent: '      ',
+    env,
   });
 
   return result.success && assigned ? assigned : zone;

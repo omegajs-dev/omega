@@ -1,6 +1,5 @@
 /**
- * main — the Electron main-process entry (#380). Lifted from
- * @omega.js/desktop's lib/sentry/main.js, which proved the shape.
+ * main: the Electron main-process entry.
  *
  * Uncaught exceptions and unhandled rejections are captured BY THE SDK: an
  * @sentry/electron/main init installs `onUncaughtExceptionIntegration` and
@@ -26,11 +25,13 @@ const main = {
 
   /**
    * @param {object} host - the desktop Omega instance: { config, getVersion() }
+   * @param {object} [options]
+   * @param {object} [options.env] - the env object the gates read (default `process.env`)
    */
-  initialize(host) {
+  initialize(host, { env } = {}) {
     main._initialized = true;
 
-    const { shouldEnable, options, reason } = resolveConfig(host && host.config && host.config.monitoring, readGates(host));
+    const { shouldEnable, options, reason } = resolveConfig(host && host.config && host.config.monitoring, readGates(host, { env }));
     main._options = options;
 
     if (!shouldEnable) {

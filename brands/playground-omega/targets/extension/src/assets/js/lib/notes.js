@@ -4,12 +4,10 @@
  * Doc: node_modules/@omega.js/manager/docs/extension/contexts.md
  */
 
-// The one setting the options page writes and the content script reads. It
-// lives in the extension's own store (omega.extension.storage), the one store
-// a content script can read: a page context's omega.storage is that page's
-// localStorage, out of reach of the host page a content script runs in. The
-// wrapper hands back the whole storage namespace, so the area is named: sync,
-// which follows the user's browser sign-in.
+// The one setting the options page writes and the content script reads. It lives
+// in omega.extension.storage, the one store a content script can read: a page
+// context's omega.storage is that page's localStorage. The area is `sync`, which
+// follows the user's browser sign-in.
 export const AUTO_SAVE_KEY = 'notes.autoSaveSelection';
 
 /**

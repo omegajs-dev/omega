@@ -48,14 +48,17 @@ function clearEndedStacks(warn) {
  * emulated service at a local address, one firebase-tools did not start too: that one answers
  * nothing, and no client falls through to the live project.
  * @param {object} emulatorPorts - This boot's resolved port map.
- * @param {{https: boolean, warn: function(string): void}} options - Whether the mkcert proxy fronts hosting, and the warning logger.
+ * @param {object} options
+ * @param {boolean} options.https - Whether the mkcert proxy fronts hosting.
+ * @param {function(string): void} options.warn - The warning logger.
+ * @param {object} [options.env] - The environment the child's is built over, which it does not change (default: process.env).
  * @returns {{env: object, removeTemp: function(): void}} The child's whole env, and what deletes its temp folder once the stack has ended.
  */
-function stackEnv(emulatorPorts, { https, warn }) {
+function stackEnv(emulatorPorts, { https, warn, env = process.env }) {
   clearEndedStacks(warn);
   const temp = makeTempDir(STACK_TEMP_PREFIX);
-  const env = {
-    ...process.env,
+  const childEnv = {
+    ...env,
     FORCE_COLOR: '1',
     OMEGA_ENVIRONMENT: 'testing',
     ...emulatorHostsEnv(emulatorPorts),
@@ -70,11 +73,11 @@ function stackEnv(emulatorPorts, { https, warn }) {
   // existing certs switches verification off.
   if (https) {
     const { mkcertCaRootPem } = require('@omega.js/devkit/local-https');
-    const caPem = process.env.NODE_EXTRA_CA_CERTS || mkcertCaRootPem();
+    const caPem = env.NODE_EXTRA_CA_CERTS || mkcertCaRootPem({ env });
     if (caPem) {
-      env.NODE_EXTRA_CA_CERTS = caPem;
+      childEnv.NODE_EXTRA_CA_CERTS = caPem;
     } else {
-      env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+      childEnv.NODE_TLS_REJECT_UNAUTHORIZED = '0';
       warn('mkcert root CA not found: internal calls fall back to NODE_TLS_REJECT_UNAUTHORIZED=0 (Node will warn)');
     }
   }
@@ -86,7 +89,7 @@ function stackEnv(emulatorPorts, { https, warn }) {
       warn(`Could not remove the stack's temp folder ${temp.path()} (${error.message})`);
     }
   };
-  return { env, removeTemp };
+  return { env: childEnv, removeTemp };
 }
 
 module.exports = { stackEnv, stackFolders };

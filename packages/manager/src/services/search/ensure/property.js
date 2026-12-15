@@ -112,6 +112,7 @@ module.exports = async function ensureProperty(context) {
       intervalMs: 5000,
       message: 'Waiting for DNS propagation',
       indent: '        ',
+      env: options.env,
     });
     verified = result.success;
   }

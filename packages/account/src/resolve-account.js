@@ -4,12 +4,10 @@
  *
  * resolveAccount(data, options):
  *   options.generators: { uuid, randomId, apiKey } value generators for the
- *     '$uuid'/'$randomId'/'$apiKey' schema tokens. @omega.js/backend injects real ones
- *     (uuid v4, Utilities().randomId, uid-generator); the frontend passes none
- *     and the fields resolve to null (real values always come from the backend).
+ *     '$uuid'/'$randomId'/'$apiKey' schema tokens. The backend injects real ones; the
+ *     frontend passes none and those fields resolve to null.
  *   options.user: optional auth-user overlay ({ uid, email }): fills
- *     account.auth identity when the doc doesn't carry it (@omega.js/client's
- *     resolveAccount(rawData, firebaseUser) semantic).
+ *     account.auth identity when the doc doesn't carry it.
  */
 const USER_SCHEMA = require('./schema.js');
 const { resolve } = require('./engine.js');

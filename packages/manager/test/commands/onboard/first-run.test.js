@@ -6,11 +6,11 @@
  * The install and the dev stack go through the process seam and never really run.
  */
 const assert = require('node:assert/strict');
-const { describe, test, withEnv, captureConsole, runOk, withOrigin } = require('@omega.js/devkit/test');
+const { describe, test, ownEnv, captureConsole, runOk, withOrigin } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 
 const {
-  calls, folder, emptyGitConfig, readConfig, pluginInstalled, CONSOLE_METHODS, quietly, driveWizard, ENTER_THE_REST,
+  calls, folder, emptyGitConfig, readConfig, CONSOLE_METHODS, quietly, driveWizard, ENTER_THE_REST,
 } = require('../../lib/onboard-seams.js');
 require('@omega.js/devkit/test/temp-home');
 
@@ -19,9 +19,7 @@ const Main = require('../../../src/cli.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 const { stageTemplate } = require('../../lib/brand-template.js');
 
-pluginInstalled();
-
-/** A work tree at <dir>; `name` sets its own user. Run it inside `withEnv(emptyGitConfig(), ...)`. */
+/** A work tree at <dir>; `name` sets its own user. */
 function gitIdentity(dir, name) {
   runOk('git', ['-C', dir, 'init', '-q']);
   if (name) runOk('git', ['-C', dir, 'config', 'user.name', name]);
@@ -124,21 +122,20 @@ describe('onboard-first-run', () => {
 
   // ─── No contact person ───────────────────────────────────────────────────────
   test('a git user name writes no contact person, in a terminal and without one, and nothing asks for one', async (t) => {
-    const flags = { name: 'Graceful', url: 'https://graceful.test', targets: 'web', manage: false };
+    const env = ownEnv(emptyGitConfig());
+    const flags = { name: 'Graceful', url: 'https://graceful.test', targets: 'web', manage: false, env };
 
-    await withEnv(emptyGitConfig(), async () => {
-      const typed = gitIdentity(folder('typed'), 'Grace Hopper');
-      const tty = openTtyPrompt();
-      t.after(() => tty.close());
-      await driveWizard(tty, runOnboard(typed, { id: 'typed', ...flags }), ENTER_THE_REST);
-      assert.ok(!tty.streams.getRendered().includes('Contact person'), 'the wizard asks for no contact person');
-      tty.close();
-      assert.deepStrictEqual(readConfig(typed).brand.contact, { email: 'support@graceful.test' });
+    const typed = gitIdentity(folder('typed'), 'Grace Hopper');
+    const tty = openTtyPrompt();
+    t.after(() => tty.close());
+    await driveWizard(tty, runOnboard(typed, { id: 'typed', ...flags }), ENTER_THE_REST);
+    assert.ok(!tty.streams.getRendered().includes('Contact person'), 'the wizard asks for no contact person');
+    tty.close();
+    assert.deepStrictEqual(readConfig(typed).brand.contact, { email: 'support@graceful.test' });
 
-      const headless = gitIdentity(folder('headless'), 'Grace Hopper');
-      await quietly(t, () => runOnboard(headless, { id: 'headless', ...flags }));
-      assert.deepStrictEqual(readConfig(headless).brand.contact, { email: 'support@graceful.test' }, 'no terminal writes none either');
-    });
+    const headless = gitIdentity(folder('headless'), 'Grace Hopper');
+    await quietly(t, () => runOnboard(headless, { id: 'headless', ...flags }));
+    assert.deepStrictEqual(readConfig(headless).brand.contact, { email: 'support@graceful.test' }, 'no terminal writes none either');
   });
 
   // ─── Help ────────────────────────────────────────────────────────────────────

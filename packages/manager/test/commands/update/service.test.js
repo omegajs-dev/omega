@@ -9,7 +9,7 @@
  * run that rewrites the file.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, writeLinkedTree, withEnv } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, writeLinkedTree, ownEnv } = require('@omega.js/devkit/test');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -268,15 +268,15 @@ describe('update', () => {
     });
     jetpack.write(path.join(root, 'node_modules', '@omega.js', 'desktop', 'package.json'), { name: '@omega.js/desktop', version: '0.1.0' });
 
-    await withEnv({ OMEGA_NON_INTERACTIVE: '1' }, () => targets({
+    await targets({
       brandRoot: root,
       targets: [
         { name: 'website', path: webPath, target: 'web' },
         { name: 'extension', path: extensionPath, target: 'extension' },
         { name: 'desktop', path: desktopPath, target: 'desktop' },
       ],
-      options: {},
-    }));
+      options: { env: ownEnv({ OMEGA_NON_INTERACTIVE: '1' }) },
+    });
 
     assert.deepStrictEqual(jetpack.read(path.join(webPath, 'dist', 'args.json'), 'json'), ['--cached-only'], 'web');
     assert.deepStrictEqual(jetpack.read(path.join(extensionPath, 'dist', 'args.json'), 'json'), ['--cached-only'], 'extension');

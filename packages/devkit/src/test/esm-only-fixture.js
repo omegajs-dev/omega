@@ -1,18 +1,12 @@
 /**
- * The ONE ESM-only dependency every OMEGA target proves its bundle lane against.
+ * The ONE ESM-only dependency every OMEGA target proves its bundle lane against:
+ * `fixtures/esm-only-package/`, whose NODE entry opens a require of its own with
+ * `createRequire(import.meta.url)` and whose BROWSER entry touches no Node built-in,
+ * chosen by export condition.
  *
- * `fixtures/esm-only-package/` is a real package (`"type": "module"`, no
- * CommonJS build) with one entry per environment, chosen by export condition:
- * the NODE entry opens a require of its own with
- * `createRequire(import.meta.url)`, the shape that threw in a packaged desktop
- * app, and the BROWSER entry touches no Node built-in. One package, so a target
- * asks for it by its own name and gets the half its bundle is built for.
- *
- * It is INSTALLED rather than pointed at: `installEsmOnlyFixture(projectRoot)`
- * copies it into the project's `node_modules`, which is where a bundler's normal
- * resolution looks and the only shape that is the same in this monorepo and in a
- * consumer running a framework's self-test off its packaged dist (desktop and
- * extension carry the directory there through `omega.vendorAssets`).
+ * It is INSTALLED into the project's `node_modules` rather than pointed at: that
+ * resolves the same in this monorepo and in a consumer running a self-test off a
+ * packaged dist (desktop and extension carry it through `omega.vendorAssets`).
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');

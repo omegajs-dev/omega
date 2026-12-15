@@ -107,12 +107,10 @@ window.__omega = {
   getIdToken() {
     return omega.auth.getIdToken();
   },
-  // Authenticated backend call: the signed-in user's ID token rides the
-  // Authorization header, exactly what a real page does. The base URL comes
-  // from the client's own getApiUrl, so a BUMPED emulator port is exercised
-  // through the page chrome the dev server baked in.
+  // Authenticated backend call, as a real page makes it. The base URL comes from
+  // the client's own getApiUrl, so a BUMPED emulator port is exercised too.
   // Errors come back as plain text (the backend's wire contract), successes as
-  // JSON — both surfaced so steps can assert on either.
+  // JSON: both are surfaced so steps can assert on either.
   api(method, route, body) {
     return omega.auth.getIdToken()
       .then((token) => fetch(`${omega.getApiUrl()}/omega/${route}`, {

@@ -12,7 +12,7 @@ class FirebaseCliTest extends BaseTest {
   }
 
   async run() {
-    this.miss = missingBackendTools(this.self.firebaseProjectPath).find((miss) => miss.name === 'firebase');
+    this.miss = missingBackendTools(this.self.firebaseProjectPath, { env: this.env }).find((miss) => miss.name === 'firebase');
     return this.miss ? 'warn' : true;
   }
 }

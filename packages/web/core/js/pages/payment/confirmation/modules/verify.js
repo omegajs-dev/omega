@@ -16,18 +16,13 @@ export const POLL_INTERVAL_MS = 2000;
 export const POLL_TIMEOUT_MS = 30000;
 
 /**
- * Is this a purchase whose landing the account doc can actually prove?
+ * Is this a purchase whose landing the account doc can actually prove? Only the
+ * cadences checkout sells (`FREQUENCIES`) write account state to wait for; for a
+ * one-time purchase the receipt is the whole answer.
  *
- * Only the billing cadences checkout sells (`FREQUENCIES`) write account
- * state to wait for. A one-time purchase arrives as `frequency=once` and
- * writes nothing to the account doc — the receipt is the whole answer there.
- *
- * The product TYPE the redirect carries is the second guard, and it outranks
- * the cadence: a checkout that sent the wrong frequency (`type=one-time,
- * frequency=annually`, [#668](https://github.com/Omega-JS-Stack/omega/issues/668))
- * had this page polling for a plan the purchase never writes, all the way to
- * the timeout, on a payment that had completed cleanly. A redirect old enough
- * to carry no type at all still answers on the cadence alone.
+ * The product TYPE outranks the cadence: a one-time buy with a wrong frequency
+ * would poll to the timeout on a payment that completed. A redirect with no type
+ * answers on the cadence alone.
  */
 export function isVerifiable(state) {
   if (state?.type && state.type !== 'subscription') {

@@ -12,7 +12,7 @@ const net = require('node:net');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, start, alive, mkTmp, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
-const { backendTarget, freePins, childEnv, MARK_SUITE } = require('../../lib/_backend-target.js');
+const { backendTarget, freePins, emulatorsOn, childEnv, MARK_SUITE } = require('../../lib/_backend-target.js');
 const { isPortFree } = require('../../../dist/vendor/config/index.js');
 const { STOP_GRACE_MS } = require('../../../dist/vendor/devkit/process-tree.js');
 
@@ -74,7 +74,7 @@ async function bootingVerb(t, argv, { firebase, sweepMs = 0, files = {} }) {
   const dir = backendTarget({
     'firebase.json': JSON.stringify({
       firestore: { rules: 'dist/firestore.rules' },
-      emulators: Object.fromEntries(Object.entries(ports).map(([name, port]) => [name, { port }])),
+      emulators: emulatorsOn(ports),
     }),
     'test/ran.test.js': MARK_SUITE,
     'cli.js': CLI,
@@ -159,6 +159,26 @@ describe('a firebase that dies before it is ready', { skip: process.platform ===
   // What firebase-tools logs when an emulator whose port it picked itself, Eventarc's say, loses that port to another stack
   const LOST_TO_A_STACK = '[debug] Error: listen EADDRINUSE: address already in use 127.0.0.1:9300\n    at Server.setupListenHandle [as _listen2] (node:net:2390:16)\n';
 
+  // What the Firestore jar writes to its own log when it dies of `exception`, as its v1.22.0 prints it
+  const jarLog = (exception) => `Dec 13, 2026 10:27:00 PM com.google.cloud.datastore.emulator.firestore.CloudFirestore main
+SEVERE: Exiting due to unexpected exception.
+${exception}
+\tat com.google.cloud.datastore.emulator.firestore.CloudFirestore.main(CloudFirestore.java:101)
+`;
+  const BIND_LOST = 'java.net.BindException: Address already in use';
+  // What java prints at every start while its options variables are set, here with an option that names an error class
+  const JAVA_OPTIONS_LINES = `NOTE: Picked up JDK_JAVA_OPTIONS: -XX:+ExitOnOutOfMemoryError
+Picked up JAVA_TOOL_OPTIONS: -XX:+ExitOnOutOfMemoryError
+`;
+
+  // A firebase whose first boot ends as `death` says, and whose next one comes up
+  const diesOnce = (death) => `echo 'the stand-in is booting'
+if [ "$(wc -l < boots)" -eq 1 ]; then
+  ${death}
+fi
+echo 'All emulators ready!'
+while :; do sleep 0.05; done`;
+
   test('leaves no jar it had started, and is not booted again around that jar', { timeout: SPAWN_TIMEOUT * 4 }, async (t) => {
     const { run, boots, jars } = await bootingVerb(t, IDLE, { firebase: withJar('process.exit(1);') });
     const { status } = await run.done;
@@ -171,14 +191,9 @@ describe('a firebase that dies before it is ready', { skip: process.platform ===
 
   test('on a port another stack bound first, that only its debug log names, is booted once more', { timeout: SPAWN_TIMEOUT * 4 }, async (t) => {
     const { run, boots } = await bootingVerb(t, IDLE, {
-      firebase: `echo 'the stand-in is booting'
-if [ "$(wc -l < boots)" -eq 1 ]; then
-  echo 'Error: An unexpected error has occurred.'
+      firebase: diesOnce(`echo 'Error: An unexpected error has occurred.'
   printf '%s' '${LOST_TO_A_STACK}' >> firebase-debug.log
-  exit 2
-fi
-echo 'All emulators ready!'
-while :; do sleep 0.05; done`,
+  exit 2`),
     });
     await t.waitFor(() => assert.match(run.output(), /Emulator ready/), { timeout: SPAWN_TIMEOUT, interval: 50 });
 
@@ -186,9 +201,60 @@ while :; do sleep 0.05; done`,
     assert.strictEqual(boots().length, 2, run.output());
   });
 
-  test('on a fault in its config fails at once with its own message, whatever an earlier run left in the debug log', { timeout: SPAWN_TIMEOUT * 4 }, async (t) => {
+  test('on a port its Firestore jar could not bind, that only the jar\'s log says, is booted once more off it', { timeout: SPAWN_TIMEOUT * 4 }, async (t) => {
+    const { run, boots, ports } = await bootingVerb(t, IDLE, {
+      firebase: diesOnce(`printf '%s' '${jarLog(BIND_LOST)}' > firestore-debug.log\n  exit 1`),
+    });
+    await t.waitFor(() => assert.match(run.output(), /Emulator ready/), { timeout: SPAWN_TIMEOUT, interval: 50 });
+
+    const [, lost] = /Port (\d+) \(firestore\) was taken while the stack came up/.exec(run.output()) ?? assert.fail(run.output());
+    assert.notStrictEqual(ports().firestore, Number(lost), 'the stack that came up is off the lost port');
+    assert.strictEqual(boots().length, 2, run.output());
+  });
+
+  test('on a port its Firestore jar could not bind, more faults logged after that one, is booted once more', { timeout: SPAWN_TIMEOUT * 4 }, async (t) => {
+    const later = 'java.lang.IllegalStateException: the server never started\n'.repeat(5);
     const { run, boots } = await bootingVerb(t, IDLE, {
-      files: { 'firebase-debug.log': LOST_TO_A_STACK },
+      firebase: diesOnce(`printf '%s' '${jarLog(BIND_LOST)}${later}' > firestore-debug.log\n  exit 1`),
+    });
+    // Either the second boot comes up, or the verb gives the first one up and ends
+    await t.waitFor(() => assert.match(run.output(), /Emulator ready|Emulator boot failed|emulator logged:/), { timeout: SPAWN_TIMEOUT, interval: 50 });
+
+    assert.match(run.output(), /Port \d+ \(firestore\) was taken while the stack came up/);
+    assert.strictEqual(boots().length, 2, run.output());
+  });
+
+  test('on a port a stranger holds, its Firestore log naming only the java options it picked up, is booted once more', { timeout: SPAWN_TIMEOUT * 4 }, async (t) => {
+    const { run, boots, at, ports } = await bootingVerb(t, IDLE, {
+      firebase: diesOnce(`while [ ! -e held ]; do sleep 0.05; done
+  printf '%s' '${JAVA_OPTIONS_LINES}' > firestore-debug.log
+  exit 1`),
+    });
+    const lost = ports().firestore;
+    await holdPort(t, lost);
+    fs.writeFileSync(at('held'), '');
+    // Either the second boot comes up, or the verb gives the first one up and ends
+    await t.waitFor(() => assert.match(run.output(), /Emulator ready|Emulator boot failed|emulator logged:/), { timeout: SPAWN_TIMEOUT, interval: 50 });
+
+    assert.match(run.output(), new RegExp(`Port ${lost} \\(firestore\\) was taken while the stack came up`));
+    assert.strictEqual(boots().length, 2, run.output());
+  });
+
+  test('of another fault in its Firestore jar is not booted again, and says what the jar\'s log says', { timeout: SPAWN_TIMEOUT * 4 }, async (t) => {
+    const { run, boots } = await bootingVerb(t, IDLE, {
+      firebase: `echo 'the stand-in is booting'\nprintf '%s' '${jarLog('java.io.FileNotFoundException: firestore.rules (No such file or directory)')}' > firestore-debug.log\nexit 1`,
+    });
+    const { status } = await run.done;
+
+    assert.match(run.output(), /firestore emulator logged:\s+SEVERE: Exiting due to unexpected exception\.\s+java\.io\.FileNotFoundException: firestore\.rules \(No such file or directory\)/);
+    assert.doesNotMatch(run.output(), /CloudFirestore\.java/, 'the stack frames stay in the log');
+    assert.strictEqual(boots().length, 1, run.output());
+    assert.strictEqual(status, 1, run.output());
+  });
+
+  test('on a fault in its config fails at once with its own message, whatever an earlier run left in the debug logs', { timeout: SPAWN_TIMEOUT * 4 }, async (t) => {
+    const { run, boots } = await bootingVerb(t, IDLE, {
+      files: { 'firebase-debug.log': LOST_TO_A_STACK, 'firestore-debug.log': jarLog(BIND_LOST) },
       firebase: "echo 'the stand-in is booting'\necho 'Error: Invalid project configuration'\nexit 1",
     });
     const { status } = await run.done;

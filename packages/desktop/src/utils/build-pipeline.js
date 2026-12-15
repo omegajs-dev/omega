@@ -14,35 +14,28 @@ function gulpCommand(task, args = []) {
   return `npm run gulp -- ${[task, ...args].join(' ')}`;
 }
 
-// Default step implementations — required lazily so requiring a plan never
-// loads the whole command surface.
-//
-// There is no `setup` step any more (#675): the local half runs inside the gulp
-// `defaults` task, which is the first step of every gulp build. There is no
-// `certs` copy step either ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)):
-// signing material is READ IN PLACE from the signing tree, and the env load
-// derives the paths to it once (utils/load-env.js).
+// Default step implementations, required lazily so requiring a plan never loads the whole
+// command surface. The local scaffold is not a step here: the gulp `defaults` task runs it.
+// Nor is a certs copy: signing material is READ IN PLACE (utils/load-env.js).
 const RUNNERS = {
   clean: (options) => require('../commands/clean.js')(options),
   // The credentials the brand's DECLARED formats cannot ship without (#867),
   // refused before a minute of build time. Publish declares this step; a bare
   // build does not, because a build puts nothing in front of users.
-  'ship-keys': () => require('./ship-keys.js').assertShipKeys(),
+  'ship-keys': ({ env }) => require('./ship-keys.js').assertShipKeys({ env }),
   // `strict` rides the STEP: publish declares it (#891), a bare verb does not.
   'validate-certs': (options, step) => require('../commands/validate-certs.js')({ ...options, strict: step.strict === true || options.strict === true }),
   // Never `ownGroup`: `omega cdp quit` finds the command that started an app through the app's process group.
   // Publishing starts none, and a release already uploading is not cut short.
-  gulp: (options, step) => runProgram(gulpCommand(step.task, step.args), { finishes: step.task === 'publish' }),
+  gulp: ({ env }, step) => runProgram(gulpCommand(step.task, step.args), { finishes: step.task === 'publish', env }),
 };
 
 async function runPipeline(plan, options, runners) {
-  options = options || {};
+  options = { ...options, env: options?.env || process.env };
   runners = runners || RUNNERS;
 
-  // Set in-process so every child (gulp → esbuild → electron-builder) inherits them.
-  Object.entries(plan.env || {}).forEach(([key, value]) => {
-    process.env[key] = value;
-  });
+  // Set on the run's env, which every child (gulp → esbuild → electron-builder) starts with.
+  Object.assign(options.env, plan.env);
 
   for (const step of plan.steps) {
     const runner = runners[step.type];

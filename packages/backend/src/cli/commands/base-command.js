@@ -28,15 +28,25 @@ function verbOf(command) {
 }
 
 class BaseCommand {
+  /**
+   * @param {object} main - The CLI's Main instance.
+   * @param {string} main.firebaseProjectPath - The target root.
+   * @param {object} main.argv - The parsed flags.
+   * @param {object} main.options - The argv tokens, each `true`.
+   * @param {object} [main.env] - The environment the command reads, publishes its ports into and
+   *   starts every program in (default: process.env).
+   */
   constructor(main) {
-    this.main = main;
+    // Neither is enumerable: a printed command must show no env value, its own or `main`'s
+    Object.defineProperty(this, 'main', { value: main });
+    Object.defineProperty(this, 'env', { value: main.env || process.env });
     this.firebaseProjectPath = main.firebaseProjectPath;
     this.argv = main.argv;
     this.options = main.options;
     // Shared OMEGA-style CLI styling helpers (dividers, headers, status lines).
     // See src/cli/utils/ui.js. Use `this.ui.*` in any command for consistent output.
     this.ui = ui;
-    this.logger = new Logger(verbOf(this));
+    this.logger = new Logger(verbOf(this), { env: this.env });
   }
 
   async execute() {
@@ -45,14 +55,9 @@ class BaseCommand {
 
   /**
    * Resolve a path inside the consumer project's `.temp/` directory. Used for
-   * TRULY internal artifacts that have no debugging value: reset sentinels
-   * (*.log.reset), the watch command's reload trigger, and `test-mode.json`.
-   *
-   * For human-readable log files, use `getLogsPath()` instead — those live in
-   * `dist/` next to firebase-tools' own *-debug.log files so all log
-   * output can be grepped from one directory.
-   *
-   * Ensures the directory exists.
+   * internal artifacts with no debugging value (reset sentinels, pid records);
+   * a log a human reads goes to `getLogsPath()` instead. Ensures the directory
+   * exists.
    * @param {string} [filename] - File name to append (omit to get the dir path).
    * @returns {string} Absolute path.
    */
@@ -92,7 +97,7 @@ class BaseCommand {
    */
   attachVerbLog(verb) {
     const logPath = path.join(this.main.firebaseProjectPath, 'logs', `${verb}.log`);
-    attachLogFile(logPath);
+    attachLogFile(logPath, { env: this.env });
     return logPath;
   }
 
@@ -146,33 +151,22 @@ class BaseCommand {
       projectDir,
       log: (message) => this.log(chalk.gray(`  ${message}`)),
       warn: (message) => this.logWarning(`  ${message}`),
+      env: this.env,
     });
 
     ENSURED_TARGETS.add(projectDir);
   }
 
   /**
-   * Stage the authored target tree into dist/ (the src/dist pillar's build step).
-   * Every runtime surface calls this before touching dist/ — emulator, serve,
-   * test, deploy — so the staged tree is always fresh.
-   *
-   * The local scaffold runs FIRST (#675): `omega setup` is retired, so every
-   * verb heals the target on its way past — idempotent and silent when there
-   * is nothing to write.
-   *
+   * Scaffold the target, then stage its authored tree into dist/. Every runtime
+   * verb calls this before it touches dist/. Each one names its environment
+   * itself, never the shell's: an exported ENVIRONMENT would stage production
+   * credentials into a local boot.
    * @param {object} [options]
-   * @param {string} [options.environment] - The environment the stage is FOR,
-   *   which decides the `.env.<environment>` overlay dist/.env composes with
-   *   ([#586](https://github.com/Omega-JS-Stack/omega/issues/586)). Every
-   *   RUNTIME lane names it, and each one is pinned: a deploy stages
-   *   `production`, a test lane `testing`, the local lanes (emulator, serve,
-   *   mcp) `development` — never the shell's answer, which would let an
-   *   exported ENVIRONMENT stage production credentials into a local boot.
-   *   Omitted (a bare `omega build`) = the running one, envEnvironment().
-   * @param {'licensed'|'keyless'} [options.licenseStatus] - The deploy's license
-   *   verdict, staged into dist/.env as OMEGA_LICENSE_STATUS
-   *   ([#320](https://github.com/Omega-JS-Stack/omega/issues/320)). ONLY the
-   *   deploy lane resolves one; every local lane stages without it.
+   * @param {string} [options.environment] - Whose `.env.<environment>` overlay
+   *   dist/.env composes with; omitted (`omega build`) = envEnvironment().
+   * @param {'licensed'|'keyless'} [options.licenseStatus] - The deploy lane's
+   *   license verdict, staged as OMEGA_LICENSE_STATUS; no local lane passes it.
    */
   async ensureStaged({ environment, licenseStatus } = {}) {
     const { stageFunctions } = require('../utils/stage-functions');
@@ -184,8 +178,9 @@ class BaseCommand {
       environment,
       licenseStatus,
       log: (message) => this.log(chalk.gray(`  ${message}`)),
+      env: this.env,
     });
-    this.log(chalk.gray(`  Staged ${shownPath('dist')}/ from ${shownPath('src')}/ (omega build${environment ? `, env: ${environment}` : ''})`));
+    this.log(chalk.gray(`  Staged ${shownPath('dist', { env: this.env })}/ from ${shownPath('src', { env: this.env })}/ (omega build${environment ? `, env: ${environment}` : ''})`));
   }
 
   /**
@@ -204,6 +199,7 @@ class BaseCommand {
       projectDir: this.main.firebaseProjectPath,
       environment,
       log: (message) => this.log(chalk.gray(`  ${message}`)),
+      env: this.env,
     });
   }
 
@@ -303,13 +299,9 @@ class BaseCommand {
         { signal: AbortSignal.timeout(AUTO_CONFIRM_SECONDS * 1000) },
       );
     } catch (error) {
-      // Any prompt failure → fall back to the safe default (auto-confirm Y) instead of
-      // crashing. This covers:
-      //   - AbortPromptError: the 5s timeout fired (no input).
-      //   - ExitPromptError / force-close: stdin is present but closed/EOF'd (the
-      //     case under `mgr test`, agents, and other wrappers that pipe a non-readable
-      //     stdin). inquirer throws "User force closed the prompt with 0 null" here.
-      // Anything unexpected is logged but still defaults to Y so unattended runs proceed.
+      // Any prompt failure auto-confirms Y, so an unattended run proceeds:
+      // AbortPromptError is the timeout, ExitPromptError a closed stdin (a test
+      // run, an agent, any wrapper). Anything else is logged first.
       const name = error?.name || '';
       const known = name === 'AbortPromptError' || name === 'ExitPromptError';
       if (!known) {
@@ -363,21 +355,19 @@ class BaseCommand {
    * @returns {object[]|null} - Array of process info if port is in use, null otherwise
    */
   getProcessesOnPort(port, { platform = process.platform } = {}) {
-    // Unix-only enrichment: `lsof`/`ps` name the squatter so the prompt above can
-    // offer to kill it. Windows has neither, and the real port check callers
-    // depend on is `isPortInUse()` below (an OS-agnostic bind probe) — so a
-    // Windows host reads a busy port as "nobody to name", exactly what the
-    // `lsof`-throws path already answered there.
+    // Unix only: `lsof`/`ps` name the holder so the prompt above can offer to
+    // kill it. Windows has neither and answers "nobody to name"; the real port
+    // check is `isPortInUse()` below, a bind probe that works on every OS.
     if (platform === 'win32') {
       return null;
     }
 
     try {
-      const processes = readPortHolders(port).map(pid => {
+      const processes = readPortHolders(port, { env: this.env }).map(pid => {
         // A process that is gone or could not be read is still named by its pid
         let line = '';
         try {
-          line = readProcessRow(pid)?.command || '';
+          line = readProcessRow(pid, { env: this.env })?.command || '';
         } catch (e) { /* unread */ }
         return { pid, processName: line.split(/\s+/)[0] || 'unknown', command: line.length > 100 ? `${line.slice(0, 100)}...` : line };
       });
@@ -414,7 +404,7 @@ class BaseCommand {
     if (!program) return;
     const { child, closed } = program;
     if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
-      await endProcesses([child.pid, ...descendantsOf(readProcessTable(), child.pid)]);
+      await endProcesses([child.pid, ...descendantsOf(readProcessTable({ env: this.env }), child.pid)]);
     }
     // One that could not be started has said so where it was started
     await closed.catch(() => {});
@@ -440,16 +430,16 @@ class BaseCommand {
     return null;
 
     // Load the .env cascade so STRIPE_SECRET_KEY and OMEGA_WEBHOOK_KEY are available
-    require('@omega.js/config').loadEnv(functionsDir);
+    require('@omega.js/config').loadEnv(functionsDir, { env: this.env });
 
     // Check for Stripe secret key
-    if (!process.env.STRIPE_SECRET_KEY) {
+    if (!this.env.STRIPE_SECRET_KEY) {
       this.log(chalk.gray('  (Stripe webhook forwarding disabled - STRIPE_SECRET_KEY not set in .env)\n'));
       return null;
     }
 
     // Check for OMEGA Backend webhook key
-    if (!process.env.OMEGA_WEBHOOK_KEY) {
+    if (!this.env.OMEGA_WEBHOOK_KEY) {
       this.log(chalk.gray('  (Stripe webhook forwarding disabled - OMEGA_WEBHOOK_KEY not set in .env)\n'));
       return null;
     }
@@ -457,7 +447,7 @@ class BaseCommand {
     // Is the stripe CLI installed? Existence only — the spawn below names it
     // bare and lets the host resolve it (on Windows the probe answers a shim
     // Node cannot execute).
-    if (!commandOnPath('stripe')) {
+    if (!commandOnPath('stripe', { env: this.env })) {
       this.log(chalk.gray('  (Stripe webhook forwarding disabled - install Stripe CLI: https://stripe.com/docs/stripe-cli)\n'));
       return null;
     }
@@ -470,15 +460,16 @@ class BaseCommand {
       || readPortsFile(projectDir)?.hosting
       || loadEmulatorPorts(projectDir).hosting;
 
-    const forwardUrl = `http://localhost:${hostingPort}/omega/payments/webhook?provider=stripe&key=${process.env.OMEGA_WEBHOOK_KEY}`;
+    const forwardUrl = `http://localhost:${hostingPort}/omega/payments/webhook?provider=stripe&key=${this.env.OMEGA_WEBHOOK_KEY}`;
 
     this.log(chalk.gray(`  Stripe webhook forwarding -> localhost:${hostingPort}\n`));
 
     const forwarding = spawnOnPath('stripe', [
       'listen',
       '--forward-to', forwardUrl,
-      '--api-key', process.env.STRIPE_SECRET_KEY,
+      '--api-key', this.env.STRIPE_SECRET_KEY,
     ], {
+      env: this.env,
       stdio: ['ignore', 'pipe', 'pipe'],
       ownGroup: true,
       stop,

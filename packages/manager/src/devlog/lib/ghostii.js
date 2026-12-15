@@ -29,18 +29,18 @@ function gaussianRandomInt(min, max) {
 
 /**
  * Generate an article via the Ghostii API.
- *
  * @param {object} args
  * @param {object} args.brandConfig - Merged brand config
  * @param {string} args.description - Article brief (truncated to Ghostii's 2KB cap)
  * @param {string[]} [args.links] - URLs to inject into the article body
  * @param {string} [args.sourceContent] - Reference text (the commit digest; 16KB cap)
  * @param {object} [args.overrides] - Ghostii API param overrides (length, research, images, ...)
+ * @param {object} [args.env] - The environment holding OMEGA_ADMIN_KEY (default: process.env)
  * @returns {Promise<object>} Ghostii's generic article response
  *   ({ title, description, body, json, headerImageUrl, categories, keywords, ... })
  */
-async function writeArticle({ brandConfig, description, links = [], sourceContent, overrides = {} }) {
-  if (!process.env.OMEGA_ADMIN_KEY) {
+async function writeArticle({ brandConfig, description, links = [], sourceContent, overrides = {}, env = process.env }) {
+  if (!env.OMEGA_ADMIN_KEY) {
     throw new Error('OMEGA_ADMIN_KEY is not set — required to call the Ghostii API (brand or company .env)');
   }
 
@@ -51,7 +51,7 @@ async function writeArticle({ brandConfig, description, links = [], sourceConten
     // backend whose auth reads exactly this payload field. Renames to the omega
     // spelling only when Ghostii itself migrates to the new stack — never
     // "fix" unilaterally (it would break devlog publishing).
-    backendManagerKey: process.env.OMEGA_ADMIN_KEY,
+    backendManagerKey: env.OMEGA_ADMIN_KEY,
     keywords: overrides.keywords || [],
     description: description.slice(0, MAX_DESCRIPTION_LENGTH),
     insertLinks: overrides.insertLinks ?? true,

@@ -1,19 +1,10 @@
-// The DMG's own notarization, stapling and proof (electron-builder's
-// `artifactBuildCompleted`, [#891](https://github.com/Omega-JS-Stack/omega/issues/891)).
+// The DMG's own notarization, stapling and proof. The .app's ticket rides INSIDE
+// the disk image, not on it: Gatekeeper assesses the IMAGE first, and an
+// unstapled one is refused on a Mac that is offline.
 //
-// The afterSign hook notarizes and staples the .app, and that ticket rides
-// INSIDE the disk image, not on it: a user who downloads the .dmg has Gatekeeper
-// assess the IMAGE first, and an unstapled image is refused on a Mac that is
-// offline. So every .dmg this build produces is submitted with the same App
-// Store Connect key, stapled, and PROVED (stapler validate + spctl --assess).
-//
-// Per artifact, not after all of them: electron-builder awaits this hook and
-// THEN emits the `artifactCreated` its publisher uploads on, whereas
-// `afterAllArtifactBuild` runs after every upload is already queued (run
-// 34738410986 published a signed, notarized image with no staple that way).
-//
-// Non-mac legs produce no .dmg, so this hook is a no-op there by construction:
-// it reads the artifact's extension, never the platform.
+// This is electron-builder's `artifactBuildCompleted`, which it awaits before it
+// uploads; `afterAllArtifactBuild` runs after every upload is already queued. It
+// reads the artifact's extension, so a leg with no .dmg is a no-op.
 
 const fs = require('fs');
 const path = require('path');
@@ -26,19 +17,20 @@ const logger = new Logger('notarize-artifacts');
  * @param {object} event - electron-builder's artifactBuildCompleted event
  *   (`{ file, target, arch, packager, ... }`).
  * @param {object} [options]
+ * @param {object} [options.env] - What holds the API key triple, and every command runs in (default: process.env).
  * @param {function} [options.run] - Command runner (test seam for xcrun/spctl).
  * @returns {Promise<void>}
  */
-module.exports = async function notarizeArtifacts(event, { run = toolRunner() } = {}) {
+module.exports = async function notarizeArtifacts(event, { env = process.env, run = toolRunner({ env }) } = {}) {
   const dmg = event.file;
 
   if (path.extname(dmg).toLowerCase() !== '.dmg') {
     return;
   }
 
-  const apiKey    = process.env.APPLE_API_KEY;
-  const apiKeyId  = process.env.APPLE_API_KEY_ID;
-  const apiIssuer = process.env.APPLE_API_ISSUER;
+  const apiKey    = env.APPLE_API_KEY;
+  const apiKeyId  = env.APPLE_API_KEY_ID;
+  const apiIssuer = env.APPLE_API_ISSUER;
 
   if (!apiKey || !apiKeyId || !apiIssuer) {
     throw new Error('[notarize] APPLE_API_KEY, APPLE_API_KEY_ID and APPLE_API_ISSUER are required to notarize the DMG. Run `omega deploy` (its precheck pushes them for CI) or set them in the target .env.');

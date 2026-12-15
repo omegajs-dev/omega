@@ -1,17 +1,15 @@
 // Resolve the build OUTPUT directory for a project root.
 //
-// Default `<root>/dist` — what every gulp task joined by hand until #110. The ONE seam:
-// `OMEGA_BUILD_OUTPUT` redirects the whole build output elsewhere, so a boot-test build
-// never interleaves writes with a concurrent `npm start` watcher's dist/. An absolute
-// value is used as-is; a relative one resolves against the project root.
+// Default `<root>/dist`. `OMEGA_BUILD_OUTPUT` (absolute, or relative to the root) redirects
+// the whole output, so a boot-test build never writes over a running `npm start`'s dist/.
 //
-// Build-time only — the runtime (window-manager, tray) still reads `<appRoot>/dist`,
-// because the boot runner stages an app root whose dist IS the redirected output.
+// Build-time only: the runtime still reads `<appRoot>/dist`, because the boot runner stages
+// an app root whose dist IS the redirected output.
 
 const path = require('path');
 
-module.exports = function distRoot(root) {
-  const override = process.env.OMEGA_BUILD_OUTPUT;
+module.exports = function distRoot(root, { env = process.env } = {}) {
+  const override = env.OMEGA_BUILD_OUTPUT;
 
   if (!override) {
     return path.join(root, 'dist');

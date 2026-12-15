@@ -233,14 +233,30 @@ class Bindings {
       return true;
     }
 
-    // Strip negation operator if present before extracting root key
-    const cleanPath = path.trim().replace(/^!/, '');
-
-    // Extract the root key from the path
-    const rootKey = cleanPath.split('.')[0];
+    // The root key of the path the expression reads, a condition's left side included
+    const rootKey = this._parseCondition(path).path.split('.')[0];
 
     // Only update if the root key is in updatedKeys
     return updatedKeys.includes(rootKey);
+  }
+
+  // Split a condition into the path it reads and what it asks of it: a negation
+  // (`!path`), a comparison (`path >= 5`), or neither
+  _parseCondition(condition) {
+    const text = condition.trim();
+
+    if (text.startsWith('!')) {
+      return { path: text.slice(1).trim(), negated: true };
+    }
+
+    // Longest alternatives first: `>` before `>=` would shadow `>=` forever
+    const comparison = text.match(/^(.+?)\s*(===|!==|==|!=|>=|<=|>|<)\s*(.+)$/);
+    if (!comparison) {
+      return { path: text };
+    }
+
+    const [, path, operator, right] = comparison;
+    return { path: path.trim(), operator, right: right.trim() };
   }
 
   // Resolve nested object path
@@ -258,25 +274,16 @@ class Bindings {
       // Replace context references with actual values
       // Support: auth.user.field (getters included, e.g. auth.user.plan), simple comparisons
 
-      // Check for negation operator at the start
-      if (condition.trim().startsWith('!')) {
-        const expression = condition.trim().slice(1).trim();
-        const value = this._resolvePath(context, expression);
-        return !value;
+      const { path, negated, operator, right: rightValue } = this._parseCondition(condition);
+      const leftValue = this._resolvePath(context, path);
+
+      if (negated) {
+        return !leftValue;
       }
 
-      // Parse the condition to extract left side, operator, and right side
-      // Longest alternatives first — `>` before `>=` would shadow `>=` forever
-      const comparisonMatch = condition.match(/^(.+?)\s*(===|!==|==|!=|>=|<=|>|<)\s*(.+)$/);
-
-      if (comparisonMatch) {
-        const [, leftPath, operator, rightValue] = comparisonMatch;
-
-        // Get the left side value
-        const leftValue = this._resolvePath(context, leftPath.trim());
-
+      if (operator) {
         // Parse the right side (could be string, number, boolean)
-        let right = rightValue.trim();
+        let right = rightValue;
 
         // Remove quotes if it's a string
         if ((right.startsWith("'") && right.endsWith("'")) ||
@@ -306,8 +313,7 @@ class Bindings {
         }
       } else {
         // Simple truthy check (e.g., "auth.user.authenticated" or "auth.user.active")
-        const value = this._resolvePath(context, condition.trim());
-        return !!value;
+        return !!leftValue;
       }
     } catch (error) {
       console.warn('Failed to evaluate condition:', condition, error);

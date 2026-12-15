@@ -1,34 +1,14 @@
 /**
- * brand-version: the brand's ONE version
- * ([#869](https://github.com/Omega-JS-Stack/omega/issues/869)).
+ * brand-version: the brand's ONE version. The brand root's `package.json`
+ * `version` is the master and every `targets/<name>/package.json` follows it;
+ * targets keep a real field because every tool reads it there.
  *
- * A brand root's `package.json` `version` is the master and every
- * `targets/<name>/package.json` follows it. Targets keep a real `version`
- * field because every tool reads it there (electron-builder, the extension
- * manifest, npm), so nothing needs plumbing in dev or CI; what they never do
- * is move on their own.
- *
- * Two halves, one rule:
- *   - `bumpBrandVersion` is the ONE writer, behind `omega bump` at the brand
- *     root. It never commits and never tags: the ship flow owns the
- *     `chore(release)` commit.
- *   - `assertBrandVersion` is the gate every framework's `omega deploy` runs
- *     before its secrets precheck, so a target that drifted is refused before
- *     anything is published or published to.
- *
- * Twin in shape of the manager's `assertFamilyVersions`
- * ([#794](https://github.com/Omega-JS-Stack/omega/issues/794)), which refuses a
- * mixed @omega.js FAMILY. Same verdict, different subject: that one is about
- * the framework packages a brand installed, this one about the brand's own
- * release number.
- *
- * Beside it, the LOCKFILE gate
- * ([#938](https://github.com/Omega-JS-Stack/omega/issues/938)): the registry
- * deploy lane ships the brand's own `package-lock.json`, and the runner's
- * `npm ci` installs exactly what it says, so `assertBrandLockfile` refuses a
- * lock that disagrees with the manifests' @omega.js specs before anything is
- * pushed. `brandLockfileDrift` is the read both the gate and the lock
- * regeneration (`lockfile.js`) share.
+ *   - `bumpBrandVersion` is the ONE writer (`omega bump`); it never commits or tags.
+ *   - `assertBrandVersion` is the deploy gate on a drifted target. The installed
+ *     @omega.js family is another subject: the manager's `assertFamilyVersions`.
+ *   - `assertBrandLockfile` is the registry lane's gate on the brand's own lock,
+ *     which the runner's `npm ci` installs as is; `brandLockfileDrift` is the
+ *     read it shares with the lock regeneration (`lockfile.js`).
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
@@ -157,13 +137,9 @@ function withVersion(content, next) {
 }
 
 /**
- * Move the brand and every target onto the next version. The ONE writer.
- *
- * Writes the brand root manifest, every target manifest (a target with no
- * `version` GAINS one: every target follows), and the brand lock's entry for
- * each target plus its own root version where the lock carries one, since a
- * lock left behind would have `npm ci` install the old number.
- *
+ * Move the brand and every target (one with no `version` gains it) onto the next
+ * version. The lock moves too: one left behind would have `npm ci` install the
+ * old number.
  * @param {object} options
  * @param {string} options.brandRoot - Brand monorepo root.
  * @param {'patch'|'minor'|'major'} options.kind - Which digit moves.
@@ -317,19 +293,15 @@ function staleLockPaths({ root, packages }) {
 }
 
 /**
- * Every @omega.js registry spec in the brand's manifests (the root and each
- * `targets/<name>/package.json`) that the brand's OWN lockfile does not
- * satisfy. Read-only. `file:`/`link:`/git specs are the linked lane's, which
- * regenerates its lock in the pack step, so only registry specs are read. A
- * STALE lock entry (`staleLockPaths`) declaring an @omega.js spec that is NOT a
- * registry one is drift too: npm would re-create the link it names on the next
- * lock-only run.
+ * Every @omega.js registry spec in the root's and targets' manifests that the
+ * brand's OWN lockfile does not satisfy. `file:`/`link:`/git specs are the linked
+ * lane's, whose pack step regenerates its lock. A STALE lock entry declaring a
+ * non-registry @omega.js spec is drift too: npm would re-create the link it names.
  *
  * @param {object} options
  * @param {string} options.root - The install root (a brand root, or a standalone target).
  * @returns {{ lockPath: string, lock: object|null, drift: Array<{ manifest: string, name: string, spec: string, key: string|null, entry: object|undefined, reason: string }> }}
- *   `lock` is null when the root has none; `manifest` is the declaring
- *   manifest's dir relative to the root, `package.json` for the root itself.
+ *   `lock` is null when the root has none; `manifest` is the declaring dir, `package.json` for the root.
  */
 function brandLockfileDrift({ root }) {
   const lockPath = path.join(root, 'package-lock.json');

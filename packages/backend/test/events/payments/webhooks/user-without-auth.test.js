@@ -1,19 +1,12 @@
 /**
  * Test: a webhook for a uid with no auth user never creates a user doc
  *
- * A local QA checkout runs against the emulator with real test-mode keys, and the
- * provider delivers the resulting webhooks to the DEPLOYED backend (the emulator
- * has no webhook path). `customer.subscription.created` then resolved an
- * emulator-only uid and minted a LIVE users/{uid} carrying nothing but a
- * subscription block — an orphan the users migration later had to clean up.
+ * A local checkout with test-mode keys sends its webhooks to the DEPLOYED backend, which
+ * would mint an orphan users/{uid} for a uid only the emulator knows. The pipeline
+ * refuses to CREATE that doc and stamps the refusal on the event's own doc.
  *
- * The pipeline now refuses to CREATE a user doc for a uid this project has no auth
- * user for, and stamps the refusal on the event's own doc. A uid that HAS an auth
- * user is untouched by the guard, which the last case pins.
- *
- * Plain-node control-flow test (no emulator, no network): the real trigger module
- * runs against the shared in-memory Firestore stand-in (_webhook-harness.js), whose
- * auth store is exactly the list of uids that exist.
+ * The real trigger runs on the emulator (_webhook-harness.js), over a project of the run's
+ * own whose Auth holds exactly the uids the case names.
  */
 const { runTrigger } = require('../../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');

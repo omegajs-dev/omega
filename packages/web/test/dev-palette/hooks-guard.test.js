@@ -36,11 +36,10 @@ const SCAN_EXCLUDES = [
   path.join(CLIENT_DIR, 'dist', 'vendor'),
 ];
 
-// Every `_dev_*` hook that may exist, and the palette control that offers it.
-// `offeredBy` is the file whose section hands the control to the palette — the
-// guard reads it, so adding a key here without wiring the control fails too.
-// `exception` is the other kind of entry: a param that is NOT a dev affordance,
-// with the reason.
+// Every `_dev_*` hook that may exist. `offeredBy` is the file whose section hands
+// the control to the palette; the guard reads it, so a key added here without
+// wiring the control fails too. `exception` carries the reason a param is NOT a
+// dev affordance.
 const DEV_HOOKS = {
   // The checkout's controls, all six on one registered section.
   _dev_preDelay: { offeredBy: 'core/js/pages/payment/checkout/modules/dev-section.js' },
@@ -113,8 +112,7 @@ function sources() {
 
 /**
  * The file with its comments blanked, line structure intact. A hook NAMED in a
- * comment (the account page still explains where `?_dev_subscription` went) is
- * prose, not a hook — only what runs counts.
+ * comment is prose, not a hook: only what runs counts.
  */
 function codeOnly(source) {
   return source

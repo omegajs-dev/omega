@@ -1,17 +1,11 @@
 /**
- * SVG logo generator — wordmark and combomark SVGs via opentype.js
- * text-to-path conversion. All text is converted to path outlines so the
- * SVGs are self-contained (no font dependency at render time).
+ * SVG logo generator: wordmark and combomark SVGs, their text converted to path
+ * outlines so a reader needs no font.
  *
- * The path DATA is rendered here rather than by opentype.js's
- * `Path.prototype.toPathData`: its rounding helper builds a number by
- * string concatenation (`Math.round(decimalPart + 'e+' + places)`), so a
- * coordinate sitting within float noise of an integer stringifies in
- * exponential notation and rounds to NaN, which truncates the glyph at
- * that token and renders the whole wordmark as a sliver (#916; upstream
- * https://github.com/opentypejs/opentype.js/issues/876, fixed on master
- * in 9c0a65f but absent from every release through 2.0.0). The commands
- * opentype hands us are clean, so rendering them ourselves is the fix.
+ * The path DATA is rendered here, NOT by opentype.js's `toPathData`: that rounds
+ * a coordinate within float noise of an integer to NaN, which truncates the
+ * glyph and renders the wordmark as a sliver. Upstream, absent from every
+ * release through 2.0.0: https://github.com/opentypejs/opentype.js/issues/876
  */
 
 /**

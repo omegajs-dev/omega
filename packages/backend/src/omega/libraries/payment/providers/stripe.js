@@ -1,11 +1,11 @@
 const powertools = require('node-powertools');
 const fetchFailure = require('../fetch-failure.js');
 const assertRefundLinkage = require('../refund-linkage.js');
-const env = require('../../env.js');
+const { envReader, instanceEnv } = require('../../env.js');
 const assertLicensedPayments = require('../license.js');
 
-// Lazy singleton Stripe SDK instance
-let stripeInstance = null;
+// The Stripe SDK instance of each env object, built on its first init()
+const stripeInstances = new WeakMap();
 
 // Epoch zero timestamps (used as default/empty dates)
 const EPOCH_ZERO = powertools.timestamp(new Date(0), { output: 'string' });
@@ -22,25 +22,26 @@ const FREQUENCY_TO_INTERVAL = { annually: 'year', monthly: 'month', weekly: 'wee
 const Stripe = {
   /**
    * Initialize or return the Stripe SDK instance
-   * @param {string} secretKey - Stripe secret key
+   * @param {object} [options]
+   * @param {object} [options.env] - The env object the key is read from (default `process.env`)
    * @returns {object} Stripe SDK instance
    */
-  init() {
-    // A keyless deploy runs no live payments (#320) — before the SDK, and
+  init({ env = process.env } = {}) {
+    // A keyless deploy runs no live payments: asked before the SDK, and
     // before the cached instance below can hand one back
-    assertLicensedPayments('Stripe');
+    assertLicensedPayments('Stripe', { env });
 
-    if (!stripeInstance) {
-      const secretKey = env.get('STRIPE_SECRET_KEY');
+    if (!stripeInstances.has(env)) {
+      const secretKey = envReader({ env }).get('STRIPE_SECRET_KEY');
 
       if (!secretKey) {
         throw new Error('STRIPE_SECRET_KEY environment variable is required');
       }
 
-      stripeInstance = new (require('stripe'))(secretKey);
+      stripeInstances.set(env, new (require('stripe'))(secretKey));
     }
 
-    return stripeInstance;
+    return stripeInstances.get(env);
   },
 
   /**
@@ -51,11 +52,11 @@ const Stripe = {
    *
    * @param {string} resourceType - 'subscription' | 'invoice' | 'session' | 'charge'
    * @param {string} resourceId - Stripe resource ID
-   * @param {object} context - Additional context (e.g., { admin })
+   * @param {object} context - Additional context ({ admin, ctx }: the ctx's instance names the env)
    * @returns {object} Full Stripe resource object
    */
   async fetchResource(resourceType, resourceId, context) {
-    const stripe = this.init();
+    const stripe = this.init({ env: instanceEnv(context?.ctx?.omega) });
 
     try {
       if (resourceType === 'subscription') {
@@ -71,11 +72,9 @@ const Stripe = {
       }
 
       if (resourceType === 'charge') {
-        // The refund of a one-time purchase carries the charge and nothing else.
-        // A charge inherits its metadata from the PaymentIntent that created it,
-        // so expand the intent: when the charge itself carries none, the intent
-        // is the only place uid/orderId/productId live
-        // ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+        // The refund of a one-time purchase carries the charge and nothing else, so
+        // expand the intent: when the charge itself has no metadata, the intent is
+        // the only place uid/orderId/productId live
         const charge = await stripe.charges.retrieve(resourceId, { expand: ['payment_intent'] });
         const intentMetadata = charge.payment_intent?.metadata;
 
@@ -126,25 +125,13 @@ const Stripe = {
 
   /**
    * What a Stripe refund actually moved, from Stripe's own record of the charge
-   * Returns a unified shape so transition handlers stay provider-agnostic
    *
-   * The amounts used to be read off the webhook envelope, so a payload naming an
-   * inflated `amount_refunded` wrote that number onto the order and into the
-   * customer's refund email ([#510](https://github.com/Omega-JS-Stack/omega/issues/510)).
-   * They come from the charge Stripe answered for now: the one-time refund path
-   * already fetched it (`resourceType: 'charge'`), and the subscription path — whose
-   * fetched resource is the SUBSCRIPTION the refunded charge belongs to — reads it
-   * back by the charge id the payload names. An id is an identifier, the same trust
-   * level as the resourceId the event is looked up by; the numbers are Stripe's.
-   *
-   * Two things guard that second lookup: an envelope that names no charge at all
-   * fails PERMANENTLY before the call rather than deferring a malformed shape to
-   * the retry ladder ([#536](https://github.com/Omega-JS-Stack/omega/issues/536)),
-   * and the charge it does answer with has to link back to the subscription the
-   * event is about ([../refund-linkage.js](../refund-linkage.js)).
+   * The envelope gives the charge id only, never an amount: a forged payload could
+   * name any total. The one-time path already fetched the charge; the subscription
+   * path looks it up, and it must link back ([../refund-linkage.js](../refund-linkage.js)).
    *
    * @param {object} resource - The resource already fetched from Stripe (the record the charge must link back to)
-   * @param {object} [options] - { raw, eventType, ctx } — the envelope, for the charge id only
+   * @param {object} [options] - { raw, eventType, ctx }: the envelope, for the charge id only
    * @returns {Promise<{ amount: string|null, currency: string, reason: string|null }>}
    */
   async getRefundDetails(resource, options = {}) {
@@ -156,12 +143,9 @@ const Stripe = {
 
     const chargeId = options.raw?.data?.object?.id || null;
 
-    // A refund envelope that names no charge cannot be looked up, and handing
-    // `undefined` to the SDK threw something that is not a 404 — so the #506 seam
-    // read a malformed envelope as UNREACHABLE and deferred it to the retry
-    // ladder, ten minutes at a time, until the dead-letter ceiling. Nothing about
-    // a shape like this gets better on the sixth attempt
-    // ([#536](https://github.com/Omega-JS-Stack/omega/issues/536)).
+    // Fail here, permanently: the SDK's error for an `undefined` id is not a 404, so
+    // the lookup would read as UNREACHABLE and burn the whole retry ladder on an
+    // envelope no retry can fix
     if (!chargeId) {
       const failure = new Error(`stripe getRefundDetails(): ${options.eventType || 'refund event'} carries no charge id at data.object.id, so Stripe cannot be asked what came back — the envelope arrived as ${describeEnvelope(options.raw)}`);
 
@@ -174,10 +158,8 @@ const Stripe = {
 
     // The charge is a SECOND record, keyed by an id the payload chose: without a
     // link back to the subscription this event is about, an unrelated charge from
-    // the same account would have booked its refund onto this order
-    // ([#532](https://github.com/Omega-JS-Stack/omega/issues/532)). Stripe writes
-    // that link twice — the subscription the charge was made for, and the uid it
-    // was made under — and either one settles it.
+    // the same account would book its refund onto this order. Stripe writes that
+    // link twice, as the subscription and as the uid, and either one settles it.
     const link = charge?.subscription
       ? { field: 'subscription', found: charge.subscription, expected: resource?.id || null }
       : { field: 'metadata.uid', found: this.getUid(charge || {}), expected: this.getUid(resource || {}) };
@@ -294,7 +276,7 @@ const Stripe = {
    * @returns {object} Stripe customer object
    */
   async resolveCustomer(uid, email, ctx) {
-    const stripe = this.init();
+    const stripe = this.init({ env: instanceEnv(ctx.omega) });
 
     // Search for existing customer with this uid
     const search = await stripe.customers.search({
@@ -334,10 +316,12 @@ const Stripe = {
    * @param {object} product - Product object from config (must have .prices and .stripe.productId)
    * @param {string} productType - 'subscription' or 'one-time'
    * @param {string} frequency - 'monthly', 'annually', etc. (subscriptions) — ignored for one-time
+   * @param {object} [options]
+   * @param {object} [options.env] - The env object init() reads the key from (default `process.env`)
    * @returns {Promise<string>} Stripe price ID
    * @throws {Error} If product is archived, missing Stripe product ID, or no matching price found
    */
-  async resolvePriceId(product, productType, frequency) {
+  async resolvePriceId(product, productType, frequency, { env } = {}) {
     if (product.archived) {
       throw new Error(`Product ${product.id} is archived`);
     }
@@ -358,7 +342,7 @@ const Stripe = {
     const amountCents = Math.round(expectedAmount * 100);
 
     // Fetch active prices from Stripe for this product
-    const stripe = this.init();
+    const stripe = this.init({ env });
 
     const prices = [];
     for await (const price of stripe.prices.list({ product: stripeProductId, active: true, limit: 100 })) {
@@ -392,33 +376,18 @@ const Stripe = {
 
   /**
    * Resolve or create a Stripe coupon for a discount
-   * Uses a deterministic ID so the same discount always maps to the same coupon
    *
-   * Stripe coupons come in two shapes and a discount is one or the other:
-   * `percent_off`, or `amount_off` in the currency's MINOR unit (cents) with a
-   * `currency` beside it — Stripe rejects an amount coupon without one. The two
-   * shapes carry different ids so a code can never collide with the other form,
-   * and the `_ONCE` ids are byte-identical to what they have always been, so
-   * coupons already live in a brand's account keep resolving instead of
-   * duplicating under a new id
-   * ([#239](https://github.com/Omega-JS-Stack/omega/issues/239)).
-   *
-   * TWO callers now: the checkout's discount codes and the cancel flow's save
-   * offer ([#268](https://github.com/Omega-JS-Stack/omega/issues/268)), which is
-   * also the only reason `duration` is read off the discount rather than fixed —
-   * an offer a brand configured as `forever` is a permanent price cut and gets
-   * its own coupon, never the one-cycle one.
-   *
-   * Verified against the params the SDK is asked to create, not against Stripe:
-   * live-provider verification is a Stage 3 item, the same trust level as the
-   * rest of this library ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+   * The id is deterministic, so the same discount always finds the same coupon. Never
+   * change its form: coupons live in a brand's account would stop resolving.
+   * `duration` varies because a brand's save offer can be configured as `forever`.
+   * Stripe rejects an `amount_off` coupon with no `currency` beside it.
    *
    * @param {object} discount - A discount-codes validate() result (or the save offer as one)
    * @param {object} ctx - Assistant instance for logging + the brand's currency
    * @returns {Promise<string>} The Stripe coupon id
    */
   async resolveCoupon(discount, ctx) {
-    const stripe = this.init();
+    const stripe = this.init({ env: instanceEnv(ctx.omega) });
 
     const isAmount = discount.amount > 0;
     const duration = discount.duration || 'once';
@@ -531,7 +500,6 @@ function describeEnvelope(raw) {
 
 /**
  * Map Stripe subscription status to unified status
- *
  * | Stripe Status        | Unified Status |
  * |----------------------|----------------|
  * | active               | active         |

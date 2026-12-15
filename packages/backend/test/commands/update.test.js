@@ -4,7 +4,7 @@
  * only wires it into the colon-style CLI. Pins: the built command class
  * loads from dist (so the vendored devkit module resolves), the dispatcher
  * routes update and its flag spellings, and the offline core behaves (install
- * selection with an injected registry + clock — no network).
+ * selection over the rows a registry would answer, no network).
  */
 
 const path = require('path');
@@ -55,9 +55,8 @@ describe('Update command — devkit-shared verb wired into the @omega.js/backend
     }
   });
 
-  test('core-semantics-hold-offline (quarantine + major hold, injected clock)', async () => {
-    const NOW = Date.UTC(2026, 6, 21);
-    const day = (daysAgo) => new Date(NOW - daysAgo * 24 * 60 * 60 * 1000).toISOString();
+  test('core-semantics-hold-offline (quarantine + major hold)', async () => {
+    const day = (daysAgo) => new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000).toISOString();
 
     assert.strictEqual(devkitUpdate.DEFAULT_MIN_AGE_DAYS, 7, 'quarantine default is 7 days');
 
@@ -71,7 +70,7 @@ describe('Update command — devkit-shared verb wired into the @omega.js/backend
       time: { '2.0.0': day(90) }, error: null,
     }];
 
-    const selection = devkitUpdate.selectUpdates(rows, { minAge: 7, now: NOW });
+    const selection = devkitUpdate.selectUpdates(rows, { minAge: 7 });
     assert.strictEqual(selection.updates.length, 0, 'fresh release quarantined, major held');
     assert.strictEqual(selection.quarantined[0].name, 'fresh');
     assert.strictEqual(selection.majorsHeld[0].name, 'breaking');

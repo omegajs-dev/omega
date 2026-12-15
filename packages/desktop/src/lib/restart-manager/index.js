@@ -1,41 +1,11 @@
-// Restart Manager — the framework-side client of the external guardian app that
-// relaunches this app if it crashes.
+// Restart Manager: the framework-side client of the external guardian app (RM) that
+// relaunches this app if it crashes, meaning our pid dies while still registered. The
+// wire protocol is ./protocol.js, which the RM app imports too. Full reference:
+// docs/desktop/restart-manager.md.
 //
-// Why an external helper? On all three OSes there are restart edge cases
-// (crashed-then-relaunch, post-update install, hidden-mode rehydrate) where you
-// can't reliably restart yourself from inside your own dying process. RM lives
-// outside our process tree, watches our pid, and relaunches us when we vanish
-// without saying goodbye.
-//
-// Protocol v1 (SSOT: ./protocol.js — the RM app imports the same file via
-// `require('@omega.js/desktop/lib/restart-manager/protocol')`):
-//   - RM serves loopback HTTP (127.0.0.1, ephemeral port) and advertises it in
-//     `<sharedRoot>/runtime.json` ({ protocolVersion, port, pid, version, ... }).
-//   - We POST /v1/register ({ id, name, pid, path, version, environment }) after
-//     boot, re-POST every 60s (idempotent upsert — doubles as the "revive RM if
-//     it died" loop), and POST /v1/deregister on graceful quit so RM never
-//     relaunches an app the user actually closed.
-//   - Crash = our pid dies while still registered. RM's grace window (2 ticks)
-//     lets a slightly-late deregister win, so the quit flush below only has to
-//     be best-effort-plus.
-//
-// Install ownership: WE install RM when it's missing — silently on every
-// platform (mac: zip → <sharedRoot>/app/; win: NSIS one-click run with /S,
-// per-user, no admin, no UI; linux: AppImage → app/ + chmod). UPDATES are
-// RM's own job: it runs @omega.js/desktop's standard autoUpdater like any other @omega.js/desktop app
-// (NSIS on win is exactly what makes that possible), and its registrations
-// are storage-persisted so they survive the update relaunch. Watched apps'
-// 60s heartbeats reconnect through the fresh runtime.json afterwards.
-//
-// Bail conditions (any one → the lib schedules nothing):
-//   - omega.isTesting() — tests drive the public methods explicitly against
-//     an isolated root; nothing may fire on its own, and install/spawn paths
-//     stay dead so tests never touch network or real OS state.
-//   - brand.id === 'restart-manager' (RM doesn't manage itself)
-//   - config.restartManager.enabled === false
-//   - non-production without OMEGA_RESTART_MANAGER_DEV=1 (dev noise guard)
-//
-// Full reference: docs/desktop/restart-manager.md.
+// WE install RM when it's missing; RM updates ITSELF. In a test run nothing here may fire
+// on its own, and the install and spawn paths stay dead, so a test never touches the
+// network or real OS state.
 
 const path       = require('path');
 const fs         = require('fs');
@@ -105,7 +75,7 @@ const restartManager = {
     // OMEGA_RM_ROOT override — the cross-repo dev/test isolation seam).
     restartManager._root = omega.isTesting()
       ? path.join(app.getPath('userData'), protocol.SHARED_DIR_NAME)
-      : protocol.resolveSharedRoot(app.getPath('appData'), process.env);
+      : protocol.resolveSharedRoot(app.getPath('appData'));
 
     // Bail #1: test mode. Nothing fires on its own — no timers, no quit hook
     // (a preventDefault in before-quit would wedge the harness's quit). Tests
@@ -503,11 +473,9 @@ const restartManager = {
   },
 
   // ─── Quit flush ─────────────────────────────────────────────────────────────
-  // A fire-and-forget deregister can lose the race against process exit, and RM
-  // would then "relaunch" an app the user closed on purpose. So: prevent the
-  // first quit, flush deregister with a hard 1s cap, then re-quit. All existing
-  // before-quit listeners (main.js _isQuitting, appState sentinel, usage stamp)
-  // are double-fire safe — verified before this design was chosen.
+  // A fire-and-forget deregister can lose the race against process exit, and RM would then
+  // relaunch an app the user closed. So the first quit is prevented, the deregister is
+  // flushed with a 1s cap, then we re-quit: every before-quit listener fires TWICE.
 
   _wireQuit() {
     if (restartManager._quitWired) return;

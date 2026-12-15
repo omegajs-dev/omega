@@ -8,38 +8,27 @@ const { watchEnvChain } = require('@omega.js/devkit/env-watch');
 // Load package
 const package = build.getPackage('main');
 const project = build.getPackage('project');
-const config = build.getConfig('project');
+const config = build.getConfig();
 const rootPathPackage = build.getRootPath('main');
 const rootPathProject = build.getRootPath('project');
 
 /**
- * The ENV lane's watcher (#681): every layer of the `.env` chain — company,
- * brand, this target — and each layer's `.env.<environment>` overlay. A change
- * reloads the cascade into process.env, so the next task rebuild (the sass /
- * bundle / package watchers all re-run in THIS process) reads the new values.
- * The log line names the FILE, never a value. Resolution and watching live in
- * @omega.js/devkit/env-watch, shared with the web and desktop dev lanes; this
- * binds the extension's own target name.
- *
- * Scope, exactly: a NEW key AND an EDITED value both land on that next rebuild,
- * and a key dropped from the file is dropped from the process — `reloadEnv`
- * re-reads what a file layer owns
- * ([#724](https://github.com/Omega-JS-Stack/omega/issues/724)). A SHELL-set
- * value still wins over every file, whatever the file now says.
- *
- * `serve` is where it arms because it is the dev lane's only task — the build
- * series never includes it, so a one-shot build never opens a watch it would
- * have to close.
+ * Watch every layer of the `.env` chain. A change reloads the cascade into
+ * `env`, so the next rebuild in THIS process reads a new, edited or
+ * dropped key; a SHELL-set value still wins over every file. Armed in `serve`,
+ * which the build series never includes, so a one-shot build opens no watch.
  * @param {string} root - the target root
  * @param {object} [options]
  * @param {string} [options.environment] - the environment whose overlay counts
+ * @param {object} [options.env] - the environment reloaded (default: process.env)
  * @returns {{ inputs: Array<{ layer: string, path: string }>, close: function }}
  */
-function watchEnvSources(root, options) {
+function watchEnvSources(root, { environment, env } = {}) {
   return watchEnvChain({
     projectDir: root,
     target: 'extension',
-    environment: options && options.environment,
+    environment,
+    env,
     log: (line) => logger.log(line),
   });
 }
@@ -52,11 +41,9 @@ module.exports = function serve(complete) {
   // The .env chain is a dev INPUT too (#681)
   watchEnvSources(rootPathProject);
 
-  // N7: resolve the livereload port through the allocator — taken → +1, so
-  // two targets of one brand (extension + desktop serve) land on distinct
-  // ports automatically. Config `ports.livereload` pins (busy pin = error).
-  // The resolved value publishes via OMEGA_LIVERELOAD_PORT BEFORE any build
-  // task bakes it (the bundle task's replacements + package.js), so the built
+  // A taken livereload port moves up by one, so two targets of one brand never
+  // clash; a config `ports.livereload` pins it, and a busy pin is an error.
+  // OMEGA_LIVERELOAD_PORT is set BEFORE any build task bakes it, so the built
   // extension always connects to THIS server.
   const { resolvePorts, envPort, CLASSIC_PORTS } = require('@omega.js/config');
   const pins = {};

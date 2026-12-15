@@ -5,42 +5,38 @@
  * its subscription twin uses (`order` template, `refunded` event).
  *
  * The handler is called directly: the dispatch that calls it is fire-and-forget
- * and skipped in testing mode, so the emulator journey cannot see either. The
- * email library is RECORDED rather than run: it is an external sink (SendGrid),
- * the same treatment the webhook harness gives the Sentry handle.
+ * and skipped in testing mode, so the emulator journey cannot see either. It runs
+ * on a real instance, and its mail through the real mailer up to the capture.
  */
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../../dist/omega/events/firestore/payments-webhooks/transitions/one-time/purchase-refunded.js'));
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { ownMailer } = require('../../../lib/_own-omega.js');
 
 const ORDER_ID = '9090-8080-7070';
+const REFUND_DETAILS = { amount: '9.99', currency: 'USD', reason: 'requested_by_customer' };
 
-function context(logs, sent) {
-  return {
+/** Run the handler over the refunded order; answers its log lines, what it mailed and how each mail ended. */
+async function runHandler({ refundDetails = REFUND_DETAILS } = {}) {
+  const { ctx, logs, sent, statuses } = ownMailer();
+
+  await handler({
     before: null,
     after: { product: { id: 'credits-100', name: '100 Credits' }, status: 'refunded' },
     order: { id: ORDER_ID, type: 'one-time', unified: { product: { id: 'credits-100' }, payment: { price: 9.99 } } },
     uid: '_test-purchase-refunded-uid',
     userDoc: { auth: { uid: '_test-purchase-refunded-uid', email: 'buyer@test.dev' } },
-    ctx: {
-      log: (line) => logs.push(line),
-      error: (line) => logs.push(line),
-      email: { send: async (payload) => { sent.push(payload); return { status: 'sent' }; } },
-      omega: {
-        config: { brand: { name: 'Test Brand' } },
-      },
-    },
-    refundDetails: { amount: '9.99', currency: 'USD', reason: 'requested_by_customer' },
-  };
+    ctx,
+    refundDetails,
+  });
+
+  return { logs, sent, ended: await statuses() };
 }
 
 describe('One-time purchase-refunded handler', () => {
   test('records-the-amount-that-came-back', async () => {
-    const logs = [];
-
-    await handler(context(logs, []));
-
+    const { logs } = await runHandler();
     const line = logs.find((entry) => entry.includes('one-time/purchase-refunded'));
 
     assert.ok(line, `The handler should log the transition, got: ${logs.join(' | ')}`);
@@ -53,12 +49,7 @@ describe('One-time purchase-refunded handler', () => {
   test('stays-readable-without-refund-details', async () => {
     // A provider library with no getRefundDetails() leaves them null: the
     // record must still say which order was refunded
-    const logs = [];
-    const ctx = context(logs, []);
-    ctx.refundDetails = null;
-
-    await handler(ctx);
-
+    const { logs } = await runHandler({ refundDetails: null });
     const line = logs.find((entry) => entry.includes('one-time/purchase-refunded'));
 
     assert.match(line, new RegExp(`orderId=${ORDER_ID}`), 'The line should still name the order');
@@ -66,11 +57,10 @@ describe('One-time purchase-refunded handler', () => {
   });
 
   test('sends-the-refunded-email-the-subscription-twin-sends', async () => {
-    const sent = [];
-
-    await handler(context([], sent));
+    const { sent, ended } = await runHandler();
 
     assert.strictEqual(sent.length, 1, `A refunded purchase owes the customer exactly one email, got ${sent.length}`);
+    assert.deepStrictEqual(ended, ['captured'], 'It builds and renders whole');
 
     const email = sent[0];
 

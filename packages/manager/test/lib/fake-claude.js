@@ -203,7 +203,7 @@ function run(configDir, args) {
  */
 function createMachine({ missing = false, marketplaces = {}, installed = {}, enabled = {}, published = '1.0.0', failing = [] } = {}) {
   // Required here, not at the top: this file is also the fake `claude` itself, which needs no test door
-  const { mkTmp, applyEnv } = require('@omega.js/devkit/test');
+  const { mkTmp } = require('@omega.js/devkit/test');
   const root = mkTmp('omega-fake-claude-');
   const configDir = path.join(root, 'config');
   const binDir = path.join(root, 'bin');
@@ -274,15 +274,27 @@ function createMachine({ missing = false, marketplaces = {}, installed = {}, ena
       installed: readJson(f.installed, { plugins: {} }).plugins,
     }),
     /**
-     * Point this process (and every child it spawns) at this machine: its
-     * config folder, and a PATH whose only `claude` is the fake (none at all
-     * when it is missing). Returns the undo.
+     * A copy of `base` on this machine, to pass as `env`: its config folder, and
+     * a PATH whose only `claude` is the fake (none at all when it is missing).
      */
-    activate() {
-      const others = process.env.PATH.split(path.delimiter).filter((dir) => !fs.existsSync(path.join(dir, 'claude')));
-      return applyEnv({ CLAUDE_CONFIG_DIR: configDir, PATH: [binDir, ...others].join(path.delimiter) });
+    claudeOnPath(base = process.env) {
+      const others = base.PATH.split(path.delimiter).filter((dir) => !fs.existsSync(path.join(dir, 'claude')));
+      return { ...base, CLAUDE_CONFIG_DIR: configDir, PATH: [binDir, ...others].join(path.delimiter) };
     },
   };
+}
+
+/**
+ * A machine that already has the published plugin at this manager's version, so
+ * no run on it meets the install offer or moves the plugin.
+ */
+function installedMachine() {
+  const { version } = require('../../package.json');
+  return createMachine({
+    marketplaces: { omega: { source: 'github', repo: PUBLISHED_REPO } },
+    installed: { 'omega@omega': version },
+    published: version,
+  });
 }
 
 if (require.main === module) {
@@ -292,4 +304,4 @@ if (require.main === module) {
   process.exitCode = result.status;
 }
 
-module.exports = { createMachine, CLAUDE_VERSION };
+module.exports = { createMachine, installedMachine, CLAUDE_VERSION };

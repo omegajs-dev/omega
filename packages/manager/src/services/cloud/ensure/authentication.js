@@ -1,20 +1,12 @@
 /**
- * Ensure Firebase Authentication is configured: Identity Platform enabled,
- * email/password sign-in, email-enumeration privacy, anonymous-user
- * auto-delete, the password policy, authorized domains — all diffed via the
- * Identity Toolkit API — plus Google sign-in.
+ * Ensure Firebase Authentication is configured, each setting diffed via the
+ * Identity Toolkit API, plus Google sign-in.
  *
- * Google sign-in's OAuth client CANNOT be created programmatically (no Google
- * API exists); omega-manager opened a browser and polled. Not-enabled prints
- * the console instructions and warns — reruns converge once it's enabled
- * (the API verifies). The OAuth client's redirect URIs have no API either:
- * instructions + an interactive confirm. A confirmation nothing can re-check
- * is the one kind of reconcile flag config keeps (#434): it lands at
- * `cloud.oauthRedirectsConfigured`. Non-interactive runs warn.
- *
- * OAuth client credentials land in the brand's gitignored secrets folder, at
- * the path `GOOGLE_OAUTH_REL` names (@omega.js/devkit/service-account owns
- * every brand secrets path), never in omega.json5.
+ * Google sign-in's OAuth client CANNOT be created programmatically, so a missing
+ * one prints the console steps and warns. Its redirect URIs have no API either:
+ * a one-time confirm lands at `cloud.oauthRedirectsConfigured`, since nothing
+ * can re-check it. The client's credentials go to the gitignored secrets path
+ * `GOOGLE_OAUTH_REL` names, never to omega.json5.
  */
 const { join } = require('node:path');
 const chalk = require('chalk').default;
@@ -179,7 +171,7 @@ module.exports = async function ensureAuthentication(context) {
     console.log(`      ${chalk.yellow('⚠')} Google sign-in not enabled — requires one-time manual setup`);
     console.log(`      ${chalk.dim('→')} Enable "Google", pick a support email, Save — then rerun`);
     if (canPrompt(options)) {
-      await pressEnterToOpen(firebaseAuthUrl, 'the sign-in providers page');
+      await pressEnterToOpen(firebaseAuthUrl, 'the sign-in providers page', { env: options.env });
     } else {
       console.log(`      ${chalk.dim('→')} ${chalk.cyan(firebaseAuthUrl)}`);
     }
@@ -212,8 +204,8 @@ module.exports = async function ensureAuthentication(context) {
     }
 
     if (canPrompt(options)) {
-      await pressEnterToOpen(gcpCredentialsUrl, 'the OAuth client settings');
-      const done = await confirm({ message: 'Origins + redirect URIs configured in the OAuth client?', default: false });
+      await pressEnterToOpen(gcpCredentialsUrl, 'the OAuth client settings', { env: options.env });
+      const done = await confirm({ message: 'Origins + redirect URIs configured in the OAuth client?', default: false, env: options.env });
       if (done) {
         oauthRedirectsConfigured = true;
         writeBrandConfig(context, { [OAUTH_REDIRECTS_PATH]: true });

@@ -26,17 +26,16 @@ const logger = createLogger('node');
  * @param {boolean} [options.isProduction] - the host's runtime production signal
  * @param {boolean} [options.allowInDev] - report from a non-production run anyway
  * @param {() => object} [options.tags] - per-event tags, read at capture time
+ * @param {object} [options.env] - the env object the gates read (default `process.env`)
  * @returns {object|null} the @sentry/node module when reporting is live, else null
  */
 function initialize(options) {
   options = options || {};
 
-  // The gates are asked with the host's SIGNALS, never with the whole options
-  // blob: `options.config` is the MONITORING section, whose own `environment`
-  // key is the sentry tag, and it must never be able to answer the process's
-  // environment question (#817). On this side there is always a real process,
-  // so the one environment reads `OMEGA_ENVIRONMENT`.
-  const gates = readGates({ isProduction: options.isProduction, allowInDev: options.allowInDev });
+  // The gates are asked with the host's SIGNALS, never with the whole options blob:
+  // `options.config` is the MONITORING section, whose own `environment` key is the sentry
+  // tag, and it must never be able to answer the process's environment question.
+  const gates = readGates({ isProduction: options.isProduction, allowInDev: options.allowInDev }, { env: options.env });
   const { shouldEnable, options: resolved, reason } = resolveConfig(options.config, gates);
   if (!shouldEnable) {
     logger.log(`disabled — ${reason}`);

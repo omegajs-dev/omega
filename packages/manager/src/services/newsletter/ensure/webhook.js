@@ -26,6 +26,7 @@ const WEBHOOK_DESCRIPTION = '@omega.js/backend consent pipeline (managed by OMEG
 
 module.exports = async function ensureWebhook(context) {
   const { beehiivApi: api, serviceData, options = {} } = context;
+  const { env = process.env } = options;
 
   const publicationId = serviceData.publicationId;
   if (!publicationId) {
@@ -40,7 +41,7 @@ module.exports = async function ensureWebhook(context) {
     return {};
   }
 
-  if (!process.env.OMEGA_WEBHOOK_KEY) {
+  if (!env.OMEGA_WEBHOOK_KEY) {
     // Unreachable by design (#635): the key is OMEGA's own (`generated:` in
     // the env schema) and the newsletter service's setup mints it through the
     // shared contract before any operation runs. Absent here = broken wiring.
@@ -48,7 +49,7 @@ module.exports = async function ensureWebhook(context) {
   }
 
   const { parentApi } = parent;
-  const desiredUrl = `${parentApi}/omega/marketing/webhook/forward?provider=beehiiv&key=${process.env.OMEGA_WEBHOOK_KEY}`;
+  const desiredUrl = `${parentApi}/omega/marketing/webhook/forward?provider=beehiiv&key=${env.OMEGA_WEBHOOK_KEY}`;
 
   const webhooks = await api.listWebhooks(publicationId);
 

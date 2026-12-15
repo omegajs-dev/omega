@@ -1,29 +1,14 @@
 /**
- * Ensure the OAuth consent screen (IAP brand) exists: application title +
- * support email (required for Google sign-in).
+ * Ensure the OAuth consent screen (IAP brand) exists. No OAuth clients here:
+ * IAP-created ones are locked, and Firebase creates its own.
  *
- * No OAuth clients here — IAP-created clients are locked (no redirect URIs);
- * Firebase auto-creates the client when Google sign-in is enabled.
+ * Google only accepts a supportEmail the AUTHORIZING USER owns; anything else is
+ * "Request contains an invalid argument".
  *
- * Google only accepts a supportEmail the AUTHORIZING USER owns (their own
- * email or a Google Group they manage) — anything else is "Request contains
- * an invalid argument" (friction #29; the old support@{domain} default could
- * never work). `cloud.supportEmail` in config wins (the Google-Group
- * case); the default is the authenticated user's own email via the
- * userinfo.email scope. Neither available → warn with guidance, never send
- * a doomed value.
- *
- * The screen's AUDIENCE is a manage-time STOPPER (#667): Internal means only
- * the owning org's Workspace users may sign in, which is `Error 403:
- * org_internal` for every Gmail account, and Google gives NO API write for
- * it (proven live: PATCH is a 404, the create's orgInternalOnly is
- * output-only, and an API-made brand is born Internal). So an interactive
- * run STOPS on it — open the console page and poll until it flips — instead
- * of attempting a write that cannot exist.
- *
- * The screen's BRANDING page (logo, home/privacy/terms links, authorized
- * domains) has no API either, and nothing here can reconcile it — so the run
- * NAMES it as a manual step with the one line that matters (#696).
+ * The AUDIENCE has NO API write, and Internal locks out every Gmail account, so
+ * a terminal run STOPS on it and polls until the console switch flips. Branding
+ * has no API either, so the run names it as a manual step
+ * (docs/manager/cloud.md § The consent screen's audience).
  */
 const chalk = require('chalk').default;
 const { openBrowserAndPoll } = require('@omega.js/devkit/flows');
@@ -63,13 +48,9 @@ function logBrandingManualStep(projectId) {
 }
 
 /**
- * Read the audience off the brand; Internal is a stopper, not a write.
- *
- * Interactive: the uniform three-outcome gate — Yes opens the console
- * audience page and polls the brand read until `orgInternalOnly` flips,
- * Skip (and `s` at the poll) warns and asks again next run, Disable lands
- * `cloud.consentAudience: false` and nothing ever asks again.
- * Non-interactive: the warn + the console URL, as before.
+ * Read the audience off the brand; Internal is a stopper, not a write. The gate's
+ * Yes polls the brand read until `orgInternalOnly` flips, Skip warns and asks
+ * again next run, and Disable lands `cloud.consentAudience: false` for good.
  *
  * @param {object} context - The handler context (firebaseApi, brandConfig,
  *   brandRoot, projectId, options).
@@ -124,6 +105,7 @@ async function ensureExternalAudience(context, brand) {
           return fresh && fresh.orgInternalOnly !== true ? { done: true, result: fresh } : { done: false };
         },
         intervalMs: AUDIENCE_POLL_MS,
+        env: options.env,
       });
 
       if (result.success) {

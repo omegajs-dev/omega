@@ -5,10 +5,9 @@
  * refusal path (`acknowledgeRefusal`): exactly one report per terminal decision,
  * carrying IDS only, never the payload (docs/shared/monitoring.md).
  *
- * Plain-node control-flow test (no emulator, no network): the Stripe SDK is the ONE
- * thing stubbed (`provider=test` passes Stripe's shape through, so neither refusal
- * can arise there), and the real trigger module runs against the shared in-memory
- * stand-in (_webhook-harness.js), whose Sentry stand-in records each report.
+ * The real trigger runs on the emulator (_webhook-harness.js), whose Sentry stand-in
+ * records each report. The Stripe SDK is stubbed: `provider=test` passes Stripe's
+ * shape through, so neither refusal can arise there.
  */
 const { runTrigger, subscriptionPayload } = require('../../../lib/_webhook-harness.js');
 const Stripe = require('../../../../dist/omega/libraries/payment/providers/stripe.js');

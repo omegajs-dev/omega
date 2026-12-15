@@ -2,19 +2,12 @@
  * Test: PayPal fetchResource('sale').
  *
  * A PayPal one-time refund (`PAYMENT.SALE.REFUNDED` with no billing agreement)
- * resolves to the SALE it reversed. The library knew subscriptions and orders
- * only, so 'sale' fell through to "Unknown resource type" — every real one-time
- * refund failed its lookup and logged an unreachable provider API, when no fetch
- * had actually been attempted.
+ * resolves to the SALE it reversed.
  *
- * The HTTP call is the one thing stubbed here: reading a sale back needs live
- * PayPal credentials (real PayPal calls are gated behind extended mode, never
- * mocked). Everything under test runs for real — the branch, the parent-payment
- * fold, and the identifiers a sale inherits from the payment that created it.
- *
- * The sale fixture is PayPal's v1 `Sale` resource as GET /v1/payments/sale/{id}
- * answers it (`state`, `parent_payment`, `transaction_fee`, HATEOAS links, and
- * no custom_id — a v1 sale never carries one).
+ * Only the HTTP call is stubbed: reading a sale back needs live PayPal credentials. The
+ * fixture is the v1 `Sale` GET /v1/payments/sale/{id} answers with. It spells its status
+ * `state` and never carries a custom_id, so the identifiers are folded in from the
+ * parent payment.
  */
 const PayPal = require('../../../dist/omega/libraries/payment/providers/paypal.js');
 

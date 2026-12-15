@@ -6,7 +6,7 @@
 const fs   = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, steps, marked, VERB_TIMEOUT } = require('@omega.js/extension/test');
+const { describe, test, steps, marked, VERB_TIMEOUT, VERB_CASE_TIMEOUT } = require('@omega.js/extension/test');
 const { extensionTarget, runVerb, PACKAGE_ROOT } = require('../../lib/_extension-target.js');
 
 const DEFAULT_BOOT_TEST = path.join(PACKAGE_ROOT, 'dist', 'defaults', 'test', 'boot', 'externally-connectable.test.js');
@@ -34,14 +34,14 @@ const BRAND = `{ brand: { id: 'staged', name: 'Staged', url: 'https://staged.exa
 describe('the scaffolded default boot test: externally_connectable', () => {
   const step = steps();
 
-  test('passes when the packaged manifest carries the brand origin', { timeout: VERB_TIMEOUT }, step(async () => {
+  test('passes when the packaged manifest carries the brand origin', { timeout: VERB_CASE_TIMEOUT }, step(async () => {
     // A dev build carries the dev origin too: the brand origin is what it asserts
     const run = await runFrom(BRAND, { externally_connectable: { matches: ['https://staged.example.com/*', 'https://localhost:4000/*'] } });
     assert.strictEqual(run.status, 0, run.output);
     assert.ok(marked(run.output, '✓', CASE), run.output);
   }));
 
-  test('FAILS on a packaged manifest carrying only the dev origin', { timeout: 2 * VERB_TIMEOUT }, step(async () => {
+  test('FAILS on a packaged manifest carrying only the dev origin', { timeout: VERB_TIMEOUT + VERB_CASE_TIMEOUT }, step(async () => {
     const devOnly = await runFrom(BRAND, { externally_connectable: { matches: ['https://localhost:4000/*'] } });
     assert.strictEqual(devOnly.status, 1, devOnly.output);
     assert.ok(marked(devOnly.output, '✗', CASE), devOnly.output);
@@ -52,7 +52,7 @@ describe('the scaffolded default boot test: externally_connectable', () => {
     assert.ok(marked(none.output, '✗', CASE), none.output);
   }));
 
-  test('asserts nothing until the brand declares a url', { timeout: VERB_TIMEOUT }, step(async () => {
+  test('asserts nothing until the brand declares a url', { timeout: VERB_CASE_TIMEOUT }, step(async () => {
     // The verb's scaffold merges the template's url into a config that has none,
     // so an empty url is how a target reaches this case through `omega test`.
     const run = await runFrom(`{ brand: { id: 'staged', name: 'Staged', url: '' }, ${TARGETS} }`, { name: 'Staged' });

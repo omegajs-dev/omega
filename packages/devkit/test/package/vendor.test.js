@@ -116,11 +116,9 @@ describe('vendor', () => {
   });
 
   test("the host's own name is never vendored or rewritten (boot harnesses + fixtures reference it at consumer runtime)", (t) => {
-    // The real case: @omega.js/desktop's boot harness requires
-    // '@omega.js/desktop/renderer' and its bundled consumer fixture requires
-    // '@omega.js/desktop/main' — both resolve via the CONSUMER's node_modules
-    // (the boot runner symlinks them). Collecting the host's own name would
-    // fold the host into itself; rewriting would break the consumer-side walk.
+    // @omega.js/desktop's boot harness and its consumer fixture require desktop by
+    // name, and both resolve via the CONSUMER's node_modules. Collecting the host's
+    // own name would fold the host into itself; rewriting would break that walk.
     const root = makeFixture('vendor-self', {
       packageJSON: { name: '@omega.js/fixture-self', version: '2.0.0', dependencies: HOST_DEPS },
       files: {
@@ -157,11 +155,9 @@ describe('vendor', () => {
   });
 
   test('the closure walk ignores relative requires inside comments', (t) => {
-    // The real case: a JSDoc @example in packages/devkit/src/local.js quoted
-    // require('../dist/…'); the walk chased it as a real module and killed
-    // @omega.js/backend's prepare mid-session. The vendorable package is a
-    // stand-in resolved from the host's own node_modules, so the fixture owns
-    // exactly what the walk reads.
+    // A JSDoc @example quoting require('../dist/…') must not be chased as a real
+    // module. The vendorable package is a stand-in resolved from the host's own
+    // node_modules, so the fixture owns exactly what the walk reads.
     const root = makeFixture('vendor-comment-walk', {
       packageJSON: { name: 'fixture-comment-walk', version: '1.0.0', dependencies: HOST_DEPS },
       files: {
@@ -736,13 +732,10 @@ describe('vendor', () => {
   });
 
   test('cross-vendor requires INSIDE dist/vendor are rewritten, and a vendorable only a vendored file needs is vendored too', (t) => {
-    // The real case: every framework vendored devkit's target-secrets.js and
-    // license.js verbatim, so the copies kept requiring '@omega.js/config',
-    // '@omega.js/config/env-delivery' and '@omega.js/account'. Those resolved in
-    // the monorepo through the workspace symlinks and threw MODULE_NOT_FOUND in a
-    // published tarball, the private packages never shipping. The host here
-    // references devkit ALONE — config and account arrive purely through the
-    // vendored files' own requires.
+    // devkit's target-secrets.js and license.js require config and account by name,
+    // which resolves in the monorepo through the workspace symlinks and throws in a
+    // published tarball. The host here references devkit ALONE: config and account
+    // arrive purely through the vendored files' own requires.
     const root = makeFixture('vendor-cross', {
       packageJSON: {
         name: 'fixture-cross-host',

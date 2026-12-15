@@ -1,12 +1,10 @@
-// Dev palette — the yellow DEV pull-tab on the right edge (development only;
-// main.js only imports this chunk when omega.isDevelopment()). One click
-// opens the panel: switch between seeded emulator personas (they all share
-// the fixed test password), see who you are, sign out, and jump to the dev
-// surfaces. Styles are injected here so the palette costs production nothing.
+// Dev palette: the yellow DEV pull-tab on the right edge. Development only:
+// main.js imports this chunk when omega.isDevelopment(), and the styles are
+// injected here so the palette costs production nothing.
 //
-// Pages add their own controls through the registry (#234): whatever a page
-// registered by the time you OPEN the panel is rendered after the built-ins,
-// merged into a built-in section when it reuses its id.
+// Pages add their own controls through the registry (dev-sections.js): whatever
+// is registered by the time you OPEN the panel renders after the built-ins, or
+// inside a built-in section when it reuses its id.
 
 // Libraries
 import { replaceChildren } from '@omega.js/client/modules/dom.js';
@@ -191,17 +189,10 @@ const STYLES = `
 `;
 
 /**
- * The brand's persona email domain (personas are seeded against the brand
- * host: playground.omegajs.dev for the playground), answered by the same
- * `resolvedBrandHost` the seeder runs: `brand.url` first, the top-level `url`
- * only as its fallback, so a persona is signed in on the host it was seeded
- * on. The persona domain is a BRAND fact, not an instance one
- * ([#588](https://github.com/Omega-JS-Stack/omega/issues/588)): the seeder
- * runs against the backend every instance shares, so an admin instance signs
- * in at the brand host too, and reading its own url here would ask for an
- * account nothing ever seeded. Falling back to the host this page is served
- * from is the browser's own answer to the same question, and a brand with no
- * URL at all seeds nothing.
+ * The brand's persona email domain, from the same `resolvedBrandHost` the seeder
+ * runs. A BRAND fact, not an instance one: every instance shares the backend the
+ * seeder ran against, so an admin instance that read its own url would ask for
+ * an account nothing ever seeded.
  * @returns {string}
  */
 function personaDomain() {
@@ -274,13 +265,10 @@ export default function devPalette() {
   close.setAttribute('aria-label', 'Close the dev palette');
   head.append(badge, title, close);
 
-  // The waiting state (#402). A dev page routinely loads before the emulator
-  // has finished booting, and one failed roster fetch used to leave a static
-  // error line that never came back. This sits at the top of the panel for as
-  // long as the roster is unreachable, and it MOVES: a surface that is waiting
-  // says so with an animation, never with bare text (docs/shared/theming.md).
-  // The spinner is drawn here rather than borrowed from Bootstrap because the
-  // palette injects every style it uses.
+  // The waiting state: a dev page routinely loads before the emulator has booted,
+  // so this shows for as long as the roster is unreachable. It MOVES, since a
+  // waiting surface never shows bare text (docs/shared/theming.md), and it is
+  // drawn here because the palette injects every style it uses.
   const starting = doc.createElement('div');
   starting.className = 'omega-devbar__starting';
   starting.hidden = true;
@@ -292,11 +280,9 @@ export default function devPalette() {
   startingNote.textContent = 'Backend starting…';
   starting.append(spinner, startingNote);
 
-  // Who am I. The line is COMPOSED, never written to directly: auth settles on
-  // its own schedule, and an identity delivered after something failed used to
-  // land on top of the explanation. With no emulator up, the roster fetch
-  // rejects immediately and auth answers "Signed out" a moment later, which is
-  // exactly the moment the panel has the most to say (#400).
+  // Who am I. The line is COMPOSED, never written to directly: with no emulator up
+  // the roster fetch fails first and auth answers "Signed out" a moment later,
+  // which would land on top of the explanation.
   const who = doc.createElement('div');
   who.className = 'omega-devbar__who';
   let identity = 'Checking auth…';
@@ -310,11 +296,9 @@ export default function devPalette() {
 
   renderWho();
 
-  // Persona switcher — one dropdown rather than a grid of buttons, so the list
-  // can grow without the panel turning into a wall of them. The placeholder is
-  // what you see when you are signed in as anybody but a persona. The list
-  // itself is the SEED's ([#400](https://github.com/Omega-JS-Stack/omega/issues/400)):
-  // it arrives from the emulator below, and the palette keeps no copy of it.
+  // Persona switcher: one dropdown, so the list can grow. The placeholder shows
+  // when you are signed in as anybody but a persona. The list is the SEED's: it
+  // arrives from the emulator below, and the palette keeps no copy of it.
   const domain = personaDomain();
   const personaSelect = doc.createElement('select');
   personaSelect.className = 'omega-devbar__select';
@@ -386,11 +370,9 @@ export default function devPalette() {
       renderWho();
       starting.hidden = false;
 
-      // Retry until the emulator answers — a dev page opened during `npm run
-      // emulator` should fill itself in rather than need a reload. Scheduled
-      // one attempt at a time (never an interval), so a slow answer can never
-      // stack fetches on top of each other. Through `window` because that is
-      // the runtime seam the harness owns.
+      // Retry until the emulator answers, so the page fills itself in without a
+      // reload. One attempt at a time, never an interval: a slow answer would
+      // stack fetches. Through `window`, the seam the test harness owns.
       window.setTimeout(loadPersonas, ROSTER_RETRY_MS);
     }
   };
@@ -435,12 +417,9 @@ export default function devPalette() {
   signOut.style.marginTop = '0.375rem';
   signOut.style.width = '100%';
 
-  // Storage (#390) — the client blob QA pokes at by hand. ONE row (Ian
-  // 2026-08-20): a target dropdown (All first, then every top-level key,
-  // re-read from the LIVE blob each time the panel opens, so a key a page
-  // wrote a second ago is already listed) and the two verbs, Log and Clear,
-  // acting on whatever the dropdown says. No confirmations — the whole
-  // surface is development-only.
+  // Storage: the client blob QA pokes at by hand. The dropdown lists All, then
+  // every top-level key, re-read from the LIVE blob each time the panel opens.
+  // No confirmation on Clear, since the whole surface is development-only.
   const storage = doc.createElement('div');
   storage.className = 'omega-devbar__fields';
 
@@ -506,15 +485,10 @@ export default function devPalette() {
   storageActions.append(logStorage, clearStorage);
   storage.append(storageTarget, storageActions);
 
-  // Ad match keys (#577) — why a conversion matched, or did not. The four
-  // things that decide it, read LIVE when the panel opens: what the visitor
-  // consented to, which pixel scripts actually loaded (a blocker takes one
-  // without touching the others, #306), which platform cookies exist right now,
-  // and what the stored attribution would send with them.
-  //
-  // KEY NAMES ONLY, exactly like the backend's fire log: a match value is
-  // personal data whether it is hashed or not, and the names are what say
-  // whether the plumbing is working.
+  // Ad match keys: why a conversion matched, or did not, read LIVE when the panel
+  // opens (consent, loaded pixels, platform cookies, stored attribution). KEY
+  // NAMES ONLY, like the backend's fire log: a match value is personal data
+  // whether it is hashed or not.
   const match = doc.createElement('div');
   match.className = 'omega-devbar__who';
 

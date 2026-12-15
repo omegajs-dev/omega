@@ -30,6 +30,28 @@ gap tables, not this file. Converter TOOLING is
 input, not its implementation. The legacy repos stay read-only reference
 (AGENTS.md HARD RULE 1): nothing here asks you to change them.
 
+## 2026-12-14: a function takes its environment as `{ env }` ([#1244](https://github.com/omegajs-dev/omega/issues/1244))
+
+- A function that took an environment object in a place of its own takes it as the `env` key of its last argument. The old form still runs, and silently reads `process.env`.
+- It hits a brand that passes one itself. By hand, per function:
+  - the desktop and extension test doors: `fixtureOnly(env)` becomes `fixtureOnly({ env })`;
+  - `@omega.js/desktop/lib/restart-manager/protocol`: `resolveSharedRoot(appData, env)` becomes `resolveSharedRoot(appData, { env })`, and `getInstalledAppPath(root, platform, env)` becomes `getInstalledAppPath(root, platform, { env })`;
+  - `@omega.js/web/deploy`: `deployPathPrefix(config, env, cwd)` becomes `deployPathPrefix(config, { env, cwd })`, and `targetPathPrefix(dir, env)` becomes `targetPathPrefix(dir, { env })`;
+  - the `/config` door of the backend, desktop and extension packages: `envPort(name, env)` becomes `envPort(name, { env })`, and `envPorts(env)` becomes `envPorts({ env })`.
+- A typed `--env` fails on every omega command, since it would replace the whole environment with one word. No command ever had that flag.
+
+## 2026-12-14: a Chrome Web Store publish needs your publisher ID ([#1279](https://github.com/omegajs-dev/omega/issues/1279))
+
+- The store's current API takes a publisher ID beside the item id. It lives at `targets.<name>.listings.chrome.publisher`, and it is public.
+- It hits every extension target that publishes to the Chrome Web Store. Until it is set, a publish skips Chrome, prints the manual step and still publishes to the other stores.
+- By hand: copy it from Publisher > Settings in the [Chrome developer dashboard](https://chrome.google.com/webstore/devconsole) into `config/omega.json5`, or run `npx omega manage --service publishing` at the brand root, which asks for it.
+
+## 2026-12-14: the ad unit classes take no document, and two email field ids are gone ([#1245](https://github.com/omegajs-dev/omega/issues/1245))
+
+- `VertUnit`, `PromoUnit` and `buildPromo` in `@omega.js/client/modules/verts.js` read the page off the instance (`omega.doc`). It hits only a brand that builds one itself: `omega.verts.mount()` is unchanged.
+- By hand: drop the document argument, `new VertUnit(omega, $el, options)`, `new PromoUnit(omega, $el, options, emit)` and `buildPromo(omega, maxPx, theme, size, width, source)`.
+- The ids `#newsletter-email` (the newsflash signup rail) and `#mobile-email` (the download page) are gone. By hand: a brand's own CSS or script selects `.newsletter-form [name="email"]` and `.mobile-email-form [name="email"]`.
+
 ## 2026-12-12: a stopped command answers the signal's code ([#1270](https://github.com/omegajs-dev/omega/issues/1270))
 
 - A stop now ends `omega dev` and `omega emulator` on the signal's exit code: 130 for a Ctrl+C, 143 for a SIGTERM, 129 for a closed terminal. Both exited 0 before.
@@ -98,6 +120,7 @@ input, not its implementation. The legacy repos stay read-only reference
 
 ## 2026-12-09: an extension boot test attaches the live service worker ([#975](https://github.com/omegajs-dev/omega/issues/975))
 
+- Write no `ctx.extension` call from this entry: `ctx` is gone, so take each suite straight to the [2026-12-11 shape](#2026-12-11-every-suite-takes-describe-and-test-definecases-and-expect-are-gone-1159).
 - `ctx.extension.swTarget` is gone from the boot layer. `await ctx.extension.worker()` attaches the extension's live service worker at the call and answers a CDP session on it, detached once the case reports. A worker gone for good rejects with `service worker for <id> is not active`.
 - It hits a brand whose own `test/boot/` suites read `ctx.extension.swTarget`. A brand with none has nothing to do.
 - By hand: replace `ctx.extension.swTarget.worker()` with `await ctx.extension.worker()`, and read through the session with `evaluateInWorker(session, ctx.extension.id, expression)` from `@omega.js/extension/test` in place of `worker.evaluate(fn)`; an expression that throws rejects with its own error text.
@@ -220,12 +243,16 @@ input, not its implementation. The legacy repos stay read-only reference
 
 ## 2026-10-12: a brand's e2e lane is `defineCases` suite files ([#984](https://github.com/Omega-JS-Stack/omega/issues/984))
 
+- Write no `defineCases` file from this entry: that form is gone, so take each suite straight to the [2026-12-11 shape](#2026-12-11-every-suite-takes-describe-and-test-definecases-and-expect-are-gone-1159).
+
 | Contract | Old form | New form | Manual migration step |
 |---|---|---|---|
 | A brand's own browser lane (`<brandRoot>/test/e2e/`) | ONE entry file, `test/e2e/run.js`, a script the brand-root `omega test` spawned as `node test/e2e/run.js` after the targets; a folder with no `run.js` was skipped in one line | Every `*.test.js` under `test/e2e/` is a `defineCases` suite the brand-root `omega test` runs in-process after the targets, on a bare run only, with a `test/e2e` row in the summary; a failing case fails the run like a target. A `run.js` there is ignored, and a folder with no suite file runs empty and green ([manager/brand.md](../manager/brand.md)) | Rename `test/e2e/run.js` to `test/e2e/<concern>.test.js` and make it `module.exports = defineCases({ type: 'suite', description, timeout: 300000, setup(ctx), cleanup(ctx), tests })` (`require('@omega.js/devkit/test/define-cases')`): `setup` skips on `OMEGA_SKIP_E2E=1` (`ctx.skip('OMEGA_SKIP_E2E=1')`), else builds the harness on `ctx.state` and awaits `boot()`, plus the browser and page; `cleanup` awaits `teardown()` when the harness was built. Each `harness.step(name, fn)` becomes a case `{ name, async run(ctx) { ... } }` in the same order, reading what the steps shared from `ctx.state`. Drop the `try`/`finally`, `harness.exit()`, and any `package.json` script that ran `node test/e2e/run.js` |
 | `E2eHarness` (`@omega.js/devkit/test/e2e-harness`) | `boot()`, `launchBrowser()`, `preparePage(page)`, `step(name, fn)`, `failures`, `teardown()`, `exit()`, and a `steps.log` of `PASS` / `FAIL` lines in `test/e2e/.logs/` | `boot()` (rejects naming the leg that failed), `launchBrowser()`, `capturePageConsole(page)`, `preparePage(page)` and `teardown()`; `step`, `failures`, `exit` and `stepsLog` are gone, and no `steps.log` is written. A case's verdict is its line in the run's log (`logs/test.log` at the brand root); `test/e2e/.logs/` keeps `emulator.log`, `dev.log` and `page.log` ([devkit/index.md](../devkit/index.md)) | Move each step body into its case; a script that read `steps.log` greps the run log for `✗` instead |
 
 ## 2026-10-11: desktop and extension boot suites take `run(ctx)` ([#984](https://github.com/Omega-JS-Stack/omega/issues/984))
+
+- Write no `run(ctx)` case from this entry: `defineCases` and its cases are gone, so take each suite straight to the [2026-12-11 shape](#2026-12-11-every-suite-takes-describe-and-test-definecases-and-expect-are-gone-1159).
 
 | Contract | Old form | New form | Manual migration step |
 |---|---|---|---|
@@ -236,14 +263,18 @@ input, not its implementation. The legacy repos stay read-only reference
 
 ## 2026-10-05: web suites are `defineCases` files ([#984](https://github.com/Omega-JS-Stack/omega/issues/984))
 
+- Write no `defineCases` file from this entry: that form is gone, so take each suite straight to the [2026-12-11 shape](#2026-12-11-every-suite-takes-describe-and-test-definecases-and-expect-are-gone-1159).
+
 | Contract | Old form | New form | Manual migration step |
 |---|---|---|---|
 | A web suite (`targets/<web>/test/**/*.test.js`) | A plain `node --test` file: `const test = require('node:test')`, `const assert = require('node:assert')` (or `node:assert/strict`), `test('name', () => { assert.ok(x); })`, run by `node --test` after the build and smoke checks | A `defineCases` file run by devkit's case runner, each file in its own process: `const { defineCases } = require('@omega.js/web/test')`, `module.exports = defineCases({ type: 'group', description, tests: [{ name, run: (ctx) => { ctx.expect(x).toBeTruthy(); } }] })`. `node:test` and `node:assert` are gone from every web suite ([web/test-framework.md](../web/test-framework.md#writing-consumer-tests)) | Convert each `test/**/*.test.js` by hand: swap the two requires for `const { defineCases } = require('@omega.js/web/test')`; make each `test('name', fn)` a case `{ name, run: (ctx) => { ... } }` in one `defineCases` group (a `describe` name joins the case name); move a `before`/`after` hook to the group's `setup`/`cleanup`, and a `beforeEach`/`afterEach` body into each case, its teardown as `ctx.after(fn)`; turn each `assert.*` into its `ctx.expect` matcher, as the 2026-10-03 backend entry maps them, with `equal`/`strictEqual` to `toBe` and `deepEqual`/`deepStrictEqual` to the strict `toEqual`. A helper outside a case asserts with the file-level `expect`, so that file requires `{ defineCases, expect }`. A case that fails under the strict matchers is fixed in its expectation, never with a looser matcher |
 | The smoke checks | Inline in the verb: one failed check threw `Smoke checks failed` and ended the run before the project suites | Five cases of one `smoke` group, run first, in the same Results block as your suites; a failed case stops no other case, and your suites still run | None |
-| A web path target (`npx omega test pages`) | A shell prefix glob: `test/<path>*` for the project, `test/<path>*.test.js` for the framework | The runner's contains match on each suite's root-relative path; it narrows the smoke suite too, so `npx omega test build/notes` runs that suite alone, with no smoke case ([web/test-framework.md](../web/test-framework.md#scope-grammar)) | A target that now selects more than you meant takes a longer path to narrow; `npx omega test smoke` runs the smoke cases alone |
+| A web path target (`npx omega test pages`) | A shell prefix glob: `test/<path>*` for the project, `test/<path>*.test.js` for the framework | The runner's contains match on each suite's root-relative path; it narrows the smoke suite too, so `npx omega test build/notes` runs that suite alone, with no smoke case ([web/test-framework.md](../web/test-framework.md#running-tests)) | A target that now selects more than you meant takes a longer path to narrow; `npx omega test smoke` runs the smoke cases alone |
 | `npx omega test` flags on web | None of its own: every flag went to the build | `--filter`, `--layer` (`build`, web's one layer), `--extended` and `--reporter=pretty\|json` ride to the runner as on backend; web refuses every `--lane`, since it owns no lane; every other flag still reaches the build | None |
 
 ## 2026-10-03: backend suites assert with expect ([#984](https://github.com/Omega-JS-Stack/omega/issues/984))
+
+- Write no `expect` check from this entry: `defineCases` and `expect` are gone, so take each suite straight to the [2026-12-11 shape](#2026-12-11-every-suite-takes-describe-and-test-definecases-and-expect-are-gone-1159).
 
 | Contract | Old form | New form | Manual migration step |
 |---|---|---|---|
@@ -254,6 +285,8 @@ input, not its implementation. The legacy repos stay read-only reference
 | How the backend test host boots the instance | `OMEGA_TEST_RUNNER` in the runner's env made `initialize()` skip the Firebase init, the function wiring, the server and Sentry | `initialize({ runnerHost: true })`, a boolean option (default `false`); no env name ([backend/index.md](../backend/index.md#the-consumer-entry)) | Code that set `OMEGA_TEST_RUNNER` to boot the instance as a test host passes `initialize({ runnerHost: true })`. A brand that only runs `npx omega test` needs nothing |
 
 ## 2026-10-02: one name says a test run is on ([#931](https://github.com/Omega-JS-Stack/omega/issues/931))
+
+- Write no `defineCases` file from this entry: that form is gone, so take each suite straight to the [2026-12-11 shape](#2026-12-11-every-suite-takes-describe-and-test-definecases-and-expect-are-gone-1159).
 
 | Contract | Old form | New form | Manual migration step |
 |---|---|---|---|
@@ -350,6 +383,8 @@ input, not its implementation. The legacy repos stay read-only reference
 
 `@omega.js/backend` and `@omega.js/mcp-router` declare an `exports` map in the siblings' shape, so a path the map does not name throws `ERR_PACKAGE_PATH_NOT_EXPORTED`. The backend's doors are `.`, `./test`, `./config`, `./lib/email-constants`, `./lib/mcp-utils`, `./cli`, `./ensure-target`, `./migrate` and `./package.json`; any other deep require moves to its door (`dist/mcp/utils.js` is `./lib/mcp-utils`).
 
+- Write no `defineCases` file from this entry: that form is gone, so take each suite straight to the [2026-12-11 shape](#2026-12-11-every-suite-takes-describe-and-test-definecases-and-expect-are-gone-1159).
+
 | Contract | Old form | New form | Manual migration step |
 |---|---|---|---|
 | A backend case file's `defineCases` | `const defineCases = require('@omega.js/backend/dist/vendor/devkit/test/define-cases.js');` | `const { defineCases } = require('@omega.js/backend/test');`, the public test API, the door desktop and extension have | Rewrite that line in every file under the target's `test/`, the three scaffolded `test/unit/` skeletons included (they are copied once, so the new form reaches only a new project) |
@@ -370,6 +405,8 @@ Every framework-written file holding framework lines and your lines speaks the o
 | A web target's `.gitattributes` | Unmarked, written once and never healed | Marker-merged like `.gitignore`: the translation-cache line under Default, your lines under Custom; the next verb converges the old file | None |
 
 ## 2026-09-27: one dev verb on every framework, one test entry on the backend ([#983](https://github.com/Omega-JS-Stack/omega/issues/983))
+
+- Write no `defineCases` file from this entry: that form is gone, so take each suite straight to the [2026-12-11 shape](#2026-12-11-every-suite-takes-describe-and-test-definecases-and-expect-are-gone-1159).
 
 | Contract | Old form | New form | Manual migration step |
 |---|---|---|---|
@@ -422,6 +459,8 @@ Every framework-written file holding framework lines and your lines speaks the o
 | A framework verb the manager has no command for | Run inside the target that owns it (`cd targets/web && npx omega translate`) | Passed through from the brand root: `npx omega translate --target=web`, every arg after the verb forwarded as typed; a single-target verb (`launch`, `emulator`, `firestore:get`, ...) needs exactly one `--target=` | Add the picker at the brand root ([../manager/brand.md](../manager/brand.md) § Verbs lists every verb) |
 
 ## 2026-09-25: one runtime shape on every package ([#945](https://github.com/Omega-JS-Stack/omega/issues/945))
+
+- Write no `inspect` body from this entry: it and `expect` are gone, so take each desktop suite straight to the [2026-12-11 shape](#2026-12-11-every-suite-takes-describe-and-test-definecases-and-expect-are-gone-1159).
 
 Every package's default export is ONE ready-made instance, `omega`, and a consumer never
 writes `new`. `initialize(options)` returns that instance on every surface; on the async
@@ -803,7 +842,7 @@ Full contract: [config.md](config.md#the-repo-block-and-the-repos-it-derives-883
 
 | Contract | Old form | New form | Manual migration step |
 |---|---|---|---|
-| Package + entries | `require('electron-manager/main' \| '/preload' \| '/renderer' \| '/gulp')` (the scaffold README named a `/test/assert` entry the package never exported) | `require('@omega.js/desktop/main' \| '/preload' \| '/renderer' \| '/gulp')`; no assert entry: a test's `run`/`inspect` receives `expect` on its context ([#812](https://github.com/Omega-JS-Stack/omega/issues/812)) | Swap the dependency and every require path in `src/main.js`, `src/preload.js`, the renderer components, and `gulpfile.js`; in the test files, drop the assert require and use `ctx.expect` |
+| Package + entries | `require('electron-manager/main' \| '/preload' \| '/renderer' \| '/gulp')` (the scaffold README named a `/test/assert` entry the package never exported) | `require('@omega.js/desktop/main' \| '/preload' \| '/renderer' \| '/gulp')`; no assert entry: a suite checks with Node's own `node:assert/strict` | Swap the dependency and every require path in `src/main.js`, `src/preload.js`, the renderer components, and `gulpfile.js`; in the test files, require `node:assert/strict` in place of the assert entry, and take `describe` and `test` from `@omega.js/desktop/test` ([the 2026-12-11 shape](#2026-12-11-every-suite-takes-describe-and-test-definecases-and-expect-are-gone-1159)) |
 | CLI | `em` / `electron-manager` / `mgr` bins | `omega` / `omg` / `mgr` | Replace the bin name in npm scripts and workflows |
 | Config | `config/electron-manager.json` | `config/omega.json5` | Key-by-key table in [config.md](config.md#electron-manager-configelectron-managerjson--configomegajson5--done-checkpoint-18) — note the per-OS move: `targets.mac` / `.win` / `.linux` → `targets.desktop.platforms.mac` / `.win` / `.linux` |
 | Apple signing material | The legacy company store, `omega-manager/.output/_shared/certificates/apple/` (one set for every brand, on one machine) | The TWO-tier signing tree ([#892](https://github.com/Omega-JS-Stack/omega/issues/892)): `<company brand>/company/.omega/certificates/apple/` read FIRST, the brand's own `.omega/certificates/apple/` second, and every WRITE into the company tree when the brand names a company. The layout is byte-for-byte the legacy one | **By hand, once**: copy `AuthKey_*.p8`, `certificates/*.cer` and `csr/*/{private.key,request.csr}` from the legacy store into the company tree, skipping `_backups` and the legacy `.p12` files (the walk re-exports those with the password it mints). The `csr/*/private.key` half is the load-bearing one: without it the walk ERRORS per type instead of minting a second certificate over a valid one. Step 5 of the [migration playbook](../manager/migration.md) |
@@ -826,7 +865,7 @@ Full contract: [config.md](config.md#the-repo-block-and-the-repos-it-derives-883
 
 | Contract | Old form | New form | Manual migration step |
 |---|---|---|---|
-| Package + entries | `require('browser-extension-manager/build')` (the scaffold README named a `/test/assert` entry the package never exported) | `import build from '@omega.js/extension/build'` in each hook, an ES module ([the 2026-11-12 section](#2026-11-12-handlers-hooks-and-integrations-are-es-modules-962)); no assert entry: a test's `run`/`inspect` receives `expect` on its context ([#812](https://github.com/Omega-JS-Stack/omega/issues/812)) | Swap the dependency; in `hooks/build/pre.js` and `hooks/build/post.js` the require becomes `import build from '@omega.js/extension/build'` and `module.exports =` becomes `export default`; swap the require path in `gulpfile.js`; in the tests, drop the assert require and use `ctx.expect` |
+| Package + entries | `require('browser-extension-manager/build')` (the scaffold README named a `/test/assert` entry the package never exported) | `import build from '@omega.js/extension/build'` in each hook, an ES module ([the 2026-11-12 section](#2026-11-12-handlers-hooks-and-integrations-are-es-modules-962)); no assert entry: a suite checks with Node's own `node:assert/strict` | Swap the dependency; in `hooks/build/pre.js` and `hooks/build/post.js` the require becomes `import build from '@omega.js/extension/build'` and `module.exports =` becomes `export default`; swap the require path in `gulpfile.js`; in the tests, require `node:assert/strict` in place of the assert entry, and take `describe` and `test` from `@omega.js/extension/test` ([the 2026-12-11 shape](#2026-12-11-every-suite-takes-describe-and-test-definecases-and-expect-are-gone-1159)) |
 | CLI | `xm` / `bxm` / `ext` / `browser-extension-manager` / `mgr` bins | `omega` / `omg` / `mgr` | Replace the bin name in npm scripts and workflows |
 | Config | `config/browser-extension-manager.json` | `config/omega.json5` (`targets.extension: {}` — key presence enables the target) | Key-by-key table in [config.md](config.md#browser-extension-manager-configbrowser-extension-managerjson--configomegajson5--done-checkpoint-20) |
 | Analytics secret | `analytics.providers.google.secret` in the config file | `.env` → `GOOGLE_ANALYTICS_SECRET` (the loader hard-fails secret-shaped config keys) | Move the value to `.env`; the build snapshot bakes it exactly as before |

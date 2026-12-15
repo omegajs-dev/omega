@@ -1,7 +1,8 @@
 // Main-process tests for lib/auth-flow.js: the openAuthFlow() sign-in round trip.
 // The dev loopback listener is REAL (http server on 127.0.0.1, real GETs simulate the
-// browser's redirect back); only the pieces that would leave the machine are stubbed
-// (shell.openExternal, auth.handleToken, windows.get's show/focus surface).
+// browser's redirect back) and so is the window it surfaces. Two pieces are stubbed:
+// shell.openExternal would open the developer's own browser, and auth.handleToken
+// signs in against the auth emulator, which the e2e desktop lane drives.
 
 const http = require('http');
 const assert = require('node:assert/strict');
@@ -18,7 +19,7 @@ function get(url) {
   });
 }
 
-// Stub the externals for one test body. Returns { opened, tokens, shown, restore }.
+// Stub the externals for one test body. Returns { opened, tokens, restore }.
 // The baked `dev` block is staged too: getWebsiteUrl() answers from the dev map a
 // build bakes, and the harness's src/defaults config has no build behind it.
 function stubExternals(omega) {
@@ -26,23 +27,18 @@ function stubExternals(omega) {
   const { CLASSIC_PORTS } = require('../../../dist/vendor/config/index.js');
   const opened = [];
   const tokens = [];
-  const shown = [];
   const origOpen = electron.shell.openExternal;
   const origHandle = omega.auth.handleToken;
-  const origShow = omega.windows.show;
   const origDev = omega.config.dev;
   electron.shell.openExternal = async (url) => { opened.push(url); };
   omega.auth.handleToken = (t) => { tokens.push(t); };
-  omega.windows.show = (name) => { shown.push(name); };
   omega.config.dev = { ports: { ...CLASSIC_PORTS } };
   return {
     opened,
     tokens,
-    shown,
     restore() {
       electron.shell.openExternal = origOpen;
       omega.auth.handleToken = origHandle;
-      omega.windows.show = origShow;
       if (origDev !== undefined) omega.config.dev = origDev; else delete omega.config.dev;
       omega.authFlow.cancel();
     },
@@ -97,25 +93,28 @@ describe('auth-flow (main)', () => {
 
     test('valid browser return: 200 page, token → handleToken, listener torn down, app surfaced', step(async () => {
       const stubs = stubExternals(omega);
+      const win = await omega.windows.create('main', { show: false });
       try {
         const { port } = await omega.openAuthFlow();
         const nonce = omega.authFlow._pending.nonce;
+        const hidden = !win.isVisible();
 
         const res = await get(`http://127.0.0.1:${port}/auth/token?authToken=TOK-1&state=${nonce}`);
-        const returned = { status: res.status, body: res.body, tokens: [...stubs.tokens], shown: [...stubs.shown] };
+        const returned = { status: res.status, body: res.body, tokens: [...stubs.tokens], surfaced: [hidden, win.isVisible()] };
 
         // One-shot: the listener is gone.
         const pending = omega.authFlow._pending;
         const refused = await refusedAt(`http://127.0.0.1:${port}/auth/token?authToken=x&state=${nonce}`);
         return { returned, pending, refused };
       } finally {
+        win.destroy();
         stubs.restore();
       }
     }), ({ returned, pending, refused }) => {
       assert.strictEqual(returned.status, 200);
       assert.match(returned.body, /Signed in/);
       assert.deepStrictEqual(returned.tokens, ['TOK-1']);
-      assert.deepStrictEqual(returned.shown, ['main']);
+      assert.deepStrictEqual(returned.surfaced, [true, true]);
       assert.strictEqual(pending, null);
       assert.strictEqual(refused, true);
     });

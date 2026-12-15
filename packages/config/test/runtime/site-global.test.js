@@ -250,6 +250,20 @@ describe('site-global', () => {
     assert.strictEqual(site.targets.extension.listings.firefox.url, 'https://addons.mozilla.org/x');
   });
 
+  test('what the publish addresses a store with never reaches the site', () => {
+    const site = toSiteGlobal({
+      brand: { id: 'acme' },
+      targets: {
+        extension: { type: 'extension',
+          listings: { chrome: { id: 'chrome-item-id', publisher: 'chrome-publisher-id', url: 'https://store/x', state: 'live' } },
+        },
+      },
+    });
+
+    assert.deepStrictEqual(site.targets.extension.listings, { chrome: { url: 'https://store/x', state: 'live' } });
+    assert.doesNotMatch(JSON.stringify(site), /chrome-publisher-id|chrome-item-id/);
+  });
+
   // ── the curated view is the ONE home: no derived page maps ──
   test('the site data carries NO download or extension page map — site.targets is the only home', () => {
     const site = toSiteGlobal({

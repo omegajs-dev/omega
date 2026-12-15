@@ -1,12 +1,9 @@
-// Protocol — single-instance lock + custom URL scheme registration.
+// Protocol: single-instance lock + custom URL scheme registration.
 //
-// Two responsibilities:
-//   1. Acquire the OS-level single-instance lock so only one copy of the app runs at a time.
-//      If the lock is lost, the user already had the app open — the OS forwarded our argv
-//      to that instance via the second-instance event (handled by lib/deep-link.js).
-//   2. Register `<brand.id>://` URLs with the OS so the system routes them to this app.
-//      On macOS this also enables the open-url event. The scheme is always brand.id —
-//      no config knob.
+//   1. The OS-level lock, so one copy of the app runs at a time. Losing it means the app
+//      is already open, and the OS hands our argv to that copy's second-instance event
+//      (handled by lib/deep-link.js).
+//   2. `<brand.id>://` URLs, routed to this app. The scheme is always brand.id, no config knob.
 
 const path = require('path');
 const jetpack = require('fs-jetpack');

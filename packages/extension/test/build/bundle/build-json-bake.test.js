@@ -11,7 +11,7 @@ const path = require('path');
 const fs   = require('fs');
 const vm   = require('vm');
 const assert = require('node:assert/strict');
-const { describe, test, steps, withEnv, mkTmp } = require('@omega.js/extension/test');
+const { describe, test, steps, ownEnv, mkTmp } = require('@omega.js/extension/test');
 const { writeJson } = require('../../../dist/vendor/devkit/write-json.js');
 const { SRC, stageProject, inProject } = require('../../../dist/test/utils/package-project.js');
 
@@ -58,39 +58,35 @@ describe('OMEGA_BUILD_JSON bake: composed once, carried by every emitted bundle'
         'src/assets/js/components/popup/index.js': PROBE_ENTRY,
       },
     });
-    try {
-      await inProject(tmp, async (task) => {
-        const failure = await new Promise((resolve) => task.bundleTask(resolve));
-        assert.strictEqual(failure, undefined);
+    await inProject(tmp, async (task) => {
+      const failure = await new Promise((resolve) => task.bundleTask(resolve));
+      assert.strictEqual(failure, undefined);
 
-        // ONE file, at the root a page's `/build.js` and the worker's
-        // importScripts both resolve against.
-        const loader = path.join(tmp, 'dist', 'build.js');
-        assert.strictEqual(fs.existsSync(loader), true);
-        assert.strictEqual(readBakedBuildJson(loader).config.brand.id, 'staged');
+      // ONE file, at the root a page's `/build.js` and the worker's
+      // importScripts both resolve against.
+      const loader = path.join(tmp, 'dist', 'build.js');
+      assert.strictEqual(fs.existsSync(loader), true);
+      assert.strictEqual(readBakedBuildJson(loader).config.brand.id, 'staged');
 
-        for (const name of ['background', 'popup']) {
-          const emitted = path.join(tmp, 'dist', 'assets', 'js', 'components', `${name}.bundle.js`);
-          assert.strictEqual(fs.existsSync(emitted), true);
+      for (const name of ['background', 'popup']) {
+        const emitted = path.join(tmp, 'dist', 'assets', 'js', 'components', `${name}.bundle.js`);
+        assert.strictEqual(fs.existsSync(emitted), true);
 
-          // Loaded the way the artifact loads it: build.js first, then the
-          // bundle. `self` and `globalThis` both answer, the two names the
-          // service worker and every page context read.
-          const ran = runBundleFile(emitted, { loader });
-          assert.strictEqual(ran.__fromGlobal, 'staged');
-          assert.strictEqual(ran.__fromSelf, 'staged');
+        // Loaded the way the artifact loads it: build.js first, then the
+        // bundle. `self` and `globalThis` both answer, the two names the
+        // service worker and every page context read.
+        const ran = runBundleFile(emitted, { loader });
+        assert.strictEqual(ran.__fromGlobal, 'staged');
+        assert.strictEqual(ran.__fromSelf, 'staged');
 
-          // With no build.js loaded, the bundle has nothing: no banner, no
-          // define, no second copy of the config in the file a store reads.
-          const alone = runBundleFile(emitted);
-          assert.strictEqual(alone.__fromGlobal, null);
-          assert.strictEqual(alone.__fromSelf, null);
-          assert.strictEqual(fs.readFileSync(emitted, 'utf8').includes('OMEGA_BUILD_JSON = {'), false);
-        }
-      }, TASK_PATH);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+        // With no build.js loaded, the bundle has nothing: no banner, no
+        // define, no second copy of the config in the file a store reads.
+        const alone = runBundleFile(emitted);
+        assert.strictEqual(alone.__fromGlobal, null);
+        assert.strictEqual(alone.__fromSelf, null);
+        assert.strictEqual(fs.readFileSync(emitted, 'utf8').includes('OMEGA_BUILD_JSON = {'), false);
+      }
+    }, TASK_PATH);
   }));
 
   // The boot lane proves a BROWSER resolves the snapshot against the checked-in
@@ -123,54 +119,42 @@ describe('OMEGA_BUILD_JSON bake: composed once, carried by every emitted bundle'
             targets: { extension: { type: 'extension' } },
           }`,
     });
-    try {
-      await inProject(tmp, async (task) => {
-        const buildJson = await task.composeBuildJson();
+    await inProject(tmp, async (task) => {
+      const buildJson = await task.composeBuildJson();
 
-        assert.strictEqual(buildJson.config.cloud.config.apiKey, 'AIza-staged');
-        assert.strictEqual(buildJson.config.cloud.config.projectId, 'demo-staged');
-        // Without it the service worker's Firebase auth never initializes.
-        // `cloud.config` is the CANONICAL home @omega.js/client boots from,
-        // so the bake mirrors it into no `firebase` blob.
-        assert.strictEqual(buildJson.config.firebase, undefined);
-      }, TASK_PATH);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+      assert.strictEqual(buildJson.config.cloud.config.apiKey, 'AIza-staged');
+      assert.strictEqual(buildJson.config.cloud.config.projectId, 'demo-staged');
+      // Without it the service worker's Firebase auth never initializes.
+      // `cloud.config` is the CANONICAL home @omega.js/client boots from,
+      // so the bake mirrors it into no `firebase` blob.
+      assert.strictEqual(buildJson.config.firebase, undefined);
+    }, TASK_PATH);
   }));
 
   test('the snapshot records the build\'s license verdict, outside the client config', step(async () => {
     const tmp = stageProject({
       config: `{ brand: { id: 'staged', name: 'Staged' }, targets: { extension: { type: 'extension' } } }`,
     });
-    try {
-      await inProject(tmp, async (task) => {
-        const buildJson = await task.composeBuildJson();
+    await inProject(tmp, async (task) => {
+      const buildJson = await task.composeBuildJson();
 
-        // A test run is not a production build, so it never phones home:
-        // keyless is what an unlicensed artifact records.
-        assert.deepStrictEqual(buildJson.license, { status: 'keyless', payments: 'gated', attribution: 'shown' });
-        // A fact about the BUILD: the client contract is untouched.
-        assert.strictEqual(buildJson.config.license, undefined);
-      }, TASK_PATH);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+      // A test run is not a production build, so it never phones home:
+      // keyless is what an unlicensed artifact records.
+      assert.deepStrictEqual(buildJson.license, { status: 'keyless', payments: 'gated', attribution: 'shown' });
+      // A fact about the BUILD: the client contract is untouched.
+      assert.strictEqual(buildJson.config.license, undefined);
+    }, TASK_PATH);
   }));
 
   test('a brand that declares no cloud bakes no cloud at all', step(async () => {
     const tmp = stageProject({});
-    try {
-      await inProject(tmp, async (task) => {
-        const buildJson = await task.composeBuildJson();
-        // An absent section is absent, never an empty blob the client has
-        // to tell apart from a real one.
-        assert.strictEqual(buildJson.config.cloud, undefined);
-        assert.strictEqual(buildJson.config.firebase, undefined);
-      }, TASK_PATH);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    await inProject(tmp, async (task) => {
+      const buildJson = await task.composeBuildJson();
+      // An absent section is absent, never an empty blob the client has
+      // to tell apart from a real one.
+      assert.strictEqual(buildJson.config.cloud, undefined);
+      assert.strictEqual(buildJson.config.firebase, undefined);
+    }, TASK_PATH);
   }));
 
   // The wrapper and the subset are the SAME on every browser surface: one
@@ -179,19 +163,15 @@ describe('OMEGA_BUILD_JSON bake: composed once, carried by every emitted bundle'
     const tmp = stageProject({
       config: `{ brand: { id: 'staged', name: 'Staged' }, targets: { extension: { type: 'extension' } } }`,
     });
-    try {
-      await inProject(tmp, async (task) => {
-        const buildJson = await task.composeBuildJson();
+    await inProject(tmp, async (task) => {
+      const buildJson = await task.composeBuildJson();
 
-        assert.deepStrictEqual(Object.keys(buildJson).sort(), ['builtAt', 'config', 'license', 'mode', 'package']);
-        assert.strictEqual(buildJson.package.name, 'staged-ext');
-        assert.strictEqual(buildJson.package.version, '3.1.4');
-        assert.strictEqual(buildJson.mode.environment, 'testing');
-        assert.strictEqual(typeof buildJson.builtAt, 'string');
-      }, TASK_PATH);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+      assert.deepStrictEqual(Object.keys(buildJson).sort(), ['builtAt', 'config', 'license', 'mode', 'package']);
+      assert.strictEqual(buildJson.package.name, 'staged-ext');
+      assert.strictEqual(buildJson.package.version, '3.1.4');
+      assert.strictEqual(buildJson.mode.environment, 'testing');
+      assert.strictEqual(typeof buildJson.builtAt, 'string');
+    }, TASK_PATH);
   }));
 
   test('the snapshot carries the client sections and NO credential section', step(async () => {
@@ -207,32 +187,28 @@ describe('OMEGA_BUILD_JSON bake: composed once, carried by every emitted bundle'
             targets: { extension: { type: 'extension', listings: { chrome: { id: 'abcdefghijklmnopqrstuvwxyzabcdef' } } } },
           }`,
     });
-    try {
-      await inProject(tmp, async (task) => {
-        const config = (await task.composeBuildJson()).config;
+    await inProject(tmp, async (task) => {
+      const config = (await task.composeBuildJson()).config;
 
-        assert.strictEqual(config.brand.id, 'staged');
-        assert.strictEqual(config.theme.id, 'classy');
-        assert.strictEqual(config.analytics.providers.google.id, 'G-STAGED');
-        assert.strictEqual(config.listings.chrome.id, 'abcdefghijklmnopqrstuvwxyzabcdef');
-        // The build facts every surface spells the same way
-        assert.strictEqual(config.runtime, 'browser-extension');
-        assert.strictEqual(config.version, '3.1.4');
-        assert.strictEqual(typeof config.buildTime, 'number');
-        // The live-reload port rides the local stack's own map
-        assert.ok(config.dev.liveReloadPort > (0));
-        assert.strictEqual(config.omega, undefined);
+      assert.strictEqual(config.brand.id, 'staged');
+      assert.strictEqual(config.theme.id, 'classy');
+      assert.strictEqual(config.analytics.providers.google.id, 'G-STAGED');
+      assert.strictEqual(config.listings.chrome.id, 'abcdefghijklmnopqrstuvwxyzabcdef');
+      // The build facts every surface spells the same way
+      assert.strictEqual(config.runtime, 'browser-extension');
+      assert.strictEqual(config.version, '3.1.4');
+      assert.strictEqual(typeof config.buildTime, 'number');
+      // The live-reload port rides the local stack's own map
+      assert.ok(config.dev.liveReloadPort > (0));
+      assert.strictEqual(config.omega, undefined);
 
-        // A store artifact is public: nothing that provisions the brand
-        // rides in it.
-        assert.strictEqual(config.certificates, undefined);
-        assert.strictEqual(config.account, undefined);
-        assert.strictEqual(config.repo, undefined);
-        assert.strictEqual(config.cloud.billingAccount, undefined);
-      }, TASK_PATH);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+      // A store artifact is public: nothing that provisions the brand
+      // rides in it.
+      assert.strictEqual(config.certificates, undefined);
+      assert.strictEqual(config.account, undefined);
+      assert.strictEqual(config.repo, undefined);
+      assert.strictEqual(config.cloud.billingAccount, undefined);
+    }, TASK_PATH);
   }));
 
   test('the Measurement Protocol secret is baked AFTER the subset gate, the one sanctioned .env value', step(async () => {
@@ -243,20 +219,16 @@ describe('OMEGA_BUILD_JSON bake: composed once, carried by every emitted bundle'
             targets: { extension: { type: 'extension' } },
           }`,
     });
-    try {
-      await withEnv({ GOOGLE_ANALYTICS_SECRET: 'mp-secret' }, () => inProject(tmp, async (task) => {
-        const config = (await task.composeBuildJson()).config;
+    await inProject(tmp, async (task) => {
+      const config = (await task.composeBuildJson()).config;
 
-        // publicAtRest (docs/shared/config.md): the SW sends Measurement
-        // Protocol events itself, so this one value is sanctioned into the
-        // artifact. It never travels through clientConfig, which refuses
-        // secret-shaped keys outright.
-        assert.strictEqual(config.analytics.providers.google.id, 'G-STAGED');
-        assert.strictEqual(config.analytics.providers.google.secret, 'mp-secret');
-      }, TASK_PATH));
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+      // publicAtRest (docs/shared/config.md): the SW sends Measurement
+      // Protocol events itself, so this one value is sanctioned into the
+      // artifact. It never travels through clientConfig, which refuses
+      // secret-shaped keys outright.
+      assert.strictEqual(config.analytics.providers.google.id, 'G-STAGED');
+      assert.strictEqual(config.analytics.providers.google.secret, 'mp-secret');
+    }, TASK_PATH, { env: ownEnv({ GOOGLE_ANALYTICS_SECRET: 'mp-secret' }) });
   }));
 
   test('the bake carries the sibling backend\'s resolved emulator ports, and never in production', step(async () => {
@@ -280,16 +252,17 @@ describe('OMEGA_BUILD_JSON bake: composed once, carried by every emitted bundle'
     fs.mkdirSync(app, { recursive: true });
     fs.writeFileSync(path.join(app, 'package.json'), `{ "name": "staged-ext", "version": "3.1.4" }`);
 
-    // OMEGA_ENVIRONMENT is the ONE environment input and build.js WRITES it at
-    // load from the lane, so each simulated lane clears it, or the first lane's
-    // word outlives the case. OMEGA_LICENSE_KEY is cleared because a production
+    // OMEGA_ENVIRONMENT is the ONE environment input and wins in a dev boot, so
+    // each simulated lane clears the run's own. OMEGA_LICENSE_KEY is cleared because a production
     // bake runs the license check: the suite stays offline with a real key exported.
-    const bake = (mode) => withEnv({
-      OMEGA_ENVIRONMENT: undefined,
-      OMEGA_BUILD_MODE: mode === 'production' ? 'true' : undefined,
-      NODE_ENV: undefined,
-      OMEGA_LICENSE_KEY: undefined,
-    }, () => inProject(app, async (task) => (await task.composeBuildJson()).config, TASK_PATH));
+    const bake = (mode) => inProject(app, async (task) => (await task.composeBuildJson()).config, TASK_PATH, {
+      env: ownEnv({
+        OMEGA_ENVIRONMENT: undefined,
+        OMEGA_BUILD_MODE: mode === 'production' ? 'true' : undefined,
+        NODE_ENV: undefined,
+        OMEGA_LICENSE_KEY: undefined,
+      }),
+    });
 
     const dev = await bake('development');
     assert.strictEqual(dev.dev.ports.auth, 9100);

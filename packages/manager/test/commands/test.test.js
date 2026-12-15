@@ -5,18 +5,18 @@
  * aggregation are asserted from what actually got spawned.
  */
 const {
-  describe, test, mkTmp, writeTree, writeLinkedTree, marked, totals, start, runOk, alive, withEnv, verbEnv, askUntilEnded, SPAWN_TIMEOUT,
+  describe, test, mkTmp, writeTree, writeLinkedTree, marked, totals, start, runOk, alive, ownEnv, verbEnv, askUntilEnded, SPAWN_TIMEOUT,
 } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
-const { withoutCI } = require('@omega.js/devkit/test/without-ci');
+const { CI_FLAGS } = require('@omega.js/devkit/ci');
 const { FANOUT_ENV } = require('@omega.js/devkit/test/scope');
 const { kitBin, NO_MATCH_ENV, SUMMARY_ENV } = require('@omega.js/devkit/test/run-kit');
 
 // The end-to-end case's brand loads its config and runs a real web build: keep its brand off the real ~/.omega.
-require('@omega.js/devkit/test/temp-home');
+require('../lib/machine-floor.js');
 
 // The real web framework in this monorepo, linked into that brand as an install puts it.
 const WEB_PACKAGE = path.resolve(__dirname, '..', '..', '..', 'web');
@@ -293,7 +293,7 @@ async function runTestCommand(cwd, targets, flags = {}) {
   process.chdir(cwd);
   try {
     // The tee declines under a runner; the cases read logs/test.log on every machine.
-    return await withoutCI(() => testCommand({ _: ['test', ...targets], ...flags }));
+    return await testCommand({ _: ['test', ...targets], env: ownEnv(CI_FLAGS), ...flags });
   } finally {
     // The verb tees to <brandRoot>/logs/<verb>.log: release the writers
     // so the next case starts from an unpatched stdout.
@@ -384,14 +384,15 @@ describe('test-command', () => {
     // The signal is what lets a target tell "this brand root asked every target"
     // from "a human asked me": a filter that matches no case is a no-op there and a failure here.
     const { brand } = stageBrand();
-    await runTestCommand(brand, ['targets/web/test', 'targets/backend/test']);
+    const env = ownEnv(CI_FLAGS);
+    await runTestCommand(brand, ['targets/web/test', 'targets/backend/test'], { env });
 
     const calls = readCalls(brand);
     assert.strictEqual(calls.length, 2);
     for (const call of calls) {
       assert.strictEqual(call.fanout, '1', call.name);
     }
-    assert.strictEqual(process.env[FANOUT_ENV], undefined, 'the signal does not outlive the run');
+    assert.strictEqual(env[FANOUT_ENV], undefined, 'the signal does not outlive the run');
   });
 
   // ─── A typed path: read from the brand root, it picks the target ──────────────
@@ -728,7 +729,7 @@ describe('test-command', () => {
     const brand = customBrand({ red: { suites: { red: 'red case' } }, blue: { suites: { blue: 'blue case' } } });
     const outer = mkTmp('mgr-test-cmd-outer-');
     const files = { [NO_MATCH_ENV]: path.join(outer, 'no-match'), [SUMMARY_ENV]: path.join(outer, 'summary') };
-    await withEnv(files, () => runTestCommand(brand, [], { filter: 'red case' }));
+    await runTestCommand(brand, [], { filter: 'red case', env: { ...ownEnv(CI_FLAGS), ...files } });
 
     assert.strictEqual(fs.readFileSync(files[NO_MATCH_ENV], 'utf8'), '"red case"\n');
     const counts = fs.readFileSync(files[SUMMARY_ENV], 'utf8').trim().split('\n').map((line) => JSON.parse(line));

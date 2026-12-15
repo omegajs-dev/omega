@@ -19,6 +19,7 @@ const { loadConsumerTools } = require('../../dist/mcp/utils.js');
 const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const { bootOmega } = require('../lib/_boot-omega.js');
 const { settle, serveOnce } = require('../lib/_handler-cases.js');
+const { recordingResponse } = require('../lib/_route-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test, SPAWN_TIMEOUT, writeTree, escapeRegex, captureWrites } = require('@omega.js/backend/test');
 
@@ -61,21 +62,14 @@ function errorText(error) {
   return lines.join('\n');
 }
 
-// An admin route's payload, called directly; its answers land in `responses`
+// An admin route's payload, called directly on a real ctx; what it put on the wire lands in `sent`
 function adminCall(omega, data) {
-  const responses = [];
-  const ctx = {
-    omega,
-    log: () => {},
-    error: () => {},
-    setLogPrefix: () => {},
-    isProduction: () => false,
-    respond: (body, options) => responses.push({ body, code: options?.code || 200 }),
-  };
+  const res = recordingResponse();
+  const ctx = new Context(omega, { req: { method: 'POST', headers: {}, query: {}, body: {} }, res });
 
   return {
-    responses,
-    payload: { ctx, omega, user: { authenticated: true, roles: { admin: true } }, data, analytics: { event: () => {} } },
+    sent: res.sent,
+    payload: { ctx, omega, user: { authenticated: true, roles: { admin: true } }, data, analytics: ctx.analytics },
   };
 }
 
@@ -212,20 +206,21 @@ describe('The handler loaders: an ES module runs, a module.exports handler is re
       });
       `,
     });
-    const call = adminCall({}, { id: path.relative(CRON_DIR, path.join(dir, 'job')) });
+    const call = adminCall(makeOmega(), { id: path.relative(CRON_DIR, path.join(dir, 'job')) });
 
     await loadHandler(CRON_ROUTE)(call.payload);
 
-    assert.deepStrictEqual(call.responses, [{ body: { hasCtx: true, hasOmega: true, context: {} }, code: 200 }]);
+    assert.strictEqual(call.sent.code, 200);
+    assert.deepStrictEqual(call.sent.body, { hasCtx: true, hasOmega: true, context: {} });
   });
 
   test('admin-hook-route-fails-loudly-on-a-module-exports-hook-naming-the-file', async () => {
     const cwd = scratch({ 'old-hook.js': 'module.exports = async () => ({ ran: true });\n' });
-    const call = adminCall({ cwd }, { path: 'old-hook' });
+    const call = adminCall(makeOmega(cwd), { path: 'old-hook' });
 
     const outcome = await settle(loadHandler(HOOK_ROUTE)(call.payload));
 
-    assert.deepStrictEqual(call.responses, [], 'the route never answers "Hook not found"');
+    assert.strictEqual(call.sent.code, null, 'the route never answers "Hook not found"');
     assert.ok(errorText(outcome.rejected).includes(refusal(path.join(cwd, 'old-hook.js'))), errorText(outcome.rejected));
   });
 

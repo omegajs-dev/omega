@@ -6,15 +6,15 @@
  * attribution, and a backend line lands in Cloud Logging for the whole retention window,
  * so the resolve line and the count line name the account and the counter and nothing else.
  *
- * Plain-node unit test (no emulator, no network): the counter authenticates through the
- * ctx it is handed, so the document under test is the one this file supplies and the
- * assertions read the captured log output.
+ * The counter runs on a real request, signed in with the key on the document under test,
+ * which a project of the run's own on the emulator holds. The assertions read every line
+ * the request wrote, the sign-in's included.
  */
 
-const Usage = require('../../dist/omega/services/usage.js');
-const { User } = require('../../dist/omega/helpers/account.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { ownFirestore } = require('../lib/_own-firestore.js');
+const { ownOmega, ownContext } = require('../lib/_own-omega.js');
 
 // The leak fixture: a user document shaped the way ctx.authenticate() resolves one.
 const LEAKED_KEY = 'sk_test_fake_leak';
@@ -30,39 +30,22 @@ const USER_DOC = {
 
 /** One counter lifecycle: attach, consume, and every line it wrote. */
 async function captureUsage() {
-  const captured = [];
-  const record = (...args) => captured.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' '));
-
-  const omega = {
+  const { admin, read } = await ownFirestore({ docs: { [`users/${UID}`]: USER_DOC } });
+  const omega = ownOmega({
+    admin,
     config: {
       features: { requests: { name: 'API Requests', usage: { pace: false } } },
       payment: { products: [{ id: 'basic', features: { requests: 100 } }] },
     },
-    storage: () => ({ get: () => ({ value: () => ({}) }), set: () => ({ write: () => {} }) }),
-    firebase: {},
-  };
+  });
+  const req = { method: 'POST', headers: { authorization: `Bearer ${LEAKED_KEY}` }, query: {}, body: {} };
+  const { ctx, logs: captured } = ownContext(omega, { req });
 
-  const ctx = {
-    omega,
-    log: record,
-    warn: record,
-    error: record,
-    isDevelopment: () => true,
-    report: (e, opts) => {
-      const error = e instanceof Error ? e : new Error(e);
-      error.code = (opts || {}).code || 500;
-      return error;
-    },
-    authenticate: async () => new User(JSON.parse(JSON.stringify(USER_DOC))),
-    request: { data: {}, geolocation: { ip: '203.0.113.7' } },
-  };
-
-  const usage = new Usage(ctx).configure({ log: true });
-
-  // The write is the one thing that would need Firestore: the LINES are the subject
-  usage.write = async () => {};
+  const usage = ctx.usage.configure({ log: true });
 
   await usage.consume('requests', 1);
+
+  assert.strictEqual((await read(`users/${UID}`)).usage.requests.monthly, 5, 'the count reached Firestore, so the write\'s own line is among these');
 
   return { captured, usage };
 }

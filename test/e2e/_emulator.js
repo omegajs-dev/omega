@@ -8,13 +8,16 @@
 const path = require('path');
 const fs = require('fs');
 const { readPortsFile, isPortFree } = require('@omega.js/config');
+const { SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
 const { startChild, stopChild } = require('@omega.js/devkit/test/boot-child');
-const { EMULATOR_READY_MARKER } = require('@omega.js/devkit/test/e2e-harness');
+const { EMULATOR_READY_MARKER, EMULATOR_READY_TIMEOUT } = require('@omega.js/devkit/test/e2e-harness');
 
 const ROOT = path.join(__dirname, '..', '..');
 const PLAYGROUND_BACKEND = path.join(ROOT, 'brands', 'playground-omega', 'targets', 'backend');
 const MGR_BIN = path.join(ROOT, 'node_modules', '.bin', 'mgr');
-const READY_TIMEOUT = 240000;
+// The ceiling of the case that boots the emulator: past the boot's own limit and its
+// stop, so a slow boot fails with its log named and never as a bare case timeout.
+const EMULATOR_CASE_TIMEOUT = EMULATOR_READY_TIMEOUT + SPAWN_TIMEOUT;
 
 /**
  * The playground's Firebase project id, from its `.firebaserc`.
@@ -41,10 +44,9 @@ async function assertNoLivePlayground() {
  * @param {string} options.logDir - The suite's log dir; the emulator tees to `emulator.log` there.
  * @param {string[]} [options.args] - Flags after `mgr emulator` (`--no-https`, `--no-seed`).
  * @param {object} [options.env] - The child's environment (defaults to this process's).
- * @param {number} [options.timeout] - ms to wait for the ready marker.
  * @returns {Promise<{ child: object, ports: object }>} The child and the ports file it published.
  */
-async function startPlaygroundEmulator({ logDir, args = [], env, timeout = READY_TIMEOUT }) {
+async function startPlaygroundEmulator({ logDir, args = [], env }) {
   await assertNoLivePlayground();
 
   const { child, ready } = startChild({
@@ -54,7 +56,7 @@ async function startPlaygroundEmulator({ logDir, args = [], env, timeout = READY
     env,
     logFile: path.join(logDir, 'emulator.log'),
     marker: EMULATOR_READY_MARKER,
-    timeout,
+    timeout: EMULATOR_READY_TIMEOUT,
     relativeTo: ROOT,
   });
 
@@ -82,4 +84,6 @@ function stopPlaygroundEmulator(child) {
   return stopChild(child);
 }
 
-module.exports = { startPlaygroundEmulator, stopPlaygroundEmulator, assertNoLivePlayground, playgroundProjectId, PLAYGROUND_BACKEND };
+module.exports = {
+  startPlaygroundEmulator, stopPlaygroundEmulator, assertNoLivePlayground, playgroundProjectId, PLAYGROUND_BACKEND, EMULATOR_CASE_TIMEOUT,
+};

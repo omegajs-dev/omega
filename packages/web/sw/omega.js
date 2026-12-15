@@ -1,24 +1,14 @@
 /**
- * The OMEGA service worker: the master-service-worker successor.
- * `import omega from '@omega.js/web/service-worker'; await omega.initialize();`
- * Bundled (esbuild iife) from the consumer's src/service-worker.js entry
- * (or the packaged default) to dist root /service-worker.js.
+ * The OMEGA service worker, bundled from the consumer's src/service-worker.js (or
+ * the packaged default) to /service-worker.js.
  *
- * Config transport: the ONE build snapshot every OMEGA browser surface loads
- * (#743), `/build.js` (`self.OMEGA_BUILD_JSON = {…}`), imported synchronously
- * below, BEFORE the class reads it. The same file the pages load, so the worker
- * and the page can never disagree: `config.brand.id`, `config.environment`,
- * `config.buildTime` and `config.cloud.config` are the keys read here.
- * Because the registration uses `updateViaCache: 'none'`, a changed /build.js
- * (new build, or a DIFFERENT project on the same localhost port) makes the
- * browser install this worker fresh: skipWaiting + clients.claim take the
- * scope over immediately, and initialize() evicts every cache that doesn't
- * carry this brand+build's name. One project per origin, self-healing.
+ * Its config is `/build.js`, the file the pages load, so the two never disagree.
+ * A changed /build.js (a new build, or ANOTHER project on the same localhost port)
+ * installs this worker fresh, and initialize() evicts every other build's cache.
  *
- * ⚠️ NO fetch handler, ON PURPOSE (Ian 2026-07-18: page speed wins) — with
- * no fetch listener the browser skips SW startup for navigations entirely,
- * so pages load at full network speed. Adding offline caching means adding
- * a fetch handler, which taxes EVERY request through the worker; don't.
+ * ⚠️ NO fetch handler, ON PURPOSE: without one the browser skips the worker's
+ * startup for navigations, and with one EVERY request pays for it. So never add
+ * offline caching here.
  */
 const sw = self;
 
@@ -53,11 +43,10 @@ importScripts(`${sitePath('/build.js')}?cb=${__OMEGA_BUILD_STAMP__}`);
 // https://stackoverflow.com/questions/78270541
 setupGlobalHandlers();
 
-// Firebase compat libraries for background messaging (FCM push). The version
-// is pinned at build time to @omega.js/client's own firebase dependency.
-// Skipped when the brand has no firebase config, and guarded either way — a
-// failed CDN fetch (offline, CSP, blocked gstatic) must never abort script
-// evaluation and take down the SW's cache-eviction/takeover role.
+// Firebase compat libraries for background messaging (FCM push), at the version
+// of @omega.js/client's own firebase dependency. Guarded, because a failed CDN
+// fetch (offline, CSP, blocked gstatic) must never abort script evaluation and
+// take the cache eviction down with it.
 let firebaseScriptsLoaded = false;
 if (sw.OMEGA_BUILD_JSON && sw.OMEGA_BUILD_JSON.config?.cloud?.config) {
   try {
@@ -189,21 +178,18 @@ class Omega {
     this.libraries.messaging.onBackgroundMessage((payload) => {
       console.log('[service-worker] Background message received:', payload);
 
-      const notification = payload.notification || {};
-      const data = payload.data || {};
-
-      const title = notification.title || 'New notification';
-      const options = {
-        body: notification.body || '',
-        icon: notification.icon || notification.image || sitePath('/assets/images/favicon/favicon-192x192.png'),
-        data: payload,
-      };
-
-      if (data.click_action) {
-        options.data.click_action = data.click_action;
+      // Firebase has already drawn a message that carries its own notification
+      if (payload.notification) {
+        return;
       }
 
-      sw.registration.showNotification(title, options);
+      const data = payload.data || {};
+
+      sw.registration.showNotification(data.title || 'New notification', {
+        body: data.body || '',
+        icon: data.icon || data.image || sitePath('/assets/images/favicon/favicon-192x192.png'),
+        data: payload,
+      });
     });
 
     // Attach firebase to the instance
@@ -271,11 +257,14 @@ function setupGlobalHandlers() {
   sw.addEventListener('notificationclick', (event) => {
     // Get the properties of the notification
     const notification = event.notification;
-    const data = (notification.data && notification.data.FCM_MSG ? notification.data.FCM_MSG.data : null) || {};
-    const payload = (notification.data && notification.data.FCM_MSG ? notification.data.FCM_MSG.notification : null) || {};
+    // The message: under FCM_MSG on a notification Firebase drew, the data itself on ours
+    const message = notification.data?.FCM_MSG || notification.data || {};
 
     // Get the click action
-    const clickAction = payload.click_action || data.click_action || sitePath('/');
+    const clickAction = message.notification?.click_action
+      || message.data?.click_action
+      || message.fcmOptions?.link
+      || sitePath('/');
 
     // Log
     console.log('[service-worker] notificationclick', clickAction, event);
@@ -287,6 +276,10 @@ function setupGlobalHandlers() {
 
     // Close the notification
     notification.close();
+
+    // Firebase's own handler runs next and would fail: the click is used up. Only the
+    // clicks it handles end here, so a brand's own listener hears every other one.
+    if (notification.data?.FCM_MSG && !event.action) event.stopImmediatePropagation();
   });
 }
 

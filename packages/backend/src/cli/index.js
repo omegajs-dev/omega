@@ -28,10 +28,19 @@ const { PACKAGE_JSON } = require('../utils/package-root.js');
 
 function Main() {}
 
-Main.prototype.process = async function (args) {
+/**
+ * Dispatch one command line.
+ * @param {string[]} args - The whole `process.argv`.
+ * @param {object} [options]
+ * @param {object} [options.env] - The environment the command is built with (default: process.env).
+ * @returns {Promise<number>} The command's exit code, 0 when it answered none.
+ */
+Main.prototype.process = async function (args, { env = process.env } = {}) {
   const self = this;
   self.options = {};
   self.argv = argv;
+  // Not enumerable: a CLI that is itself printed must show no env value
+  Object.defineProperty(self, 'env', { value: env, configurable: true });
   // The dispatcher stands at the target's root before it starts this CLI
   self.firebaseProjectPath = process.cwd();
   self.testCount = 0;
@@ -56,11 +65,9 @@ Main.prototype.process = async function (args) {
     }
   }
 
-  // Nothing matched. run.js passes full process.argv, so the real command
-  // tokens start at index 2. A bare invocation runs the table's default
-  // command — and since #675 retired `setup` nothing claims that slot, so it
-  // prints the listing. Anything else is an unknown command — the old chain
-  // returned undefined and exited 0 in silence.
+  // Nothing matched. run.js passes the full process.argv, so the command tokens
+  // start at index 2. A bare invocation runs the table's default command, or
+  // prints the listing when no entry claims that slot.
   const commandArgs = args.slice(2);
   if (commandArgs.length === 0) {
     const fallback = defaultCommand();

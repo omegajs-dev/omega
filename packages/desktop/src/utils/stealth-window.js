@@ -1,25 +1,11 @@
-// stealth-window — the single stealth-surfacing recipe for test runs.
+// stealth-window: the single stealth-surfacing recipe for test runs. Opacity 0,
+// click-through and never focused; synthetic input is unaffected. Deliberately NOT
+// hide()/minimize(): Chromium throttles an occluded window (rAF pauses, visibilityState
+// flips), so tests would exercise a DIFFERENT runtime.
 //
-// Makes a BrowserWindow render normally while staying invisible and
-// non-intrusive: opacity 0 (still painting — deliberately NOT hide()/minimize(),
-// which occlusion-throttle Chromium: rAF pauses and visibilityState flips, so
-// tests would exercise a DIFFERENT runtime), click-through (real OS clicks pass
-// to whatever is underneath; synthetic input — executeJavaScript,
-// sendInputEvent, CDP — is unaffected), and never focused.
-//
-// show()/focus() are rerouted because RAW windows (created with
-// `new BrowserWindow()` outside lib/window-manager — e.g. a consumer's
-// automation popup) call win.show() themselves: show() becomes showInactive()
-// so the window surfaces without taking keyboard focus, and focus() becomes a
-// no-op. Stealth is decided at application time — a window stealthed here stays
-// stealthed for its lifetime (OMEGA_TEST_SHOW=1 is honored by the callers, per
-// window, at creation/surface time).
-//
-// Consumers: lib/window-manager.js `_surface()` (named windows) and main.js's
-// `browser-window-created` hook (every other window during test runs). Shared
-// predicate: utils/test-stealth.js.
-//
-// Idempotent — applying twice is harmless.
+// show()/focus() are rerouted because a RAW window calls win.show() itself. A window
+// stealthed here stays so for its lifetime: the callers ask utils/test-stealth.js first.
+// Idempotent.
 
 function applyStealth(win) {
   if (!win || win.isDestroyed()) {

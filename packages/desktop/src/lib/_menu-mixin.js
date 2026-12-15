@@ -1,26 +1,13 @@
-// Shared id-path helpers used by tray, menu, and context-menu. All three deal with the same
-// data shape — an array of MenuItemConstructorOptions descriptors with optional `submenu`
-// arrays — so the find/insert/update/remove logic lives here once.
+// Shared id-path helpers for tray, menu, and context-menu, whose items are one shape: an
+// array of MenuItemConstructorOptions descriptors with optional `submenu` arrays.
 //
-// "Id paths" are slash-separated strings: `main/check-for-updates`, `view/developer/toggle-devtools`.
-// They map onto the descriptor tree by following each segment as a child id (via id field, NOT
-// label). Single-segment ids (`copy`, `tray-quit`) are also valid — they just match top-level.
-//
-// All functions are pure-ish: they mutate the items array (or a sub-array) in place and return
-// a boolean indicating whether anything was found/changed. Callers are expected to call their
-// own re-render after a mutation.
+// Each helper mutates the items array in place and says whether anything changed. The
+// caller re-renders after a mutation.
 
-// Find the descriptor at `idPath` within `items`. Returns the live descriptor or null.
-//
-// We match items by their **full id field**, not by walking segments. So an item with
-// `id: 'main/check-for-updates'` is found via lookup of 'main/check-for-updates' regardless
-// of whether the consumer thinks of it as a path. This keeps the API "id-as-path" without
-// forcing the data structure to have segmented ids at every nesting level.
-//
-// As a fallback, when a search by full-id misses, we walk the path segments treating
-// each segment as the item's **last** path component (so `main/check-for-updates` also
-// matches an item with id `'check-for-updates'` nested under one with id `'main'`). This
-// handles consumers who write short ids without baking the parent prefix in.
+// Find the live descriptor at `idPath` within `items`, or null. The **full id field** is
+// matched first (`id: 'main/check-for-updates'`), then the path segments, each as an item's
+// **last** path component, so a short `'check-for-updates'` nested under `'main'` is found
+// too (a consumer may write ids without the parent prefix).
 function findItem(items, idPath) {
   if (!Array.isArray(items) || !idPath) return null;
 
@@ -138,11 +125,8 @@ function removeItem(items, idPath) {
   return true;
 }
 
-// Build a unified id-path API for a host lib. The host provides:
-//   - getItems()       → returns the underlying items array (live reference)
-//   - render()         → re-renders the menu/tray after a mutation
-//   - logger           → for warnings on missing ids
-// Returns an object with find/has/update/remove/enable/show/hide/insertBefore/insertAfter/appendTo.
+// Build the unified id-path API for a host lib. `getItems()` must return the LIVE items
+// array, `render()` re-renders after a mutation, `logger` warns on a missing id.
 function buildIdApi({ getItems, render, logger }) {
   const warnMissing = (op, idPath) => {
     logger.warn(`${op}: no item at id path "${idPath}"`);

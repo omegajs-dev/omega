@@ -1,25 +1,13 @@
 /**
- * The per-brand deploy record: one key per target NAME under the `deploy`
- * section of `.omega/state.json` (gitignored, per-machine). A brand running
- * several targets of one type records each under its own name (#886), so
- * targets/web and targets/admin never share a stamp.
+ * The per-brand deploy record: one key per target NAME (never its type, so two
+ * web targets never share a stamp) under the `deploy` section of
+ * `.omega/state.json` (gitignored, per-machine).
  *
- * Written by every framework's deploy verb on success; read by the
- * manager's testing service to tell "never deployed" (live-URL checks skip
- * with a nudge) from "deployed but down" (an honest error). A record-less
- * brand whose live URL answers gets ADOPTED — recorded on the spot — so
- * fresh clones of long-deployed brands self-heal on their first manage run
- * (Ian 2026-07-17).
- *
- * state.json is the ONE per-machine record file, sectioned per fact kind
- * (#479): future record-shaped facts join it as sibling top-level sections, so
- * this module reads and writes ONLY `deploy` and passes every other section
- * through verbatim — including the config-shaped keys an unmigrated brand
- * still carries from the retired state CONTENT (#434), which belong to the
- * state-retirement migration and to nothing here.
- *
- * The record spent 0.45.0 in a `.omega/deploys.json` of its own (#449); a
- * brand still carrying that file has it adopted here, once and loudly.
+ * The manager's testing service reads it to tell "never deployed" (live-URL
+ * checks skip) from "deployed but down" (an error), and records a brand with no
+ * record whose live URL answers. state.json is shared, one top-level section per
+ * kind of fact: this module touches ONLY `deploy` and passes the rest through
+ * verbatim.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -36,15 +24,10 @@ function stateFile(dir) {
 }
 
 /**
- * Read the machine state with its `deploy` section resolved, folding in the
- * interim `.omega/deploys.json` (#449) on the way — one-time and LOUD, so a
- * brand that deployed on 0.45.0 keeps its stamps and the operator sees where
- * they went. Records already in state.json WIN: newest write, newest home.
- *
- * A brand whose state.json already carries a `deploy` key is home — the
- * records are read in place, silently, whatever else the file still holds.
- *
- * Rewrites the files it touches, so callers hold the lock.
+ * Read the machine state with its `deploy` section resolved, folding in a
+ * `.omega/deploys.json`, the records' former home, once and with a log line.
+ * Records already in state.json WIN. It may rewrite both files, so callers hold
+ * the lock.
  *
  * @param {string} file - The state.json path.
  * @returns {Object} The machine state, `deploy` section included.

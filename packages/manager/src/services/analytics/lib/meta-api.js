@@ -26,13 +26,15 @@ class MetaMarketingAPI {
     // Null unless passed explicitly: the env is read at REQUEST time, because
     // an interactive run pastes META_ACCESS_TOKEN after this client was built
     this.accessToken = options.accessToken || null;
+    // Not enumerable: a client that is itself printed must show no env value
+    Object.defineProperty(this, 'env', { value: options.env || process.env });
   }
 
   async makeRequest(endpoint, options = {}) {
     const response = await fetch(`${API_BASE}${endpoint}`, {
       ...options,
       headers: {
-        'Authorization': `Bearer ${this.accessToken || process.env.META_ACCESS_TOKEN}`,
+        'Authorization': `Bearer ${this.accessToken || this.env.META_ACCESS_TOKEN}`,
         'Content-Type': 'application/json',
         ...options.headers,
       },

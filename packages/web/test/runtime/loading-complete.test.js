@@ -1,94 +1,41 @@
 /**
  * A finished page leaves the loading state (`core/js/core/complete.js`) on the next frame, or on
  * a timer where no frame comes, as in a headless Chrome whose display sleeps. The frame arrives,
- * never arrives, or arrives late, and the state clears exactly once in all three. The REAL file
- * runs through esbuild over a hand-rolled document, its `requestAnimationFrame` the test's own.
+ * never arrives, or arrives late, and the state clears exactly once in all three. A tab behind
+ * another one is the real page no frame comes to, until it is brought to the front.
  */
 const assert = require('node:assert/strict');
-const { describe, test, loadModule } = require('@omega.js/web/test');
+const { describe, test, casePage, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const path = require('node:path');
-const { setTimeout: delay } = require('node:timers/promises');
 const { buildWith, miniData } = require('../lib/build.js');
 const { CORE_DIR } = require('../lib/web-target.js');
 
 const ENTRY = path.join(CORE_DIR, 'js', 'core', 'complete.js');
+const PAGE = path.join(__dirname, '..', 'lib', 'page', 'loading-complete.js');
 
 // The module's own FRAMELESS_CLEAR_DELAY, written out rather than read off the
 // source: a change to the delay lands here as a failing case, deliberately.
 const FRAMELESS_CLEAR_DELAY = 100;
 
-// Past the delay, with room for a loaded machine's timer slack.
-const PAST_DELAY = FRAMELESS_CLEAR_DELAY + 50;
+// The state the root layout renders, and the one a finished page is in: the busy
+// flag has its one home on the <body>, and the <html> never carries it.
+const LOADING = { loading: 'true', bodyBusy: 'true', htmlBusy: null };
+const DONE = { loading: null, bodyBusy: 'false', htmlBusy: null };
 
-/**
- * An element the module touches, mid-load, recording every attribute removal:
- * the <html> carries the loading state, the <body> the busy flag.
- *
- * @param {object} initial - The attributes the root layout renders on it.
- * @returns {object} The element.
- */
-function makeElement(initial) {
-  const attributes = { ...initial };
-  const removed = [];
-
-  return {
-    removed: removed,
-    getAttribute: (name) => attributes[name] ?? null,
-    setAttribute: (name, value) => { attributes[name] = value; },
-    removeAttribute: (name) => {
-      removed.push(name);
-      delete attributes[name];
-    },
-  };
+/** A parsed page still in the loading state, the completion module loaded and not run. */
+async function loadingPage() {
+  const opened = await casePage({ html: '<html data-page-loading="true"><body aria-busy="true"></body></html>' });
+  await opened.load({ complete: ENTRY, state: PAGE });
+  return opened;
 }
 
-/**
- * Run the REAL completion path over a document that is already `complete`, and
- * hand back what it did plus the frames it asked for, so a case can fire one
- * whenever it wants to.
- *
- * @param {object} options - The renderer to run under.
- * @param {boolean} options.framesFire - Whether a requested frame calls back on its own.
- * @returns {Promise<object>} The document element, the body and the frame callbacks.
- */
-async function runCompletion({ framesFire }) {
-  const documentElement = makeElement({ 'data-page-loading': 'true' });
-  const body = makeElement({ 'aria-busy': 'true' });
-  const frames = [];
-
-  globalThis.document = { readyState: 'complete', documentElement: documentElement, body: body };
-  globalThis.window = { addEventListener: () => {} };
-  globalThis.requestAnimationFrame = (callback) => {
-    frames.push(callback);
-
-    // A drawing renderer paints at the next vsync, 0-16ms out, so the frame
-    // lands far inside the 100ms fallback: a microtask is that ordering.
-    if (framesFire) {
-      queueMicrotask(callback);
-    }
-
-    return frames.length;
-  };
-
-  (await loadModule(ENTRY)).default();
-
-  // One turn of the loop: enough for a fired frame, nowhere near the fallback.
-  await delay(0);
-
-  return { documentElement: documentElement, body: body, frames: frames };
-}
-
-/**
- * Assert the busy flag is down on the <body>, its one home, and was never
- * stamped onto the <html>.
- *
- * @param {object} documentElement - The <html>.
- * @param {object} body - The <body>.
- * @param {string} message - What the case expects.
- */
-function assertBusyCleared(documentElement, body, message) {
-  assert.strictEqual(body.getAttribute('aria-busy'), 'false', message);
-  assert.strictEqual(documentElement.getAttribute('aria-busy'), null, 'the <html> carries no busy flag at all');
+/** The same page in a tab behind another, where no frame is drawn. */
+async function framelessPage() {
+  const opened = await loadingPage();
+  const front = await opened.page.browserContext().newPage();
+  await front.bringToFront();
+  assert.strictEqual(await opened.call(() => document.visibilityState), 'hidden', 'precondition: the page is behind the other tab');
+  return opened;
 }
 
 /**
@@ -106,44 +53,6 @@ function openingTag(html, name) {
 }
 
 describe('page-loading-complete', () => {
-  test('the page-loading state clears even when no frame ever fires', async () => {
-    const { documentElement, body, frames } = await runCompletion({ framesFire: false });
-
-    assert.strictEqual(frames.length, 1, 'the frame was still asked for, so the paint boundary is unchanged');
-    assert.strictEqual(documentElement.getAttribute('data-page-loading'), 'true', 'and nothing clears the state in the frame window');
-
-    await delay(PAST_DELAY);
-
-    assert.deepStrictEqual(documentElement.removed, ['data-page-loading'], 'the timer cleared the state the frame never did');
-    assertBusyCleared(documentElement, body, 'the page tells assistive tech it is done, too');
-  });
-
-  test('on a drawing renderer the FRAME clears the state, well before the timer', async () => {
-    const { documentElement, body, frames } = await runCompletion({ framesFire: true });
-
-    assert.strictEqual(frames.length, 1, 'one frame requested');
-    assert.deepStrictEqual(documentElement.removed, ['data-page-loading'], 'the paint boundary is what cleared it, not the fallback');
-    assertBusyCleared(documentElement, body, 'and the busy flag is down');
-
-    await delay(PAST_DELAY);
-
-    assert.deepStrictEqual(documentElement.removed, ['data-page-loading'], 'the timer behind it is a no-op');
-  });
-
-  test('a frame that arrives after the timer is a no-op, not a second clear', async () => {
-    const { documentElement, body, frames } = await runCompletion({ framesFire: false });
-
-    await delay(PAST_DELAY);
-
-    assert.deepStrictEqual(documentElement.removed, ['data-page-loading'], 'the timer went first');
-
-    // The display wakes: the frame the module asked for finally runs
-    frames[0]();
-
-    assert.deepStrictEqual(documentElement.removed, ['data-page-loading'], 'and the late frame clears nothing a second time');
-    assertBusyCleared(documentElement, body, 'the busy flag stays down');
-  });
-
   // The root layout's two tags as a build renders them: the loading state on the
   // <html>, the busy flag on the <body> only.
   test('the root layout renders the busy flag on the body, the loading state on the html', async () => {
@@ -160,5 +69,69 @@ describe('page-loading-complete', () => {
       assert.ok(!/\saria-busy=/.test(htmlTag), `${url}: the <html> carries no aria-busy`);
       assert.match(bodyTag, /\saria-busy="true"/, `${url}: the <body> starts busy`);
     }
+  });
+
+  test('the page-loading state clears even when no frame ever fires', async () => {
+    const { call } = await framelessPage();
+
+    // One timer due just before the module's own and one just after: a page runs
+    // its timers in the order they come due, however late it gets to them.
+    const seen = await call(async ({ complete, state }, delay) => {
+      const at = (ms) => new Promise((resolve) => { setTimeout(() => resolve(state.read()), ms); });
+      const before = at(delay - 1);
+      complete.default();
+      const after = at(delay + 1);
+      return { before: await before, after: await after };
+    }, FRAMELESS_CLEAR_DELAY);
+
+    assert.deepStrictEqual(seen.before, LOADING, 'nothing clears the state in the frame window');
+    assert.deepStrictEqual(seen.after, DONE, 'the timer cleared the state the frame never did');
+  });
+
+  test('on a drawing renderer the FRAME clears the state, well before the timer', async (t) => {
+    const { call } = await loadingPage();
+
+    // Both reads are in the one frame, either side of the module's own callback. A loaded
+    // machine can draw so late that the timer wins, so it runs until a frame came first.
+    const seen = await t.waitFor(async () => {
+      const drawn = await call(async ({ complete, state }, delay) => {
+        state.setLoading();
+        const inFrame = () => new Promise((resolve) => { requestAnimationFrame(() => resolve(state.read())); });
+        const before = inFrame();
+        complete.default();
+        const after = inFrame();
+        const answer = { before: await before, after: await after };
+
+        // Back in the loading state, so a timer that cleared a second time would show.
+        state.setLoading();
+        await new Promise((resolve) => { setTimeout(resolve, delay); });
+        return { ...answer, pastTimer: state.read() };
+      }, FRAMELESS_CLEAR_DELAY);
+      assert.deepStrictEqual(drawn.before, LOADING, 'the frame came before the timer');
+      return drawn;
+    }, { timeout: SPAWN_TIMEOUT });
+
+    assert.deepStrictEqual(seen.after, DONE, 'the paint boundary is what cleared it, not the fallback');
+    assert.deepStrictEqual(seen.pastTimer, LOADING, 'the timer behind it is a no-op');
+  });
+
+  test('a frame that arrives after the timer is a no-op, not a second clear', async () => {
+    const { call, page } = await framelessPage();
+
+    const timed = await call(async ({ complete, state }, delay) => {
+      complete.default();
+      await new Promise((resolve) => { setTimeout(resolve, delay + 1); });
+      const answer = state.read();
+      // Back in the loading state, so a late frame that cleared it again would show.
+      state.setLoading();
+      return answer;
+    }, FRAMELESS_CLEAR_DELAY);
+    assert.deepStrictEqual(timed, DONE, 'the timer went first');
+
+    // The display wakes: the frame the module asked for finally runs, ahead of this one.
+    await page.bringToFront();
+    const late = await call(({ state }) => new Promise((resolve) => { requestAnimationFrame(() => resolve(state.read())); }));
+
+    assert.deepStrictEqual(late, LOADING, 'and the late frame clears nothing a second time');
   });
 });

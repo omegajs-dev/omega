@@ -12,9 +12,9 @@
 const Metadata = require('../../dist/omega/services/metadata.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { ownOmega, ownContext } = require('../lib/_own-omega.js');
 
-// The service only reaches ctx.log().
-const ctx = { log: () => {} };
+const { ctx } = ownContext(ownOmega());
 
 describe('Metadata.set() document stamping', () => {
   // ─── Shape ───

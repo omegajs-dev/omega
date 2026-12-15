@@ -1,23 +1,12 @@
 /**
- * Test: Marketing Provider Lifecycle (end-to-end against live SendGrid + Beehiiv)
+ * Test: marketing provider lifecycle, end to end against LIVE SendGrid + Beehiiv
  *
- * Walks two long-lived test accounts through their full lifecycle and verifies
- * provider state at every transition:
+ * Walks a granted and a declined account through sync and unsubscribe, reading the
+ * providers at every step. Both use the `_test.allow_*` prefix, which passes the
+ * blocked-local-patterns gate that keeps plain `_test.*` from reaching a provider.
  *
- *   1. Pre-check    — both accounts should be absent from SendGrid + Beehiiv
- *   2. Sync         — flip consent.marketing.status and call Marketing.sync()
- *   3. Verify       — granted account present in both, declined account absent from both
- *   4. Unsubscribe  — hit the email-preferences endpoint for the granted account
- *   5. Verify       — granted account now absent from both
- *
- * The two accounts use the `_test.allow_*` prefix so they bypass the
- * blocked-local-patterns gate (which blocks plain `_test.*` from reaching
- * providers). They are the only accounts intentionally allowed to round-trip
- * through SendGrid + Beehiiv.
- *
- * Run with TEST_EXTENDED_MODE=true (no-op otherwise). Requires SENDGRID_API_KEY
- * and BEEHIIV_API_KEY in env. Total runtime is ~60-90s — most of it spent waiting
- * for SendGrid's async upsert/delete background jobs to surface.
+ * Skipped without TEST_EXTENDED_MODE=true; needs SENDGRID_API_KEY and BEEHIIV_API_KEY.
+ * It takes a minute or more, mostly waiting for SendGrid's async jobs to surface.
  */
 const sendgridProvider = require('../../../dist/omega/libraries/email/providers/sendgrid.js');
 const beehiivProvider = require('../../../dist/omega/libraries/email/providers/beehiiv.js');

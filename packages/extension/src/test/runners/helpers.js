@@ -1,5 +1,5 @@
 /**
- * Shared helpers for the extension's Chrome drivers (chromium.js, boot.js):
+ * Shared helpers for the extension's Chrome drivers (chromium.js, boot-app.js):
  * puppeteer, the launch, the target wait, and an evaluate's error. The bounded
  * close is devkit's `closeChrome` (`@omega.js/devkit/test/browser`).
  */
@@ -53,10 +53,11 @@ async function waitForTarget(browser, predicate, timeoutMs) {
   const found = browser.targets().find(predicate);
   if (found) return found;
   return new Promise((resolve) => {
-    const done = (t) => { browser.off('targetcreated', handle); resolve(t); };
+    // Cleared once settled: a pending timer keeps the suite's process up to its end.
+    const timer = setTimeout(() => done(null), timeoutMs);
+    const done = (t) => { clearTimeout(timer); browser.off('targetcreated', handle); resolve(t); };
     const handle = (t) => { if (predicate(t)) done(t); };
     browser.on('targetcreated', handle);
-    setTimeout(() => done(null), timeoutMs);
   });
 }
 

@@ -1,20 +1,11 @@
 /**
- * Run-mode gates — the standard "may this step do X?" checks and the
- * standard step-asides when it can't.
+ * Run-mode gates: the "may this step do X?" checks every ensure-handler shares,
+ * and the step-asides when it can't. Use canPrompt instead of hand-composing
+ * isInteractive() with options.dryRun.
  *
- * Three primitives every ensure-handler shares:
- * - canPrompt(options) — interactive TTY and not a dry run: the only two
- *   conditions that ever gate a prompt. Use it instead of hand-composing
- *   isInteractive() with options.dryRun (three spellings of that compound
- *   had drifted into the tree before this module existed).
- * - dryRunPlan(message, result) — the canonical dry-run line
- *   (`⊘ Dry run — would <message>`) with an optional pass-through return,
- *   so the modal gate is one statement:
+ * dryRunPlan passes its result through, so a gate is one statement, and a loop
+ * body calls it bare and continues:
  *   `if (options.dryRun) return dryRunPlan('create it', { output: … });`
- *   Loop bodies call it bare and continue.
- * - needsInteractiveSkip(key, action, note) — the warned step-aside return
- *   carrying the #32 `needsInteractive` marker that the run summary
- *   aggregates into its ⚑ section with a per-service rerun hint.
  */
 const chalk = require('chalk').default;
 const { isInteractive } = require('@omega.js/devkit/prompt');
@@ -23,11 +14,11 @@ const { isInteractive } = require('@omega.js/devkit/prompt');
  * Whether a step may prompt: the input stream is a TTY and this is not a
  * dry run.
  *
- * @param {object} [options] - The run options (may carry `dryRun`).
+ * @param {object} [options] - The run options (may carry `dryRun`, and `env`, the run's environment).
  * @returns {boolean} True when prompts are allowed.
  */
 function canPrompt(options) {
-  return isInteractive() && !options?.dryRun;
+  return isInteractive({ env: options?.env }) && !options?.dryRun;
 }
 
 /**

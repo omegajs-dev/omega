@@ -1,22 +1,12 @@
 /**
- * Config-landing interactive flows — omega-manager's schema-prompter engine
- * reshaped for the new world. When a required config value is missing and
- * the session is interactive (and not a dry run), offer the setup flow —
- * select from an API list (brand matches sorted first, create-new via API
- * handler or browser) or paste back an id from a dashboard — and land the
- * result in omega.json5 via the comment-preserving writeback. The in-memory
- * brandConfig is patched too, so the rest of the run sees the value.
+ * Config-landing flows: ask for a missing config value, by selection from an API
+ * list or by paste, and land it in omega.json5 AND in the in-memory
+ * brandConfig, so the rest of the run sees it. A headless or dry run gets null
+ * back and the service keeps its clean skip.
  *
- * Non-interactive or dry-run sessions get null back and each service keeps
- * its clean skip; every flow leads with a uniform Yes / Skip / Disable
- * gate ("Disable" writes `<section>: false` so the service stops asking).
- *
- * Tri-state standard (#33, Ian's call): a missing/null value means ASK
- * (this module), `false` at the path — or any ancestor section — means the
- * user OPTED OUT (silent skip, never prompt or warn again), and any other
- * value means USE IT. Every flow can land the `false`: the gate's Disable
- * writes it (disablePath defaults to the value's own path), and selection
- * flows may offer an inline opt-out choice via `spec.optOut`.
+ * The tri-state rule: a missing or null value means ASK, `false` at the path or
+ * any ancestor section means the user OPTED OUT (never prompt or warn again),
+ * and any other value means USE IT (docs/manager/index.md § The setup contract).
  */
 const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
@@ -78,10 +68,8 @@ function matchesBrand(itemName, brand) {
 }
 
 /**
- * Build a select() choices array from API items: "create new" first, then
- * the default item (cursor lands there), then brand matches, then the rest
- * alphabetically.
- *
+ * Build a select() choices array from API items: "create new", the default item
+ * (cursor lands there), brand matches, then the rest alphabetically.
  * @param {Array} items - Raw API items
  * @param {Object} brand - brandConfig.brand (for match sorting)
  * @param {Object} spec
@@ -142,21 +130,15 @@ function landValue(context, path, value) {
 }
 
 /**
- * The uniform Yes / Skip / Disable gate every config-landing flow leads
- * with — the ONE place that wording lives, so a flow built by hand
- * (the pixel provisioning's token ask) and the shared setup contract
- * (lib/service-input.js, #608) open exactly like resolveConfigValue.
- * "Disable" lands `false` at disablePath (the tri-state opt-out) and says
- * where to delete it.
+ * The Yes / Skip / Disable gate every setup ask leads with, the ONE home of that
+ * wording. "Disable" lands `false` at disablePath and says where to delete it.
  *
  * @param {Object} context - Service context
  * @param {Object} spec
  * @param {string} spec.label - Human name ("Meta Pixel", "GA4 property")
  * @param {string[]} [spec.instructions] - Numbered guidance lines
  * @param {string} spec.disablePath - Where Disable writes `false`
- * @returns {Promise<'yes'|'skip'|'disable'>} - The chosen outcome; callers that
- *   only proceed on Yes compare against 'yes', the ones that report WHICH
- *   step-aside happened (#608) read the other two.
+ * @returns {Promise<'yes'|'skip'|'disable'>} - The chosen outcome
  */
 async function confirmSetup(context, spec) {
   const { label, instructions, disablePath } = spec;
@@ -175,6 +157,7 @@ async function confirmSetup(context, spec) {
       { name: 'Disable (stop prompting)', value: 'disable' },
     ],
     default: 'yes',
+    env: context.options?.env,
   });
 
   if (action === 'disable') {
@@ -191,6 +174,7 @@ async function confirmSetup(context, spec) {
  */
 async function runSelection(context, spec) {
   const { label, choices: listItems, getName, getValue, defaultValue, createNew } = spec;
+  const env = context.options?.env;
 
   const items = await listItems(context);
   const built = sortChoicesForBrand(items, context.brandConfig.brand, {
@@ -210,6 +194,7 @@ async function runSelection(context, spec) {
     message: spec.message || `Select ${label}:`,
     choices: built.choices,
     default: built.defaultValue,
+    env,
   });
 
   if (picked !== CREATE_NEW) {
@@ -227,8 +212,8 @@ async function runSelection(context, spec) {
   // Create new via browser, then re-list or paste back
   console.log(`    ${chalk.dim('→')} Opening browser to create a new ${createNew.label || label}...`);
   console.log(`    ${chalk.dim('→')} URL: ${chalk.cyan(createNew.url)}`);
-  await openBrowser(createNew.url);
-  await input({ message: 'Press ENTER when done...' });
+  await openBrowser(createNew.url, { env });
+  await input({ message: 'Press ENTER when done...', env });
 
   if (createNew.refreshChoices) {
     console.log(`    ${chalk.dim('→')} Refreshing list...`);
@@ -238,10 +223,11 @@ async function runSelection(context, spec) {
       message: `Select the new ${createNew.label || label}:`,
       choices: rebuilt.choices,
       default: rebuilt.defaultValue,
+      env,
     });
   }
 
-  return input({ message: `Enter the ${createNew.label || label} you just created:` });
+  return input({ message: `Enter the ${createNew.label || label} you just created:`, env });
 }
 
 /**
@@ -250,16 +236,18 @@ async function runSelection(context, spec) {
  * one value that lands.
  */
 async function runEntry(context, spec) {
+  const env = context.options?.env;
   const answers = [];
 
   for (const { url, message, validate } of [].concat(spec.entry)) {
     if (url) {
-      await openBrowser(url);
+      await openBrowser(url, { env });
     }
 
     const value = await input({
       message,
       validate: validate || ((val) => (val?.trim() ? true : 'Required')),
+      env,
     });
     answers.push(value.trim());
   }
@@ -270,7 +258,7 @@ async function runEntry(context, spec) {
 /**
  * Resolve a config value and land it in omega.json5. Returns what is there, or null without
  * asking when it or an ancestor is `false` or the run cannot prompt, or when the user skips.
- * @param {object} context - Service context (brandConfig, brandRoot, options)
+ * @param {object} context - Service context (brandConfig, brandRoot, options with the run's `env`)
  * @param {object} spec - `path` (the dot path the value lands at), `label`, `instructions`
  * @param {string} [spec.disablePath] - Where Disable/opt-out writes `false` (default `path`)
  * @param {boolean} [spec.gate] - false skips the Yes/Skip/Disable gate (a chained ask)
@@ -300,7 +288,7 @@ async function resolveConfigValue(context, spec) {
 
   if (!canPrompt(context.options)) {
     // A terminal that cannot prompt is a dry run
-    const rerun = isInteractive() ? 'run manage without --dry-run' : 'run manage in a terminal';
+    const rerun = isInteractive({ env: context.options?.env }) ? 'run manage without --dry-run' : 'run manage in a terminal';
     console.log(`    ${chalk.dim(`→ Set ${path} in config/omega.json5, or ${rerun} to answer`)}`);
     return null;
   }

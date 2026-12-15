@@ -6,9 +6,9 @@
  * Every refund lookup is linked back to the event's resource through the provider's
  * own back-pointer, and a record that belongs to something else is REFUSED.
  *
- * Plain-node control-flow test (no emulator, no network): each provider's transport
- * is the ONE thing stubbed, over the shared in-memory Firestore stand-in.
- * `provider=test` is exempt: it is its own API and looks nothing up.
+ * The real trigger runs on the emulator (_webhook-harness.js): each provider's transport
+ * is the ONE thing stubbed. `provider=test` is exempt: it is its own API and looks
+ * nothing up.
  */
 const { runTrigger, subscriptionPayload } = require('../../../lib/_webhook-harness.js');
 const Stripe = require('../../../../dist/omega/libraries/payment/providers/stripe.js');

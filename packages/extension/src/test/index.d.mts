@@ -27,4 +27,4 @@ export declare function extension(): Promise<{
 }>;
 export declare const callPage: CallPage;
 export declare function evaluateInWorker(session: CDPSession, extId: string, expression: string): Promise<any>;
-export declare function fixtureOnly(env?: Record<string, string | undefined>): false | string;
+export declare function fixtureOnly(options?: { env?: Record<string, string | undefined> }): false | string;

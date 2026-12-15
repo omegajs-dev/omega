@@ -1,58 +1,13 @@
 /**
- * Verts module — the fallback-ladder ad engine shared by every surface
- * (docs/web/ads-system.md, phase 2).
+ * The fallback-ladder ad engine every surface shares (docs/web/ads-system.md):
+ *   1. Provider (web only): AdSense. A script that fails to load IS the adblock
+ *      detector, so no bait divs.
+ *   2. House: a sandboxed iframe to the in-house source's /omega/verts/serve.
+ *   3. Promo: a srcdoc unit with zero network, so a unit NEVER renders empty.
  *
- * Three lanes, one implementation:
- *   1. Provider lane (web only): AdSense. Script-load failure IS the adblock
- *      detector (no bait divs, no library) — blocked → straight to the
- *      fallback lane. Otherwise the <ins> is built per type and fill is
- *      awaited via a MutationObserver on data-ad-status (+ timeout).
- *   2. Fallback lane (all surfaces): a sandboxed iframe to the resolved
- *      in-house source's /omega/verts/serve, origin-validated postMessage with
- *      a fixed vocabulary (omega-vert:set-dimensions / omega-vert:click), and
- *      HOST-owned lifecycle — rotation timer, staleness recovery
- *      (visibilitychange/online → reload when stale), and no-fill teardown
- *      (a unit that never reports dimensions within the fill timeout drops
- *      its frame and emits omega-vert:no-fill). The iframe only renders and
- *      reports; it never refreshes itself (kills the legacy chrome-error
- *      stranding).
- *   3. Terminal lane (all surfaces): the built-in OMEGA promo. A unit NEVER
- *      renders empty — when every configured lane has failed (no provider /
- *      no fill / blocked, and no reachable in-house source) the host gets a
- *      REAL unit carrying the built-in promo: the same sandboxed iframe, the
- *      same postMessage vocabulary, the same host-owned sizing and click
- *      handling as the fallback lane, except the document arrives by srcdoc
- *      instead of over the wire (zero network, ever). omega-vert:no-fill
- *      still fires first — nothing was sold — followed by omega-vert:promo.
- *
- * Click tracking: analytics cannot run inside a cross-origin frame, so the
- * legacy stack bounced every click through a top-level forward page that
- * fired gtag before navigating. Here the frame posts omega-vert:click OUT and
- * the HOST fires the vert_click event through this brand's own analytics —
- * no forward page, no navigation delay. The destination carries the vert UTM
- * set either way: the promo's link is tagged in-place here, a served vert's
- * by the backend redirect route (both through applyVertUtm).
- *
- * Element binding (the mirrored-implementation surface): mount($el) arms one
- * host lazily near the viewport (IntersectionObserver) reading its
- * data-omega-vert* attributes; bind(root) scans [data-omega-vert] and mounts
- * every match. The web verts/unit section delegates here, and desktop/
- * extension bind the same vocabulary in phase 4 — one implementation.
- *
- * Theme: a unit follows the PAGE, not the OS. Mount reads `data-bs-theme` off
- * the root element into the frame's theme (both lanes: the house serve URL's
- * theme param and the promo document's stamp), a host's own
- * data-omega-vert-theme pins it, and nothing set anywhere leaves the frame on
- * its own prefers-color-scheme branch. A flip after render re-stamps the promo
- * frames (a srcdoc assignment, no network); a house frame keeps the theme it
- * mounted with, since re-theming it would mean re-fetching it.
- *
- * Source resolution (advertising.providers.inhouse.source):
- *   'self'    → this brand's api URL (omega.getApiUrl())
- *   'company' → the parent company's api URL (the RESOLVED config.company.url
- *               through the same api-URL derivation: the brand types
- *               `company: { id }` and the loader fills the url, #677)
- *   full URL  → used verbatim (trailing slashes stripped)
+ * The HOST owns the lifecycle and the analytics: rotation, staleness recovery,
+ * teardown and vert_click happen here, since a frame that reloads itself can
+ * strand on an error page and no analytics runs inside a cross-origin frame.
  */
 
 import { createLogger } from './logger.js';
@@ -219,18 +174,15 @@ function trackClick(omega, detail, options, lane) {
 }
 
 /**
- * Build the promo document the terminal frame carries: the SAME renderer the
- * backend's serve route calls, fed the house promo data. The promo-only parts
- * are the two things a served unit cannot share: the trusted inline-svg mark
- * (a local constant, so the lane still makes zero network requests) and the
- * omega indigo accent pair.
+ * Build the promo document the terminal frame carries, with the renderer the
+ * backend's serve route calls. Its mark is a local inline svg, so the lane makes
+ * zero network requests.
  * @param {number|null} maxPx - the unit's resolved size in px (null = unsized)
  * @param {string} [theme] - 'light' | 'dark' passthrough; unset follows the OS
  * @param {string} [targetOrigin] - the host origin messages are posted to
  * @param {string} [size] - the slot's size preset, carried as utm_content
  * @param {number} [width] - the host's measured width in px (0 = unknown)
- * @param {string} [source] - utm_source (the brand id); the host page's
- *   hostname when absent
+ * @param {string} [source] - utm_source (the brand id), else the host page's hostname
  * @returns {string} a complete html document
  */
 function buildPromoDocument(maxPx, theme, targetOrigin, size, width, source) {
@@ -260,7 +212,7 @@ function promoTargetOrigin() {
 /**
  * Build the terminal promo frame: the house iframe's attribute set, with the
  * document carried by srcdoc instead of a serve URL (no `src`, no request).
- * @param {Document} doc - the page the frame is built on
+ * @param {object} omega - the Omega instance whose page the frame is built on
  * @param {number|null} maxPx - the unit's resolved size in px (null = unsized)
  * @param {string} [theme] - 'light' | 'dark' passthrough
  * @param {string} [size] - the slot's size preset, carried as utm_content
@@ -269,8 +221,8 @@ function promoTargetOrigin() {
  *   hostname when absent
  * @returns {Element} the promo iframe
  */
-function buildPromo(doc, maxPx, theme, size, width, source) {
-  const $iframe = doc.createElement('iframe');
+function buildPromo(omega, maxPx, theme, size, width, source) {
+  const $iframe = omega.doc.createElement('iframe');
   const targetOrigin = promoTargetOrigin();
 
   $iframe.className = 'omega-vert-promo';
@@ -296,15 +248,13 @@ function buildPromo(doc, maxPx, theme, size, width, source) {
  */
 class PromoUnit {
   /**
-   * @param {object} omega - the Omega instance (analytics on click)
-   * @param {Document} doc - the page the frame is built on
+   * @param {object} omega - the Omega instance (its page, and analytics on click)
    * @param {Element} $el - host element the frame mounts into
    * @param {object} options - { size, theme } shape the frame
    * @param {Function} emit - (name, detail) host emitter
    */
-  constructor(omega, doc, $el, options, emit) {
+  constructor(omega, $el, options, emit) {
     this.omega = omega;
-    this.doc = doc;
     this.$el = $el;
     this.options = options;
     this.emit = emit;
@@ -330,7 +280,7 @@ class PromoUnit {
 
     // The host's measured width reaches the document so the narrow-compact
     // and skyscraper-stacking branches are decidable (0 = unknown, fluid row)
-    this.$iframe = buildPromo(this.doc, this.maxHeight, this.options.theme, this.options.size, this.$el.clientWidth || 0, this.utmSource);
+    this.$iframe = buildPromo(this.omega, this.maxHeight, this.options.theme, this.options.size, this.$el.clientWidth || 0, this.utmSource);
     this.$el.appendChild(this.$iframe);
 
     window.addEventListener('message', this._onMessage);
@@ -400,8 +350,7 @@ class PromoUnit {
  */
 class VertUnit {
   /**
-   * @param {object} omega - the Omega instance
-   * @param {Document} doc - the page the iframe is built on
+   * @param {object} omega - the Omega instance, whose page the iframe is built on
    * @param {Element} $el - host element the iframe mounts into
    * @param {object} options - `source` (the ad server's resolved base URL), `tags`,
    *   `size` (preset or raw px), `theme`, `vertId` (pin one ad), and in ms
@@ -409,9 +358,8 @@ class VertUnit {
    *   `onFill` (first dimension report), `onNoFill` (204 or never reported),
    *   `onExhausted` (the host is free for the terminal lane) and `onClick`
    */
-  constructor(omega, doc, $el, options = {}) {
+  constructor(omega, $el, options = {}) {
     this.omega = omega;
-    this.doc = doc;
     this.$el = $el;
     this.options = options;
 
@@ -497,7 +445,7 @@ class VertUnit {
       this.$el.style.setProperty('overflow', 'hidden');
     }
 
-    const $iframe = this.doc.createElement('iframe');
+    const $iframe = this.omega.doc.createElement('iframe');
     $iframe.setAttribute('sandbox', IFRAME_SANDBOX);
     $iframe.setAttribute('frameborder', '0');
     $iframe.setAttribute('scrolling', 'no');
@@ -517,13 +465,13 @@ class VertUnit {
     // Fixed-vocabulary message channel + host-owned recovery hooks
     window.addEventListener('message', this._onMessage);
     window.addEventListener('online', this._onRecover);
-    this.doc.addEventListener('visibilitychange', this._onRecover);
+    this.omega.doc.addEventListener('visibilitychange', this._onRecover);
 
     this._armFillTimer();
 
     if (this.rotateInterval > 0) {
       this._rotateTimer = setInterval(() => {
-        if (this.doc.visibilityState !== 'hidden') {
+        if (this.omega.doc.visibilityState !== 'hidden') {
           this.reload('rotate');
         }
       }, this.rotateInterval);
@@ -591,7 +539,7 @@ class VertUnit {
       return;
     }
 
-    if (this.doc.visibilityState === 'hidden') {
+    if (this.omega.doc.visibilityState === 'hidden') {
       return;
     }
 
@@ -648,7 +596,7 @@ class VertUnit {
 
     window.removeEventListener('message', this._onMessage);
     window.removeEventListener('online', this._onRecover);
-    this.doc.removeEventListener('visibilitychange', this._onRecover);
+    this.omega.doc.removeEventListener('visibilitychange', this._onRecover);
   }
 
   _armFillTimer() {
@@ -686,12 +634,10 @@ class VertUnit {
 
 class Verts {
   /**
-   * @param {object} omega - the Omega instance
-   * @param {Document|null} [doc] - the page every unit is built on; the instance's by default
+   * @param {object} omega - the Omega instance, whose page every unit is built on
    */
-  constructor(omega, doc = omega.doc) {
+  constructor(omega) {
     this.omega = omega;
-    this.doc = doc;
 
     // The AdSense script loads ONCE — the cached promise keeps a rejection
     // (adblock) sticky for every later unit on the page
@@ -709,7 +655,7 @@ class Verts {
    * @returns {string} 'light' | 'dark', or '' to follow the OS
    */
   pageTheme() {
-    const theme = this.doc?.documentElement?.getAttribute('data-bs-theme');
+    const theme = this.omega.doc?.documentElement?.getAttribute('data-bs-theme');
 
     return theme === 'light' || theme === 'dark' ? theme : '';
   }
@@ -811,13 +757,13 @@ class Verts {
   }
 
   /**
-   * Auto-bind every [data-omega-vert] element under a root — the surface hook
-   * desktop/extension call (phase 4); the web section mounts per element.
-   * @param {Element|Document} [root] - scan scope (defaults to document)
+   * Auto-bind every [data-omega-vert] element under a root: the surface hook
+   * desktop and extension call; the web section mounts per element.
+   * @param {Element|Document} [root] - scan scope (defaults to the instance's page, `omega.doc`)
    * @returns {Element[]} the elements newly mounted by this call
    */
   bind(root) {
-    const scope = root || this.doc;
+    const scope = root || this.omega.doc;
     if (!scope || typeof scope.querySelectorAll !== 'function') {
       return [];
     }
@@ -916,7 +862,7 @@ class Verts {
       : this.omega.config.advertising?.tags || [];
 
     // The house frame's own no-fill hands the host to the terminal lane
-    const unit = new VertUnit(this.omega, this.doc, $el, {
+    const unit = new VertUnit(this.omega, $el, {
       ...options,
       source,
       tags,
@@ -948,7 +894,7 @@ class Verts {
     $el.style.removeProperty('max-height');
     $el.style.removeProperty('overflow');
 
-    const unit = new PromoUnit(this.omega, this.doc, $el, options, (name, detail) => {
+    const unit = new PromoUnit(this.omega, $el, options, (name, detail) => {
       this._emitHost($el, options, name, detail);
     }).load();
 
@@ -968,7 +914,7 @@ class Verts {
    * so a live re-theme would be a reload.
    */
   _watchPageTheme() {
-    if (this._themeObserver || typeof MutationObserver === 'undefined' || !this.doc) {
+    if (this._themeObserver || typeof MutationObserver === 'undefined' || !this.omega.doc) {
       return;
     }
 
@@ -988,7 +934,7 @@ class Verts {
       });
     });
 
-    this._themeObserver.observe(this.doc.documentElement, { attributes: true, attributeFilter: ['data-bs-theme'] });
+    this._themeObserver.observe(this.omega.doc.documentElement, { attributes: true, attributeFilter: ['data-bs-theme'] });
   }
 
   /**
@@ -1048,7 +994,7 @@ class Verts {
   }
 
   _buildIns(adsense, type, format, options) {
-    const $ins = this.doc.createElement('ins');
+    const $ins = this.omega.doc.createElement('ins');
     $ins.className = 'adsbygoogle';
     $ins.style.cssText = format.style;
     $ins.setAttribute('data-ad-client', adsense.client);

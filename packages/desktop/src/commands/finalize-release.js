@@ -1,25 +1,11 @@
-// finalize-release — wraps up a release after the matrix builds finish.
+// finalize-release: wraps up a release after the matrix builds finish. Safe to
+// re-run in both modes:
+//   --signed-dir <path>   upload signed Windows artifacts (the windows-sign CI job)
+//   --publish             flip the draft to published, so electron-updater can
+//                         read its feed (the finalize CI job)
 //
-// Two modes (one command, --flag selects):
-//   --signed-dir <path>   Upload signed Windows artifacts to the releases-repo release
-//                         (created earlier by mac/linux's electron-builder --publish).
-//                         Used by the windows-sign CI job.
-//   --publish             Flip that release from draft → published so electron-updater
-//                         can read its feed. Used by the finalize CI job.
-//
-// The repo is the brand's ONE public releases repo, addressed by @omega.js/config's
-// `releasesRepo` from config/omega.json5 alone (#799): the same address the build
-// baked into the app's update feed, never the git remote of whatever repo the
-// target sits in.
-//
-// Both modes find the release by LISTING the repo's releases, drafts included
-// (#810): `repos.getReleaseByTag` returns published releases only, because a draft
-// carries no tag ref, so it 404'd on the very draft electron-builder had just
-// created and every run piled up another draft for the same version.
-//
-// Idempotent: each mode is safe to re-run. An upload whose asset name is already
-// on the release replaces it (delete, then upload), publish uses GH's
-// "set draft=false" which is a no-op if already published.
+// The repo is `releasesRepo` from config/omega.json5 alone, the address baked
+// into the app's update feed, never the git remote the target sits in.
 
 const path    = require('path');
 const fs      = require('fs');
@@ -32,6 +18,7 @@ const build = require('../build.js');
 const logger = build.logger('finalize-release');
 
 module.exports = async function finalizeRelease(options = {}) {
+  const { env = process.env } = options;
   const argv = options._ || [];
   // The parse mints both spellings of a kebab flag (--signed-dir, signedDir).
   const signedDir = options.signedDir || options['signed-dir'];
@@ -42,18 +29,18 @@ module.exports = async function finalizeRelease(options = {}) {
   }
 
   const projectRoot = process.cwd();
-  const config      = build.getConfig() || {};
+  const config      = build.getConfig({ env }) || {};
   const pkgVersion  = (build.getPackage('project') || {}).version;
 
   if (!pkgVersion) {
     throw new Error('finalize-release: package.json version not found');
   }
 
-  if (!process.env.GH_TOKEN) {
+  if (!env.GH_TOKEN) {
     throw new Error('finalize-release: GH_TOKEN not set in env');
   }
 
-  const octokit = options.octokit || getOctokit();
+  const octokit = options.octokit || getOctokit({ env });
   if (!octokit) {
     throw new Error('finalize-release: failed to create octokit (missing GH_TOKEN?)');
   }
@@ -82,12 +69,9 @@ module.exports = async function finalizeRelease(options = {}) {
 };
 
 /**
- * Find the repo's release for a tag, DRAFTS INCLUDED (#810).
- *
- * The newest draft wins: that is the one the current run's electron-builder
- * publish step created, and an older duplicate draft for the same version (what
- * the tag lookup's blindness left behind) never steals the assets. A published
- * release for the tag answers when no draft does.
+ * Find the repo's release for a tag by LISTING, drafts included:
+ * `repos.getReleaseByTag` 404s on a draft, which carries no tag ref. The newest
+ * draft wins (the current run's), then a published release.
  *
  * @param {object} args - Lookup args.
  * @param {object} args.octokit - Authenticated octokit client.
@@ -127,13 +111,10 @@ async function uploadSignedWindows({ octokit, owner, repo, tag, signedDir }) {
     return;
   }
 
-  // Find the release for the tag, drafts included. Normally mac/linux's
-  // electron-builder publish step has already created it (as a draft). For
-  // partial-platform runs (`--platforms windows` on a brand-new version) it
-  // doesn't exist yet, and in that case we create it ourselves as a draft so we
-  // have a place to attach signed assets. The `finalize` job is the one gated on
-  // all-platforms before flipping draft → published, so a draft created here just
-  // sits until a full run completes.
+  // Normally mac/linux's electron-builder publish step has created the draft. On
+  // a partial run (`--platforms windows` on a new version) it doesn't exist yet,
+  // so we create it; the `finalize` job is gated on all platforms, so a draft
+  // made here just sits until a full run completes.
   let release = await findRelease({ octokit, owner, repo, tag });
   if (!release) {
     logger.log(`No release at ${owner}/${repo}@${tag} yet: creating draft so we have somewhere to upload signed assets...`);

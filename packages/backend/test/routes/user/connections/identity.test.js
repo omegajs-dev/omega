@@ -7,12 +7,9 @@
  * throws naming the file), Google matches on `sub` rather than an email, and
  * every packaged provider satisfies the shape the lane asserts at load.
  *
- * Offline: the routes are called directly with a hand-rolled ctx and a recording
- * Firestore stand-in, and the fixture provider overrides every external step.
+ * The routes are called directly in a lane of the case's own (_connections-lane.js),
+ * and the fixture provider overrides every external step.
  */
-const path = require('path');
-const jetpack = require('fs-jetpack');
-
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const postRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/post.js'));
 const { encryptState } = require('../../../../dist/omega/routes/user/connections/_state.js');
@@ -23,8 +20,9 @@ const spotify = require('../../../../dist/omega/routes/user/connections/provider
 const twitch = require('../../../../dist/omega/routes/user/connections/providers/twitch.js');
 const kick = require('../../../../dist/omega/routes/user/connections/providers/kick.js');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/backend/test');
-const { recordingFirestore } = require('../../../lib/_recording-firestore.js');
+const { describe, test } = require('@omega.js/backend/test');
+const { connectionsLane } = require('../../../lib/_connections-lane.js');
+const { ownOmega, ownContext } = require('../../../lib/_own-omega.js');
 
 const PROVIDER_ID = 'identity-fixture-793';
 const OWNER_UID = 'owner-793';
@@ -44,58 +42,45 @@ function providerSource({ identity = `{ id: '${IDENTITY_ID}', name: 'Fixture Use
   ].join('\n');
 }
 
-/** The lane, wired: a brand provider dir, a recording Firestore, and a ctx. */
-function lane({ source = providerSource(), matches = [] } = {}) {
-  const cwd = mkTmp('omega-connections-793-');
-
-  jetpack.write(path.join(cwd, 'connections', `${PROVIDER_ID}.js`), source);
-
-  const { admin, writes, queries } = recordingFirestore({
-    docs: { [`usage/${OWNER_UID}`]: { connections: { [PROVIDER_ID]: { csrf: 'csrf-793', verifier: null, createdAt: Date.now() } } } },
-    matches,
+/** One tokenize leg against the fixture provider, beside the user documents in `users`. */
+async function tokenize({ source = providerSource(), users = {} } = {}) {
+  const lane = await connectionsLane({
+    providers: { [PROVIDER_ID]: source },
+    docs: {
+      [`usage/${OWNER_UID}`]: { connections: { [PROVIDER_ID]: { csrf: 'csrf-793', verifier: null, createdAt: Date.now() } } },
+      ...users,
+    },
   });
 
-  const omega = {
-    cwd,
-    firebase: { admin },
-    project: { websiteUrl: 'https://brand.test' },
-    config: { brand: { name: 'Test Brand' } },
+  // Every query starts at a collection, so the names this client is asked for are the leg's queries
+  const queried = [];
+  const firestore = lane.admin.firestore();
+  const collection = firestore.collection.bind(firestore);
+  firestore.collection = (name) => {
+    queried.push(name);
+    return collection(name);
   };
-
-  const responses = [];
-
-  const ctx = {
-    omega,
-    metadata: () => ({}),
-    log() {},
-    respond: (message, options) => {
-      responses.push({ message, options: options || {} });
-      return { message, options: options || {} };
-    },
-    meta: { startTime: { timestamp: 'now', timestampUNIX: 1 } },
-  };
-
-  return { ctx, writes, queries, responses };
-}
-
-/** One tokenize leg against the fixture provider. */
-async function tokenize(options) {
-  const wired = lane(options);
 
   const encryptedState = encryptState({ provider: PROVIDER_ID, uid: OWNER_UID, csrf: 'csrf-793', ts: Date.now() });
 
   const thrown = await postRoute({
-    ctx: wired.ctx,
+    ctx: lane.ctx,
     user: {},
     data: { action: 'tokenize', code: 'auth-code-793', encryptedState },
   }).catch((e) => e);
 
-  return { ...wired, thrown, answer: wired.responses[wired.responses.length - 1] || {} };
+  return {
+    thrown,
+    queried,
+    answer: lane.answered(),
+    stored: await lane.read(`users/${OWNER_UID}`),
+    usersChanged: (await lane.changed()).filter((docPath) => docPath.startsWith('users/')),
+  };
 }
 
-/** A matched user document, as a query snapshot carries it. */
-function matchedDoc(uid) {
-  return { id: uid, data: () => ({ connections: { [PROVIDER_ID]: { [IDENTITY_ID]: { identity: { id: IDENTITY_ID } } } } }) };
+/** The user documents of an account `uid` already linked at `id`. */
+function linkedTo(uid, id = IDENTITY_ID) {
+  return { [`users/${uid}`]: { connections: { [PROVIDER_ID]: { [id]: { identity: { id } } } } } };
 }
 
 /** A JWT with the given payload: Google's id_token, as jwt-decode reads it. */
@@ -109,35 +94,42 @@ describe('Connections: the route owns identity uniqueness', () => {
   // The ordinary "connect again" matches the caller's OWN document, which
   // must never read as somebody else's
   test('reconnecting-your-own-account-passes', async () => {
-    const run = await tokenize({ matches: [matchedDoc(OWNER_UID)] });
+    const run = await tokenize({ users: linkedTo(OWNER_UID) });
 
     assert.strictEqual(run.answer.options.code, undefined, `a user reconnecting is not a conflict: ${run.answer.message}`);
     assert.strictEqual(run.answer.message.success, true, 'the exchange completes');
 
-    const stored = run.writes.find((write) => write.path === `users/${OWNER_UID}` && write.payload.connections);
+    const record = run.stored.connections[PROVIDER_ID][IDENTITY_ID];
 
-    assert.ok(stored, 'and the record is written');
-    assert.strictEqual(stored.payload.connections[PROVIDER_ID][IDENTITY_ID].identity.id, IDENTITY_ID, 'under the identity the provider answered');
+    assert.strictEqual(record.token.access_token, 'access-793', 'and the record is written');
+    assert.strictEqual(record.identity.id, IDENTITY_ID, 'under the identity the provider answered');
   });
 
   test('the-query-is-one-lookup-on-the-identity-id', async () => {
-    const run = await tokenize({ matches: [] });
+    const run = await tokenize();
 
-    assert.strictEqual(run.queries.length, 1, `ONE query, whatever the answer: ${JSON.stringify(run.queries)}`);
-    // The id is a map key, so the field is a FieldPath (an id may carry a `.`)
-    const { field, ...rest } = run.queries[0];
+    assert.deepStrictEqual(run.queried, ['users'], 'ONE query, whatever the answer');
 
-    assert.deepStrictEqual(rest, { collection: 'users', operator: '==', value: IDENTITY_ID }, 'an equality on the identity id');
-    assert.deepStrictEqual(typeof field === 'string' ? field.split('.') : field.segments, ['connections', PROVIDER_ID, IDENTITY_ID, 'identity', 'id'], 'on the stored identity id, at its own record under the provider');
+    // The id is a map key, so an id carrying a `.` is still looked up at its own record
+    const dotted = 'provider.account.793';
+    const source = providerSource({ identity: `{ id: '${dotted}', name: 'Fixture User' }` });
+    const taken = await tokenize({ source, users: linkedTo(OTHER_UID, dotted) });
+
+    assert.strictEqual(taken.answer.options.code, 400, `the holder of a dotted id is found: ${JSON.stringify(taken.answer.message)}`);
+    assert.deepStrictEqual(taken.queried, ['users'], 'by the same one query');
+
+    const free = await tokenize({ source, users: linkedTo(OTHER_UID) });
+
+    assert.strictEqual(free.answer.options.code, undefined, `and another id of theirs is no match: ${JSON.stringify(free.answer.message)}`);
   });
 
   test('another-users-account-is-refused-with-400', async () => {
-    const run = await tokenize({ matches: [matchedDoc(OTHER_UID)] });
+    const run = await tokenize({ users: linkedTo(OTHER_UID) });
 
     assert.strictEqual(run.answer.options.code, 400, `a connection somebody else holds is refused: ${run.answer.message}`);
     assert.match(run.answer.message, /Identity Fixture/, "naming the provider by its human name");
     assert.match(run.answer.message, /Test Brand/, 'and the brand it is already connected to');
-    assert.strictEqual(run.writes.some((write) => write.path.startsWith('users/')), false, 'and nothing is written to any user');
+    assert.deepStrictEqual(run.usersChanged, [], 'and nothing is written to any user');
   });
 
   // Not a 400: a caller cannot fix this, and a connection the lane cannot
@@ -148,7 +140,7 @@ describe('Connections: the route owns identity uniqueness', () => {
     assert.ok(run.thrown instanceof Error, 'a provider that answers no id is a programmer error, not a refusal');
     assert.match(run.thrown.message, new RegExp(`${PROVIDER_ID}\\.js`), `the message names the file: ${run.thrown.message}`);
     assert.match(run.thrown.message, /id/, 'and the field it is missing');
-    assert.strictEqual(run.writes.some((write) => write.path.startsWith('users/')), false, 'nothing was stored');
+    assert.deepStrictEqual(run.usersChanged, [], 'nothing was stored');
 
     const numeric = await tokenize({ source: providerSource({ identity: '{ id: 12345 }' }) });
 
@@ -158,7 +150,7 @@ describe('Connections: the route owns identity uniqueness', () => {
   // An email changes hands, a `sub` does not
   test('google-answers-its-id-from-sub', async () => {
     const identity = await google.identity({
-      ctx: { log() {} },
+      ctx: ownContext(ownOmega()).ctx,
       uid: OWNER_UID,
       token: { access_token: 'access-793', id_token: idToken({ sub: '110000000000000000001', email: 'buyer@example.com', name: 'Ian' }) },
     });

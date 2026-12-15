@@ -4,7 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, writeTree, withEnv } = require('@omega.js/desktop/test');
+const { describe, test, writeTree, ownEnv } = require('@omega.js/desktop/test');
 const { prepareBootApp, bootFacts } = require('../../../dist/test/runners/boot-app.js');
 
 // The package's gitignored scratch folder: a project made here sits inside the package.
@@ -25,7 +25,7 @@ describe('the boot app prepare', () => {
     fs.writeFileSync(path.join(root, 'package.json'), '{}');
     try {
       // No build: the links are made before it, and a missing bundle is only the facts' error.
-      const run = await withEnv({ OMEGA_TEST_SKIP_BUILD: '1' }, () => bootFacts(root));
+      const run = await bootFacts(root, { env: ownEnv({ OMEGA_TEST_SKIP_BUILD: '1' }) });
       const planted = fs.existsSync(path.join(root, 'node_modules'));
       run.done();
       assert.strictEqual(planted, false, 'a link back to the package is a cycle a recursive walk loops on');

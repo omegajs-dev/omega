@@ -5,10 +5,9 @@
 // the task fresh.
 const path = require('path');
 const { writeTree } = require('@omega.js/devkit/test');
-const { isInside } = require('@omega.js/devkit/typed-path');
+const { createInProject } = require('@omega.js/devkit/test/in-project');
 
-const SRC       = path.join(__dirname, '..', '..');
-const TASK_PATH = path.join(SRC, 'gulp', 'tasks', 'package.js');
+const SRC = path.join(__dirname, '..', '..');
 
 // Stage a temp extension project, removed when the process exits (the kit's mkTmp).
 // `files` is a relative-path → contents map written verbatim (dist/manifest.json, the minted icons, …).
@@ -17,29 +16,11 @@ function stageProject(opts = {}) {
     'package.json': opts.pkg ?? `{ "name": "staged-ext", "version": "3.1.4" }`,
     ...(opts.config === undefined ? {} : { 'config/omega.json5': opts.config }),
     ...opts.files,
-  }, 'extension-package-task-');
+  }, 'omega-extension-project-');
 }
 
-// Run `fn(task)` with cwd pinned to `dir` and the task module loaded fresh.
-// `taskPath` names the module (absolute, or relative to the package's src),
-// the package task by default.
-async function inProject(dir, fn, taskPath = TASK_PATH) {
-  const oldCwd = process.cwd();
-  const flush = () => {
-    for (const key of Object.keys(require.cache)) {
-      if (isInside(SRC, key)) delete require.cache[key];
-    }
-  };
-
-  flush();
-  try {
-    process.chdir(dir);
-    return await fn(require(path.resolve(SRC, taskPath)));
-  } finally {
-    process.chdir(oldCwd);
-    flush();
-  }
-}
+// A call that names no module loads the package task.
+const inProject = createInProject(SRC, 'gulp/tasks/package.js');
 
 const MANIFEST = (extra) => `{ manifest_version: 3, name: 'Staged', ${extra} }`;
 

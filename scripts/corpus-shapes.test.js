@@ -51,11 +51,9 @@ const CELLS = [
 const POST_MARKER = 'Corpus Post Alpha';
 
 // The tier-2 override fixture the themeOverride cell installs into
-// `<src>/themes/<active id>/`: one marker per FILE KIND the cascade resolves,
-// each invisible to a reader, each read back out of the BUILT output by
-// proveThemeOverride. It ships no `_theme.js` (base's is the floor every chain
-// ends at) and no `fonts/` (the fonts lane follows a shadowing theme with the
-// dir it shadows); the fixture omitting them keeps both paths pinned here.
+// `<src>/themes/<active id>/`: one marker per FILE KIND the cascade resolves. It
+// ships no `_theme.js` (base's is the floor) and no `fonts/` (the lane falls back to
+// the shadowed theme's) ON PURPOSE, which keeps both fallbacks pinned here.
 const THEME_OVERRIDE_FIXTURE = path.join(__dirname, 'corpus-fixtures', 'theme-override');
 
 function deriveName(id) {
@@ -101,11 +99,7 @@ function writePost(webTargetDir) {
  * The REAL build of a cell's web target, what `omega build` runs, in this
  * process: the local `ensureTarget` scaffold, then `buildSite` from the target
  * root, writing a real `dist/`. The font-preload list comes off the COMPILED
- * sheet, so only a real build can prove it.
- *
- * Offline like the rest of the corpus: ensureTarget is copy-if-missing and
- * marker-merge with nothing on the network, and every dependency resolves from
- * the monorepo (no installs).
+ * sheet, so only a real build can prove it. Offline: nothing is installed.
  * @param {string} brandRoot - the born brand
  * @param {string} [targetDirName] - the target dir (a sibling web cell passes its own)
  * @returns {Promise<Map<string, string>>} url → built file content
@@ -286,10 +280,8 @@ async function proveTwoWebTargets(brandRoot, cell) {
  * shadows the PACKAGED theme of the same id, and every file kind the cascade
  * resolves is proven in the built output rather than in the layer list.
  *
- * The build is the shared one every web cell runs; what is singular here is the
- * FIXTURE it installs first and the marker set it reads back. The shared
- * invariants still apply on top, so a cascade that renders the markers but
- * breaks the page fails this cell like any other.
+ * The shared invariants still apply on top, so a cascade that renders the markers
+ * but breaks the page fails this cell like any other.
  * @param {string} brandRoot - the born brand
  * @param {object} cell - the CELLS row
  * @returns {Promise<string[]>} failures

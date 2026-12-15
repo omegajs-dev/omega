@@ -2,13 +2,12 @@
  * Certificate CRUD + local key material: list/create/download signing
  * certificates via the App Store Connect API, generate CSRs with openssl,
  * export .cer + private key pairs to Keychain-importable .p12 files, and
- * validate manually-downloaded .cer files.
+ * validate manually-downloaded .cer files. Whatever starts openssl takes
+ * `{ env }` (default `process.env`), the environment it runs in and is found on.
  *
- * openssl notes (both verified against OpenSSL 3.x, which auto-detects
- * DER/PEM input): Apple serves .cer files as DER; `pkcs12 -export -legacy`
- * forces the older PBE-SHA1-3DES format because macOS `security import`
- * rejects OpenSSL 3's default PBES2/AES-256-CBC ("MAC verification
- * failed").
+ * Apple serves .cer files as DER, which OpenSSL 3 auto-detects. `-legacy` forces
+ * the older PBE-SHA1-3DES .p12, since macOS `security import` rejects OpenSSL 3's
+ * default format ("MAC verification failed").
  */
 const { execFileSync } = require('node:child_process');
 const jetpack = require('fs-jetpack');
@@ -60,7 +59,7 @@ async function createCertificate(client, type, csrContent) {
  * `private.key` and `request.csr` to outputDir; returns the cleaned CSR
  * body (no PEM headers/newlines) ready to POST to Apple.
  */
-function generateCSR(emailAddress, commonName, outputDir) {
+function generateCSR(emailAddress, commonName, outputDir, { env = process.env } = {}) {
   jetpack.dir(outputDir);
   const keyPath = `${outputDir}/private.key`;
   const csrPath = `${outputDir}/request.csr`;
@@ -69,7 +68,7 @@ function generateCSR(emailAddress, commonName, outputDir) {
   execFileSync(
     'openssl',
     ['req', '-nodes', '-newkey', 'rsa:2048', '-keyout', keyPath, '-out', csrPath, '-subj', subject],
-    { stdio: 'pipe' },
+    { stdio: 'pipe', env },
   );
 
   return cleanCSR(jetpack.read(csrPath));
@@ -84,7 +83,7 @@ function generateCSR(emailAddress, commonName, outputDir) {
  * paired with the issued certificate, so deleting a CSR private key while a
  * matching cert is active makes the cert unusable for signing.
  */
-function getCSRContent(type, tree, teamId) {
+function getCSRContent(type, tree, teamId, { env = process.env } = {}) {
   const existing = tree.find(`csr/${type}/request.csr`);
 
   if (existing) {
@@ -93,7 +92,7 @@ function getCSRContent(type, tree, teamId) {
   }
 
   console.log(`        Generating new CSR...`);
-  return generateCSR(`${teamId}@apple.com`, `${type} Certificate`, tree.path(`csr/${type}`));
+  return generateCSR(`${teamId}@apple.com`, `${type} Certificate`, tree.path(`csr/${type}`), { env });
 }
 
 function cleanCSR(csrContent) {
@@ -104,19 +103,9 @@ function cleanCSR(csrContent) {
 }
 
 /**
- * Export the .cer + private.key pair to a Keychain-importable .p12.
- *
- * Both halves resolve through the TWO tiers (company first, brand second,
- * #892); the .p12 is written where the tree writes. The key is not merely
- * PRESENT, it is PAIRED: the modulus of each candidate key is compared with the
- * certificate's, so the answer is the key that can actually sign, wherever it
- * lives.
- *
- * No-ops when the .cer is missing or when the .p12 is already fresher than the
- * .cer (mtime diff, so a converged brand runs zero openssl execs). It REPORTS
- * instead of printing: whether a configured type ends up with signing material
- * is the walk's verdict to give ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)),
- * and a cert with no paired key is an error there, never a warning.
+ * Export the .cer + its PAIRED private.key to a Keychain-importable .p12; a .p12
+ * fresher than the .cer is left alone. It REPORTS instead of printing: whether a
+ * type ends up with signing material is the walk's verdict.
  *
  * @param {string} type - Certificate type (DEVELOPER_ID_APPLICATION_G2, ...).
  * @param {object} tree - The brand's signing tree (@omega.js/devkit/signing-tree).
@@ -125,7 +114,7 @@ function cleanCSR(csrContent) {
  *   `reason` is null on a real export, else one of `no-certificate`,
  *   `current`, `no-paired-key`, `export-failed: <message>`.
  */
-function exportToP12(type, tree, certificatePassword = '') {
+function exportToP12(type, tree, certificatePassword = '', { env = process.env } = {}) {
   const cert = tree.find(`certificates/${type}.cer`);
   const p12Path = tree.path(`certificates/${type}.p12`);
 
@@ -138,7 +127,7 @@ function exportToP12(type, tree, certificatePassword = '') {
     return { exported: false, keyPath: null, p12Path: existing.path, reason: 'current' };
   }
 
-  const keyPath = findPairedKey(cert.path, type, tree);
+  const keyPath = findPairedKey(cert.path, type, tree, { env });
   if (!keyPath) {
     return { exported: false, keyPath: null, p12Path, reason: 'no-paired-key' };
   }
@@ -149,7 +138,7 @@ function exportToP12(type, tree, certificatePassword = '') {
     execFileSync(
       'openssl',
       ['pkcs12', '-export', '-legacy', '-inkey', keyPath, '-in', cert.path, '-out', p12Path, '-passout', 'env:OMEGA_P12_PASSWORD'],
-      { stdio: 'pipe', env: { ...process.env, OMEGA_P12_PASSWORD: certificatePassword } },
+      { stdio: 'pipe', env: { ...env, OMEGA_P12_PASSWORD: certificatePassword } },
     );
   } catch (error) {
     return { exported: false, keyPath, p12Path, reason: `export-failed: ${error.message}` };
@@ -168,10 +157,10 @@ function exportToP12(type, tree, certificatePassword = '') {
  * @param {object} tree - The brand's signing tree.
  * @returns {string|null}
  */
-function findPairedKey(certPath, type, tree) {
+function findPairedKey(certPath, type, tree, { env = process.env } = {}) {
   for (const dir of tree.readDirs) {
     const candidate = `${dir}/csr/${type}/private.key`;
-    if (jetpack.exists(candidate) && certificateMatchesKey(certPath, candidate)) {
+    if (jetpack.exists(candidate) && certificateMatchesKey(certPath, candidate, { env })) {
       return candidate;
     }
   }
@@ -207,14 +196,14 @@ function findValidCertificate(existingCerts, type) {
  * @param {string} certPath - The .cer.
  * @returns {{ valid: boolean, expiresAt: Date|null, daysLeft: number|null, reason: string|null }}
  */
-function validateManualCertificate(certPath) {
+function validateManualCertificate(certPath, { env = process.env } = {}) {
   if (!certPath || !jetpack.exists(certPath)) {
     return { valid: false, expiresAt: null, daysLeft: null, reason: 'file not found' };
   }
 
   let expiry;
   try {
-    expiry = certificateExpiry(certPath);
+    expiry = certificateExpiry(certPath, { env });
   } catch (error) {
     return { valid: false, expiresAt: null, daysLeft: null, reason: error.message };
   }
@@ -233,12 +222,12 @@ function validateManualCertificate(certPath) {
  *
  * @returns {string|null}
  */
-function getCertificateCommonName(certPath) {
+function getCertificateCommonName(certPath, { env = process.env } = {}) {
   try {
     const subject = execFileSync(
       'openssl',
       ['x509', '-subject', '-noout', '-in', certPath],
-      { encoding: 'utf8', stdio: 'pipe' },
+      { encoding: 'utf8', stdio: 'pipe', env },
     );
     const match = subject.match(/CN\s*=\s*([^,]+)/);
     return match ? match[1].trim() : null;
@@ -252,17 +241,17 @@ function getCertificateCommonName(certPath) {
  * comparison) — proof a portal-downloaded .cer was issued from the
  * pipeline's own CSR, so the .p12 export has its pair.
  */
-function certificateMatchesKey(certPath, keyPath) {
+function certificateMatchesKey(certPath, keyPath, { env = process.env } = {}) {
   try {
     const certModulus = execFileSync(
       'openssl',
       ['x509', '-modulus', '-noout', '-in', certPath],
-      { encoding: 'utf8', stdio: 'pipe' },
+      { encoding: 'utf8', stdio: 'pipe', env },
     ).trim();
     const keyModulus = execFileSync(
       'openssl',
       ['rsa', '-modulus', '-noout', '-in', keyPath],
-      { encoding: 'utf8', stdio: 'pipe' },
+      { encoding: 'utf8', stdio: 'pipe', env },
     ).trim();
     return certModulus.length > 0 && certModulus === keyModulus;
   } catch (error) {

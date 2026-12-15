@@ -28,10 +28,10 @@ const KIND_HEADINGS = [
 
 /**
  * Print the layered override map.
- * @param {object} options - { src, siteData }
+ * @param {object} options - { src, siteData, env }
  */
-function printMap({ src, siteData }) {
-  const entries = buildOverrideMap({ consumerDir: src, siteData }).map((entry) => ({ ...entry, path: shownPath(entry.path) }));
+function printMap({ src, siteData, env }) {
+  const entries = buildOverrideMap({ consumerDir: src, siteData }).map((entry) => ({ ...entry, path: shownPath(entry.path, { env }) }));
   const width = entries.reduce((max, entry) => Math.max(max, entry.path.length), 0);
 
   logger.log('The layered override map — own a path to override it (omega customize <path>):');
@@ -43,7 +43,7 @@ function printMap({ src, siteData }) {
     logger.log(heading);
     for (const entry of group) {
       // A file's row is its own path already; a page's is a URL, so its file is named
-      const file = entry.kind === 'page' && entry.shadowed ? ` (${shownFile(entry.target)})` : '';
+      const file = entry.kind === 'page' && entry.shadowed ? ` (${shownFile(entry.target, { env })})` : '';
       const state = entry.shadowed ? `shadowed by you${file}` : `from ${entry.layer}`;
       logger.log(`  ${entry.path.padEnd(width)}  ${state}`);
     }
@@ -54,18 +54,19 @@ function printMap({ src, siteData }) {
 
 module.exports = async function (options) {
   options = options || {};
+  const { env } = options;
   const paths = consumerPaths();
-  const siteData = loadSiteData(paths.root);
+  const siteData = loadSiteData(paths.root, { env });
   const target = (options._ || [])[1];
 
-  if (options.list) return printMap({ src: paths.src, siteData });
+  if (options.list) return printMap({ src: paths.src, siteData, env });
 
   if (!target) {
     const entries = listCustomizable({ consumerDir: paths.src, siteData });
     logger.log('Customizable default pages (omega customize <url>):');
     for (const entry of entries) {
       const lane = entry.lane === 'composition' ? 'composition' : 'copy';
-      const owned = entry.owned ? `  (already customized: ${shownFile(entry.owned)})` : '';
+      const owned = entry.owned ? `  (already customized: ${shownFile(entry.owned, { env })})` : '';
       logger.log(`  ${entry.url.padEnd(28)} ${lane}${owned}`);
     }
     logger.log('');
@@ -77,10 +78,10 @@ module.exports = async function (options) {
   }
 
   // A map path names a FILE to shadow; anything else is a page URL
-  const asTyped = shownPath(target);
+  const asTyped = shownPath(target, { env });
   const found = materializeOverride({ path: target, asTyped, consumerDir: paths.src, siteData });
   if (found.status !== 'unknown') {
-    const rel = shownFile(found.target);
+    const rel = shownFile(found.target, { env });
 
     if (found.status === 'exists') {
       logger.log(`Nothing to do: you already shadow ${rel}.`);
@@ -97,7 +98,7 @@ module.exports = async function (options) {
   }
 
   const result = materialize({ url: asTyped, consumerDir: paths.src, siteData });
-  const rel = result.target ? shownFile(result.target) : null;
+  const rel = result.target ? shownFile(result.target, { env }) : null;
 
   switch (result.status) {
     case 'created':
@@ -114,10 +115,10 @@ module.exports = async function (options) {
       logger.log(`Nothing to do — ${rel} already exists.`);
       break;
     case 'owned':
-      logger.log(`Nothing to do: you already own ${result.url} (${shownFile(result.ownedFile)}).`);
+      logger.log(`Nothing to do: you already own ${result.url} (${shownFile(result.ownedFile, { env })}).`);
       break;
     default: {
-      const near = found.hint ? [shownPath(found.hint)] : result.known.filter((known) => known.includes(result.url.replace(/^\//, ''))).slice(0, 5);
+      const near = found.hint ? [shownPath(found.hint, { env })] : result.known.filter((known) => known.includes(result.url.replace(/^\//, ''))).slice(0, 5);
       const hint = near.length ? ` Did you mean ${near.map((each) => `"${each}"`).join(', ')}?` : '';
       const error = new Error(`No default page or shadowable file at "${asTyped}".${hint} Run \`omega customize --list\` to list everything you can own.`);
       error.refusal = true;

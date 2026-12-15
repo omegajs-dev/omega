@@ -22,7 +22,7 @@ const FIXTURE = [
 
 // Bundle the fixture the way the extension lane bundles a component entry: a
 // PRODUCTION build, so the tokens go through esbuild's minifier before the
-// substitution runs.
+// substitution runs. Answers the emitted bundle's path.
 async function buildFixture() {
   const dir = mkTmp('omega-extension-template-');
   fs.writeFileSync(path.join(dir, 'entry.js'), FIXTURE);
@@ -37,32 +37,28 @@ async function buildFixture() {
     dev: false,
   });
 
-  return { dir, outfile };
+  return outfile;
 }
 
 describe('template-replace: the bundle lane fills %%%key%%% tokens in the emitted bundles', () => {
   const step = steps();
 
   test('tokens survive minification and are filled with the project facts', step(async () => {
-    const { dir, outfile } = await buildFixture();
+    const outfile = await buildFixture();
 
-    try {
-      const minified = fs.readFileSync(outfile, 'utf8');
-      assert.ok(minified.includes('%%%version%%%'), `expected ${JSON.stringify(minified)} to include ${JSON.stringify('%%%version%%%')}`);
+    const minified = fs.readFileSync(outfile, 'utf8');
+    assert.ok(minified.includes('%%%version%%%'), `expected ${JSON.stringify(minified)} to include ${JSON.stringify('%%%version%%%')}`);
 
-      task.substituteTemplates([outfile], {
-        version: '9.9.9',
-        brand: { name: 'Fixture Brand' },
-        environment: 'production',
-      });
+    task.substituteTemplates([outfile], {
+      version: '9.9.9',
+      brand: { name: 'Fixture Brand' },
+      environment: 'production',
+    });
 
-      const after = fs.readFileSync(outfile, 'utf8');
-      assert.ok(after.includes('v9.9.9 of Fixture Brand'), `expected ${JSON.stringify(after)} to include ${JSON.stringify('v9.9.9 of Fixture Brand')}`);
-      assert.ok(after.includes('production'), `expected ${JSON.stringify(after)} to include ${JSON.stringify('production')}`);
-      assert.strictEqual(after.includes('%%%'), false);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+    const after = fs.readFileSync(outfile, 'utf8');
+    assert.ok(after.includes('v9.9.9 of Fixture Brand'), `expected ${JSON.stringify(after)} to include ${JSON.stringify('v9.9.9 of Fixture Brand')}`);
+    assert.ok(after.includes('production'), `expected ${JSON.stringify(after)} to include ${JSON.stringify('production')}`);
+    assert.strictEqual(after.includes('%%%'), false);
   }));
 
   test('a token nothing answers is left intact rather than emptied', step(async () => {
@@ -70,15 +66,11 @@ describe('template-replace: the bundle lane fills %%%key%%% tokens in the emitte
     const file = path.join(dir, 'entry.bundle.js');
     fs.writeFileSync(file, "var a = '%%%version%%%';\nvar b = '%%%nothingAnswersThis%%%';\n");
 
-    try {
-      task.substituteTemplates([file], { version: '1.0.0' });
+    task.substituteTemplates([file], { version: '1.0.0' });
 
-      const after = fs.readFileSync(file, 'utf8');
-      assert.ok(after.includes("var a = '1.0.0';"), `expected ${JSON.stringify(after)} to include ${JSON.stringify("var a = '1.0.0';")}`);
-      assert.ok(after.includes('%%%nothingAnswersThis%%%'), `expected ${JSON.stringify(after)} to include ${JSON.stringify('%%%nothingAnswersThis%%%')}`);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+    const after = fs.readFileSync(file, 'utf8');
+    assert.ok(after.includes("var a = '1.0.0';"), `expected ${JSON.stringify(after)} to include ${JSON.stringify("var a = '1.0.0';")}`);
+    assert.ok(after.includes('%%%nothingAnswersThis%%%'), `expected ${JSON.stringify(after)} to include ${JSON.stringify('%%%nothingAnswersThis%%%')}`);
   }));
 
   // The keys the build promises consumer code (docs/extension/build-system.md);

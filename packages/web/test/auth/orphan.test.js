@@ -6,310 +6,181 @@
  *
  * The marker is the whole false-positive gate: every account is consent-less for
  * the seconds before its /user/signup post lands, so only the browser that failed
- * the delete can tell an orphan. Storage is the real lodash-path store, since the
- * marker's namespace clear depends on it. Harness: auth/policy.test.js.
+ * the delete can tell an orphan. The delete here is the real SDK's, Google's
+ * answer to it on the route.
  */
 const assert = require('node:assert/strict');
-const { describe, test, loadModule } = require('@omega.js/web/test');
-const { setTimeout: delay } = require('node:timers/promises');
+const { describe, test, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const path = require('node:path');
-const lodash = require('lodash');
-const { firebaseAuthStub } = require('../lib/firebase-auth-stub.js');
-const { FORM_MANAGER_SEAM_STUB } = require('../lib/client-stubs.js');
-const { User } = require('../../dist/vendor/account/index.js');
+const { arrived } = require('../lib/arrived.js');
+const { brandPage } = require('../lib/brand-page.js');
+const { googleAuth, AUTH, CLOUD } = require('../lib/google-auth.js');
 const { CORE_DIR } = require('../lib/web-target.js');
 
-const AUTH_ENTRY = path.join(CORE_DIR, 'js', 'core', 'auth.js');
-const OAUTH_ENTRY = path.join(CORE_DIR, 'js', 'libs', 'auth', 'oauth.js');
-const AUTH_PAGES_ENTRY = path.join(CORE_DIR, 'js', 'libs', 'auth', 'index.js');
+const MODULES = {
+  policy: path.join(CORE_DIR, 'js', 'core', 'auth.js'),
+  oauth: path.join(CORE_DIR, 'js', 'libs', 'auth', 'oauth.js'),
+  pages: path.join(CORE_DIR, 'js', 'libs', 'auth', 'index.js'),
+  forms: require.resolve('@omega.js/client/modules/form-manager.js'),
+  visit: path.join(__dirname, '..', 'lib', 'page', 'auth.js'),
+};
 
-// The retry imports the SDK lazily for the ONE thing the client's user
-// projection cannot do: delete itself.
-const FIREBASE_STUBS = { '@firebase/auth': firebaseAuthStub() };
-
-// The real FormManager wants a live DOM; the pages boot gets the same
-// globalThis-seam treatment the SDK gets.
-const PAGES_STUBS = { ...FIREBASE_STUBS, ...FORM_MANAGER_SEAM_STUB };
-
-/** The client's storage, for real: lodash paths, so a namespace clear behaves. */
-function makeStorage(initial = {}) {
-  const data = lodash.cloneDeep(initial);
-
-  return {
-    data,
-    get: (path, fallback) => lodash.get(data, path, fallback),
-    set: (path, value) => lodash.set(data, path, value),
-    remove: (path) => lodash.unset(data, path),
-  };
-}
-
-/** The minimum client the modules reach for, plus everything they record. */
-function makeClient({ policy = 'authenticated', storage = makeStorage() } = {}) {
-  const signOuts = [];
-  const requests = [];
-  const notificationsShown = [];
-  const sentryCaptures = [];
-
-  const client = {
-    storageState: storage,
-    signOuts,
-    requests,
-    notificationsShown,
-    sentryCaptures,
-    config: {
-      auth: { config: { policy, roles: null, redirects: { authenticated: '/dashboard/account', unauthenticated: '/signin' } } },
-      analytics: {},
-    },
-    auth: {
-      user: new User(),
-      listen: (options, handler) => client.listeners.push(handler),
-      signOut: async () => signOuts.push(true),
-    },
-    listeners: [],
-    dom: { ready: async () => {} },
-    isDevelopment: () => false,
-    isValidRedirectUrl: () => true,
-    notifications: { subscribe: async () => {} },
-    sentry: { captureException: (error) => sentryCaptures.push(error.message) },
-    utilities: {
-      showNotification: (message, options) => notificationsShown.push({ message, options }),
-      getContext: () => ({}),
-    },
-    storage: storage,
-    request: async (url, options) => {
-      requests.push({ url, options });
-
-      return {};
-    },
-  };
-
-  return client;
-}
-
-/** The minimum browser the modules touch; returns the navigation log. */
-function makeBrowser({ href = 'https://brand.test/dashboard/account', pagePath = '/dashboard/account' } = {}) {
-  const navigations = [];
-
-  globalThis.window = {
-    location: {
-      get href() { return href; },
-      set href(value) { navigations.push(String(value)); },
-      get origin() { return new URL(href).origin; },
-      get hostname() { return new URL(href).hostname; },
-      get pathname() { return new URL(href).pathname; },
-    },
-    history: { replaceState: (state, title, url) => { href = String(url); } },
-    sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
-  };
-  globalThis.window.top = globalThis.window;
-
-  globalThis.document = {
-    title: 'test',
-    documentElement: { getAttribute: (name) => (name === 'data-page-path' ? pagePath : null) },
-    querySelectorAll: () => [],
-    querySelector: () => null,
-    getElementById: () => null,
-  };
-
-  globalThis.gtag = () => {};
-  globalThis.fbq = () => {};
-  globalThis.ttq = { identify: () => {} };
-
-  return navigations;
-}
-
-/** Boot the REAL policy listener (the retry's call site) on one page. */
-async function bootPolicy({ href, pagePath, policy, storage, firebaseAuth }) {
-  const client = makeClient({ policy, storage });
-  const navigations = makeBrowser({ href, pagePath });
-
-  globalThis.__firebaseAuth = firebaseAuth;
-  (await loadModule(AUTH_ENTRY, { omega: client }, { stubs: FIREBASE_STUBS })).default({ omega: client });
-
-  return { client, navigations, fire: (state) => client.listeners[0](state) };
-}
+const SIGNUP = 'POST /omega/user/signup';
 
 // A live orphan as the listener sees it: signed in, and consent-less because the
 // account was never signed up for.
 const ORPHAN_UID = 'orphan-uid';
-const ORPHAN_ACCOUNT = { flags: { signupProcessed: false }, consent: {} };
-const MARKED = { temporary: { orphanedAccount: { [ORPHAN_UID]: 1756600000000 } } };
+const CONSENTLESS_ACCOUNT = { flags: { signupProcessed: false }, consent: {} };
+const MARKED_AT = 1756600000000;
+const MARKED = { temporary: { orphanedAccount: { [ORPHAN_UID]: MARKED_AT } } };
 
-/** The SDK as the retry finds it: a deletable current user. */
-function makeFirebaseAuth({ uid = ORPHAN_UID, deleteFails = false } = {}) {
-  const deletes = [];
-  const signOuts = [];
-  const auth = {
-    currentUser: {
-      uid,
-      delete: async () => {
-        deletes.push(uid);
+// Google never answers the delete: the account survives.
+const DELETE_FAILS = { [AUTH.delete]: { abort: true } };
 
-        if (deleteFails) {
-          throw new Error('network down');
-        }
-      },
-    },
-  };
+/** Open one page of the brand over what the browser has stored, its client booted for this visitor. */
+async function openPage({ href, policy = 'authenticated', html = '', stored = {}, uid = ORPHAN_UID, account, routes = {} }) {
+  const { pathname } = new URL(href);
+  const page = await brandPage({
+    url: href,
+    html: `<html data-page-path="${pathname}"><body>${html}</body></html>`,
+    routes: { ...googleAuth({ uid }), [SIGNUP]: { json: {} }, ...routes },
+    modules: MODULES,
+  });
+  await page.call(async ({ omega, visit }, config, blob, visitor) => {
+    omega.storage.set('', blob);
+    await visit.boot(config, visitor);
+  }, {
+    ...PAGE_CONFIG,
+    environment: 'production',
+    brand: { id: 'brand', url: 'https://brand.test' },
+    cloud: CLOUD,
+    auth: { config: { policy, redirects: { authenticated: '/dashboard/account', unauthenticated: '/signin' } } },
+  }, stored, { account });
 
   return {
-    deletes,
-    signOuts,
-    getAuth: () => auth,
-    signOut: async () => signOuts.push(true),
+    ...page,
+    /** What the browser holds and shows now; `signedIn` is the SDK's own current user. */
+    look: () => page.call(({ omega, visit }, orphan) => ({
+      ...visit.watched,
+      notifications: visit.notifications(),
+      marker: omega.storage.get(`temporary.orphanedAccount.${orphan}`, null),
+      signedIn: omega.firebaseAuth.currentUser?.uid ?? null,
+    }), ORPHAN_UID),
   };
 }
 
+/** Return to the account page with a saved session, and let the real policy listener (the retry's call site) hear `states` states. */
+async function comeBack(t, { states, routes, ...options }) {
+  const page = await openPage({ href: 'https://brand.test/dashboard/account', routes: { 'GET /signin': { abort: true }, ...routes }, ...options });
+  await page.call(async ({ policy, omega, visit }, count) => {
+    policy.default({ omega });
+    await visit.heard(count);
+    await visit.answered();
+  }, states);
+  const seen = await page.look();
+  await arrived(t, page.requests, seen.sentTo);
+
+  return { ...seen, deletes: page.requests(AUTH.delete) };
+}
+
+/** Sign in on /signin with an account Google has just made, and reverse it. */
+async function reverse(routes = {}) {
+  const page = await openPage({
+    href: 'https://brand.test/signin', policy: 'unauthenticated', account: CONSENTLESS_ACCOUNT, html: '<form id="auth-form"></form>', routes,
+  });
+  await page.call(async ({ oauth, forms, omega }) => {
+    const formManager = new forms.FormManager(omega, '#auth-form', { autoReady: false });
+    await oauth.reverseAccidentalSignup({ formManager }, omega.firebaseAuth.currentUser);
+  });
+
+  return { ...await page.look(), deletes: page.requests(AUTH.delete) };
+}
+
+// Where the visitor lands once nobody is signed in on the account page.
+const KICKED_OUT = ['https://brand.test/signin?returnUrl=https%3A%2F%2Fbrand.test%2Fdashboard%2Faccount'];
+
 describe('auth-orphan', () => {
-  test('orphan: a marked account is deleted on return, and the marker is dropped', async () => {
-    const storage = makeStorage(MARKED);
-    const firebaseAuth = makeFirebaseAuth();
-    const { client, navigations, fire } = await bootPolicy({
-      href: 'https://brand.test/dashboard/account',
-      policy: 'authenticated',
-      storage,
-      firebaseAuth,
-    });
+  test('orphan: a marked account is deleted on return, and the marker is dropped', async (t) => {
+    // Two states: the saved session, and the sign-out the delete causes.
+    const seen = await comeBack(t, { states: 2, stored: MARKED, account: CONSENTLESS_ACCOUNT });
 
-    await fire({ user: new User(ORPHAN_ACCOUNT, { uid: ORPHAN_UID }), denied: false });
-
-    assert.deepStrictEqual(firebaseAuth.deletes, [ORPHAN_UID], 'the reversal that failed is re-attempted');
-    assert.strictEqual(storage.get(`temporary.orphanedAccount.${ORPHAN_UID}`, null), null, 'a cleaned-up orphan is not marked any more');
-    assert.deepStrictEqual(client.requests, [], 'an orphan must not post signup metadata');
-    assert.deepStrictEqual(navigations, [], 'the delete signs the user out: the state change owns the page from here');
-    assert.strictEqual(client.notificationsShown.length, 1, 'the user is told why they are not signed in');
+    assert.strictEqual(seen.deletes.length, 1, 'the reversal that failed is re-attempted');
+    assert.strictEqual(seen.marker, null, 'a cleaned-up orphan is not marked any more');
+    assert.strictEqual(seen.signedIn, null);
+    assert.deepStrictEqual(seen.asked, [], 'an orphan must not post signup metadata');
+    assert.deepStrictEqual(seen.sentTo, KICKED_OUT, 'the delete signs the user out: that state change alone owns the page from here');
+    assert.deepStrictEqual(seen.notifications.map(({ message }) => message), ['This account hasn\'t completed setup. Please sign up first.'], 'the user is told why they are not signed in');
   });
 
-  test('orphan: a second delete failure signs the user out and reports it, marker held', async () => {
-    const storage = makeStorage(MARKED);
-    const firebaseAuth = makeFirebaseAuth({ deleteFails: true });
-    const { client, navigations, fire } = await bootPolicy({
-      href: 'https://brand.test/dashboard/account',
-      policy: 'authenticated',
-      storage,
-      firebaseAuth,
-    });
+  test('orphan: a second delete failure signs the user out and reports it, marker held', async (t) => {
+    const seen = await comeBack(t, { states: 2, stored: MARKED, account: CONSENTLESS_ACCOUNT, routes: DELETE_FAILS });
 
-    await fire({ user: new User(ORPHAN_ACCOUNT, { uid: ORPHAN_UID }), denied: false });
-
-    assert.deepStrictEqual(firebaseAuth.signOuts, [true], 'the old backstop\'s effect: the orphan does not stay signed in');
-    assert.strictEqual(client.sentryCaptures.length, 1, 'a delete that failed twice is worth a report');
-    assert.strictEqual(client.notificationsShown[0].options.type, 'danger');
-    assert.strictEqual(storage.get(`temporary.orphanedAccount.${ORPHAN_UID}`, null), 1756600000000, 'the marker holds: the next visit tries again');
-    assert.deepStrictEqual(client.requests, [], 'an orphan must not post signup metadata');
-    assert.deepStrictEqual(navigations, []);
+    assert.strictEqual(seen.deletes.length, 1, 'precondition: the delete was tried');
+    assert.strictEqual(seen.signedIn, null, 'the old backstop\'s effect: the orphan does not stay signed in');
+    assert.deepStrictEqual(seen.reports.map(({ message }) => message), ['Failed to delete an orphaned account on return'], 'a delete that failed twice is worth a report');
+    assert.deepStrictEqual(seen.notifications.map(({ danger }) => danger), [true]);
+    assert.strictEqual(seen.marker, MARKED_AT, 'the marker holds: the next visit tries again');
+    assert.deepStrictEqual(seen.asked, [], 'an orphan must not post signup metadata');
+    assert.deepStrictEqual(seen.sentTo, KICKED_OUT);
   });
 
-  test('orphan: an unmarked mid-signup user is never touched', async () => {
-    const storage = makeStorage();
-    const firebaseAuth = makeFirebaseAuth({ uid: 'fresh-uid' });
-    const { client, fire } = await bootPolicy({
-      href: 'https://brand.test/dashboard/account',
-      policy: 'authenticated',
-      storage,
-      firebaseAuth,
-    });
-
+  test('orphan: an unmarked mid-signup user is never touched', async (t) => {
     // The seconds after a legitimate signup: consent-less doc, post still to come.
-    await fire({ user: new User({ flags: { signupProcessed: false }, consent: {} }, { uid: 'fresh-uid' }), denied: false });
+    const seen = await comeBack(t, { states: 1, uid: 'fresh-uid', account: CONSENTLESS_ACCOUNT });
 
-    assert.deepStrictEqual(firebaseAuth.deletes, [], 'no marker, no delete: this is the normal post-signup state');
-    assert.deepStrictEqual(firebaseAuth.signOuts, []);
-    assert.deepStrictEqual(client.signOuts, []);
-    assert.deepStrictEqual(client.notificationsShown, []);
-    assert.strictEqual(client.requests.length, 1, 'the signup metadata post still goes out');
+    assert.deepStrictEqual(seen.deletes, [], 'no marker, no delete: this is the normal post-signup state');
+    assert.strictEqual(seen.signedIn, 'fresh-uid');
+    assert.deepStrictEqual(seen.signOuts, []);
+    assert.deepStrictEqual(seen.notifications, []);
+    assert.deepStrictEqual(seen.asked, ['/omega/user/signup'], 'the signup metadata post still goes out');
   });
 
-  test('orphan: a marked account that HAS legal consent is left alone and unmarked', async () => {
-    const storage = makeStorage(MARKED);
-    const firebaseAuth = makeFirebaseAuth();
-    const { client, fire } = await bootPolicy({
-      href: 'https://brand.test/dashboard/account',
-      policy: 'authenticated',
-      storage,
-      firebaseAuth,
-    });
-
+  test('orphan: a marked account that HAS legal consent is left alone and unmarked', async (t) => {
     // Signed up for real since (on another device, say): consent on record wins
     // over any marker this browser is holding.
-    await fire({
-      user: new User({ flags: { signupProcessed: true }, consent: { legal: { status: 'granted' } } }, { uid: ORPHAN_UID }),
-      denied: false,
+    const seen = await comeBack(t, {
+      states: 1, stored: MARKED, account: { flags: { signupProcessed: true }, consent: { legal: { status: 'granted' } } },
     });
 
-    assert.deepStrictEqual(firebaseAuth.deletes, [], 'a consented account is somebody\'s real account');
-    assert.deepStrictEqual(client.signOuts, []);
-    assert.strictEqual(storage.get(`temporary.orphanedAccount.${ORPHAN_UID}`, null), null, 'the stale marker is dropped');
+    assert.deepStrictEqual(seen.deletes, [], 'a consented account is somebody\'s real account');
+    assert.strictEqual(seen.signedIn, ORPHAN_UID);
+    assert.strictEqual(seen.marker, null, 'the stale marker is dropped');
   });
 
-  test('orphan: a reversal whose delete fails marks the uid for the next visit', async () => {
-    const storage = makeStorage();
-    const client = makeClient({ storage });
-    makeBrowser({ href: 'https://brand.test/signin', pagePath: '/signin' });
+  test('orphan: a reversal whose delete fails marks the uid for the next visit', async (t) => {
+    const seen = await reverse(DELETE_FAILS);
 
-    globalThis.__firebaseAuth = { getAuth: () => ({}), signOut: async () => {} };
-    const oauth = await loadModule(OAUTH_ENTRY, { omega: client }, { stubs: FIREBASE_STUBS });
+    assert.strictEqual(seen.deletes.length, 1, 'precondition: the delete was tried');
+    assert.ok(seen.marker, 'the browser that failed the delete is the only thing that knows');
+    assert.deepStrictEqual(seen.reports.map(({ message }) => message), ['Failed to reverse accidental signup'], 'the failure is still reported');
+  });
 
-    const formManager = { showError: () => {}, ready: () => {} };
-    await oauth.reverseAccidentalSignup({ formManager }, {
-      uid: ORPHAN_UID,
-      delete: async () => { throw new Error('network down'); },
+  test('orphan: a reversal that deletes cleanly marks nothing', async (t) => {
+    const seen = await reverse();
+
+    assert.strictEqual(seen.deletes.length, 1, 'precondition: the account was deleted');
+    assert.strictEqual(seen.marker, null, 'nothing survived to clean up');
+  });
+
+  test('orphan: a deliberate signup clears the markers before the account is touched', async (t) => {
+    const page = await openPage({
+      href: 'https://brand.test/signup',
+      policy: 'unauthenticated',
+      stored: MARKED,
+      html: `<form id="auth-form">
+        <input type="checkbox" id="consent-legal" name="consentLegal"><label for="consent-legal">I agree to the Terms</label>
+        <button type="submit" data-provider="google.com">Google</button>
+      </form>`,
     });
-
-    assert.ok(storage.get(`temporary.orphanedAccount.${ORPHAN_UID}`, null), 'the browser that failed the delete is the only thing that knows');
-    assert.strictEqual(client.sentryCaptures.length, 1, 'the failure is still reported');
-  });
-
-  test('orphan: a reversal that deletes cleanly marks nothing', async () => {
-    const storage = makeStorage();
-    const client = makeClient({ storage });
-    makeBrowser({ href: 'https://brand.test/signin', pagePath: '/signin' });
-
-    globalThis.__firebaseAuth = { getAuth: () => ({}), signOut: async () => {} };
-    const oauth = await loadModule(OAUTH_ENTRY, { omega: client }, { stubs: FIREBASE_STUBS });
-
-    const formManager = { showError: () => {}, ready: () => {} };
-    await oauth.reverseAccidentalSignup({ formManager }, {
-      uid: ORPHAN_UID,
-      delete: async () => {},
-    });
-
-    assert.strictEqual(storage.get(`temporary.orphanedAccount.${ORPHAN_UID}`, null), null, 'nothing survived to clean up');
-  });
-
-  test('orphan: a deliberate signup clears the markers before the account is touched', async () => {
-    const storage = makeStorage(MARKED);
-    const client = makeClient({ policy: 'unauthenticated', storage });
-    makeBrowser({ href: 'https://brand.test/signup', pagePath: '/signup' });
-
-    const handlers = {};
-    const formManager = {
-      $form: { addEventListener: () => {}, querySelectorAll: () => [] },
-      on: (event, handler) => { handlers[event] = handler; },
-      ready: () => {},
-      _setDisabled: () => {},
-      showError: () => {},
-      showSuccess: () => {},
-    };
-
-    globalThis.__firebaseAuth = {
-      getAuth: () => ({}),
-      getRedirectResult: async () => null,
-      signInWithRedirect: async () => {},
-    };
-    globalThis.__makeFormManager = () => formManager;
-    (await loadModule(AUTH_PAGES_ENTRY, { omega: client }, { stubs: PAGES_STUBS })).default();
-
-    // The boot is a promise chain off dom().ready() with nothing to await out here.
-    await delay(50);
+    await page.call(({ pages }) => { pages.default(); });
+    await page.page.waitForSelector('#auth-form[data-form-state="ready"]');
 
     // The signup submit: consent ticked, Google pressed.
-    await handlers.submit({
-      data: { consentLegal: true, consentMarketing: false },
-      $submitButton: { getAttribute: () => 'google.com' },
-    });
+    await page.page.click('#consent-legal');
+    await page.page.click('[data-provider="google.com"]');
+    await t.waitFor(() => assert.strictEqual(page.requests(AUTH.handler).length, 1, 'the visitor leaves for Google'), { timeout: SPAWN_TIMEOUT });
 
-    assert.strictEqual(storage.get(`temporary.orphanedAccount.${ORPHAN_UID}`, null), null, 'a user consenting to an account must never be deleted by the backstop');
-    assert.strictEqual(storage.get('consent.legal.granted', null), true, 'and the consent stash still happens');
+    assert.strictEqual((await page.look()).marker, null, 'a user consenting to an account must never be deleted by the backstop');
+    assert.deepStrictEqual(await page.call(({ omega }) => omega.storage.get('consent.legal')), { granted: true, text: 'I agree to the Terms' }, 'and the consent stash still happens');
   });
 });

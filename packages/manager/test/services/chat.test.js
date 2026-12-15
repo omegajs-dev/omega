@@ -1,15 +1,13 @@
 /**
- * Chat service tests — both operations against a method-level recording
- * fake of the Firestore REST client. Proves skip semantics (incl. the
- * shared-agent updateAgentInfo gate), the converged zero-mutation no-op,
- * baseline-knowledge generation (placeholders, generated pricing, the
- * de-ITW'd sponsorships URL, the {website}-in-pricing fix omega-manager
- * shipped broken), the brand config/chatsy.md merge, brandmark-gated image
- * management, agent diff-sync with leaf masks, the owner-plan
- * reconciliation through the shared lib, and the dry-run guarantee.
+ * Chat service tests: both operations against real Firestore and Auth emulators,
+ * each case in a project of its own. Holds the skips, the no-op on a converged
+ * brand, the baseline knowledge, config/chatsy.md, the managed agent fields and
+ * the ones Chatsy owns, the owner's plan, the minted agent, and a dry run that
+ * writes nothing. The emulator cases skip without the firebase CLI or a JVM; the
+ * prompts run over test streams, since they wait for a person at a keyboard.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, mkTmp, withEnv, applyEnv } = require('@omega.js/devkit/test');
+const { describe, test, before, after, mkTmp, ownEnv } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const { mkdirSync, writeFileSync } = fs;
 const { join } = require('node:path');
@@ -19,11 +17,10 @@ const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../../src/config.js');
 const { getBaselineKnowledge } = require('../../src/services/chat/lib/baseline-knowledge.js');
 const service = require('../../src/services/chat/index.js');
 const { makeBrandRoot, readConfigSource } = require('../lib/config-fixture.js');
+const { onEmulator } = require('@omega.js/devkit/test/firebase-emulator');
+const { startProjects } = require('../lib/emulator-projects.js');
 const { openTtyPrompt } = require('../lib/interactive.js');
 const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
-
-// Tests must never see real credentials from the shell environment
-after(applyEnv({ CHATSY_SERVICE_ACCOUNT: undefined }));
 
 const BRAND_NAME = 'Fixture Brand';
 const URL = 'https://fixture-brand.test';
@@ -31,6 +28,10 @@ const DESCRIPTION = 'A fixture brand';
 const BRANDMARK = 'https://fixture-brand.test/brandmark.png';
 const AGENT_ID = 'agent_fixture1';
 const OWNER_UID = 'uid_owner1';
+const AGENT_PATH = `agents/${AGENT_ID}`;
+const USER_PATH = `users/${OWNER_UID}`;
+// No config/chatsy.md in it: a case that shares this root has the baseline knowledge only
+const BARE_ROOT = mkTmp('omega-chatsy-bare-');
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -78,56 +79,24 @@ function subscription(planId = 'max', planName = 'Max') {
   };
 }
 
-/** Method-level recording fake — a call with no configured response throws LOUDLY. */
-function fakeDb(responses = {}) {
-  const db = { calls: [] };
-
-  for (const method of ['getDoc', 'patchDoc']) {
-    db[method] = async (...args) => {
-      db.calls.push({ method, args });
-      if (!(method in responses)) {
-        throw new Error(`fakeDb: unexpected call ${method}(${JSON.stringify(args)})`);
-      }
-      const responder = responses[method];
-      return typeof responder === 'function' ? responder(...args) : structuredClone(responder);
-    };
-  }
-
-  db.mutations = () => db.calls.filter((c) => c.method === 'patchDoc');
-  db.reads = () => db.calls.filter((c) => c.method === 'getDoc').map((c) => c.args[0]);
-  return db;
-}
-
-/** Everything already matches — the whole service should be reads only. */
-function convergedResponses(config, { agent, user } = {}) {
-  const docs = {
-    [`agents/${AGENT_ID}`]: agent !== undefined ? agent : desiredAgentDoc(config),
-    [`users/${OWNER_UID}`]: user !== undefined ? user : { subscription: subscription() },
-  };
-
-  return {
-    getDoc: (path) => structuredClone(docs[path] ?? null),
-  };
-}
-
-function runService(config, { db, options = {}, serviceData = {}, brandRoot } = {}) {
+/** One run of the service, the operator credential naming the case's `project` (none: no credential). */
+function runService(config, { project, options = {}, vars = {}, brandRoot = BARE_ROOT } = {}) {
   return service.run({
     brandId: 'fixture-brand',
-    brandRoot: brandRoot || '/tmp/omega-manager-chatsy-nonexistent', // no config/chatsy.md → baseline only
+    brandRoot,
     brandConfig: config,
     brand: { id: 'fixture-brand', config, enabledTargets: Object.keys(config.targets || {}), targets: [] },
     targets: [],
     operations: OPERATIONS.chat,
-    options,
-    serviceData,
-    chatsyDb: db,
+    options: { env: ownEnv({ CHATSY_SERVICE_ACCOUNT: project?.keyFile, CHATSY_API_KEY: undefined, ...vars }), ...options },
+    serviceData: {},
   });
 }
 
 // ─── Interactive setup flow (config-landing) ─────────────────────────────────
 
 const WRITEBACK_CONFIG = `{
-  // Fixture Brand — chatsy writeback target
+  // Fixture Brand, the chatsy writeback target
   brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
   inbound: { chat: { providers: { chatsy: { enabled: true, plan: 'max' } } } }, // agentId lands here
 }
@@ -143,7 +112,7 @@ describe('chat', () => {
   // ONE chatsy home. The dotted path pinned here is the SAME string
   // @omega.js/client reads (pinned on that side in packages/web's
   // test/config/key-paths.test.js): rename one without the other and both break.
-  test('chat: the agent id lands at inbound.chat.providers.chatsy.agentId — the path the client reads', () => {
+  test('chat: the agent id lands at inbound.chat.providers.chatsy.agentId, the path the client reads', () => {
     const source = fs.readFileSync(require.resolve('../../src/services/chat/index.js'), 'utf8');
 
     assert.ok(source.includes("landValue(context, 'inbound.chat.providers.chatsy.agentId'"), 'the mint writeback lands the ONE path');
@@ -152,7 +121,7 @@ describe('chat', () => {
     assert.ok(!/'chatsy\.agentId'/.test(source), 'no bare chatsy.* path survives');
   });
 
-  test('chat: the widget settings share the provisioning home — schema-declared, one place', () => {
+  test('chat: the widget settings share the provisioning home, schema-declared, one place', () => {
     const { SHARED_SCHEMA } = require('@omega.js/config');
     const paths = SHARED_SCHEMA.map((entry) => entry.path);
 
@@ -169,11 +138,10 @@ describe('chat', () => {
   });
 
   // ─── Baseline knowledge generation ───────────────────────────────────────────
-  test('chat: baseline knowledge fills every placeholder — including {website} inside the generated pricing', () => {
+  test('chat: baseline knowledge fills every placeholder, {website} inside the generated pricing included', () => {
     const knowledge = getBaselineKnowledge(brandConfig());
 
-    // omega-manager replaced {website} BEFORE inserting pricing, so agents
-    // shipped with a literal "{website}/pricing" — the port replaces it last
+    // {website} is replaced last, so the pricing inserted before it carries none
     assert.deepStrictEqual(knowledge.match(/\{[a-zA-Z]+\}/g), null);
     assert.ok(knowledge.includes(`Company Description: ${DESCRIPTION}`));
     assert.ok(knowledge.includes(`${URL}/pricing`));
@@ -202,7 +170,7 @@ describe('chat', () => {
     assert.ok(!knowledge.includes('- Old'));
   });
 
-  test('chat: the sponsorships URL is config — default {website}/contact, not the company page', () => {
+  test('chat: the sponsorships URL is config: default {website}/contact, not the company page', () => {
     const defaulted = getBaselineKnowledge(brandConfig());
     assert.ok(defaulted.includes(`Direct users to submit requests at ${URL}/contact`));
     assert.ok(!defaulted.includes('itwcreativeworks.com'));
@@ -213,243 +181,39 @@ describe('chat', () => {
 
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
   test('chat: chatsy.enabled = false skips the service', async () => {
-    const result = await runService(brandConfig({ chatsy: { enabled: false } }), { db: fakeDb() });
+    const result = await runService(brandConfig({ chatsy: { enabled: false } }));
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /inbound\.chat\.providers\.chatsy\.enabled/);
   });
 
   test('chat: scalar chatsy: false skips the service', async () => {
-    const result = await runService(brandConfig({ chatsy: false }), { db: fakeDb() });
+    const result = await runService(brandConfig({ chatsy: false }));
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /inbound\.chat\.providers\.chatsy\.enabled/);
   });
 
   test('chat: a shared agent managed by another brand skips the service', async () => {
-    const result = await runService(brandConfig({ chatsy: { updateAgentInfo: false } }), { db: fakeDb() });
+    const result = await runService(brandConfig({ chatsy: { updateAgentInfo: false } }));
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /updateAgentInfo/);
   });
 
   test('chat: skips without a web target (the widget lives on the website)', async () => {
-    const result = await runService(brandConfig({ targets: { backend: { type: 'backend' } } }), { db: fakeDb() });
+    const result = await runService(brandConfig({ targets: { backend: { type: 'backend' } } }));
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /no web target/);
   });
 
-  // The gate is by TYPE: a brand may name its web target anything
-  test('chat: a web target named `site` runs the service, key spelling is not the gate', async () => {
-    const config = brandConfig({ targets: { site: { type: 'web' }, api: { type: 'backend' } } });
-    const result = await runService(config, { db: fakeDb(convergedResponses(config)) });
-
-    assert.notStrictEqual(result.status, 'skipped');
-  });
-
   test('chat: skips without chatsy.agentId', async () => {
-    const result = await runService(brandConfig({ chatsy: { agentId: null } }), { db: fakeDb() });
+    const result = await runService(brandConfig({ chatsy: { agentId: null } }));
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /inbound\.chat\.providers\.chatsy\.agentId/);
   });
 
   test('chat: skips without CHATSY_SERVICE_ACCOUNT in .env', async () => {
-    const result = await runService(brandConfig()); // no injected db → the creds check applies
+    const result = await runService(brandConfig());
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /CHATSY_SERVICE_ACCOUNT/);
-  });
-
-  // ─── Converged no-op ─────────────────────────────────────────────────────────
-  test('chat: fully converged brand is a zero-mutation no-op across both operations', async () => {
-    const config = brandConfig();
-    const db = fakeDb(convergedResponses(config));
-
-    const result = await runService(config, { db });
-
-    assert.strictEqual(result.status, 'success');
-    assert.deepStrictEqual(db.mutations(), []);
-    assert.deepStrictEqual(db.reads(), [`agents/${AGENT_ID}`, `agents/${AGENT_ID}`, `users/${OWNER_UID}`]);
-    assert.strictEqual(result.state.agentId, AGENT_ID);
-    assert.strictEqual(result.state.accountId, OWNER_UID);
-    assert.strictEqual(result.output.chat.synced, true);
-    assert.strictEqual(result.output.user.synced, true);
-  });
-
-  test('chat: Chatsy-owned agent fields (owner, id, metadata) do not count as drift', async () => {
-    const config = brandConfig();
-    const agent = { ...desiredAgentDoc(config), id: AGENT_ID, metadata: { created: '2024-01-01' } };
-    const db = fakeDb(convergedResponses(config, { agent }));
-
-    const result = await runService(config, { db });
-
-    assert.strictEqual(result.status, 'success');
-    assert.deepStrictEqual(db.mutations(), []);
-  });
-
-  // ─── chat ────────────────────────────────────────────────────────────────────
-  test('chat: a drifted agent is patched with exactly the managed leaf fields', async () => {
-    const config = brandConfig();
-    const agent = { ...desiredAgentDoc(config), name: 'Old Name' };
-    const db = fakeDb({ ...convergedResponses(config, { agent }), patchDoc: {} });
-
-    const result = await runService(config, { db });
-
-    assert.strictEqual(result.status, 'success');
-    const [path, data, fieldPaths] = db.mutations()[0].args;
-    assert.strictEqual(path, `agents/${AGENT_ID}`);
-    assert.strictEqual(data.name, `${BRAND_NAME} Support`);
-    assert.strictEqual(data.settings.agent.image, BRANDMARK);
-    assert.deepStrictEqual(fieldPaths, [
-      'name',
-      'settings.welcomeMessage',
-      'settings.agent.language',
-      'settings.agent.image',
-      'settings.autoTranslate',
-      'settings.brand.name',
-      'settings.brand.about',
-      'settings.brand.website',
-      'settings.brand.knowledge',
-    ]);
-    assert.strictEqual(result.output.chat.updated, true);
-  });
-
-  test('chat: without a brandmark the agent image is not managed at all', async () => {
-    const config = brandConfig({ images: {} });
-    // Agent carries an existing image the brand can't express — not drift
-    const agent = desiredAgentDoc(config);
-    agent.settings.agent.image = 'https://chatsy.ai/some-existing-avatar.png';
-    const db = fakeDb(convergedResponses(config, { agent }));
-
-    const result = await runService(config, { db });
-
-    assert.strictEqual(result.status, 'success');
-    assert.deepStrictEqual(db.mutations(), []);
-  });
-
-  test('chat: config/chatsy.md is appended to the baseline with {website} replaced', async () => {
-    const brandRoot = mkTmp('omega-chatsy-');
-    mkdirSync(join(brandRoot, 'config'), { recursive: true });
-    writeFileSync(join(brandRoot, 'config', 'chatsy.md'), 'Extra facts live at {website}/docs\n');
-
-    const config = brandConfig();
-    const expected = desiredAgentDoc(config, { brandKnowledge: `Extra facts live at ${URL}/docs` });
-    const agent = desiredAgentDoc(config); // baseline-only knowledge → drift
-    const db = fakeDb({ ...convergedResponses(config, { agent }), patchDoc: {} });
-
-    const result = await runService(config, { db, brandRoot });
-
-    assert.strictEqual(result.status, 'success');
-    const [, data] = db.mutations()[0].args;
-    assert.strictEqual(data.settings.brand.knowledge, expected.settings.brand.knowledge);
-    assert.ok(data.settings.brand.knowledge.endsWith(`Extra facts live at ${URL}/docs`));
-  });
-
-  test('chat: an agentId pointing at no document errors instead of creating an orphan', async () => {
-    const db = fakeDb({ getDoc: null });
-
-    const result = await runService(brandConfig(), { db });
-
-    assert.strictEqual(result.status, 'error');
-    assert.deepStrictEqual(db.mutations(), []);
-    // stopOnError: the user operation never runs after the chat error
-    assert.deepStrictEqual(db.reads(), [`agents/${AGENT_ID}`]);
-  });
-
-  // ─── user ────────────────────────────────────────────────────────────────────
-  test('chat: a user on a lower plan is moved to the configured plan', async () => {
-    const config = brandConfig();
-    const db = fakeDb({
-      ...convergedResponses(config, { user: { subscription: subscription('pro', 'Pro') } }),
-      patchDoc: {},
-    });
-
-    const result = await runService(config, { db });
-
-    assert.strictEqual(result.status, 'success');
-    assert.deepStrictEqual(db.mutations().map((c) => c.args), [[
-      `users/${OWNER_UID}`,
-      { subscription: subscription() },
-      [
-        'subscription.product.id',
-        'subscription.product.name',
-        'subscription.status',
-        'subscription.payment.provider',
-        'subscription.payment.frequency',
-        'subscription.payment.price',
-        'subscription.payment.resourceId',
-        'subscription.payment.orderId',
-      ],
-    ]]);
-    assert.strictEqual(result.output.user.updated, true);
-    assert.strictEqual(result.state.accountId, OWNER_UID);
-  });
-
-  test('chat: chatsy.plan overrides the default tier', async () => {
-    const config = brandConfig({ chatsy: { plan: { id: 'pro', name: 'Pro' } } });
-    const db = fakeDb({
-      ...convergedResponses(config, { user: { subscription: subscription() } }),
-      patchDoc: {},
-    });
-
-    const result = await runService(config, { db });
-
-    assert.strictEqual(result.status, 'success');
-    assert.deepStrictEqual(db.mutations()[0].args[1].subscription.product, { id: 'pro', name: 'Pro' });
-    assert.strictEqual(result.output.user.plan, 'pro');
-  });
-
-  test('chat: an agent without an owner field errors the user operation', async () => {
-    const config = brandConfig();
-    const agent = desiredAgentDoc(config);
-    delete agent.owner;
-    const db = fakeDb(convergedResponses(config, { agent }));
-
-    const result = await runService(config, { db });
-
-    assert.strictEqual(result.status, 'error');
-    assert.deepStrictEqual(db.mutations(), []);
-    assert.strictEqual(result.output.chat.synced, true); // the chat op itself passed
-  });
-
-  // ─── Dry run ─────────────────────────────────────────────────────────────────
-  test('chat: dry run on a fully drifted brand performs zero mutations', async () => {
-    const config = brandConfig();
-    const db = fakeDb({
-      getDoc: (path) => (path === `agents/${AGENT_ID}`
-        ? { name: 'Old Name', owner: OWNER_UID, settings: {} }
-        : null),
-    });
-
-    const result = await runService(config, { db, options: { dryRun: true } });
-
-    assert.strictEqual(result.status, 'success');
-    assert.deepStrictEqual(db.mutations(), []);
-    assert.strictEqual(result.output.chat.planned, 'update');
-    assert.strictEqual(result.output.user.planned, 'max');
-    // no durable state lands in a dry run
-    assert.strictEqual(result.state, null);
-  });
-
-  test('setup: interactive run lands the pasted agent id in omega.json5 and proceeds', async () => {
-    const config = brandConfig({ chatsy: { agentId: null } });
-    const db = fakeDb(convergedResponses(config));
-    const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
-    const opened = [];
-    setBrowserOpener(async (url) => { opened.push(url); return true; });
-    const tty = openTtyPrompt();
-
-    try {
-      const run = runService(config, { db, brandRoot });
-      await tty.answer('Set up now?', '\r'); // Yes
-      await tty.answer('Chatsy agent ID:', `${AGENT_ID}\r`);
-      const result = await run;
-
-      assert.strictEqual(result.state.agentId, AGENT_ID); // the landed id drove the run
-      assert.deepStrictEqual(opened, ['https://chatsy.ai']);
-      const written = readConfigSource(brandRoot);
-      assert.ok(written.includes(`agentId: "${AGENT_ID}"`));
-      assert.ok(written.includes('// agentId lands here')); // comment survived
-    } finally {
-      tty.close();
-      setBrowserOpener(null);
-    }
   });
 
   test('setup: interactive Disable writes chatsy.enabled: false, keeps the section\'s other keys, and skips the service', async () => {
@@ -458,7 +222,7 @@ describe('chat', () => {
     const tty = openTtyPrompt();
 
     try {
-      const run = runService(config, { db: fakeDb({}), brandRoot });
+      const run = runService(config, { brandRoot });
       await tty.answer('Set up now?', `${DOWN_ARROW}${DOWN_ARROW}\r`); // Disable (stop prompting)
       const result = await run;
 
@@ -469,45 +233,224 @@ describe('chat', () => {
     }
   });
 
-  // ─── 2b create-on-missing (operator SA mints the brand's own agent) ──────────
-  test('chat 2b: missing agentId + SA + template donor mints the brand-owned agent', async () => {
-    const docs = { 'agents/tmplAgent1': { name: 'Donor Agent', owner: 'uid_donor', settings: { welcomeMessage: 'hi' } } };
-    const store = {
-      getDoc: async (p) => structuredClone(docs[p] ?? null),
-      setDoc: async (p, d) => { docs[p] = structuredClone(d); return {}; },
-      patchDoc: async () => ({}),
-    };
-    const authAdmin = {
-      getUserByEmail: async () => null,
-      createUser: async ({ email }) => ({ uid: 'uid_minted2', email }),
-    };
-    const config = brandConfig({ chatsy: { agentId: null, templateAgentId: 'tmplAgent1' } });
-    config.brand.contact = { email: 'support@fixture-brand.test' };
-    const brandRoot = makeBrandRoot(`{
+  describe('on the emulators', onEmulator(), () => {
+    let google;
+    before(async () => { google = await startProjects('chat'); });
+    after(() => google?.stop());
+
+    /** The case's project, converged for `config` but for the agent or user given (null: no such document). */
+    async function projectFor(config, { agent = desiredAgentDoc(config), user = { subscription: subscription() } } = {}) {
+      const project = google.project();
+      if (agent) await project.seed(AGENT_PATH, agent);
+      if (user) await project.seed(USER_PATH, user);
+      return project;
+    }
+
+    // The gate is by TYPE: a brand may name its web target anything
+    test('chat: a web target named `site` runs the service, key spelling is not the gate', async () => {
+      const config = brandConfig({ targets: { site: { type: 'web' }, api: { type: 'backend' } } });
+      const result = await runService(config, { project: await projectFor(config) });
+
+      assert.strictEqual(result.status, 'success');
+    });
+
+    // ─── Converged no-op ─────────────────────────────────────────────────────────
+    test('chat: fully converged brand is a zero-mutation no-op across both operations', async () => {
+      const config = brandConfig();
+      const project = await projectFor(config);
+
+      const result = await runService(config, { project });
+
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(project.writes(), []);
+      assert.deepStrictEqual(project.reads(), [AGENT_PATH, AGENT_PATH, USER_PATH]);
+      assert.strictEqual(result.state.agentId, AGENT_ID);
+      assert.strictEqual(result.state.accountId, OWNER_UID);
+      assert.strictEqual(result.output.chat.synced, true);
+      assert.strictEqual(result.output.user.synced, true);
+    });
+
+    test('chat: Chatsy-owned agent fields (owner, id, metadata) do not count as drift', async () => {
+      const config = brandConfig();
+      const project = await projectFor(config, { agent: { ...desiredAgentDoc(config), id: AGENT_ID, metadata: { created: '2024-01-01' } } });
+
+      const result = await runService(config, { project });
+
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(project.writes(), []);
+    });
+
+    // ─── chat ────────────────────────────────────────────────────────────────────
+    test('chat: a drifted agent gets every managed leaf field, and keeps each of Chatsy\'s own beside them', async () => {
+      const config = brandConfig();
+      const own = { id: AGENT_ID, metadata: { created: '2024-01-01' } };
+      const project = await projectFor(config, {
+        agent: { ...own, name: 'Old Name', owner: OWNER_UID, settings: { theme: 'dark', agent: { voice: 'calm' }, brand: { tone: 'warm' } } },
+      });
+
+      const result = await runService(config, { project });
+
+      assert.strictEqual(result.status, 'success');
+      const desired = desiredAgentDoc(config);
+      assert.deepStrictEqual(await project.read(AGENT_PATH), {
+        ...own,
+        ...desired,
+        settings: {
+          ...desired.settings,
+          theme: 'dark',
+          agent: { ...desired.settings.agent, voice: 'calm' },
+          brand: { ...desired.settings.brand, tone: 'warm' },
+        },
+      });
+      assert.deepStrictEqual(project.writes(), [AGENT_PATH]);
+      assert.strictEqual(result.output.chat.updated, true);
+    });
+
+    test('chat: without a brandmark the agent image is not managed at all', async () => {
+      const config = brandConfig({ images: {} });
+      // Agent carries an existing image the brand can't express: not drift
+      const agent = desiredAgentDoc(config);
+      agent.settings.agent.image = 'https://chatsy.ai/some-existing-avatar.png';
+      const project = await projectFor(config, { agent });
+
+      const result = await runService(config, { project });
+
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(project.writes(), []);
+    });
+
+    test('chat: config/chatsy.md is appended to the baseline with {website} replaced', async () => {
+      const brandRoot = mkTmp('omega-chatsy-');
+      mkdirSync(join(brandRoot, 'config'), { recursive: true });
+      writeFileSync(join(brandRoot, 'config', 'chatsy.md'), 'Extra facts live at {website}/docs\n');
+
+      const config = brandConfig();
+      const project = await projectFor(config); // baseline-only knowledge: drift
+
+      const result = await runService(config, { project, brandRoot });
+
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(await project.read(AGENT_PATH), desiredAgentDoc(config, { brandKnowledge: `Extra facts live at ${URL}/docs` }));
+    });
+
+    test('chat: an agentId pointing at no document errors instead of creating an orphan', async () => {
+      const config = brandConfig();
+      const project = await projectFor(config, { agent: null });
+
+      const result = await runService(config, { project });
+
+      assert.strictEqual(result.status, 'error');
+      assert.strictEqual(await project.read(AGENT_PATH), null);
+      assert.deepStrictEqual(project.writes(), []);
+      // stopOnError: the user operation never runs after the chat error
+      assert.deepStrictEqual(project.reads(), [AGENT_PATH]);
+    });
+
+    // ─── user ────────────────────────────────────────────────────────────────────
+    test('chat: a user on a lower plan is moved to the configured plan, the product\'s own fields kept', async () => {
+      const config = brandConfig();
+      const project = await projectFor(config, { user: { email: 'owner@fixture-brand.test', subscription: { ...subscription('pro', 'Pro'), trial: { days: 14 } } } });
+
+      const result = await runService(config, { project });
+
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(await project.read(USER_PATH), { email: 'owner@fixture-brand.test', subscription: { ...subscription(), trial: { days: 14 } } });
+      assert.deepStrictEqual(project.writes(), [USER_PATH]);
+      assert.strictEqual(result.output.user.updated, true);
+      assert.strictEqual(result.state.accountId, OWNER_UID);
+    });
+
+    test('chat: chatsy.plan overrides the default tier', async () => {
+      const config = brandConfig({ chatsy: { plan: { id: 'pro', name: 'Pro' } } });
+      const project = await projectFor(config);
+
+      const result = await runService(config, { project });
+
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual((await project.read(USER_PATH)).subscription.product, { id: 'pro', name: 'Pro' });
+      assert.strictEqual(result.output.user.plan, 'pro');
+    });
+
+    test('chat: an agent without an owner field errors the user operation', async () => {
+      const config = brandConfig();
+      const agent = desiredAgentDoc(config);
+      delete agent.owner;
+      const project = await projectFor(config, { agent });
+
+      const result = await runService(config, { project });
+
+      assert.strictEqual(result.status, 'error');
+      assert.deepStrictEqual(project.writes(), []);
+      assert.strictEqual(result.output.chat.synced, true); // the chat op itself passed
+    });
+
+    // ─── Dry run ─────────────────────────────────────────────────────────────────
+    test('chat: dry run on a fully drifted brand performs zero mutations', async () => {
+      const config = brandConfig();
+      const agent = { name: 'Old Name', owner: OWNER_UID, settings: {} };
+      const project = await projectFor(config, { agent, user: null });
+
+      const result = await runService(config, { project, options: { dryRun: true } });
+
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(project.writes(), []);
+      assert.deepStrictEqual(await project.read(AGENT_PATH), agent);
+      assert.strictEqual(await project.read(USER_PATH), null);
+      assert.strictEqual(result.output.chat.planned, 'update');
+      assert.strictEqual(result.output.user.planned, 'max');
+      // no durable state lands in a dry run
+      assert.strictEqual(result.state, null);
+    });
+
+    test('setup: interactive run lands the pasted agent id in omega.json5 and proceeds', async () => {
+      const config = brandConfig({ chatsy: { agentId: null } });
+      const project = await projectFor(config);
+      const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
+      const opened = [];
+      setBrowserOpener(async (url) => { opened.push(url); return true; });
+      const tty = openTtyPrompt();
+
+      try {
+        const run = runService(config, { project, brandRoot });
+        await tty.answer('Set up now?', '\r'); // Yes
+        await tty.answer('Chatsy agent ID:', `${AGENT_ID}\r`);
+        const result = await run;
+
+        assert.strictEqual(result.state.agentId, AGENT_ID); // the landed id drove the run
+        assert.deepStrictEqual(opened, ['https://chatsy.ai']);
+        const written = readConfigSource(brandRoot);
+        assert.ok(written.includes(`agentId: "${AGENT_ID}"`));
+        assert.ok(written.includes('// agentId lands here')); // comment survived
+      } finally {
+        tty.close();
+        setBrowserOpener(null);
+      }
+    });
+
+    // ─── 2b create-on-missing (operator SA mints the brand's own agent) ──────────
+    test('chat 2b: missing agentId + SA + template donor mints the brand-owned agent', async () => {
+      const project = google.project();
+      await project.seed('agents/tmplAgent1', { name: 'Donor Agent', owner: 'uid_donor', settings: { welcomeMessage: 'hi' } });
+      const config = brandConfig({ chatsy: { agentId: null, templateAgentId: 'tmplAgent1' } });
+      config.brand.contact = { email: 'support@fixture-brand.test' };
+      const brandRoot = makeBrandRoot(`{
   brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
   inbound: { chat: { providers: { chatsy: { enabled: true, templateAgentId: "tmplAgent1" } } } },
 }
 `);
 
-    const result = await withEnv({ OMEGA_ACCOUNT_PASSWORD__SUPPORT_FIXTURE_BRAND_TEST: 'fixture-password-123' }, () => service.run({
-      brandId: 'fixture-brand',
-      brandRoot,
-      brandConfig: config,
-      brand: { id: 'fixture-brand', config: {}, enabledTargets: ['web', 'backend'], targets: [] },
-      targets: [],
-      operations: OPERATIONS.chat,
-      options: {},
-      serviceData: {},
-      chatsyDb: store,
-      chatsyAuthAdmin: authAdmin,
-    }));
+      const result = await runService(config, { project, brandRoot, vars: { OMEGA_ACCOUNT_PASSWORD__SUPPORT_FIXTURE_BRAND_TEST: 'fixture-password-123' } });
 
-    assert.strictEqual(result.status, 'success');
-    const agentId = result.state.agentId;
-    assert.match(agentId, /^[A-Za-z0-9]{14}$/, 'minted id matches the product convention');
-    assert.strictEqual(docs[`agents/${agentId}`].owner, 'uid_minted2', 'minted agent owned by the new user');
-    assert.ok(docs['users/uid_minted2'], 'product user doc written');
-    assert.match(docs['users/uid_minted2'].api.privateKey, /^[A-Za-z0-9]{43}$/, 'real api key generated');
-    assert.ok(readConfigSource(brandRoot).includes(`agentId: "${agentId}"`), 'minted id written back');
+      assert.strictEqual(result.status, 'success');
+      const uid = await project.signIn('support@fixture-brand.test', 'fixture-password-123');
+      assert.ok(uid, 'created with the pinned password');
+      const agentId = result.state.agentId;
+      assert.match(agentId, /^[A-Za-z0-9]{14}$/, 'minted id matches the product convention');
+      assert.deepStrictEqual(await project.read(`agents/${agentId}`), { ...desiredAgentDoc(config), owner: uid }, 'minted agent owned by the new user, and converged in the same run');
+      const user = await project.read(`users/${uid}`);
+      assert.match(user.api.privateKey, /^[A-Za-z0-9]{43}$/, 'real api key generated');
+      assert.strictEqual(user.subscription.product.id, 'max', 'and on the configured plan');
+      assert.ok(readConfigSource(brandRoot).includes(`agentId: "${agentId}"`), 'minted id written back');
+    });
   });
 });

@@ -39,15 +39,9 @@ function pick(source, keys) {
 const PAGE_KEYS = ['url', 'referrer'];
 
 /**
- * Attach the conversion's page to a descriptor — the touch's url, and its
- * referrer when there is one
- * ([#497](https://github.com/Omega-JS-Stack/omega/issues/497)).
- *
- * The URL is neither payload nor match data, so it rides its own descriptor
- * member, and only when the touch actually carried one: a server conversion
- * fires from a webhook or an auth trigger, and an INVENTED url is worse to a
- * platform than an absent one. A referrer with no url is not half a page.
- *
+ * Attach the conversion's page to a descriptor: the touch's url, and its referrer when
+ * there is one. Only when the touch carried a url, because an INVENTED url is worse to a
+ * platform than an absent one.
  * @param {object} descriptor - The descriptor being built (mutated).
  * @param {object} [attribution] - The flat attribution context.
  */
@@ -107,11 +101,9 @@ function createAdapter({ provider, attach }) {
       descriptor.method = mapping.method;
     }
 
-    // The other optional mapping key a TRANSPORT reads rather than a platform's
-    // payload: Meta's `action_source`, the required server-event field naming
-    // WHERE a conversion happened. Carried the same way `method` is, only when
-    // the catalog overrides the default the sender supplies
-    // ([#498](https://github.com/Omega-JS-Stack/omega/issues/498)).
+    // The other optional mapping key a TRANSPORT reads: Meta's `action_source`, the
+    // required server-event field naming WHERE a conversion happened. Carried only when
+    // the catalog overrides the default the sender supplies.
     if (mapping.actionSource) {
       descriptor.actionSource = mapping.actionSource;
     }

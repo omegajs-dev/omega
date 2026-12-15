@@ -1,51 +1,18 @@
 /**
- * Marketing campaigns cron job
+ * Marketing campaigns cron job (omega_cronFrequent): sends what is past its sendAt and
+ * still pending. The lifecycle, generators and recurrence:
+ * docs/backend/marketing-campaigns.md.
  *
- * Picks up campaigns from the `marketing-campaigns` collection that are
- * past their sendAt time and still pending. Dispatches based on type:
- *   - email: fires through mailer.sendCampaign()
- *   - push: fires through notification.send()
- *
- * Claim/lease lifecycle (prevents double-sends across overlapping runs):
- *   - Each due campaign is CLAIMED by transactionally flipping status
- *     'pending' → 'processing' before any work happens. A campaign another
- *     run already claimed is skipped.
- *   - Every terminal path writes a final status: 'sent'/'failed' for
- *     one-offs, back to 'pending' (with an advanced sendAt) for recurring.
- *   - If a run dies mid-flight (crash, function timeout), the doc stays
- *     'processing' until the stale-lease reclaim flips it back to 'pending'
- *     after PROCESSING_LEASE_SECONDS — a natural retry backoff.
- *
- * Generator campaigns (has `generator` field, e.g. 'newsletter'):
- *   - Runs the content generation pipeline (AI content, images, uploads)
- *   - Sends the generated content immediately
- *   - Stores a history record with the generated content + send results
- *   - When generation yields nothing, retries next run — up to
- *     GENERATOR_MAX_ATTEMPTS total, then the occurrence is skipped
- *     (recurring) or the campaign is marked failed (one-off)
- *
- * Recurring campaigns (has `recurrence` field):
- *   - Creates a history doc in the same collection with results
- *   - Advances the recurring doc's sendAt to the next FUTURE occurrence
- *     (missed occurrences are skipped — no catch-up bursts)
- *   - Status returns to 'pending' on the recurring doc
- *
- * Unknown campaign types / generators are marked 'failed' (they can never
- * succeed — usually a config typo — so retrying forever just burns runs).
- *
- * A CODED 400 anywhere in a campaign's work — thrown by the send, thrown by
- * the generator pipeline, or carried back in a provider result (sendCampaign()
- * converts a provider's throw to { success: false, error, code }) — is the same
- * kind of permanent fault and is finalized the same way: a brand-config hole or
- * a bad prompt cannot heal itself, so retrying it would run forever. Every
- * other failure is treated as transient and keeps its existing path (the
- * stale-at-'processing' reclaim, or the success:false bookkeeping).
- *
- * Runs on omega_cronFrequent (every 10 minutes).
+ * A campaign is CLAIMED in a transaction ('pending' to 'processing') before any work,
+ * so overlapping runs never double-send, and a run that dies before its send
+ * answered leaves it to the stale-lease reclaim. A permanent fault (an unknown type or generator, a CODED 400
+ * from the send, the pipeline or a provider result) is marked 'failed', never
+ * retried; every other failure is transient.
  */
 import moment from 'moment';
 import pushid from 'pushid';
 import notification from '../../../libraries/notification.js';
+import Marketing from '../../../libraries/email/marketing/index.js';
 import { getNextFutureOccurrence } from '../../../libraries/email/constants.js';
 import { ensureRecurringCampaigns } from '../../../libraries/email/recurring-campaigns.js';
 import { marketingOn } from '@omega.js/config/env-when';
@@ -151,16 +118,12 @@ export default async ({ ctx, omega }) => {
       const generatedId = pushid();
       let generated;
 
-      // The attempts ladder below only counts EMPTY generations — a throw never
-      // reaches it. A coded 400 out of the pipeline (a bad prompt, a missing
-      // image prompt — the AI library's invalid-request convention) is as
-      // permanent as a brand-config hole, so it is finalized here rather than
-      // reclaimed forever. Rate limits, 5xx and network faults are code-less
-      // and keep the retry.
+      // The attempts ladder below only counts EMPTY generations, never a throw. A coded
+      // 400 (a bad prompt) is permanent, so it is finalized here rather than reclaimed
+      // forever; a rate limit, a 5xx or a network fault has no code and is retried.
       try {
         generated = await generators[generator].generate(omega, ctx, settings, {
           campaignId: generatedId,
-          imageHost: 'github',
           publishArticle: omega.isProduction(),
         });
       } catch (e) {
@@ -228,13 +191,22 @@ export default async ({ ctx, omega }) => {
           throw e;
         }
 
+        await failCampaign(doc, ctx, campaignId, e.message);
+
         // The report still goes out, carrying the fault as the post's failure
         if (report) {
           await generators[generator].sendReport(omega, ctx, report, { success: false, error: e.message, code: e.code });
         }
 
-        await failCampaign(doc, ctx, campaignId, e.message);
         return;
+      }
+
+      const generatorFault = findConfigFault(campaignResults);
+
+      if (generatorFault) {
+        await failCampaign(doc, ctx, campaignId, generatorFault);
+      } else {
+        await endCampaign(doc, ctx, data, now, campaignResults);
       }
 
       // The report names the post this send published, so it waits for the send
@@ -242,43 +214,13 @@ export default async ({ ctx, omega }) => {
         await generators[generator].sendReport(omega, ctx, report, campaignResults.newsletter);
       }
 
-      const generatorFault = findConfigFault(campaignResults);
-
-      if (generatorFault) {
-        await failCampaign(doc, ctx, campaignId, generatorFault);
-        return;
-      }
-
-      const success = Object.values(campaignResults).some(r => r.success || r.sent > 0);
-
-      // Store history record
-      const historyId = pushid();
-      await admin.firestore().doc(`marketing-campaigns/${historyId}`).set({
-        settings: generatedSettings,
-        assets: assets || null,
-        meta: meta || null,
-        type,
-        sendAt: data.sendAt,
-        status: success ? 'sent' : 'failed',
-        results: campaignResults,
-        generatedFrom: campaignId,
-        metadata: { created: stamp(), updated: stamp() },
-      });
-
-      if (recurrence) {
-        const nextSendAt = await advanceOccurrence(doc, data, now);
-
-        ctx.log(`${success ? 'Sent' : 'Failed'} generator campaign ${campaignId}, next: ${moment.unix(nextSendAt).toISOString()}`);
-      } else {
-        // One-off: finalize so it is never picked up again
-        await doc.ref.set({
-          status: success ? 'sent' : 'failed',
-          results: campaignResults,
-          generatorAttempts: FieldValue.delete(),
-          metadata: { updated: stamp() },
-        }, { merge: true });
-
-        ctx.log(`${success ? 'Sent' : 'Failed'} generator campaign ${campaignId} (one-off)`);
+      if (!generatorFault) {
+        await storeHistory(admin, ctx, data, campaignResults, {
+          settings: generatedSettings,
+          assets: assets || null,
+          meta: meta || null,
+          generatedFrom: campaignId,
+        });
       }
 
       return;
@@ -330,35 +272,11 @@ export default async ({ ctx, omega }) => {
       return;
     }
 
-    const success = Object.values(campaignResults).some(r => r.success || r.sent > 0);
+    await endCampaign(doc, ctx, data, now, campaignResults);
 
-    // --- Handle recurring vs one-off ---
+    // A one-off's own doc is its history
     if (recurrence) {
-      // Create history record
-      const historyId = pushid();
-
-      await admin.firestore().doc(`marketing-campaigns/${historyId}`).set({
-        settings,
-        type,
-        sendAt: data.sendAt,
-        status: success ? 'sent' : 'failed',
-        results: campaignResults,
-        recurringId: campaignId,
-        metadata: { created: stamp(), updated: stamp() },
-      });
-
-      const nextSendAt = await advanceOccurrence(doc, data, now);
-
-      ctx.log(`Recurring campaign ${campaignId} ${success ? 'sent' : 'failed'}, next: ${moment.unix(nextSendAt).toISOString()}`);
-    } else {
-      // One-off: update status directly
-      await doc.ref.set({
-        status: success ? 'sent' : 'failed',
-        results: campaignResults,
-        metadata: { updated: stamp() },
-      }, { merge: true });
-
-      ctx.log(`Campaign ${campaignId} ${success ? 'sent' : 'failed'}`);
+      await storeHistory(admin, ctx, data, campaignResults, { settings, recurringId: campaignId });
     }
   }));
 
@@ -434,6 +352,57 @@ async function failCampaign(doc, ctx, campaignId, message) {
   }, { merge: true });
 
   ctx.log(`Campaign ${campaignId} marked failed: ${message}`);
+}
+
+/** The status a send's results store: `sent` when it counts as a success, else `failed`. */
+function sentStatus(results) {
+  return Marketing.campaignSucceeded(results) ? 'sent' : 'failed';
+}
+
+/**
+ * Store the end state of a campaign whose send answered: a recurring one waits
+ * for its next occurrence, a one-off is final. Always the FIRST write after the
+ * send, so nothing that fails later leaves the campaign to the lease reclaim,
+ * which would send it again.
+ */
+async function endCampaign(doc, ctx, data, now, results) {
+  if (data.recurrence) {
+    const nextSendAt = await advanceOccurrence(doc, data, now);
+
+    ctx.log(`Recurring campaign ${doc.id} ${sentStatus(results)}, next: ${moment.unix(nextSendAt).toISOString()}`);
+    return;
+  }
+
+  await doc.ref.set({
+    status: sentStatus(results),
+    results,
+    generatorAttempts: FieldValue.delete(),
+    metadata: { updated: stamp() },
+  }, { merge: true });
+
+  ctx.log(`Campaign ${doc.id} ${sentStatus(results)}`);
+}
+
+/**
+ * Store one run's history doc: `record`, beside the fields every run stores. The
+ * campaign is ended by then, so a write that fails is logged and costs that record
+ * alone.
+ */
+async function storeHistory(admin, ctx, data, results, record) {
+  const campaignId = record.generatedFrom || record.recurringId;
+
+  try {
+    await admin.firestore().doc(`marketing-campaigns/${pushid()}`).set({
+      ...record,
+      type: data.type,
+      sendAt: data.sendAt,
+      status: sentStatus(results),
+      results,
+      metadata: { created: stamp(), updated: stamp() },
+    });
+  } catch (e) {
+    ctx.error(`Campaign ${campaignId} ${sentStatus(results)}, but its history was not stored: ${e.message}`, e);
+  }
 }
 
 /**

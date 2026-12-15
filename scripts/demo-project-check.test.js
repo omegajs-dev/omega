@@ -3,7 +3,7 @@
  * `demo-*` project id is local only. This reads each source file that asks the
  * question as text and holds it to the helper, because the claim is about
  * what the source says.
- * Run: node --test scripts/demo-project-check.test.js
+ * Run: npm test -- scripts/demo-project-check.test.js
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');

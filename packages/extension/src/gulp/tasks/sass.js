@@ -17,7 +17,7 @@ const { resolveThemeId } = require('../../lib/theme.js');
 // Load package
 const package = build.getPackage('main');
 const project = build.getPackage('project');
-const config = build.getConfig('project');
+const config = build.getConfig();
 const rootPathPackage = build.getRootPath('main');
 const rootPathProject = build.getRootPath('project');
 
@@ -133,22 +133,10 @@ function sass(complete) {
         // Keep in root directory
         file.dirname = '.';
       } else {
-        // Component files: special handling for pages vs other components
-        //
-        // ⚠️ CRITICAL: The 'pages' directory is treated differently!
-        //
-        // Pages directory can have MULTIPLE files (index, pricing, login, etc.)
-        // - pages/index.scss     → components/pages/index.bundle.css ✓
-        // - pages/pricing.scss   → components/pages/pricing.bundle.css ✓
-        // - pages/login.scss     → components/pages/login.bundle.css ✓
-        //
-        // Other components only have ONE file (index.html), so we strip /index:
-        // - popup/index.scss     → components/popup.bundle.css ✓
-        // - options/index.scss   → components/options.bundle.css ✓
-        // - sidepanel/index.scss → components/sidepanel.bundle.css ✓
-        //
-        // ❌ DO NOT GENERATE: components/pages.bundle.css
-        // ✓ DO GENERATE: components/pages/index.bundle.css, components/pages/pricing.bundle.css, etc.
+        // ⚠️ CRITICAL: `pages` can hold MANY files, so it keeps its folder:
+        // - pages/index.scss → components/pages/index.bundle.css, NEVER components/pages.bundle.css
+        // Every other component has ONE file, so its /index is stripped:
+        // - popup/index.scss → components/popup.bundle.css
 
         const isInPages = file.dirname.includes(`${path.sep}pages${path.sep}`)
           || file.dirname.endsWith(`${path.sep}pages`)
@@ -237,12 +225,10 @@ function generateComponentScss() {
   logger.log('Merged component partials not yet implemented');
 }
 
-// The brand partial ([#912](https://github.com/Omega-JS-Stack/omega/issues/912)):
-// `brand.color` is the ONE accent hex, and it reaches the css through this
-// GENERATED partial rather than a literal a consumer keeps in sync by hand.
-// Written to the project's dist (already a loadPath, same channel as
-// _component-specific.scss above) before every compile, so a config edit is the
-// only edit. Same renderer @omega.js/desktop writes: one hex, one ramp.
+// The brand partial: `brand.color` is the ONE accent hex, and it reaches the css
+// through this GENERATED file, never a literal a consumer keeps in sync. Written
+// to the project's dist (already a loadPath) before every compile, so a config
+// edit is the only edit.
 function generateBrandScss() {
   const outputPath = path.resolve(rootPathProject, 'dist/assets/css/_brand.scss');
 

@@ -2,17 +2,12 @@
 
 const path    = require('path');
 const fs      = require('fs');
-const os      = require('os');
 const crypto  = require('crypto');
 const yaml    = require('js-yaml');
 const assert = require('node:assert/strict');
-const { describe, test, steps } = require('@omega.js/desktop/test');
+const { describe, test, steps, mkTmp } = require('@omega.js/desktop/test');
 
 const MOD_PATH = path.join(__dirname, '..', '..', '..', 'dist', 'lib','sign-helpers', 'update-info.js');
-
-function freshTmpDir() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-update-info-test-'));
-}
 
 function writeBytes(filePath, bytes) {
   fs.writeFileSync(filePath, Buffer.from(bytes));
@@ -30,19 +25,15 @@ describe('update-info: Windows auto-updater feed (latest.yml) generation', () =>
 
   test('sha512Base64: matches known-good base64 of raw 64-byte digest', step(async () => {
     const { _internals } = require(MOD_PATH);
-    const tmp = freshTmpDir();
-    try {
-      const filePath = path.join(tmp, 'sample.bin');
-      writeBytes(filePath, [0x00, 0x01, 0x02, 0x03]);
-      // Reference: sha512 of [0,1,2,3] computed via openssl, base64-encoded
-      const expected = crypto.createHash('sha512')
-        .update(Buffer.from([0x00, 0x01, 0x02, 0x03]))
-        .digest('base64');
-      const actual = await _internals.sha512Base64(filePath);
-      assert.strictEqual(actual, expected);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    const tmp = mkTmp('desktop-update-info-test-');
+    const filePath = path.join(tmp, 'sample.bin');
+    writeBytes(filePath, [0x00, 0x01, 0x02, 0x03]);
+    // Reference: sha512 of [0,1,2,3] computed via openssl, base64-encoded
+    const expected = crypto.createHash('sha512')
+      .update(Buffer.from([0x00, 0x01, 0x02, 0x03]))
+      .digest('base64');
+    const actual = await _internals.sha512Base64(filePath);
+    assert.strictEqual(actual, expected);
   }));
 
   test('buildUpdateInfo: emits canonical schema with files[], path, sha512, releaseDate', step(() => {
@@ -114,60 +105,52 @@ describe('update-info: Windows auto-updater feed (latest.yml) generation', () =>
 
   test('writeUpdateInfo: end-to-end writes parseable yml referencing the signed exe', step(async () => {
     const { writeUpdateInfo } = require(MOD_PATH);
-    const tmp = freshTmpDir();
-    try {
-      const exe = path.join(tmp, 'MyApp-Setup-1.0.0.exe');
-      // Random bytes so the sha512 isn't trivially predictable.
-      writeBytes(exe, Array.from(crypto.randomBytes(2048)));
+    const tmp = mkTmp('desktop-update-info-test-');
+    const exe = path.join(tmp, 'MyApp-Setup-1.0.0.exe');
+    // Random bytes so the sha512 isn't trivially predictable.
+    writeBytes(exe, Array.from(crypto.randomBytes(2048)));
 
-      const ymlPath = await writeUpdateInfo({
-        signedExes: [{ filePath: exe, urlName: path.basename(exe) }],
-        outDir: tmp,
-        version: '1.0.0',
-        releaseDate: '2026-05-04T12:00:00.000Z',
-      });
+    const ymlPath = await writeUpdateInfo({
+      signedExes: [{ filePath: exe, urlName: path.basename(exe) }],
+      outDir: tmp,
+      version: '1.0.0',
+      releaseDate: '2026-05-04T12:00:00.000Z',
+    });
 
-      assert.strictEqual(ymlPath, path.join(tmp, 'latest.yml'));
-      assert.strictEqual(fs.existsSync(ymlPath), true);
+    assert.strictEqual(ymlPath, path.join(tmp, 'latest.yml'));
+    assert.strictEqual(fs.existsSync(ymlPath), true);
 
-      const parsed = yaml.load(fs.readFileSync(ymlPath, 'utf8'));
-      assert.strictEqual(parsed.version, '1.0.0');
-      assert.strictEqual(parsed.files.length, 1);
-      assert.strictEqual(parsed.files[0].url, 'MyApp-Setup-1.0.0.exe');
-      assert.strictEqual(parsed.files[0].size, 2048);
-      // Recompute sha512 ourselves and confirm yml's value matches.
-      const expectedSha = crypto.createHash('sha512')
-        .update(fs.readFileSync(exe))
-        .digest('base64');
-      assert.strictEqual(parsed.files[0].sha512, expectedSha);
-      assert.strictEqual(parsed.path, 'MyApp-Setup-1.0.0.exe');
-      assert.strictEqual(parsed.releaseDate, '2026-05-04T12:00:00.000Z');
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    const parsed = yaml.load(fs.readFileSync(ymlPath, 'utf8'));
+    assert.strictEqual(parsed.version, '1.0.0');
+    assert.strictEqual(parsed.files.length, 1);
+    assert.strictEqual(parsed.files[0].url, 'MyApp-Setup-1.0.0.exe');
+    assert.strictEqual(parsed.files[0].size, 2048);
+    // Recompute sha512 ourselves and confirm yml's value matches.
+    const expectedSha = crypto.createHash('sha512')
+      .update(fs.readFileSync(exe))
+      .digest('base64');
+    assert.strictEqual(parsed.files[0].sha512, expectedSha);
+    assert.strictEqual(parsed.path, 'MyApp-Setup-1.0.0.exe');
+    assert.strictEqual(parsed.releaseDate, '2026-05-04T12:00:00.000Z');
   }));
 
   test('writeUpdateInfo: defaults releaseDate to now() when omitted', step(async () => {
     const { writeUpdateInfo } = require(MOD_PATH);
-    const tmp = freshTmpDir();
-    try {
-      const exe = path.join(tmp, 'a.exe');
-      writeBytes(exe, [0x01, 0x02]);
+    const tmp = mkTmp('desktop-update-info-test-');
+    const exe = path.join(tmp, 'a.exe');
+    writeBytes(exe, [0x01, 0x02]);
 
-      const before = Date.now();
-      await writeUpdateInfo({
-        signedExes: [{ filePath: exe, urlName: 'a.exe' }],
-        outDir: tmp,
-        version: '0.0.1',
-      });
-      const after = Date.now();
+    const before = Date.now();
+    await writeUpdateInfo({
+      signedExes: [{ filePath: exe, urlName: 'a.exe' }],
+      outDir: tmp,
+      version: '0.0.1',
+    });
+    const after = Date.now();
 
-      const parsed = yaml.load(fs.readFileSync(path.join(tmp, 'latest.yml'), 'utf8'));
-      const releaseTs = Date.parse(parsed.releaseDate);
-      assert.strictEqual(releaseTs >= before && releaseTs <= after, true);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    const parsed = yaml.load(fs.readFileSync(path.join(tmp, 'latest.yml'), 'utf8'));
+    const releaseTs = Date.parse(parsed.releaseDate);
+    assert.strictEqual(releaseTs >= before && releaseTs <= after, true);
   }));
 
   test('writeUpdateInfo: throws on empty signedExes', step(async () => {

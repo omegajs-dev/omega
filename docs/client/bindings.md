@@ -236,7 +236,7 @@ omega.bindings.update({
 // Skips: @text auth.user.profile.displayName (root key is 'auth', not updated)
 ```
 
-Negation (`!`) is stripped before root-key checking, so `@show !auth.user.authenticated` fires when `auth` is updated.
+A condition is read for the path on its left, so `@show !auth.user.authenticated` fires when `auth` is updated, and `@show count >= 5` when `count` is.
 
 ## See also
 

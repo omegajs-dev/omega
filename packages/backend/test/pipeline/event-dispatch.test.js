@@ -3,13 +3,11 @@
  *
  * events.run() is the door every auth/firestore/cron trigger enters: resolve a
  * handler path, build the event's Context, run pre/post hooks around it, and
- * translate failures. All of that is decidable without an emulator —
- * the trigger PAYLOAD (snapshot/change/context) is just data the middleware
- * forwards, and the handler is a real file on disk here.
+ * translate failures. The trigger PAYLOAD is only data it forwards, so no
+ * emulator is needed, and the handler is a real file on disk.
  *
- * What is NOT unit-testable and deliberately stays at the integration layer:
- * whether Firebase actually invokes these with the right payload (proven by
- * the events/* route suites against the real emulator).
+ * Whether Firebase invokes these with the right payload is proven by the
+ * events/* suites against the real emulator.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -17,19 +15,23 @@ const events = require('../../dist/omega/events.js');
 const { bootOmega } = require('../lib/_boot-omega.js');
 const { settle } = require('../lib/_handler-cases.js');
 const assert = require('node:assert/strict');
-const { describe, test, writeTree, withEnv } = require('@omega.js/backend/test');
+const { describe, test, writeTree, ownEnv } = require('@omega.js/backend/test');
 
 // Write a handler file and return its absolute path.
 function handlerFile(source) {
   return path.join(writeTree({ 'handler.js': source }, 'omega-backend-events-'), 'handler.js');
 }
 
-// A REAL Omega instance (booted fresh from the bundled fixture) aimed at this
-// case's events dir and hooks, with its capture handle recording every report()
-// of a server fault: the real report() logs AND captures, returning the
-// decorated Error, so `reported` is what went through the one door.
-function makeOmega({ cwd, handlers } = {}) {
-  const instance = bootOmega();
+/**
+ * A REAL Omega instance (booted fresh from the bundled fixture) aimed at this
+ * case's events dir and hooks, with its capture handle recording every report()
+ * of a server fault: the real report() logs AND captures, returning the
+ * decorated Error, so `reported` is what went through the one door. `target` is
+ * the Cloud Functions target it runs as: the event's Context takes its name from
+ * FUNCTION_TARGET, and the hook is keyed by that name.
+ */
+function makeOmega({ cwd, handlers, target } = {}) {
+  const instance = bootOmega(undefined, { env: ownEnv({ FUNCTION_TARGET: target }) });
 
   instance.cwd = cwd || '/nonexistent-cwd';
   instance.handlers = handlers || {};
@@ -38,10 +40,6 @@ function makeOmega({ cwd, handlers } = {}) {
 
   return instance;
 }
-
-// Run a trigger under a Cloud Functions target name: the event's Context takes
-// its name from FUNCTION_TARGET, and the hook is keyed by that name.
-const asFunction = (name, fn) => withEnv({ FUNCTION_TARGET: name }, fn);
 
 // Run a thunk with a recording Sentry transport injected on the REAL omega —
 // the same seam pipeline/context.test.js uses, so a trigger's capture is proven
@@ -142,10 +140,11 @@ describe('events.run() handler dispatch + hooks', () => {
     const order = [];
     const file = handlerFile('export default async () => "handled";');
     const omega = makeOmega({
+      target: 'users/on-create',
       handlers: { 'users/on-create': async (context, phase) => order.push(phase) },
     });
 
-    const outcome = await asFunction('users/on-create', () => settle(events.run(omega, file, {})));
+    const outcome = await settle(events.run(omega, file, {}));
 
     assert.deepStrictEqual(order, ['pre', 'post']);
     assert.strictEqual(outcome.resolved, 'handled');
@@ -155,13 +154,14 @@ describe('events.run() handler dispatch + hooks', () => {
     const called = [];
     const file = handlerFile('export default async () => "handled";');
     const omega = makeOmega({
+      target: 'users/on-create',
       handlers: {
         'users/on-create': async () => called.push('mine'),
         'users/on-delete': async () => called.push('theirs'),
       },
     });
 
-    await asFunction('users/on-create', () => settle(events.run(omega, file, {})));
+    await settle(events.run(omega, file, {}));
 
     assert.deepStrictEqual(called, ['mine', 'mine']);
   });
@@ -169,6 +169,7 @@ describe('events.run() handler dispatch + hooks', () => {
   test('a-throwing-pre-hook-blocks-the-handler', async () => {
     const file = handlerFile('export default async () => { throw new Error("handler ran"); };');
     const omega = makeOmega({
+      target: 'users/on-create',
       handlers: {
         'users/on-create': async (context, phase) => {
           if (phase === 'pre') throw new Error('blocked by pre hook');
@@ -176,7 +177,7 @@ describe('events.run() handler dispatch + hooks', () => {
       },
     });
 
-    const outcome = await asFunction('users/on-create', () => settle(events.run(omega, file, {})));
+    const outcome = await settle(events.run(omega, file, {}));
 
     assert.strictEqual(outcome.rejected.message, 'blocked by pre hook');
   });

@@ -12,13 +12,9 @@ const { describe, test } = require('@omega.js/backend/test');
 const APP_DIR = path.join(__dirname, '..', '..');
 
 // ── Yours to fill in ────────────────────────────────────────────────────────
-// Every collection path YOUR firestore.rules opens, and every Storage path you
-// expose. Empty is the scaffold's posture: the framework half gates everything
-// it owns and the default lock closes the rest.
-//
-//   const AUTHORED_FIRESTORE_PATHS = [
-//     '/posts/{id}',   // public blog posts: read-only to clients, admin writes
-//   ];
+// Every path YOUR firestore.rules opens and every Storage path you expose, each with
+// why: '/posts/{id}',   // public blog posts: read-only to clients, admin writes
+// Empty is the scaffold's posture: the framework half and the default lock hold.
 const AUTHORED_FIRESTORE_PATHS = [
   '/notes/{id}',          // a user's own notes: owner-only read, write and delete
   '/users/{userId}',      // tightens the framework's user rule: the notes counter is server-written only

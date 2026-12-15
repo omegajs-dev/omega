@@ -1,24 +1,12 @@
 /**
- * Newsletter generator — pulls content from parent server and assembles a branded newsletter.
+ * Newsletter generator: resolves the sources and assembles a branded, email-safe HTML
+ * newsletter.
  *
  * Called by the frequent cron (and the iteration test) when a campaign has
- * `generator: 'newsletter'`. Produces a fully rendered email-safe HTML newsletter ready
- * to ship to Beehiiv / SendGrid.
+ * `generator: 'newsletter'`. Sources are marked used in the brand's own Firestore,
+ * never on the parent server, and only once the issue is generated.
  *
- * Pipeline:
- *   1. Read newsletter categories from omega.config.marketing.newsletter.content.categories
- *   2. Fetch ready sources from parent server (no claiming — child tracks locally)
- *   3. structure.js → AI authors subject, preheader, intro, sections, signoff
- *   4. image-illustrator.js → AI generates one flat-vector PNG per section via
- *      gpt-image-2 (default). Set content.method.image = 'svg' to use the legacy
- *      svg-illustrator.js (AI writes an <svg>, resvg rasterizes it) instead.
- *   5. mjml-template.js → compile MJML → email-safe HTML
- *   6. Persist PNGs (caller-provided via opts.persistImage or default no-op)
- *   7. Mark sources as used on parent server
- *
- * Returns { subject, preheader, content, contentHtml, structure, images } so the
- * marketing library can either send the HTML directly (contentHtml) or fall back to
- * the markdown pipeline (content) if needed.
+ * The pipeline: docs/backend/marketing-campaigns.md.
  */
 const powertools = require('node-powertools');
 
@@ -43,36 +31,21 @@ const { uploadAssets, USE_CDN_URLS, REPO_OWNER, REPO_NAME } = require('./lib/ima
 const { buildPublicConfig } = require('../../../routes/brand/public-config.js');
 const { writeArticle, publishArticle } = require('../../../libraries/content/ghostii.js');
 const { trackContentSource, resolveSources } = require('../../../libraries/content/source-resolver.js');
+const { isCapturing } = require('../../capture-gate.js');
 
 /**
- * Generate newsletter content from parent server sources.
- *
- * @param {object} omega - the @omega.js/backend instance
- * @param {object} ctx - @omega.js/backend ctx instance
+ * @param {object} omega - the @omega.js/backend instance; `ctx` is the caller's Context
  * @param {object} settings - Campaign settings from the recurring template
- * @param {object} [opts] - Optional overrides used by the iteration test
- * @param {function} [opts.persistImage] - async (image, idx) => imagePath (URL or relative path).
- *                                          When provided, takes precedence over imageHost — used by the
- *                                          iteration test to write PNGs locally for preview.
- * @param {'github'|'local'} [opts.imageHost] - Where to host images for the final HTML.
- *                                              Defaults to 'github' (uploads to itw-creative-works/newsletter-assets).
- *                                              Local skips upload — only useful if persistImage is also set.
- * @param {string} [opts.campaignId] - Stable ID used as the folder name in newsletter-assets.
- *                                     Defaults to the Firestore campaign doc ID if available.
- * @param {object[]} [opts.sources] - Pre-fetched sources (bypasses parent server claim)
- * @param {boolean} [opts.skipImages] - Skip SVG/PNG generation (use placeholders)
- * @param {boolean} [opts.publishArticle] - When the linked-article build runs (config.article.enabled),
- *                                          actually COMMIT the post to the website repo via admin/post.
- *                                          When false (default), the article is still generated and its
- *                                          URL computed + injected as the CTA, but nothing is committed.
- *                                          Production cron passes true; the iteration test leaves it false.
- * @returns {object|null} Updated settings with content filled in, or null if unavailable
+ * @param {string} [opts.campaignId] - The folder name in newsletter-assets
+ * @param {boolean} [opts.publishArticle] - COMMIT the linked article; else it is only generated
+ * @param {object} [opts.env] - The env object the capture gate reads (default the instance's)
+ * @returns {object|null} `settings` with the content generated from the sources, or null if unavailable
  */
 async function generate(omega, ctx, settings, opts = {}) {
   // Same convention as the marketing providers (email/marketing/index.js):
   // default test runs never hit the real pipeline (AI calls + GitHub commit).
   // TEST_EXTENDED_MODE opts into production-equivalent side effects.
-  if (ctx.isTesting() && !process.env.TEST_EXTENDED_MODE) {
+  if (isCapturing(ctx, { env: opts.env })) {
     ctx.log('Newsletter generator: skipped in test mode (set TEST_EXTENDED_MODE to run the real pipeline)');
     return null;
   }
@@ -86,47 +59,38 @@ async function generate(omega, ctx, settings, opts = {}) {
   }
 
   // Content can be an array or single object (matches blog config shape)
-  const contentArray = powertools.arrayify(rawContent);
-  const config = contentArray[0];
+  const [config] = powertools.arrayify(rawContent);
 
   if (!config) {
     ctx.log('Newsletter generator: empty content array');
     return null;
   }
 
-  // Default sources to ['$parent'] if not specified
-  const contentSources = config.sources || ['$parent'];
+  const categories = config.categories || [];
 
-  // Either use pre-fetched sources (iteration test) or resolve from config
-  let sources = opts.sources;
-
-  if (!sources) {
-    const categories = config.categories || [];
-
-    if (!categories.length) {
-      ctx.log('Newsletter generator: no categories configured');
-      return null;
-    }
-
-    const admin = omega.firebase.admin;
-
-    // Unified resolver — same picking/fallback/dedup as the blog pipeline.
-    // config.sourceCount controls how many sources feed the issue (default 6).
-    const resolved = await resolveSources({
-      sources: contentSources,
-      count: config.sourceCount || 6,
-      categories,
-      admin,
-      omega,
-      ctx,
-    });
-
-    sources = resolved
-      .filter((r) => r.type === 'feed' || r.type === 'parent')
-      .map((r) => toNewsletterSource(r, categories));
+  if (!categories.length) {
+    ctx.log('Newsletter generator: no categories configured');
+    return null;
   }
 
-  if (!sources?.length) {
+  const admin = omega.firebase.admin;
+
+  // Unified resolver: same picking/fallback/dedup as the blog pipeline.
+  // config.sourceCount controls how many sources feed the issue (default 6).
+  const resolved = await resolveSources({
+    sources: config.sources || ['$parent'],
+    count: config.sourceCount || 6,
+    categories,
+    admin,
+    omega,
+    ctx,
+  });
+
+  const sources = resolved
+    .filter((r) => r.type === 'feed' || r.type === 'parent')
+    .map((r) => toNewsletterSource(r, categories));
+
+  if (!sources.length) {
     ctx.log('Newsletter generator: no sources available');
     return null;
   }
@@ -142,7 +106,6 @@ async function generate(omega, ctx, settings, opts = {}) {
     newsletterConfig: config,
     ai,
     ctx,
-    threshold: opts.fitThreshold,
   });
 
   if (!filteredSources.length) {
@@ -163,21 +126,11 @@ async function generate(omega, ctx, settings, opts = {}) {
 
   ctx.log(`Newsletter generator: structure ready (${structure.sections.length} sections)`);
 
-  // Asset hosting target — controls what URLs end up in <img src=...> AND
-  // whether the rendered HTML gets uploaded too. Two values:
-  //   - 'github': upload PNGs + newsletter.html to itw-creative-works/newsletter-assets,
-  //               embed raw.githubusercontent.com URLs. The production cron path.
-  //   - 'local':  use whatever persistImage returns (iteration test writes to disk).
-  // Defaults to 'github' so production cron path "just works" without flag fiddling.
-  const host = opts.imageHost || 'github';
-
-  // CDN base URL: the RESOLVED company's host
-  // ([#677](https://github.com/Omega-JS-Stack/omega/issues/677)):
-  // company.url 'https://itwcreativeworks.com' → cdn.itwcreativeworks.com, and
-  // a brand with no company resolves company.url to its OWN url, so there is
-  // nothing to fall back to.
+  // CDN base URL: the RESOLVED company's host, company.url
+  // 'https://itwcreativeworks.com' → cdn.itwcreativeworks.com. A brand with no
+  // company resolves company.url to its OWN url.
   let cdnBase = null;
-  if (USE_CDN_URLS && host === 'github') {
+  if (USE_CDN_URLS) {
     const companyUrl = omega.config?.company?.url || brand?.url;
     const cdnDomain = companyUrl && companyUrl.startsWith('http') ? new URL(companyUrl).hostname : null;
 
@@ -186,15 +139,9 @@ async function generate(omega, ctx, settings, opts = {}) {
     }
   }
 
-  // campaignId — used as the GitHub folder name (and as the doc ID in production).
-  // Resolution priority (most-specific first):
-  //   1. opts.campaignId            — explicit override (test runs, cron paths)
-  //   2. settings.id                — marketing-campaigns/{id} doc ID in production
-  //   3. sources[0].id              — when exactly one source is being processed
-  //                                   (iteration test pinning to a single source —
-  //                                   means re-running against the same source
-  //                                   overwrites the same folder, no churn)
-  //   4. generatePushId()           — final fallback for ad-hoc runs with no anchor
+  // campaignId: the GitHub folder name, and the doc ID in production. A run pinned to
+  // exactly one source takes that source's id, so re-running it overwrites the same
+  // folder.
   const campaignId = opts.campaignId
     || settings?.id
     || (sources.length === 1 ? sources[0].id : null)
@@ -208,10 +155,6 @@ async function generate(omega, ctx, settings, opts = {}) {
   let generatedImages = null;
 
   const buildImages = async () => {
-    if (opts.skipImages) {
-      return;
-    }
-
     const generateSectionImage = resolveSectionImageFn(config);
     generatedImages = await Promise.all(
       structure.sections.map((s) => generateSectionImage({
@@ -223,39 +166,19 @@ async function generate(omega, ctx, settings, opts = {}) {
       }))
     );
 
-    // Run persistImage side-effects (writes to disk for iteration test).
-    const persistedPaths = typeof opts.persistImage === 'function'
-      ? await Promise.all(generatedImages.map((img, i) => opts.persistImage(img, i)))
-      : null;
-
-    if (host === 'github') {
-      // Compute image URLs from the deterministic path — no upload needed yet.
-      // The URLs are based on branch + path, not commit SHA, so they're valid
-      // before the commit exists. Everything uploads in one atomic commit later.
-      const imgBase = cdnBase ? `${cdnBase}/${brand?.id}` : `https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${brand?.id}`;
-      imagePaths = generatedImages.map((_, i) => `${imgBase}/content/${campaignId}/section-${i + 1}.png`);
-    } else {
-      imagePaths = persistedPaths || generatedImages.map((_, i) => `about:blank#section-${i + 1}`);
-    }
+    // Compute image URLs from the deterministic path: no upload needed yet.
+    // The URLs are based on branch + path, not commit SHA, so they're valid
+    // before the commit exists. Everything uploads in one atomic commit later.
+    const imgBase = cdnBase ? `${cdnBase}/${brand?.id}` : `https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${brand?.id}`;
+    imagePaths = generatedImages.map((_, i) => `${imgBase}/content/${campaignId}/section-${i + 1}.png`);
 
     ctx.log(`Newsletter generator: ${generatedImages.length} images rendered`);
-    opts._lastImages = generatedImages;
   };
 
   // The linked-article build is gated by config.article.enabled and needs a lead
-  // section to expand. Wrapped so a failure here NEVER blocks the newsletter —
-  // it resolves to null and the CTA simply isn't injected.
-  //
-  // Two phases, independently controllable:
-  //   - GENERATE: always runs when article.enabled is on. Calls Ghostii to write
-  //     the article + hero image and computes the public URL it WOULD live at.
-  //   - PUBLISH:  commits the post to the website repo via admin/post. Only when
-  //     opts.publishArticle is true. The production cron passes true; the
-  //     iteration test leaves it false (so it exercises generation without
-  //     committing a real post) unless NEWSLETTER_CREATE_ARTICLE=1 is set.
-  //
-  // The CTA URL is derived from the article title (same slugify admin/post uses),
-  // so the newsletter links correctly even in generate-only mode.
+  // section to expand. A failure here NEVER blocks the newsletter: it resolves to
+  // null and the CTA isn't injected. GENERATE always runs; PUBLISH commits the post
+  // only when opts.publishArticle is true.
   const wantArticle = !!config.article?.enabled
     && Array.isArray(structure.sections)
     && structure.sections.length > 0;
@@ -292,9 +215,8 @@ async function generate(omega, ctx, settings, opts = {}) {
   }
 
   // 3. MJML → HTML
-  // Sponsorships precedence: opts.sponsorships > campaign settings.sponsorships > config.sponsorships
-  const sponsorships = opts.sponsorships
-    || settings?.sponsorships
+  // The campaign's own sponsorships win over the config's
+  const sponsorships = settings?.sponsorships
     || config?.sponsorships
     || [];
 
@@ -307,11 +229,9 @@ async function generate(omega, ctx, settings, opts = {}) {
     sponsorships,
   });
 
-  // 3a. Programmatic markdown view — same `structure`, walked by code (no AI).
-  //     The markdown is split into ## blocks per section so it can be pasted
-  //     into Beehiiv's block editor with ad blocks inserted between dispatches.
-  //     `summary` is a separate short editorial recap, written by the AI
-  //     during the structure step.
+  // 3a. Programmatic markdown view: same `structure`, walked by code (no AI), one
+  //     ## block per section for Beehiiv's block editor. `summary` is a separate
+  //     short recap the AI wrote during the structure step.
   const markdown = renderMarkdown({
     structure,
     brand,
@@ -330,27 +250,25 @@ async function generate(omega, ctx, settings, opts = {}) {
   let markdownUrl = null;
   let summaryUrl = null;
 
-  if (host === 'github') {
-    try {
-      const upload = await uploadAssets({
-        images: generatedImages,
-        html,
-        markdown,
-        summary: summaryText || undefined,
-        brandId: brand?.id,
-        campaignId,
-        subject: structure.subject,
-        cdnBase,
-        ctx,
-      });
-      assetsFolderUrl = upload.folderUrl;
-      htmlUrl = upload.htmlUrl;
-      previewUrl = upload.previewUrl || null;
-      markdownUrl = upload.markdownUrl || null;
-      summaryUrl = upload.summaryUrl || null;
-    } catch (e) {
-      ctx.error(`Newsletter generator: asset upload failed — ${e.message}`);
-    }
+  try {
+    const upload = await uploadAssets({
+      images: generatedImages,
+      html,
+      markdown,
+      summary: summaryText || undefined,
+      brandId: brand?.id,
+      campaignId,
+      subject: structure.subject,
+      cdnBase,
+      ctx,
+    });
+    assetsFolderUrl = upload.folderUrl;
+    htmlUrl = upload.htmlUrl || null;
+    previewUrl = upload.previewUrl || null;
+    markdownUrl = upload.markdownUrl || null;
+    summaryUrl = upload.summaryUrl || null;
+  } catch (e) {
+    ctx.error(`Newsletter generator: asset upload failed: ${e.message}`);
   }
 
   // 3c. The report email's facts. The campaign send publishes the post, so the
@@ -375,20 +293,10 @@ async function generate(omega, ctx, settings, opts = {}) {
 
   // 4. Mark all sources used in the unified content-sources collection —
   //    only NOW that the newsletter actually generated successfully.
-  //    trackingData comes from the resolver; pre-fetched test sources
-  //    without it get a best-effort fallback.
-  const admin = omega.firebase.admin;
   if (admin) {
     for (const source of sources) {
-      const tracking = source.trackingData || {
-        url: source.url || source.id,
-        origin: '$parent',
-        itemId: source.id,
-        itemTitle: source.title || '',
-      };
-
       await trackContentSource(admin, {
-        ...tracking,
+        ...source.trackingData,
         usedBy: 'newsletter',
         brandId: brand?.id || '',
       }).catch((e) => {
@@ -402,10 +310,11 @@ async function generate(omega, ctx, settings, opts = {}) {
     timestamp: new Date().toISOString(),
     totalDurationMs: Date.now() - pipelineStart,
     brand: { id: brand?.id, name: brand?.name },
+    // Optional in the config, and the campaign's history refuses an undefined value
     config: {
-      categories: config.categories,
-      tone: config.tone,
-      template: config.template,
+      categories: config.categories || null,
+      tone: config.tone || null,
+      template: config.template || null,
     },
     sources: {
       total: sources.length,
@@ -415,12 +324,12 @@ async function generate(omega, ctx, settings, opts = {}) {
     steps: {
       filter: filterMeta || null,
       structure: structure._meta || null,
-      images: (opts._lastImages || []).map((img, i) => ({
+      images: generatedImages.map((img, i) => ({
         section: i + 1,
         ...(img.meta || {}),
       })),
     },
-    totals: aggregateTotals(filterMeta, structure._meta, opts._lastImages),
+    totals: aggregateTotals(filterMeta, structure._meta, generatedImages),
     // Linked blog article (when config.article.enabled is on). null if disabled or failed.
     // `published` is false when the article was generated but not committed (e.g. test mode).
     article: articleResult
@@ -429,9 +338,9 @@ async function generate(omega, ctx, settings, opts = {}) {
   };
 
   // Public asset URLs, stamped onto the generated campaign doc by the cron. Null
-  // entries mean the GitHub upload was skipped (local mode) or failed (logged
-  // above). The post's id rides the campaign's `results.newsletter`.
-  const assets = host === 'github' ? {
+  // entries mean the GitHub upload failed (logged above). The post's id rides the
+  // campaign's `results.newsletter`.
+  const assets = {
     campaignId,
     folderUrl: assetsFolderUrl,
     htmlUrl,
@@ -441,7 +350,7 @@ async function generate(omega, ctx, settings, opts = {}) {
     imageUrls: imagePaths,
     articleUrl: articleResult?.url || null,  // linked blog post (config.article.enabled), null otherwise
     tags: Array.isArray(structure.tags) ? structure.tags : [],
-  } : null;
+  };
 
   return {
     ...settings,
@@ -455,39 +364,22 @@ async function generate(omega, ctx, settings, opts = {}) {
     report,               // the report email's facts, mailed by sendReport() after the send
     structure,            // structured copy for debugging / migration
     mjml,                 // raw MJML for debugging
-    images: opts._lastImages || [],  // image buffers for the iteration test to persist locally
-    assets,               // GitHub asset URLs (folder, html, md, summary, images) — null in local mode
+    images: generatedImages, // image buffers for the iteration test to persist locally
+    assets,               // GitHub asset URLs (folder, html, md, summary, images)
     meta,                 // per-step provider/model/cost/timing telemetry
     article: articleResult || null,  // full linked-article result { url, slug, path, published, article: {title, body, headerImageUrl, ...} } — null when disabled/failed
   };
 }
 
 /**
- * Expand the newsletter's lead section into a full blog article via Ghostii and
- * (optionally) publish it to the brand's website repo. Returns the post's public
- * URL so the newsletter can link to it via a "Read the full article" CTA.
- *
- * The lead section (structure.sections[0]) is the same topic the newsletter
- * leads with, so the resulting article is the long-form version.
- *
- * Two phases:
- *   - GENERATE (always): Ghostii writes the article + hero image. We then compute
- *     the public URL the post WOULD live at, using the same title→slug rule
- *     admin/post applies. This URL is valid for the CTA whether or not we publish.
- *   - PUBLISH (only when `publish`): commit the post to the website repo via
- *     admin/post (GitHub). When `publish` is false, nothing is committed.
- *
- * Gated upstream by config.article.enabled. Any failure is caught by the caller
- * and the CTA is simply omitted — the newsletter never depends on this.
- *
- * @param {object} args
- * @param {object} args.omega
- * @param {object} args.ctx
+ * Expand the newsletter's lead section into a full blog article via Ghostii, and commit
+ * it to the brand's website repo only when `publish`. The URL is where the post lives,
+ * or WOULD live. A throw is the caller's to catch.
+ * @param {object} args - `omega` and `ctx`, beside the fields below
  * @param {object} args.brand - { id, name, url, ... }
  * @param {object} args.config - marketing.newsletter.content (tone, instructions, article.author)
  * @param {object} args.structure - newsletter structure (sections[0] is the lead)
- * @param {object[]} [args.sources] - The brand-fit sources that fed the issue. Their URLs are
- *                                    passed to admin/post as the article's `source` attribution.
+ * @param {object[]} [args.sources] - Their URLs become the article's `source` attribution
  * @param {boolean} [args.publish] - Commit the post to GitHub via admin/post. Default false.
  * @returns {Promise<{url, slug, path, published}|null>}
  */

@@ -37,9 +37,9 @@ async function readAll(firestore) {
 }
 
 /** One cron run on the case's own instance, its campaigns switch `enabled` and its newsletter switch `newsletter`. */
-async function runCron(t, { enabled = true, newsletter = true } = {}) {
+async function runCron({ enabled = true, newsletter = true } = {}) {
   const { ctx, config } = await emulator();
-  const omega = stagedOmegaWith(t, config, (staged) => {
+  const omega = stagedOmegaWith(config, (staged) => {
     staged.marketing = {
       ...staged.marketing,
       campaigns: { ...staged.marketing?.campaigns, enabled },
@@ -71,19 +71,19 @@ describe('The frequent cron ensures the recurring campaigns', () => {
     assert.deepEqual(Object.values(await readAll(firestore)), [null, null, null, null, null]);
   }));
 
-  test('a-brand-with-campaigns-off-gets-none', step(async (t) => {
+  test('a-brand-with-campaigns-off-gets-none', step(async () => {
     const { firestore } = await emulator();
 
-    await runCron(t, { enabled: false });
+    await runCron({ enabled: false });
 
     assert.deepEqual(Object.values(await readAll(firestore)), [null, null, null, null, null], 'no recurring campaign is created');
   }));
 
-  test('the-cron-run-creates-all-five', step(async (t) => {
+  test('the-cron-run-creates-all-five', step(async () => {
     const { firestore } = await emulator();
     const now = Math.round(Date.now() / 1000);
 
-    await runCron(t);
+    await runCron();
     const docs = await readAll(firestore);
 
     for (const id of IDS) {
@@ -98,31 +98,31 @@ describe('The frequent cron ensures the recurring campaigns', () => {
     assert.deepEqual(docs['_recurring-sale-free'].settings.segments, ['subscription_free']);
   }));
 
-  test('a-second-run-changes-nothing', step(async (t) => {
+  test('a-second-run-changes-nothing', step(async () => {
     const { firestore } = await emulator();
     const before = await readAll(firestore);
 
-    await runCron(t);
+    await runCron();
 
     assert.deepEqual(await readAll(firestore), before);
   }));
 
-  test('an-edited-non-enforced-field-survives-a-run', step(async (t) => {
+  test('an-edited-non-enforced-field-survives-a-run', step(async () => {
     const { firestore } = await emulator();
 
     await firestore.set('marketing-campaigns/_recurring-sale-free', { settings: { subject: 'The brand edited this' } }, { merge: true });
-    await runCron(t);
+    await runCron();
 
     const doc = await firestore.get('marketing-campaigns/_recurring-sale-free');
     assert.equal(doc.settings.subject, 'The brand edited this');
   }));
 
-  test('an-edited-enforced-field-is-put-back', step(async (t) => {
+  test('an-edited-enforced-field-is-put-back', step(async () => {
     const { firestore } = await emulator();
 
     await firestore.set('marketing-campaigns/_recurring-sale-free', { settings: { sender: 'hello', segments: ['subscription_paid'] } }, { merge: true });
     await firestore.set('marketing-campaigns/_recurring-newsletter', { generator: 'digest' }, { merge: true });
-    await runCron(t);
+    await runCron();
 
     const sale = await firestore.get('marketing-campaigns/_recurring-sale-free');
     const newsletter = await firestore.get('marketing-campaigns/_recurring-newsletter');
@@ -133,14 +133,14 @@ describe('The frequent cron ensures the recurring campaigns', () => {
     assert.equal(newsletter.generator, 'newsletter');
   }));
 
-  test('a-due-newsletter-with-the-newsletter-off-skips-its-occurrence', step(async (t) => {
+  test('a-due-newsletter-with-the-newsletter-off-skips-its-occurrence', step(async () => {
     const { firestore } = await emulator();
     const now = Math.round(Date.now() / 1000);
     const history = () => firestore.collection('marketing-campaigns').where('generatedFrom', '==', '_recurring-newsletter').get();
     const historyBefore = (await history()).size;
 
     await firestore.set('marketing-campaigns/_recurring-newsletter', { sendAt: now - 3600, status: 'pending' }, { merge: true });
-    await runCron(t, { newsletter: false });
+    await runCron({ newsletter: false });
 
     const doc = await firestore.get('marketing-campaigns/_recurring-newsletter');
     assert.ok(doc, 'the brand\'s newsletter doc is kept');
@@ -161,7 +161,7 @@ describe('The frequent cron ensures the recurring campaigns', () => {
       sendAt: now - 3600,
       settings: { name: '[TEST] One-off newsletter' },
     });
-    await runCron(t, { newsletter: false });
+    await runCron({ newsletter: false });
 
     const doc = await firestore.get('marketing-campaigns/_test-oneoff-newsletter-off');
     assert.equal(doc.status, 'failed');
@@ -169,14 +169,14 @@ describe('The frequent cron ensures the recurring campaigns', () => {
     assert.equal(doc.generatorAttempts, undefined, 'the generator never ran');
   }));
 
-  test('a-brand-with-the-newsletter-off-gets-the-four-sales-and-no-newsletter', step(async (t) => {
+  test('a-brand-with-the-newsletter-off-gets-the-four-sales-and-no-newsletter', step(async () => {
     const { firestore } = await emulator();
 
     for (const id of IDS) {
       await firestore.delete(`marketing-campaigns/${id}`);
     }
 
-    await runCron(t, { newsletter: false });
+    await runCron({ newsletter: false });
     const docs = await readAll(firestore);
 
     for (const id of IDS.filter((id) => id !== '_recurring-newsletter')) {
@@ -198,7 +198,7 @@ describe('The frequent cron runs a newsletter generator campaign', () => {
     const sendAt = Math.round(Date.now() / 1000) - 600;
 
     await seedCampaign(t, '_test-gen-retry', { ...NEWSLETTER.doc, sendAt });
-    await runCron(t);
+    await runCron();
 
     const doc = await firestore.get('marketing-campaigns/_test-gen-retry');
     assert.equal(doc.status, 'pending', 'it waits for the next run');
@@ -211,7 +211,7 @@ describe('The frequent cron runs a newsletter generator campaign', () => {
     const now = Math.round(Date.now() / 1000);
 
     await seedCampaign(t, '_test-gen-cap-recurring', { ...NEWSLETTER.doc, sendAt: now - (3 * WEEK) - 600, generatorAttempts: GENERATOR_MAX_ATTEMPTS - 1 });
-    await runCron(t);
+    await runCron();
 
     const doc = await firestore.get('marketing-campaigns/_test-gen-cap-recurring');
     assert.equal(doc.status, 'pending');
@@ -224,7 +224,7 @@ describe('The frequent cron runs a newsletter generator campaign', () => {
     const { recurrence: _recurrence, ...oneOff } = NEWSLETTER.doc;
 
     await seedCampaign(t, '_test-gen-cap-oneoff', { ...oneOff, sendAt: Math.round(Date.now() / 1000) - 600, generatorAttempts: GENERATOR_MAX_ATTEMPTS - 1 });
-    await runCron(t);
+    await runCron();
 
     const doc = await firestore.get('marketing-campaigns/_test-gen-cap-oneoff');
     assert.equal(doc.status, 'failed');
@@ -242,7 +242,7 @@ describe('The frequent cron runs a newsletter generator campaign', () => {
     const now = Math.round(Date.now() / 1000);
 
     await seedCampaign(t, '_test-gen-run', { ...NEWSLETTER.doc, sendAt: now - 600 });
-    await runCron(t);
+    await runCron();
 
     const doc = await firestore.get('marketing-campaigns/_test-gen-run');
     assert.equal(doc.status, 'pending', 'a recurring campaign returns to pending');

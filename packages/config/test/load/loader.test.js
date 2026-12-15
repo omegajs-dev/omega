@@ -4,8 +4,7 @@
  * semantics, and the raw-file hard fails (secrets, legacy targets array).
  */
 const assert = require('node:assert/strict');
-const { describe, test, applyEnv, writeTree } = require('@omega.js/devkit/test');
-const { takeScratchHome } = require('@omega.js/devkit/test/scratch-home');
+const { describe, test, mkTmp, ownEnv, writeTree } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -13,7 +12,7 @@ const path = require('node:path');
 require('@omega.js/devkit/test/temp-home');
 
 const { loadConfig, composeTargetConfig, hasOmegaConfig, resolveConfigPath, getEnabledTargets, findBrandRoot, resolveBrandRoot, overlayPath } = require('../../src/index.js');
-const { inHome } = require('../lib/_machine-home.js');
+const { ownHome } = require('../lib/_machine-home.js');
 
 // ─── Brand-monorepo hierarchy ───
 
@@ -111,7 +110,7 @@ function makeCompanyFixture(name, extra) {
   const parentRoot = path.join(workspace, 'parent');
   const companyRoot = path.join(parentRoot, 'company');
   const brandRoot = path.join(workspace, 'brands', 'acme');
-  // The fixture's own machine home, and the parent's line inHome records there.
+  // The fixture's own machine home, and the parent's line ownHome records there.
   const home = path.join(workspace, 'home');
   const parent = { id: 'acme-co', root: parentRoot, name: 'Acme Inc', url: 'https://acme-co.test' };
 
@@ -123,16 +122,9 @@ function makeCompanyFixture(name, extra) {
 // The overlay holds only the overrides, wins over its OWN base, and still
 // loses to the layer above.
 
-const ENVIRONMENT_KEYS = ['OMEGA_ENVIRONMENT', 'ENVIRONMENT', 'FUNCTIONS_EMULATOR', 'TERM_PROGRAM'];
-
-// Run <fn> with a setter that switches the RUNNING environment the way a run
-// states it, through the vars envEnvironment() reads; each comes back when the case <t> ends.
-function inEnvironment(t, fn) {
-  return fn((environment) => {
-    t.after(applyEnv(ENVIRONMENT_KEYS));
-    t.after(applyEnv({ ENVIRONMENT: environment }));
-  });
-}
+// The vars that name a RUNNING environment the way a run states it: <environment>
+// in one of the names envEnvironment() reads, the others cleared.
+const runningAs = (environment) => ({ OMEGA_ENVIRONMENT: undefined, FUNCTIONS_EMULATOR: undefined, TERM_PROGRAM: undefined, ENVIRONMENT: environment });
 
 // ─── The seo sidecar: config/seo.json5 is its layer's `seo` section ───
 
@@ -865,11 +857,9 @@ describe('load', () => {
   });
 
   test('standalone project: an unstaged dist/ resolves the local config exactly as functions/ does', () => {
-    // `omega test` resolves a backend from its STAGED dist/, but the stage is
-    // written by the run — before it exists the dir is empty. The functions/ leg
-    // of that fallback was hardcoded, so the same resolution from dist/ threw
-    // while functions/ succeeded, and a STANDALONE project (no brand root above
-    // to recover through) could not load its own local config.
+    // `omega test` resolves a backend from its STAGED dist/, but the run itself writes the
+    // stage, so the dir starts empty. A STANDALONE project has no brand root above to
+    // recover through, so without the fallback it could not load its own local config.
     const root = writeTree({
       'config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' }, targets: { backend: { type: 'backend', probe: { value: 'local-target' } } } }`,
       'dist/index.js': `// staged output, no config staged yet`,
@@ -888,9 +878,10 @@ describe('load', () => {
     assert.strictEqual(hasOmegaConfig(path.join(bare, 'dist')), false);
   });
 
-  test('company layer: defaults < company shared < company target < brand shared < brand target < local', () => inHome(makeCompanyFixture('company-chain'), ({ companyRoot, brandRoot }) => {
+  test('company layer: defaults < company shared < company target < brand shared < brand target < local', () => {
+    const { companyRoot, brandRoot, env } = ownHome(makeCompanyFixture('company-chain'));
     const defaults = { probe: { value: 'defaults', fromDefaults: true } };
-    const { config, files } = loadConfig(path.join(brandRoot, 'targets', 'backend'), 'backend', { defaults });
+    const { config, files } = loadConfig(path.join(brandRoot, 'targets', 'backend'), 'backend', { defaults, env });
 
     // Every layer contributes; the brand still wins over the company
     assert.strictEqual(config.probe.fromDefaults, true);
@@ -909,10 +900,11 @@ describe('load', () => {
     assert.strictEqual(config.company.url, 'https://acme-co.test');
 
     assert.strictEqual(files.company, path.join(companyRoot, 'config', 'omega.json5'));
-  }));
+  });
 
-  test('company layer: the brand root reads its own company.id; a brand naming none has no company layer', () => inHome(makeCompanyFixture('company-brand-root'), ({ brandRoot }) => {
-    assert.strictEqual(loadConfig(brandRoot).config.monitoring.providers.sentry.org, 'acme-co');
+  test('company layer: the brand root reads its own company.id; a brand naming none has no company layer', () => {
+    const { brandRoot, env } = ownHome(makeCompanyFixture('company-brand-root'));
+    assert.strictEqual(loadConfig(brandRoot, undefined, { env }).config.monitoring.providers.sentry.org, 'acme-co');
 
     fs.writeFileSync(
       path.join(brandRoot, 'config', 'omega.json5'),
@@ -920,69 +912,72 @@ describe('load', () => {
     );
     // The company's own values are gone; what remains under `monitoring` is the
     // schema-default layer every config carries, never an inherited fact.
-    assert.strictEqual(loadConfig(brandRoot).config.monitoring.providers?.sentry?.org, undefined);
-    assert.strictEqual(loadConfig(brandRoot).files.company, null);
-    assert.deepStrictEqual(loadConfig(brandRoot).config.company, { id: null, name: 'Acme', url: null, images: {}, cloud: { config: { projectId: 'acme-prod' } }, credit: false, webhooks: true });
-  }));
+    const { config, files } = loadConfig(brandRoot, undefined, { env });
+    assert.strictEqual(config.monitoring.providers?.sentry?.org, undefined);
+    assert.strictEqual(files.company, null);
+    assert.deepStrictEqual(config.company, { id: null, name: 'Acme', url: null, images: {}, cloud: { config: { projectId: 'acme-prod' } }, credit: false, webhooks: true });
+  });
 
   test('company layer: a brand root whose own file types a resolved key is refused from the root, as from a target', () => {
     for (const [key, typed] of [['name', `name: 'Typed Inc'`], ['cloud', `cloud: { config: { projectId: 'typed-prod' } }`]]) {
-      const fixture = makeCompanyFixture(`company-root-typed-${key}`, {
+      const { brandRoot, env } = ownHome(makeCompanyFixture(`company-root-typed-${key}`, {
         'brands/acme/config/omega.json5': `{
         brand: { id: 'acme', name: 'Acme' },
         company: { id: 'acme-co', ${typed} },
         targets: { backend: { type: 'backend' }, web: { type: 'web' } },
       }`,
-      });
+      }));
       const refused = new RegExp(`company\\.${key}\\b.*is resolved from the company, delete it`);
 
-      inHome(fixture, ({ brandRoot }) => {
-        assert.throws(() => loadConfig(path.join(brandRoot, 'targets', 'backend'), 'backend'), { message: refused }, `${key}: from the target`);
-        assert.throws(() => loadConfig(brandRoot, 'web'), { message: refused }, `${key}: from the root, a target named`);
-        assert.throws(() => loadConfig(brandRoot), { message: refused }, `${key}: from the root, no target`);
-      });
+      assert.throws(() => loadConfig(path.join(brandRoot, 'targets', 'backend'), 'backend', { env }), { message: refused }, `${key}: from the target`);
+      assert.throws(() => loadConfig(brandRoot, 'web', { env }), { message: refused }, `${key}: from the root, a target named`);
+      assert.throws(() => loadConfig(brandRoot, undefined, { env }), { message: refused }, `${key}: from the root, no target`);
     }
   });
 
-  test('company layer: a target\'s staged compose output carries the resolved company, and loads', () => inHome(makeCompanyFixture('company-staged'), ({ brandRoot }) => {
+  test('company layer: a target\'s staged compose output carries the resolved company, and loads', () => {
+    const { brandRoot, env } = ownHome(makeCompanyFixture('company-staged'));
     const targetRoot = path.join(brandRoot, 'targets', 'backend');
     const functionsDir = path.join(targetRoot, 'functions');
-    const { config: composed } = composeTargetConfig(targetRoot, 'backend');
+    const { config: composed } = composeTargetConfig(targetRoot, 'backend', { env });
     fs.mkdirSync(path.join(functionsDir, 'config'), { recursive: true });
     fs.writeFileSync(path.join(functionsDir, 'config', 'omega.json5'), JSON.stringify(composed, null, 2));
 
-    const { company } = loadConfig(functionsDir, 'backend').config;
+    const { company } = loadConfig(functionsDir, 'backend', { env }).config;
     assert.deepStrictEqual({ name: company.name, url: company.url, credit: company.credit }, { name: 'Acme Inc', url: 'https://acme-co.test', credit: true });
-  }));
+  });
 
-  test('company layer: a sub-brand reads its parent\'s PRODUCTION view, whatever the ambient environment', (t) => inHome(makeCompanyFixture('company-parent-overlay', {
-    'parent/config/omega.json5': `{
+  test('company layer: a sub-brand reads its parent\'s PRODUCTION view, whatever the ambient environment', () => {
+    const fixture = makeCompanyFixture('company-parent-overlay', {
+      'parent/config/omega.json5': `{
       brand: { id: 'acme-co', name: 'Acme Inc', url: 'https://acme-co.test' },
       company: { id: 'self' },
       cloud: { config: { projectId: 'acme-co-prod' } },
     }`,
-    'parent/config/omega.development.json5': `{
+      'parent/config/omega.development.json5': `{
       brand: { url: 'https://dev.acme-co.test' },
       cloud: { config: { projectId: 'acme-co-dev' } },
     }`,
-  }), ({ brandRoot }) => inEnvironment(t, (setEnvironment) => {
+    });
+
     for (const environment of ['development', 'testing', 'production']) {
-      setEnvironment(environment);
-      const { company } = loadConfig(brandRoot).config;
+      const { brandRoot, env } = ownHome(fixture, runningAs(environment));
+      const { company } = loadConfig(brandRoot, undefined, { env }).config;
 
       assert.strictEqual(company.url, 'https://acme-co.test', environment);
       assert.deepStrictEqual(company.cloud.config, { projectId: 'acme-co-prod' }, environment);
     }
-  })));
+  });
 
-  test('company layer: secrets in the company file hard-fail before any merge', () => inHome(makeCompanyFixture('company-secrets'), ({ companyRoot, brandRoot }) => {
+  test('company layer: secrets in the company file hard-fail before any merge', () => {
+    const { companyRoot, brandRoot, env } = ownHome(makeCompanyFixture('company-secrets'));
     fs.writeFileSync(
       path.join(companyRoot, 'config', 'omega.json5'),
       `{ payment: { stripe: { secret: 'sk_live_x' } } }`,
     );
 
-    assert.throws(() => loadConfig(path.join(brandRoot, 'targets', 'backend'), 'backend'), { message: /Secret-shaped keys/ });
-  }));
+    assert.throws(() => loadConfig(path.join(brandRoot, 'targets', 'backend'), 'backend', { env }), { message: /Secret-shaped keys/ });
+  });
 
   test('company layer: a standalone project resolves its company from dist/ as well as functions/', () => {
     // `omega test` loads a backend's config from its STAGED dist/, and a
@@ -1002,21 +997,22 @@ describe('load', () => {
 
     const companyFile = path.join(companyRoot, 'config', 'omega.json5');
 
-    inHome({ home: path.join(workspace, 'home'), parent: { id: 'acme-co', root: path.join(workspace, 'parent') } }, () => {
-      // The project root and its functions/ dir already resolved it.
-      assert.strictEqual(loadConfig(projectRoot, 'backend').files.company, companyFile);
-      assert.strictEqual(loadConfig(path.join(projectRoot, 'functions'), 'backend').files.company, companyFile);
+    const { env } = ownHome({ home: path.join(workspace, 'home'), parent: { id: 'acme-co', root: path.join(workspace, 'parent') } });
 
-      // ...and the staged dist/ now resolves the same layer.
-      const staged = loadConfig(path.join(projectRoot, 'dist'), 'backend');
-      assert.strictEqual(staged.files.company, companyFile);
-      assert.strictEqual(staged.config.monitoring.providers.sentry.org, 'acme-co');
-    });
+    // The project root and its functions/ dir already resolved it.
+    assert.strictEqual(loadConfig(projectRoot, 'backend', { env }).files.company, companyFile);
+    assert.strictEqual(loadConfig(path.join(projectRoot, 'functions'), 'backend', { env }).files.company, companyFile);
+
+    // ...and the staged dist/ now resolves the same layer.
+    const staged = loadConfig(path.join(projectRoot, 'dist'), 'backend', { env });
+    assert.strictEqual(staged.files.company, companyFile);
+    assert.strictEqual(staged.config.monitoring.providers.sentry.org, 'acme-co');
   });
 
-  test('company layer: composeTargetConfig freezes it into the upload (the walk-up dies at the deploy boundary)', () => inHome(makeCompanyFixture('company-compose'), ({ brandRoot }) => {
+  test('company layer: composeTargetConfig freezes it into the upload (the walk-up dies at the deploy boundary)', () => {
+    const { brandRoot, env } = ownHome(makeCompanyFixture('company-compose'));
     const targetDir = path.join(brandRoot, 'targets', 'backend');
-    const { config } = composeTargetConfig(targetDir, 'backend');
+    const { config } = composeTargetConfig(targetDir, 'backend', { env });
 
     assert.strictEqual(config.monitoring.providers.sentry.org, 'acme-co');
     assert.strictEqual(config.probe.fromCompanyTarget, true);
@@ -1026,7 +1022,7 @@ describe('load', () => {
     // The resolved company facts are frozen in too: a deployed runtime has no
     // registry and no company tree to resolve them from.
     assert.strictEqual(config.company.name, 'Acme Inc');
-  }));
+  });
 
   // ─── Environment overlays ───
   test('overlayPath: the ONE spelling of an overlay file, beside its own base, whether or not it exists', () => {
@@ -1035,31 +1031,31 @@ describe('load', () => {
     assert.strictEqual(overlayPath(base, 'production'), path.join(__dirname, '..', 'nowhere', 'config', 'omega.production.json5'));
   });
 
-  test('an overlay at EVERY layer, each winning over its own base and losing to the next layer', (t) => inHome(makeCompanyFixture('overlay-chain', {
-    'parent/company/config/omega.development.json5': `{
+  test('an overlay at EVERY layer, each winning over its own base and losing to the next layer', () => {
+    const { brandRoot, env } = ownHome(makeCompanyFixture('overlay-chain', {
+      'parent/company/config/omega.development.json5': `{
       probe: { value: 'company-overlay-shared', fromCompanyOverlayShared: true },
       order: { companyBase: 'company-overlay', companyVsBrand: 'company-overlay' },
       targets: { backend: { type: 'backend', probe: { value: 'company-overlay-target', fromCompanyOverlayTarget: true } } },
     }`,
-    'brands/acme/config/omega.development.json5': `{
+      'brands/acme/config/omega.development.json5': `{
       probe: { value: 'brand-overlay', fromBrandOverlay: true },
       order: { brandBase: 'brand-overlay', brandVsLocal: 'brand-overlay' },
     }`,
-    'brands/acme/targets/backend/config/omega.json5': `{
+      'brands/acme/targets/backend/config/omega.json5': `{
       probe: { value: 'local-shared', fromLocalShared: true },
       order: { brandVsLocal: 'local-shared', localBase: 'local-base' },
     }`,
-    'brands/acme/targets/backend/config/omega.development.json5': `{
+      'brands/acme/targets/backend/config/omega.development.json5': `{
       probe: { value: 'local-overlay', fromLocalOverlay: true },
       order: { localBase: 'local-overlay' },
     }`,
-    'brands/acme/targets/backend/config/omega.production.json5': `{
+      'brands/acme/targets/backend/config/omega.production.json5': `{
       probe: { fromLocalProduction: true },
     }`,
-  }), ({ brandRoot }) => inEnvironment(t, (setEnvironment) => {
-    setEnvironment('development');
+    }), runningAs('development'));
 
-    const { config } = loadConfig(path.join(brandRoot, 'targets', 'backend'), 'backend');
+    const { config } = loadConfig(path.join(brandRoot, 'targets', 'backend'), 'backend', { env });
 
     // The strongest layer is the local overlay, and every layer below it still contributed
     assert.strictEqual(config.probe.value, 'local-overlay');
@@ -1077,9 +1073,9 @@ describe('load', () => {
 
     // Another environment's overlay is never a layer
     assert.strictEqual(config.probe.fromLocalProduction, undefined);
-  })));
+  });
 
-  test('an overlay is a PARTIAL - three keys merge, the sibling keys survive, and the MERGED result validates', (t) => inEnvironment(t, (setEnvironment) => {
+  test('an overlay is a PARTIAL - three keys merge, the sibling keys survive, and the MERGED result validates', () => {
     const root = writeTree({
       'config/omega.json5': `{
       brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' },
@@ -1095,9 +1091,7 @@ describe('load', () => {
     }`,
     }, 'omega-config-overlay-partial-');
 
-    setEnvironment('development');
-
-    const { config, errors } = loadConfig(root, 'web');
+    const { config, errors } = loadConfig(root, 'web', { env: ownEnv(runningAs('development')) });
 
     assert.deepStrictEqual(errors, [], 'nothing validates an overlay alone; the merged result is what is judged');
     assert.strictEqual(config.theme.id, 'newsflash');
@@ -1108,9 +1102,9 @@ describe('load', () => {
     assert.strictEqual(config.brand.name, 'Acme');
     assert.strictEqual(config.brand.url, 'https://acme.test');
     assert.strictEqual(config.payment.currency, 'USD');
-  }));
+  });
 
-  test('only the RUNNING environment overlays - production never sees the development value, and an unknown name is not a layer at all', (t) => inEnvironment(t, (setEnvironment) => {
+  test('only the RUNNING environment overlays - production never sees the development value, and an unknown name is not a layer at all', () => {
     const root = writeTree({
       'config/omega.json5': `{
       brand: { id: 'acme', name: 'Acme' },
@@ -1122,13 +1116,11 @@ describe('load', () => {
       'config/omega.staging.json5': `{ theme: { id: 'staging' }, probe: { fromStaging: true } }`,
     }, 'omega-config-overlay-running-only-');
 
-    setEnvironment('production');
-    const production = loadConfig(root, 'web').config;
+    const production = loadConfig(root, 'web', { env: ownEnv(runningAs('production')) }).config;
     assert.strictEqual(production.theme.id, 'production');
     assert.strictEqual(production.probe, undefined, 'the development overlay is not in a production build');
 
-    setEnvironment('development');
-    const development = loadConfig(root, 'web').config;
+    const development = loadConfig(root, 'web', { env: ownEnv(runningAs('development')) }).config;
     assert.strictEqual(development.theme.id, 'development');
     assert.strictEqual(development.probe.fromDevelopment, true);
 
@@ -1136,20 +1128,20 @@ describe('load', () => {
     // nothing reads it in either run, and there is nothing to warn about
     assert.strictEqual(production.probe?.fromStaging, undefined);
     assert.strictEqual(development.probe.fromStaging, undefined);
-  }));
+  });
 
-  test('an overlay is judged by the same raw-file hard fails as the base beside it', (t) => inEnvironment(t, (setEnvironment) => {
+  test('an overlay is judged by the same raw-file hard fails as the base beside it', () => {
     const root = writeTree({
       'config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' }, targets: { web: { type: 'web' } } }`,
       'config/omega.development.json5': `{ payment: { providers: { stripe: { secretKey: 'sk_live_x' } } } }`,
     }, 'omega-config-overlay-secrets-');
 
-    setEnvironment('development');
+    const env = ownEnv(runningAs('development'));
 
-    assert.throws(() => loadConfig(root, 'web'), { message: /Secret-shaped keys in .*omega\.development\.json5.*payment\.providers\.stripe\.secretKey/ });
-  }));
+    assert.throws(() => loadConfig(root, 'web', { env }), { message: /Secret-shaped keys in .*omega\.development\.json5.*payment\.providers\.stripe\.secretKey/ });
+  });
 
-  test('a brand overlay is the BRAND layer, so a named target still derives its own url under it', (t) => inEnvironment(t, (setEnvironment) => {
+  test('a brand overlay is the BRAND layer, so a named target still derives its own url under it', () => {
     const root = writeTree({
       'config/omega.json5': `{
       brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' },
@@ -1160,26 +1152,22 @@ describe('load', () => {
       'targets/admin/package.json': '{}',
     }, 'omega-config-overlay-brand-url-');
 
-    setEnvironment('development');
-
-    const admin = loadConfig(path.join(root, 'targets', 'admin'), 'web');
+    const admin = loadConfig(path.join(root, 'targets', 'admin'), 'web', { env: ownEnv(runningAs('development')) });
     assert.strictEqual(admin.config.brand.url, 'https://acme.localhost');
     assert.strictEqual(admin.config.url, 'https://admin.acme.localhost', 'the overlay is the brand layer, not an override below it');
-  }));
+  });
 
-  test('the sandbox brand ships a development overlay - the Stripe publishable key is set there and nowhere else', (t) => inEnvironment(t, (setEnvironment) => {
+  test('the sandbox brand ships a development overlay - the Stripe publishable key is set there and nowhere else', () => {
     const brandRoot = path.join(__dirname, '..', '..', '..', '..', 'brands', 'sandbox-brand');
 
-    setEnvironment('development');
-    const development = loadConfig(brandRoot);
+    const development = loadConfig(brandRoot, undefined, { env: ownEnv(runningAs('development')) });
     assert.strictEqual(development.config.payment.providers.stripe.publishableKey, 'pk_test_demo-sandbox-brand');
 
-    setEnvironment('production');
-    const production = loadConfig(brandRoot);
+    const production = loadConfig(brandRoot, undefined, { env: ownEnv(runningAs('production')) });
     assert.strictEqual(production.config.payment.providers.stripe.publishableKey, null, 'production carries the base value');
-  }));
+  });
 
-  test('options.environment names the overlay, beating this machine ambient answer', (t) => inEnvironment(t, (setEnvironment) => {
+  test('options.environment names the overlay, beating this machine ambient answer', () => {
     const root = writeTree({
       'config/omega.json5': `{
       brand: { id: 'acme', name: 'Acme' },
@@ -1190,18 +1178,18 @@ describe('load', () => {
       'config/omega.production.json5': `{ theme: { id: 'production' } }`,
     }, 'omega-config-overlay-explicit-');
 
-    setEnvironment('development');
+    const env = ownEnv(runningAs('development'));
 
     // The LANE names the environment its artifact is for: a production build runs
     // on a machine whose ambient answer is `development`, and the artifact still
     // carries production values only.
-    const production = loadConfig(root, 'web', { environment: 'production' }).config;
+    const production = loadConfig(root, 'web', { environment: 'production', env }).config;
     assert.strictEqual(production.theme.id, 'production');
     assert.strictEqual(production.probe, undefined, 'no development override reaches a production artifact');
 
     // Unnamed, the ambient answer still decides: a dev boot changes nothing.
-    assert.strictEqual(loadConfig(root, 'web').config.theme.id, 'development');
-  }));
+    assert.strictEqual(loadConfig(root, 'web', { env }).config.theme.id, 'development');
+  });
 
   test('an unknown options.environment throws naming the three names', () => {
     const root = writeTree({
@@ -1212,22 +1200,22 @@ describe('load', () => {
     assert.throws(() => composeTargetConfig(root, 'web', { environment: 'staging' }), { message: /Unknown environment "staging".*development, testing, production/ });
   });
 
-  test('composeTargetConfig freezes the overlay of the environment it is TOLD, and none when told nothing', (t) => inEnvironment(t, (setEnvironment) => {
+  test('composeTargetConfig freezes the overlay of the environment it is TOLD, and none when told nothing', () => {
     const targetDir = path.join(__dirname, '..', '..', '..', '..', 'brands', 'sandbox-brand', 'targets', 'backend');
 
     // The composing machine answers `development`, and it is never asked: an
     // upload composed for production carries the base value.
-    setEnvironment('development');
-    const production = composeTargetConfig(targetDir, 'backend', { environment: 'production' });
+    const env = ownEnv(runningAs('development'));
+    const production = composeTargetConfig(targetDir, 'backend', { environment: 'production', env });
     assert.strictEqual(production.config.payment.providers.stripe.publishableKey, null, 'the development test key never rides a production upload');
 
-    const development = composeTargetConfig(targetDir, 'backend', { environment: 'development' });
+    const development = composeTargetConfig(targetDir, 'backend', { environment: 'development', env });
     assert.strictEqual(development.config.payment.providers.stripe.publishableKey, 'pk_test_demo-sandbox-brand', 'a local stage composes the development overlay the same way its .env does');
 
     // Told nothing, a compose is the authored layers alone: no overlay at all,
     // whatever this machine happens to answer.
-    assert.strictEqual(composeTargetConfig(targetDir, 'backend').config.payment.providers.stripe.publishableKey, null);
-  }));
+    assert.strictEqual(composeTargetConfig(targetDir, 'backend', { env }).config.payment.providers.stripe.publishableKey, null);
+  });
 
   test('a sidecar item carrying org fails the strict check, from a target (the brand layer) and at the brand root', () => {
     const root = writeTree({
@@ -1286,16 +1274,16 @@ describe('load', () => {
     assert.deepStrictEqual(composed.config.seo.github.content, [{ name: 'fixture-tool', owner: 'Acme-Org' }]);
   });
 
-  test('the playground and newsflash brands load clean at their roots, the sidecar read', (t) => {
-    // A temp home of its own: the playground's company resolves from no real registry line.
-    t.after(takeScratchHome());
+  test('the playground and newsflash brands load clean at their roots, the sidecar read', () => {
+    // A temp home of its own: the playground's company resolves from no other case's registry line.
+    const env = ownEnv({ OMEGA_HOME: mkTmp('omega-config-sidecar-home-') });
 
     const brands = path.join(__dirname, '..', '..', '..', '..', 'brands');
 
-    const playground = loadConfig(path.join(brands, 'playground-omega'));
+    const playground = loadConfig(path.join(brands, 'playground-omega'), undefined, { env });
     assert.deepStrictEqual(playground.errors, []);
     assert.strictEqual(playground.config.seo.github.content[0].name, 'omega-playground-seo-demo');
 
-    assert.deepStrictEqual(loadConfig(path.join(brands, 'newsflash-brand')).errors, []);
+    assert.deepStrictEqual(loadConfig(path.join(brands, 'newsflash-brand'), undefined, { env }).errors, []);
   });
 });

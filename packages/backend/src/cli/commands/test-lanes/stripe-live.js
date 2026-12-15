@@ -1,37 +1,12 @@
 /**
- * The opt-in real-Stripe test lane
+ * The opt-in real-Stripe test lane: real test-mode objects, webhook deliveries
+ * and signatures, forwarded into the local emulator by the Stripe CLI. The gate,
+ * the fixtures and how to run it: docs/backend/test-framework.md.
  *
- * Every other payment suite proves the pipeline against a fabricated event. This
- * lane proves it against Stripe's own: real test-mode objects, real webhook
- * deliveries, real signatures, forwarded into the local emulator by the Stripe
- * CLI ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
- *
- * It is OFF by default and stays off. It needs credentials and the network, so it
- * can never be part of a suite anybody runs without asking for it:
- * `npx omega test --lane=stripe-live` is the only way in, and a run that cannot
- * satisfy the gate prints ONE line saying which condition failed and exits clean.
- * A skipped lane is a normal outcome, not a failure.
- *
- * The gate, in order:
- *   1. A Stripe secret resolves through the ONE env reader
- *      ([../../../omega/libraries/env.js](../../../omega/libraries/env.js)).
- *      A test lane composes its `.env` from the base plus `.env.testing`
- *      ([#586]), so the TEST credential belongs in that overlay.
- *   2. That secret is test-shaped (`sk_test_`) — the whole gate, and the reason
- *      a live key can never reach this lane. It also catches everything else a
- *      key slot might hold: a restricted key, a publishable key, a paste of the
- *      wrong line.
- *   3. The Stripe CLI is installed, because the forwarding and the event triggers
- *      are its job.
- *
- * The FIXTURES are Stripe products and prices matching the brand's configured
- * catalogue, because `resolvePriceId()` matches on interval + amount and nothing
- * else — a price that is a cent off resolves to nothing. They are created
- * idempotently and tagged (`metadata.omega_lane`), so a second run reuses the
- * first run's objects instead of littering the account with duplicates.
- *
- * NOTHING here ever prints a secret. The gate's refusals name the KEY and the
- * fix; the forwarding hands its signing secret to the child process by env.
+ * Only `--lane=stripe-live` opens it, and a run the gate refuses prints ONE line
+ * and exits clean. The `sk_test_` check is the only thing between this lane and a
+ * live account. NOTHING here ever prints a secret: a refusal names the KEY and the
+ * fix, and the signing secret reaches the child process by env.
  */
 const path = require('path');
 const { commandOnPath } = require('@omega.js/devkit/command-path');
@@ -40,13 +15,9 @@ const chalk = require('chalk').default;
 
 const { assertDeclaredLane } = require('../../../utils/test-lanes.js');
 
-const env = require('../../../omega/libraries/env.js');
-
-// The lane's name, as `--lane=` spells it and as the runner reads it off the
-// env. It is this module's own FILE NAME (the gate is resolved as
-// `test-lanes/<name>.js`), proved against the framework's declared lane list so
-// a rename that missed the manifest fails loudly here instead of leaving the
-// lane unreachable (src/utils/test-lanes.js).
+// The lane's name, as `--lane=` spells it, is this module's own FILE NAME, and
+// the assert proves it against the declared list (src/utils/test-lanes.js): a
+// rename that missed the list fails here instead of leaving the lane unreachable.
 const LANE = assertDeclaredLane(path.basename(__filename, '.js'));
 
 // What a Stripe TEST secret key looks like. Restricted keys (`rk_test_`) are
@@ -68,7 +39,7 @@ const FREQUENCY_TO_INTERVAL = { daily: 'day', weekly: 'week', monthly: 'month', 
  * line a skipped run prints, and it never contains a credential.
  *
  * @param {object} options
- * @param {object} options.env - The env reader (injected so a suite can drive it)
+ * @param {object} options.env - The env READER of the run (envReader), not an env object
  * @param {boolean} options.hasStripeCli - Whether `stripe` is on PATH
  * @returns {{ ok: boolean, reason: string, key?: string }} The decision; `key` only when ok
  */
@@ -115,20 +86,19 @@ function resolveGate({ env: reader, hasStripeCli }) {
  * which CLI it found), never spawned — every spawn below names `stripe` bare and
  * lets the host resolve it.
  *
+ * @param {object} [options] - `env`, as commandOnPath takes it
  * @returns {string|null} Its path, or null when it is not installed
  */
-function findStripeCli() {
-  return commandOnPath('stripe');
+function findStripeCli(options) {
+  return commandOnPath('stripe', options);
 }
 
 /**
  * What this lane needs to exist in Stripe for a brand's catalogue
  *
  * `resolvePriceId()` finds a price by INTERVAL and AMOUNT among a product's active
- * prices, so a fixture is only useful if it matches the config to the cent. This
- * turns the config into that list — pure, so the mapping is testable without an
- * account, and so a product the lane cannot represent is named rather than
- * silently skipped.
+ * prices, so a fixture must match the config to the cent. Pure, and a product the
+ * lane cannot represent is named, never silently skipped.
  *
  * @param {object[]} products - `config.payment.products`
  * @param {string} currency - `config.payment.currency`
@@ -289,11 +259,13 @@ async function ensureFixtures({ stripe, fixtures, log }) {
  * @param {function} options.log - Where the CLI's own lines go
  * @param {number} [options.timeoutMs] - How long to wait for readiness
  * @param {object} [options.run] - The run's hearStop
+ * @param {object} [options.env] - The environment the CLI runs in and is found on (default: process.env)
  * @returns {Promise<{ stop: function }>}
  */
-function startForwarding({ apiKey, forwardUrl, log, timeoutMs = 30000, run }) {
+function startForwarding({ apiKey, forwardUrl, log, timeoutMs = 30000, run, env = process.env }) {
   return new Promise((resolve, reject) => {
     const { child, closed } = spawnOnPath('stripe', ['listen', '--forward-to', forwardUrl, '--api-key', apiKey], {
+      env,
       stdio: ['ignore', 'pipe', 'pipe'],
       ownGroup: true,
       stop: run,
@@ -367,28 +339,25 @@ function forwardUrl({ hostingPort, webhookKey }) {
 }
 
 /**
- * Fire one Stripe event through the forwarder
- *
- * `stripe trigger` is how the events with no other route in get here — a dispute,
- * a failed renewal invoice, a trial ending. Stripe's own fixture objects carry no
- * `metadata.uid`, and the pipeline refuses an event it cannot attribute
- * ([#399](https://github.com/Omega-JS-Stack/omega/issues/399)), so every trigger
- * takes the overrides that put one on.
- *
+ * Fire one Stripe event through the forwarder.
+ * For the events with no other way in: a dispute, a failed renewal, a trial ending.
+ * Stripe's own fixture objects carry no `metadata.uid`, and the pipeline refuses an
+ * event it cannot attribute, so a trigger takes the overrides that put one on.
  * @param {object} options
  * @param {string} options.apiKey - The test secret key
  * @param {string} options.event - The event type to trigger
  * @param {string[]} [options.overrides] - `--override`/`--add` arguments, e.g. `subscription:metadata.uid=…`
+ * @param {object} [options.env] - The environment the CLI runs in and is found on (default: process.env)
  * @returns {Promise<void>}
  */
-async function trigger({ apiKey, event, overrides = [] }) {
+async function trigger({ apiKey, event, overrides = [], env = process.env }) {
   const args = ['trigger', event, '--api-key', apiKey];
 
   for (const override of overrides) {
     args.push('--add', override);
   }
 
-  const { child, closed } = spawnOnPath('stripe', args, { stdio: ['ignore', 'pipe', 'pipe'], ownGroup: true });
+  const { child, closed } = spawnOnPath('stripe', args, { env, stdio: ['ignore', 'pipe', 'pipe'], ownGroup: true });
   let stderr = '';
   child.stderr.on('data', (data) => { stderr += data.toString(); });
 
@@ -421,5 +390,4 @@ module.exports = {
   forwardUrl,
   trigger,
   skipLine,
-  env,
 };

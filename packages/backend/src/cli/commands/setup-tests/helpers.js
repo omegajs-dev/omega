@@ -1,20 +1,10 @@
 const jetpack = require('fs-jetpack');
 const JSON5 = require('json5');
 
-// Rules-file marker (shared by setup.js + the firestore/realtime rules tests):
-// the OMEGA-managed block marks where the core rules belong, in the one OMEGA
-// marker grammar (`<comment> ========== <Label> ==========` — see
-// _attic/plans/archive/marker-harmonization.md). The open marker carries the
-// rules schema stamp (RULES_VERSION in setup.js), never a package version:
-//
-//   // ========== OMEGA Rules (v1.0.0) ==========
-//   ...core rules (framework-owned, replaced wholesale)...
-//   // ========== End OMEGA Rules ==========
-//
-// Pre-family formats ({{ backend-manager }} placeholders, ///---omega---///
-// bracket markers, etc.) are NOT matched here — converting legacy files is
-// `npx omega migrate:markers`' job, run alone
-// ([#40](https://github.com/Omega-JS-Stack/omega/issues/40); Ian 2026-07-10).
+// The framework-owned block of a rules file, replaced wholesale. Its open marker
+// carries the rules schema stamp (RULES_VERSION), never a package version. The
+// pre-family markers are NOT matched here: converting them is
+// `npx omega migrate:markers`' job, run alone.
 const omegaAllRulesRegex = /(\/\/ ========== OMEGA Rules \(v.*?\) ==========)(.*?)(\/\/ ========== End OMEGA Rules ==========)/sgm;
 
 function loadJSON(path) {

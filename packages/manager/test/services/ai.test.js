@@ -5,7 +5,7 @@
 // OPTIONAL (`gates: false`) — preflight never gates a run on them.
 
 const assert = require('node:assert/strict');
-const { describe, test, withEnv, applyEnv } = require('@omega.js/devkit/test');
+const { describe, test, ownEnv, applyEnv, changedEnvNames } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -17,6 +17,9 @@ const { openTtyPrompt } = require('../lib/interactive.js');
 const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 
 const KEYS = ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY'];
+
+// The shell holds both keys, so only a case's own env can be the one missing them
+applyEnv(Object.fromEntries(KEYS.map((name) => [name, 'shell-held'])));
 
 /** Stub the real browser launch — pressEnterToOpen's seam. */
 function stubBrowser(t) {
@@ -74,23 +77,24 @@ describe('ai', () => {
     assert.deepStrictEqual(serviceInputSpec('ai').inputs.map((entry) => entry.name), KEYS);
   });
 
-  test('ai: both keys already in the environment → nothing asked', async () => {
+  test('ai: a run handed no env reads process.env: both keys already there → nothing asked', async () => {
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
 
-    const result = await withEnv(Object.fromEntries(KEYS.map((name) => [name, 'already-set'])), () => run(context(brandRoot)));
+    const result = await run(context(brandRoot));
     assert.strictEqual(result.status, 'success');
     assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false, 'nothing was written');
   });
 
-  test('ai: PROVIDE → both keys land in the brand .env and export for this run', async (t) => {
-    t.after(applyEnv(KEYS));
+  test('ai: PROVIDE → both keys land in the brand .env and in this run\'s env, and process.env is left as it was', async (t) => {
+    const env = ownEnv(KEYS);
+    const before = { ...process.env };
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
     fs.writeFileSync(path.join(brandRoot, '.env'), 'EXISTING_KEY="keep-me"\n');
 
     const tty = openTtyPrompt();
     const browser = stubBrowser(t);
     try {
-      const running = run(context(brandRoot));
+      const running = run(context(brandRoot, BACKEND_BRAND, { env }));
       await tty.answer('Set up now?', '\r');                       // Provide
       await tty.answer('Press Enter to open the OpenAI API key page', '\r');
       await tty.answer('Paste OPENAI_API_KEY', 'openai-fixture\r');
@@ -99,13 +103,14 @@ describe('ai', () => {
       const result = await running;
 
       assert.strictEqual(result.status, 'success');
-      assert.strictEqual(process.env.OPENAI_API_KEY, 'openai-fixture');
-      assert.strictEqual(process.env.ANTHROPIC_API_KEY, 'anthropic-fixture');
+      assert.strictEqual(env.OPENAI_API_KEY, 'openai-fixture');
+      assert.strictEqual(env.ANTHROPIC_API_KEY, 'anthropic-fixture');
+      assert.deepStrictEqual(changedEnvNames(before), []);
 
-      const env = fs.readFileSync(path.join(brandRoot, '.env'), 'utf8');
-      assert.match(env, /EXISTING_KEY="keep-me"/);
-      assert.match(env, /OPENAI_API_KEY="openai-fixture"/);
-      assert.match(env, /ANTHROPIC_API_KEY="anthropic-fixture"/);
+      const envText = fs.readFileSync(path.join(brandRoot, '.env'), 'utf8');
+      assert.match(envText, /EXISTING_KEY="keep-me"/);
+      assert.match(envText, /OPENAI_API_KEY="openai-fixture"/);
+      assert.match(envText, /ANTHROPIC_API_KEY="anthropic-fixture"/);
       // Providing never disables anything
       assert.doesNotMatch(readConfigSource(brandRoot), /enabled/);
       assert.deepStrictEqual(browser.opened, [
@@ -117,14 +122,14 @@ describe('ai', () => {
     }
   });
 
-  test('ai: DISABLE → ai.enabled: false lands in omega.json5 and nothing asks again', async (t) => {
-    t.after(applyEnv(KEYS));
+  test('ai: DISABLE → ai.enabled: false lands in omega.json5 and nothing asks again', async () => {
+    const env = ownEnv(KEYS);
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n  // keep me\n  ai: {},\n}\n');
     const brandConfig = { brand: { id: 'b' }, ai: {}, ...BACKEND_BRAND };
 
     const tty = openTtyPrompt();
     try {
-      const running = run(context(brandRoot, brandConfig));
+      const running = run(context(brandRoot, brandConfig, { env }));
       await tty.answer('Set up now?', `${DOWN_ARROW}${DOWN_ARROW}\r`);          // Disable
       const result = await running;
 
@@ -136,19 +141,18 @@ describe('ai', () => {
       assert.match(source, /enabled: false/);
       assert.match(source, /\/\/ keep me/);
       assert.strictEqual(brandConfig.ai.enabled, false);
-      assert.strictEqual(process.env.OPENAI_API_KEY, undefined);
+      assert.strictEqual(env.OPENAI_API_KEY, undefined);
     } finally {
       tty.close();
     }
   });
 
-  test('ai: a disabled brand skips before any gate opens', async (t) => {
-    t.after(applyEnv(KEYS));
+  test('ai: a disabled brand skips before any gate opens', async () => {
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n  ai: { enabled: false },\n}\n');
 
     const tty = openTtyPrompt();
     try {
-      const result = await run(context(brandRoot, { ai: { enabled: false } }));
+      const result = await run(context(brandRoot, { ai: { enabled: false } }, { env: ownEnv(KEYS) }));
       assert.strictEqual(result.status, 'skipped');
       assert.match(result.reason, /ai\.enabled/);
     } finally {
@@ -156,11 +160,10 @@ describe('ai', () => {
     }
   });
 
-  test('ai: a non-interactive run never prompts — it names the keys and moves on', async (t) => {
-    t.after(applyEnv(KEYS));
+  test('ai: a non-interactive run never prompts — it names the keys and moves on', async () => {
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
 
-    const result = await run(context(brandRoot, BACKEND_BRAND, { dryRun: true }));
+    const result = await run(context(brandRoot, BACKEND_BRAND, { dryRun: true, env: ownEnv(KEYS) }));
     assert.strictEqual(result.status, 'skipped');
     assert.deepStrictEqual(result.missingEnv, KEYS);
     assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);

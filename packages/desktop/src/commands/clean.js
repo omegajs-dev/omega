@@ -15,14 +15,10 @@ const dirs = [
 module.exports = async function (options) {
   // The local scaffold: dev, build and package clean before gulp runs,
   // and gulp itself is one of the peer deps the ensure installs.
-  await ensureTarget({ log: (line) => logger.log(line), warn: (line) => logger.warn(line) });
+  await ensureTarget({ log: (line) => logger.log(line), warn: (line) => logger.warn(line), env: options?.env });
 
-  // Quick mode used to keep `dist/` so "the next gulp run is incremental" —
-  // a claim webpack never made good on (it rebuilt every bundle anyway) and
-  // esbuild retires outright (the numbers are the CHANGELOG's
-  // [#737](https://github.com/Omega-JS-Stack/omega/issues/737) entry). Every run
-  // cleans, so `--quick` now means exactly one thing: the trimmed
-  // electron-builder phase.
+  // Every run cleans, a `--quick` one included: quick trims the
+  // electron-builder phase and nothing else.
   logger.log('Cleaning .temp, .cache, dist, release...');
 
   try {

@@ -1,17 +1,13 @@
 /**
  * Ensure the brand's Replyify agent has the correct filter + knowledge.
  *
- * Filter = the brand's Gmail query (config/replyify.md `---filter---`
- * section, or auto-generated to:(@domain)) ANDed with the baseline
- * exclusion filter. Knowledge = the packaged baseline + the file's
- * knowledge section appended (omega-manager read `.brands/{id}/replyify.md`).
+ * Filter = the brand's Gmail query (config/replyify.md's `---filter---` section,
+ * or a generated to:(@domain)) ANDed with the baseline exclusions. Knowledge =
+ * the packaged baseline + the file's knowledge section.
  *
- * Diff-synced on the managed leaf fields and patched with a leaf mask so
- * Replyify-owned fields (owner, id, metadata, other settings) survive —
- * omega-manager merge-wrote on every run with no dry-run guard, and
- * silently created an orphan agent document when the id was wrong; a
- * missing agent is a visible error now (agents are created in the
- * Replyify dashboard).
+ * Patched with a leaf mask, so Replyify-owned fields (owner, id, metadata, other
+ * settings) survive. An agent id that points at nothing is an error, never a new
+ * orphan document.
  */
 const { join } = require('node:path');
 const fs = require('node:fs');

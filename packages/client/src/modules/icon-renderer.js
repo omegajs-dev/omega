@@ -1,29 +1,16 @@
 /**
- * icon-renderer — the ONE Font Awesome DOM auto-render (C4 cp112), shared
- * by every browser surface: desktop renderers, web pages, and extension
- * pages when one appears. Authoring is plain Font Awesome markup:
+ * icon-renderer: the ONE Font Awesome DOM auto-render, shared by every browser
+ * surface (docs/shared/icons.md). Authoring is plain markup, `fa-*` or the flags'
+ * `omega-flag-*`, and a class set or CHANGED by JS renders too.
  *
- *   <i class="fa-solid fa-rocket"></i>          — static HTML
- *   <i class="omega-flag omega-flag-us"></i>    — the flags namespace (#619)
- *   el.className = 'fa-sharp fa-light fa-play'  — set or CHANGED via JS,
- *                                                  any time; both render.
- *
- * The module owns everything except transport: scanning, the
- * MutationObserver (insertions AND class changes), class parsing
- * (icon-core's parseIconClasses), SVG root attributes, caching, and
- * re-render/clear semantics. The caller injects ONE function — where SVG
- * text comes from:
- *
- *   desktop  →  (name, style) => ipc.invoke('desktop:fontawesome:get', …)
- *   web      →  (name, style) => fetch(`/assets/icons/${style}/${name}.svg`)
- *   extension→  (name, style) => fetch(chrome.runtime.getURL(…))
- *
- * Rendered elements carry data-omega-fa="<style>/<name>". Unknown icons
- * leave the element empty (marked) — a missing icon is a content problem,
- * never a crash, and never a wrong-style fallback.
+ * It owns everything but the transport: the caller injects ONE function, where
+ * the SVG text comes from. Rendered elements carry data-omega-fa="<style>/<name>".
+ * An unknown icon leaves its element empty (marked), never a crash and never a
+ * wrong-style fallback.
  */
 
 import { parseIconClasses, isValidIconName, isValidStyle, injectSvgAttributes } from './icon-core.js';
+import { pageDocument } from './dom.js';
 
 // Both namespaces the class parser understands (#619): Font Awesome's fa-*
 // and the country flags' omega-flag-*.
@@ -93,7 +80,7 @@ function createIconRenderer(options) {
    *
    * @param {Document} [doc] - Defaults to the global document.
    */
-  const start = (doc = typeof document !== 'undefined' ? document : null) => {
+  const start = (doc = pageDocument()) => {
     if (!doc || started) {
       return;
     }

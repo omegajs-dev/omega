@@ -10,11 +10,12 @@ const { fixtureOnly: fixtureOnlyOf } = require('@omega.js/devkit/test/fixture-on
 const { FIXTURE_PROJECT } = require('./runners/boot-app.js');
 
 /**
- * @param {object} [env] - The environment naming the run's facts (default process.env).
+ * @param {object} [options]
+ * @param {object} [options.env] - The environment naming the run's facts (default: process.env).
  * @returns {false|string} False when the run boots the bundled fixture app, else why the case skips.
  */
-function fixtureOnly(env = process.env) {
-  return fixtureOnlyOf(FIXTURE_PROJECT, env);
+function fixtureOnly({ env = process.env } = {}) {
+  return fixtureOnlyOf(FIXTURE_PROJECT, { env });
 }
 
 module.exports = { fixtureOnly };

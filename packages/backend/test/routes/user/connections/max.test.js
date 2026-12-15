@@ -6,22 +6,18 @@
  * `disconnect` take `provider` plus `id`, and `id` may be left out when the
  * user holds exactly one account of that provider.
  *
- * Offline: a hand-rolled ctx, an in-memory Firestore that APPLIES every write
- * (a case reads the stored document, whatever write form the route used), and
- * a brand-directory fixture named `google` whose steps record their calls.
+ * The routes are called directly in a lane of the case's own (_connections-lane.js),
+ * and a case reads the stored document, whatever write form the route used. The
+ * fixture provider is named `google`, and its steps record their calls.
  */
-
-const path = require('path');
-const jetpack = require('fs-jetpack');
-
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const getRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/get.js'));
 const postRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/post.js'));
 const deleteRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/delete.js'));
 const { encryptState } = require('../../../../dist/omega/routes/user/connections/_state.js');
 const assert = require('node:assert/strict');
-const { describe, test, after, mkTmp } = require('@omega.js/backend/test');
-const { recordingFirestore } = require('../../../lib/_recording-firestore.js');
+const { describe, test, after } = require('@omega.js/backend/test');
+const { connectionsLane } = require('../../../lib/_connections-lane.js');
 
 // The brand's own provider dir is searched first, so this fixture stands in for
 // the packaged Google module and every message names `google`
@@ -75,18 +71,14 @@ const BETA = () => linkedAccount('sub-beta', 'Beta Channel');
 // The birth stamp a user document carries; no connections write may touch it
 const CREATED = { timestamp: '2025-01-01T00:00:00.000Z', timestampUNIX: 50 };
 
-// What ctx.metadata() stamps, as the Metadata service does: `updated` and the tag
-const STAMP = { updated: { timestamp: '2026-02-02T00:00:00.000Z', timestampUNIX: 200 }, tag: 'user/connections' };
-
-/** The lane: a brand dir holding the fixture, the store, and a ctx. With `noDoc`, the user has no document yet. */
+/** The lane, holding the owner's document with these accounts. With `noDoc`, the user has no document yet. */
 function lane({ max, accounts = [], docs = {}, noDoc = false } = {}) {
-  const cwd = mkTmp('omega-connections-max-');
-
-  jetpack.write(path.join(cwd, 'connections', `${PROVIDER_ID}.js`), PROVIDER_SOURCE);
-
   const providerConnections = Object.fromEntries(accounts.map((account) => [account.identity.id, account]));
-  const store = recordingFirestore({
-    apply: true,
+
+  global[CALL_STATE] = [];
+
+  return connectionsLane({
+    providers: { [PROVIDER_ID]: PROVIDER_SOURCE },
     docs: {
       ...(noDoc ? {} : {
         [`users/${USER_UID}`]: {
@@ -97,60 +89,31 @@ function lane({ max, accounts = [], docs = {}, noDoc = false } = {}) {
       }),
       ...docs,
     },
-  });
-
-  const omega = {
-    cwd,
-    firebase: { admin: store.admin },
-    project: { websiteUrl: 'https://brand.test' },
     config: {
       brand: { name: 'Test Brand' },
       connections: { [PROVIDER_ID]: { enabled: true, ...(max === undefined ? {} : { max }) } },
     },
-  };
-
-  const responses = [];
-
-  const ctx = {
-    omega,
-    metadata: (options) => ({ ...structuredClone(STAMP), tag: options.tag }),
-    log() {},
-    respond: (message, options) => {
-      responses.push({ message, options: options || {} });
-      return { message, options: options || {} };
-    },
-    redirect: (url) => ({ url }),
-    meta: { startTime: { timestamp: '2026-02-02T00:00:00.000Z', timestampUNIX: 200 } },
-  };
-
-  global[CALL_STATE] = [];
-
-  return { ctx, store, responses };
+  });
 }
 
-/** The signed-in owner, carrying what the store holds for them right now. */
-function owner(store) {
+/** The signed-in owner, carrying what Firestore holds for them right now. */
+async function owner(wired) {
   return {
     authenticated: true,
     auth: { uid: USER_UID },
     roles: { admin: false },
-    ...store.read(`users/${USER_UID}`),
+    ...await wired.read(`users/${USER_UID}`),
   };
 }
 
 /** The owner's stored accounts of the provider, keyed by identity id. */
-function storedAccounts(store) {
-  return ((store.read(`users/${USER_UID}`) || {}).connections || {})[PROVIDER_ID] || {};
-}
-
-/** The last thing the route answered. */
-function answered(responses) {
-  return responses[responses.length - 1] || {};
+async function storedAccounts(wired) {
+  return ((await wired.read(`users/${USER_UID}`) || {}).connections || {})[PROVIDER_ID] || {};
 }
 
 /** One tokenize leg, its session minted first exactly as authorize would. */
 async function tokenize(wired, code) {
-  await wired.store.admin.firestore().doc(`usage/${USER_UID}`).set({
+  await wired.admin.firestore().doc(`usage/${USER_UID}`).set({
     connections: { [PROVIDER_ID]: { csrf: 'csrf-max', verifier: null, createdAt: Date.now() } },
   }, { merge: true });
 
@@ -164,7 +127,7 @@ async function tokenize(wired, code) {
     },
   });
 
-  return answered(wired.responses);
+  return wired.answered();
 }
 
 function messageOf(response) {
@@ -181,23 +144,23 @@ describe('Connections: several accounts of one provider', () => {
   });
 
   test('a-new-identity-past-the-default-max-of-1-is-refused-and-nothing-changes', async () => {
-    const wired = lane({ accounts: [ALPHA()] });
-    const before = storedAccounts(wired.store);
+    const wired = await lane({ accounts: [ALPHA()] });
+    const before = await storedAccounts(wired);
 
     const response = await tokenize(wired, 'sub-beta');
 
     assert.strictEqual(response.options.code, 400, `the refusal is a 400: ${messageOf(response)}`);
     assert.strictEqual(response.message, 'Connection limit reached for google: connections.google.max is 1.', 'it names the key that raises the cap, and its value');
-    assert.deepStrictEqual(storedAccounts(wired.store), before, 'the stored account is exactly as it was');
+    assert.deepStrictEqual(await storedAccounts(wired), before, 'the stored account is exactly as it was');
   });
 
   test('with-max-2-two-identities-are-stored-under-their-ids-with-their-own-tokens', async () => {
-    const wired = lane({ max: 2 });
+    const wired = await lane({ max: 2 });
 
     assertServed(await tokenize(wired, 'sub-alpha'), 'the first tokenize');
     assertServed(await tokenize(wired, 'sub-beta'), 'the second tokenize');
 
-    const accounts = storedAccounts(wired.store);
+    const accounts = await storedAccounts(wired);
 
     assert.deepStrictEqual(Object.keys(accounts).sort(), ['sub-alpha', 'sub-beta'], 'each account sits under its identity id, and nothing else sits beside them');
     assert.strictEqual(accounts['sub-alpha'].token.access_token, 'access-sub-alpha', 'the first keeps its own token');
@@ -205,51 +168,55 @@ describe('Connections: several accounts of one provider', () => {
     assert.strictEqual(accounts['sub-alpha'].identity.id, 'sub-alpha', 'each record carries its identity');
     assert.strictEqual(accounts['sub-beta'].identity.id, 'sub-beta');
     assert.strictEqual(accounts['sub-beta'].type, 'oauth2', 'and the record shape is unchanged one level down');
-    assert.deepStrictEqual(wired.store.read(`users/${USER_UID}`).metadata.created, CREATED, "the document's birth stamp survives both writes");
+    assert.deepStrictEqual((await wired.read(`users/${USER_UID}`)).metadata.created, CREATED, "the document's birth stamp survives both writes");
   });
 
   test('the-same-identity-reconnecting-replaces-its-own-record-and-the-count-stays', async () => {
-    const wired = lane({ accounts: [{ ...ALPHA(), stale: 'from-the-older-grant' }] });
+    const wired = await lane({ accounts: [{ ...ALPHA(), stale: 'from-the-older-grant' }] });
 
     assertServed(await tokenize(wired, 'sub-alpha#again'), 'a reconnect of a linked account at max 1');
 
-    const accounts = storedAccounts(wired.store);
+    const accounts = await storedAccounts(wired);
 
     assert.deepStrictEqual(Object.keys(accounts), ['sub-alpha'], 'still one account');
     assert.strictEqual(accounts['sub-alpha'].token.access_token, 'access-sub-alpha#again', 'its record holds the new grant');
     assert.strictEqual(accounts['sub-alpha'].token.refresh_token, 'refresh-sub-alpha#again', 'and the old token is gone');
     assert.strictEqual('stale' in accounts['sub-alpha'], false, 'the record is replaced whole: no field of the older grant is left');
-    assert.deepStrictEqual(wired.store.read(`users/${USER_UID}`).metadata.created, CREATED, "and the document's birth stamp survives the reconnect");
+    assert.deepStrictEqual((await wired.read(`users/${USER_UID}`)).metadata.created, CREATED, "and the document's birth stamp survives the reconnect");
   });
 
   test('a-user-with-no-document-yet-gets-one-holding-the-account', async () => {
-    const wired = lane({ noDoc: true });
+    const wired = await lane({ noDoc: true });
 
     assertServed(await tokenize(wired, 'sub-alpha'), 'a tokenize for a user with no document');
-    assert.deepStrictEqual(wired.store.read(`users/${USER_UID}`), {
+
+    const { metadata, ...stored } = await wired.read(`users/${USER_UID}`);
+
+    assert.deepStrictEqual(stored, {
       connections: {
         [PROVIDER_ID]: {
           'sub-alpha': {
             type: 'oauth2',
             token: { access_token: 'access-sub-alpha', refresh_token: 'refresh-sub-alpha', token_type: 'Bearer', expires_in: 3600, scope: 'openid email' },
             identity: { id: 'sub-alpha', name: 'Alpha Channel' },
-            updated: { timestamp: '2026-02-02T00:00:00.000Z', timestampUNIX: 200 },
+            updated: wired.ctx.meta.startTime,
           },
         },
       },
-      metadata: STAMP,
-    }, 'the document is created holding the account under its id, and the metadata stamp');
+    }, 'the document is created holding the account under its id');
+    assert.strictEqual(metadata.tag, 'user/connections', 'and the metadata stamp');
+    assert.ok(Date.parse(metadata.updated.timestamp) >= Date.parse(wired.ctx.meta.startTime.timestamp), `stamped as it was written: ${JSON.stringify(metadata)}`);
   });
 
   test('refresh-with-only-provider-serves-the-one-account-a-user-holds', async () => {
-    const wired = lane({ accounts: [ALPHA()] });
+    const wired = await lane({ accounts: [ALPHA()] });
 
-    await postRoute({ ctx: wired.ctx, user: owner(wired.store), data: { provider: PROVIDER_ID, action: 'refresh' } });
+    await postRoute({ ctx: wired.ctx, user: await owner(wired), data: { provider: PROVIDER_ID, action: 'refresh' } });
 
-    assertServed(answered(wired.responses), 'a refresh naming no id');
+    assertServed(wired.answered(), 'a refresh naming no id');
     assert.deepStrictEqual(stepsRun(), ['refresh:refresh-old-sub-alpha'], 'the one account refreshed');
 
-    const accounts = storedAccounts(wired.store);
+    const accounts = await storedAccounts(wired);
 
     assert.deepStrictEqual(Object.keys(accounts), ['sub-alpha'], 'no lease or token was written beside the account');
     assert.strictEqual(accounts['sub-alpha'].token.access_token, 'refreshed-refresh-old-sub-alpha', 'the new token is stored on it');
@@ -257,28 +224,28 @@ describe('Connections: several accounts of one provider', () => {
   });
 
   test('refresh-with-only-provider-is-refused-naming-id-when-two-accounts-exist', async () => {
-    const wired = lane({ max: 2, accounts: [ALPHA(), BETA()] });
-    const before = storedAccounts(wired.store);
+    const wired = await lane({ max: 2, accounts: [ALPHA(), BETA()] });
+    const before = await storedAccounts(wired);
 
-    await postRoute({ ctx: wired.ctx, user: owner(wired.store), data: { provider: PROVIDER_ID, action: 'refresh' } });
+    await postRoute({ ctx: wired.ctx, user: await owner(wired), data: { provider: PROVIDER_ID, action: 'refresh' } });
 
-    const response = answered(wired.responses);
+    const response = wired.answered();
 
     assert.strictEqual(response.options.code, 400, `the refusal is a 400: ${messageOf(response)}`);
     assert.strictEqual(response.message, 'Several google connections exist: pass id.', 'it names the missing argument');
     assert.deepStrictEqual(stepsRun(), [], 'no refresh reached the provider');
-    assert.deepStrictEqual(storedAccounts(wired.store), before, 'and nothing was written');
+    assert.deepStrictEqual(await storedAccounts(wired), before, 'and nothing was written');
   });
 
   test('refresh-with-id-refreshes-only-that-account', async () => {
-    const wired = lane({ max: 2, accounts: [ALPHA(), BETA()] });
+    const wired = await lane({ max: 2, accounts: [ALPHA(), BETA()] });
 
-    await postRoute({ ctx: wired.ctx, user: owner(wired.store), data: { provider: PROVIDER_ID, id: 'sub-beta', action: 'refresh' } });
+    await postRoute({ ctx: wired.ctx, user: await owner(wired), data: { provider: PROVIDER_ID, id: 'sub-beta', action: 'refresh' } });
 
-    assertServed(answered(wired.responses), 'a refresh naming its id');
+    assertServed(wired.answered(), 'a refresh naming its id');
     assert.deepStrictEqual(stepsRun(), ['refresh:refresh-old-sub-beta'], 'the named account, and only it, refreshed');
 
-    const accounts = storedAccounts(wired.store);
+    const accounts = await storedAccounts(wired);
 
     assert.deepStrictEqual(Object.keys(accounts).sort(), ['sub-alpha', 'sub-beta'], 'no lease or token was written beside the accounts');
     assert.strictEqual(accounts['sub-beta'].token.access_token, 'refreshed-refresh-old-sub-beta', 'its new token is stored');
@@ -287,24 +254,24 @@ describe('Connections: several accounts of one provider', () => {
   });
 
   test('disconnect-with-id-removes-only-that-record', async () => {
-    const wired = lane({ max: 2, accounts: [ALPHA(), BETA()] });
+    const wired = await lane({ max: 2, accounts: [ALPHA(), BETA()] });
 
-    await deleteRoute({ ctx: wired.ctx, user: owner(wired.store), data: { provider: PROVIDER_ID, id: 'sub-alpha' } });
+    await deleteRoute({ ctx: wired.ctx, user: await owner(wired), data: { provider: PROVIDER_ID, id: 'sub-alpha' } });
 
-    const response = answered(wired.responses);
+    const response = wired.answered();
 
     assertServed(response, 'a disconnect naming its id');
     assert.strictEqual(response.message.success, true, 'the disconnect succeeds');
     assert.deepStrictEqual(stepsRun(), ['revoke:access-old-sub-alpha'], "only the named account's token was revoked");
-    assert.deepStrictEqual(storedAccounts(wired.store), { 'sub-beta': BETA() }, "the other account and its token stay");
+    assert.deepStrictEqual(await storedAccounts(wired), { 'sub-beta': BETA() }, "the other account and its token stay");
   });
 
   test('status-with-only-provider-lists-every-account-with-its-display-name', async () => {
-    const wired = lane({ max: 2, accounts: [ALPHA(), BETA()] });
+    const wired = await lane({ max: 2, accounts: [ALPHA(), BETA()] });
 
-    await getRoute({ ctx: wired.ctx, user: owner(wired.store), data: { provider: PROVIDER_ID, action: 'status' } });
+    await getRoute({ ctx: wired.ctx, user: await owner(wired), data: { provider: PROVIDER_ID, action: 'status' } });
 
-    const response = answered(wired.responses);
+    const response = wired.answered();
 
     assertServed(response, 'a status naming no id');
     assert.deepStrictEqual({ ...response.message, connections: [...(response.message.connections || [])].sort((a, b) => a.id.localeCompare(b.id)) }, {
@@ -318,28 +285,28 @@ describe('Connections: several accounts of one provider', () => {
   test('a-document-still-in-the-old-one-level-shape-holds-no-accounts', async () => {
     // Until the users migration runs, the record sits at `connections.google`
     // itself: its keys (`type`, `token`, `identity`, `updated`) are not accounts
-    const wired = lane({ docs: { [`users/${USER_UID}`]: { auth: { uid: USER_UID }, metadata: { created: CREATED }, connections: { [PROVIDER_ID]: ALPHA() } } } });
+    const wired = await lane({ docs: { [`users/${USER_UID}`]: { auth: { uid: USER_UID }, metadata: { created: CREATED }, connections: { [PROVIDER_ID]: ALPHA() } } } });
 
-    await getRoute({ ctx: wired.ctx, user: owner(wired.store), data: { provider: PROVIDER_ID, action: 'status' } });
+    await getRoute({ ctx: wired.ctx, user: await owner(wired), data: { provider: PROVIDER_ID, action: 'status' } });
 
-    const status = answered(wired.responses);
+    const status = wired.answered();
 
     assertServed(status, 'a status on an old-shape document');
     assert.deepStrictEqual(status.message, { status: 'disconnected' }, `no account is listed: ${messageOf(status)}`);
 
     assertServed(await tokenize(wired, 'sub-beta'), 'a tokenize at the default max of 1');
-    assert.strictEqual(storedAccounts(wired.store)['sub-beta'].token.access_token, 'access-sub-beta', 'the new account is stored under its id');
+    assert.strictEqual((await storedAccounts(wired))['sub-beta'].token.access_token, 'access-sub-beta', 'the new account is stored under its id');
   });
 
   test('an-entry-holding-only-a-lease-is-not-an-account', async () => {
     const ghost = { refreshing: { instance: 'gone-instance', timestampUNIX: 1 } };
-    const wired = lane({ docs: { [`users/${USER_UID}`]: { auth: { uid: USER_UID }, metadata: { created: CREATED }, connections: { [PROVIDER_ID]: { 'sub-ghost': ghost } } } } });
+    const wired = await lane({ docs: { [`users/${USER_UID}`]: { auth: { uid: USER_UID }, metadata: { created: CREATED }, connections: { [PROVIDER_ID]: { 'sub-ghost': ghost } } } } });
 
     assertServed(await tokenize(wired, 'sub-alpha'), 'a tokenize at the default max of 1 beside a ghost');
 
-    await getRoute({ ctx: wired.ctx, user: owner(wired.store), data: { provider: PROVIDER_ID, action: 'status' } });
+    await getRoute({ ctx: wired.ctx, user: await owner(wired), data: { provider: PROVIDER_ID, action: 'status' } });
 
-    const status = answered(wired.responses);
+    const status = wired.answered();
 
     assertServed(status, 'a status naming no id');
     assert.deepStrictEqual(status.message, { status: 'connected' }, `the one real account answers alone, the ghost unlisted: ${messageOf(status)}`);
@@ -347,13 +314,13 @@ describe('Connections: several accounts of one provider', () => {
 
   test('an-identity-another-user-holds-is-refused-as-before', async () => {
     const theirs = { auth: { uid: OTHER_UID }, connections: { [PROVIDER_ID]: { 'sub-alpha': ALPHA() } } };
-    const wired = lane({ max: 2, docs: { [`users/${OTHER_UID}`]: theirs } });
+    const wired = await lane({ max: 2, docs: { [`users/${OTHER_UID}`]: theirs } });
 
     const response = await tokenize(wired, 'sub-alpha');
 
     assert.strictEqual(response.options.code, 400, `the refusal is a 400: ${messageOf(response)}`);
     assert.strictEqual(response.message, 'This Google account is already connected to a Test Brand account', 'the uniqueness message is unchanged');
-    assert.deepStrictEqual(storedAccounts(wired.store), {}, 'nothing was linked to the connecting user');
-    assert.deepStrictEqual(wired.store.read(`users/${OTHER_UID}`), theirs, 'and the holder keeps the account');
+    assert.deepStrictEqual(await storedAccounts(wired), {}, 'nothing was linked to the connecting user');
+    assert.deepStrictEqual(await wired.read(`users/${OTHER_UID}`), theirs, 'and the holder keeps the account');
   });
 });

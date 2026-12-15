@@ -29,15 +29,16 @@ const OWNER_SKIP_LINE = 'GitHub CLI is not signed in, so the repo owner was not 
  *
  * @param {object} [options]
  * @param {Function} [options.execFn] - The runner: `(file, args, options) => stdout`
+ * @param {object} [options.env] - The environment `gh` runs in and is found on (default: process.env)
  * @returns {Array<{ login: string, kind: 'user'|'org' }>|null} null when the CLI cannot answer (missing, signed out, or a failed call)
  */
-function listOwners({ execFn } = {}) {
+function listOwners({ execFn, env } = {}) {
   let user;
   let orgs;
   try {
-    user = gh(['api', 'user'], { execFn });
+    user = gh(['api', 'user'], { execFn, env });
     // --slurp wraps every page in one outer array, so a long org list parses whole
-    orgs = gh(['api', 'user/orgs', '--paginate', '--slurp'], { execFn });
+    orgs = gh(['api', 'user/orgs', '--paginate', '--slurp'], { execFn, env });
   } catch {
     return null;
   }
@@ -58,15 +59,14 @@ function listOwners({ execFn } = {}) {
  *
  * @param {Array<{ login: string }>} owners - From listOwners()
  * @param {string} brandId - The brand id the source repo derives from
- * @param {object} [options]
- * @param {Function} [options.execFn] - The runner: `(file, args, options) => stdout`
+ * @param {object} [options] - `execFn` and `env`, as listOwners takes them
  * @returns {string|null} The holder's login
  */
-function findRepoHolder(owners, brandId, { execFn } = {}) {
+function findRepoHolder(owners, brandId, { execFn, env } = {}) {
   const holds = (owner) => {
     try {
       const repo = sourceRepo({ brand: { id: brandId }, repo: { owner: owner.login } });
-      return Boolean(getRepo(repo.owner, repo.name, { execFn }));
+      return Boolean(getRepo(repo.owner, repo.name, { execFn, env }));
     } catch {
       return false;
     }
@@ -101,16 +101,16 @@ function orderOwners(owners, { brandId, repoHolder = null }) {
  * prints the GitHub page for it and asks again over a fresh list. When the
  * GitHub CLI cannot answer, the origin's owner is the answer; with no origin
  * either, the skip line prints.
- *
  * @param {object} context
  * @param {string} context.brandId - The new brand's id
  * @param {string|null} [context.defaultOwner] - The origin remote's owner, the default answer when listed
  * @param {Function} [context.execFn] - The runner: `(file, args, options) => stdout`
+ * @param {object} [context.env] - The run's environment, `gh`'s and the question's (default: process.env)
  * @returns {Promise<string|null>} The owner's login, or null when there is no answer
  */
-async function askOwner({ brandId, defaultOwner = null, execFn }) {
+async function askOwner({ brandId, defaultOwner = null, execFn, env }) {
   for (;;) {
-    const owners = listOwners({ execFn });
+    const owners = listOwners({ execFn, env });
     if (!owners && defaultOwner) {
       console.log(`${chalk.dim('•')} GitHub owner: ${chalk.cyan(defaultOwner)} ${chalk.dim('(the origin remote\'s; the GitHub CLI could not list owners)')}`);
       return defaultOwner;
@@ -120,7 +120,7 @@ async function askOwner({ brandId, defaultOwner = null, execFn }) {
       return null;
     }
 
-    const ordered = orderOwners(owners, { brandId, repoHolder: findRepoHolder(owners, brandId, { execFn }) });
+    const ordered = orderOwners(owners, { brandId, repoHolder: findRepoHolder(owners, brandId, { execFn, env }) });
     const choices = ordered.map((owner) => (owner.kind === 'create'
       ? { name: '+ Create a new org', value: CREATE_ORG }
       : { name: owner.login, value: owner.login }));
@@ -130,6 +130,7 @@ async function askOwner({ brandId, defaultOwner = null, execFn }) {
       choices,
       // choices[1] is the best match: the cursor never lands on "create"
       default: listed ? defaultOwner : choices[1].value,
+      env,
     });
     if (picked !== CREATE_ORG) {
       return picked;

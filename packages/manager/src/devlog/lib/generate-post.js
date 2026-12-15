@@ -136,11 +136,12 @@ Title style: short, punchy, and specific — like a git commit summary of the pe
 /**
  * Generate a devlog post via the configured provider (Ghostii).
  *
- * @param {object} params - { brandConfig, commits, projectMap, days, write? }
- *   (`write` is the article writer — tests inject a fake; prod uses Ghostii)
+ * @param {object} params - { brandConfig, commits, projectMap, days, env?, write? }
+ *   (`env` holds the writer's key, default process.env; `write` is the article
+ *   writer: tests inject a fake, prod uses Ghostii)
  * @returns {Promise<{title, slug, description, tags, categories, body, headerImageUrl}>}
  */
-async function generatePost({ brandConfig, commits, projectMap, days, write = writeArticle }) {
+async function generatePost({ brandConfig, commits, projectMap, days, env = process.env, write = writeArticle }) {
   const writer = chosenProvider(brandConfig.devlog?.providers);
 
   if (writer !== 'ghostii') {
@@ -163,6 +164,7 @@ async function generatePost({ brandConfig, commits, projectMap, days, write = wr
     links: projectLinks.map((p) => p.url),
     sourceContent: digest,
     overrides: ghostii.overrides,
+    env,
   });
 
   // Prefer the structured blocks (clean title/body separation); fall back to

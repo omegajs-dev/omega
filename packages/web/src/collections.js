@@ -1,15 +1,10 @@
 /**
- * Content collections for the OMEGA engine: posts, alternatives, team, and
- * the blog taxonomy aggregated from posts' `post.categories`/`post.tags`
- * (jekyll-uj-powertools' blog-taxonomy generator equivalent), plus the
- * URL-sorted `allByUrl` view the meta-files iterate. Every content
- * collection is mirrored into the template-kit holder so omega_* tags
- * (omega_member) can read it mid-render.
- *
- * A brand's OWN collections (#207, `targets.web.collections`) ride the same
- * registration: one collection keyed by name plus a `<name>Categories`
- * taxonomy over the configured frontmatter field, which is what the
- * synthesized listing/category pages paginate (src/dynamic-pages.js).
+ * Content collections for the OMEGA engine, the blog taxonomy, and the
+ * URL-sorted `allByUrl` view the meta-files iterate. Every content collection
+ * is mirrored into the template-kit holder, so omega_* tags can read it
+ * mid-render. A brand's OWN collections (`targets.web.collections`) ride the
+ * same registration, plus a `<name>Categories` taxonomy that the synthesized
+ * pages paginate (src/dynamic-pages.js).
  */
 
 // Taxonomy slugs must match what templates' `omega_slugify` filter produces,
@@ -28,11 +23,9 @@ const byDateThenSlug = (a, b) => (b.date - a.date) || a.page.fileSlug.localeComp
 const byUrlAsc = (a, b) => a.url.localeCompare(b.url);
 const byUrlDesc = (a, b) => b.url.localeCompare(a.url);
 
-// The framework's own collections: the consumer dir each one's documents live
-// in, the URL base their permalinks and pages hang off (posts publish under
-// /blog), and the order the collection lists them in. The engine's directory
-// tagging and permalink conventions read this list, and a brand collection
-// may not take one of these names (src/dynamic-pages.js).
+// The framework's own collections: documents dir, URL base, list order. The
+// engine's directory tagging and permalinks read this list, and a brand
+// collection may not take one of these names (src/dynamic-pages.js).
 const BUILT_IN_COLLECTIONS = [
   { name: 'posts', dir: '_posts', base: '/blog', order: byDateThenSlug },
   { name: 'alternatives', dir: '_alternatives', base: '/alternatives', order: byUrlAsc },
@@ -47,16 +40,10 @@ const BUILT_IN_COLLECTIONS = [
  * @param {Array<object>} [dynamicCollections] - the brand's own collections (readCollections' output)
  */
 function registerCollections(eleventyConfig, collectionsHolder, dynamicCollections) {
-  // Jekyll-style doc id ('/team/ian', '/blog/slug') — the shape the omega_member
-  // and omega_post tags match on and derive asset paths from. inputPath only as
-  // a fallback for url-less docs.
-  //
-  // `templateContent` rides along LAZY and non-enumerable (#711), which is what
-  // lets the engine flatten these holder docs with the same `jekyllDoc` the
-  // paginator uses: a `site.<name>` doc's `content` reads through to the
-  // Eleventy item's rendered body at RENDER time. Eager or enumerable would
-  // throw Eleventy's premature-use error — the holder fills while collections
-  // compute, and every data walk that copies a doc would touch it.
+  // The id is the Jekyll-style doc path ('/blog/slug') that omega_member and
+  // omega_post match on. `templateContent` must stay LAZY and non-enumerable:
+  // the holder fills while collections compute, and any read of it then, even by
+  // a walk copying the doc, throws Eleventy's premature-use error.
   const toDoc = (item) => {
     const doc = {
       id: String(item.url || '').replace(/\/+$/, '') || item.inputPath,
@@ -84,11 +71,9 @@ function registerCollections(eleventyConfig, collectionsHolder, dynamicCollectio
 
   for (const collection of BUILT_IN_COLLECTIONS) addContentCollection(collection);
 
-  // Deterministic meta-file emission (sitemap.xml, pages.json): Eleventy's
-  // collections.all order varies run-to-run (render/discovery concurrency),
-  // so two builds of the SAME tree listed URLs in different orders. The meta
-  // templates iterate this URL-sorted copy instead. Byte-order compare (not
-  // localeCompare) so the order can never drift across machines/ICU builds.
+  // The meta files (sitemap.xml, pages.json) iterate this URL-sorted copy,
+  // because Eleventy's collections.all order varies from run to run. Byte-order
+  // compare, not localeCompare, so it never drifts across machines/ICU builds.
   eleventyConfig.addCollection('allByUrl', (api) => {
     return api.getAll().sort((a, b) => {
       const au = a.url || '';
@@ -113,17 +98,10 @@ function registerCollections(eleventyConfig, collectionsHolder, dynamicCollectio
 }
 
 /**
- * The DISPLAY name of a taxonomy term. Every term a page is named after is
- * titleized — hyphens and underscores are word breaks, then each
- * word capitalizes Ruby-style (first char up, rest down) — so
- * `time-tracking-tools` reads "Time Tracking Tools" in its page's title, h1
- * and description. Keeping the corpus's own spelling drifted every migrating
- * brand's taxonomy SEO titles (#457); the SLUG is untouched, so no URL moves.
- *
- * Runs of separators COLLAPSE. Legacy shipped two spellings of this transform
- * and they disagree only there (blog-taxonomy.rb's `split(/[\s_-]/)` left a
- * double space where dynamic-pages.rb's `split(/[\s_-]+/)` did not), and a
- * double space in a <title> is an artifact, not a contract.
+ * The DISPLAY name of a taxonomy term: `time-tracking-tools` reads "Time
+ * Tracking Tools" in its page's title, h1 and description, matching the titles
+ * a migrating brand already ranks with. Runs of separators collapse, so no
+ * title carries a double space. The SLUG is untouched, so no URL moves.
  * @param {string} name - the term as the corpus spelled it
  * @returns {string}
  */
@@ -136,14 +114,10 @@ function humanizeTerm(name) {
 }
 
 /**
- * Aggregate a collection's taxonomy from a dotted frontmatter field
- * (`post.categories` for the blog, whatever `targets.web.collections.<name>.field`
- * names for a brand collection). Terms are keyed by SLUG — real corpora mix
- * spellings ("Marketing" ×673 vs "marketing" ×11 in somiibo) and case variants
- * would generate duplicate taxonomy pages at the same permalink (Jekyll
- * silently last-write-won; Eleventy hard-errors). The most frequent spelling
- * becomes the display name, humanized (humanizeTerm); a document never lands
- * in the same term twice.
+ * Aggregate a collection's taxonomy from a dotted frontmatter field. Terms are
+ * keyed by SLUG: real corpora mix spellings ("Marketing", "marketing"), and two
+ * pages at one permalink fail the Eleventy build. The most frequent spelling
+ * becomes the display name; a document never lands in one term twice.
  * @param {object} api - Eleventy collection API
  * @param {object} options
  * @param {string} options.tag - the collection tag to aggregate

@@ -7,11 +7,9 @@ import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
 // Where the callback lands when nothing named a destination
 const DEFAULT_LANDING = '/dashboard/account#connections';
 
-// Where THIS connect lands ([#784](https://github.com/Omega-JS-Stack/omega/issues/784)).
-// A brand page starts a connect with `returnUrl: location.pathname + location.search + location.hash`,
-// the backend carries it through the encrypted state, and `tokenize` answers it —
-// the page has no other way of knowing it, since the browser left for the
-// provider in between.
+// Where THIS connect lands. The page that started it sent a `returnUrl`, the
+// backend carries it through the encrypted state, and `tokenize` answers it: the
+// browser left for the provider in between, so nothing here could know it.
 let landing = DEFAULT_LANDING;
 
 // Module

@@ -144,10 +144,12 @@ function parseTargetsFlag(value) {
  * pick is a brand with no targets.
  *
  * @param {string[]} checked - The types checked to start with
+ * @param {object} options - `env`, the run's environment
  * @returns {Promise<string[]>} The picked types
  */
-function pickTargets(checked) {
+function pickTargets(checked, { env }) {
   return checkbox({
+    env,
     message: 'Targets (key presence in omega.json5 = enabled):',
     choices: TARGET_TYPE_ROWS.map((row) => ({
       name: `${row.id}: targets/${row.id} (${row.reserved ? 'reserved: MAM overhaul pending' : row.framework})`,
@@ -162,10 +164,10 @@ function pickTargets(checked) {
  * stands: a target is added whatever this machine has.
  *
  * @param {Array<{ name: string, type: string, projectType?: string }>} targets - The picked targets
- * @param {Function} [execFn] - The probe runner (execFileSync by default)
+ * @param {object} options - The run options: `execFn`, the probe runner (execFileSync by default), and `env`
  */
-function warnMissingTools(targets, execFn) {
-  for (const miss of missingMachineTools(targets, { execFn })) {
+function warnMissingTools(targets, { execFn, env }) {
+  for (const miss of missingMachineTools(targets, { execFn, env })) {
     console.log(`${chalk.yellow('⚠')} ${machineToolLine(miss)}`);
   }
 }
@@ -212,9 +214,9 @@ function parseAdminsFlag(value) {
  *
  * @returns {Array|null} Customized entries, or null to inherit
  */
-async function collectAccountAdmins(inherited, interactive, flag, url) {
-  if (flag != null) {
-    return parseAdminsFlag(flag);
+async function collectAccountAdmins(inherited, interactive, url, { admins, env }) {
+  if (admins != null) {
+    return parseAdminsFlag(admins);
   }
   if (!interactive) {
     return null;
@@ -230,6 +232,7 @@ async function collectAccountAdmins(inherited, interactive, flag, url) {
   const keep = await confirm({
     message: 'Keep this account list? (customizing writes account.admins into the brand config)',
     default: true,
+    env,
   });
   if (keep) {
     return null;
@@ -241,11 +244,12 @@ async function collectAccountAdmins(inherited, interactive, flag, url) {
       message: `Account email (${'{domain}'} = brand domain):`,
       ...(entries.length === 0 && deriveEmail(url) ? { default: 'support@{domain}' } : {}),
       validate: (value) => (isAdminEmail(value) ? true : 'Must be an email address'),
+      env,
     })).trim();
-    const account = await confirm({ message: 'Manage the Firebase Auth account (create + admin role + top plan)?', default: true });
-    const marketing = await confirm({ message: 'Sync the contact to marketing providers?', default: true });
+    const account = await confirm({ message: 'Manage the Firebase Auth account (create + admin role + top plan)?', default: true, env });
+    const marketing = await confirm({ message: 'Sync the contact to marketing providers?', default: true, env });
     entries.push({ email, account, marketing });
-  } while (await confirm({ message: 'Add another account?', default: false }));
+  } while (await confirm({ message: 'Add another account?', default: false, env }));
 
   return entries;
 }
@@ -257,6 +261,7 @@ async function collectAccountAdmins(inherited, interactive, flag, url) {
  * `origin` is its readOrigin() answer: the id and owner defaults come from it.
  */
 async function collectAnswers(options, interactive, brandRoot, origin) {
+  const { env } = options;
   const defaultId = idFromRepoName(origin.repo || path.basename(brandRoot));
 
   // id — the only field with no universal derivation
@@ -270,6 +275,7 @@ async function collectAnswers(options, interactive, brandRoot, origin) {
         message: 'Brand ID:',
         ...(defaultId ? { default: defaultId } : {}),
         validate: (value) => (ID_PATTERN.test(value.trim()) ? true : `Must be ${ID_HINT}`),
+        env,
       });
       id = id.trim();
     } else if (defaultId) {
@@ -292,6 +298,7 @@ async function collectAnswers(options, interactive, brandRoot, origin) {
         message: 'Brand name:',
         default: deriveName(id),
         validate: (value) => (value.trim().length > 0 ? true : 'Required'),
+        env,
       })).trim()
       : deriveName(id);
   }
@@ -306,6 +313,7 @@ async function collectAnswers(options, interactive, brandRoot, origin) {
         message: 'Brand URL:',
         default: deriveUrl(id),
         validate: (value) => (/^https?:\/\//.test(value.trim()) ? true : 'Must start with http(s)://'),
+        env,
       })).trim()
       : deriveUrl(id);
   }
@@ -322,7 +330,7 @@ async function collectAnswers(options, interactive, brandRoot, origin) {
     }
     companyId = String(options.company).trim();
   } else if (interactive) {
-    companyId = await askCompanyId();
+    companyId = await askCompanyId({ env });
   }
 
   // The resolved company: its own facts come from the PARENT's config through
@@ -330,31 +338,31 @@ async function collectAnswers(options, interactive, brandRoot, origin) {
   const company = resolveCompany(brandRoot, {
     brand: { name, url },
     ...(companyId ? { company: { id: companyId } } : {}),
-  });
+  }, { env });
 
   // description / tagline — optional; empty answers stay out of the config
   let description = options.description ?? null;
   if (description == null && interactive) {
-    description = (await input({ message: 'Brand description (optional):' })).trim();
+    description = (await input({ message: 'Brand description (optional):', env })).trim();
   }
 
   let tagline = options.tagline ?? null;
   if (tagline == null && interactive) {
-    tagline = (await input({ message: 'Brand tagline (optional, ~3 words):' })).trim();
+    tagline = (await input({ message: 'Brand tagline (optional, ~3 words):', env })).trim();
   }
 
   // targets: the flag, else the checkbox in a TTY, else the default
   let targetTypes = options.targets != null ? parseTargetsFlag(options.targets) : null;
   if (!targetTypes) {
-    targetTypes = interactive ? await pickTargets(ONBOARD_TARGETS) : ONBOARD_TARGETS;
+    targetTypes = interactive ? await pickTargets(ONBOARD_TARGETS, { env }) : ONBOARD_TARGETS;
   }
-  warnMissingTools(targetEntriesFromTypes(targetTypes), options.execFn);
+  warnMissingTools(targetEntriesFromTypes(targetTypes), options);
 
   const owner = await resolveOwner(options, interactive, id, origin);
 
   // accounts — inherit by default (null writes nothing); customizing lands
   // the brand's own account.admins
-  const accountAdmins = await collectAccountAdmins(inheritedAdmins(company), interactive, options.admins, url);
+  const accountAdmins = await collectAccountAdmins(inheritedAdmins(company), interactive, url, options);
 
   return {
     id,
@@ -387,7 +395,7 @@ async function resolveOwner(options, interactive, brandId, origin) {
   if (!interactive) {
     return origin.owner || null;
   }
-  return askOwner({ brandId, defaultOwner: origin.owner || null, execFn: options.execFn });
+  return askOwner({ brandId, defaultOwner: origin.owner || null, execFn: options.execFn, env: options.env });
 }
 
 /**
@@ -425,20 +433,17 @@ function answersFromBrand(brand) {
 }
 
 /**
- * Ensure the born brand is a git repository: init + stage + first commit
- * when the brand root isn't already inside one (Ian 2026-07-17 — a brand
- * should be committable from minute one, and the extension package task's
- * source-zip step wants a repo). The scaffolded .gitignore is on disk
- * before this runs, so the first commit can never capture .env/.omega.
- * Inside an existing work tree ("Use this template" clones, brands in a
- * monorepo) this is a clean skip.
+ * Ensure the born brand is a git repository: init, stage and first commit, or a
+ * clean skip inside an existing work tree. Run it only once the scaffolded
+ * .gitignore is on disk, so the first commit never captures .env or .omega.
  *
  * @param {string} brandRoot - The brand root directory
  * @param {string} brandName - Display name for the first-commit message
+ * @param {object} options - `env`, the environment git runs in and is found on
  * @returns {{ initialized: boolean, committed?: boolean, reason?: string }}
  */
-function ensureGitRepo(brandRoot, brandName) {
-  const git = (args) => spawnSync('git', args, { cwd: brandRoot, stdio: 'ignore' });
+function ensureGitRepo(brandRoot, brandName, { env }) {
+  const git = (args) => spawnSync('git', args, { cwd: brandRoot, stdio: 'ignore', env });
 
   if (git(['rev-parse', '--is-inside-work-tree']).status === 0) {
     return { initialized: false, reason: 'existing repository' };
@@ -463,22 +468,23 @@ function ensureGitRepo(brandRoot, brandName) {
  *
  * @param {string} brandRoot - Where the verb runs
  * @param {string} verb - The verb (`manage`, `dev`)
+ * @param {object} options - `env`, the environment it runs in
  * @returns {Promise<number>} The child's exit code
  * @throws {Error} stopError's, for a verb a stop ended: the onboarding ends with it
  */
-async function spawnVerb(brandRoot, verb) {
+async function spawnVerb(brandRoot, verb, { env }) {
   // cli-run.js runs as main: starting it directly bypasses the bin's
   // dispatcher, so this child runs THIS manager and never re-dispatches on
   // the child's cwd. The verb is explicit: a bare run prints help.
   const entry = path.join(__dirname, 'cli-run.js');
-  const { code, stopped } = await startProgram(process.execPath, [entry, verb], { cwd: brandRoot, stdio: 'inherit' }).closed;
+  const { code, stopped } = await startProgram(process.execPath, [entry, verb], { cwd: brandRoot, stdio: 'inherit', env }).closed;
   if (stopped !== null) throw stopError(stopped);
   return code;
 }
 
 /** Run manage in the new brand. */
-function spawnManage(brandRoot) {
-  return spawnVerb(brandRoot, 'manage');
+function spawnManage(brandRoot, { env }) {
+  return spawnVerb(brandRoot, 'manage', { env });
 }
 
 /**
@@ -486,10 +492,11 @@ function spawnManage(brandRoot) {
  * run's handover, so the person ends on a running site.
  *
  * @param {string} brandRoot - The brand root
+ * @param {object} [options] - `env`, the environment it runs in (default: process.env)
  * @returns {Promise<number>} The dev stack's exit code
  */
-function spawnDev(brandRoot) {
-  return spawnVerb(brandRoot, 'dev');
+function spawnDev(brandRoot, { env } = {}) {
+  return spawnVerb(brandRoot, 'dev', { env });
 }
 
 /**
@@ -497,12 +504,13 @@ function spawnDev(brandRoot) {
  * arrives through the workspaces.
  *
  * @param {string} brandRoot - The brand root
+ * @param {object} options - `env`, the environment npm runs in and is found on
  * @returns {Promise<boolean>} Whether `npm install` succeeded
  */
-async function installDeps(brandRoot) {
+async function installDeps(brandRoot, { env }) {
   console.log('');
   console.log(`${chalk.dim('→')} Installing dependencies ${chalk.dim('(npm install)')}`);
-  const result = await npmInstall(brandRoot);
+  const result = await npmInstall(brandRoot, undefined, { env });
   if (!result.success) {
     console.log(`${chalk.red('✗')} npm install failed ${chalk.dim(`(${result.error}); fix it, then run npm install and npm start`)}`);
   }
@@ -522,7 +530,7 @@ async function addTargets(brandRoot, answers, options, interactive) {
   if (options.targets != null) {
     picked = parseTargetsFlag(options.targets);
   } else if (interactive) {
-    picked = await pickTargets(current);
+    picked = await pickTargets(current, { env: options.env });
   }
 
   // Only the types a pick can name: a custom target is never "unchecked"
@@ -538,7 +546,7 @@ async function addTargets(brandRoot, answers, options, interactive) {
   if (added.length > 0) {
     // Each new target also gets the brand-level keys a fresh scaffold would
     // write for it, where the brand (company layer included) has none yet
-    const { config } = loadBrand(brandRoot);
+    const { config } = loadBrand(brandRoot, { env: options.env });
     const has = (dotPath) => getAtPath(config, dotPath) != null;
     const seeds = Object.entries(targetSeeds({ ...answers, targets: added })).filter(([dotPath]) => !has(dotPath));
     writeBrandConfig({ brandRoot, options }, {
@@ -546,7 +554,7 @@ async function addTargets(brandRoot, answers, options, interactive) {
       ...Object.fromEntries(seeds),
     });
   }
-  warnMissingTools([...answers.targets, ...added], options.execFn);
+  warnMissingTools([...answers.targets, ...added], options);
 
   return added;
 }
@@ -557,24 +565,24 @@ async function addTargets(brandRoot, answers, options, interactive) {
  * a failing `claude` is the machine's problem, never the onboarding's.
  *
  * @param {boolean} interactive - A terminal can answer
- * @param {Function} [execFn] - The runner (execFileSync by default)
+ * @param {object} options - The run options: `execFn`, the runner (execFileSync by default), and `env`
  * @returns {Promise<'installed'|'declined'|null>} - null when nothing was asked
  */
-async function offerClaudePlugin(interactive, execFn) {
+async function offerClaudePlugin(interactive, { execFn, env }) {
   if (!interactive) {
     return null;
   }
 
   try {
-    const state = machinePluginState({ execFn });
+    const state = machinePluginState({ execFn, env });
     if (!state.claude || state.version) {
       return null;
     }
     console.log('');
-    if (!await confirm({ message: `Install the omega Claude plugin for this machine (${PLUGIN_ID})?`, default: true })) {
+    if (!await confirm({ message: `Install the omega Claude plugin for this machine (${PLUGIN_ID})?`, default: true, env })) {
       return 'declined';
     }
-    ensureMachinePlugin({ execFn, machine: state });
+    ensureMachinePlugin({ execFn, env, machine: state });
     console.log(`${chalk.green('✓')} Claude plugin installed ${chalk.dim(`(${PLUGIN_ID}, every Claude Code session on this machine)`)}`);
     return 'installed';
   } catch (error) {
@@ -600,13 +608,14 @@ function printNextSteps(answers) {
  * Main onboard runner.
  *
  * @param {string} cwd - Where the command ran
- * @param {Object} options - { id, name, url, description, tagline, targets, owner, company, admins, dryRun, manage, dev, execFn (the `gh`, `claude` and machine-tool runner, `(file, args, options) => stdout`; tests inject it) }
+ * @param {Object} options - { id, name, url, description, tagline, targets, owner, company, admins, dryRun, manage, dev, env (what every step reads and every program runs in; default process.env), execFn (the `gh`, `claude` and machine-tool runner, `(file, args, options) => stdout`; tests inject it) }
  * @returns {Object} - { brandRoot, mode, firstRun, created, kept, replaced, planned, valid, added, installed, manageExitCode, devExitCode }
  */
 async function runOnboard(cwd, options = {}) {
   console.log(chalk.bold.cyan('OMEGA Manager — Onboarding'));
   console.log('');
 
+  const { env } = options;
   const interactive = canPrompt(options);
   const existing = resolveBrandRoot(cwd);
   const firstRun = isTemplateCopy(cwd);
@@ -620,13 +629,13 @@ async function runOnboard(cwd, options = {}) {
   if (existing) {
     brandRoot = existing;
     console.log(`${chalk.dim('→')} Existing brand: ${chalk.cyan(brandRoot)} — filling missing files only`);
-    answers = answersFromBrand(loadBrand(brandRoot));
+    answers = answersFromBrand(loadBrand(brandRoot, { env }));
     added = await addTargets(brandRoot, answers, options, interactive);
     answers.targets.push(...added);
     mode = 'resume';
   } else {
     brandRoot = cwd;
-    answers = await collectAnswers(options, interactive, brandRoot, readOrigin({ dir: brandRoot }));
+    answers = await collectAnswers(options, interactive, brandRoot, readOrigin({ dir: brandRoot, env }));
     mode = 'fresh';
   }
 
@@ -656,7 +665,7 @@ async function runOnboard(cwd, options = {}) {
   }
 
   // Prove the brand actually loads before calling it done
-  const brand = loadBrand(brandRoot);
+  const brand = loadBrand(brandRoot, { env });
   const valid = !brand.configError && brand.configErrors.length === 0;
   console.log('');
   if (valid) {
@@ -666,7 +675,7 @@ async function runOnboard(cwd, options = {}) {
   }
 
   // Git — a born brand is committable from minute one
-  const git = ensureGitRepo(brandRoot, answers.name);
+  const git = ensureGitRepo(brandRoot, answers.name, { env });
   if (git.initialized) {
     console.log(`${chalk.green('✓')} git repository initialized ${chalk.dim(git.committed ? '(first commit made)' : '(commit skipped — set your git identity and commit)')}`);
   } else {
@@ -679,11 +688,11 @@ async function runOnboard(cwd, options = {}) {
     printNextSteps(answers);
   }
 
-  const claudePlugin = await offerClaudePlugin(interactive, options.execFn);
+  const claudePlugin = await offerClaudePlugin(interactive, options);
 
   let installed = null;
   if (handover || (added.length > 0 && options.dev !== false)) {
-    installed = await installDeps(brandRoot);
+    installed = await installDeps(brandRoot, { env });
   }
 
   let devExitCode = null;
@@ -694,21 +703,21 @@ async function runOnboard(cwd, options = {}) {
     console.log('');
     console.log(`${chalk.dim('→')} Starting the dev stack ${chalk.dim('(npm start runs it from now on)')}`);
     console.log(chalk.dim('━'.repeat(70)));
-    devExitCode = await spawnDev(brandRoot);
+    devExitCode = await spawnDev(brandRoot, { env });
   }
 
   // Manage handoff — never in a dry run, never implicitly without a TTY
   let manageExitCode = null;
   const runNow = options.manage
     ?? (!firstRun && interactive && valid
-      ? await confirm({ message: 'Run manage now?', default: true })
+      ? await confirm({ message: 'Run manage now?', default: true, env })
       : false);
 
   if (runNow) {
     console.log('');
     console.log(`${chalk.dim('→')} Starting management…`);
     console.log(chalk.dim('━'.repeat(70)));
-    manageExitCode = await spawnManage(brandRoot);
+    manageExitCode = await spawnManage(brandRoot, { env });
   }
 
   return { brandRoot, mode, firstRun, ...results, valid, git, legacyOAuth, claudePlugin, added, installed, manageExitCode, devExitCode };

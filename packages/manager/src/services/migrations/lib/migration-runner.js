@@ -1,24 +1,12 @@
 /**
- * Migration Runner — ported from omega-manager's migration-runner with the
- * firebase-admin Firestore replaced by the shared FirestoreREST client.
+ * Migration runner: iterates a collection, fixes and validates each doc, and
+ * snapshots before and after to .omega/migrations/{collection}/{timestamp}/. An
+ * AUDIT unless `--execute`, so nobody mutates a collection by forgetting a flag.
  *
- * Abstracts the common pattern of iterating a collection, fixing docs, and
- * validating. Handles stats tracking, logging, before/after snapshots
- * (.omega/migrations/{collection}/{timestamp}/), and the summary.
- *
- * A run is an AUDIT by default (Ian 2026-08-20): every fix is computed,
- * counted, logged and snapshotted, and Firestore is never touched. `--execute`
- * is the only path that writes — nobody mutates a brand's collections by
- * forgetting a flag.
- *
- * Fix functions receive (data, doc, db):
- *   - data: the plain document object (mutated in place as fixes apply)
- *   - doc: { id, createTime, updateTime } — server metadata (ISO strings,
- *     the REST stand-in for the admin SDK's DocumentSnapshot)
- *   - db: the FirestoreREST client (getDoc/patchDoc/deleteDoc/...)
- * and return a dot-notation update map, null for no-op,
- * { __delete__: true, reason } to delete the document, or updates carrying
- * a `__logs__` array of per-field log lines.
+ * A fix gets (data, doc, db): the plain document, mutated in place as fixes
+ * apply; its { id, createTime, updateTime }; the FirestoreREST client. It returns
+ * a dot-notation update map (with an optional `__logs__` array of log lines),
+ * null for a no-op, or { __delete__: true, reason } to delete the document.
  */
 const { join } = require('node:path');
 const chalk = require('chalk').default;
@@ -267,14 +255,9 @@ async function runMigration(context, options) {
           }
         }
 
-        // Resolve conflicts: if an ancestor path and a descendant path both exist
-        // in the same update (e.g. `metadata.created` + `metadata.created.timestamp`,
-        // or `activity` + `activity.foo.bar`), merge the descendants into the
-        // ancestor's object value. Firestore rejects updates that specify the same
-        // field via overlapping paths.
-        //
-        // Process ancestors from shortest to longest so that longer ancestors absorb
-        // their descendants before being absorbed themselves.
+        // Firestore rejects an update naming one field by overlapping paths
+        // (`metadata.created` + `metadata.created.timestamp`), so a descendant
+        // merges into its ancestor's object value, the shortest ancestor first.
         if (docWasFixed) {
           const ancestorKeys = Object.keys(mergedUpdates)
             .filter((k) => {

@@ -1,20 +1,12 @@
 /**
- * The site must watch @omega.js/client's dist. The client is not a
- * source layer — it enters the bundle through the `@omega.js/client` esbuild
- * alias, resolved ONCE at boot (paths.js resolveClientEntry) — so the asset
- * lane's watched set (app assets, theme layers, core js/css, sections) never
- * covered it: an edit to the client rebuilt the client's own dist and stopped
- * there, and the site kept serving the bytes it bundled at boot until an
- * unrelated asset edit or a stack restart happened to rebuild.
+ * The site must watch @omega.js/client's dist. The client is no source layer: it
+ * enters the bundle through an esbuild alias resolved ONCE at boot, so the asset
+ * lane's watched set does not cover it.
  *
- * Two shapes, because the client's dist arrives BOTH ways: its prepare:watch
- * copies one changed file in place, and a full `npm run prepare` deletes the
- * whole dist dir and writes it again — the second is what kills a watch handle
- * keyed to the directory that went away.
- *
- * Real execution: a real fixture client dist, the real asset build behind the
- * real watcher, real esbuild output — the assertion reads the BUILT bundle for
- * bytes only the client could have contributed, polled to a timeout.
+ * Two shapes, because the dist arrives BOTH ways: prepare:watch copies one changed
+ * file in place, and a full `npm run prepare` deletes the whole dir and writes it
+ * again, which kills a watch handle keyed to the dir that went away. The assertion
+ * reads the BUILT bundle for bytes only the client could have contributed.
  */
 const fs = require('node:fs');
 const path = require('node:path');

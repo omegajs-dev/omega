@@ -1,17 +1,9 @@
 /**
- * Transactional email library — build and send individual emails via SendGrid
+ * Transactional email library: builds and sends individual emails via SendGrid, behind
+ * `ctx.email.send(settings)`.
  *
  * Pipeline: prepare (shared) → recipients (transactional-only) → render → deliver
- *
- * Usage:
- *   const email = ctx.email;
- *   const result = await email.send(settings);
- *
- * Used by:
- * - POST /admin/email route
- * - POST /general/email route
- * - Payment transition handlers (send-email.js)
- * - Auth on-create handler (welcome/checkup/feedback emails)
+ * (docs/backend/email-system.md).
  */
 const _ = require('lodash');
 const moment = require('moment');
@@ -20,8 +12,10 @@ const pushid = require('pushid');
 
 const { SEND_AT_LIMIT, errorWithCode } = require('../constants.js');
 const prepare = require('../prepare.js');
-const env = require('../../env.js');
+const { instanceEnv } = require('../../env.js');
+const { isCapturing } = require('../../capture-gate.js');
 const { User } = require('../../../helpers/account.js');
+const { recordCaptured } = require('../../../../test/utils/email-capture.js');
 
 function Transactional(ctx) {
   const self = this;
@@ -35,12 +29,6 @@ function Transactional(ctx) {
 
 /**
  * Build a complete SendGrid email object from settings.
- *
- * Steps:
- *   1. Resolve brand + sender (shared)
- *   2. Resolve recipients (transactional-only: normalize, UID lookup, CC, dedup)
- *   3. Build template data tree (shared) + render content through MJML
- *   4. Assemble SendGrid Mail Send object
  *
  * @param {object} settings - Email settings (to, cc, bcc, subject, template, etc.)
  * @returns {object} SendGrid-ready email object
@@ -133,6 +121,7 @@ Transactional.prototype.build = async function (settings) {
     groupId,
     template: templateName,
     websiteUrl: omega.project.websiteUrl,
+    env: instanceEnv(omega),
   });
 
   // TEMPORARY: shim for emails queued before the MJML migration (data.body → data.content)
@@ -244,17 +233,12 @@ Transactional.prototype.send = async function (settings) {
     return { status: 'queued', options: email, response: null };
   }
 
-  // Testing-mode capture — the ONE seam that stands in for SendGrid, so no caller
-  // has to gate itself and every sender behaves alike
-  // ([#774](https://github.com/Omega-JS-Stack/omega/issues/774)). It sits PAST
-  // build(), so the brand, the recipients, the template data and the MJML render
-  // are the real ones and a broken email fails a test. Extended mode is untouched:
-  // it still delivers. The audit trail and the analytics event belong to a delivery
-  // and are not written for a capture.
-  const capture = require('../../../../test/utils/email-capture.js');
-
-  if (capture.isCapturing(ctx)) {
-    const record = capture.recordCaptured(omega, {
+  // Testing-mode capture: the ONE seam that stands in for SendGrid, so no caller gates
+  // itself. It sits PAST build(), so a broken email fails a test; extended mode still
+  // delivers. The audit trail and the analytics event belong to a delivery, so a
+  // capture writes neither.
+  if (isCapturing(ctx)) {
+    const record = recordCaptured(omega, {
       to: email.to,
       template: resolveTemplateName(settings),
       subject: email.subject,
@@ -269,7 +253,7 @@ Transactional.prototype.send = async function (settings) {
 
   // Initialize SendGrid
   const sendgrid = omega.require('@sendgrid/mail');
-  sendgrid.setApiKey(env.get('SENDGRID_API_KEY'));
+  sendgrid.setApiKey(omega.env.get('SENDGRID_API_KEY'));
 
   // Send via SendGrid
   const send = await sendgrid.send(email).catch(e => e);
@@ -350,16 +334,9 @@ function normalizeRecipients(input) {
 }
 
 /**
- * Render recipients for a LOG line — addresses only, never the object itself.
- *
- * Callers may hand `to` a whole user document (the order and welcome senders do),
- * and that document carries api.privateKey, consent, IP and attribution. A backend
- * log line lands in Cloud Logging and stays for the retention window, so the line
- * names its recipient the way the rest of the framework does: by address, or by uid
- * when that is all the caller knew
- * ([#632](https://github.com/Omega-JS-Stack/omega/issues/632)).
- *
- * Goes through normalizeRecipients() so the log agrees with what actually gets sent.
+ * Render recipients for a LOG line: addresses or uids only, never the object itself.
+ * Callers may hand `to` a whole user document, which carries api.privateKey, and a
+ * log line stays in Cloud Logging for the retention window.
  *
  * @param {*} input - Whatever the caller passed as to/cc/bcc
  * @returns {string} Comma-joined addresses/uids, or '(none)'

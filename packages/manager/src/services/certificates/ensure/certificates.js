@@ -1,33 +1,13 @@
 /**
- * Ensure the account's signing certificates exist and are on disk. One set
- * of certificates signs all of an Apple Developer account's apps, so this
- * reconciles the account, not the brand.
+ * Ensure the account's signing certificates exist and are on disk: the Apple
+ * account is reconciled, not the brand, since one set signs all of its apps.
  *
- * REUSE, never mint over a valid cert
- * ([#892](https://github.com/Omega-JS-Stack/omega/issues/892)): every read
- * looks in the company tree first and the brand's own second, and a valid cert
- * on the account is paired with a local key (modulus match, either tier) and
- * exported. Apple only issues so many certificates, and a second one for a type
- * that already has a valid cert is a cert nobody asked for.
+ * REUSE, never mint over a valid cert: Apple only issues so many. A valid cert
+ * with no paired local key is an ERROR with the fix in it, and no create call
+ * happens on that path. A type that cannot produce a .p12 is an ERROR too, since
+ * the mac build that reads it would ship unsigned.
  *
- * Per cert type in certificates.providers.apple.certificates:
- *   - valid cert on the account + a paired key  -> export the .p12 (reuse)
- *   - valid cert on the account + NO paired key -> ERROR naming the type, the
- *     expected key path and the fix. No create call happens on that path
- *     ([#891](https://github.com/Omega-JS-Stack/omega/issues/891))
- *   - no valid cert + automatable -> create via CSR (reused across runs, the
- *     private key pairs with the issued cert) + download + export
- *   - no valid cert + manual (DEVELOPER_ID_*) -> validate the local .cer;
- *     missing/expired prints the portal URL + save path and warns (Apple
- *     requires Account Holder login to issue these, no API path)
- *
- * Every configured type then reports its VALIDITY through the ONE expiry
- * reader (`@omega.js/devkit/certs`): fine, under 30 days warns, expired errors.
- * A type that cannot produce a .p12 is an ERROR, never a "synced" count: an
- * unsigned mac build is not a build this framework ships.
- *
- * After the loop, exported .p12 files import into the macOS login keychain
- * (best-effort, config-listed types only, never in dry-run).
+ * Every outcome per type: docs/manager/certificates.md.
  */
 const { join } = require('node:path');
 const chalk = require('chalk').default;
@@ -109,12 +89,13 @@ function reportExport(type, result, tree) {
  *
  * @param {string} type - Certificate type.
  * @param {string} certPath - The local .cer.
+ * @param {object} options - `env`, the environment openssl runs in.
  * @returns {{ level: 'success'|'warned'|'error', message: string|null }}
  */
-function reportValidity(type, certPath) {
+function reportValidity(type, certPath, { env }) {
   let expiry;
   try {
-    expiry = certificateExpiry(certPath);
+    expiry = certificateExpiry(certPath, { env });
   } catch (error) {
     console.log(`        ${chalk.red('✗')} ${error.message}`);
     return { level: 'error', message: `${type}: ${error.message}` };
@@ -138,7 +119,7 @@ function reportValidity(type, certPath) {
 
 module.exports = catchAgreements(async (context) => {
   const { appleClient, appleSecrets, tree, brandConfig, keychainImport } = context;
-  const dryRun = context.options?.dryRun || false;
+  const { dryRun = false, env } = context.options || {};
 
   const appleConfig = brandConfig.certificates.providers?.apple || {};
   const certConfigs = appleConfig.certificates || [];
@@ -174,7 +155,7 @@ module.exports = catchAgreements(async (context) => {
       return;
     }
 
-    const failure = reportExport(type, exportToP12(type, tree, certificatePassword), tree);
+    const failure = reportExport(type, exportToP12(type, tree, certificatePassword, { env }), tree);
     if (failure) {
       failures.push(failure);
     }
@@ -184,7 +165,7 @@ module.exports = catchAgreements(async (context) => {
       return;
     }
 
-    const validity = reportValidity(type, local.path);
+    const validity = reportValidity(type, local.path, { env });
     if (validity.level === 'error') {
       failures.push(validity.message);
     } else if (validity.level === 'warned') {
@@ -222,7 +203,7 @@ module.exports = catchAgreements(async (context) => {
     }
 
     if (manual) {
-      let validation = validateManualCertificate(tree.find(`certificates/${type}.cer`)?.path);
+      let validation = validateManualCertificate(tree.find(`certificates/${type}.cer`)?.path, { env });
 
       // Interactive rescue: only the Account Holder can CREATE Developer ID
       // certs (portal-only, no API path), but the CSR, the download, and the
@@ -234,10 +215,10 @@ module.exports = catchAgreements(async (context) => {
           certPath: tree.path(`certificates/${type}.cer`),
           tree,
           teamId: appleSecrets.teamId,
-          ...(context.downloadsDir ? { downloadsDir: context.downloadsDir } : {}),
+          env,
         });
         if (installed) {
-          validation = validateManualCertificate(tree.find(`certificates/${type}.cer`)?.path);
+          validation = validateManualCertificate(tree.find(`certificates/${type}.cer`)?.path, { env });
         }
       }
 
@@ -268,7 +249,7 @@ module.exports = catchAgreements(async (context) => {
     }
 
     // Nothing valid on the account for this type: minting is the only path
-    const csrContent = getCSRContent(type, tree, appleSecrets.teamId);
+    const csrContent = getCSRContent(type, tree, appleSecrets.teamId, { env });
     const newCert = await createCertificate(appleClient, type, csrContent);
     console.log(`        ${chalk.green('✓')} Created ${chalk.dim(`(expires ${newCert.attributes.expirationDate})`)}`);
     await downloadCertificate(appleClient, newCert.id, tree.path(`certificates/${type}.cer`));
@@ -287,6 +268,7 @@ module.exports = catchAgreements(async (context) => {
         keychainPassword: appleSecrets.keychainPassword,
         certificatePassword,
         allowedTypes: certConfigs.map((c) => c.type),
+        env,
       });
     }
   }

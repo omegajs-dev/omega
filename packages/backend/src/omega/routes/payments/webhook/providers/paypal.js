@@ -23,16 +23,10 @@ const SUPPORTED_EVENTS = new Set([
   // One-time order events
   'CHECKOUT.ORDER.APPROVED',
 
-  // v2 capture refunds. One-time purchases this framework creates go through
-  // v2 Orders, and a v2 capture refunds as PAYMENT.CAPTURE.REFUNDED — never the
-  // v1 PAYMENT.SALE.REFUNDED above, so this list used to drop every refund of a
-  // modern PayPal purchase ([#240](https://github.com/Omega-JS-Stack/omega/issues/240)).
-  //
-  // The siblings stay OUT, reviewed with the same issue: CAPTURE.COMPLETED /
-  // PENDING / DENIED describe the capture this framework performs itself inside
-  // fetchResource('order'), so accepting them would process one purchase twice.
-  // CAPTURE.REVERSED is a money-out event like a refund, but nothing here has
-  // ever exercised it — it needs its own payload before it is accepted.
+  // The refund of a one-time v2 Order. Its siblings stay OUT: CAPTURE.COMPLETED,
+  // PENDING and DENIED describe the capture fetchResource('order') performs itself, so
+  // one purchase would be processed twice, and CAPTURE.REVERSED needs its own tested
+  // payload first.
   'PAYMENT.CAPTURE.REFUNDED',
 ]);
 
@@ -66,16 +60,12 @@ module.exports = {
     let resourceType = null;
     let resourceId = null;
     let uid = null;
-    // A refund event's resourceId is reassigned to the sale/capture the refund
-    // reversed, which used to be the last anything saw of the REFUND's own id —
-    // the key its amounts are looked up by
-    // ([#510](https://github.com/Omega-JS-Stack/omega/issues/510)).
+    // The REFUND's own id, the key its amounts are looked up by: a refund event's
+    // resourceId is reassigned to the sale/capture the refund reversed
     let refundId = null;
-    // THIS charge's own id — PayPal's sale id, where a subscription event names
-    // one. The resourceId is the billing agreement, constant for the whole
-    // subscription, so it can never key a single charge
-    // ([#656](https://github.com/Omega-JS-Stack/omega/issues/656)). A one-time
-    // purchase has exactly one charge and the order names it.
+    // THIS charge's own id, PayPal's sale id. The resourceId is the billing agreement,
+    // constant for the whole subscription, so it can never key a single charge. A
+    // one-time purchase has exactly one charge and the order names it.
     let chargeId = null;
 
     if (eventType.startsWith('BILLING.SUBSCRIPTION.')) {
@@ -125,11 +115,8 @@ module.exports = {
         // charge was recorded under ([#656]).
         chargeId = resource.sale_id || null;
       } else {
-        // No billing agreement behind it — this is the refund of a one-time
-        // purchase, and the sale it reversed is the resource the event carries.
-        // Dropping it (category = null) meant that refund never entered the
-        // pipeline at all — the Stripe twin of this gap
-        // ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+        // No billing agreement behind it: this is the refund of a one-time purchase,
+        // and the sale it reversed is the resource the event carries
         category = 'one-time';
         resourceType = 'sale';
         resourceId = resource.sale_id || resource.id;
@@ -141,12 +128,9 @@ module.exports = {
       uid = parseUidFromCustomId(resource.custom_id);
 
     } else if (eventType === 'PAYMENT.CAPTURE.REFUNDED') {
-      // The v2 twin of the branch above: a one-time purchase made through v2
-      // Orders refunds as a capture refund. The resource is a v2 Refund, which
-      // names the CAPTURE it reversed through its HATEOAS `up` link — there is
-      // no parent_payment to walk, and the capture reads back at
-      // /v2/payments/captures/{id} carrying our custom_id directly
-      // ([#240](https://github.com/Omega-JS-Stack/omega/issues/240)).
+      // The v2 twin of the branch above: a one-time purchase made through v2 Orders
+      // refunds as a capture refund, and the v2 Refund names the CAPTURE it reversed
+      // through its HATEOAS `up` link
       category = 'one-time';
       resourceType = 'capture';
       resourceId = resource.capture_id || parseCaptureIdFromLinks(resource.links) || resource.id;

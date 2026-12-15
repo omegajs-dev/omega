@@ -1,17 +1,10 @@
 /**
- * Baseline templates for Replyify agents — the shared support knowledge and
- * the baseline Gmail filter every brand agent gets, loaded from data/ with
- * the brand's values filled in via the manager's templateObject (flat
- * `{ brand.url }` / `{ domain }` placeholders).
+ * Baseline templates for Replyify agents: the shared support knowledge and Gmail
+ * filter, loaded from data/ with the brand's values filled in. Company business
+ * prose never goes in there: it belongs in the brand's config/replyify.md.
  *
- * De-ITW'd from omega-manager's baseline: the company sponsorship business
- * block (guest-post rules, the company sponsorship URL, its promo code) is
- * GONE from the packaged template — company business prose belongs in the
- * brand/company config/replyify.md that gets appended to the baseline. The
- * discount section only renders when `inbound.email.providers.replyify.discount` is configured
- * (omega-manager hardcoded the company's GIFT15 code for every brand); with
- * no code configured the section is omitted entirely so agents can never
- * invent one.
+ * With no `inbound.email.providers.replyify.discount` the discount section is
+ * omitted entirely, so an agent can never invent a code.
  */
 const { join } = require('node:path');
 const fs = require('node:fs');

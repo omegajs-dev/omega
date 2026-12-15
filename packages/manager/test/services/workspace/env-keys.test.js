@@ -7,7 +7,7 @@
 // is never re-minted into the brand file.
 
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, withEnv } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -20,12 +20,15 @@ const GENERATED_ENV_KEYS = generatedEnvKeys();
 const envKeysOp = require('../../../src/services/workspace/ensure/env-keys.js');
 
 /**
- * Run the op with every generated key absent from the cascade (the state a
- * brand onboarded before the key existed is in), restoring the process env
- * afterwards: a real value must never leak between tests.
+ * An env of the run's own with every generated key absent from the cascade (the
+ * state a brand onboarded before the key existed is in) but the ones `present`.
  */
-function runOp(context, { present = {} } = {}) {
-  return withEnv(Object.keys(GENERATED_ENV_KEYS), () => withEnv(present, () => envKeysOp({ options: {}, ...context })));
+function cascade(present = {}) {
+  return { ...ownEnv(Object.keys(GENERATED_ENV_KEYS)), ...present };
+}
+
+function runOp(brandRoot, { env = cascade(), ...options } = {}) {
+  return envKeysOp({ brandRoot, options: { env, ...options } });
 }
 
 describe('env-keys', () => {
@@ -34,7 +37,7 @@ describe('env-keys', () => {
     // The playground's shape: every other key present, this one never minted
     fs.writeFileSync(path.join(brandRoot, '.env'), 'OMEGA_ADMIN_KEY="admin"\nOMEGA_WEBHOOK_KEY="webhook"\nOMEGA_NAMESPACE="ns"\n');
 
-    const result = await runOp({ brandRoot }, { present: { OMEGA_ADMIN_KEY: 'admin', OMEGA_WEBHOOK_KEY: 'webhook', OMEGA_NAMESPACE: 'ns' } });
+    const result = await runOp(brandRoot, { env: cascade({ OMEGA_ADMIN_KEY: 'admin', OMEGA_WEBHOOK_KEY: 'webhook', OMEGA_NAMESPACE: 'ns' }) });
     assert.deepStrictEqual(result.output.envKeys.minted, ['UNSUBSCRIBE_HMAC_KEY']);
     assert.deepStrictEqual(result.output.envKeys.present, ['OMEGA_ADMIN_KEY', 'OMEGA_WEBHOOK_KEY', 'OMEGA_NAMESPACE']);
 
@@ -52,16 +55,14 @@ describe('env-keys', () => {
     const brandRoot = mkTmp('omega-env-keys-');
     fs.writeFileSync(path.join(brandRoot, '.env'), '# Fixture Brand: brand secrets.\n');
 
-    const first = await runOp({ brandRoot });
+    // The mint publishes into the run's env so the SAME run's disperse composes
+    // it into targets/backend/.env: a rerun on that env sees the values it just wrote
+    const env = cascade();
+    const first = await runOp(brandRoot, { env });
     assert.deepStrictEqual(first.output.envKeys.minted, Object.keys(GENERATED_ENV_KEYS));
     const afterFirst = fs.readFileSync(path.join(brandRoot, '.env'), 'utf8');
 
-    // The mint publishes into process.env so the SAME run's disperse composes
-    // it into targets/backend/.env: a rerun sees the values it just wrote
-    const minted = Object.fromEntries(Object.keys(GENERATED_ENV_KEYS)
-      .map((name) => [name, /^.*="(.*)"$/m.exec(afterFirst.split('\n').find((line) => line.startsWith(`${name}=`)))[1]]));
-
-    const second = await runOp({ brandRoot }, { present: minted });
+    const second = await runOp(brandRoot, { env });
     assert.deepStrictEqual(second.output.envKeys.minted, []);
     assert.strictEqual(fs.readFileSync(path.join(brandRoot, '.env'), 'utf8'), afterFirst);
   });
@@ -71,7 +72,7 @@ describe('env-keys', () => {
     fs.writeFileSync(path.join(brandRoot, '.env'), 'GH_TOKEN="gh"\n');
 
     // The company .env supplied it (manage loads the chain before any service runs)
-    const result = await runOp({ brandRoot }, { present: { UNSUBSCRIBE_HMAC_KEY: 'from-company' } });
+    const result = await runOp(brandRoot, { env: cascade({ UNSUBSCRIBE_HMAC_KEY: 'from-company' }) });
     assert.ok(result.output.envKeys.present.includes('UNSUBSCRIBE_HMAC_KEY'));
 
     const env = fs.readFileSync(path.join(brandRoot, '.env'), 'utf8');
@@ -83,7 +84,7 @@ describe('env-keys', () => {
     const before = 'GH_TOKEN="gh"\n';
     fs.writeFileSync(path.join(brandRoot, '.env'), before);
 
-    const result = await runOp({ brandRoot, options: { dryRun: true } });
+    const result = await runOp(brandRoot, { dryRun: true });
     assert.deepStrictEqual(result.output.envKeys.planned, Object.keys(GENERATED_ENV_KEYS));
     assert.strictEqual(result.output.envKeys.minted.length, 0);
     assert.strictEqual(fs.readFileSync(path.join(brandRoot, '.env'), 'utf8'), before);
@@ -108,8 +109,8 @@ describe('env-keys', () => {
     try {
       fs.writeFileSync(path.join(brandRoot, '.env'), '# Fixture Brand: brand secrets.\n');
 
-      // Lane 1: the manage-time mint, whose publish into process.env is put back after
-      const result = await withEnv({ FIXTURE_DERIVED_KEY: undefined }, () => runOp({ brandRoot }));
+      // Lane 1: the manage-time mint
+      const result = await runOp(brandRoot);
       assert.ok(result.output.envKeys.minted.includes('FIXTURE_DERIVED_KEY'), 'the env-keys op mints it');
       assert.match(fs.readFileSync(path.join(brandRoot, '.env'), 'utf8'), /^FIXTURE_DERIVED_KEY="fixture-derived-value"$/m);
 

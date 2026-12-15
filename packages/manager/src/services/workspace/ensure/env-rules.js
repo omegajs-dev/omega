@@ -7,7 +7,7 @@
  * plus the keys no target reads (SENTRY_AUTH_TOKEN) judged against the brand
  * config and every target view. OMEGA's own keys are the env-keys op's, so
  * only what the config adds is named. It WARNS and never fails, judges the
- * resolved cascade in `process.env`, names the BRAND-LEVEL key, and asks the
+ * resolved cascade in the run's env, names the BRAND-LEVEL key, and asks the
  * signing derivation first for a desktop target, as the repo service does.
  */
 const path = require('node:path');
@@ -22,34 +22,30 @@ const { DEFAULTS } = require('../../../config.js');
 const TARGETLESS = new Set(ENV_SCHEMA.filter((entry) => entry.name && entry.targets.length === 0).map((entry) => entry.name));
 
 /**
- * The env a target's rules are judged against
- * ([#910](https://github.com/Omega-JS-Stack/omega/issues/910)). A desktop
- * target's CSC_LINK and APPLE_API_KEY are DERIVED from the brand's signing
- * tree (#891), never pasted, so this op asks the same derivation the repo
- * service's secrets op asks before calling either one missing: without it the
- * two ops disagree on every brand whose company holds the material, one
- * publishing CSC_LINK while the other warns it is absent.
- *
- * It derives over a COPY. A manage walk's `process.env` is the cascade every
- * service below reads, and this op reconciles nothing.
+ * The env a target's rules are judged against. A desktop target's CSC_LINK and
+ * APPLE_API_KEY are DERIVED from the signing tree, never pasted, so they are
+ * derived here too, or this op would call missing a key the repo service
+ * publishes. Over a COPY: every later service reads the run's env.
  *
  * @param {string} type - The target's framework type.
  * @param {string} targetDir - The target root, whose brand names the tree.
+ * @param {object} options - `env`, the run's env.
  * @returns {object} The env map to judge against.
  */
-function envFor(type, targetDir) {
+function envFor(type, targetDir, { env }) {
   if (type !== 'desktop') {
-    return process.env;
+    return env;
   }
 
-  const env = { ...process.env };
-  deriveSigningEnv({ env, targetDir });
+  const values = { ...env };
+  deriveSigningEnv({ env, values, targetDir });
 
-  return env;
+  return values;
 }
 
 module.exports = async (context) => {
-  const { brandRoot, brandConfig } = context;
+  const { brandRoot, brandConfig, options = {} } = context;
+  const { env: runEnv = process.env } = options;
 
   // Key presence in `targets` IS the enablement signal; a custom target (#603)
   // is a brand's own dir, not a framework the schema delivers keys to. The key
@@ -71,14 +67,14 @@ module.exports = async (context) => {
   const configMade = (config, env, target) => missingConfigKeys(config, env, { target, verb: 'deploy' });
   const targetless = (rows) => rows.filter((row) => TARGETLESS.has(row.key));
 
-  collect(targetless(configMade(brandConfig, process.env)));
+  collect(targetless(configMade(brandConfig, runEnv)));
 
   for (const entry of enabled) {
     // The per-target view is @omega.js/config's resolution, not a merge of our
     // own: the same chain every framework's own load runs, from the target's dir.
     const targetDir = path.join(brandRoot, targetPath(brandConfig, entry.name));
-    const { config } = loadConfig(targetDir, entry.type, { defaults: DEFAULTS });
-    const env = envFor(entry.type, targetDir);
+    const { config } = loadConfig(targetDir, entry.type, { defaults: DEFAULTS, env: runEnv });
+    const env = envFor(entry.type, targetDir, { env: runEnv });
     collect(configMade(config, env, entry.type));
     // ...and the service's own keys against that same view: the path that
     // requires one may be set on THIS surface only

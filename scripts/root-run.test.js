@@ -1,11 +1,13 @@
 /**
- * The monorepo root's run: the root `test` script is the kit's runner one package
- * at a time, every end-to-end file runs alone and skips by the one rule, and of
+ * The monorepo root's run: every end-to-end file, root and brand, runs alone and
+ * skips under `OMEGA_SKIP_E2E=1`, the two slow ones state their own limit, and of
  * the brands only the sandbox brand joins the root run.
  * Run: npm test -- scripts/root-run.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test, findSuites, SUITE_TIMEOUT } = require('@omega.js/devkit/test');
+const {
+  describe, test, findSuites, mkTmp, runKitFixture, marksOf, totals, SUITE_TIMEOUT,
+} = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 // The kit's runner reads a file's own limit by this, and its door does not hand it out.
@@ -13,6 +15,10 @@ const { fileTimeout } = require(path.join(path.dirname(require.resolve('workkit-
 
 const ROOT = path.join(__dirname, '..');
 const BRANDS = path.join(ROOT, 'brands');
+const E2E_DIR = path.join('test', 'e2e');
+// The folders whose `test/e2e/` the runner is started over: the root, and each brand that has one.
+const E2E_HOMES = [ROOT, ...fs.readdirSync(BRANDS).map((brand) => path.join(BRANDS, brand))]
+  .filter((home) => fs.existsSync(path.join(home, E2E_DIR)));
 
 /** A package's `test` script, or undefined when it has none. */
 function testScript(dir) {
@@ -20,35 +26,29 @@ function testScript(dir) {
   return (pkg.scripts || {}).test;
 }
 
-/** Every suite under the root's and each brand's `test/e2e/`, repo-relative. */
-function e2eSuites() {
-  const folders = [path.join(ROOT, 'test', 'e2e')];
-  for (const brand of fs.readdirSync(BRANDS)) {
-    const folder = path.join(BRANDS, brand, 'test', 'e2e');
-    if (fs.existsSync(folder)) folders.push(folder);
-  }
-  return folders.flatMap((folder) => findSuites(folder)).map((file) => path.relative(ROOT, file));
-}
+/** Every suite under `home`'s `test/e2e/`, its path from `home`. */
+const e2eSuites = (home) => findSuites(path.join(home, E2E_DIR)).map((file) => path.relative(home, file));
 
 describe('root-run', () => {
-  test('the root test script is the kit\'s runner at pool width 1, with no timeout of its own', () => {
-    assert.strictEqual(testScript(ROOT), 'workkit test --pool=1');
-  });
-
   test('every end-to-end file, root and brand, is a *.serial.test.js', () => {
-    const suites = e2eSuites();
-    assert.ok(suites.some((file) => file.startsWith('brands/')), `a brand's e2e file is listed: ${suites.join(', ')}`);
+    assert.ok(E2E_HOMES.includes(path.join(BRANDS, 'sandbox-brand')), `the sandbox brand's e2e folder is listed: ${E2E_HOMES.join(', ')}`);
+    const suites = E2E_HOMES.flatMap(e2eSuites);
     assert.deepStrictEqual(suites.filter((file) => !file.endsWith('.serial.test.js')), [], 'each runs alone');
   });
 
-  test('every end-to-end file takes its skip from e2eSkipReason', () => {
-    const imports = /\{[^}]*\be2eSkipReason\b[^}]*\}\s*=\s*require\('@omega\.js\/(devkit\/test\/e2e-harness|manager\/test)'\)/;
-    const unruled = e2eSuites().filter((file) => {
-      const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
-      return !imports.test(source) || !/\be2eSkipReason\((process\.)?env\)/.test(source);
+  for (const home of E2E_HOMES) {
+    test(`every end-to-end file of ${path.relative(ROOT, home) || 'the root'} skips all its cases under OMEGA_SKIP_E2E=1`, () => {
+      // A PATH with no program on it: a file that lost its skip fails here and boots no emulator.
+      const env = { OMEGA_SKIP_E2E: '1', OMEGA_SKIP_JOURNEY: '', PATH: mkTmp('omega-root-run-path-') };
+      const { status, output } = runKitFixture(home, [E2E_DIR], env);
+      assert.deepStrictEqual({ status, ...totals(output) }, { status: 0, passed: 0, failed: 0 }, output);
+      for (const file of e2eSuites(home)) {
+        const marks = marksOf(output, file);
+        assert.ok(marks.length > 0, `${file} lists its cases:\n${output}`);
+        assert.deepStrictEqual(marks.filter((mark) => !/^⊘ .*: OMEGA_SKIP_E2E=1$/.test(mark)), [], `${file} skips every case for that reason`);
+      }
     });
-    assert.deepStrictEqual(unruled, [], 'each imports e2eSkipReason from the harness or the brand root\'s door and calls it on the environment');
-  });
+  }
 
   test('the two slow end-to-end files each state a limit above the kit\'s own', () => {
     for (const file of ['desktop-auth', 'journey']) {

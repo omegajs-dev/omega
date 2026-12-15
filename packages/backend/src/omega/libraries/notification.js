@@ -9,6 +9,8 @@
  * - POST /admin/notification route
  * - marketing-campaigns cron job (type: 'push')
  */
+const { isCapturing } = require('./capture-gate.js');
+
 const PATH_NOTIFICATIONS = 'notifications';
 const BAD_TOKEN_REASONS = [
   'messaging/invalid-registration-token',
@@ -17,20 +19,16 @@ const BAD_TOKEN_REASONS = [
 const BATCH_SIZE = 500;
 
 /**
- * Send push notification to FCM subscribers.
- *
+ * Send push notification to FCM subscribers. `captured` counts the tokens a testing run skipped.
  * @param {object} ctx - @omega.js/backend ctx instance
  * @param {object} options
  * @param {string} options.title - Notification title
  * @param {string} options.body - Notification body
  * @param {string} [options.icon] - Notification icon URL (defaults to brand.images.brandmark)
  * @param {string} [options.clickAction] - URL to open on click (defaults to brand.url)
- * @param {object} [options.filters] - Targeting filters
- * @param {Array<string>} [options.filters.tags] - Filter by tags
- * @param {string} [options.filters.owner] - Filter by owner UID
- * @param {string} [options.filters.token] - Send to specific token
- * @param {number} [options.filters.limit] - Max tokens to send to
- * @returns {{ subscribers: number, batches: number, sent: number, deleted: number }}
+ * @param {object} [options.filters] - { tags: string[], owner: uid, limit: max tokens }, or
+ *   { token } to send to that one token alone
+ * @returns {{ subscribers: number, batches: number, sent: number, captured: number, deleted: number }}
  */
 async function send(ctx, options) {
   const { title, body, icon, clickAction, filters } = options;
@@ -43,7 +41,7 @@ async function send(ctx, options) {
 
   ctx.log('notification.send():', notification);
 
-  const response = { subscribers: 0, batches: 0, sent: 0, deleted: 0 };
+  const response = { subscribers: 0, batches: 0, sent: 0, captured: 0, deleted: 0 };
   const filterOptions = {
     tags: filters?.tags || false,
     owner: filters?.owner || null,
@@ -57,19 +55,11 @@ async function send(ctx, options) {
 }
 
 /**
- * Build the FCM payload from the caller's options and the brand's OWN config.
- *
- * A push notification lands on a user's lock screen wearing whoever's icon and
- * link it carries, so there is no framework fallback for either. The icon comes
- * from `brand.images.brandmark` and is OMITTED when unconfigured (a text-only
- * notification, never another company's mark); the click target comes from
- * `brand.url` and fails LOUDLY when unconfigured, because a push with nowhere
- * to go is not worth sending anywhere else.
- *
+ * Build the FCM payload from the caller's options and the brand's OWN config. No
+ * framework fallback for the icon or the link: a missing icon is OMITTED, never
+ * another company's mark, and a missing click target throws.
  * @param {object} brand - Resolved brand config object
- * @param {object} options
- * @param {string} options.title
- * @param {string} options.body
+ * @param {object} options - { title, body }, beside the two below
  * @param {string} [options.icon] - Explicit icon URL (wins over config)
  * @param {string} [options.clickAction] - Explicit click target (wins over config)
  * @returns {{ title: string, body: string, imageUrl?: string, click_action: string }}
@@ -211,6 +201,17 @@ async function sendBatch(ctx, batch, id, notification, response) {
       click_action: notification.click_action,
     },
   }));
+
+  // FCM has no emulator, so the email library's gate stands in: the payload and the token
+  // reads above are real, and a captured token is never judged a bad one.
+  if (isCapturing(ctx)) {
+    response.captured += batch.length;
+    response.batches++;
+
+    ctx.log(`Captured batch #${id} (testing mode): tokens=${batch.length}, none sent`);
+
+    return;
+  }
 
   const result = await admin.messaging().sendEach(messages);
 

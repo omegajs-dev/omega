@@ -1,88 +1,36 @@
 // Build-layer tests for the `mgr cdp` toolkit (src/commands/cdp.js + cdp/).
-// The IO surface (live CDP endpoint, screencapture, osascript) only exists
-// with a running consumer app, so this covers the pure parts: target
-// matching, config resolvers, dispatch, and that every module loads cleanly;
-// the client's crash handling runs against a stub page socket.
+// screencapture, osascript and the relaunch only exist with a running consumer
+// app, so the first suite covers the pure parts: target matching, config
+// resolvers, dispatch, and that every module loads cleanly. The client's evaluate
+// runs on a real Chrome's DevTools endpoint, the wire a running app answers on.
 
-const http = require('http');
 const path = require('path');
+const { pathToFileURL } = require('url');
 const assert = require('node:assert/strict');
-const { describe, test, steps, withEnv } = require('@omega.js/desktop/test');
+const { describe, test, steps, before, after, ownEnv, writeTree, SPAWN_TIMEOUT } = require('@omega.js/desktop/test');
+const { launchBrowser, closeChrome, chromeMissing } = require('../../../dist/vendor/devkit/test/browser.js');
 
 const COMMANDS_DIR = path.join(__dirname, '..', '..', '..', 'dist', 'commands');
 
-// A page target's socket that answers every command but an evaluate, and
-// reports the target crashed instead: Chrome's only word for a dead renderer.
-class CrashingSocket {
-  constructor(url) {
-    this.url = url;
-    this.listeners = {};
-    setImmediate(() => this.fire('open', {}));
-  }
-
-  reply({ id, method }) {
-    return method === 'Runtime.evaluate'
-      ? { method: 'Inspector.targetCrashed', params: {} }
-      : { id, result: {} };
-  }
-
-  addEventListener(type, listener) {
-    (this.listeners[type] = this.listeners[type] || []).push(listener);
-  }
-
-  removeEventListener(type, listener) {
-    this.listeners[type] = (this.listeners[type] || []).filter((each) => each !== listener);
-  }
-
-  fire(type, event) {
-    if (this[`on${type}`]) this[`on${type}`](event);
-    for (const listener of this.listeners[type] || []) listener(event);
-  }
-
-  send(data) {
-    const reply = this.reply(JSON.parse(data));
-    setImmediate(() => this.fire('message', { data: JSON.stringify(reply) }));
-  }
-
-  close() {
-    setImmediate(() => this.fire('close', {}));
-  }
-}
-
-// A page socket that records every command it receives, in order: an evaluate
-// answers a promise's handle, and `answers` names the reply to each other method.
-function heldPromiseSocket(received, answers) {
-  return class extends CrashingSocket {
-    reply(message) {
-      received.push({ method: message.method, params: message.params });
-      if (message.method === 'Runtime.evaluate') {
-        return { id: message.id, result: { result: { type: 'object', subtype: 'promise', objectId: 'promise-1' } } };
-      }
-      return { id: message.id, ...(answers[message.method] || { result: {} }) };
-    }
-  };
-}
-
-// The DevTools endpoint's one page target, on a port the system picks, with
-// `Socket` standing in for the page's WebSocket for the rest of case `t`.
-async function withPageEndpoint(t, Socket, fn) {
-  const server = http.createServer((request, response) => {
-    response.setHeader('content-type', 'application/json');
-    response.end(JSON.stringify([{ type: 'page', url: 'file:///x/dist/views/main/index.html', webSocketDebuggerUrl: 'ws://127.0.0.1/devtools/page/1' }]));
-  });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  t.mock.property(globalThis, 'WebSocket', Socket);
-  try {
-    return await withEnv({ OMEGA_CDP_PORT: String(server.address().port) }, fn);
-  } finally {
-    server.closeAllConnections();
-    server.close();
-  }
-}
-
 const EXPRESSION = 'const n = 40;\nnew Promise((resolve) => setTimeout(() => resolve(n + 2), 5))';
-const ANSWER = { result: { result: { type: 'number', value: 42 } } };
-const FAILED = { error: { code: -32000, message: 'Promise was collected' } };
+// A promise the page never settles, the flag saying the page has made it.
+const NEVER = 'window.waiting = true;\nnew Promise(() => {})';
+
+// For the rest of case `t`, the client's real page socket, noting each command it
+// sends. `rewrite` changes one command on its way to Chrome, for a reply Chrome
+// never gives to what the client sends.
+function tapSocket(t, rewrite = (message) => message) {
+  const sent = [];
+  const { WebSocket } = globalThis;
+  t.mock.property(globalThis, 'WebSocket', class extends WebSocket {
+    send(data) {
+      const message = JSON.parse(data);
+      sent.push(message);
+      super.send(JSON.stringify(rewrite(message)));
+    }
+  });
+  return () => sent.filter((message) => message.method.startsWith('Runtime.'));
+}
 
 const PAGES = [
   { type: 'page', url: 'file:///x/dist/views/main/index.html' },
@@ -147,12 +95,32 @@ describe('mgr cdp: CLI toolkit pure parts', () => {
     assert.strictEqual(typeof quit.quitAndDrain, 'function');
   }));
 
-  test('evaluate rejects as soon as the target crashes, and its command timer is cleared', step(async (t) => {
-    const clientPath = require.resolve(path.join(COMMANDS_DIR, 'cdp', 'client.js'));
-    const client = require(clientPath);
+});
+
+describe('mgr cdp: evaluate on a real page', { skip: chromeMissing(__dirname) }, () => {
+  const clientPath = require.resolve(path.join(COMMANDS_DIR, 'cdp', 'client.js'));
+  const client = require(clientPath);
+  let browser;
+
+  before(async () => { browser = await launchBrowser({ from: __dirname }); });
+  after(() => closeChrome(browser));
+
+  // A page of case `t`'s own, at a main view's path: the matcher that picks it and
+  // the env naming Chrome's DevTools port.
+  async function openView(t) {
+    const dir = writeTree({ 'views/main/index.html': '<!doctype html><title>main</title>' }, 'desktop-cdp-');
+    const page = await browser.newPage();
+    // A page its case crashed has nothing left to close.
+    t.after(() => page.close().catch(() => {}));
+    await page.goto(pathToFileURL(path.join(dir, 'views', 'main', 'index.html')).href);
+    return { page, matcher: `${path.basename(dir)}${client.MAIN_VIEW}`, env: ownEnv({ OMEGA_CDP_PORT: new URL(browser.wsEndpoint()).port }) };
+  }
+
+  test('evaluate rejects as soon as the target crashes, and its command timer is cleared', async (t) => {
+    const { page, matcher, env } = await openView(t);
 
     // Every timer the client itself sets, until it fires or is cleared. Swapped
-    // by hand around the one call, so no timer of the runner's passes through it.
+    // by hand around the one call; every other timer passes through uncounted.
     const saved = { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
     const pending = new Set();
     globalThis.setTimeout = (fn, ms, ...args) => {
@@ -165,55 +133,57 @@ describe('mgr cdp: CLI toolkit pure parts', () => {
       saved.clearTimeout(handle);
     };
 
-    let failure = null;
+    let failure;
     try {
-      await withPageEndpoint(t, CrashingSocket,() => client.evaluate(client.MAIN_VIEW, '1 + 1').catch((error) => { failure = error; }));
+      const evaluating = client.evaluate(matcher, NEVER, { env }).then(() => null, (error) => error);
+      await page.waitForFunction('window.waiting');
+      const session = await page.createCDPSession();
+      session.send('Page.crash').catch(() => {});   // a dead renderer answers nothing
+      failure = await evaluating;
     } finally {
       globalThis.setTimeout = saved.setTimeout;
       globalThis.clearTimeout = saved.clearTimeout;
     }
 
-    assert.match(failure && failure.message, /crash/i);
+    assert.match(failure?.message, /crash/i);
     assert.strictEqual(pending.size, 0);
-  }));
+  });
 
-  test('evaluate of a promise sends the text as given, awaits the promise by its handle, then releases it', step(async (t) => {
-    const client = require(path.join(COMMANDS_DIR, 'cdp', 'client.js'));
-    const received = [];
+  test('evaluate of a promise sends the text as given, awaits the promise by its handle, then releases it', async (t) => {
+    const { matcher, env } = await openView(t);
+    const sent = tapSocket(t);
 
-    const answer = await withPageEndpoint(t, heldPromiseSocket(received, { 'Runtime.awaitPromise': ANSWER }), () => client.evaluate(client.MAIN_VIEW, EXPRESSION));
+    assert.strictEqual(await client.evaluate(matcher, EXPRESSION, { env }), 42);
 
-    assert.strictEqual(answer, 42);
-    const held = received.filter((message) => message.method.startsWith('Runtime.'));
-    assert.deepStrictEqual(held.map((message) => message.method), ['Runtime.evaluate', 'Runtime.awaitPromise', 'Runtime.releaseObject']);
-    assert.strictEqual(held[0].params.expression, EXPRESSION);
-    assert.ok(!held[0].params.awaitPromise);
-    assert.strictEqual(held[1].params.promiseObjectId, 'promise-1');
-    assert.strictEqual(held[2].params.objectId, 'promise-1');
-  }));
+    const [evaluated, awaited, released] = sent();
+    assert.deepStrictEqual(sent().map((message) => message.method), ['Runtime.evaluate', 'Runtime.awaitPromise', 'Runtime.releaseObject']);
+    assert.strictEqual(evaluated.params.expression, EXPRESSION);
+    assert.ok(!evaluated.params.awaitPromise);
+    assert.strictEqual(typeof awaited.params.promiseObjectId, 'string');
+    assert.strictEqual(released.params.objectId, awaited.params.promiseObjectId);
+  });
 
-  test('evaluate releases the promise handle after a failed await, and rejects', step(async (t) => {
-    const client = require(path.join(COMMANDS_DIR, 'cdp', 'client.js'));
-    const received = [];
+  // The page goes away under the await, which Chrome answers with an error of its own.
+  test('evaluate releases the promise handle after a failed await, and rejects', async (t) => {
+    const { page, matcher, env } = await openView(t);
+    const sent = tapSocket(t);
 
-    let failure = null;
-    await withPageEndpoint(t, heldPromiseSocket(received, { 'Runtime.awaitPromise': FAILED }), () => client.evaluate(client.MAIN_VIEW, EXPRESSION).catch((error) => { failure = error; }));
+    const evaluating = client.evaluate(matcher, NEVER, { env }).then(() => null, (error) => error);
+    await t.waitFor(() => assert.ok(sent().some((message) => message.method === 'Runtime.awaitPromise')), { timeout: SPAWN_TIMEOUT });
+    await page.goto('about:blank');
 
-    assert.ok(failure instanceof Error);
-    const held = received.filter((message) => message.method.startsWith('Runtime.'));
-    assert.deepStrictEqual(held.map((message) => message.method), ['Runtime.evaluate', 'Runtime.awaitPromise', 'Runtime.releaseObject']);
-    assert.strictEqual(held[2].params.objectId, 'promise-1');
-  }));
+    assert.match((await evaluating)?.message, /^Runtime\.awaitPromise failed in file:/);
+    const [, awaited, released] = sent();
+    assert.deepStrictEqual(sent().map((message) => message.method), ['Runtime.evaluate', 'Runtime.awaitPromise', 'Runtime.releaseObject']);
+    assert.strictEqual(released.params.objectId, awaited.params.promiseObjectId);
+  });
 
-  test('evaluate keeps the awaited answer when releasing the handle fails', step(async (t) => {
-    const client = require(path.join(COMMANDS_DIR, 'cdp', 'client.js'));
-    const received = [];
-    const answers = { 'Runtime.awaitPromise': ANSWER, 'Runtime.releaseObject': FAILED };
+  // Chrome refuses no release the client can send, so this one loses its handle on the way.
+  test('evaluate keeps the awaited answer when releasing the handle fails', async (t) => {
+    const { matcher, env } = await openView(t);
+    const sent = tapSocket(t, (message) => (message.method === 'Runtime.releaseObject' ? { ...message, params: {} } : message));
 
-    const answer = await withPageEndpoint(t, heldPromiseSocket(received, answers), () => client.evaluate(client.MAIN_VIEW, EXPRESSION));
-
-    assert.strictEqual(answer, 42);
-    const methods = received.map((message) => message.method);
-    assert.ok(methods.includes('Runtime.releaseObject'), `expected ${JSON.stringify(methods)} to include ${JSON.stringify('Runtime.releaseObject')}`);
-  }));
+    assert.strictEqual(await client.evaluate(matcher, EXPRESSION, { env }), 42);
+    assert.strictEqual(sent().at(-1).method, 'Runtime.releaseObject');
+  });
 });

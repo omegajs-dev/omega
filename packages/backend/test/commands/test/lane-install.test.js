@@ -7,7 +7,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, run, writeTree, alive, pidIn, trackedFiles, VERB_TIMEOUT, LANE_ENV } = require('@omega.js/backend/test');
+const { describe, test, run, writeTree, alive, pidIn, trackedFiles, SPAWN_TIMEOUT, VERB_TIMEOUT, VERB_CASE_TIMEOUT, LANE_ENV } = require('@omega.js/backend/test');
 const { resolvePackageDir } = require('../../../dist/vendor/devkit/local.js');
 const { backendTarget, runVerb, MARK_SUITE } = require('../../lib/_backend-target.js');
 
@@ -83,7 +83,7 @@ function laneEnv() {
 }
 
 describe('omega test --lane on a consumer backend target', { skip: process.platform === 'win32' && 'the stand-in stripe is a shell script' }, () => {
-  test('the lane comes up on a custom-server backend: its suites run with the lane var, and its forwarder stops with the run', { timeout: VERB_TIMEOUT }, async (t) => {
+  test('the lane comes up on a custom-server backend: its suites run with the lane var, and its forwarder stops with the run', { timeout: VERB_CASE_TIMEOUT }, async (t) => {
     const { dir, installed } = consumerTarget();
     const { env, pidFile } = laneEnv();
     // A run that never stopped its forwarder leaves this case's own stand-in holding
@@ -99,10 +99,10 @@ describe('omega test --lane on a consumer backend target', { skip: process.platf
     assert.strictEqual(fs.readFileSync(path.join(dir, 'lane-ran.txt'), 'utf8'), 'stripe-live', `the lane suite ran with its lane open\n${result.output}`);
     const forwarder = pidIn(pidFile);
     assert.ok(forwarder > 0, `the lane started its forwarder\n${result.output}`);
-    await t.waitFor(() => assert.strictEqual(alive(forwarder), false, `the forwarder stopped with the run, pid ${forwarder}`));
+    await t.waitFor(() => assert.strictEqual(alive(forwarder), false, `the forwarder stopped with the run, pid ${forwarder}`), { timeout: SPAWN_TIMEOUT });
   });
 
-  test('a path into the target\'s own suites is refused in one line naming its own run, and the target is left untouched', { timeout: VERB_TIMEOUT }, async () => {
+  test('a path into the target\'s own suites is refused in one line naming its own run, and the target is left untouched', { timeout: VERB_CASE_TIMEOUT }, async () => {
     const { dir, installed } = consumerTarget({ 'test/mark.test.js': MARK_SUITE });
     const { env } = laneEnv();
     const before = targetFiles(dir);

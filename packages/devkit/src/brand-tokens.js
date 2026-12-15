@@ -1,19 +1,12 @@
 /**
- * Brand accent ramp — derives the accent token family from ONE brand color
- * (C3/D6: `brand.color` drives the accent everywhere via CSS custom
- * properties; the static token sheet's neutral placeholder stands when the
- * brand has no usable color).
+ * Brand accent ramp: derives the accent token family from ONE brand color
+ * (`brand.color`). Every output value is regenerated from parsed numbers, so
+ * nothing from config reaches the emitted <style> block verbatim.
  *
- * Pure math, dependency-free: hex → RGB → HSL round-trips plus WCAG
- * relative luminance for the on-accent ink pick. Every output value is
- * regenerated from parsed numbers, so nothing from config reaches the
- * emitted <style> block verbatim.
- *
- * ONE home for three surfaces ([#912](https://github.com/Omega-JS-Stack/omega/issues/912)):
- * @omega.js/web inlines the ramp into <head> after its bundles, and
- * @omega.js/desktop and @omega.js/extension write `renderBrandScss()` below to
- * a generated `_brand.scss` their sass tasks compile. Same hex in, same ramp
- * out, on every target.
+ * One home for three surfaces, same hex in, same ramp out: @omega.js/web
+ * inlines the ramp into <head> after its bundles, and @omega.js/desktop and
+ * @omega.js/extension write `renderBrandScss()` below to a generated
+ * `_brand.scss` their sass tasks compile.
  */
 
 const INK_DARK = '#111213';
@@ -230,17 +223,13 @@ function renderRampBlock(selector, ramp, depth) {
 }
 
 /**
- * Render the generated `_brand.scss` a target's sass task writes beside its
- * compile: `$primary` for the compile-time accent Bootstrap derives from, plus
- * a `ramp` mixin carrying the runtime `--omega-accent` family under the SAME
- * three stamps the token sheet uses (bare `:root`, the OS preference, the
- * explicit `data-bs-theme` stamp both ways).
+ * Render the generated `_brand.scss` a target's sass task writes: `$primary`,
+ * plus a `ramp` mixin with the runtime `--omega-accent` family under the same
+ * three stamps the token sheet uses.
  *
- * The css rides a MIXIN rather than the file root on purpose: a used module's
- * css is emitted at its LOAD position, which is ahead of the framework module's
- * token sheet and theme, so a root-level rule here would lose the cascade to
- * the very placeholders it replaces. The consumer's `@include brand.ramp;` puts
- * it after both.
+ * A MIXIN on purpose: a used module's css is emitted at its LOAD position,
+ * ahead of the token sheet, so a root-level rule here would lose the cascade to
+ * the placeholders it replaces. The consumer includes it after both.
  *
  * @param {object|null} tokens - composeBrandTokens() output, or null for the default
  * @returns {string} the partial's full text

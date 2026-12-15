@@ -1,17 +1,10 @@
-// The failed-delete backstop for a reversed accidental signup
-// ([#703](https://github.com/Omega-JS-Stack/omega/issues/703)).
+// The failed-delete backstop for a reversed accidental signup: when the .delete()
+// in reverseAccidentalSignup (oauth.js) fails, the account survives live, with no
+// consent record.
 //
-// reverseAccidentalSignup (oauth.js) deletes the account Google auto-created
-// during a signin attempt. When that .delete() FAILS (network/token), the
-// account survives with no consent record — live, and nobody asked for it.
-//
-// Nothing about the account itself says so afterwards: Firestore rules always
-// allow a user's self-read, so an orphan resolves as a normal empty account, and
-// EVERY account is consent-less for the seconds between signup and the
-// /user/signup post writing the consent record (the state the deleted consent
-// guard collapsed into a lockout, #700). The only thing that knows an orphan is
-// an orphan is the browser that failed to delete it — so that is what is
-// recorded here, per uid, and read back at auth-ready on a later visit.
+// NEVER infer an orphan from the account: every account is empty and consent-less
+// for the seconds after a signup. Only the browser that failed the delete knows,
+// so it is recorded here, per uid, and read back at auth-ready on a later visit.
 
 // Libraries
 import omega from '@omega.js/web/runtime';
@@ -19,11 +12,10 @@ import { createLogger } from '__main_assets__/js/libs/logger.js';
 
 const logger = createLogger('auth:orphan');
 
-// Under `temporary.` like the signup-metadata marker in core/auth.js: transient
-// state, not a preference. No TTL — the orphan it names lives until a delete
-// lands, and a marker for a uid nobody signs into again is inert. Held through
-// the client's storage module, which wraps every browser access itself, so
-// private mode needs no guard here.
+// Transient state, like the signup-metadata marker in core/auth.js. No TTL: the
+// orphan it names lives until a delete lands, and a marker for a uid nobody signs
+// into again is inert. The client's storage module wraps every browser access
+// itself, so private mode needs no guard here.
 const ORPHAN_MARKER = 'temporary.orphanedAccount';
 
 /**

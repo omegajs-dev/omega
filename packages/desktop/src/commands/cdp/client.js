@@ -1,14 +1,10 @@
-// Shared CDP plumbing for the `mgr cdp` toolkit — Node 22+ global fetch +
-// WebSocket, plus devkit's cdp-live for the target-crash race. Talks to the
-// RUNNING dev app's DevTools endpoint (launch with `OMEGA_CDP_PORT=9222 npm
-// start`, or `npx omega cdp relaunch`).
+// Shared CDP plumbing for the `omega cdp` toolkit. Talks to the RUNNING dev
+// app's DevTools endpoint (`OMEGA_CDP_PORT=9222 npm start`, or
+// `npx omega cdp relaunch`).
 //
-// @omega.js/desktop apps are MULTI-TARGET — one debuggable page per webContents (every
-// BrowserWindow and WebContentsView). Every helper takes a URL-substring
-// matcher instead of a "selected page"; the main window's document is always
-// at `dist/views/main/` (the MAIN_VIEW default matcher).
-//
-// See docs/desktop/cdp-debugging.md for the full toolkit reference.
+// Desktop apps are MULTI-TARGET, one debuggable page per webContents, so every
+// helper takes a URL-substring matcher instead of a "selected page".
+// The toolkit reference: docs/desktop/cdp-debugging.md.
 
 const { whileLive } = require('@omega.js/devkit/cdp-live');
 const { evaluateHeld } = require('@omega.js/devkit/test/page-call');
@@ -18,15 +14,22 @@ const { evaluateHeld } = require('@omega.js/devkit/test/page-call');
 // theme, capture geometry) default to this matcher.
 const MAIN_VIEW = '/views/main/';
 
-function port() {
-  return Number(process.env.OMEGA_CDP_PORT || 9222);
+function port({ env = process.env } = {}) {
+  return Number(env.OMEGA_CDP_PORT || 9222);
+}
+
+// True while the app answers on its debug port.
+async function portUp({ env } = {}) {
+  const response = await fetch(`http://127.0.0.1:${port({ env })}/json/version`).catch(() => null);
+  return Boolean(response && response.ok);
 }
 
 // List the app's debuggable pages (type === 'page' targets only).
-async function targets() {
-  const response = await fetch(`http://127.0.0.1:${port()}/json`).catch(() => null);
+async function targets({ env } = {}) {
+  const at = port({ env });
+  const response = await fetch(`http://127.0.0.1:${at}/json`).catch(() => null);
   if (!response || !response.ok) {
-    throw new Error(`No CDP endpoint on port ${port()} — is the app running? (OMEGA_CDP_PORT=${port()} npm start, or npx omega cdp relaunch)`);
+    throw new Error(`No CDP endpoint on port ${at}: is the app running? (OMEGA_CDP_PORT=${at} npm start, or npx omega cdp relaunch)`);
   }
   const list = await response.json();
   return list.filter((t) => t.type === 'page');
@@ -41,8 +44,8 @@ function pickTarget(pages, matcher) {
   return pages.find((t) => t.type === 'page' && (t.url || '').includes(matcher)) || null;
 }
 
-async function requireTarget(matcher) {
-  const pages = await targets();
+async function requireTarget(matcher, { env } = {}) {
+  const pages = await targets({ env });
   const target = pickTarget(pages, matcher);
   if (!target) {
     throw new Error(`No target matching "${matcher}". Targets:\n${pages.map((t) => `  ${t.url}`).join('\n')}`);
@@ -123,8 +126,8 @@ async function connect(target) {
 // held by its debugger handle until its value arrives. Throws (with the exception
 // text) when the expression throws, and at once when the target crashes: a crashed
 // target sends only `Inspector.targetCrashed`, never the reply or the release's.
-async function evaluate(matcher, expression) {
-  const target = await requireTarget(matcher);
+async function evaluate(matcher, expression, { env } = {}) {
+  const target = await requireTarget(matcher, { env });
   const session = await connect(target);
   const send = async (method, params) => {
     const msg = await session.send(method, params);
@@ -150,9 +153,9 @@ async function evaluate(matcher, expression) {
 
 // Per-renderer screenshot (that webContents' own pixels — NOT the composited
 // window; use `mgr cdp capture` for what the user actually sees).
-async function screenshot(matcher, outPath) {
+async function screenshot(matcher, outPath, { env } = {}) {
   const fs = require('fs');
-  const target = await requireTarget(matcher);
+  const target = await requireTarget(matcher, { env });
   const { send, close } = await connect(target);
   try {
     await send('Page.enable');
@@ -187,4 +190,4 @@ function readyMatcher(config) {
   return config?.cdp?.readySignal || MAIN_VIEW;
 }
 
-module.exports = { MAIN_VIEW, port, targets, pickTarget, requireTarget, connect, evaluate, screenshot, appNames, readyMatcher };
+module.exports = { MAIN_VIEW, port, portUp, targets, pickTarget, requireTarget, connect, evaluate, screenshot, appNames, readyMatcher };

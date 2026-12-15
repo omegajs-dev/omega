@@ -1,23 +1,11 @@
 /**
- * Which SHAPE this backend target runs and deploys as
- * ([#584](https://github.com/Omega-JS-Stack/omega/issues/584)):
- * `firebase` — Cloud Functions, the default and what most brands are — or
- * `custom` — the same Express app listening on `PORT`, deployed to a
- * container host (Render & co). The switch is the brand's own config,
- * `targets.backend.projectType`, so ONE file decides it for the runtime
- * (`omega.initialize()`) and for the CLI alike.
+ * Which SHAPE this backend target runs and deploys as: `firebase` (Cloud Functions,
+ * the default) or `custom` (the same Express app on `PORT`, on a container host).
+ * The switch is the brand's config, `targets.backend.projectType`, read by the
+ * runtime and the CLI alike (docs/backend/index.md § Custom-server mode).
  *
- * Custom mode takes the Firebase VERBS away, and FIREBASE_ONLY_VERBS is the one
- * home of that list: the Functions deploy and every verb that boots the local
- * emulator or hosting. It also takes away the Firebase-only ARTIFACTS those
- * verbs read — FIREBASE_ONLY_SCAFFOLD and FIREBASE_ONLY_SETUP_CHECKS are the one home of
- * that list ([#614](https://github.com/Omega-JS-Stack/omega/issues/614)) — and
- * the package SCRIPTS that run them, CUSTOM_OWNED_SCRIPTS, derived from the
- * verbs. A Firebase verb that runs a machine tool (java, the firebase CLI)
- * refuses through refuseWhenToolsMissing when the tool is absent.
- * Everything else — the routes, the schemas, the auth middleware, every
- * helper, and the rest of setup — is identical in both modes, which is the
- * whole point of the mode.
+ * The lists below are the ONE home of what custom mode takes away: the Firebase
+ * verbs, the files and checks only they read, and the scripts that run them.
  */
 const chalk = require('chalk').default;
 
@@ -53,12 +41,9 @@ const CUSTOM_OWNED_SCRIPTS = Object.entries(projectScripts(PACKAGE_JSON))
   .filter(([, command]) => FIREBASE_ONLY_VERBS[verbOfCommand(command)])
   .map(([key]) => key);
 
-// The files the scaffold writes ONLY for the Firebase lane: firebase.json
-// (deploy targets + emulator config), and the rules sources firebase.json
-// points at. A custom backend deploys through its host and has no emulator, so
-// scaffolding these leaves a consumer files to delete
-// ([#614](https://github.com/Omega-JS-Stack/omega/issues/614)). Skipped, never
-// removed: an existing custom project keeps whatever it authored.
+// The files the scaffold writes ONLY for the Firebase lane: firebase.json and the
+// rules sources it points at, which a custom backend would only delete. Skipped,
+// never removed: an existing custom project keeps whatever it authored.
 const FIREBASE_ONLY_SCAFFOLD = ['firebase.json', 'firestore.rules', 'database.rules.json'];
 
 // The setup CHECKS that exist only for that lane: every firebase.json check,
@@ -92,12 +77,14 @@ const FIREBASE_ONLY_SETUP_CHECKS = [
  * lane that loads it properly (the target checks), not to a shape question.
  *
  * @param {string} targetRoot - The backend target root.
+ * @param {object} [options]
+ * @param {object} [options.env] - The environment the config is resolved in (default: process.env).
  * @returns {'firebase'|'custom'}
  */
-function resolveProjectType(targetRoot) {
+function resolveProjectType(targetRoot, { env = process.env } = {}) {
   try {
     if (!hasOmegaConfig(targetRoot)) return 'firebase';
-    return backendProjectType(loadConfig(targetRoot, 'backend').config);
+    return backendProjectType(loadConfig(targetRoot, 'backend', { env }).config);
   } catch {
     return 'firebase';
   }
@@ -105,29 +92,25 @@ function resolveProjectType(targetRoot) {
 
 /**
  * @param {string} targetRoot - The backend target root.
+ * @param {object} [options] - `env`, as resolveProjectType takes it.
  * @returns {boolean} True when this backend runs as a custom server.
  */
-function isCustomProject(targetRoot) {
-  return resolveProjectType(targetRoot) === 'custom';
+function isCustomProject(targetRoot, options) {
+  return resolveProjectType(targetRoot, options) === 'custom';
 }
 
 /**
- * The package scripts THIS framework owns for the target at `targetRoot` — the
- * ONE home of the ownership semantics, read by both writers: the scaffold every
- * verb runs (ensure-target.js) and the setup check that holds a target to them
- * (setup-tests/npm-project-scripts.js).
- *
- * Every target script in firebase mode: the verb table's, the manifest's
- * declarations merged over them. In custom mode, all but the keys whose verbs
- * that mode refuses: those are the BRAND's (its own server command, its own host
- * deploy), so they are never written and never scaffolded.
+ * The package scripts THIS framework owns for the target at `targetRoot`, the ONE
+ * home of it. In custom mode, all but the keys whose verbs that mode refuses: those
+ * are the BRAND's (its own server command, its own host deploy), never written.
  *
  * @param {string} targetRoot - The backend target root.
+ * @param {object} [options] - `env`, as resolveProjectType takes it.
  * @returns {Object} Script key to the command this framework owns it as.
  */
-function frameworkOwnedScripts(targetRoot) {
+function frameworkOwnedScripts(targetRoot, options) {
   const declared = projectScripts(PACKAGE_JSON);
-  if (!isCustomProject(targetRoot)) return declared;
+  if (!isCustomProject(targetRoot, options)) return declared;
 
   return Object.fromEntries(Object.entries(declared).filter(([key]) => !CUSTOM_OWNED_SCRIPTS.includes(key)));
 }
@@ -135,17 +118,16 @@ function frameworkOwnedScripts(targetRoot) {
 /**
  * The gate every Firebase-only verb opens with. When this target runs in
  * custom mode it prints the refusal (the mode, and the lane that replaces this
- * verb) and returns true; the caller returns exit code 1 at once.
- *
- * The exit code matters: these verbs are chained in package scripts and fanned
- * out by the manager, and a refusal that read green would look like a deploy
- * that happened.
+ * verb) and returns true; the caller returns exit code 1 at once, since these verbs
+ * are chained in package scripts and fanned out by the manager, where a refusal that
+ * read green would look like a deploy that happened.
  * @param {string} targetRoot - The backend target root.
  * @param {keyof FIREBASE_ONLY_VERBS} verb - The verb being refused.
+ * @param {object} [options] - `env`, as resolveProjectType takes it.
  * @returns {boolean} True when the caller must stop.
  */
-function refuseWhenCustom(targetRoot, verb) {
-  if (!isCustomProject(targetRoot)) return false;
+function refuseWhenCustom(targetRoot, verb, options) {
+  if (!isCustomProject(targetRoot, options)) return false;
 
   console.log(chalk.yellow(`\n⊘ omega ${verb}: this backend runs \`projectType: 'custom'\` (config/omega.json5 → targets.backend) — ${FIREBASE_ONLY_VERBS[verb]}.`));
   return true;
@@ -156,10 +138,11 @@ function refuseWhenCustom(targetRoot, verb) {
  * one list: a custom backend needs none.
  *
  * @param {string} targetRoot - The backend target root.
+ * @param {object} [options] - `env`, the one the config is resolved in and each tool is found on.
  * @returns {Array<object>} The missingMachineTools rows.
  */
-function missingBackendTools(targetRoot) {
-  return missingMachineTools([{ name: targetNameFromDir(targetRoot) || 'backend', type: 'backend', projectType: resolveProjectType(targetRoot) }]);
+function missingBackendTools(targetRoot, options) {
+  return missingMachineTools([{ name: targetNameFromDir(targetRoot) || 'backend', type: 'backend', projectType: resolveProjectType(targetRoot, options) }], options);
 }
 
 /**
@@ -170,10 +153,11 @@ function missingBackendTools(targetRoot) {
  * @param {string} targetRoot - The backend target root.
  * @param {string} verb - The verb being refused.
  * @param {string[]} names - The tools this verb runs.
+ * @param {object} [options] - `env`, as missingBackendTools takes it.
  * @returns {boolean} True when the caller must stop.
  */
-function refuseWhenToolsMissing(targetRoot, verb, names) {
-  const misses = missingBackendTools(targetRoot).filter((miss) => names.includes(miss.name));
+function refuseWhenToolsMissing(targetRoot, verb, names, options) {
+  const misses = missingBackendTools(targetRoot, options).filter((miss) => names.includes(miss.name));
   if (misses.length === 0) return false;
 
   misses.forEach((miss) => console.log(chalk.yellow(`\n⊘ omega ${verb}: ${machineToolLine(miss)}`)));

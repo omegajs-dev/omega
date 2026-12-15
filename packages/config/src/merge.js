@@ -1,20 +1,11 @@
 /**
- * Agnostic deep merge for omega.json5 config layers.
+ * Agnostic deep merge for omega.json5 config layers, one behavior at every level.
  *
- * One merge behavior at every level of the hierarchy:
- *
- *   framework defaults ← company ← brand shared ← brand targets.<name>
- *                      ← local shared ← local targets.<name>
- *
- * Semantics:
- *   - Plain objects merge recursively; every other value (string, number,
- *     boolean, array, null) REPLACES. A later payment.products array wins
- *     whole — it never concatenates with an earlier one.
- *   - `null` replaces: a local-level file can explicitly null-out a brand
- *     value.
- *   - `undefined` values are skipped — they never erase an earlier layer.
- *   - Falsy LAYERS are skipped, so callers can pass optional layers (missing
- *     brand file, absent target section) without guarding.
+ *   - Plain objects merge recursively; every other value REPLACES. A later
+ *     payment.products array wins whole, never concatenates.
+ *   - `null` replaces, so a local file can null-out a brand value.
+ *   - `undefined` values and falsy LAYERS are skipped, so a caller passes an optional
+ *     layer without guarding.
  *   - Inputs are never mutated; the result shares no references with them.
  */
 

@@ -47,12 +47,8 @@ export default async ({ ctx, user, data }) => {
   }
 
   // Guard: subscription younger than 24 hours (privileged callers may bypass via skipGuards).
-  //
-  // A TRIAL is exempt ([#267](https://github.com/Omega-JS-Stack/omega/issues/267)):
-  // the guard exists to stop a cancellation racing a PAID checkout that is still
-  // settling, and a trial has no payment to settle. Blocking it told the most
-  // common trial behavior there is — cancelling the same day you started — that
-  // the subscription "is still being set up".
+  // It stops a cancellation racing a PAID checkout that is still settling. A TRIAL is
+  // exempt: it has no payment to settle, and people often cancel one the day it starts.
   const trialing = isTrialing(subscription);
   const startDateUNIX = subscription.payment?.startDate?.timestampUNIX;
   if (!skipGuards && !trialing && startDateUNIX) {
@@ -90,11 +86,9 @@ export default async ({ ctx, user, data }) => {
   try {
     await providerModule.cancelAtPeriodEnd({ resourceId, uid, subscription, ctx });
   } catch (e) {
-    // A suspended subscription the provider says NO LONGER EXISTS is a dead
-    // record on our side alone: reset it directly so the user can re-subscribe.
-    // The classification is the whole guard — every transient or unrecognized
-    // failure falls through to the caller with NOTHING written, so a network
-    // blip can never fabricate a cancellation ([#212]).
+    // A suspended subscription the provider says is GONE is a dead record on our side
+    // alone: reset it directly so the user can re-subscribe. Any other failure must
+    // write NOTHING, or a network blip would fabricate a cancellation.
     if (subscription.status === 'suspended' && isAlreadyGone(e)) {
       ctx.log(`Provider reports the suspended subscription is already gone (${e.message}), resetting directly`);
       const admin = ctx.omega.firebase.admin;

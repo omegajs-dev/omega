@@ -15,16 +15,9 @@ const redactSecret = require('./redact-secret.js');
 // reaches a log line ([#275](https://github.com/Omega-JS-Stack/omega/issues/275)).
 const CREDENTIAL_HEADERS = ['authorization', 'omega-admin-key', 'cookie'];
 
-// The credential FAMILIES a RESPONSE carries, at any depth. `GET /omega/user`
-// answers the whole user record, so the response log line printed every
-// connected provider's token and the caller's own key
-// ([#796](https://github.com/Omega-JS-Stack/omega/issues/796)). A key is
-// matched by its NORMALIZED spelling (lower-cased, `-` and `_` stripped), so
-// `access_token`, `accessToken` and `Access-Token` are one key and every
-// provider's spelling is covered by the family it ends with: `token` catches
-// the OAuth pair, the `signInToken` an admin custom token rides, and
-// `authenticationToken`; `apikey` and `privatekey` catch `api_key` /
-// `privateKey`; `secret` catches `clientSecret` and `webhook_secret`.
+// The credential FAMILIES a RESPONSE carries, at any depth, matched as the END of
+// a key's NORMALIZED spelling (lower-cased, `-` and `_` stripped): `token` catches
+// `access_token` and `signInToken`, `secret` catches `webhook_secret`.
 const CREDENTIAL_RESPONSE_SUFFIXES = ['secret', 'token', 'password', 'privatekey', 'apikey'];
 
 // The credential names no family suffix catches.

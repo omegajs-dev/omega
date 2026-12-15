@@ -1,19 +1,10 @@
-// Charting — the framework's TanStack Charts, drawn in the theme's own colors.
+// Charting: TanStack Charts, drawn in the theme's own colors. A page reaches the
+// library ONLY through this module and never names it, so its version and
+// delivery stay the framework's to change. Never a CDN load, and every import
+// below is dynamic, so a page with no chart pays nothing.
 //
-// The dependency is the FRAMEWORK's: @tanstack/charts is a dependency of
-// @omega.js/web, never a CDN load at runtime (Ian 2026-07-27), and a page
-// reaches it ONLY through this module. Consumers import these helpers and
-// never name the library, so its version and delivery stay ours to change.
-//
-// It is still lazy: every import below is dynamic, and the bundle is ESM with
-// splitting (src/assets.js), so the library lands in chunks that a page
-// fetches the moment it asks for a chart — a page with no chart pays nothing.
-// Same idiom as the admin dashboard's `await import('firebase/firestore')`.
-//
-// The colors come off the token sheet (docs/shared/theming.md), which is what
-// makes a chart follow the brand ramp and dark mode without knowing either
-// exists — and reading the CATEGORICAL ramp (--omega-chart-1…6) is what makes
-// a series and its `.omega-badge-tone` chip the same color for the same thing.
+// The colors come off the token sheet (docs/shared/theming.md), so a chart follows
+// the brand ramp and dark mode, and a series matches its `.omega-badge-tone` chip.
 
 // Element ids are authored — a chart is drawn into a slot the page wrote — so
 // the slot never escapes, it REFUSES anything that is not a plain id.
@@ -127,15 +118,10 @@ export function resolveColor(value) {
 }
 
 /**
- * The markup a chart is drawn into. The host element follows its container's
- * width and is told its height, so the box carries that height and the host
- * fills it. When the library did not load, the slot says that instead of
- * leaving a hole — the figures it would have drawn are always beside it.
- *
- * `series` is the data the chart will draw, stamped onto the box: a live page
- * only redraws charts when `swap` wrote (@omega.js/client/modules/live-page),
- * and a host carries no data of its own, so without the stamp a data-only
- * change leaves the old picture standing.
+ * The markup a chart is drawn into. When the library did not load, the slot says
+ * so instead of leaving a hole. `series` is stamped onto the box because a live
+ * page only redraws when `swap` wrote (@omega.js/client/modules/live-page):
+ * without it, a data-only change would leave the old picture standing.
  *
  * @param {string} id - the host element id the draw call will name
  * @param {number} [height] - the box height in px
@@ -155,12 +141,9 @@ export function chartSlot(id, height = DEFAULT_HEIGHT, series = []) {
   return `<div style="position: relative; height: ${Number(height)}px;" data-series="${series.map(Number).join(',')}"><div id="${id}" style="height: 100%;"></div></div>`;
 }
 
-// Charts draw WITHOUT animation, and on a live page that is the difference
-// between a chart and a blank pair of axes: a polled page repaints on every
-// feed answer, and each repaint destroys the host and builds it again — so an
-// animated chart spends most of its life growing its bars back out of the
-// axis from zero. `svgAnimation` is already off by default; it is said out
-// loud because the reason is not obvious from the call site.
+// Charts draw WITHOUT animation: a live page rebuilds the host on every feed
+// answer, so an animated chart would spend most of its life growing its bars back
+// from zero. The library's default, set here on purpose.
 const baseDefinition = (colors) => ({
   svgAnimation: false,
   // The theme is how a scene reads the token sheet: axis and legend ink,
@@ -258,12 +241,10 @@ function integerTicks(values) {
 /**
  * The quantitative axis: first tick to last, labelled in whole numbers.
  *
- * The scale is a configured INSTANCE, not a factory, because that is what
- * makes the domain the application's — the axis then ends exactly on its outer
- * ticks instead of on a niced bound the tick candidates do not reach. The
- * format is ours for the same reason the values are: the library's own label
- * formatter prints "0.0, 1.0" once the domain is small enough to need a
- * decimal, and a count has none.
+ * The scale is a configured INSTANCE, not a factory, so the axis ends exactly on
+ * its outer ticks and not on a rounded bound past them. The format is ours
+ * because the library prints "0.0, 1.0" on a small domain, and a count has no
+ * decimals.
  *
  * @param {Array<number>} values - the numbers the axis has to span
  * @param {ChartFormat} [format] - the data's own unit, so the axis says it too
@@ -403,10 +384,10 @@ const DEFINITIONS = {
 /**
  * The definition a kind compiles its data into, without drawing it.
  *
- * A definition is renderer-neutral and DOM-free: it is what `mountChart`
- * mounts in a browser and what `createChartScene` compiles into geometry in
- * node, which is how every kind is pinned by the package's own suite
- * (`test/runtime/charts.test.js`) rather than only in a real browser.
+ * A definition is renderer-neutral: it is what `mountChart` mounts and what
+ * `createChartScene` compiles into geometry without drawing it, which is how
+ * `test/runtime/charts.test.js` pins every kind, on a page whose sheet sets the
+ * color tokens.
  *
  * @param {'bar'|'stacked'|'doughnut'|'line'} kind - which shape the data draws as
  * @param {object} data - that kind's data (see `chart`)

@@ -1,22 +1,12 @@
 /**
- * Cloud service (Firebase provider) — reconciles the brand's Firebase/GCP project to
- * `cloud: {}` in omega.json5: Blaze billing, required Google Cloud APIs,
- * project identity, OAuth consent screen, Admin SDK service account + key,
- * Hosting api.{domain} custom domains (DNS via Cloudflare), Firestore (+PITR),
- * Realtime Database, Authentication (Identity Platform + sign-in methods),
- * Storage, Cloud Functions readiness, Cloud Messaging, and the web SDK config.
+ * Cloud service (Firebase provider): reconciles the brand's Firebase/GCP project
+ * to `cloud: {}` in omega.json5.
  *
- * Auth: GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET in the brand .env (OAuth2;
- * tokens cache to .omega/auth/google-tokens.json — the first run prints an
- * auth URL). Missing credentials go through the shared setup contract (#608):
- * an interactive run asks for them right here, a headless one steps aside
- * loudly. No cloud.config.projectId → interactive runs offer the project
- * selection/creation flow (lib/project-flow.js, lands the id in omega.json5);
- * otherwise skip with guidance.
+ * `cloud.shared: true` keeps only the per-brand operations (SHARED_OPERATIONS),
+ * so one brand never rewrites a shared project's settings. With no projectId a
+ * terminal run picks or creates the project (lib/project-flow.js).
  *
- * `cloud.shared: true` (project shared by multiple brands) filters to the
- * per-brand operations only (service-account, sdk-config) so one brand never
- * rewrites a shared project's settings.
+ * Every operation and key: docs/manager/cloud.md.
  */
 const { googleTokenStorePath } = require('../../lib/google-auth.js');
 const { ensureProjectAccess } = require('./lib/access-heal.js');
@@ -60,9 +50,10 @@ module.exports.run = createServiceRunner({
     if (!context.firebaseApi) {
       gate = await requestServiceInput(context, serviceInputSpec('cloud'));
     }
+    const { env = process.env } = context.options || {};
     const haveCreds = Boolean(
       context.firebaseApi
-      || (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
+      || (env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
     );
 
     // Tests inject fake clients via context.firebaseApi / context.cloudflareApi.
@@ -70,6 +61,7 @@ module.exports.run = createServiceRunner({
     // without a token the operation reports the required records instead.
     const makeApi = () => context.firebaseApi || new FirebaseAPI({
       tokenStorePath: googleTokenStorePath(context.brandRoot),
+      env,
     });
 
     // ONE home (#23): cloud.config.projectId, where the framework flow
@@ -97,14 +89,13 @@ module.exports.run = createServiceRunner({
 
     const firebaseApi = makeApi();
 
-    // The identity seam self-heals HERE, before any op runs (Ian
-    // 2026-07-19: wrapped in `npm start`, never a hand-run command): a
-    // manage identity with no role on the project gets granted owner via a
-    // local gcloud account that can, and the run proceeds normally.
-    // Idempotent — an accessible project is one probe and done.
+    // Access self-heals HERE, before any op runs: a manage identity with no role
+    // on the project gets one through a local gcloud account that can grant it.
+    // An accessible project is one probe and done.
     const access = await ensureProjectAccess({
       firebaseApi,
       projectId,
+      env,
       ...(context.gcloudExec ? { exec: context.gcloudExec, delayMs: 0 } : {}),
     });
     if (access.healed) {
@@ -127,7 +118,7 @@ module.exports.run = createServiceRunner({
     const shared = cloud.shared === true;
     console.log(`    Project: ${chalk.cyan(projectId)}${shared ? chalk.dim(' (shared)') : ''}`);
     const cloudflareApi = context.cloudflareApi
-      || (process.env.CLOUDFLARE_TOKEN ? new CloudflareAPI() : null);
+      || (env.CLOUDFLARE_TOKEN ? new CloudflareAPI({ env }) : null);
 
     const apexDomain = getApexDomain(domain);
 

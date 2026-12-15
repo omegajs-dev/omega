@@ -1,7 +1,7 @@
 /**
  * A stand-in for the `gh` CLI, answering from a canned account, so no test ever
  * reaches GitHub. Two doors, like fake-claude: `createGh(account)`, an injected
- * exec, and `activate()`, a `gh` executable first on PATH that logs every call.
+ * exec, and `ghOnPath()`, an env whose first `gh` on PATH logs every call.
  *
  * The account is `{ user, orgs, plan, repos, pages, branches, failing, noSlurp }`;
  * null is signed out. `repos` and `pages` map a slug to its json, `branches` a
@@ -90,46 +90,41 @@ function createGh(account) {
 }
 
 /**
- * The PATH door: a `gh` first on this process' PATH (and every child's), signed
- * out until `useGh` signs it in. `restore` puts the env back; its folder is
- * removed when the process exits.
- * @returns {{ useGh: function, withoutGh: function, ghCalls: function, restore: function }}
+ * The PATH door: a copy of `base` whose first `gh` is this one, signed out. No
+ * call here changes `process.env`: each answers an env to pass as `env`. The
+ * stand-in's folder is removed when the process exits.
+ * @param {Object<string, string>} [base=process.env] - The env the copy is taken
+ *   from now, so a file's `temp-home` and its other set-once vars come first
+ * @returns {{ env: Object<string, string>, useGh: function, withoutGh: function, ghCalls: function }}
  */
-function activate() {
+function ghOnPath(base = process.env) {
   // Required here, not at the top: this file is also the fake `gh` itself, which needs no test door
-  const { mkTmp, applyEnv } = require('@omega.js/devkit/test');
+  const { mkTmp } = require('@omega.js/devkit/test');
   const dir = mkTmp('omega-fake-gh-');
+  const log = path.join(dir, 'calls.log');
   fs.writeFileSync(path.join(dir, 'gh'), `#!/bin/sh\nexec "${process.execPath}" "${__filename}" "$@"\n`, { mode: 0o755 });
-  const restore = applyEnv({
-    PATH: [dir, process.env.PATH].join(path.delimiter),
-    [LOG_ENV]: path.join(dir, 'calls.log'),
-    [STATE_ENV]: undefined,
-  });
+  const { [STATE_ENV]: _outer, ...env } = { ...base, PATH: [dir, base.PATH].join(path.delimiter), [LOG_ENV]: log };
 
   return {
-    restore,
-    /** Sign the PATH gh in as `account` (null signs it out). Returns the undo. */
-    useGh(account) {
-      return applyEnv({ [STATE_ENV]: account ? JSON.stringify(account) : undefined });
-    },
+    /** The env whose `gh` is signed out. */
+    env,
+    /** A copy of `env` whose `gh` is signed in as `account`. */
+    useGh: (account) => ({ ...env, [STATE_ENV]: JSON.stringify(account) }),
     /**
-     * Take every `gh`, this one and any real one, off PATH, keeping the first
-     * `git` reachable through a link of its own (a dir holding `gh` often holds
-     * `git` too). Returns the undo.
+     * A copy of `env` with every `gh`, this one and any real one, off PATH. The
+     * first `git` stays reachable through a link of its own, since a dir holding
+     * `gh` often holds `git` too.
      */
     withoutGh() {
-      const entries = process.env.PATH.split(path.delimiter);
+      const entries = env.PATH.split(path.delimiter);
       const git = entries.map((entry) => path.join(entry, 'git')).find((file) => fs.existsSync(file));
-      if (!git) throw new Error(`withoutGh: no git on PATH (${process.env.PATH})`);
+      if (!git) throw new Error(`withoutGh: no git on PATH (${env.PATH})`);
       const gitDir = mkTmp('omega-fake-gh-git-');
       fs.symlinkSync(git, path.join(gitDir, 'git'));
-      return applyEnv({ PATH: [gitDir, ...entries.filter((entry) => !fs.existsSync(path.join(entry, 'gh')))].join(path.delimiter) });
+      return { ...env, PATH: [gitDir, ...entries.filter((entry) => !fs.existsSync(path.join(entry, 'gh')))].join(path.delimiter) };
     },
     /** Every call the PATH gh has answered, as the words after `gh`. */
-    ghCalls() {
-      const log = process.env[LOG_ENV];
-      return fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
-    },
+    ghCalls: () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []),
   };
 }
 
@@ -142,4 +137,4 @@ if (require.main === module) {
   process.exitCode = result.status;
 }
 
-module.exports = { answer, createGh, activate };
+module.exports = { answer, createGh, ghOnPath };

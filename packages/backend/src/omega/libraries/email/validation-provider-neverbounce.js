@@ -1,11 +1,10 @@
 const fetch = require('wonderful-fetch');
-const env = require('../env.js');
+const { envReader } = require('../env.js');
 
-// NeverBounce numeric → textcode map. The v4 single/check API returns `result`
-// as a textcode STRING ('valid', 'invalid', ...); numeric codes only appear in
-// other response modes — tolerate both so a representation change can't silently
-// fail every check again (that exact bug skipped marketing sync for all signups
-// between @omega.js/backend 5.5.1 and 5.6.1).
+// NeverBounce numeric → textcode map. The v4 single/check API returns `result` as a
+// textcode STRING ('valid', 'invalid', ...); numeric codes only appear in other
+// response modes. Tolerate both: reading only one could silently fail every check,
+// and so skip the marketing sync of every signup.
 const NUMERIC_RESULT_MAP = {
   0: 'valid',
   1: 'invalid',
@@ -34,12 +33,14 @@ function parseResult(result) {
 
 /**
  * @param {string} email
+ * @param {object} [options]
+ * @param {object} [options.env] - The env object the key is read from (default `process.env`)
  * @returns {Promise<{ valid: boolean, status?: string, subStatus?: string, error?: string, provider: string }>}
  */
-async function verify(email) {
+async function verify(email, { env } = {}) {
   try {
     const data = await fetch(
-      `https://api.neverbounce.com/v4.2/single/check?key=${env.get('NEVERBOUNCE_API_KEY')}&email=${encodeURIComponent(email)}`,
+      `https://api.neverbounce.com/v4.2/single/check?key=${envReader({ env }).get('NEVERBOUNCE_API_KEY')}&email=${encodeURIComponent(email)}`,
       { response: 'json', timeout: 60000 },
     );
 

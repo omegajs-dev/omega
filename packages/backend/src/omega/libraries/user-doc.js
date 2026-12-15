@@ -1,16 +1,10 @@
 /**
- * The user doc's BIRTH — the one shape a `users/{uid}` doc is created in, and
- * the heal that recreates it when it went missing behind a real account.
- *
- * A doc is born at signup (auth:on-create). Out-of-sync states happen in the
- * wild, so an auth user whose doc is gone gets it back at the next moment it is
- * needed: sign-in ([#405](https://github.com/Omega-JS-Stack/omega/issues/405)).
- * Both paths build the SAME record here — a heal that hand-rolled its own shape
- * would drift from the one a signup writes the day either side changes.
+ * The user doc's BIRTH: the one shape a `users/{uid}` doc is created in, at signup
+ * (auth:on-create) and by the heal that recreates it when it went missing behind a
+ * real account (docs/backend/common-operations.md § A missing user doc heals here).
  *
  * The opposite direction (a doc with no auth user) is never healed: the payment
- * guards refuse it and the users migration cleans it up
- * ([#399](https://github.com/Omega-JS-Stack/omega/issues/399)).
+ * guards refuse it and the users migration cleans it up.
  */
 
 const _ = require('lodash');
@@ -84,15 +78,9 @@ function buildUserDoc({ ctx, user, tag }) {
 /**
  * Recreate a missing user doc for a signed-in caller
  *
- * Idempotent: the write runs in a transaction, so whichever of the two writers
- * arrives second finds the doc and leaves it alone. One doc per uid, never a
- * duplicate account, whichever order the two land in:
- *   - on-create first → the transaction reads a real doc and writes nothing.
- *   - heal first → on-create's own "already exists" check skips it.
- * The signup window below keeps that second order off a brand-new account
- * entirely, so on-create's write stays the authoritative one for every real
- * signup. Existing values win over the freshly generated schema defaults, so
- * nothing already on the doc (before-signin's activity, an api key) is clobbered.
+ * Idempotent: whichever of the heal and auth:on-create arrives second finds the doc
+ * and leaves it alone. Values already on the doc win over the schema defaults, so
+ * nothing there (before-signin's activity, an api key) is clobbered.
  *
  * @param {object} ctx - The Context to log through
  * @param {object} admin - The firebase-admin app
@@ -118,12 +106,9 @@ async function healUserDoc({ ctx, admin, uid }) {
     return null;
   }
 
-  // A signup still in flight belongs to auth:on-create, not here. Its write is
-  // what runs the consumer hook, and a heal that got there first would take that
-  // job away: on-create's own "already exists" check would then skip the account
-  // for good. Inside the window a
-  // doc-less caller is answered exactly as it was before the heal existed, and
-  // the signup route is already polling for the doc it is waiting on.
+  // A signup still in flight belongs to auth:on-create, whose write is what runs the
+  // consumer hook: a heal that got there first would make its "already exists" check
+  // skip that hook for good. The signup route polls for the doc meanwhile.
   const age = accountAge(authUser);
 
   if (age !== null && age < SIGNUP_WINDOW_MS) {
@@ -133,15 +118,10 @@ async function healUserDoc({ ctx, admin, uid }) {
 
   const record = buildUserDoc({ ctx, user: authUser, tag: HEAL_TAG });
 
-  // A healed account signed up long ago, so its signup flow is long over. Leaving
-  // flags.signupProcessed false sends the next page load back through all of it
-  // (welcome emails, affiliate credit, marketing sync) against an established
-  // account. Stamped on the heal path ONLY — a real new signup still has that
-  // flow ahead of it, so what auth:on-create writes is unchanged.
-  // Assumes the residue the merge below preserves carries no flags of its own:
-  // existing values win there, so a doc-less account that somehow arrived with
-  // flags.signupProcessed=false would keep it. Nothing writes flags onto a
-  // doc-less account today (before-signin writes metadata + activity, nothing else).
+  // Left false, flags.signupProcessed sends an established account back through the
+  // signup flow (welcome emails, affiliate credit, marketing sync) on its next page
+  // load. The merge below lets existing values win, so this holds only while nothing
+  // writes flags onto a doc-less account.
   record.flags = { ...record.flags, signupProcessed: true };
 
   const ref = admin.firestore().doc(`users/${uid}`);

@@ -23,16 +23,9 @@ export async function handleAuthSignout() {
   try {
     logger.log('Signing out user due to authSignout=true parameter');
 
-    // The core/auth.js listener also guards signout-in-progress by reading
-    // ?authSignout from the URL, but that guard misses whenever a queued STALE
-    // signed-in state-change is processed AFTER the param strip below (#196).
-    // This flag survives the strip; the listener clears it on the signed-out
-    // state-change it was waiting for. Same pattern as __OMEGA_CUSTOM_TOKEN_SIGNIN.
-    //
-    // ONLY when somebody is actually signed in: signing out with no user
-    // produces no uid change, so Firebase fires no state change, so nothing
-    // would ever clear the flag — and the next signed-in state change on this
-    // page load (checkout's switch-account link, the legacy reset redirects)
+    // Tells the core/auth.js listener a signout is running, past the param strip
+    // below. ONLY when somebody is signed in: with no user Firebase fires no state
+    // change, so nothing would clear the flag and the next sign-in on this page
     // would be swallowed, stranding the user on /signin.
     if (omega.auth.user.authenticated) {
       window.__OMEGA_SIGNOUT_IN_PROGRESS = true;
@@ -68,10 +61,9 @@ export async function handleCustomTokenSignin() {
     logger.log('Signing in with custom token');
 
     // This handler owns the post-signin navigation. Without the flag, the
-    // core/auth.js listener races us on the same state-change and can win
-    // with its authenticated-default redirect ('/' instead of returnUrl).
-    // Same pattern as __OMEGA_REVERSING_SIGNUP; no clear needed on success —
-    // the page navigates away.
+    // core/auth.js listener can win the same state change with its default
+    // redirect ('/' instead of returnUrl). No clear on success: the page
+    // navigates away.
     window.__OMEGA_CUSTOM_TOKEN_SIGNIN = true;
 
     const { getAuth, signInWithCustomToken } = await import('@firebase/auth');

@@ -1,19 +1,10 @@
-// The dev palette's page-scoped section registry (#234) — the seam a page
-// module uses to hand the palette controls that only make sense on that page,
-// so a page stops growing its own dev chrome (the checkout's gear dropdown was
-// the last one) and the palette stays the ONE place dev affordances live.
+// The dev palette's section registry: a page hands the palette controls that only
+// make sense on that page, so it never grows dev chrome of its own. Order does
+// not matter, since the palette renders on OPEN. Register from inside a
+// `@dev-only` block ONLY, or this module ships to production.
 //
-// Deliberately window-free and dependency-free: esbuild's `splitting: true`
-// puts a module reached from two entry points into the shared chunk, so the
-// palette (a dynamic import off main.js) and a page bundle both see the SAME
-// registry instance — the same guarantee that keeps @omega.js/client a
-// singleton across bundles (src/assets.js).
-//
-// Registration order does not matter. The palette renders on OPEN, so a page
-// module that loads after the palette booted still gets its section.
-//
-// Development only: every caller registers from inside a `@dev-only` block, so
-// a production build strips the import and this module never ships.
+// No window global: esbuild's `splitting: true` puts a module two entry points
+// reach into the shared chunk, so the palette and the page see ONE registry.
 
 // id → definition. A Map because re-registering an id must REPLACE, not stack.
 const sections = new Map();

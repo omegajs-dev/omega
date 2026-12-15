@@ -1,5 +1,5 @@
 /**
- * Entry tests — the platform wrappers.
+ * Entry tests: the platform wrappers.
  *
  * The load-bearing one: when the config says off, the SDK is never require()d
  * at all. That is the standard @omega.js/desktop set (a brand with no DSN must
@@ -7,39 +7,51 @@
  * require cache, not a stub.
  */
 const assert = require('node:assert/strict');
-const { describe, test, withEnv, silenceConsole, stubModule } = require('@omega.js/devkit/test');
+const { describe, test, applyEnv, ownEnv, silenceConsole, stubModule } = require('@omega.js/devkit/test');
 
 const node = require('../src/node.js');
 const main = require('../src/main.js');
 const renderer = require('../src/renderer.js');
 const preload = require('../src/preload.js');
 
+const DSN = 'https://key@o1.ingest.sentry.io/1';
+
+// Every variable the gates read.
+const SWITCHES = ['OMEGA_SENTRY_ENABLED', 'OMEGA_SENTRY_FORCE', 'OMEGA_ENVIRONMENT'];
+
+// This process is a development run, so a read that misses the env it was handed shows.
+applyEnv({ OMEGA_SENTRY_ENABLED: undefined, OMEGA_SENTRY_FORCE: undefined, OMEGA_ENVIRONMENT: 'development' });
+
+// A packaged production artifact: nothing kills reporting, and its process
+// names no environment, so the gates read the environment the BUILD baked
+// into the host's config the way a renderer bundle does.
+const PACKAGED = {
+  config:     { environment: 'production', brand: { id: 'paperloom' }, monitoring: { providers: { sentry: { dsn: DSN } } } },
+  getVersion: () => '1.4.2',
+};
+
 function sentryModulesLoaded() {
   return Object.keys(require.cache).filter((file) => file.includes(`${require('node:path').sep}@sentry${require('node:path').sep}`));
 }
 
-// The electron SDK is the ONE thing stubbed here: booting @sentry/electron in a
-// bare Node process (no app, no ipc) would take the run down. Everything the
-// test asserts — the gates, the identity read, the tag — is the real code path.
-function withStubbedElectronSDK(t, entry, run) {
+// What <entry> hands the electron SDK for the packaged host. The SDK is the ONE
+// thing stubbed here: booting @sentry/electron in a bare Node process (no app,
+// no ipc) would take the run down. The gates, the identity read and the tag
+// are the real code path.
+function packagedInit(t, entry) {
   const stubbed = {};
   const undos = ['@sentry/electron/main', '@sentry/electron/renderer']
     .map((request) => stubModule(require.resolve(request), { init: (options) => { stubbed.init = options; } }));
 
-  // A packaged production artifact: nothing kills reporting, and the process
-  // names no environment, so the gates read the environment the BUILD baked
-  // into the host's config the way a renderer bundle does.
-  return withEnv({ OMEGA_SENTRY_ENABLED: undefined, OMEGA_ENVIRONMENT: undefined }, () => {
-    try {
-      // The disabled-reason log lines these entries print.
-      silenceConsole(t);
-      run();
-      return stubbed.init;
-    } finally {
-      entry.shutdown();
-      undos.forEach((undo) => undo());
-    }
-  });
+  try {
+    // The disabled-reason log lines these entries print.
+    silenceConsole(t);
+    entry.initialize(PACKAGED, { env: ownEnv(SWITCHES) });
+    return stubbed.init;
+  } finally {
+    entry.shutdown();
+    undos.forEach((undo) => undo());
+  }
 }
 
 describe('entries', () => {
@@ -48,11 +60,10 @@ describe('entries', () => {
     assert.deepStrictEqual(sentryModulesLoaded(), [], 'nothing is loaded before the first initialize');
 
     // A production process: only the off config keeps the SDK out.
-    withEnv({ OMEGA_ENVIRONMENT: 'production' }, () => {
-      assert.strictEqual(node.initialize({ config: { providers: { sentry: { dsn: '' } } }, isProduction: false }), null, 'the node entry hands back no SDK');
-      main.initialize({ config: { environment: 'testing', monitoring: { providers: { sentry: { dsn: '' } } } }, getVersion: () => '1.0.0' });
-      preload.initialize({ config: { environment: 'testing', monitoring: { providers: { sentry: { dsn: '' } } } } });
-    });
+    const env = ownEnv({ OMEGA_ENVIRONMENT: 'production' });
+    assert.strictEqual(node.initialize({ config: { providers: { sentry: { dsn: '' } } }, isProduction: false, env }), null, 'the node entry hands back no SDK');
+    main.initialize({ config: { environment: 'testing', monitoring: { providers: { sentry: { dsn: '' } } } }, getVersion: () => '1.0.0' }, { env });
+    preload.initialize({ config: { environment: 'testing', monitoring: { providers: { sentry: { dsn: '' } } } } }, { env });
 
     assert.strictEqual(main._enabled, false);
     assert.strictEqual(preload._enabled, false);
@@ -69,33 +80,34 @@ describe('entries', () => {
     preload.captureException(new Error('never reported'));
   });
 
-  test('the node entry runs its host gates: a test run reports nothing', (t) => withEnv({ OMEGA_ENVIRONMENT: 'testing' }, () => {
+  test('the node entry runs its host gates: a test run reports nothing', (t) => {
     silenceConsole(t);
     const Sentry = node.initialize({
-      config: { providers: { sentry: { dsn: 'https://key@o1.ingest.sentry.io/1' } } },
+      config: { providers: { sentry: { dsn: DSN } } },
       isProduction: true,
+      env: ownEnv({ OMEGA_ENVIRONMENT: 'testing' }),
     });
     assert.strictEqual(Sentry, null);
     assert.deepStrictEqual(sentryModulesLoaded(), [], 'a killed run never loads the SDK either');
-  }));
+  });
+
+  test('an entry answers from the env it is handed, and from the process with none', (t) => {
+    silenceConsole(t);
+    t.after(() => preload.shutdown());
+
+    preload.initialize(PACKAGED, { env: ownEnv(SWITCHES) });
+    assert.strictEqual(preload._enabled, true, 'a packaged run reports');
+
+    preload.initialize(PACKAGED);
+    assert.strictEqual(preload._enabled, false, 'this process is a development run');
+  });
 
   test('the package entry resolves to the main-process module outside a renderer', () => {
     assert.strictEqual(require('../src/index.js'), main);
   });
 
   test('the electron entries tag the release brand.id@version, the one format every target uses', (t) => {
-    const host = {
-      // The environment is the artifact's own baked fact: it is what the
-      // gates read on a surface that passes no runtime production signal, and
-      // reporting is live here because that fact says production.
-      config:     { environment: 'production', brand: { id: 'paperloom' }, monitoring: { providers: { sentry: { dsn: 'https://key@o1.ingest.sentry.io/1' } } } },
-      getVersion: () => '1.4.2',
-    };
-
-    const mainInit = withStubbedElectronSDK(t, main, () => main.initialize(host));
-    assert.strictEqual(mainInit.release, 'paperloom@1.4.2', 'main tags the app version under the brand id');
-
-    const rendererInit = withStubbedElectronSDK(t, renderer, () => renderer.initialize(host));
-    assert.strictEqual(rendererInit.release, 'paperloom@1.4.2', 'the renderer reports the same release as its main process');
+    assert.strictEqual(packagedInit(t, main).release, 'paperloom@1.4.2', 'main tags the app version under the brand id');
+    assert.strictEqual(packagedInit(t, renderer).release, 'paperloom@1.4.2', 'the renderer reports the same release as its main process');
   });
 });

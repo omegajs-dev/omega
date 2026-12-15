@@ -6,15 +6,19 @@
  * `false` blocks its category's providers, and an ABSENT snapshot (legacy orders,
  * the raw-API recovery lane) allows all.
  *
- * Zero I/O: the two cases that read the WIRE drive a copy of the delivery module
- * whose transport is a recorder (`fireOnRecordedWire`).
+ * Nothing leaves the machine: the two cases that read the WIRE record each request
+ * at `fetch` (`fireOnRecordedWire`).
  */
 const crypto = require('crypto');
-const path = require('path');
 const conversions = require('../../dist/omega/libraries/analytics/conversions.js');
 const matchData = require('../../dist/omega/libraries/analytics/match-data.js');
 const assert = require('node:assert/strict');
-const { describe, test, emulator, applyEnv, stubModule } = require('@omega.js/backend/test');
+const { describe, test, emulator, applyEnv } = require('@omega.js/backend/test');
+const { ownOmega, ownContext } = require('../lib/_own-omega.js');
+
+// A configured brand is the only one that can send at all: without a token
+// both ad transports answer `skipped (not configured)` and prove nothing.
+applyEnv({ META_ACCESS_TOKEN: '_test-meta-token', TIKTOK_ACCESS_TOKEN: '_test-tiktok-token' });
 
 // A uid the way one actually looks — Firebase's alphabet is case-SENSITIVE —
 // carrying the padding a stored id can pick up. A lowercased or untrimmed
@@ -22,13 +26,10 @@ const { describe, test, emulator, applyEnv, stubModule } = require('@omega.js/ba
 // lowercase would have let either drift through unnoticed.
 const UID = '  AYVZezRcE9CsyI ';
 const UID_TRIMMED = 'AYVZezRcE9CsyI';
-// TikTok's Events API documents external_id as "SHA-256 hashing is required",
-// while Meta documents it as "Hashing recommended" and its own Pixel example
-// sends a raw id.
-// So the two platforms take the SAME uid in two shapes, and the digest is
-// hard-coded (shasum of the TRIMMED, case-preserved uid) rather than computed
-// here: a hash that stops matching the browser half's `ttq.identify()` fails
-// here instead of on a live pixel.
+// TikTok requires a SHA-256 external_id, Meta takes the raw one, so the SAME uid
+// goes out in two shapes. The digest (of the trimmed, case-preserved uid) is
+// hard-coded, never computed here: one that stops matching the browser half's
+// `ttq.identify()` fails here instead of on a live pixel.
 const UID_DIGEST = '12266491d7fe2f07c833999f4d011444564df71cfd7aaafb346f0edf473572b4';
 const EMAIL = 'Buyer@Example.COM';
 const IP = '203.0.113.7';
@@ -122,61 +123,44 @@ const TIKTOK_PIXEL = '_TEST_TIKTOK_PIXEL';
 /**
  * Fire one purchase at the two ad transports with the wire RECORDED.
  *
- * The delivery module is re-required with its `wonderful-fetch` replaced by a
- * recorder, so the real `sendMeta`/`sendTikTok` run — config read, body built,
- * POST issued — and the test reads exactly what a platform would have received.
- * The module and the cache entry are both restored, so every other test in this
- * file keeps the real transport.
- *
- * GA4 is out of the fire: its transport is the Omega instance's own Measurement
- * Protocol helper rather than this module's `post`, and the server half of a
- * purchase-shaped fire names the two providers that dedupe anyway.
+ * The real `sendMeta`/`sendTikTok` run on a real instance, whose two platforms are clouds,
+ * so `fetch` records each request and answers it; every send reaches it before
+ * `deliverConversion` returns. GA4 is left out: it sends through the instance's own
+ * Measurement Protocol helper, not this module's `post`.
  *
  * @param {object} options
- * @param {boolean} options.production - What the ctx answers for `isProduction()`.
- * @returns {{results: object[], calls: object[], lines: string[]}}
+ * @param {boolean} options.production - Whether the instance runs in production.
+ * @returns {{results: object[], calls: Array<{url: string, body: object}>, lines: string[]}}
  */
 function fireOnRecordedWire({ production }) {
-  const modulePath = require.resolve('../../dist/omega/libraries/analytics/conversions.js');
-  const fetchPath = require.resolve('wonderful-fetch', { paths: [path.dirname(modulePath)] });
-  const calls = [];
-  const lines = [];
-  const record = (...args) => lines.push(args.map((arg) => String(arg)).join(' '));
-
-  const unstubFetch = stubModule(fetchPath, (url, options) => {
-    calls.push({ url: url, options: options });
-    return Promise.resolve({});
+  const omega = ownOmega({
+    config: { analytics: { providers: { meta: { id: META_PIXEL }, tiktok: { id: TIKTOK_PIXEL } } } },
+    env: production ? { OMEGA_ENVIRONMENT: 'production', GCLOUD_PROJECT: undefined } : {},
   });
-  delete require.cache[modulePath];
+  const { ctx, logs } = ownContext(omega);
+  const calls = [];
+  const realFetch = globalThis.fetch;
 
-  // A configured brand is the only one that can send at all — without a token
-  // both transports answer `skipped (not configured)` and prove nothing.
-  const restoreEnv = applyEnv({ META_ACCESS_TOKEN: '_test-meta-token', TIKTOK_ACCESS_TOKEN: '_test-tiktok-token' });
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: url, body: JSON.parse(init.body) });
+    return Response.json({});
+  };
 
   try {
-    const results = require(modulePath).deliverConversion({
+    const results = conversions.deliverConversion({
       event: 'purchase',
       params: PURCHASE_PARAMS,
       attribution: matchData.buildAttributionContext(fullAttribution()),
       identity: matchData.buildIdentity({ uid: UID, email: EMAIL, request: { ip: IP, userAgent: USER_AGENT } }),
       providers: ['meta', 'tiktok'],
       eventId: 'purchase._test-wire-event',
-      ctx: {
-        log: record,
-        error: record,
-        warn: record,
-        isProduction: () => production,
-        isDevelopment: () => !production,
-      },
-      omega: { config: { analytics: { providers: { meta: { id: META_PIXEL }, tiktok: { id: TIKTOK_PIXEL } } } } },
+      ctx,
+      omega,
     });
 
-    return { results: results, calls: calls, lines: lines };
+    return { results: results, calls: calls, lines: logs };
   } finally {
-    restoreEnv();
-    unstubFetch();
-    delete require.cache[modulePath];
-    require(modulePath);
+    globalThis.fetch = realFetch;
   }
 }
 
@@ -277,8 +261,7 @@ describe('Server conversion delivery: match data, consent gating, absent-data to
   // never reach a log line.
   test('the-fire-log-names-the-match-keys-sent-and-the-ones-that-were-empty', async () => {
     const { omega } = await emulator();
-    const lines = [];
-    const record = (...args) => lines.push(args.map((arg) => String(arg)).join(' '));
+    const { ctx, logs: lines } = ownContext(omega);
     const identity = matchData.buildIdentity({ uid: UID, email: EMAIL, request: { ip: IP, userAgent: USER_AGENT } });
 
     conversions.deliverConversion({
@@ -288,7 +271,7 @@ describe('Server conversion delivery: match data, consent gating, absent-data to
       identity: identity,
       providers: ['meta'],
       eventId: 'purchase._test-fire-log',
-      ctx: { log: record, error: record, warn: record, isProduction: () => false, isDevelopment: () => true },
+      ctx,
       omega: omega,
     });
 
@@ -414,9 +397,9 @@ describe('Server conversion delivery: match data, consent gating, absent-data to
     const tiktok = calls.find((call) => call.url.includes('business-api.tiktok.com'));
 
     assert.strictEqual(!!tiktok, true, `a configured brand in production must reach TikTok: ${lines.join(' | ')}`);
-    assert.strictEqual(tiktok.options.body.event_source_id, TIKTOK_PIXEL, 'the id on the wire is the one config resolved');
-    assert.strictEqual(tiktok.options.body.event_source, 'web');
-    assert.strictEqual(JSON.stringify(tiktok.options.body).includes('pixel_code'), false, 'the v1.2 field never rides along');
+    assert.strictEqual(tiktok.body.event_source_id, TIKTOK_PIXEL, 'the id on the wire is the one config resolved');
+    assert.strictEqual(tiktok.body.event_source, 'web');
+    assert.strictEqual(JSON.stringify(tiktok.body).includes('pixel_code'), false, 'the v1.2 field never rides along');
 
     // The other transport is the control: it was delivering all along.
     const meta = calls.find((call) => call.url.includes('graph.facebook.com'));
@@ -702,20 +685,18 @@ describe('Server conversion delivery: match data, consent gating, absent-data to
   });
 
   test('an-event-name-the-catalog-does-not-know-is-loud-and-harmless', async () => {
-    const { omega, ctx } = await emulator();
+    const { omega } = await emulator();
     // A typo in a canonical name gets its own outcome word: read as a null from
     // every adapter it would look like a deliberate non-mapping, and a webhook
     // could stop reporting revenue with clean logs. The walk still cannot take
     // the webhook down with it.
-    const warnings = [];
-    const record = (line) => warnings.push(String(line));
-    const guarded = { ...ctx, log: record, error: record, warn: record };
+    const { ctx, logs: warnings } = ownContext(omega);
 
     const results = conversions.deliverConversion({
       event: 'purchsae',
       params: PURCHASE_PARAMS,
       eventId: 'purchsae._test-typo',
-      ctx: guarded,
+      ctx,
       omega: omega,
     });
 

@@ -73,14 +73,16 @@ function machineToolsFor(target) {
  * Whether a tool runs: the probe RUNS it and a throw is a missing tool.
  *
  * @param {object} tool - A tool row (JAVA, SNAPCRAFT, ...)
- * @param {function} execFn - execFileSync, or a test's stand-in
+ * @param {object} options
+ * @param {function} options.execFn - execFileSync, or a test's stand-in
+ * @param {object} options.env - The environment the tool is found on
  * @returns {boolean}
  */
-function toolInstalled(tool, execFn) {
+function toolInstalled(tool, { execFn, env }) {
   const [file, ...args] = tool.probe;
   try {
     // A Windows .cmd shim (firebase) resolves only through a shell
-    execFn(file, args, { stdio: 'ignore', shell: process.platform === 'win32' });
+    execFn(file, args, { stdio: 'ignore', shell: process.platform === 'win32', env });
     return true;
   } catch {
     return false;
@@ -107,12 +109,13 @@ function missRow(tool, target, platform) {
  * @param {object} [options]
  * @param {string} [options.platform] - Host platform, which picks the install line (test seam)
  * @param {function} [options.execFn] - execFileSync; a throw is a missing tool (test seam)
+ * @param {object} [options.env] - The environment each tool is found on (default: process.env)
  * @returns {Array<{ target: string, type: string, name: string, why: string, install: string }>}
  */
-function missingMachineTools(targets, { platform = process.platform, execFn = execFileSync } = {}) {
+function missingMachineTools(targets, { platform = process.platform, execFn = execFileSync, env = process.env } = {}) {
   const installed = new Map();
   const isInstalled = (tool) => {
-    if (!installed.has(tool.name)) installed.set(tool.name, toolInstalled(tool, execFn));
+    if (!installed.has(tool.name)) installed.set(tool.name, toolInstalled(tool, { execFn, env }));
     return installed.get(tool.name);
   };
 
@@ -126,11 +129,11 @@ function missingMachineTools(targets, { platform = process.platform, execFn = ex
  *
  * @param {object} tool - A tool row (SNAPCRAFT)
  * @param {{ name: string, type: string }} target - The target the step serves
- * @param {object} [options] - `platform` and `execFn`, as missingMachineTools
+ * @param {object} [options] - `platform`, `execFn` and `env`, as missingMachineTools
  * @returns {object|null} The missingMachineTools-shaped row, or null when it runs
  */
-function missingTool(tool, target, { platform = process.platform, execFn = execFileSync } = {}) {
-  return toolInstalled(tool, execFn) ? null : missRow(tool, target, platform);
+function missingTool(tool, target, { platform = process.platform, execFn = execFileSync, env = process.env } = {}) {
+  return toolInstalled(tool, { execFn, env }) ? null : missRow(tool, target, platform);
 }
 
 /**

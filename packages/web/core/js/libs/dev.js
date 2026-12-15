@@ -10,10 +10,9 @@
  */
 
 /* @dev-only:start */
-// The palette is the ONE home for dev affordances (#342). These helpers used to
-// be `window.logOpeningTags()` / `window.changeTheme()`, invocable only if you
-// already knew the name to type. The import rides inside the block so a
-// production build strips it with the registration.
+// The palette is the ONE home for dev affordances, never a `window` helper. The
+// import rides inside the block so a production build strips it with the
+// registration.
 import { registerDevSection } from '__main_assets__/js/core/dev-sections.js';
 /* @dev-only:end */
 

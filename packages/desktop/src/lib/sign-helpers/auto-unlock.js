@@ -1,20 +1,10 @@
-// Auto-unlocks SafeNet / eToken password dialogs that signtool triggers when
-// using a SafeNet-managed EV cert (selected via /sha1 thumbprint).
+// Auto-unlocks the SafeNet / eToken "Token Logon" dialog that signtool triggers for an EV
+// cert: it polls the window list beside the signtool call and types the password. A dialog
+// that stays open after typing means the keystrokes did not reach it (a locked console does
+// that), and that is said out loud.
 //
-// Strategy: in parallel with the signtool invocation, poll the Win32 window
-// list (via automately.getWindows() — a single native call, ~1-5ms) looking
-// for a "Token Logon" window. When detected, type the password + Enter via
-// automately (a maintained nutjs fork), then watch the dialog for a few seconds:
-// a dialog that stays open after typing means the keystrokes did not reach it
-// (a locked console does exactly that, [#864](https://github.com/Omega-JS-Stack/omega/issues/864)),
-// and that is said out loud instead of leaving signtool's silence unexplained.
-//
-// Falls back to a no-op if:
-//   - automately isn't installed (optional dep, may have failed to compile)
-//   - WIN_CSC_KEY_PASSWORD isn't set (signing in thumbprint mode without auto-unlock)
-//   - not on Windows
-//
-// Returns { stop } so the caller can cancel polling once signtool finishes.
+// A no-op off Windows, without WIN_CSC_KEY_PASSWORD, or when automately (an optional dep)
+// isn't installed. Returns { stop }, so the caller ends the polling once signtool is done.
 
 let automately;
 try {

@@ -1,18 +1,9 @@
 /**
  * Helpers for the `field-report` template.
  *
- * Field Report aesthetic = wire-service correspondent + Bloomberg terminal.
- * The helpers below encode the conventions that make that look feel coherent:
- *   - mono "kicker" labels in oxblood (a darker, more editorial primary)
- *   - "VOL. NNNN" issue numbering (continues the editorial issue counter so
- *     the brand reads as a single ongoing publication across templates)
- *   - terminal-style data callouts ("// THIS ISSUE //" and per-dispatch
- *     data tables) rendered as black bg + mono green-on-black, evoking
- *     a trader's terminal
- *   - dateline formatting ("MAY 12 · LOS ANGELES")
- *
- * Lives separately from shared.js (which is template-agnostic) and from
- * editorial-helpers.js (which encodes a totally different aesthetic).
+ * The look: a wire-service correspondent crossed with a Bloomberg terminal. The
+ * "VOL. NNNN" number is editorial's own issue counter, so a brand reads as one
+ * ongoing publication whichever template shipped the issue.
  */
 const { escape } = require('../newsletter-shared.js');
 const { computeIssueNumber } = require('../editorial/helpers.js');

@@ -9,14 +9,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 // Before the source loads: no real npm install, dev stack or GitHub call
-const { folder, readConfig, pluginInstalled, quietly } = require('../../lib/onboard-seams.js');
+const { folder, readConfig, quietly } = require('../../lib/onboard-seams.js');
 require('@omega.js/devkit/test/temp-home');
 const { recordBrand } = require('@omega.js/config');
 const { parseArgv } = require('@omega.js/devkit/argv');
 
 const Main = require('../../../src/cli.js');
-
-pluginInstalled();
 
 /** A company brand on this machine, recorded in the registry so a child's `company` resolves. */
 function companyBrand(id) {

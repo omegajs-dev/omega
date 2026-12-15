@@ -1,25 +1,12 @@
 /**
- * emptyModulesPlugin — every specifier in the list answers ONE empty CommonJS
- * module ([#737](https://github.com/Omega-JS-Stack/omega/issues/737), part of
- * [#128](https://github.com/Omega-JS-Stack/omega/issues/128)).
+ * emptyModulesPlugin: every specifier in the list answers ONE empty CommonJS
+ * module. Libraries import `fs`, `path` or `crypto` on code paths a browser never
+ * takes, and esbuild would fail the build on them.
  *
- * A BROWSER bundle still receives imports of things a browser has no version
- * of: libraries reach for `fs`, `path` or `crypto` on code paths their browser
- * builds never take, and esbuild has no answer for them, so the build fails on
- * an import nothing will ever execute. webpack spelled the answer
- * `resolve.fallback: { fs: false, … }`; this is the same answer as an esbuild
- * resolve hook, and it is shared because every browser-targeting framework
- * needs it (@omega.js/desktop's renderer and @omega.js/extension's browser
- * bundles both pass their own list).
- *
- * The substitution is UNCONDITIONAL: a listed name is answered, never resolved
- * first. That is the whole point for a name that WOULD resolve — `electron`
- * resolves fine from a desktop project, and resolving it would inline the real
- * package into a renderer that must never reach it. A name on this list is a
- * name the caller has decided the bundle may not contain, whatever is installed.
- *
- * Anything NOT on the list is untouched and fails with esbuild's normal
- * resolution error, which is what a genuine missing dependency should do.
+ * The substitution is UNCONDITIONAL: a listed name is never resolved first. That
+ * is the point for a name that WOULD resolve: `electron` does from a desktop
+ * project, and would inline the real package into a renderer that must never
+ * reach it. Anything NOT listed fails with esbuild's normal resolution error.
  */
 
 const { escapeRegex } = require('./escape-regex.js');

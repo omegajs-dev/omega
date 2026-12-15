@@ -24,12 +24,9 @@ const DROPPED_JEKYLL_KEYS = [
   'liquid', 'kramdown', 'destination', 'source', 'safe', 'keep_files',
 ];
 
-// The four schema-less presentation sections #850 retired. Everything the
-// build processes has a schema home (Ian 2026-09-09), and these had none: the
-// converter wrote them under `targets.web` and @omega.js/web kept a private
-// list so its own guard would pass them. Three are DROPPED with a note (what
-// answers them now needs no config at all), and `currency` MOVES to the
-// payment section every other surface reads it from.
+// The retired presentation sections with no schema home. These three are DROPPED
+// with a note, because what answers them now needs no config at all; a fourth,
+// `currency`, MOVES to the payment section every other surface reads it from.
 const RETIRED_WEB_SECTIONS = {
   favicon: 'the build ships the target\'s own src/assets/images/favicon/, else derives the set from the brand\'s assets/logo/brandmark.svg; change that source image, and the browser chrome color comes from `brand.color`',
   manifest: 'nothing reads it: the web app manifest that ships is the favicon set\'s own site.webmanifest',
@@ -118,11 +115,9 @@ function convertConfig({ jekyll, ujm, name: targetName = 'web' }) {
   const socials = take('socials');
   if (!isEmpty(socials)) omega.socials = socials;
 
-  // ---- translation: a SHARED_SECTIONS key, so the TOP LEVEL is its home (#526).
-  // Legacy UJM translation was website-only and a web load resolves
-  // `targets.web.translation` identically, but disperse copies the SHARED
-  // sections — left in the target, the engine config is invisible to every
-  // other target that translates (the extension's `_locales`).
+  // ---- translation: a SHARED_SECTIONS key, so the TOP LEVEL is its home. Left
+  // in the web target the engine config still works there, but is invisible to
+  // every other target that translates (the extension's `_locales`).
   const translation = take('translation');
   if (!isEmpty(translation)) {
     // ---- translation.exclude → translation.include: carrying the skip list
@@ -184,11 +179,9 @@ function convertConfig({ jekyll, ujm, name: targetName = 'web' }) {
     if (providers.adsense) {
       providers.adsense = renameKeys(providers.adsense, ADSENSE_SLOT_KEYS);
 
-      // The two retired gates are DROPPED, one note each (#628). Carried
-      // through, an `enabled: false` emitted a config that is retired on
-      // arrival (#527 deleted the manager's skip and never shipped `units`)
-      // while the `client` id beside it manages the account and renders the
-      // units — the gate reading exactly like it still works.
+      // The two retired gates are DROPPED, one note each. Carried through, an
+      // `enabled: false` reads as if it still works while the `client` id beside
+      // it manages the account and renders the units.
       let dropped = false;
       for (const key of ['enabled', 'units']) {
         if (!(key in providers.adsense)) continue;
@@ -201,10 +194,9 @@ function convertConfig({ jekyll, ujm, name: targetName = 'web' }) {
         );
       }
 
-      // A gates-ONLY block converts to NOTHING — the note's own instruction.
-      // Left behind, the emptied `adsense: {}` reads as an authored opt-in to
-      // the managed account, the exact outcome the dropped gate meant to
-      // refuse. An adsense block that arrived empty on its own IS that opt-in,
+      // A gates-ONLY block converts to NOTHING: left behind, an emptied
+      // `adsense: {}` reads as an opt-in to the managed account, which the
+      // dropped gate meant to refuse. A block that arrived empty IS that opt-in,
       // so only a block the drop emptied is pruned.
       if (dropped && isEmpty(providers.adsense)) delete providers.adsense;
     }
@@ -249,12 +241,10 @@ function convertConfig({ jekyll, ujm, name: targetName = 'web' }) {
     }
   }
 
-  // ---- web_manager.sentry → monitoring.providers.sentry (#485). The schema
-  // picked the home: the manager's monitoring service reads that block's
-  // presence as the brand's pick of Sentry, so a converted brand that left the
-  // settings in the client blob had NO `monitoring` key and never provisioned a
-  // project. The legacy shape is a client-module toggle — `{ enabled, config }`
-  // — and the SDK knobs inside `config` are exactly the provider block.
+  // ---- web_manager.sentry → monitoring.providers.sentry. The manager reads that
+  // block's presence as the brand's pick of Sentry: left in the client blob, no
+  // project is ever provisioned. The legacy `{ enabled, config }` holds the SDK
+  // knobs in `config`, which are exactly the provider block.
   if (!isEmpty(legacyWebManager.sentry)) {
     const legacySentry = legacyWebManager.sentry;
     delete legacyWebManager.sentry;
@@ -275,14 +265,10 @@ function convertConfig({ jekyll, ujm, name: targetName = 'web' }) {
     }
   }
 
-  // ---- cookieConsent → consent (#383). The banner became a real gate, so the
-  // block was renamed and most of its settings stopped existing: `palette` and
-  // `theme` (the panel paints from the --omega-* tokens, which is the only way
-  // it is right in both color modes), `type` (the visitor's region picks opt-in
-  // vs opt-out — never a config key), and the copy, whose buttons no longer
-  // mean what they meant ("I Understand" is not an Accept). `enabled` and
-  // `position` are the two that survive unchanged. Carrying the old name would
-  // emit a config that fails validation on the retired-key guard.
+  // ---- cookieConsent → consent: the banner is a real gate, so only `enabled` and
+  // `position` carry. The --omega-* tokens paint it, the visitor's region picks
+  // opt-in or opt-out, and the legacy button copy would mislead ("I Understand"
+  // is not an Accept).
   if (!isEmpty(legacyWebManager.cookieConsent)) {
     const legacyConsent = legacyWebManager.cookieConsent;
     delete legacyWebManager.cookieConsent;
@@ -310,13 +296,10 @@ function convertConfig({ jekyll, ujm, name: targetName = 'web' }) {
     notes.push(`_config.yml \`${key}\` dropped: the page and its shortlinks derive from \`${replacement}\`; declare the target and delete the hand-written links`);
   }
 
-  // ---- Jekyll collections DROPPED, one note each (#589). A Jekyll collection
-  // declares `{ output, permalink, title }`; `targets.web.collections` declares
-  // a GROUPING — `field`, the dotted frontmatter path its category pages group
-  // on — and readCollections hard-fails without it. Nothing in the legacy block
-  // says what that field is, so carrying it verbatim wrote a config whose FIRST
-  // build died, and deriving one would be a guess wearing a fact's clothes. The
-  // #696 ruling: drop it and NAME the manual step.
+  // ---- Jekyll collections DROPPED, one note each. `targets.web.collections`
+  // needs a grouping `field` and readCollections hard-fails without it. Nothing
+  // in the legacy block says what it is, and deriving one would be a guess, so
+  // the note names the manual step.
   const collections = take('collections');
   if (!isEmpty(collections)) {
     // Jekyll takes a LIST of names as well as a mapping (`collections: [recipes,

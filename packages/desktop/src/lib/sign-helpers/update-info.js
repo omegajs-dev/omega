@@ -1,26 +1,10 @@
-// Generate the Windows auto-updater feed file (`latest.yml`) + accompanying
-// `.blockmap` for each signed installer.
+// Generate the Windows auto-updater feed (`latest.yml`) + a `.blockmap` per signed
+// installer. Windows is signed in a later job, after electron-builder wrote its own feed,
+// so that one's sha512 would not match the signed exe and electron-updater would reject it.
 //
-// Why this exists: electron-builder generates `latest.yml` ONLY as part of its
-// publish flow. Our pipeline signs Windows .exe out-of-band (separate self-hosted
-// runner job, EV USB token, signtool — see commands/sign-windows.js), so by the
-// time we have a signed binary, electron-builder is long gone. We have to write
-// `latest.yml` ourselves against the signed exe; otherwise its sha512 wouldn't
-// match the binary in the releases repo and electron-updater would reject the update.
-//
-// `latest.yml` is the public client-side contract that electron-updater reads
-// from the GitHub release. Schema reference:
-// node_modules/builder-util-runtime/out/updateInfo.d.ts (UpdateInfo + UpdateFileInfo).
-//
-// We also generate a `.blockmap` for each installer using app-builder-bin's
-// `blockmap` subcommand. The blockmap enables delta updates — electron-updater
-// downloads only changed chunks instead of the whole .exe on minor updates.
-// Blockmap generation is best-effort: if app-builder-bin isn't resolvable, we
-// warn and skip (auto-updater still works full-download style without it).
-//
-// Sister `latest-mac.yml` / `latest-linux.yml` are produced by electron-builder's
-// own publish step on those jobs, where they're built+signed in one process and
-// the yml lands naturally. Only Windows is split.
+// The schema is electron-updater's: node_modules/builder-util-runtime/out/updateInfo.d.ts
+// (UpdateInfo + UpdateFileInfo). A blockmap only enables delta updates, so without
+// app-builder-bin it is a warning and a full download.
 
 const path    = require('path');
 const fs      = require('fs');
@@ -58,7 +42,7 @@ function resolveAppBuilderPath() {
 // Generate <exe>.blockmap next to the signed exe via `app-builder blockmap`.
 // Returns the blockmap path on success, null if app-builder-bin isn't available
 // or generation failed (the latter is surfaced as a warning by the caller).
-async function generateBlockmap({ exePath, logger }) {
+async function generateBlockmap({ exePath, logger, env }) {
   const builder = resolveAppBuilderPath();
   if (!builder) {
     if (logger) logger.warn('  app-builder-bin not resolvable — skipping blockmap (auto-updater will still work, just no delta updates).');
@@ -68,7 +52,7 @@ async function generateBlockmap({ exePath, logger }) {
   const blockmapPath = `${exePath}.blockmap`;
   try {
     // gzip is electron-updater's expected format. -i input -o output.
-    await execute(`"${builder}" blockmap --input "${exePath}" --output "${blockmapPath}" --compression gzip`, { log: false });
+    await execute(`"${builder}" blockmap --input "${exePath}" --output "${blockmapPath}" --compression gzip`, { log: false, config: { env } });
     return blockmapPath;
   } catch (e) {
     if (logger) logger.warn(`  Blockmap generation failed (skipping, non-fatal): ${e.message}`);
@@ -76,13 +60,9 @@ async function generateBlockmap({ exePath, logger }) {
   }
 }
 
-// Build the `latest.yml` content from a list of signed installers + their metadata.
-// Schema mirrors what electron-builder produces for the windows nsis target. Fields
-// kept in the same order electron-builder emits, for diff-friendliness if anyone
-// inspects the yml by hand.
-//
-// `files` is the canonical list. `path` and top-level `sha512` are deprecated but
-// kept for backward compat with old electron-updater clients.
+// Build the `latest.yml` content, in the shape and field order electron-builder emits for
+// nsis. `files` is the canonical list; `path` and the top-level `sha512` are deprecated but
+// kept for old electron-updater clients.
 function buildUpdateInfo({ version, releaseDate, files }) {
   if (!files.length) {
     throw new Error('writeUpdateInfo: no files supplied — nothing to describe.');
@@ -107,18 +87,11 @@ function buildUpdateInfo({ version, releaseDate, files }) {
   };
 }
 
-// Main entry. Given a set of signed Windows installers, generate per-exe blockmaps
-// (best-effort) and write a single `latest.yml` describing them all.
-//
-//   signedExes  : Array<{ filePath, urlName }> — absolute path + the URL-style name
-//                 the file will have on the GH release (usually basename(filePath)).
-//   outDir      : where to drop latest.yml + the blockmaps. Typically same dir as the
-//                 signed exes; finalize-release uploads everything in this dir.
-//   version     : package.json version (no leading 'v').
-//   releaseDate : ISO 8601 string. Defaults to now() if omitted.
-//
-// Returns the path to the written latest.yml.
-async function writeUpdateInfo({ signedExes, outDir, version, releaseDate, logger }) {
+// Write the blockmaps and one `latest.yml` for every signed installer; returns its path.
+// `signedExes` is [{ filePath, urlName }], urlName being the file's name on the GH release.
+// `outDir` is the folder finalize-release uploads whole. `version` has no leading 'v', and
+// `releaseDate` (ISO 8601) defaults to now. `env` is what app-builder runs in.
+async function writeUpdateInfo({ signedExes, outDir, version, releaseDate, logger, env }) {
   if (!signedExes || signedExes.length === 0) {
     throw new Error('writeUpdateInfo: signedExes is empty.');
   }
@@ -133,7 +106,7 @@ async function writeUpdateInfo({ signedExes, outDir, version, releaseDate, logge
   for (const { filePath, urlName } of signedExes) {
     const stat   = fs.statSync(filePath);
     const sha512 = await sha512Base64(filePath);
-    const blockmapPath = await generateBlockmap({ exePath: filePath, logger });
+    const blockmapPath = await generateBlockmap({ exePath: filePath, logger, env });
 
     let blockMapSize;
     if (blockmapPath && jetpack.exists(blockmapPath)) {

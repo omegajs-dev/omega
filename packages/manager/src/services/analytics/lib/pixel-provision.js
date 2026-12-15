@@ -1,34 +1,13 @@
 /**
- * Shared pixel PROVISIONING for the meta-pixel/tiktok-pixel operations — the
- * create half of the pair whose check half is pixel-token.js, and the same
- * reconcile shape the GA4 side uses (#417).
+ * Shared pixel PROVISIONING, the create half of the pair whose check half is
+ * pixel-token.js. A configured pixel id is converged: nothing is called.
  *
- * The pixel id is public config, so a configured
- * `analytics.providers.{provider}.id` is converged proof and nothing is
- * called. A missing id reconciles idempotently in ONE interactive pass
- * (Ian 2026-08-21, the GA4 near-zero-input standard): acquire the access
- * token (pixel-token.js — guidance, the Enter-gated open, paste-in), resolve
- * the ad account (pixel-account.js — auto-selected when the token sees
- * exactly one, `meta.accountId` = the Meta AD ACCOUNT, `tiktok.accountId` =
- * the TikTok ADVERTISER; the non-secret ids live in config beside
- * `google.accountId`/`propertyId`, never in .env), find the brand's pixel BY
- * NAME, create it when absent, then land the id in omega.json5
- * (comment-preserving) and in the in-memory config, so the token check in the
- * same pass reports the pixel it just made.
+ * The access token is the gate: no token means no provisioning this pass, a
+ * warning and never a failure, since a manage walk must not break for a key that
+ * isn't filled in.
  *
- * The access token is still the gate. No token — nothing pasted, or a
- * non-interactive run — means no provisioning this pass: warned with the same
- * where-to-get guidance the token check prints, never a failure (Ian
- * 2026-08-21: a manage walk must not break for a key that isn't filled in).
- *
- * Tri-state (#33): `analytics.providers.{provider}: false` disables the
- * provider outright — no calls, no prompts, no warns — and every prompt this
- * flow opens offers the choice that writes it.
- *
- * Clients hand back one normalized shape: `listPixels(accountId)` →
- * `[{ id, name }]`, `createPixel(accountId, name)` → `{ id, name }`, and
- * (when the spec declares discoverAccounts) `listAdAccounts()` →
- * `[{ id, name }]`.
+ * Every client answers in one shape: `listPixels(accountId)` and
+ * `listAdAccounts()` give `[{ id, name }]`, `createPixel(accountId, name)` one.
  */
 const chalk = require('chalk').default;
 
@@ -45,10 +24,10 @@ const { resolvePixelAccount } = require('./pixel-account.js');
  *
  * @param {Object} brandConfig - The merged brand config
  * @param {Object} spec - The provider spec
- * @param {Object} [options] - Run options (dryRun gates the prompt path)
+ * @param {Object} [options] - Run options (`env` may hold the token, dryRun gates the prompt path)
  * @returns {boolean}
  */
-function hasPixelWork(brandConfig, spec, options) {
+function hasPixelWork(brandConfig, spec, options = {}) {
   const { optedOut, value } = readTriState(brandConfig, `analytics.providers.${spec.key}`);
   if (optedOut) {
     return false;
@@ -59,7 +38,8 @@ function hasPixelWork(brandConfig, spec, options) {
     return true;
   }
 
-  return Boolean(spec.discoverAccounts && (process.env[spec.envVar] || canPrompt(options)));
+  const { env = process.env } = options;
+  return Boolean(spec.discoverAccounts && (env[spec.envVar] || canPrompt(options)));
 }
 
 /**

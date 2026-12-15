@@ -7,7 +7,7 @@
 const assert = require('node:assert/strict');
 const { describe, inApp } = require('@omega.js/desktop/test');
 const { User } = require('../../../dist/vendor/account/index.js');
-const { withEnv } = require('../../../dist/vendor/devkit/test/with-env.js');
+const { applyEnv } = require('../../../dist/vendor/devkit/test/with-env.js');
 
 // The identity tag LoggerLite puts first on every console line the auth logger writes
 const AUTH_TAG = '[@omega.js/desktop:auth]';
@@ -86,9 +86,49 @@ async function initializeWithCloudConfig(omega, cloudConfig) {
   }
 }
 
+/**
+ * Stage the emulator gate. _getFirebaseAuth resolves firebase through the auth's OWN
+ * seams (_firebase / _firebaseModule, filled by _tryLoadFirebase): swapping recording
+ * namespaces in drives the real method. isTesting() is the whole gate.
+ * @param {object} auth - The booted `omega.auth`.
+ * @returns {{run: Function, connects: object[], restore: Function}} `run(isTesting, dev)` answers
+ *   whether the gate handed back the auth instance; `connects` holds each emulator connect.
+ */
+function stageEmulatorGate(auth) {
+  const saved = {
+    _firebase:       auth._firebase,
+    _firebaseModule: auth._firebaseModule,
+    _firebaseAuth:   auth._firebaseAuth,
+    _omega:          auth._omega,
+  };
+  const connects = [];
+  const authInstance = { __auth: true };
+  auth._firebase = {
+    getApp:        () => { throw new Error('no app'); },
+    initializeApp: () => ({ __app: true }),
+  };
+  auth._firebaseModule = {
+    getAuth: () => authInstance,
+    connectAuthEmulator: (instance, url) => connects.push({ isAuthInstance: instance === authInstance, url }),
+  };
+
+  const run = (isTesting, dev) => {
+    auth._firebaseAuth = null;
+    auth._omega = {
+      config: { cloud: { config: { apiKey: 'AIza-test', projectId: 'demo-desktop' } }, ...(dev ? { dev } : {}) },
+      isTesting: () => isTesting,
+    };
+    return auth._getFirebaseAuth(null) === authInstance;
+  };
+
+  return { run, connects, restore: () => Object.assign(auth, saved) };
+}
+
 describe('auth (main, unit)', () => {
-  inApp('main', ({ test, after, steps, thrownBy, omega }) => {
+  inApp('main', ({ test, before, after, steps, thrownBy, omega }) => {
     const step = steps();
+    // For this whole app: no port the shell holds reaches the emulator gate.
+    before(() => { applyEnv(['OMEGA_AUTH_PORT']); });
     after(async () => {
       await omega.auth._resetForTests();
     });
@@ -383,83 +423,32 @@ describe('auth (main, unit)', () => {
       emailVerified: true,
     }));
 
-    // The emulator gate. _getFirebaseAuth resolves firebase through the auth's OWN
-    // seams (_firebase / _firebaseModule, filled by _tryLoadFirebase): swapping those
-    // recording namespaces in drives the real method. isTesting() is the whole gate.
     test('auth emulator: a testing run connects, dev/production never do', step(() => {
-      const auth = omega.auth;
-      const saved = {
-        firebase:  auth._firebase,
-        module:    auth._firebaseModule,
-        auth:      auth._firebaseAuth,
-        omega:     auth._omega,
-      };
-
-      // One recording firebase namespace pair, reused per run
-      const connects = [];
-      const authInstance = { __auth: true };
-      auth._firebase = {
-        getApp:        () => { throw new Error('no app'); },
-        initializeApp: () => ({ __app: true }),
-      };
-      auth._firebaseModule = {
-        getAuth: () => authInstance,
-        connectAuthEmulator: (instance, url) => connects.push({ isAuthInstance: instance === authInstance, url }),
-      };
-
-      const run = (isTesting, dev) => {
-        auth._firebaseAuth = null;
-        auth._omega = {
-          config: { cloud: { config: { apiKey: 'AIza-test', projectId: 'demo-desktop' } }, ...(dev ? { dev } : {}) },
-          isTesting: () => isTesting,
-        };
-        return auth._getFirebaseAuth(null);
-      };
-
+      const { run, connects, restore } = stageEmulatorGate(omega.auth);
       try {
-        return withEnv({ OMEGA_AUTH_PORT: undefined }, () => {
-          // production / dev shape: no emulator, ever
-          const production = { isAuthInstance: run(false) === authInstance, connects: connects.length };
+        // production / dev shape: no emulator, ever
+        const production = { isAuthInstance: run(false), connects: connects.length };
 
-          // testing shape: the port comes from the map the bundle baked, which
-          // carries @omega.js/config's classic auth port as its floor.
-          const testing = { isAuthInstance: run(true, { ports: { auth: BAKED_AUTH_PORT } }) === authInstance, connects: connects.length };
+        // testing shape: the port comes from the map the bundle baked, which
+        // carries @omega.js/config's classic auth port as its floor.
+        const testing = { isAuthInstance: run(true, { ports: { auth: BAKED_AUTH_PORT } }), connects: connects.length };
 
-          // a bumped port arrives on OMEGA_AUTH_PORT
-          withEnv({ OMEGA_AUTH_PORT: String(BUMPED_AUTH_PORT) }, () => run(true, { ports: { auth: BAKED_AUTH_PORT } }));
-          const bumped = connects.length;
-
-          // Neither channel is a broken artifact, and it says so by name
-          // rather than dialling a port nothing identity-checks.
-          const message = thrownBy(() => run(true));
-          return {
-            production,
-            testing,
-            bumped,
-            threw: message !== null,
-            message,
-            connects,
-          };
-        });
+        // Neither channel is a broken artifact, and it says so by name
+        // rather than dialling a port nothing identity-checks.
+        const message = thrownBy(() => run(true));
+        return { production, testing, threw: message !== null, message, connects };
       } finally {
-        auth._firebase       = saved.firebase;
-        auth._firebaseModule = saved.module;
-        auth._firebaseAuth   = saved.auth;
-        auth._omega          = saved.omega;
+        restore();
       }
-    }), ({ production, testing, bumped, threw, message, connects }) => {
+    }), ({ production, testing, threw, message, connects }) => {
       assert.strictEqual(production.isAuthInstance, true);
       assert.strictEqual(production.connects, 0);
       assert.strictEqual(testing.isAuthInstance, true);
       assert.strictEqual(testing.connects, 1);
-      assert.strictEqual(connects[0].isAuthInstance, true);
-      assert.strictEqual(connects[0].url, emulatorUrl(BAKED_AUTH_PORT));
-      assert.strictEqual(bumped, 2);
-      assert.strictEqual(connects[1].url, emulatorUrl(BUMPED_AUTH_PORT));
       assert.strictEqual(threw, true);
       assert.match(message, /dev port for `auth`/);
       assert.match(message, /bundle task/);
-      assert.strictEqual(connects.length, 2);
+      assert.deepStrictEqual(connects, [{ isAuthInstance: true, url: emulatorUrl(BAKED_AUTH_PORT) }]);
     });
 
     test('deep-link auth/token route is wired to handleToken', step(async () => {
@@ -480,5 +469,15 @@ describe('auth (main, unit)', () => {
         omega.auth.handleToken = orig;
       }
     }), (received) => assert.strictEqual(received, 'BRIDGE-TEST-TOKEN'));
+  });
+
+  // An app of its own: the gate reads the port from the process, set here for good.
+  inApp('main', ({ test, omega }) => {
+    test('auth emulator: a bumped port arrives on OMEGA_AUTH_PORT, over the baked one', () => {
+      applyEnv({ OMEGA_AUTH_PORT: String(BUMPED_AUTH_PORT) });
+      const { run, connects } = stageEmulatorGate(omega.auth);
+      run(true, { ports: { auth: BAKED_AUTH_PORT } });
+      return connects;
+    }, (connects) => assert.deepStrictEqual(connects, [{ isAuthInstance: true, url: emulatorUrl(BUMPED_AUTH_PORT) }]));
   });
 });

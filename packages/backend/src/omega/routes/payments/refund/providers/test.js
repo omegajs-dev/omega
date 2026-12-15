@@ -2,9 +2,8 @@ const powertools = require('node-powertools');
 
 /**
  * Test refund provider
- * Simulates the webhook a real refund produces by writing directly to
- * payments-webhooks/{eventId} with status=pending. The on-write trigger picks it
- * up and runs the full pipeline.
+ * Simulates the webhook a real refund produces by writing it straight to
+ * payments-webhooks/{eventId}; the on-write trigger runs the full pipeline.
  *
  * - Subscription: a Stripe-shaped customer.subscription.deleted (refund +
  *   immediate cancellation), resulting in a subscription-cancelled transition.
@@ -26,11 +25,9 @@ module.exports = {
     const now = Math.floor(timestamp / 1000);
 
     // Look up the Stripe product ID for the plan so resolveProduct() can match.
-    // The order doc is the first source; when there is no order (a seeded paid persona, or
-    // any state where the order is missing) the subscription's own product is the fallback —
-    // without it the plan carries product=null and the pipeline downgrades the user to Basic
-    // mid-refund instead of recording the cancelled paid subscription
-    // ([#216](https://github.com/Omega-JS-Stack/omega/issues/216), the #210 fix on this path).
+    // With no order (a seeded paid persona) the subscription's own product is the fallback:
+    // a plan carrying product=null makes the pipeline downgrade the user to Basic mid-refund
+    // instead of recording the cancelled paid subscription.
     const orderId = subscription?.payment?.orderId;
     let productId = null;
 
@@ -104,11 +101,9 @@ module.exports = {
     const amount = order?.unified?.payment?.price || 0;
     const amountCents = Math.round(amount * 100);
 
-    // Build a Stripe-shaped charge.refunded payload. It carries no subscription
-    // and no invoice — the shape a refunded one-time purchase produces, and what
-    // the webhook parser categorizes as one-time. Its metadata is the metadata a
-    // real charge inherits from the PaymentIntent the checkout created: uid and
-    // orderId ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+    // Build a Stripe-shaped charge.refunded payload. No subscription and no invoice is
+    // what the webhook parser categorizes as one-time, and uid and orderId are the
+    // metadata a real charge gets from its PaymentIntent.
     const chargeObj = {
       id: `_test-ch-${timestamp}`,
       object: 'charge',
@@ -185,11 +180,9 @@ async function writeWebhook({ admin, eventId, uid, eventType, dataObject, event 
       ...event,
     },
     error: null,
-    // The SAME keys the webhook route writes ([../../webhook/post.js]) — the
-    // pipeline's staleness clock reads `metadata.created.timestampUNIX`, so a
-    // synthetic doc spelling it `received` handed the clock nothing and rode a
-    // now-fallback that made every test-processor event look freshly arrived
-    // ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+    // The SAME keys the webhook route writes (../../webhook/post.js): the pipeline's
+    // staleness clock reads `metadata.created.timestampUNIX`, and a doc without it
+    // always looks freshly arrived
     metadata: {
       created: {
         timestamp: nowTs,

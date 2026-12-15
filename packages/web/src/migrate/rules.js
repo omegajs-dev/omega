@@ -40,10 +40,8 @@ const VALID_PAGE_PROPS = [
 // Jekyll page props with NO mechanical equivalent — flagged, never rewritten
 const MANUAL_PAGE_PROPS = ['next', 'previous', 'collection'];
 
-// ---------------------------------------------------------------------------
 // Rule 0 — legacy `uj_`/`uj-`/`site.uj` spellings → the `omega` names
 // (runs first: every later rule matches template-kit's CURRENT tag names)
-// ---------------------------------------------------------------------------
 
 // The context-coupled filters register-liquid installs directly, so they are
 // absent from FILTER_NAMES but are still part of the renamed surface.
@@ -83,10 +81,8 @@ const legacyPrefix = {
   },
 };
 
-// ---------------------------------------------------------------------------
 // Rule 28: retired Jekyll-era filters to their omega_* names (template-kit's table),
 // only in `{{ }}`/`{% %}` spans outside quoted args, as the liquid-lint reads them
-// ---------------------------------------------------------------------------
 const COMPAT_FILTER_PATTERN = new RegExp(`("[^"]*"|'[^']*')|(\\|\\s*)(${Object.keys(COMPAT_REPLACEMENTS).join('|')})\\b`, 'g');
 
 const compatFilters = {
@@ -99,21 +95,10 @@ const compatFilters = {
   },
 };
 
-// ---------------------------------------------------------------------------
-// Rule 27 — the icon TAG → native Font Awesome markup (#619)
-//
-// Icons are not a tag any more, on either side of the rename: authoring is
-// `<i class="fa-solid fa-rocket">`, which the build inlines and the runtime
-// watcher upgrades. So a legacy `{% uj_icon %}` (and an already-half-migrated
-// `{% omega_icon %}`) converts to markup, never to a tag that no longer
-// exists. Runs FIRST — before the uj_→omega_ rename and before the tag-arg
-// hoist, both of which would otherwise treat it as a live tag.
-//
-// The name arg becomes the `fa-<name>` class (a Liquid variable interpolates
-// into it), the positional class arg rides along verbatim, and the weight is
-// always `fa-solid`: the icon lookup falls back to `brands/` for any weight,
-// so a brand name resolves without the converter knowing the icon set.
-// ---------------------------------------------------------------------------
+// Rule 27: the icon TAG → native Font Awesome markup. Runs FIRST, before the
+// uj_→omega_ rename and the tag-arg hoist, which would treat it as a live tag.
+// The weight is always `fa-solid`: the icon lookup falls back to `brands/` for any
+// weight, so a brand name resolves without knowing the icon set.
 const ICON_TAG_PATTERN = /\{%-?\s*(?:uj|omega)_icon\s*([^%]*?)-?%\}/g;
 
 const iconTagMarkup = {
@@ -172,9 +157,7 @@ function quotedValue(arg) {
   return /^(['"]).*\1$/.test(arg) ? arg.slice(1, -1).trim() : null;
 }
 
-// ---------------------------------------------------------------------------
 // Rule 1 — page.resolved.* → resolved.*
-// ---------------------------------------------------------------------------
 const pageResolved = {
   id: 'page-resolved',
   title: '`page.resolved.` → `resolved.`',
@@ -184,9 +167,7 @@ const pageResolved = {
   },
 };
 
-// ---------------------------------------------------------------------------
 // Rule 2 — bracket/hardcoded theme layout values → plain layout names
-// ---------------------------------------------------------------------------
 const bracketLayout = {
   id: 'bracket-layout',
   title: 'bracket theme layout values → plain layout names',
@@ -207,10 +188,8 @@ const bracketLayout = {
   },
 };
 
-// ---------------------------------------------------------------------------
 // Rule 3 — {{ … }} inside quoted template-kit tag args → {% capture %} hoist
 // (upstream Jekyll silently no-ops these — live somiibo ships the bug)
-// ---------------------------------------------------------------------------
 const TK_TAG_NAMES = Object.keys(TAGS);
 
 const tagArgInterpolation = {
@@ -265,10 +244,8 @@ const tagArgInterpolation = {
   },
 };
 
-// ---------------------------------------------------------------------------
 // Rule 4 — forloop.parentloop.* → hoisted {% assign %} after the parent for
 // (LiquidJS has no parentloop — upstream these render empty)
-// ---------------------------------------------------------------------------
 const PARENTLOOP_PROPS = ['index', 'index0', 'first', 'last', 'length', 'rindex', 'rindex0'];
 
 const LOOP_TOKEN = /\{%-?\s*(for\s+\w+\s+in|endfor|raw|endraw|comment|endcomment)\b/g;
@@ -344,11 +321,10 @@ const parentloop = {
 
     if (hoists.size === 0) return { text, edits, findings };
 
-    // Pass 2: emit — insert assigns right after each parent for-line (that
-    // line ends in the parent loop's scope: were an unclosed inner loop open
-    // there, pass 1 flagged the ref instead), and rewrite references with
-    // depth-scoped names (omega_parentloop<depth>_<prop>) so nested hoists
-    // never shadow each other.
+    // Pass 2: insert assigns right after each parent for-line, which ends in the
+    // parent loop's scope (pass 1 flagged the ref where it does not), and rewrite
+    // references with depth-scoped names (omega_parentloop<depth>_<prop>), so
+    // nested hoists never shadow each other.
     const depthByFor = new Map();
     {
       const stack = [];
@@ -385,9 +361,7 @@ const parentloop = {
   },
 };
 
-// ---------------------------------------------------------------------------
 // Rule 5 — strip leading slash from include paths
-// ---------------------------------------------------------------------------
 const includeSlash = {
   id: 'include-slash',
   title: 'strip leading `/` from include paths',
@@ -397,9 +371,7 @@ const includeSlash = {
   },
 };
 
-// ---------------------------------------------------------------------------
 // Rule 7 (before 6) — page.canonical.url → {{ site.url }}{{ page.url }}
-// ---------------------------------------------------------------------------
 const canonicalUrl = {
   id: 'canonical-url',
   title: '`page.canonical.url` → `{{ site.url }}{{ page.url }}`',
@@ -423,22 +395,10 @@ const canonicalUrl = {
   },
 };
 
-// ---------------------------------------------------------------------------
-// Rule 6 — page.<key> Jekyll frontmatter reads → top-level keys
-//
-// The rewrite is SCOPE-AWARE ([#541](https://github.com/Omega-JS-Stack/omega/issues/541)):
-// inside a `{% for %}`/`{% tablerow %}` binding the same name, `<key>` is the
-// LOOP ITEM, so the rename would silently repoint the read — `{% if tag !=
-// page.tag.name %}` inside `{% for tag in … %}` becomes a comparison of the
-// item with itself, an always-true exclude guard on a page that still builds.
-// Those occurrences are skipped and reported; occurrences outside the loop
-// still rewrite.
-//
-// Its own tracker, not rule 4's: that one answers "how deep, on which line"
-// for the parentloop hoist and must NOT count `{% tablerow %}` (a tablerow
-// exposes `tablerowloop`, never `forloop`); this one answers "which NAMES are
-// bound here", where a tablerow shadows exactly like a for.
-// ---------------------------------------------------------------------------
+// Rule 6: page.<key> Jekyll frontmatter reads → top-level keys. SCOPE-AWARE:
+// inside a loop binding the same name, `<key>` is the LOOP ITEM and the rename
+// would silently repoint the read, so that one is reported instead. Its own
+// tracker, not rule 4's, which must NOT count `{% tablerow %}`.
 const SCOPE_TOKEN = /\{%-?\s*(?:for|tablerow)\s+(\w+)\s+in\b|\{%-?\s*(endfor|endtablerow|raw|endraw|comment|endcomment)\b/g;
 
 /**
@@ -505,9 +465,7 @@ const pageProps = {
   },
 };
 
-// ---------------------------------------------------------------------------
 // Rule 9 — flat analytics spellings → providers shape
-// ---------------------------------------------------------------------------
 const analyticsShape = {
   id: 'analytics-shape',
   title: '`site.analytics.<provider>` → `site.analytics.providers.<provider>.id`',
@@ -521,9 +479,7 @@ const analyticsShape = {
   },
 };
 
-// ---------------------------------------------------------------------------
 // Rule 24: config READS → `resolved.config.<section>`
-// ---------------------------------------------------------------------------
 
 // In bodies and frontmatter values: a dead spelling renders an EMPTY STRING, never an
 // error. Two dead spellings: a UJM page's `site.<section>`, and the flat
@@ -542,18 +498,10 @@ function movedRead(read) {
   return CONFIG_SECTIONS.has(read.key) ? `resolved.config.${read.key}` : null;
 }
 
-// ---------------------------------------------------------------------------
-// The SELF-REFERENCE (#671, part 2)
-//
-// A UJM page wrote `meta: { title: "{{ site.meta.title }}" }` to mean "use the
-// site default". Rewritten it becomes `{{ resolved.meta.title }}` — and THIS
-// block is what the meta walk resolves that from, so the page's <title> shipped
-// the literal string `{{ resolved.meta.title }}`. There is nothing to rewrite
-// it to: absence already falls through to the config default, so the read is
-// DROPPED, key and all, with a finding naming the file. Both spellings go —
-// a brand migrated before 0.46.0 is carrying the rewritten shape, and re-running
-// migrate has to repair it rather than call the page done.
-// ---------------------------------------------------------------------------
+// The SELF-REFERENCE: `meta: { title: "{{ site.meta.title }}" }` meant "use the
+// site default", but rewritten it reads the very block it sits in and ships as
+// literal text. Absence already falls through to the default, so the read is
+// DROPPED, key and all, in both the old and the already-rewritten spelling.
 
 /**
  * Split a YAML flow mapping's body on its TOP-LEVEL commas (quotes and nested
@@ -736,11 +684,10 @@ function dropSelfMetaReads(text) {
     }
   }
 
-  // An emptied key is a NULL key, not an absent one — and this engine's
-  // deepMerge lets a null REPLACE the config defaults it was supposed to fall
-  // through to. So every key the drop emptied goes with it, from the deepest
-  // nested one (an `og:` whose only child was a self-read) up to the `meta:`
-  // opener itself — a fixed point, because dropping one empties its parent.
+  // An emptied key is a NULL key, not an absent one, and this engine's deepMerge
+  // lets a null REPLACE the config defaults. So every key the drop emptied goes
+  // with it, up to `meta:` itself: a fixed point, since dropping one empties its
+  // parent.
   for (let changed = true; changed;) {
     changed = false;
     for (let i = 1; i < fenceEnd; i++) {
@@ -774,13 +721,8 @@ const configReads = {
     // moved, and dropping before the rewrite catches BOTH spellings on one path.
     const self = dropSelfMetaReads(text);
 
-    // The census is config-sections.js's, shared with the engine's build guard
-    // (#611): only LIQUID context counts, and fenced code blocks and `{% raw %}`
-    // bodies are display, not markup (#521). Without that this rule turned
-    // `https://site.company.com/x` into `resolved.config.company.com` and
-    // rewrote the legacy spelling inside a page's own documentation of it —
-    // both found by the blind-verifier walk (2026-08-25).
-    //
+    // The census is config-sections.js's, shared with the engine's build guard:
+    // a naive scan would turn `https://site.company.com/x` into a config read.
     // Splice from the END so every earlier offset stays valid.
     const reads = templateReads(self.text).filter((read) => movedRead(read) !== null);
     if (!reads.length) {
@@ -822,17 +764,10 @@ const configReads = {
 // Rule 8 (Jekyll defaults/collections → targets.web) lives in config-convert.js
 // — it moves config, not template text.
 
-// ---------------------------------------------------------------------------
-// Rules 10–15 — the WM → @omega.js/client rename surface
-// ([#248](https://github.com/Omega-JS-Stack/omega/issues/248))
-//
-// Every UJM consumer carries it (~40 sites in one brand). The markup pair is
-// the dangerous half: nothing fails at BUILD time, the bindings and the
-// sign-out button simply go dead at runtime. The markup rule therefore runs
-// over templates AND consumer JS (a querySelector spells the same class); the
-// import rules are JS-only (JS_RULES) and the frontmatter/include rules
-// template-only.
-// ---------------------------------------------------------------------------
+// Rules 10 to 15: the WM → @omega.js/client rename surface. The markup pair is the
+// dangerous half: nothing fails at BUILD time, the bindings and the sign-out
+// button go dead at runtime. So it runs over templates AND consumer JS, where a
+// querySelector spells the same class.
 
 // Rule 10 — the client-runtime markup hooks, renamed with the runtime (#16)
 const CLIENT_MARKUP = {
@@ -863,13 +798,9 @@ const clientMarkup = {
   },
 };
 
-// ---------------------------------------------------------------------------
-// Rule 11 — the client block's frontmatter key names: `web_manager:` →
-// `client:` (#1: it configures @omega.js/client, and there is no dual-read) and
-// its `cookieConsent:` sub-key → `consent:` (#383: the banner became a real
-// consent gate, and a page that disabled the old name would silently stop
-// disabling anything)
-// ---------------------------------------------------------------------------
+// Rule 11: the client block's frontmatter key names, `web_manager:` → `client:`
+// and its `cookieConsent:` sub-key → `consent:`. There is no dual-read: a page
+// that disabled the old name would silently stop disabling anything.
 const clientFrontmatter = {
   id: 'client-frontmatter',
   title: 'frontmatter `web_manager:` → `client:`, `cookieConsent:` → `consent:`',
@@ -895,10 +826,8 @@ const clientFrontmatter = {
   },
 };
 
-// ---------------------------------------------------------------------------
 // Rule 12 — theme-prefixed include paths → the plain layered path
 // (runs AFTER include-slash, which owns the leading `/`)
-// ---------------------------------------------------------------------------
 const includeThemePath = {
   id: 'include-theme-path',
   title: '`{% include themes/<id>/… %}` → the layered include path',
@@ -912,10 +841,8 @@ const includeThemePath = {
   },
 };
 
-// ---------------------------------------------------------------------------
 // Rule 13: the web-manager singleton is `omega`, web's ONE instance at
 // `@omega.js/web/runtime` (the client exports only the class); subpaths stay the client's
-// ---------------------------------------------------------------------------
 const clientImport = {
   id: 'client-import',
   title: "`'web-manager'` → `'@omega.js/web/runtime'` (subpaths → `@omega.js/client/…`); the `webManager` singleton → `omega`",
@@ -933,27 +860,10 @@ const clientImport = {
   },
 };
 
-// ---------------------------------------------------------------------------
-// Rule 14 — the `__main_assets__/js/libs/*` runtime libs
-//
-// form-manager MOVED (same class, new home). authorized-fetch did not: its
-// successor is the singleton's own `omega.request()`, so the import line goes
-// and the calls are renamed — but the OPTIONS are the client's, not
-// wonderful-fetch's, so every rewritten call is reported for review.
-//
-// The rename alone shipped two dead shapes with no error at all
-// ([#594](https://github.com/Omega-JS-Stack/omega/issues/594)), so the rewrite
-// carries them too:
-//   - `response: 'json'` — @omega.js/client parses by content type and RETURNS
-//     the body, so the option means nothing. Dropped from the rewritten call.
-//   - `err.status` — the HTTP status lives on `error.code`
-//     (packages/client/src/modules/request.js), so `if (err.status === 429)`
-//     compared `undefined` and the whole rate-limit branch went dark. Every
-//     `.status` read on a CAUGHT error in a rewritten file becomes `.code`.
-// What is not mechanically rewritable is named at its line instead: a
-// non-json `response`, options behind an identifier, a `.status` read on
-// something that is not a catch binding.
-// ---------------------------------------------------------------------------
+// Rule 14: the `__main_assets__/js/libs/*` runtime libs. form-manager moved;
+// authorized-fetch became `omega.request()`, with two shapes that die silently:
+// `response: 'json'` means nothing (the body IS the return) and is dropped, and a
+// caught error's `.status` becomes `.code`. The rest is named at its line.
 const FORM_MANAGER_SPECIFIER = /(["'])__main_assets__\/js\/libs\/form-manager\.js\1/g;
 const AUTHORIZED_FETCH_IMPORT = /^\s*import\s+[\w{},\s*]+\s+from\s+["']__main_assets__\/js\/libs\/authorized-fetch\.js["'];?\s*$/;
 const CLIENT_DEFAULT_IMPORT = /import\s+omega\s+from\s+["']@omega\.js\/web\/runtime["']/;
@@ -1217,25 +1127,10 @@ const clientLibs = {
   },
 };
 
-// ---------------------------------------------------------------------------
-// Rule 21 — Kramdown inline attribute lists
-// ([#565](https://github.com/Omega-JS-Stack/omega/issues/565))
-//
-// UJM page bodies wear IALs (`[Get your API key](/account){: .btn .btn-lg }`)
-// because Jekyll renders markdown with Kramdown. `@omega.js/web` renders it
-// with bare markdown-it, so the link ships UNSTYLED and the `{: … }` PRINTS on
-// the page. The framework stays plugin-free (Ian's ruling 2026-08-21: no
-// standing compat machinery in framework runs), so the conversion is here,
-// once: a class-only IAL on a link IS an anchor with that class list.
-//
-// MARKDOWN FILES ONLY. An `.html` page was never markdown-rendered — under
-// Jekyll too its `[text](url){: … }` was literal text — so rewriting it there
-// would invent a link the legacy page never had.
-//
-// Anything else wearing an IAL (a block-level one under a heading, a link IAL
-// carrying an id or an attribute) is reported: markdown-it prints all of them,
-// and their targets are not one mechanical shape.
-// ---------------------------------------------------------------------------
+// Rule 21: Kramdown inline attribute lists, which bare markdown-it PRINTS on the
+// page. A class-only list on a link becomes an anchor with those classes; any
+// other shape is reported. MARKDOWN FILES ONLY: an `.html` page was never
+// markdown-rendered, so rewriting there would invent a link.
 const MARKDOWN_FILE = /\.(?:md|markdown)$/i;
 const CLASS_ONLY_LINK_IAL = /\[([^\]\n]*)\]\((\S+)\)\{:\s*((?:\.[\w-]+\s*)+)\}/g;
 const SURVIVING_IAL = /\{:(?:\s|[.#])/;
@@ -1266,23 +1161,10 @@ const markdownIal = {
   },
 };
 
-// ---------------------------------------------------------------------------
-// Rule 20 — the retired `modules/adunits/*` includes
-// ([#559](https://github.com/Omega-JS-Stack/omega/issues/559))
-//
-// The ads rebuild (docs/web/ads-system.md) retired the UJM adunit includes for
-// ONE section, `verts/unit`, whose fallback ladder covers what adsense.html
-// and promo-server.html did separately. An include the engine cannot resolve
-// renders nothing and fails nothing, so a ported page loses its ad unit
-// silently.
-//
-// Only adsense.html maps mechanically: `type` carries, and UJM's `vert-size`
-// (named around Liquid's built-in `size` filter) IS the section's `size`.
-// Values pass through verbatim — a section tag's inline args are Liquid
-// expressions, and its strings liquify at the call site.
-//
-// Runs AFTER include-slash, which owns the leading `/`.
-// ---------------------------------------------------------------------------
+// Rule 20: the retired `modules/adunits/*` includes → the `verts/unit` section
+// (docs/web/ads-system.md). An include the engine cannot resolve renders nothing
+// and fails nothing, so a ported page loses its ad silently. Only adsense.html
+// maps mechanically. Runs AFTER include-slash, which owns the leading `/`.
 const ADUNIT_INCLUDE = /\{%(-?)\s*include(?:_cached)?\s+modules\/adunits\/([\w-]+)\.html([^%]*?)(-?)%\}/g;
 const INCLUDE_ARG = /([\w-]+)\s*=\s*("[^"]*"|'[^']*'|\S+)/g;
 const ADUNIT_ARGS = { type: 'type', 'vert-size': 'size' };
@@ -1328,10 +1210,8 @@ const adunitSection = {
   },
 };
 
-// ---------------------------------------------------------------------------
 // Rule 19: the UJM library bag has no successor (its page features are web
 // runtime properties), so every surviving `.uj(` is a loud hand-port note
-// ---------------------------------------------------------------------------
 const UJ_SURVIVOR = /\.uj\(/;
 const UJ_NOTE = '`.uj(` survives and no OMEGA runtime has a `uj()`, so this call is a runtime TypeError. '
   + 'Port what it used by hand: the page features are properties of the web runtime instance (`omega.exitPopup.show()` for the exit popup)';
@@ -1346,11 +1226,9 @@ const ujLibrary = {
   },
 };
 
-// ---------------------------------------------------------------------------
-// Rule 15 — the service-worker entry's framework import
-// (only the /service-worker subpath: the bare `ultimate-jekyll-manager` import
-// is the asset layer's main.js, owned by consumer-assets.js)
-// ---------------------------------------------------------------------------
+// Rule 15: the service-worker entry's framework import, only the /service-worker
+// subpath: the bare `ultimate-jekyll-manager` import is the asset layer's main.js,
+// owned by consumer-assets.js.
 const serviceWorkerImport = {
   id: 'service-worker-import',
   title: "`'ultimate-jekyll-manager/service-worker'` → `'@omega.js/web/service-worker'`",
@@ -1364,25 +1242,10 @@ const serviceWorkerImport = {
   },
 };
 
-// ---------------------------------------------------------------------------
-// Rule 16 — the legacy classy gradient utilities → the v2 dotgrid hero
-// ([#296](https://github.com/Omega-JS-Stack/omega/issues/296))
-//
-// UJM-era heroes wear `.gradient-animated` (a 5s shimmer over the gradient
-// background) and `.gradient-grain` (a ::before noise overlay). Classy v2
-// ships NEITHER — its binding constraint is zero gradients (classy-v2
-// DIRECTION.md) — so those classes silently do nothing on a ported page.
-// The conversion is once, here: v2's Marketing DNA puts a "subtle dotted grid
-// (masked)" behind every hero, and that is `.omega-dotgrid`
-// (themes/classy/css/base/_utilities.scss) — the same shape the grain had, a
-// masked ::before backdrop with the content lifted above it. The animated
-// half becomes the dotgrid's LIVE canvas, opted in per element with
-// `data-omega-dotfield` exactly as every packaged hero authors the pair. Both
-// classes on one element collapse to ONE `omega-dotgrid`.
-//
-// `.bg-gradient-*` is NOT in scope: v2 deliberately keeps those names,
-// neutralized to flat token paint for straggler markup.
-// ---------------------------------------------------------------------------
+// Rule 16: the legacy classy gradient utilities, which do nothing under v2, → one
+// `omega-dotgrid`; the animated one also opts in the live canvas with
+// `data-omega-dotfield`. `.bg-gradient-*` is NOT in scope: v2 keeps those names
+// on purpose, as flat token paint for straggler markup.
 const LEGACY_GRADIENT_CLASSES = /(?<![\w-])gradient-(?:animated|grain)(?![\w-])/g;
 const GRADIENT_ANIMATED = /(?<![\w-])gradient-animated(?![\w-])/;
 const DOTGRID_CLASS = /(?<![\w-])omega-dotgrid(?![\w-])/;
@@ -1430,20 +1293,10 @@ const gradientUtilities = {
   },
 };
 
-// ---------------------------------------------------------------------------
-// Rule 17 — the dead `asset_path` frontmatter key
-// ([#470](https://github.com/Omega-JS-Stack/omega/issues/470))
-//
-// UJM pages used it to borrow another page's module (agents/new.md carrying
-// `asset_path: dashboard/agents/edit`). Page assets now resolve by URL ALONE
-// (spec §7), so the key is inert: the page renders and ships with no js/css.
-// Nothing is rewritten — the successor is a FILE the porter adds, so this is a
-// finding that names the key and the idiom, never a generic ignored-key note.
-//
-// The successor named FIRST is the `[name]` wildcard family file, because the
-// key's real job was a FAMILY of URLs sharing one module — the re-exporting
-// index.js is the one-off escape hatch, second (#470 amendment).
-// ---------------------------------------------------------------------------
+// Rule 17: the dead `asset_path` frontmatter key. Page assets resolve by URL
+// ALONE, so the page ships with no js/css. Reported, never rewritten: the
+// successor is a FILE the porter adds, a `[name]` wildcard family file first and
+// a re-exporting index.js for the one-off.
 const ASSET_PATH_KEY = /^asset_path\s*:/;
 
 const assetPath = {
@@ -1471,20 +1324,10 @@ const assetPath = {
   },
 };
 
-// ---------------------------------------------------------------------------
-// Rule 18 — the UJM → OMEGA section-arg renames
-// ([#545](https://github.com/Omega-JS-Stack/omega/issues/545))
-//
-// Three section args were spelled differently in UJM, and section-arg
-// validation is warn-only: a migrated page keeps the old key, the section
-// never reads it, and the eyebrow / CTA sub line / CTA button simply vanish.
-// Deterministic one-liners, so they belong in the table exactly like the
-// client-runtime renames (#248).
-//
-// Scoped to the leading `---` fence's TOP-LEVEL section blocks and to their
-// DIRECT children: a UJM pricing plan's `tagline:` is a plan's tagline, and
-// `hero.demo.options.button` is the demo lane's own button.
-// ---------------------------------------------------------------------------
+// Rule 18: the UJM → OMEGA section-arg renames. Section-arg validation is
+// warn-only, so under the old key the copy simply vanishes. Scoped to the leading
+// fence's TOP-LEVEL section blocks and their DIRECT children: a pricing plan's
+// `tagline:` and `hero.demo.options.button` are other things.
 const SECTION_ARGS = {
   hero: { tagline: 'badge.text' },
   cta: { description: 'subheadline', button: 'primary_button' },
@@ -1589,21 +1432,10 @@ const sectionArgs = {
   },
 };
 
-// ---------------------------------------------------------------------------
-// Rule 22 — the hero's silently-dropped secondary button
-// ([#579](https://github.com/Omega-JS-Stack/omega/issues/579))
-//
-// `marketing/hero` defaults `secondary_button.enabled: false` (the button is
-// opt-in per its section.json5, and that default STAYS — a theme's own heroes
-// depend on it). A UJM page never authored an `enabled` key: writing the block
-// WAS the opt-in. So a migrated page keeps every button arg, builds clean,
-// looks right — and has no second CTA. Migrate answers the question the legacy
-// page answered by existing, and the report says it did.
-//
-// Scoped like rule 18: a top-level `hero:` block's DIRECT child. `cta`'s
-// secondary button has no such default (it renders whenever it is set), so it
-// is deliberately not here.
-// ---------------------------------------------------------------------------
+// Rule 22: the hero's silently-dropped secondary button. `marketing/hero`
+// defaults `secondary_button.enabled: false`, while on a UJM page writing the
+// block WAS the opt-in. Scoped like rule 18. `cta`'s secondary button renders
+// whenever it is set, so it is deliberately not here.
 const heroSecondaryButton = {
   id: 'hero-secondary-button',
   title: '`hero.secondary_button` without `enabled` → `enabled: true`',
@@ -1645,17 +1477,10 @@ const heroSecondaryButton = {
   },
 };
 
-// ---------------------------------------------------------------------------
-// Rule 23 — bare config sections in frontmatter → under a `config:` parent
-// (#607). A UJM-era page restated omega.json5 keys bare (`theme:`, `client:`,
-// `inbound:`), which merged into the same flat tree the config seeded and let
-// the two namespaces drift. The page lane is `config:` now and the build
-// ERRORS on a bare config section — so this rule is what carries a legacy page
-// across. Page machinery (`meta:`, `schema:`) is not config and stays put.
-//
-// Runs LAST with the other inserting rules: it re-indents whole blocks, so
-// every line-numbered finding above it reports the pre-rewrite line.
-// ---------------------------------------------------------------------------
+// Rule 23: bare config sections in frontmatter → under a `config:` parent, since
+// the build ERRORS on a bare one. Page machinery (`meta:`, `schema:`) is not
+// config and stays put. Runs LAST with the other inserting rules: it re-indents
+// whole blocks, so findings above it report the pre-rewrite line.
 const configParent = {
   id: 'config-parent',
   title: 'bare config sections in frontmatter → under `config:`',
@@ -1664,11 +1489,9 @@ const configParent = {
     const fenceEnd = lines[0] === '---' ? lines.indexOf('---', 1) : -1;
     if (fenceEnd < 0) return { text, edits: [], findings: [] };
 
-    // Split the frontmatter into top-level blocks: an unindented `key:` opens
-    // one and everything under it (indented lines, blanks) rides along until
-    // the next unindented line. A comment ABOVE a key belongs to that key —
-    // it is the note explaining the block, and moving the block without it
-    // would strand the note over a `config:` line it never described.
+    // Split the frontmatter into top-level blocks, each opened by an unindented
+    // `key:`. A comment ABOVE a key belongs to that key: moving the block without
+    // it would strand the note over a `config:` line it never described.
     const blocks = [];
     let current = null;
     let lead = [];
@@ -1730,20 +1553,10 @@ const configParent = {
   },
 };
 
-// ---------------------------------------------------------------------------
-// Rule 25 — the UJM `random_id` global → an `omega_random` assign
-// ([#595](https://github.com/Omega-JS-Stack/omega/issues/595))
-//
-// UJM handed every render a fresh `random_id`, and consumer includes scoped
-// repeated markup with it (`id="tool-faq-{{ random_id }}"`). OMEGA has no such
-// global, so the read renders EMPTY and every accordion on the page shares one
-// container id — silently. `omega_random` is the successor, and the idiom is
-// one assign at the top of the file, which the reads then keep spelling
-// exactly as they did.
-//
-// Runs LAST: it inserts a line at the top, so every line-numbered edit and
-// finding above it reports the pre-insert line.
-// ---------------------------------------------------------------------------
+// Rule 25: the UJM `random_id` global → one `omega_random` assign at the top of the
+// file. OMEGA has no such global, so the bare read renders EMPTY and every
+// accordion on the page silently shares one container id. Runs LAST: it inserts a
+// line at the top, so findings above it report the pre-insert line.
 const randomIdGlobal = {
   id: 'random-id',
   title: '`{{ random_id }}` (the UJM per-render global) → `{% assign random_id = 100 | omega_random %}`',
@@ -1822,12 +1635,10 @@ const JS_RULES = [
   serviceWorkerImport, // 15
 ];
 
-// The section-descriptor table (src/**/*.json — bindings and classes declared
-// as DATA, not markup). Only the rules whose subject is a LITERAL TOKEN belong
-// here: the page-props, include and frontmatter rules answer to template text,
-// and a `page.`-looking string in a descriptor is a JSON value, not a Jekyll
-// read. A `{{ … }}` binding is the exception — the descriptor emits it into the
-// page, so it is a read like any other (nav.json's logo text is the case).
+// The section-descriptor table (src/**/*.json, bindings declared as DATA). Only
+// rules whose subject is a LITERAL TOKEN belong here: a `page.`-looking string in
+// a descriptor is a JSON value, not a Jekyll read. A `{{ … }}` binding is emitted
+// into the page, so that one is a read like any other.
 const JSON_RULES = [
   clientMarkup,        // 10 — the same class/attribute names, spelled in a descriptor
   configReads,         // 24 — a binding that emits config renders empty too (#611)

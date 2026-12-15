@@ -5,30 +5,18 @@
  * like desktop main does.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
-require('../lib/setup.js');
+const { describe, test, before } = require('@omega.js/devkit/test');
 const path = require('path');
-const { createOmega, clearStorage, disposeOmega } = require('../lib/helpers.js');
-
-const beforeEachHook = clearStorage;
 
 const DIST_PATH = path.join(__dirname, '..', '..', 'dist', 'modules', 'icon-core.js');
 
 describe('icon-core', () => {
-  before(() => createOmega());
-  after(() => disposeOmega());
-
   {
     let core;
 
-    let beforeHookRun;
-    const beforeHook = () => (beforeHookRun ||= Promise.resolve().then(() => (() => {
-      core = require(DIST_PATH);
-    })()));
+    before(() => { core = require(DIST_PATH); });
 
     test('icon-core > validates names as lowercase slugs and styles by path-safe shape', async () => {
-      await beforeHook();
-      await beforeEachHook();
       assert.strictEqual(core.isValidIconName('magnifying-glass'), true);
       assert.strictEqual(core.isValidIconName('Play'), false);
       assert.strictEqual(core.isValidIconName('../../etc/passwd'), false);
@@ -49,8 +37,6 @@ describe('icon-core', () => {
     });
 
     test('icon-core > prefers Pro over free in the package order', async () => {
-      await beforeHook();
-      await beforeEachHook();
       assert.deepStrictEqual(core.PACKAGES, [
         '@fortawesome/fontawesome-pro',
         '@fortawesome/fontawesome-free',
@@ -58,8 +44,6 @@ describe('icon-core', () => {
     });
 
     test('icon-core > parses fa-* class lists the way Font Awesome does (family × weight)', async () => {
-      await beforeHook();
-      await beforeEachHook();
       const parse = (classes) => core.parseIconClasses(classes.split(' '));
 
       assert.deepStrictEqual(parse('fa-solid fa-play me-2'), { name: 'play', style: 'solid' });
@@ -78,8 +62,6 @@ describe('icon-core', () => {
     });
 
     test('icon-core > country flags are the second namespace, on the same lookup', async () => {
-      await beforeHook();
-      await beforeEachHook();
       const parse = (classes) => core.parseIconClasses(classes.split(' '));
 
       assert.deepStrictEqual(parse('omega-flag omega-flag-us'), { name: 'us', style: 'flags' });
@@ -91,8 +73,6 @@ describe('icon-core', () => {
     });
 
     test('icon-core > every size class the shared sheet ships parses as a modifier, not a name', async () => {
-      await beforeHook();
-      await beforeEachHook();
       const parse = (classes) => core.parseIconClasses(classes.split(' '));
 
       // The literal roster of web's icon sheet $fa-sizes map, pinned from the sheet
@@ -108,15 +88,11 @@ describe('icon-core', () => {
     });
 
     test('icon-core > candidate order is requested style first, then the brands fallback', async () => {
-      await beforeHook();
-      await beforeEachHook();
       assert.deepStrictEqual(core.candidateRelPaths('apple', 'solid'), ['solid/apple.svg', 'brands/apple.svg']);
       assert.deepStrictEqual(core.candidateRelPaths('github', 'brands'), ['brands/github.svg']);
     });
 
     test('icon-core > injects the full root attribute set, each only when absent', async () => {
-      await beforeHook();
-      await beforeEachHook();
       const raw = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><path d="M0 0"/></svg>';
       const out = core.injectSvgAttributes(raw);
       assert.ok(out.includes('width="1em"'));
@@ -136,8 +112,6 @@ describe('icon-core', () => {
     });
 
     test('icon-core > strips every comment from the SVG it prepares', async () => {
-      await beforeHook();
-      await beforeEachHook();
       // Font Awesome ships its license comment inside every glyph. Injected verbatim,
       // its `-->` ENDS any surrounding HTML comment, so an icon inside a commented-out
       // block renders the whole dead block. Attribution lives on in the emitted
@@ -149,8 +123,6 @@ describe('icon-core', () => {
     });
 
     test('icon-core > builds the alias map from icon-families metadata', async () => {
-      await beforeHook();
-      await beforeEachHook();
       const map = core.buildAliasMap({
         'magnifying-glass': { aliases: { names: ['search'] } },
         'address-card': { aliases: { names: ['contact-card', 'vcard'] } },

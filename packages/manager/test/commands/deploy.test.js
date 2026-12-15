@@ -5,7 +5,7 @@
  * forwarding, filtering, and the stop-on-failure bail are asserted from what
  * actually got spawned.
  */
-const { describe, test, after, mkTmp, withEnv, applyEnv, captureConsole, stubModule } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv, applyEnv, captureConsole, stubModule } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -41,7 +41,7 @@ const composes = [];
 // Every brand takes the ONE lane now, so every case here runs a delivery
 // and the delivery resolves a token: the fixture's, never the machine's `gh`
 // session.
-after(applyEnv({ GH_TOKEN: 'fixture-token' }));
+applyEnv({ GH_TOKEN: 'fixture-token' });
 
 // Recorded in the call log too, so WHEN a delivery happened is asserted in the
 // same sequence the spawns are: every target's scaffold composes its workflow
@@ -96,7 +96,7 @@ stubModule(devkitDeployPath, {
 
 // The machine registry is per-machine state: this file's fixtures write into a
 // temp home, never the developer's ~/.omega.
-require('@omega.js/devkit/test/temp-home');
+require('../lib/machine-floor.js');
 
 const deployCommand = require('../../src/commands/deploy.js');
 const { selectTargets, buildForwardedFlags } = deployCommand;
@@ -566,7 +566,7 @@ describe('deploy-command', () => {
 `);
 
     // The machine stating what a developer's terminal states.
-    await withEnv({ OMEGA_ENVIRONMENT: 'development' }, () => runDeployCommand(brand));
+    await runDeployCommand(brand, { env: ownEnv({ OMEGA_ENVIRONMENT: 'development' }) });
 
     assert.strictEqual(pushes[0].owner, 'Prod-Org', 'the push goes to the production org');
     assert.strictEqual(composes[0].owner, 'Prod-Org', 'and the composed workflows to the same repo');
@@ -760,5 +760,11 @@ describe('deploy-command', () => {
       platforms: 'mac,win',
     });
     assert.deepStrictEqual(flags, ['--dry-run', '--no-secrets', '--platforms=mac,win']);
+  });
+
+  test('buildForwardedFlags: the run\'s env never reaches a target\'s command line', () => {
+    const flags = buildForwardedFlags({ _: ['deploy'], env: { STRIPE_SECRET_KEY: 'fixture-secret' }, platforms: 'mac' });
+
+    assert.deepStrictEqual(flags, ['--platforms=mac']);
   });
 });

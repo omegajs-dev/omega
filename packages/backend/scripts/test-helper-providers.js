@@ -1,29 +1,15 @@
 #!/usr/bin/env node
 
 /**
- * Test Helper — direct provider lookups + removals via API
- *
- * Lets the live-test checklist verify SendGrid + Beehiiv state without
- * clicking around in dashboards. Reuses the same provider helpers that
- * @omega.js/backend uses in production (findContact / removeContact).
- *
- * Usage (run from a backend target's dir; <omega> is this monorepo's root):
+ * Test helper: look a contact up in SendGrid and Beehiiv, or remove it from both,
+ * through the provider helpers production uses. Run it from the consumer's functions
+ * directory, which holds the `.env`, `config/omega.json5` and `service-account.json` it reads.
  *
  *   node <omega>/packages/backend/scripts/test-helper-providers.js find  user@example.com
  *   node <omega>/packages/backend/scripts/test-helper-providers.js purge user@example.com
  *
- * Or symlink: `ln -s <omega>/packages/backend/scripts/test-helper-providers.js ./prov`
- * then: `node ./prov find user@example.com`
- *
- * - find:  prints whether the contact exists in SendGrid + Beehiiv (and the data shape).
- * - purge: removes the contact from BOTH providers (idempotent; safe if absent).
- *
- * The script picks up:
- *   - SENDGRID_API_KEY, BEEHIIV_API_KEY from <cwd>/.env (functions/.env)
- *   - marketing.campaigns.providers.sendgrid.listId, marketing.newsletter.providers.beehiiv.publicationId from <cwd>/config/omega.json5 (targets.backend.marketing)
- *   - service-account from <cwd>/service-account.json
- *
- * Exit codes: 0 ok, 1 usage error, 2 provider error.
+ * `purge` is safe when the contact is absent.
+ * Exit codes: 0 ok, 1 usage or setup error, 2 boot or unexpected error.
  */
 
 const path = require('path');

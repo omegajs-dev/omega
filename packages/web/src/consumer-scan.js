@@ -78,13 +78,10 @@ function servedUrl(url) {
 }
 
 /**
- * Find the URLs more than one file ships. Two shapes:
- *   - consumer vs consumer: two pages of the brand's own pages/ claiming one
- *     served URL, whichever spelling each used.
- *   - consumer vs framework: a consumer page landing on a default/showcase
- *     page's served URL WITHOUT suppressing it. Suppression (an exact
- *     permalink match) is the intended override and is never a collision — it
- *     is the only reason a framework page steps aside.
+ * Find the URLs more than one file ships: two consumer pages claiming one
+ * served URL, or a consumer page landing on a framework page's served URL
+ * WITHOUT suppressing it. Suppression (an exact permalink match) is the intended
+ * override and never a collision.
  * @param {object} input
  * @param {Array<{ label: string, url: string }>} input.pages - the consumer's pages
  * @param {Array<{ label: string, url: string }>} input.framework - the default/showcase pages that render

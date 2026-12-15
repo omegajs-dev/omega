@@ -1,142 +1,104 @@
 /**
- * GitHub operations for the seo service, over the `gh` CLI. Kept separate
- * from the github service's GitHubAPI class because parasite repos need a
- * per-item auth model: every method takes an optional token (the content
- * item's author identity — a GH_TOKEN env override for that one call),
- * falling back to the default `gh` auth. Tests fake this surface
- * method-for-method via context.seoApi.
+ * GitHub operations for the seo service, over devkit's `gh` (an argv array,
+ * never a shell). Kept separate from the repo service's client because parasite
+ * repos need a per-item auth model: every method takes an optional token (the
+ * content item's author identity, a GH_TOKEN override for that one call),
+ * falling back to the default `gh` auth.
+ * Tests fake this surface method for method via context.seoApi.
  */
-const { execSync } = require('node:child_process');
+const { gh, ghJson, isNotFound } = require('@omega.js/devkit/github-repo');
 
 /**
- * Build execSync options with an optional GH_TOKEN override.
+ * The GitHub surface the seo service's step calls.
+ *
+ * @param {object} [options]
+ * @param {object} [options.env] - The environment `gh` runs in (default `process.env`)
+ * @returns {object} The methods below
  */
-function ghOptions(token) {
-  const opts = { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] };
+function createSeoApi({ env = process.env } = {}) {
+  const optionsFor = (token) => ({ env: token ? { ...env, GH_TOKEN: token } : env });
 
-  if (token) {
-    opts.env = { ...process.env, GH_TOKEN: token };
-  }
+  const read = (endpoint, token) => ghJson(['api', endpoint], optionsFor(token));
 
-  return opts;
-}
-
-function gh(args, token, input) {
-  const opts = ghOptions(token);
-  if (input !== undefined) {
-    opts.input = input;
-  }
-  try {
-    return execSync(`gh ${args}`, opts).trim();
-  } catch (error) {
-    const stderr = error.stderr?.toString() || error.message;
-    throw new Error(`gh command failed: ${stderr.trim()}`);
-  }
-}
-
-function ghJson(args, token, input) {
-  const result = gh(args, token, input);
-  return result ? JSON.parse(result) : null;
-}
-
-/**
- * Escape a string for use inside double quotes in a shell command.
- */
-function shellEscape(str) {
-  return str.replace(/"/g, '\\"').replace(/`/g, '\\`').replace(/\$/g, '\\$');
-}
-
-/** Repo details, or null when it doesn't exist. */
-function getRepo(slug, token) {
-  try {
-    return ghJson(`api repos/${slug}`, token);
-  } catch (error) {
-    if (error.message.includes('404')) {
-      return null;
+  const readOrNull = (endpoint, token) => {
+    try {
+      return read(endpoint, token);
+    } catch (error) {
+      if (isNotFound(error)) return null;
+      throw error;
     }
-    throw error;
-  }
+  };
+
+  const write = (endpoint, method, body, token) => ghJson(
+    ['api', endpoint, '-X', method, '--input', '-'],
+    { ...optionsFor(token), input: JSON.stringify(body) },
+  );
+
+  return {
+    /** Repo details, or null when it doesn't exist. */
+    getRepo(slug, token) {
+      return readOrNull(`repos/${slug}`, token);
+    },
+
+    /** Create a public repo with an auto-init README. */
+    createRepo(slug, description, token) {
+      gh(['repo', 'create', slug, '--public', '--add-readme', ...(description ? ['--description', description] : [])], optionsFor(token));
+    },
+
+    /** Flat file tree of the main branch ([{ path, type }]); [] when unreadable (e.g. empty repo). */
+    getTree(slug, token) {
+      try {
+        return read(`repos/${slug}/git/trees/main?recursive=1`, token)?.tree || [];
+      } catch {
+        return [];
+      }
+    },
+
+    /** Contents-API file record ({ content: base64, sha }), or null when absent. */
+    getContents(slug, path, token) {
+      return readOrNull(`repos/${slug}/contents/${path}`, token);
+    },
+
+    /** Create/update a file via the Contents API (body: message, content, sha?, author?, committer?). */
+    putContents(slug, path, body, token) {
+      return write(`repos/${slug}/contents/${path}`, 'PUT', body, token);
+    },
+
+    /** Delete a file via the Contents API (body: message, sha, author?, committer?). */
+    deleteContents(slug, path, body, token) {
+      return write(`repos/${slug}/contents/${path}`, 'DELETE', body, token);
+    },
+
+    /** PATCH repo settings from a JSON body (description, homepage, ...). */
+    patchRepo(slug, fields, token) {
+      return write(`repos/${slug}`, 'PATCH', fields, token);
+    },
+
+    /** Current topic names. */
+    getTopics(slug, token) {
+      return read(`repos/${slug}/topics`, token)?.names || [];
+    },
+
+    /** Replace the topic set. */
+    putTopics(slug, names, token) {
+      return write(`repos/${slug}/topics`, 'PUT', { names }, token);
+    },
+
+    /** Whether the authenticated (token) user has starred the repo. */
+    isStarred(slug, token) {
+      try {
+        gh(['api', `user/starred/${slug}`, '-X', 'GET'], optionsFor(token));
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
+    /** Star the repo as the authenticated (token) user. */
+    starRepo(slug, token) {
+      gh(['api', `user/starred/${slug}`, '-X', 'PUT'], optionsFor(token));
+    },
+  };
 }
 
-/** Create a public repo with an auto-init README. */
-function createRepo(slug, description, token) {
-  const desc = description ? ` --description "${shellEscape(description)}"` : '';
-  gh(`repo create ${slug} --public --add-readme${desc}`, token);
-}
-
-/** Flat file tree of the main branch ([{ path, type }]); [] when unreadable (e.g. empty repo). */
-function getTree(slug, token) {
-  try {
-    const tree = ghJson(`api repos/${slug}/git/trees/main?recursive=1`, token);
-    return tree?.tree || [];
-  } catch {
-    return [];
-  }
-}
-
-/** Contents-API file record ({ content: base64, sha }), or null when absent. */
-function getContents(slug, path, token) {
-  try {
-    return ghJson(`api repos/${slug}/contents/${path}`, token);
-  } catch (error) {
-    if (error.message.includes('404')) {
-      return null;
-    }
-    throw error;
-  }
-}
-
-/** Create/update a file via the Contents API (body: message, content, sha?, author?, committer?). */
-function putContents(slug, path, body, token) {
-  return ghJson(`api repos/${slug}/contents/${path} -X PUT --input -`, token, JSON.stringify(body));
-}
-
-/** Delete a file via the Contents API (body: message, sha, author?, committer?). */
-function deleteContents(slug, path, body, token) {
-  return ghJson(`api repos/${slug}/contents/${path} -X DELETE --input -`, token, JSON.stringify(body));
-}
-
-/** PATCH repo settings from a JSON body (description, homepage, ...). */
-function patchRepo(slug, fields, token) {
-  return ghJson(`api repos/${slug} -X PATCH --input -`, token, JSON.stringify(fields));
-}
-
-/** Current topic names. */
-function getTopics(slug, token) {
-  const result = ghJson(`api repos/${slug}/topics`, token);
-  return result?.names || [];
-}
-
-/** Replace the topic set. */
-function putTopics(slug, names, token) {
-  return ghJson(`api repos/${slug}/topics -X PUT --input -`, token, JSON.stringify({ names }));
-}
-
-/** Whether the authenticated (token) user has starred the repo. */
-function isStarred(slug, token) {
-  try {
-    gh(`api user/starred/${slug} -X GET`, token);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** Star the repo as the authenticated (token) user. */
-function starRepo(slug, token) {
-  gh(`api user/starred/${slug} -X PUT`, token);
-}
-
-module.exports = {
-  getRepo,
-  createRepo,
-  getTree,
-  getContents,
-  putContents,
-  deleteContents,
-  patchRepo,
-  getTopics,
-  putTopics,
-  isStarred,
-  starRepo,
-};
+module.exports = { createSeoApi };

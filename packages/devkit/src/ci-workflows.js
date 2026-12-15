@@ -1,42 +1,23 @@
 /**
- * Brand-monorepo CI composition (#265).
+ * Brand-monorepo CI composition. GitHub runs workflows from the REPO ROOT's
+ * `.github/workflows/` only, so a target's own copy inside a brand never runs.
+ * Each one is COMPOSED into the root dir instead (`<target>-<workflow>.yml`),
+ * rewritten from the framework template on every scaffold, its post-checkout
+ * steps scoped to the target's path, with its own concurrency group.
  *
- * Every framework scaffolds `.github/workflows/*.yml` into the target it sets up.
- * That is correct for a STANDALONE target (the target dir is the git root) and dead on
- * arrival inside a brand monorepo: GitHub executes workflows from the REPO
- * ROOT's `.github/workflows/` only, so `targets/extension/.github/workflows/publish.yml`
- * never runs: CI builds and store publishes silently do not exist.
- *
- * In a monorepo the target's workflow is COMPOSED into the root dir instead: one
- * file per target (`<target>-<workflow>.yml`), every post-checkout `run:` step scoped
- * to the target's path, regenerated from the framework template on every setup, so
- * a re-run updates the target's own file and can never duplicate a job. Each target's
- * runs also get their own concurrency group, so one target's deploy never cancels
- * another's.
- *
- * Scoping is by working directory, not by a `paths:` trigger filter: OMEGA
- * workflows carry NO push triggers by design (deliberate deploys, D13), and a
- * path filter on a dispatch-only workflow filters nothing. It is declared PER
- * STEP, not as a workflow-level `defaults.run.working-directory`: that would
- * also scope the steps that run before actions/checkout (and the jobs that never
- * check out), where the target dir does not exist yet.
- *
- * Composition RECONCILES (#636): the enabled target set derives the composed
- * file set, so a target the brand's config no longer enables has its composed
- * files DELETED (reconcileComposedWorkflows): the ratified example of a
- * dropped config key becoming a real removal.
+ * Scoping is by working directory: OMEGA workflows carry NO push triggers, and a
+ * `paths:` filter on a dispatch-only workflow filters nothing. A target the
+ * brand's config does not enable has its composed files DELETED
+ * (reconcileComposedWorkflows).
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const { escapeRegex } = require('./escape-regex.js');
 const { isInside } = require('./typed-path.js');
 
-// The ONE pinned Socket Firewall action. A workflow installs the firewall
-// through Socket's own action rather than through npm ([#871](https://github.com/Omega-JS-Stack/omega/issues/871)):
-// the action downloads the binary with the job's token, so a hosted runner's
-// shared anonymous GitHub API quota never fails the step, and it caches it.
-// Pinning a new version is this one edit, and every brand picks it up on its
-// next verb ([#872](https://github.com/Omega-JS-Stack/omega/issues/872)).
+// The ONE pinned Socket Firewall action; every brand picks a new pin up on its
+// next verb. Socket's own action rather than npm: it downloads the binary with the
+// job's token, so a hosted runner's shared anonymous API quota never fails the step.
 const FIREWALL_ACTION = 'SocketDev/action@v1.3.2';
 
 // The token every framework template carries where that step belongs, on its
@@ -47,19 +28,10 @@ const FIREWALL_TOKEN = '{{ installFirewall }}';
 // the action reports (`firewall-path-binary`) instead of guessing at it.
 const FIREWALL_STEP_ID = 'omega-firewall';
 
-// The token every framework template carries at the END of its install command,
-// and what a COMPOSED job renders it into ([#898](https://github.com/Omega-JS-Stack/omega/issues/898)).
-// At a brand root npm installs every target's workspace, so the desktop job on
-// Electron's node installed the backend workspace whose engines.node is the
-// Firebase runtime pin and warned EBADENGINE on every leg. Each job installs
-// only the workspace it belongs to instead.
-//
-// `.`, not the target's path: npm resolves `--workspace` against the CWD, and
-// every composed run step already carries `working-directory: targets/<name>`,
-// so `--workspace targets/desktop` from inside targets/desktop looks for
-// targets/desktop/targets/desktop and refuses with "No workspaces found". The
-// dot is the target's real directory whatever the brand named it ([#886](https://github.com/Omega-JS-Stack/omega/issues/886)),
-// and no template ever spells a path.
+// The token at the END of every template's install command, and what a COMPOSED job
+// renders it into, so a job installs only its own target's workspace.
+// `.`, not the target's path: npm resolves `--workspace` against the CWD, and every
+// composed run step already runs in the target dir.
 const INSTALL_WORKSPACE_TOKEN = '{{ installWorkspace }}';
 const INSTALL_WORKSPACE_FLAG = '--workspace .';
 
@@ -82,13 +54,8 @@ const SCOPED_ACTION_INPUTS = {
 
 /**
  * Render every `{{ installFirewall }}` token into the pinned Socket Firewall
- * step, at the indentation the token itself stands at.
- *
- * The step is written ONCE, here, instead of four times across the framework
- * templates: the action and its version live in `FIREWALL_ACTION` above, so a
- * version bump is one edit rather than a sweep of every template that happens
- * to install the firewall ([#872](https://github.com/Omega-JS-Stack/omega/issues/872)).
- * A template carrying no token is returned untouched.
+ * step, at the indentation the token itself stands at. A template carrying no
+ * token is returned untouched.
  *
  * @param {string} contents - The workflow template.
  * @returns {string} The same text with every token replaced.
@@ -103,14 +70,10 @@ function renderInstallFirewall(contents) {
     `${indent}  uses: ${FIREWALL_ACTION}`,
     `${indent}  with:`,
     `${indent}    mode: firewall-free`,
-    // The action caches the Windows binary under the extension-less name `sfw`
-    // and puts its directory on PATH. cmd.exe cannot execute a file with no
-    // extension, and the desktop build forces `shell: cmd` on Windows, so every
-    // windows leg died on `'sfw' is not recognized` (#872). One copy next to the
-    // original, named `sfw.exe`, and cmd finds it through the same PATH entry.
-    // Rendered on every template: the `if` makes it a no-op everywhere else.
-    // Under cmd, not bash: a self-hosted Windows box (the EV signer) has no bash
-    // on the runner's PATH, and cmd is the one shell every Windows runner has.
+    // The action caches the Windows binary as `sfw`, and cmd.exe (the desktop
+    // build's shell there) cannot run a file with no extension: a copy named
+    // `sfw.exe` beside it is found through the same PATH entry. Under cmd, not
+    // bash: a self-hosted Windows box (the EV signer) has no bash on its PATH.
     `${indent}- name: Expose Socket Firewall to cmd (Windows)`,
     `${indent}  if: runner.os == 'Windows'`,
     `${indent}  shell: cmd`,
@@ -122,11 +85,8 @@ function renderInstallFirewall(contents) {
  * Render every `{{ installWorkspace }}` token: into the workspace flag on a
  * COMPOSED brand-root copy, into nothing at all on a standalone one.
  *
- * Both lanes go through this one function, like the firewall step above, so the
- * flag lives in ONE place instead of four templates. A standalone target IS its
- * own repo root and declares no workspaces, so the flag there would refuse the
- * install by name ("No workspaces found: --workspace=."); the token and the
- * space before it are dropped and the command is the plain install it always was.
+ * A standalone target IS its own repo root and declares no workspaces, so npm
+ * would refuse the flag there ("No workspaces found").
  *
  * @param {string} contents - The workflow template.
  * @param {object} [options]
@@ -233,23 +193,13 @@ function composeTargetWorkflows(options) {
 }
 
 /**
- * Delete the composed workflows of targets this brand no longer has (#636).
- * Composing is per-target and a dropped target's framework never runs again, so
- * the file it wrote at the brand root would outlive it forever: a workflow
- * Actions still lists and still dispatches for a target that is gone.
- *
- * The brand root's `.github/workflows/` is a MIXED dir: the brand's own
- * human-authored workflows live beside the composed ones. So a file goes only
- * past a DOUBLE lock: it carries the GENERATED header (which also NAMES the
- * target it was composed for) AND it is named the composed way,
- * `<target>-<framework file>.yml`. A human file matches neither and is never
- * even a candidate; nothing here reads or edits one.
- *
+ * Delete the composed workflows of targets the brand does not have: a dropped
+ * target's framework never runs again to do it. The brand's own hand-written
+ * workflows live in the same dir, so a file goes only past a DOUBLE lock: the
+ * GENERATED header AND the composed name, `<target>-<framework file>.yml`.
  * @param {object} options
  * @param {string} options.brandRoot - The brand (repo) root
- * @param {string[]} options.liveTargets - The target DIR names the brand's config
- *   still enables (`web`, `extension`, …). A composed file owned by anything
- *   else is a leftover.
+ * @param {string[]} options.liveTargets - The target DIR names the brand's config still enables
  * @param {boolean} [options.dryRun] - Report what would go, delete nothing
  * @param {object} [options.logger] - Logger with `log`/`warn` (defaults to console)
  * @returns {{ removed: string[] }} brand-root-relative paths
@@ -318,10 +268,9 @@ function composedWorkflowNameFor(name, workflow) {
 }
 
 // Scope every `run:` step that executes AFTER its job's checkout to the target dir.
-// A workflow-level `defaults.run.working-directory` reads cleaner but applies to
-// EVERY run step, including the ones that execute before actions/checkout (the
-// git config step, a matrix-resolving step) and the jobs that never check out at
-// all: the target dir does not exist there yet, and the job dies on step 1.
+// Never a workflow-level `defaults.run.working-directory`: it applies to the steps
+// before actions/checkout and the jobs that never check out too, where the target
+// dir does not exist yet, and the job dies on step 1.
 function scopeRunSteps(contents, targetPath) {
   const lines = contents.split('\n');
   const output = [];
@@ -548,16 +497,10 @@ function sweepTargetCopy(context) {
   logger.warn(`Kept ${targetPath}/.github/workflows/${name}: it differs from the current framework template (your edits, or an older framework version), and GitHub NEVER runs a workflow from a target dir. Compare it against ${composedName}, move anything it still needs, then delete ${targetPath}/.github/workflows/${name}`);
 }
 
-// Is every line of the target's copy a line the current template still ships, in
-// the template's own order? Then the framework wrote all of it and the copy is
-// safe to delete. An exact match is the trivial case, and a copy a SUPERSEDED
-// template wrote passes too, because templates evolve by GAINING lines (#189
-// added the generated secrets block; every copy scaffolded before it is that
-// same file minus those lines, #334). A line the consumer ADDED or CHANGED is a
-// line no template of this framework ever shipped, so it fails here and the
-// copy is kept. Accepted blind spot: an edit that ONLY deletes lines is still a
-// subsequence and gets swept. Bounded, because a target-dir workflow never runs
-// and the composed root file is regenerated from the current template.
+// Is every line of the target's copy one the current template ships, in order? Then
+// the framework wrote it all (an older template's copy passes: templates evolve by
+// GAINING lines) and it is safe to delete. Accepted blind spot: an edit that ONLY
+// deletes lines is swept too, harmless since a target-dir workflow never runs.
 function isFrameworkGeneration(existing, rendered) {
   const template = rendered.split('\n');
   let cursor = 0;

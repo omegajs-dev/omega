@@ -1,26 +1,30 @@
 /**
- * inHome(where, fn): the one way a config suite points the machine home at a
+ * ownHome(where, vars): the one way a config suite points the machine home at a
  * case's own folder, so the brand registry it reads and writes is the case's
  * alone, and records the parent brand's line there when the case has one.
  */
 
-const { withEnv } = require('@omega.js/devkit/test');
+const { ownEnv } = require('@omega.js/devkit/test');
+
+// The process's own home is a temp one too, so a call that misses its env never
+// writes the developer's real registry.
+require('@omega.js/devkit/test/temp-home');
 
 const { recordBrand } = require('../../src/index.js');
 
 /**
- * Run <fn> with OMEGA_HOME at <where.home>, recording <where.parent> first when
- * given: the registry line a parent brand's own run would have written, which
- * the company layer resolves from. <fn> gets <where>; the home is put back after.
+ * <where> with an env of its own: OMEGA_HOME at <where.home> and <vars> applied
+ * as `ownEnv` takes them. <where.parent> is recorded there when given: the
+ * registry line a parent brand's own run would have written, which the company
+ * layer resolves from.
  * @param {{ home: string, parent?: { id: string, root: string, name: string, url: string } }} where
- * @param {Function} fn
- * @returns {*} What <fn> returns
+ * @param {Object<string, string|undefined>} [vars]
+ * @returns {object} <where> and its `env`, the `env` option of the calls under test
  */
-function inHome(where, fn) {
-  return withEnv({ OMEGA_HOME: where.home }, () => {
-    if (where.parent) recordBrand(where.parent);
-    return fn(where);
-  });
+function ownHome(where, vars) {
+  const env = ownEnv({ ...vars, OMEGA_HOME: where.home });
+  if (where.parent) recordBrand(where.parent, { env });
+  return { ...where, env };
 }
 
-module.exports = { inHome };
+module.exports = { ownHome };

@@ -33,11 +33,10 @@ export default async ({ ctx, omega, user, data, analytics }) => {
 
   // Create and send invoice if email and price are provided
   if (data.invoiceEmail && data.invoicePrice) {
-    // Create invoice
-    // ITW wrapper wire contract: the wrapper Cloud Function runs an older
-    // backend whose auth reads exactly this payload field. Flips to the
-    // omega-admin-key header only when ITW's wrapper migrates to the new
-    // stack — never "fix" unilaterally.
+    // Create invoice. ITW wrapper wire contract: the wrapper Cloud Function runs an
+    // older backend whose auth reads exactly this `backendManagerKey` payload field.
+    // It moves to the omega-admin-key header only when ITW's wrapper migrates to the
+    // new stack: never "fix" it from this side alone.
     const createdInvoice = await fetch('https://us-central1-itw-creative-works.cloudfunctions.net/wrapper', {
       method: 'POST',
       response: 'json',

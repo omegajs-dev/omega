@@ -17,10 +17,10 @@ const jetpack = require('fs-jetpack');
 const powertools = require('node-powertools');
 
 const { verifyDeployRoles } = require('../../../dist/cli/utils/deploy-roles.js');
-const { deployPrecheck, STEPS } = require('../../../dist/cli/utils/deploy-precheck.js');
+const { deployPrecheck } = require('../../../dist/cli/utils/deploy-precheck.js');
 require('../../../dist/vendor/devkit/test/temp-home.js');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/backend/test');
+const { describe, test, mkTmp, ownEnv } = require('@omega.js/backend/test');
 
 const PROJECT = 'fixture-project';
 const PROJECT_NUMBER = '987654321';
@@ -205,16 +205,12 @@ describe('deploy roles: the precheck names the actAs grant a runner deploy needs
     const logger = recordingLogger();
 
     try {
-      // Only this step: push-secrets calls `gh`, which a unit run never does.
-      const steps = STEPS.filter((step) => step.name === 'verify-deploy-roles');
-      assert.strictEqual(steps.length, 1, 'the step is in the real list');
+      // On a CI runner, whose repo holds the secrets already, so push-secrets sends nothing
+      const result = await deployPrecheck({ projectDir: targetDir, options: {}, logger, env: ownEnv({ CI: 'true' }) });
 
-      const result = await deployPrecheck({ projectDir: targetDir, options: {}, logger, steps });
-
-      assert.deepStrictEqual(result.ran, [], 'a step that threw did not finish');
+      assert.deepStrictEqual(result.ran, ['push-secrets'], 'the step that threw did not finish, and the one after it ran');
       assert.ok(logger.warned.join('\n').includes('verify-deploy-roles failed during the deploy precheck (non-fatal)'), 'the runner reports it softly');
       assert.ok(logger.warned.join('\n').includes(`add-iam-policy-binding ${APPSPOT_SA}`), 'and the fix reaches the operator');
-      assert.deepStrictEqual(STEPS.map((step) => step.name), ['verify-deploy-roles', 'push-secrets'], 'the cheap read runs before the publish');
     } finally {
       restore();
       jetpack.remove(root);

@@ -1,51 +1,10 @@
-// Analytics — GA4 via Measurement Protocol. Mirrors @omega.js/backend's
-// `omega.config.analytics.providers.google.id` shape so the same person can be
-// tracked across desktop (@omega.js/desktop) + web (@omega.js/client) + backend (@omega.js/backend) by
-// referencing a single namespaced UUIDv5 identity.
+// Analytics: GA4 via Measurement Protocol. The API, the config and the cross-platform
+// identity: docs/desktop/analytics.md.
 //
-// Cross-platform identity (the key feature):
-//   client_id = uuidv5(deviceId, namespace)    // anonymous-but-stable per install
-//   user_id   = uuidv5(firebaseUid, namespace) // same human across all surfaces
-//
-// The HUMAN is what crosses surfaces, never the machine: this app's deviceId comes
-// from desktop's own storage and a browser's comes from its localStorage, so one
-// machine is two client_ids and always was (#396). The derivation is shared
-// (@omega.js/analytics' `deriveDeviceId`), the storage it reads is not. user_id
-// rides ALONGSIDE the client_id in every payload — it never replaces it, because
-// GA stitches sessions by client_id.
-//
-// `namespace` is the consumer's `cloud.config.projectId` re-encoded as a UUIDv5
-// namespace via uuidv5.URL of the projectId string. Same projectId in @omega.js/backend/@omega.js/client/@omega.js/desktop
-// → the same uid hashes to the same user_id everywhere → unified analytics.
-//
-// Anonymous (auth holds no signed-in account yet) → user_id stays null.
-// Authed (auth event fires) → user_id is set + a `login` event is dispatched. On
-// logout → user_id clears + `logout` event fires.
-//
-// API surface:
-//   omega.analytics.event(name, params?)         // generic event
-//   omega.analytics.pageview(path?)              // convenience wrapper
-//   omega.analytics.screenview(name?)            // convenience wrapper
-//   omega.analytics.setUserId(uid)               // manual override; auto-wired to auth
-//   omega.analytics.setUserProperties(props)     // merge into user_properties block
-//
-// Events fired during normal operation are queued until init completes (we need
-// context.session + measurement_id + secret). Once initialized, the queue
-// flushes and subsequent calls send immediately.
-//
-// Config:
-//   analytics: {
-//     enabled: true,                                   // default true
-//     providers: {
-//       google: {
-//         id: 'G-XXXXXXXXXX',                          // Measurement ID (REQUIRED)
-//       },
-//     },
-//   }
-//
-// Secret comes from `process.env.GOOGLE_ANALYTICS_SECRET` (matches @omega.js/backend). The bundle
-// task's esbuild `define` injects it at build time so packaged apps don't need .env at runtime.
-// Without the secret, the module logs a warning + becomes a no-op.
+// The HUMAN crosses surfaces (user_id), never the machine (client_id). user_id rides
+// ALONGSIDE the client_id and never replaces it, because GA stitches sessions by
+// client_id. Events are queued until init completes. GOOGLE_ANALYTICS_SECRET is baked
+// in at build time; without it this module warns and is a no-op.
 
 const LoggerLite = require('./logger-lite.js');
 const fetch      = require('wonderful-fetch');
@@ -53,11 +12,9 @@ const fetch      = require('wonderful-fetch');
 // (C4 cp106b): identity math, payload + URL shape are shared with the browser
 // engine and can never drift again.
 const core = require('@omega.js/analytics/core');
-// And so does WHAT an event is called: the shared catalog and its adapters
-// decide the native name and payload for every surface
-// ([#328](https://github.com/Omega-JS-Stack/omega/issues/328)). This module
-// keeps only what is genuinely desktop's — the Measurement Protocol transport,
-// the pre-init queue, and the IPC bridge.
+// And so does WHAT an event is called: the shared catalog and its adapters decide
+// the native name and payload. Only the transport, the pre-init queue and the IPC
+// bridge are desktop's own.
 const analytics_ = require('@omega.js/analytics');
 const { analyticsProvider } = require('@omega.js/config/analytics-providers');
 
@@ -79,7 +36,7 @@ const analytics = {
   _queue:        [],
   _authUnsub:    null,
 
-  initialize(omega) {
+  initialize(omega, { env } = {}) {
     if (analytics._initialized) return;
     analytics._initialized = true;
     analytics._omega = omega;
@@ -89,10 +46,10 @@ const analytics = {
     // Presence-driven: providers.google.id presence enables analytics. No separate
     // `enabled` flag (matches @omega.js/backend convention — credentials are the enable signal).
     analytics._measurementId = cfg.providers?.google?.id || null;
-    // Secret comes from env. In packaged builds, the bundle task's esbuild `define`
-    // replaces `process.env.GOOGLE_ANALYTICS_SECRET` with the build-time literal so the
-    // packaged app has it baked in without shipping .env.
-    analytics._apiSecret = process.env.GOOGLE_ANALYTICS_SECRET || null;
+    // Spelled out, never `env = process.env`: in packaged builds the bundle task's esbuild
+    // `define` replaces this exact `process.env.GOOGLE_ANALYTICS_SECRET` with the build-time
+    // literal, so the packaged app has it baked in without shipping .env.
+    analytics._apiSecret = (env ? env.GOOGLE_ANALYTICS_SECRET : process.env.GOOGLE_ANALYTICS_SECRET) || null;
 
     if (!analytics._measurementId) {
       logger.log('analytics: no measurement ID set (config.analytics.providers.google.id) — disabled.');
@@ -121,11 +78,9 @@ const analytics = {
       analytics._pendingUid = null;
     }
 
-    // client_id = the PERSISTED per-install device id. context.session.deviceId is
-    // async-resolved and context.initialize() runs before this in the boot sequence,
-    // so an empty one is a broken boot order, never a runtime condition — and a
-    // fresh id minted here would persist nowhere, making every launch a new GA
-    // client (#396). It raises instead.
+    // client_id comes from the PERSISTED per-install device id. context.initialize()
+    // runs before this, so an empty one is a broken boot order and raises: a fresh
+    // id minted here would persist nowhere, making every launch a new GA client.
     const deviceId = omega.context.session.deviceId;
 
     if (!deviceId) {
@@ -134,12 +89,10 @@ const analytics = {
 
     analytics._clientId = core.deriveClientId(deviceId, analytics._namespace);
 
-    // The facade's seams for THIS process. The transport is the Measurement
-    // Protocol below — Meta's and TikTok's pixels do not exist in a main
-    // process, so their descriptors report blocked and the fire log says so.
-    // Environment mirrors the app's own dev flag: an unknown event name throws
-    // in development, where a typo is a bug, and is logged-and-skipped in a
-    // packaged app, where throwing would take the user's action with it.
+    // The facade's seams for THIS process. Meta's and TikTok's pixels do not exist
+    // in a main process, so their descriptors report blocked. An unknown event name
+    // throws in development and is logged and skipped in a packaged app, where a
+    // throw would take the user's action with it.
     analytics_.configure({
       transport: { send: (descriptor) => analytics._send(descriptor) },
       context: { runtime: 'electron' },

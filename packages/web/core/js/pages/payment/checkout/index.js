@@ -44,12 +44,10 @@ export default () => {
   });
 };
 
-// Update UI via bindings (single source of truth).
-//
-// Before the order half has landed, this redraws the build-config half ALONE:
-// a shopper switching cadence while eligibility is in flight would otherwise
-// write "$10.00 due today" into the total and watch it flip to "$0.00" plus a
-// trial note when the answer arrived — exactly the flip rule 3 forbids (#637).
+// Update UI via bindings (single source of truth). Before the order half has
+// landed, this redraws the build-config half ALONE: a shopper switching cadence
+// would otherwise see a total that flips when the eligibility answer arrives
+// (docs/web/page-contract.md).
 function updateUI() {
   if (!orderPainted) {
     paintStatic();
@@ -170,13 +168,10 @@ async function initializeCheckout() {
       .catch((error) => console.warn('reCAPTCHA initialization failed:', error))
       .then(() => formManager.resolveGate('recaptcha'));
 
-    // The money line. A subscription that SELLS a trial must ask the server
-    // whether this visitor may take it, which is the ONE thing here that still
-    // waits for auth (the route is asked about a specific user). Everything
-    // else — a one-time buy, and a plan whose `trial.days` is missing or 0 —
-    // has no trial to be eligible for, so there is no question, no request and
-    // no wait: its total is build config like everything else and it paints now
-    // (#637, [#666](https://github.com/Omega-JS-Stack/omega/issues/666)).
+    // The money line. Only a subscription that SELLS a trial asks the server
+    // whether this visitor may take it, and that waits for auth. Everything else
+    // has no trial to be eligible for, so its total is build config and paints
+    // now.
     const answered = product.type === 'subscription' && product.trial?.days > 0
       ? resolveTrialEligibility(urlParams, product)
       : noTrialToAsk();

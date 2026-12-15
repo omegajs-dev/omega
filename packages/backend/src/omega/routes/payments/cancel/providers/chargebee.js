@@ -1,4 +1,5 @@
 const isTrialing = require('../_is-trialing.js');
+const { instanceEnv } = require('../../../../libraries/env.js');
 
 /**
  * Chargebee cancel provider
@@ -20,11 +21,12 @@ module.exports = {
    */
   async cancelAtPeriodEnd({ resourceId, uid, subscription, ctx }) {
     const ChargebeeLib = require('../../../../libraries/payment/providers/chargebee.js');
-    ChargebeeLib.init();
+    const env = instanceEnv(ctx.omega);
 
     if (isTrialing(subscription)) {
       // Immediate cancel for trials
       await ChargebeeLib.request(`/subscriptions/${resourceId}/cancel_for_items`, {
+        env,
         method: 'POST',
         body: { cancel_option: 'immediately' },
       });
@@ -32,6 +34,7 @@ module.exports = {
     } else {
       // Cancel at end of billing period
       await ChargebeeLib.request(`/subscriptions/${resourceId}/cancel_for_items`, {
+        env,
         method: 'POST',
         body: { cancel_option: 'end_of_term' },
       });

@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
-# omega:gate — PreToolUse (Write|Edit) + PostToolUse (Skill) hook
-# The enforcement half of the inject hook: injecting a line only SUGGESTS the
-# skill, and a session that skipped the line built a whole website target
-# without ever reading the docs. So the surfaces a skill owns are refused until
-# that skill was actually invoked — a target's tree, a brand's config/omega.json5,
-# and a monorepo package that has a skill. Read-only tools are never in scope
-# (the matcher is Write|Edit), and every other path stays free.
+# omega:gate: PreToolUse (Write|Edit) + PostToolUse (Skill) hook
+# The enforcement half of the inject hook, whose line only SUGGESTS the skill.
+# The surfaces a skill owns are refused until that skill was invoked: a target's
+# tree, a brand's config/omega.json5, and a monorepo package that has a skill.
+# Every other path stays free.
 # One script for both events so the surface question has ONE answer; the event
 # comes off hook_event_name. Fails open on anything unexpected.
 

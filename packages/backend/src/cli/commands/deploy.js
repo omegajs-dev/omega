@@ -1,17 +1,9 @@
 /**
- * `omega deploy`: the explicit publish verb, on the ONE lane every target
- * takes ([#872](https://github.com/Omega-JS-Stack/omega/issues/872)).
- *
- * The DEFAULT is a dispatch of the brand's composed backend workflow: the
- * executor delivers the brand to its repo (packed + snapshot-pushed when the
- * brand is nested or linked, committed + pushed when it is neither), waits for
- * the workflow, and dispatches it. The runner then runs THIS verb with
- * `--direct`, which is the whole local behavior: license verdict, stage,
- * local-package staging, `firebase deploy`, public-invoker IAM.
- *
- * The precheck is the sibling frameworks' (#675): the target's composed .env
- * keys are published as repo Actions secrets, because the runner has no .env
- * of its own to read. `--no-secrets` opts out.
+ * `omega deploy`. The default dispatches the brand's composed workflow, whose
+ * runner runs THIS verb with `--direct`: license verdict, stage, local-package
+ * staging, `firebase deploy`, public-invoker IAM. The precheck publishes the
+ * target's .env keys as repo Actions secrets, because the runner has no .env to
+ * read; `--no-secrets` opts out. The contract: docs/shared/deploys.md.
  */
 const BaseCommand = require('./base-command');
 const chalk = require('chalk').default;
@@ -35,53 +27,37 @@ class DeployCommand extends BaseCommand {
   async execute() {
     const self = this.main;
 
-    // The whole verb goes to the target's own deploy log, from its first line
-    // ([#873](https://github.com/Omega-JS-Stack/omega/issues/873)): the
-    // scaffold, the precheck's refusals and the followed run all land in one
-    // file instead of scrollback, the same `logs/<verb>.log` lane dev, build
-    // and test take and the same name the other three targets deploy to. The
-    // direct lane's `dist/deploy.log` (the firebase transcript) is unchanged.
+    // First, so the scaffold, the precheck's refusals and the followed run all
+    // land in logs/deploy.log. The direct lane's dist/deploy.log is a second
+    // file: the firebase transcript.
     this.attachVerbLog('deploy');
 
     // Custom-server mode has no Cloud Functions to publish (#584) — refuse
     // before staging, so nothing is written for a deploy that cannot happen.
-    if (refuseWhenCustom(self.firebaseProjectPath, 'deploy')) return 1;
+    if (refuseWhenCustom(self.firebaseProjectPath, 'deploy', { env: this.env })) return 1;
 
     // The lane's ONE production config read ([#856](https://github.com/Omega-JS-Stack/omega/issues/856)):
     // a deploy IS a production run, so the gate below, the dispatch address and
     // the license verdict all read the same layers, once, instead of each
     // asking again.
-    const { config } = loadConfig(self.firebaseProjectPath, 'backend', { environment: 'production' });
+    const { config } = loadConfig(self.firebaseProjectPath, 'backend', { environment: 'production', env: this.env });
 
-    // A SHARED cloud project is several brands' project
-    // ([#882](https://github.com/Omega-JS-Stack/omega/issues/882)): the manage
-    // cycle already limits itself to the per-brand operations there
-    // (docs/manager/cloud.md), and a deploy would publish THIS brand's
-    // functions and rules over the project all of them run on. So the verb
-    // steps aside, in the shape every intentional skip in this lane takes: one
-    // line, exit 0, nothing run. It sits ahead of the scaffold, the precheck
-    // and the version assert, so nothing is written, pushed or dispatched for a
-    // deploy that will not happen: on the laptop, in the brand-root fan-out
-    // (which reads the exit 0 and moves on) and inside the composed workflow's
-    // `deploy --direct` step alike, which makes a dispatch of it a green no-op.
+    // Several brands run on a SHARED cloud project, and a deploy would publish
+    // THIS brand's functions and rules over all of them (docs/manager/cloud.md).
+    // So the verb skips with exit 0, ahead of the scaffold and the precheck:
+    // nothing is written, pushed or dispatched.
     if (config.cloud?.shared === true) {
       this.log(chalk.gray('  Skipping the backend deploy: cloud.shared is true (config/omega.json5 → cloud), and a shared project is never deployed from a brand'));
       return;
     }
 
-    // The local half of the retired `omega setup` (#675), on EVERY lane, the
-    // way web, desktop and extension run it: idempotent, quiet on a converged
-    // target, and the step that COMPOSES the workflow a dispatch names, so a
-    // `--direct` run scaffolds exactly as the dispatch does rather than
-    // skipping the half of the verb its own header promises.
+    // On every lane, `--direct` included: the scaffold also composes the
+    // workflow a dispatch names.
     await this.runEnsureTarget();
 
-    // The brand's ONE version ([#869](https://github.com/Omega-JS-Stack/omega/issues/869)):
-    // a target whose version drifted from the brand root's is refused here, before
-    // the precheck, because a drifted target must not push its secrets and
-    // dispatch a build of the wrong number. A read, so every lane reaches it
-    // (`--direct` and `--dry-run` included), which is why it sits ahead of the
-    // lane split rather than inside the dispatch half.
+    // Before the precheck: a target whose version drifted from the brand root's
+    // must not push its secrets and dispatch a build of the wrong number. It
+    // only reads, so it runs on every lane, `--dry-run` included.
     assertBrandVersion({ dir: self.firebaseProjectPath });
 
     return self.argv?.direct ? this.deployDirect(config) : this.dispatchDeploy(config);
@@ -106,6 +82,7 @@ class DeployCommand extends BaseCommand {
       options: self.argv || {},
       logger: { log: (line) => this.log(chalk.gray(`  ${line}`)), warn: (line) => this.logWarning(`  ${line}`), error: (line) => this.logError(`  ${line}`) },
       dryRun,
+      env: this.env,
     });
 
     // The ONE dispatch address helper ([#847](https://github.com/Omega-JS-Stack/omega/issues/847)):
@@ -134,6 +111,7 @@ class DeployCommand extends BaseCommand {
       // dispatches against that sha instead of pushing over it. Nobody types it.
       snapshot: self.argv?.snapshot,
       logger,
+      env: this.env,
     });
 
     if (!dispatched) {
@@ -147,18 +125,16 @@ class DeployCommand extends BaseCommand {
     this.log(chalk.gray(`  Dispatched ${workflow} (${laneLabel(lane, sha)}): CI deploys this backend.`));
     this.log(chalk.gray(`  Watch: ${plan.runsUrl}`));
 
-    // Follow the run to its verdict (#873): the jobs' logs stream in here, and
-    // a red run throws, so the verb's exit code is the run's conclusion rather
-    // than "the dispatch was accepted". The run also has to be building the
-    // tree this deploy pushed (#902): a brand with no repo snapshots nothing,
-    // so there is no sha and that check is off.
+    // A red run throws, so the verb's exit code is the run's conclusion and not
+    // "the dispatch was accepted". `headSha` checks the run builds the tree this
+    // deploy pushed; a brand with no repo has no sha, and the check is off.
     await require('@omega.js/devkit/deploy-follow').followRun({
       owner,
       repo,
       workflow,
       since,
       headSha: sha,
-      token: resolveToken(),
+      token: resolveToken({ env: this.env }),
       logger,
     });
   }
@@ -178,10 +154,10 @@ class DeployCommand extends BaseCommand {
       return this.log(`DRY RUN, would run: firebase deploy${only} (this machine)`);
     }
 
-    if (refuseWhenToolsMissing(self.firebaseProjectPath, 'deploy', ['firebase'])) return 1;
+    if (refuseWhenToolsMissing(self.firebaseProjectPath, 'deploy', ['firebase'], { env: this.env })) return 1;
 
     const logPath = this.getLogsPath('deploy.log');
-    const detachLog = attachLogFile(logPath);
+    const detachLog = attachLogFile(logPath, { env: this.env });
     let staging = null;
     let functionsDeployed = false;
 
@@ -193,26 +169,22 @@ class DeployCommand extends BaseCommand {
     try {
       this.log(chalk.gray(`  Logs saving to: ${logPath}\n`));
 
-      // The .env cascade, loaded HERE because nothing else in the CLI boot does:
-      // the license key below is read from this process's environment, and a
-      // licensed brand keeps OMEGA_LICENSE_KEY in the brand root's .env. Named
-      // `production`: the same environment the stage below composes dist/.env
-      // for (#586), so the verdict and the artifact read one overlay.
-      loadEnv(path.join(self.firebaseProjectPath, 'dist'), { environment: 'production' });
+      // Loaded here because nothing else in the CLI boot does: the license check
+      // below reads OMEGA_LICENSE_KEY from this command's environment. Named
+      // `production`, so the verdict and the staged dist/.env read one overlay.
+      loadEnv(path.join(self.firebaseProjectPath, 'dist'), { environment: 'production', env: this.env });
 
-      // The license check ([#320](https://github.com/Omega-JS-Stack/omega/issues/320)),
-      // once per deploy and BEFORE the stage: a backend deploy runs straight
-      // from the CLI, so the key comes out of the .env cascade in this process
-      // and never near the artifact. The verdict itself rides the composed
-      // dist/.env as OMEGA_LICENSE_STATUS: a keyless deploy gates the payment
-      // provider libraries at runtime. A key that cannot be answered for throws
-      // here, which stops the deploy rather than shipping the wrong verdict.
+      // Once per deploy, BEFORE the stage: the verdict rides dist/.env as
+      // OMEGA_LICENSE_STATUS (keyless gates the payment provider libraries at
+      // runtime). A key that cannot be answered for throws, which stops the
+      // deploy rather than shipping the wrong verdict.
       const licenseStatus = (await resolveLicenseStamp({
         // The verdict rides the artifact (dist/.env), so it is asked for against
         // the PRODUCTION config, the same environment the stage below composes
         // both halves of the upload for (#856).
         config,
         production: true,
+        env: this.env,
       })).status;
       this.log(chalk.gray(`  License: ${licenseStatus}\n`));
       await stop.throwIfAsked();
@@ -243,7 +215,7 @@ class DeployCommand extends BaseCommand {
       }
 
       staging = deployingFunctions
-        ? await stageLocalPackages({ dir: functionsPath, log: (message) => this.log(message), stop })
+        ? await stageLocalPackages({ dir: functionsPath, log: (message) => this.log(message), stop, env: this.env })
         : null;
 
       // The publish step: a stop lets it go on to its end, then the cleanup below runs and nothing further starts
@@ -252,7 +224,7 @@ class DeployCommand extends BaseCommand {
       const { child, closed } = spawnShell(command, {
         cwd: self.firebaseProjectPath,
         stdio: ['inherit', 'pipe', 'pipe'],
-        env: { ...process.env, FORCE_COLOR: '1' },
+        env: { ...this.env, FORCE_COLOR: '1' },
         finishes: true,
         stop,
       });
@@ -294,6 +266,7 @@ class DeployCommand extends BaseCommand {
     try {
       await runProgram('firebase functions:artifacts:setpolicy --force', {
         cwd: this.main.firebaseProjectPath,
+        env: this.env,
         stdio: ['ignore', 'pipe', 'pipe'],
         ownGroup: true,
         stop,
@@ -328,7 +301,7 @@ class DeployCommand extends BaseCommand {
     try {
       const output = await powertools.execute(
         `gcloud functions list --project ${projectId} --regions ${FUNCTIONS_REGION} --format="json(name,httpsTrigger)"`,
-        { log: false },
+        { log: false, config: { env: this.env } },
       );
 
       httpFunctions = JSON.parse(output)
@@ -336,12 +309,10 @@ class DeployCommand extends BaseCommand {
         .map((fn) => fn.name.split('/').pop());
     } catch (e) {
       await stop.throwIfAsked();
-      // On a laptop this is the ordinary "no gcloud here" and the deploy speaks
-      // for itself. On a RUNNER the workflow installed and authenticated gcloud
-      // itself, so a listing that fails is a broken deploy: every HTTP function
-      // answers 403 at the IAM level until someone guesses why. The run goes
-      // red and says so ([#872](https://github.com/Omega-JS-Stack/omega/issues/872)).
-      if (isCI(process.env)) {
+      // On a laptop this is the ordinary "no gcloud here". On a RUNNER the
+      // workflow installed and authenticated gcloud, so a failed listing is a
+      // broken deploy, every HTTP function answering 403: the run goes red.
+      if (isCI(this.env)) {
         throw new Error(`Could not list HTTP functions to make them publicly invocable (gcloud: ${e.message}). The functions deployed, but every HTTP function answers 403 until an allUsers invoker binding exists.`);
       }
       return;
@@ -361,7 +332,7 @@ class DeployCommand extends BaseCommand {
       try {
         const policyOutput = await powertools.execute(
           `gcloud functions get-iam-policy ${fnName} --project ${projectId} --region ${FUNCTIONS_REGION} --format=json`,
-          { log: false },
+          { log: false, config: { env: this.env } },
         );
 
         const policy = JSON.parse(policyOutput);
@@ -377,7 +348,7 @@ class DeployCommand extends BaseCommand {
 
         await powertools.execute(
           `gcloud functions add-iam-policy-binding ${fnName} --project ${projectId} --region ${FUNCTIONS_REGION} --member="allUsers" --role="roles/cloudfunctions.invoker"`,
-          { log: false },
+          { log: false, config: { env: this.env } },
         );
 
         this.log(`  ${chalk.green('✓')} Set public invoker on ${chalk.cyan(fnName)}`);

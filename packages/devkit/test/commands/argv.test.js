@@ -113,6 +113,14 @@ describe('argv', () => {
     assert.deepStrictEqual(parseArgv(['--', '--raw', 'x'], {})._, ['--raw', 'x']);
   });
 
+  test('a typed --env is refused by name in every spelling, and one after a bare -- is a word of its own', () => {
+    for (const line of [['deploy', '--env=x'], ['deploy', '--env', 'x'], ['deploy', '--env'], ['deploy', '--no-env']]) {
+      assert.throws(() => parseArgv(line, {}), { message: /--(no-)?env\b/ }, line.join(' '));
+    }
+    assert.deepStrictEqual(parseArgv(['deploy', '--', '--env=x'], {})._, ['deploy', '--env=x']);
+    assert.strictEqual(parseArgv(['--environment=testing'], {}).environment, 'testing', 'a longer name is another flag');
+  });
+
   test('a numeric value stays a STRING (the builtin never coerces; every consumer Number()s it)', () => {
     const argv = parseArgv(['--min-age', '0'], {});
     assert.strictEqual(argv['min-age'], '0');

@@ -22,11 +22,9 @@ const REFUND_REASONS = [
 let formManager = null;
 let currentAccount = null;
 
-// The one-time purchases the backend's refund lane would accept, as its own
-// route answered ([#672](https://github.com/Omega-JS-Stack/omega/issues/672)).
-// A one-time purchase touches no subscription state at all, so gating this
-// section on `account.subscription` alone left the backend's complete one-time
-// refund lane unreachable from the product.
+// The one-time purchases the backend's refund lane would accept, as its own route
+// answered. Never gate this section on `account.subscription` alone: a one-time
+// purchase touches no subscription state at all.
 let refundable = [];
 
 // Initialize refund section

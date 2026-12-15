@@ -2,14 +2,10 @@
  * Ensure the account-global SendGrid Event Webhook points at the parent
  * @omega.js/backend's forwarder with the consent-pipeline events enabled.
  *
- * SendGrid supports ONE Event Webhook per account, so it always targets the
- * parent brand: the RESOLVED `company.url`
- * ([#677](https://github.com/Omega-JS-Stack/omega/issues/677)), which is this
- * brand's own url when it names no company or names itself as one. The parent
- * fans events out to each brand's own /marketing/webhook endpoint. Sibling
- * brands sharing the account all converge on the same URL + toggle set. Only
- * the consent toggles are managed: tracking toggles (open/click/delivered/…)
- * are not ours to touch. Drift is patched with the minimum diff.
+ * SendGrid supports ONE Event Webhook per account, so it targets the parent
+ * brand, the RESOLVED `company.url` (this brand's own when it names no company),
+ * and the parent fans events out to each brand. Only the consent toggles are
+ * managed: the tracking ones (open, click, delivered) are not ours to touch.
  */
 const chalk = require('chalk').default;
 const { dryRunPlan } = require('../../../lib/run-gates.js');
@@ -26,6 +22,7 @@ const DESIRED_TOGGLES = {
 
 module.exports = async function ensureEventWebhook(context) {
   const { sendgridApi: api, options = {} } = context;
+  const { env = process.env } = options;
 
   // The opt-out, the no-parent refusal and the parent's API address are the
   // shared helper's: the newsletter service's webhook answers them identically.
@@ -34,7 +31,7 @@ module.exports = async function ensureEventWebhook(context) {
     return {};
   }
 
-  if (!process.env.OMEGA_WEBHOOK_KEY) {
+  if (!env.OMEGA_WEBHOOK_KEY) {
     // Unreachable by design (#635): the key is OMEGA's own (`generated:` in
     // the env schema) and the campaigns service's setup mints it through the
     // shared contract before any operation runs. Absent here = broken wiring.
@@ -42,7 +39,7 @@ module.exports = async function ensureEventWebhook(context) {
   }
 
   const { parentApi } = parent;
-  const desiredUrl = `${parentApi}/omega/marketing/webhook/forward?provider=sendgrid&key=${process.env.OMEGA_WEBHOOK_KEY}`;
+  const desiredUrl = `${parentApi}/omega/marketing/webhook/forward?provider=sendgrid&key=${env.OMEGA_WEBHOOK_KEY}`;
 
   const current = await api.getEventWebhookSettings();
 

@@ -5,13 +5,9 @@
  */
 const { skeleton, logo, cardWrapper, signoff, footer, escape } = require('./base.js');
 
-// The rating faces are unicode glyphs, not hosted images. They used to be PNGs on
-// the framework author's company CDN — a brand's mail fetching another company's
-// assets, and dark on the day that CDN goes away. The framework has no image host of
-// its own to move them to (the newsletter asset host is per-brand campaign content),
-// and no brand configures four rating faces, so the glyph IS the asset: it ships in
-// the template, needs no config, and renders in every client — the same call the
-// header emoji above already makes.
+// The rating faces are unicode glyphs, never hosted images: the framework has no
+// image host of its own, and a brand's mail must not fetch another company's assets.
+// A glyph ships in the template, needs no config and renders in every client.
 const RATING_FACES = {
   dislike: '&#128542;',
   neutral: '&#128528;',

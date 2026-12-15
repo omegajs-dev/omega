@@ -6,11 +6,9 @@
  * user's behalf, which a trusted server does with no browser in the loop.
  * The doc case pins that the connections guide names the admin firestore route
  * as the way a trusted service reads a stored token.
- * Offline: the routes are called directly with a hand-rolled ctx, a recording
- * Firestore stand-in, and a brand-directory fixture provider whose grant steps
- * are overrides: no emulator, no network, no provider.
+ * The routes are called directly in a lane of the case's own
+ * (_connections-lane.js), whose provider's grant steps are overrides.
  */
-const path = require('path');
 const jetpack = require('fs-jetpack');
 
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
@@ -20,9 +18,9 @@ const deleteRoute = loadHandler(require.resolve('../../../../dist/omega/routes/u
 const { encryptState } = require('../../../../dist/omega/routes/user/connections/_state.js');
 const { validate } = require('../../../../dist/omega/helpers/schema.js');
 const assert = require('node:assert/strict');
-const { describe, test, after, applyEnv, mkTmp } = require('@omega.js/backend/test');
+const { describe, test, applyEnv } = require('@omega.js/backend/test');
 const { frameworkDoc } = require('../../../lib/_framework-doc.js');
-const { recordingFirestore } = require('../../../lib/_recording-firestore.js');
+const { connectionsLane } = require('../../../lib/_connections-lane.js');
 
 const PROVIDER_ID = 'uid-fixture-782';
 const PROVIDER_ENV_KEY = 'UID_FIXTURE_782';
@@ -30,8 +28,8 @@ const CALLER_UID = 'caller-782';
 const OTHER_UID = 'other-782';
 const DOC_PATH = frameworkDoc('backend', 'connections.md');
 
-// The credentials the lane resolves for the fixture provider, put back after the file.
-const restoreEnv = applyEnv({
+// The credentials the lane resolves for the fixture provider.
+applyEnv({
   [`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_ID`]: 'client-id-782',
   [`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_SECRET`]: 'client-secret-782',
 });
@@ -68,48 +66,14 @@ function storedUser(uid) {
   };
 }
 
-/** The account record a write carries, whether set as a nested map or by a dotted key. */
-function writtenRecord(write) {
-  return write.payload.connections?.[PROVIDER_ID]?.[IDENTITY_ID] ?? write.payload[`connections.${PROVIDER_ID}.${IDENTITY_ID}`];
+/** The lane, wired to the fixture provider, over the documents a case names. */
+function lane(docs) {
+  return connectionsLane({ providers: { [PROVIDER_ID]: PROVIDER_SOURCE }, docs });
 }
 
-/** A write that stores (or deletes) a user record: a plain write or one inside the transaction. */
-const STORING = ['set', 'update', 'transaction.set', 'transaction.update'];
-
-/** The lane, wired: a brand provider dir, a recording Firestore, and a ctx. */
-function lane(docs) {
-  const cwd = mkTmp('omega-connections-782-');
-
-  jetpack.write(path.join(cwd, 'connections', `${PROVIDER_ID}.js`), PROVIDER_SOURCE);
-
-  const { admin, writes } = recordingFirestore({ docs: docs || {} });
-
-  const omega = {
-    cwd,
-    firebase: { admin },
-    project: { websiteUrl: 'https://brand.test' },
-    config: {},
-  };
-
-  const responses = [];
-  const redirects = [];
-
-  const ctx = {
-    omega,
-    metadata: () => ({}),
-    log() {},
-    respond: (message, options) => {
-      responses.push({ message, options: options || {} });
-      return { message, options: options || {} };
-    },
-    redirect: (url) => {
-      redirects.push(url);
-      return { url };
-    },
-    meta: { startTime: { timestamp: 'now', timestampUNIX: 1 } },
-  };
-
-  return { ctx, omega, writes, responses, redirects };
+/** The linked account a user's document holds in Firestore, if any. */
+async function storedRecord(wired, uid) {
+  return (await wired.read(`users/${uid}`))?.connections?.[PROVIDER_ID]?.[IDENTITY_ID];
 }
 
 /**
@@ -126,18 +90,9 @@ function userFor(uid, isAdmin, connected) {
   };
 }
 
-/** The last thing the route answered. */
-function answered(responses) {
-  return responses[responses.length - 1] || {};
-}
-
 describe('Connections: which actions honor an admin uid, and which refuse it', () => {
-  after(() => {
-    restoreEnv();
-  });
-
   test('authorize-with-a-passed-uid-answers-400-naming-it', async () => {
-    const { ctx, writes, responses } = lane();
+    const { ctx, changed, answered } = await lane();
 
     await getRoute({
       ctx,
@@ -145,17 +100,17 @@ describe('Connections: which actions honor an admin uid, and which refuse it', (
       data: { provider: PROVIDER_ID, action: 'authorize', redirect: false, uid: OTHER_UID },
     });
 
-    const response = answered(responses);
+    const response = answered();
 
     assert.strictEqual(response.options.code, 400, `even an ADMIN gets the 400: ${response.message}`);
     assert.match(response.message, /uid/, `and the message names the dropped argument: ${response.message}`);
     assert.match(response.message, /`status`, `refresh` or `delete`/, `and names every action that DOES take one, so the 400 is a redirection: ${response.message}`);
     assert.strictEqual(response.message.includes(OTHER_UID), false, "the caller's value is not echoed back");
-    assert.strictEqual(writes.length, 0, 'nothing was written: no session was minted for anybody');
+    assert.deepStrictEqual(await changed(), [], 'nothing was written: no session was minted for anybody');
   });
 
   test('status-with-a-uid-as-an-admin-reads-that-users-record', async () => {
-    const { ctx, responses } = lane({ [`users/${OTHER_UID}`]: storedUser(OTHER_UID) });
+    const { ctx, answered } = await lane({ [`users/${OTHER_UID}`]: storedUser(OTHER_UID) });
 
     // The admin has no connection of their OWN: a status that answered for
     // the caller would say disconnected, so 'connected' can only have come
@@ -166,14 +121,14 @@ describe('Connections: which actions honor an admin uid, and which refuse it', (
       data: { provider: PROVIDER_ID, action: 'status', uid: OTHER_UID },
     });
 
-    const response = answered(responses);
+    const response = answered();
 
     assert.strictEqual(response.options.code, undefined, `status checks a connection AT THE PROVIDER, so a trusted server may run it: ${response.message}`);
     assert.strictEqual(response.message.status, 'connected', "and the record it read is the PASSED user's");
   });
 
   test('tokenize-with-a-passed-uid-answers-400-naming-it', async () => {
-    const { ctx, writes, responses } = lane();
+    const { ctx, changed, answered } = await lane();
 
     await postRoute({
       ctx,
@@ -186,59 +141,55 @@ describe('Connections: which actions honor an admin uid, and which refuse it', (
       },
     });
 
-    const response = answered(responses);
+    const response = answered();
 
     assert.strictEqual(response.options.code, 400, `the code belongs to the browser that carried it: ${response.message}`);
     assert.match(response.message, /uid/, `and the message names the dropped argument: ${response.message}`);
-    assert.strictEqual(writes.length, 0, 'the exchange never ran, so no record was written for either user');
+    assert.deepStrictEqual(await changed(), [], 'the exchange never ran, so no record was written for either user');
   });
 
   test('refresh-with-a-uid-as-an-admin-acts-on-that-user', async () => {
-    const { ctx, writes, responses } = lane({ [`users/${OTHER_UID}`]: storedUser(OTHER_UID) });
+    const wired = await lane({ [`users/${OTHER_UID}`]: storedUser(OTHER_UID) });
 
     await postRoute({
-      ctx,
+      ctx: wired.ctx,
       user: userFor(CALLER_UID, true),
       data: { provider: PROVIDER_ID, action: 'refresh', uid: OTHER_UID },
     });
 
-    const response = answered(responses);
+    const response = wired.answered();
 
     assert.strictEqual(response.options.code, undefined, `a trusted server may refresh on a user's behalf: ${response.message}`);
     assert.strictEqual(response.message.success, true, 'and the refresh reports success');
     assert.strictEqual(response.message.token.access_token, 'refreshed-782', 'carrying the token it stored');
 
-    const write = writes.find((entry) => entry.path === `users/${OTHER_UID}` && entry.verb === 'set');
-
-    assert.ok(write, "the new token landed on the PASSED user's document");
-    assert.strictEqual(writtenRecord(write).token.access_token, 'refreshed-782', 'and it is the refreshed token');
-    assert.strictEqual(writes.some((entry) => entry.path === `users/${CALLER_UID}`), false, "and nothing landed on the admin's own, not even the lease");
+    assert.strictEqual((await storedRecord(wired, OTHER_UID)).token.access_token, 'refreshed-782', "the new token landed on the PASSED user's document");
+    assert.deepStrictEqual(await wired.changed(), [`users/${OTHER_UID}`], "and nothing landed on the admin's own, not even the lease");
   });
 
   test('delete-with-a-uid-as-an-admin-acts-on-that-user', async () => {
-    const { ctx, writes, responses } = lane({ [`users/${OTHER_UID}`]: storedUser(OTHER_UID) });
+    const wired = await lane({ [`users/${OTHER_UID}`]: storedUser(OTHER_UID) });
 
     await deleteRoute({
-      ctx,
+      ctx: wired.ctx,
       user: userFor(CALLER_UID, true),
       data: { provider: PROVIDER_ID, uid: OTHER_UID },
     });
 
-    const response = answered(responses);
+    const response = wired.answered();
 
     assert.strictEqual(response.options.code, undefined, `a trusted server may revoke on a user's behalf: ${response.message}`);
 
-    const write = writes.find((entry) => entry.path === `users/${OTHER_UID}`);
+    const { id, connections } = await wired.read(`users/${OTHER_UID}`);
 
-    assert.ok(write, "the deletion hit the PASSED user's document");
-    assert.strictEqual(writtenRecord(write)?.methodName, 'FieldValue.delete', `and it is the one account's record that went: ${JSON.stringify(write.payload)}`);
-    assert.strictEqual(writes.some((entry) => entry.path === `users/${CALLER_UID}`), false, "and nothing touched the admin's own");
+    assert.deepStrictEqual({ id, connections }, { id: OTHER_UID, connections: { [PROVIDER_ID]: {} } }, "the deletion hit the PASSED user's document, and it is the one account's record that went");
+    assert.deepStrictEqual(await wired.changed(), [`users/${OTHER_UID}`], "and nothing touched the admin's own");
   });
 
   test('status-refresh-and-delete-with-a-uid-as-a-non-admin-answer-403', async () => {
     const docs = { [`users/${OTHER_UID}`]: storedUser(OTHER_UID) };
 
-    const statusLane = lane(docs);
+    const statusLane = await lane(docs);
 
     await getRoute({
       ctx: statusLane.ctx,
@@ -246,10 +197,10 @@ describe('Connections: which actions honor an admin uid, and which refuse it', (
       data: { provider: PROVIDER_ID, action: 'status', uid: OTHER_UID },
     });
 
-    assert.strictEqual(answered(statusLane.responses).options.code, 403, "only an admin reads somebody else's connection status");
-    assert.strictEqual(statusLane.writes.length, 0, 'and nothing was removed from their record');
+    assert.strictEqual(statusLane.answered().options.code, 403, "only an admin reads somebody else's connection status");
+    assert.deepStrictEqual(await statusLane.changed(), [], 'and nothing was removed from their record');
 
-    const refreshLane = lane(docs);
+    const refreshLane = await lane(docs);
 
     await postRoute({
       ctx: refreshLane.ctx,
@@ -257,10 +208,10 @@ describe('Connections: which actions honor an admin uid, and which refuse it', (
       data: { provider: PROVIDER_ID, action: 'refresh', uid: OTHER_UID },
     });
 
-    assert.strictEqual(answered(refreshLane.responses).options.code, 403, 'only an admin refreshes for somebody else');
-    assert.strictEqual(refreshLane.writes.length, 0, 'and nothing was written');
+    assert.strictEqual(refreshLane.answered().options.code, 403, 'only an admin refreshes for somebody else');
+    assert.deepStrictEqual(await refreshLane.changed(), [], 'and nothing was written');
 
-    const deleteLane = lane(docs);
+    const deleteLane = await lane(docs);
 
     await deleteRoute({
       ctx: deleteLane.ctx,
@@ -268,12 +219,12 @@ describe('Connections: which actions honor an admin uid, and which refuse it', (
       data: { provider: PROVIDER_ID, uid: OTHER_UID },
     });
 
-    assert.strictEqual(answered(deleteLane.responses).options.code, 403, 'only an admin revokes for somebody else');
-    assert.strictEqual(deleteLane.writes.length, 0, 'and nothing was deleted');
+    assert.strictEqual(deleteLane.answered().options.code, 403, 'only an admin revokes for somebody else');
+    assert.deepStrictEqual(await deleteLane.changed(), [], 'and nothing was deleted');
   });
 
   test('the-self-path-of-authorize-and-status-is-unchanged', async () => {
-    const authorizeLane = lane();
+    const authorizeLane = await lane();
 
     await getRoute({
       ctx: authorizeLane.ctx,
@@ -281,17 +232,17 @@ describe('Connections: which actions honor an admin uid, and which refuse it', (
       data: { provider: PROVIDER_ID, action: 'authorize', redirect: false },
     });
 
-    const authorized = answered(authorizeLane.responses);
+    const authorized = authorizeLane.answered();
 
     assert.strictEqual(authorized.options.code, undefined, `no uid, no 400: ${authorized.message}`);
     assert.match(authorized.message.url, /^https:\/\/provider\.test\/a\?/, "the provider's authorize url comes back");
 
-    const session = authorizeLane.writes.find((entry) => entry.path === `usage/${CALLER_UID}`);
+    const session = await authorizeLane.read(`usage/${CALLER_UID}`);
 
     assert.ok(session, "the one-time session was minted on the CALLER's usage document");
-    assert.ok(session.payload.connections[PROVIDER_ID].csrf, 'with its CSRF token');
+    assert.ok(session.connections[PROVIDER_ID].csrf, 'with its CSRF token');
 
-    const statusLane = lane();
+    const statusLane = await lane();
 
     await getRoute({
       ctx: statusLane.ctx,
@@ -299,14 +250,14 @@ describe('Connections: which actions honor an admin uid, and which refuse it', (
       data: { provider: PROVIDER_ID, action: 'status' },
     });
 
-    const status = answered(statusLane.responses);
+    const status = statusLane.answered();
 
     assert.strictEqual(status.options.code, undefined, `status still answers the caller: ${status.message}`);
     assert.strictEqual(status.message.status, 'connected', 'and the stored record reads connected');
   });
 
   test('the-self-path-of-tokenize-refresh-and-delete-is-unchanged', async () => {
-    const tokenizeLane = lane({
+    const tokenizeLane = await lane({
       [`usage/${CALLER_UID}`]: { connections: { [PROVIDER_ID]: { csrf: 'csrf-782', verifier: null, createdAt: Date.now() } } },
     });
 
@@ -320,19 +271,19 @@ describe('Connections: which actions honor an admin uid, and which refuse it', (
       },
     });
 
-    const tokenized = answered(tokenizeLane.responses);
+    const tokenized = tokenizeLane.answered();
 
     assert.strictEqual(tokenized.options.code, undefined, `the callback page's call still completes: ${tokenized.message}`);
     assert.strictEqual(tokenized.message.success, true, 'reporting success');
 
-    const record = tokenizeLane.writes.find((entry) => entry.path === `users/${CALLER_UID}` && STORING.includes(entry.verb) && writtenRecord(entry));
+    const record = await storedRecord(tokenizeLane, CALLER_UID);
 
     assert.ok(record, "and the record landed on the state's user, under the identity id");
-    assert.strictEqual(writtenRecord(record).token.access_token, 'access-782', 'carrying the exchanged token');
+    assert.strictEqual(record.token.access_token, 'access-782', 'carrying the exchanged token');
 
     // The refresh reads the record in its lease TRANSACTION, so the caller's
     // own document is what it spends, seeded here like any other
-    const refreshLane = lane({ [`users/${CALLER_UID}`]: storedUser(CALLER_UID) });
+    const refreshLane = await lane({ [`users/${CALLER_UID}`]: storedUser(CALLER_UID) });
 
     await postRoute({
       ctx: refreshLane.ctx,
@@ -340,11 +291,11 @@ describe('Connections: which actions honor an admin uid, and which refuse it', (
       data: { provider: PROVIDER_ID, action: 'refresh' },
     });
 
-    assert.strictEqual(answered(refreshLane.responses).options.code, undefined, 'a user still refreshes their own token');
-    assert.strictEqual(answered(refreshLane.responses).message.token.access_token, 'refreshed-782', 'and gets it back in the answer');
-    assert.ok(refreshLane.writes.find((entry) => entry.path === `users/${CALLER_UID}` && entry.verb === 'set'), 'on their own document');
+    assert.strictEqual(refreshLane.answered().options.code, undefined, 'a user still refreshes their own token');
+    assert.strictEqual(refreshLane.answered().message.token.access_token, 'refreshed-782', 'and gets it back in the answer');
+    assert.strictEqual((await storedRecord(refreshLane, CALLER_UID)).token.access_token, 'refreshed-782', 'on their own document');
 
-    const deleteLane = lane();
+    const deleteLane = await lane({ [`users/${CALLER_UID}`]: storedUser(CALLER_UID) });
 
     await deleteRoute({
       ctx: deleteLane.ctx,
@@ -352,8 +303,8 @@ describe('Connections: which actions honor an admin uid, and which refuse it', (
       data: { provider: PROVIDER_ID },
     });
 
-    assert.strictEqual(answered(deleteLane.responses).options.code, undefined, 'and still disconnects their own');
-    assert.ok(deleteLane.writes.find((entry) => entry.path === `users/${CALLER_UID}`), 'on their own document');
+    assert.strictEqual(deleteLane.answered().options.code, undefined, 'and still disconnects their own');
+    assert.strictEqual(await storedRecord(deleteLane, CALLER_UID), undefined, 'on their own document');
   });
 
   // `uid` must carry NO default: one (the caller's own uid) would set

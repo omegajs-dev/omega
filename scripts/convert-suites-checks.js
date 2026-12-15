@@ -6,6 +6,7 @@
  * handed back as a hand line. A new-shape file taking `expect` from a door
  * gets this pass alone, its door import cut to match.
  */
+const { escapeRegex } = require('@omega.js/devkit/escape-regex');
 const {
   Left, requires, walk, parentMap, isFunction, inLoop, patternNames, topBindings, refsOf, topFunction, shadowAt, matcherKind,
 } = require('./convert-suites-ast.js');
@@ -92,9 +93,8 @@ const simple = (n) => Boolean(n) && (/^(Identifier|ThisExpression|Literal)$/.tes
 const isString = (n) => (n.type === 'Literal' && typeof n.value === 'string') || (n.type === 'TemplateLiteral' && n.expressions.length === 0);
 const stringOf = (n) => (n.type === 'Literal' ? n.value : n.quasis[0].value.cooked);
 
-// A string as the regex literal that finds it: its specials escaped, its line ends spelled.
-const regexOf = (value) => `/${value.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&').replace(/\n/g, '\\n').replace(/\r/g, '\\r')
-  .replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')}/`;
+// A string as the regex literal that finds it: a RegExp's own text escapes the slash and spells the line ends.
+const regexOf = (value) => String(new RegExp(escapeRegex(value)));
 
 const SIDE_EFFECT_NOTE = 'a toContain on a value read with side effects reads it once, so its failure names no value: give its assert.ok a message by hand';
 
@@ -322,10 +322,18 @@ function checkForm(call, parentOf, ast) {
   return `a toThrow under .${how}, with no Node form`;
 }
 
+// The name a call starts from: `test` for `test(...)` and for `test.skip(...)`.
+const calledName = ({ callee }) => (callee.type === 'MemberExpression' ? callee.object : callee).name;
+
+// Whether a case call with these ancestors runs a count of times no read knows: in a loop, or in a
+// function (a callback, a helper) other than one handed to `describe`, which runs once.
+const runsUncounted = (parents) => inLoop(parents)
+  || parents.some((p, i) => isFunction(p) && !(parents[i - 1].type === 'CallExpression' && calledName(parents[i - 1]) === 'describe'));
+
 /**
  * A new-shape file's checks rewritten as `node:assert/strict` calls, its door import cut to match.
  * @param {object} editor - The conversion's edits: `edits`, `render(from, to, shift)`, `edit(node, fn)`, `drop(statement, words)`.
- * @returns {object|null} `{ text, cases, notes }`, `cases` null when a loop calls a case;
+ * @returns {object|null} `{ text, cases, notes }`, `cases` null when a loop, a callback or a helper calls a case;
  *   null when its door gives it none of `GONE` and it requires no devkit `expect`.
  */
 function convertDoorChecks(text, ast, {
@@ -383,10 +391,9 @@ function convertDoorChecks(text, ast, {
 
   const tests = topBindings(ast).map((id) => id.name).filter((name) => name === 'test' || name === 'it');
   let cases = 0;
-  // A case call inside a loop makes more cases than the file holds, a count the converter cannot know.
   walk(ast, (n, parents) => {
-    if (cases === null || n.type !== 'CallExpression' || !tests.includes((n.callee.type === 'MemberExpression' ? n.callee.object : n.callee).name)) return;
-    cases = inLoop(parents) ? null : cases + 1;
+    if (cases === null || n.type !== 'CallExpression' || !tests.includes(calledName(n))) return;
+    cases = runsUncounted(parents) ? null : cases + 1;
   });
   // A hand line is fixed in the written file, so its note names that file's line.
   for (const note of notes) note.line = render(0, note.at, 0).split('\n').length;

@@ -1,10 +1,7 @@
 /**
- * Assets processing rules — which logo sources produce which derived files.
- *
- * Sources live in the brand repo at `assets/logo/*.svg` (committed brand
- * collateral — omega-manager read `.brands/{id}/assets/`); derived files
- * land in `.omega/assets/` (gitignored, regenerable — omega-manager's
- * `.output/{id}/assets/`).
+ * Assets processing rules: which logo sources produce which derived files.
+ * Sources are committed at `assets/logo/*.svg`; derived files land in the
+ * gitignored `.omega/assets/`.
  *
  * Logo naming conventions:
  * - brandmark: Square icon/symbol (no text)
@@ -55,24 +52,15 @@ const SOCIAL_ICON_CONFIG = {
 };
 
 /**
- * PSD templates — brand-editable Photoshop sources for app icons, social
- * images, and store promos. Each `{key}.psd` lives in the brand repo at
- * `assets/templates/` (seeded on first run from the company root's
- * `assets/templates/` when the brand is company-managed — omega-manager
- * baked ITW's binaries into its own `src/defaults/`); exports land in
- * `.omega/assets/{outputDir}/`.
+ * PSD templates: the brand's editable Photoshop sources. `{key}.psd` lives in the
+ * brand's `assets/templates/`, its exports in `.omega/assets/{outputDir}/`.
  *
- * Layer replacement types:
- * - logo: replace the layer canvas with the brandmark SVG
- *   - path: slash-delimited layer path (e.g. 'Main/Logo/Logo')
- *   - size: logo size as a fraction of canvas width (0-1)
- *   - bounds: [left, top, right, bottom] fractions to center within (optional)
- *   - useBlackLogo: render the pure-black brandmark variant
- * - text: replace a text layer's content with a brandConfig value
- *   - path: slash-delimited layer path
- *   - value: dot-notation config path (e.g. 'brand.name')
- *   - maxWidth: max text width as a fraction of canvas width — shrinks the
- *     font when the value overflows
+ * A layer names its slash-delimited `path` and one of two replacements:
+ * - logo: the brandmark SVG, at `size` (a fraction of canvas width), centered in
+ *   the optional `bounds` ([left, top, right, bottom] fractions); `useBlackLogo`
+ *   renders the pure-black variant
+ * - text: the brandConfig `value` (a dot path), its font shrunk to fit `maxWidth`
+ *   (a fraction of canvas width)
  */
 const TEMPLATE_CONFIG = {
   // --- App: macOS ---

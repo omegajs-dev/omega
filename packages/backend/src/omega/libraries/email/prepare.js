@@ -11,16 +11,10 @@
 const _ = require('lodash');
 const MarkdownIt = require('markdown-it');
 
-// Two renderers, one trust decision.
-//
-// UNTRUSTED is the default: campaign bodies authored by AI, user-submitted fields,
-// anything arriving over a route. Raw HTML is disabled, so a `<script>` or
-// `<img onerror>` smuggled into the markdown renders as inert text instead of live
-// markup in someone's inbox.
-//
-// TRUSTED is opt-in (`trusted: true`) for first-party callers that author their own
-// markup — the internal alert emails that build `<ul>`/`<strong>` blocks by hand.
-// Those callers must escape any third-party value they interpolate (escapeHtml).
+// Two renderers, one trust decision. UNTRUSTED is the default, raw HTML disabled, so
+// a `<script>` smuggled into the markdown renders as inert text. TRUSTED is opt-in
+// (`trusted: true`) for first-party callers that author their own markup, and they
+// must escape any third-party value they interpolate (escapeHtml).
 const mdUntrusted = new MarkdownIt({ html: false, breaks: true, linkify: true });
 const mdTrusted = new MarkdownIt({ html: true, breaks: true, linkify: true });
 
@@ -34,7 +28,7 @@ const {
   errorWithCode,
 } = require('./constants.js');
 const { tagLinks } = require('./utm.js');
-const env = require('../env.js');
+const { envReader } = require('../env.js');
 const { renderEmail } = require('./generators/lib/mjml-template.js');
 
 /**
@@ -72,12 +66,9 @@ function resolveBrand(omega) {
 /**
  * Resolve an unsubscribe-group KEY to this account's ASM group id.
  *
- * The ids belong to the brand's own SendGrid account, so config is their one
- * home (`marketing.campaigns.providers.sendgrid.groups.<key>`, written back by
- * the manager's campaigns service). A missing one is a PROGRAMMER error — the
- * manage walk never ran, or ran before this key existed — so it fails loudly
- * here instead of attaching another account's group to a real send
- * ([#649](https://github.com/Omega-JS-Stack/omega/issues/649)).
+ * The ids belong to the brand's own SendGrid account, so config is their one home,
+ * written back by the manager's campaigns service. A missing one fails loudly here
+ * instead of attaching another account's group to a real send.
  *
  * @param {string} key - A GROUP_KEYS key
  * @param {object} omega
@@ -98,7 +89,6 @@ function resolveGroupId(key, omega) {
 
 /**
  * Resolve sender (from address + ASM group) from a sender category key.
- *
  * @param {object} options
  * @param {string} [options.sender] - Sender category key ('orders', 'hello', 'marketing', etc.)
  * @param {object} [options.from] - Explicit from override
@@ -124,16 +114,13 @@ function resolveSender({ sender, from, group }, brand, brandDomain, omega) {
 }
 
 /**
- * Render content to HTML. Accepts markdown OR pre-rendered HTML.
- * Applies UTM link tagging to the result.
+ * Render content to HTML, with UTM link tagging. Accepts markdown OR pre-rendered HTML.
  *
  * @param {object} options
- * @param {string} [options.content] - Markdown content. Rendered with raw HTML
- *   DISABLED unless `trusted` is set — this is the lane untrusted content arrives on.
- * @param {string} [options.html] - Pre-rendered HTML (skips markdown). A caller passing
- *   this is declaring it authored the markup; never point it at untrusted input.
- * @param {boolean} [options.trusted] - Allow raw HTML inside `content`. First-party
- *   callers only (internal alert emails that hand-build markup).
+ * @param {string} [options.content] - Markdown, the lane untrusted content arrives on: raw
+ *   HTML is DISABLED unless `trusted` is set
+ * @param {string} [options.html] - Pre-rendered HTML (skips markdown); never untrusted input
+ * @param {boolean} [options.trusted] - Allow raw HTML inside `content`: first-party callers only
  * @param {object} utmOptions - UTM tagging options
  * @returns {string} Email-safe HTML
  */
@@ -153,9 +140,7 @@ function renderContent({ content, html, trusted }, utmOptions) {
 
 // The send/campaign fields that hand the renderer raw HTML, or the trust to render
 // it. Each one is a real first-party lane AND a complete bypass of the escaped lane,
-// so no caller arriving over the API may set any of them. `html` joined the list on
-// Ian's ruling for [#125](https://github.com/Omega-JS-Stack/omega/issues/125): the
-// admin/MCP lane matches the API lane exactly, raw HTML stays internal.
+// so no caller arriving over the API, the admin/MCP lane included, may set any.
 const INTERNAL_ONLY_SEND_FIELDS = [
   { path: 'data.content.html', what: 'the raw-HTML body passthrough' },
   { path: 'html', what: 'the top-level raw-HTML override that replaces the rendered MJML body' },
@@ -166,14 +151,9 @@ const INTERNAL_ONLY_SEND_FIELDS = [
 /**
  * The internal-only-field fault for a caller-facing lane, or null when clean.
  *
- * Each field in INTERNAL_ONLY_SEND_FIELDS skips or disarms the escaped renderer:
- * whatever it carries lands in the inbox as live markup. That is by declaration for
- * INTERNAL callers (the newsletter generator hands over pre-rendered HTML; the
- * dispute alert hand-builds its own markup), but a caller arriving over the API —
- * including an admin-authenticated AI on the MCP `send_email` / `create_campaign`
- * tools — must never reach any of them, or the escaped lane is one field away from
- * being bypassed. Every external email lane checks its raw settings through here
- * BEFORE handing them to the library; internal callers don't call it and are unchanged.
+ * Every external email lane, an admin-authenticated AI on the MCP tools included,
+ * checks its raw settings through here BEFORE handing them to the library: each of
+ * these fields lands in the inbox as live markup. Internal callers don't call it.
  *
  * @param {object} [settings] - Caller-supplied send/campaign settings
  * @returns {?Error} A coded-400 permanent fault, or null when every field is absent
@@ -228,11 +208,12 @@ function buildCategories(type, brandId, extra) {
  * @param {number} options.groupId - ASM group ID
  * @param {string} options.template - Template name
  * @param {string} options.websiteUrl - Brand website URL
+ * @param {object} [options.env] - The env object the signing key is read from (default `process.env`)
  * @returns {string}
  */
-function buildUnsubscribeUrl({ email, groupId, template, websiteUrl }) {
+function buildUnsubscribeUrl({ email, groupId, template, websiteUrl, env }) {
   const crypto = require('crypto');
-  const sig = crypto.createHmac('sha256', env.require('UNSUBSCRIBE_HMAC_KEY'))
+  const sig = crypto.createHmac('sha256', envReader({ env }).require('UNSUBSCRIBE_HMAC_KEY'))
     .update(email.toLowerCase())
     .digest('hex');
 
@@ -240,18 +221,14 @@ function buildUnsubscribeUrl({ email, groupId, template, websiteUrl }) {
 }
 
 /**
- * Build the full template data tree for MJML rendering.
- * Merges system defaults (brand, signoff, email metadata) with caller-provided data.
- *
+ * Build the full template data tree for MJML rendering: system defaults, caller data on top.
  * @param {object} options
- * @param {object} options.brand - Resolved brand object
- * @param {string} options.subject
- * @param {string} [options.preview] - Preheader text
+ * @param {object} options.brand - Resolved brand object; `options.company` is the resolved company
+ * @param {string} options.subject - `options.preview` is the preheader text
  * @param {string} [options.contentHtml] - Rendered HTML body
  * @param {object} [options.signoff] - Resolved signoff
- * @param {string} [options.unsubscribeUrl]
- * @param {string[]} [options.categories]
- * @param {boolean} [options.copy] - Whether this email is carbon-copied
+ * @param {string} [options.unsubscribeUrl] - Defaults to the brand's email-preferences page
+ * @param {boolean} [options.copy] - Whether it is carbon-copied (default true); beside `options.categories`
  * @param {object} [options.callerData] - Additional data from the caller (order, user, etc.)
  * @returns {object} Complete template data tree
  */

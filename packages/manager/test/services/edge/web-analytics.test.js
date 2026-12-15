@@ -7,7 +7,7 @@
  * A source guard holds the edge service to one account id resolver.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, applyEnv, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, applyEnv, captureConsole } = require('@omega.js/devkit/test');
 const { join, relative } = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -19,7 +19,7 @@ const {
 } = require('../../lib/edge-fixture.js');
 
 // Tests must never see a real token from the shell environment
-after(applyEnv({ CLOUDFLARE_TOKEN: undefined, SENDGRID_API_KEY: undefined }));
+applyEnv({ CLOUDFLARE_TOKEN: undefined, SENDGRID_API_KEY: undefined });
 
 const EDGE_DIR = join(__dirname, '..', '..', '..', 'src', 'services', 'edge');
 const ANSI = /\x1b\[[0-9;]*m/g;

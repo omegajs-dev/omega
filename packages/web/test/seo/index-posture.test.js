@@ -17,7 +17,7 @@ const {
 } = require('@omega.js/web/test');
 
 const { buildSite, buildWith, miniData, BARE, MINI } = require('../lib/build.js');
-const { WEB } = require('../lib/web-target.js');
+const { ownSite } = require('../lib/own-site.js');
 
 const bareData = JSON.parse(fs.readFileSync(path.join(BARE, 'site-data.json'), 'utf8'));
 
@@ -111,13 +111,7 @@ describe('index-posture', () => {
 
     // The second page proves the other direction: the robots tag keeps no URL list,
     // so a page whose path simply contains `/page/` is indexed and listed like any other.
-
-    // Inside the package, not os.tmpdir: Eleventy matches its ignores against
-    // CWD-relative paths, and a `../../var/folders/…` fixture makes the
-    // `**/_layouts/**` ignore miss the mini theme's layouts (engine.js:455).
-    const consumerDir = path.join(WEB, '.omega', 'index-posture-consumer-src');
-    fs.rmSync(consumerDir, { recursive: true, force: true });
-    fs.cpSync(MINI, consumerDir, { recursive: true });
+    const consumerDir = ownSite(MINI);
     fs.writeFileSync(path.join(consumerDir, 'pages', 'digest.html'), [
       '---',
       'layout: blueprint/blog/index',
@@ -139,23 +133,19 @@ describe('index-posture', () => {
       '',
     ].join('\n'));
 
-    try {
-      const built = await buildSite(consumerDir, miniData, { environment: 'development' }, 'index-posture-consumer');
-      const xml = built.get('/sitemap.xml');
-      const listed = (url) => listedIn(xml, miniData.url, url);
+    const built = await buildSite(consumerDir, miniData, { environment: 'development' }, 'index-posture-consumer');
+    const xml = built.get('/sitemap.xml');
+    const listed = (url) => listedIn(xml, miniData.url, url);
 
-      assert.ok(built.get('/digest/page/2'), `the consumer listing paginates: ${[...built.keys()].filter((url) => url.startsWith('/digest')).join(', ')}`);
-      assert.strictEqual(robotsIn(built, '/digest'), 'index', 'page 1 of a consumer listing is the canonical one');
-      assert.ok(listed('/digest'), 'and it is in the sitemap');
+    assert.ok(built.get('/digest/page/2'), `the consumer listing paginates: ${[...built.keys()].filter((url) => url.startsWith('/digest')).join(', ')}`);
+    assert.strictEqual(robotsIn(built, '/digest'), 'index', 'page 1 of a consumer listing is the canonical one');
+    assert.ok(listed('/digest'), 'and it is in the sitemap');
 
-      assert.strictEqual(robotsIn(built, '/digest/page/2'), 'noindex', 'page 2 is a duplicate of page 1');
-      assert.ok(!listed('/digest/page/2'), 'and the SAME flag drops it from the sitemap walk it is inside of');
+    assert.strictEqual(robotsIn(built, '/digest/page/2'), 'noindex', 'page 2 is a duplicate of page 1');
+    assert.ok(!listed('/digest/page/2'), 'and the SAME flag drops it from the sitemap walk it is inside of');
 
-      assert.strictEqual(robotsIn(built, '/handbook/page/anatomy'), 'index', 'a page is not a listing because its url reads /page/');
-      assert.ok(listed('/handbook/page/anatomy'), 'and it is listed like any other page');
-    } finally {
-      fs.rmSync(consumerDir, { recursive: true, force: true });
-    }
+    assert.strictEqual(robotsIn(built, '/handbook/page/anatomy'), 'index', 'a page is not a listing because its url reads /page/');
+    assert.ok(listed('/handbook/page/anatomy'), 'and it is listed like any other page');
   });
 
   test('auth, account, checkout and 404 are noindex AND out of the sitemap', () => {
@@ -256,9 +246,7 @@ describe('index-posture', () => {
   // machine file keeps its own rule list, and a draft or a redirect stub never
   // tells a crawler "index" while the sitemap leaves it out.
   test('a draft and a redirect stub say noindex, the same flag that drops them from the machine files', async () => {
-    const consumerDir = path.join(WEB, '.omega', 'index-posture-auto-src');
-    fs.rmSync(consumerDir, { recursive: true, force: true });
-    fs.cpSync(MINI, consumerDir, { recursive: true });
+    const consumerDir = ownSite(MINI);
     fs.writeFileSync(path.join(consumerDir, '_posts', '2024', '2024-04-01-draft-post.md'), [
       '---',
       'layout: blueprint/blog/post',
@@ -283,23 +271,19 @@ describe('index-posture', () => {
       '',
     ].join('\n'));
 
-    try {
-      const built = await buildSite(consumerDir, miniData, {}, 'index-posture-auto');
-      const xml = built.get('/sitemap.xml');
-      const json = JSON.parse(built.get('/pages.json'));
-      const llms = built.get('/llms.txt');
+    const built = await buildSite(consumerDir, miniData, {}, 'index-posture-auto');
+    const xml = built.get('/sitemap.xml');
+    const json = JSON.parse(built.get('/pages.json'));
+    const llms = built.get('/llms.txt');
 
-      for (const url of ['/blog/draft-post', '/moved']) {
-        assert.strictEqual(robotsIn(built, url), 'noindex', `${url} tells the crawler not to index it`);
-        assert.ok(!listedIn(xml, miniData.url, url), `${url} is out of the sitemap`);
-        assert.ok(!json.some((entry) => entry.url === `${miniData.url}${url}`), `${url} is out of pages.json`);
-        assert.ok(!llms.includes(`(${miniData.url}${url})`), `${url} is out of llms.txt`);
-      }
-
-      assert.strictEqual(robotsIn(built, '/blog/first-post'), 'index', 'a published post is untouched');
-      assert.ok(listedIn(xml, miniData.url, '/blog/first-post'), 'and still listed');
-    } finally {
-      fs.rmSync(consumerDir, { recursive: true, force: true });
+    for (const url of ['/blog/draft-post', '/moved']) {
+      assert.strictEqual(robotsIn(built, url), 'noindex', `${url} tells the crawler not to index it`);
+      assert.ok(!listedIn(xml, miniData.url, url), `${url} is out of the sitemap`);
+      assert.ok(!json.some((entry) => entry.url === `${miniData.url}${url}`), `${url} is out of pages.json`);
+      assert.ok(!llms.includes(`(${miniData.url}${url})`), `${url} is out of llms.txt`);
     }
+
+    assert.strictEqual(robotsIn(built, '/blog/first-post'), 'index', 'a published post is untouched');
+    assert.ok(listedIn(xml, miniData.url, '/blog/first-post'), 'and still listed');
   });
 });

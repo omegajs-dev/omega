@@ -1,21 +1,14 @@
 /**
- * Font Awesome build-side helpers (C4 cp111/112) — ONE implementation for
- * every target that assembles an icon set at build time (web site builds,
- * extension dist builds; desktop resolves at runtime in its own main lib).
+ * Font Awesome build-side helpers, for every target that assembles an icon set at
+ * build time (desktop resolves at runtime). Root resolution, best-first:
  *
- * Root resolution, best-first:
+ *   1. OMEGA_FONTAWESOME_ROOT: a "Pro for Web" download dir (svgs/ + metadata/).
+ *   2. @fortawesome/fontawesome-pro: installed by the brand with its own token.
+ *      NEVER a dependency of any omega package (license).
+ *   3. @fortawesome/fontawesome-free: the declared-dependency floor.
  *
- *   1. OMEGA_FONTAWESOME_ROOT — a fontawesome.com "Pro for Web" download
- *      dir (contains svgs/ + metadata/); no npm token needed.
- *   2. @fortawesome/fontawesome-pro — installed by the brand with its own
- *      FA npm token. NEVER a dependency of any omega package (license).
- *   3. @fortawesome/fontawesome-free — the declared-dependency floor
- *      (web, desktop, extension all declare it).
- *
- * Every available rung stays in the chain, so a partial supply (an old
- * solid-only download) never loses icons a lower rung has. Preference
- * order itself is icon-core's PACKAGES — shared with desktop's runtime
- * icon server and the browser renderer so no surface can drift.
+ * Every available rung stays in the chain, so a partial supply never loses icons
+ * a lower rung has. See docs/shared/icons.md.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -27,13 +20,14 @@ const {
 /**
  * Resolve the icon roots for a build.
  *
- * @param {object} [env] - Environment map (injectable for tests).
+ * @param {object} [options]
+ * @param {object} [options.env] - The environment naming OMEGA_FONTAWESOME_ROOT (default: process.env).
  * @returns {{ svgsDirs: string[], aliasFile: string, source: 'env'|'pro'|'free' }}
  *   svgsDirs — ordered svgs/ dirs (brand set first when present, free last);
  *   aliasFile — the richest icon-families.json available;
  *   source — where the winning set came from.
  */
-function resolveFontAwesomeRoots(env = process.env) {
+function resolveFontAwesomeRoots({ env = process.env } = {}) {
   const roots = [];
   let source = 'free';
 
@@ -62,21 +56,19 @@ function resolveFontAwesomeRoots(env = process.env) {
 }
 
 /**
- * Emit the merged icon set into a build output — feeds the browser-side
- * auto-render (@omega.js/client icon-renderer): web fetches from the
- * site's own /assets/icons/, extension pages from
- * chrome.runtime.getURL('assets/icons/…'). Only icons a page actually uses
- * ever transfer.
+ * Emit the merged icon set into a build output, where the browser-side
+ * auto-render (@omega.js/client icon-renderer) fetches the icons a page uses.
  *
  * @param {object} options
  * @param {string} options.outDir - Build output dir (_site, dist).
  * @param {string} [options.coreIconsDir] - Curated core icons (highest priority).
  * @param {string[]} [options.svgsDirs] - Ordered svgs dirs, best-first
  *   (defaults to the resolved chain).
+ * @param {object} [options.env] - As resolveFontAwesomeRoots takes it.
  * @returns {{ files: number, dest: string }} Emitted file count + dir.
  */
 function emitIcons(options) {
-  const svgsDirs = options.svgsDirs || resolveFontAwesomeRoots().svgsDirs;
+  const svgsDirs = options.svgsDirs || resolveFontAwesomeRoots({ env: options.env }).svgsDirs;
   const dest = path.join(options.outDir, 'assets', ICONS_DIR);
 
   // Lowest priority first — later copies overwrite, so the chain's best
@@ -112,14 +104,9 @@ function stripRootSize(svg) {
 }
 
 /**
- * A build-time icon reader over a resolved chain — the file-reading half of
- * icon-core, which owns every decision ABOUT the files (candidate order,
- * aliases) but reads none of them. Web's build-time inlining pass
- * (@omega.js/web src/inline-icons.js) is the caller; the browser reads the
- * SAME bytes at runtime out of what `emitIcons` shipped.
- *
- * Aliases and file contents are cached for the process — a site inlines the
- * same chrome icons on every one of its pages.
+ * A build-time icon reader over a resolved chain: the file-reading half of
+ * icon-core, which owns the candidate order and the aliases but reads no file.
+ * Aliases and file contents are cached per loader.
  *
  * @param {object} options
  * @param {string[]} options.svgsDirs - Ordered icon roots, best-first (each

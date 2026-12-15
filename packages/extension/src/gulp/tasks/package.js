@@ -15,7 +15,7 @@ const { runConsumerHook } = require('@omega.js/devkit/run-consumer-hook');
 
 // Load package
 const project = build.getPackage('project');
-const config = build.getConfig('project');
+const config = build.getConfig();
 const rootPathPackage = build.getRootPath('main');
 
 // Glob
@@ -33,11 +33,9 @@ const delay = 250;
 // install, so the firefox artifact drops every one of them.
 const CHROME_ONLY_PERMISSIONS = ['sidePanel', 'offscreen'];
 
-// Build targets with browser-specific configurations. The keys are OMEGA's
-// browser vocabulary ([#867](https://github.com/Omega-JS-Stack/omega/issues/867)),
-// which is the client's `getBrowser()`: `chrome`, never `chromium`. There are
-// TWO builds, not three: `edge` ships the chrome artifact (one chromium zip,
-// two stores), and the packaged dir a browser loads is `packaged/<target>/raw`.
+// Build targets with browser-specific configurations, keyed by the client's
+// `getBrowser()` words: `chrome`, never `chromium`. TWO builds, not three:
+// `edge` ships the chrome artifact. A browser loads `packaged/<target>/raw`.
 const TARGETS = {
   chrome: {
     // Chrome, Edge, Brave, etc. - uses service_worker
@@ -51,17 +49,10 @@ const TARGETS = {
   firefox: {
     // Firefox - uses scripts array, no service_worker
     adjustManifest: (manifest) => {
-      // Firefox REFUSES an add-on it cannot identify, and an id assigned at
-      // submission time can never be updated from a self-hosted build: a
-      // packaged, submittable-looking artifact that is dead on arrival (#264).
-      //
-      // CONFIG is the id's one home (#893): `targets.<name>.listings.firefox.id`
-      // is the AMO add-on id, which IS this gecko id, so a brand declares it
-      // once and the manifest is written from it. A manifest that declares a
-      // DIFFERENT id is a contradiction, not an override, and a brand that has
-      // declared neither still derives one from its brand facts (deterministic
-      // per brand) so a fresh scaffold builds out of the box; only a project
-      // with no brand facts at all fails loudly.
+      // Firefox REFUSES an add-on with no id. Config is the id's one home
+      // (`listings.firefox.id` IS this gecko id), so a manifest declaring a
+      // DIFFERENT one is a contradiction, never an override. With neither, it
+      // derives from the brand facts, and fails when there are none.
       const configuredId = listingId(config, 'firefox');
       const declaredId = manifest.browser_specific_settings?.gecko?.id;
 
@@ -148,11 +139,9 @@ function removeEmptyValues(obj) {
   return obj;
 }
 
-// The origins the framework default lets message this extension. A packaged
-// build needs the BRAND's own origin — it shipped the localhost dev origin
-// alone, so the live site could not message the published extension (#583).
-// The dev origin rides along in dev only. A consumer that DECLARES
-// `externally_connectable` still wins outright (#260) — this is only the default.
+// The origins the framework default lets message this extension: the BRAND's own,
+// or the live site could not reach the published extension, and the dev origin
+// in dev only. A consumer that DECLARES `externally_connectable` wins outright.
 function externallyConnectableOrigins() {
   const origins = [];
 
@@ -243,14 +232,10 @@ async function compileManifest(outputDir, target) {
       brackets: ['%%%', '%%%'],
     }));
 
-    // ═══════════════════════════════════════════════════════════════════════════
     // STEP 1: Apply defaults (shared across all targets)
-    // ═══════════════════════════════════════════════════════════════════════════
-    // A declared consumer value is AUTHORITATIVE — the defaults only fill keys
-    // the consumer never wrote. Arrays used to UNION with the default, so a
-    // framework-default entry could never be removed: an extension declaring an
-    // empty `externally_connectable` still shipped the dev origin in every
-    // production build (#260). An empty array is a decision, not an omission.
+    // A declared consumer value is AUTHORITATIVE: defaults only fill keys the
+    // consumer never wrote. Arrays never union with the default, since an empty
+    // array is a decision, not an omission.
     getKeys(defaultConfig).forEach(key => {
       const defaultValue = key.split('.').reduce((o, k) => (o || {})[k], defaultConfig);
       const userValue = key.split('.').reduce((o, k) => (o || {})[k], manifest);

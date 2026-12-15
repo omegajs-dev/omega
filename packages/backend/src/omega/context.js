@@ -1,18 +1,10 @@
 /**
- * Context: the `ctx` every route, event and cron handler receives, one class
- * for all three.
+ * Context: the `ctx` every route, event and cron handler receives, one instance per
+ * request or per trigger invocation (docs/backend/index.md § Context).
  *
- * One instance wraps one request/response exchange, or one trigger invocation
- * without either: `ctx.request` is the parsed request on HTTP and null
- * everywhere else. It carries the tagged logger, the response door
- * (respond/redirect/report) with the omega-properties header and status-code
- * semantics, authentication, and the request services, each built on first
- * read: `ctx.user` (a signed-out `User` until `authenticate()` lands one),
- * `ctx.usage`, `ctx.analytics`, `ctx.email`, `ctx.ai` and `ctx.metadata()`.
- * `ctx.data` is the route's validated input, set by the request pipeline.
- *
- * One concern per module: the class here, its logging, response, auth and
- * parsing methods mixed in from context/.
+ * `ctx.request` is null outside HTTP. The request services are built on first read,
+ * and `ctx.user` is a signed-out `User` until `authenticate()` lands one. The
+ * logging, response, auth and parsing methods are mixed in from context/.
  */
 const os = require('os');
 const path = require('path');
@@ -25,6 +17,7 @@ const Analytics = require('./services/analytics.js');
 const Metadata = require('./services/metadata.js');
 const Email = require('./libraries/email/index.js');
 const AI = require('./libraries/ai/index.js');
+const { instanceEnv } = require('./libraries/env.js');
 const logging = require('./context/logging.js');
 const respond = require('./context/respond.js');
 const authenticate = require('./context/authenticate.js');
@@ -44,7 +37,8 @@ class Context {
     options.accept = options.accept || 'json';
     options.showOptionsLog = typeof options.showOptionsLog !== 'undefined' ? options.showOptionsLog : false;
     options.optionsLogString = typeof options.optionsLogString !== 'undefined' ? options.optionsLogString : '\n\n\n\n\n';
-    options.fileSavePath = options.fileSavePath || process.env.npm_package_name || '';
+    const env = instanceEnv(omega);
+    options.fileSavePath = options.fileSavePath || env.npm_package_name || '';
 
     const now = new Date();
 
@@ -61,9 +55,9 @@ class Context {
         timestamp: now.toISOString(),
         timestampUNIX: Math.round(now.getTime() / 1000),
       },
-      name: options.functionName || process.env.FUNCTION_TARGET || 'manager',
+      name: options.functionName || env.FUNCTION_TARGET || 'manager',
       environment: options.environment || this.getEnvironment(),
-      type: options.functionType || process.env.FUNCTION_SIGNATURE_TYPE || 'unknown',
+      type: options.functionType || env.FUNCTION_SIGNATURE_TYPE || 'unknown',
     };
 
     // The invocation id: the runtime's, else a fresh one
@@ -145,11 +139,9 @@ class Context {
     return this._services.metadata.set(metadata, document);
   }
 
-  // Environment helpers: the Omega instance is the ONE source (see index.js).
-  // The context forwards them straight through, so `ctx.isTesting()` answers
-  // exactly what `omega.isTesting()` does. Exactly one of the three is*() is
-  // true: isDevelopment() is NOT true in testing, and isProduction() is a real
-  // positive check, never `!isDevelopment()`.
+  // Environment helpers, forwarded from the Omega instance, the ONE source.
+  // Exactly one of the three is*() is true: isDevelopment() is NOT true in
+  // testing, so isProduction() is never `!isDevelopment()`.
   getEnvironment() {
     return this.omega.getEnvironment();
   }

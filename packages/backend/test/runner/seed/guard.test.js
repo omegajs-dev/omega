@@ -49,6 +49,15 @@ async function wipeOutcome(app) {
   }
 }
 
+/**
+ * Run one step with the process's Firestore host at `host`, or with none. The
+ * process is changed and put back: firebase-admin reads the host off it alone.
+ * @param {string|undefined} host - The `host:port`, or undefined for the real one
+ * @param {Function} fn - The step
+ * @returns {*} What the step returns
+ */
+const onFirestoreHost = (host, fn) => withEnv({ FIRESTORE_EMULATOR_HOST: host }, fn);
+
 describe('the seed\'s Firestore wipe', () => {
   test('refuses a client bound to the real host before the emulator env was set, naming the project, and reaches nothing', async (t) => {
     // The free port's own listen looks its host up, so it is taken before the recording starts.
@@ -58,9 +67,9 @@ describe('the seed\'s Firestore wipe', () => {
     // emulatorAdmin's own app, so the refusal can only come from the client's binding.
     const made = await emulatorAdmin(projectId, { database: null });
     t.after(() => made.app().delete());
-    withEnv({ FIRESTORE_EMULATOR_HOST: undefined }, () => made.firestore());
+    onFirestoreHost(undefined, () => made.firestore());
 
-    const outcome = await withEnv({ FIRESTORE_EMULATOR_HOST: emulatorHost }, () => wipeOutcome(made));
+    const outcome = await onFirestoreHost(emulatorHost, () => wipeOutcome(made));
 
     assert.ok(outcome instanceof Error, `the wipe refused, got ${outcome}`);
     assert.match(outcome.message, /Firestore client is bound to the real host/, `the refusal names the client's binding: ${outcome.message}`);
@@ -73,7 +82,7 @@ describe('the seed\'s Firestore wipe', () => {
     const attempts = recordAttempts(t);
     const { app, projectId } = ownApp(t);
 
-    const outcome = await withEnv({ FIRESTORE_EMULATOR_HOST: emulatorHost }, () => {
+    const outcome = await onFirestoreHost(emulatorHost, () => {
       app.firestore();
       return wipeOutcome(app);
     });
@@ -90,7 +99,7 @@ describe('the seed\'s Firestore wipe', () => {
     t.after(() => made.app().delete());
 
     // An ended client refuses every call at once, offline, as a dead emulator would after its retries.
-    const outcome = await withEnv({ FIRESTORE_EMULATOR_HOST: emulatorHost }, async () => {
+    const outcome = await onFirestoreHost(emulatorHost, async () => {
       await made.firestore().terminate();
       return wipeOutcome(made);
     });

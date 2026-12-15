@@ -1,20 +1,14 @@
 /**
  * The web runtime instance: `import omega from '@omega.js/web/runtime'`.
  *
- * @omega.js/client exports the browser runtime as a base class and no
- * instance; this module is web's ONE instance of it, the object every layout,
- * page and section module receives as `{ omega, options }` and every core file
- * imports. The boot runtime (runtime/boot.js) initializes it once per page.
- *
- * It lives in the boot runtime's shared chunk, so every bundle a page loads
- * sees the SAME initialized instance.
+ * @omega.js/client exports a base class and no instance; this is web's ONE
+ * instance, shared by every bundle a page loads (runtime/boot.js initializes it).
  *
  * Web adds its page chrome as properties, set once the client has booted:
  *   omega.appearance  - the dark/light/system switcher (core/js/core/appearance.js)
  *   omega.shell       - the .omega-shell sidebar and drawer (core/js/core/app-shell.js)
  *   omega.motion      - the first-paint motion engine (core/js/core/motion.js)
- *   omega.exitPopup   - `{ show }`, assigned by core/js/main.js when the
- *                       exit popup is enabled, and null otherwise
+ *   omega.exitPopup   - `{ show }` from core/js/main.js, null when not enabled
  */
 import { Omega as ClientOmega } from '@omega.js/client';
 import { createAppearance } from '../core/js/core/appearance.js';

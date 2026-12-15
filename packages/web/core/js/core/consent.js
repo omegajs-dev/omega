@@ -1,35 +1,13 @@
 /**
- * The consent banner — the thing that actually gates the trackers
- * ([#383](https://github.com/Omega-JS-Stack/omega/issues/383),
- * [#391](https://github.com/Omega-JS-Stack/omega/issues/391)).
+ * The consent banner. The tracker scripts wait on the record it writes
+ * (core/js/core/analytics-loader.js), and the controls below are the ONLY ways
+ * to consent: never a scroll or a timeout (docs/shared/analytics.md, Consent).
  *
- * The old banner gated NOTHING: foot.html had already loaded every pixel by the
- * time it animated in, and scrolling the page auto-accepted on the visitor's
- * behalf. Both are gone. The scripts now wait on the record this banner writes
- * (core/js/core/analytics-loader.js), and the only ways to consent are the
- * controls below.
- *
- * The UX (Ian, against an iubenda-style reference): ONE big Accept granting both
- * optional categories, and a small Customize beside it that opens the panel —
- * a dense legal intro, then a row of pill switches (Necessary locked on, then
- * Analytics and Marketing), then Accept all / Accept none bottom-right.
- *
- * Two things about that panel are deliberate (#391). Every switch APPLIES AND
- * SAVES the moment it is flipped, and the panel stays open — there is no Save to
- * forget to press, and no state on screen that is not already the answer of
- * record. And refusal stays exactly one click (Accept none, sitting beside
- * Accept all at the same size), which is the EU equal-ease rule.
- *
- * The banner only ever asks a visitor it has to. In an opt-in region it is a
- * GATE (nothing loads until it is answered). In an opt-out region everything is
- * granted already, so a first visit gets NO banner at all — just the small
- * Cookies Settings tab, which reopens the full panel for anyone who wants to turn things
- * off. Once answered, either region collapses to that same tab.
- *
- * Its own four events ride the catalog like every other fire (#328), and the
- * transport under it is guarded (#306): a blocked or not-yet-loaded provider is
- * a silent no-op, which is exactly what makes a `cookie_banner_show` in an
- * opt-in region safe — nothing has loaded to receive it.
+ * Two things about the panel are deliberate. Every switch APPLIES AND SAVES when
+ * it is flipped, so the screen always shows the answer of record. And refusal
+ * stays one click, Accept none beside Accept all at the same size: the EU
+ * equal-ease rule. An opt-in region gets the banner as a gate; an opt-out one
+ * gets only the Cookies Settings tab.
  */
 
 import { event } from '__main_assets__/js/libs/analytics.js';
@@ -56,13 +34,10 @@ export default function ({ omega }) {
   const config = omega.config.consent.config;
 
   omega.dom.ready().then(() => {
-    // Two visitors get the tab instead of the banner: one who has answered, and
-    // (#391) one in an opt-out region who has not. The second grants both
-    // categories by DEFAULT, so there is no gate to hold and nothing worth
-    // interrupting a first visit for — the tab is the whole surface, and it
-    // still reopens the full panel for anyone who wants to turn things off.
-    // The region comes off the one seam that owns it (libs/tracking-consent.js,
-    // which reads libs/consent-region.js); nothing here detects anything.
+    // Two visitors get the tab instead of the banner: one who has answered, and one
+    // in an opt-out region, where both categories are granted by DEFAULT and there
+    // is no gate to hold. The tab still reopens the full panel. The region is
+    // libs/tracking-consent.js's answer; nothing here detects it.
     if (hasTrackingDecision() || getTrackingConsent().region === 'opt-out') {
       createTab(config);
       return;

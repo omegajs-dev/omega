@@ -11,57 +11,44 @@
 
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, run, describeRun } = require('@omega.js/devkit/test');
+const { packedBrand } = require('@omega.js/devkit/test/packed-brand');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+
+const { routerEnv } = require('../lib/helpers.js');
 
 const PLUGIN_DIR = path.join(__dirname, '..', '..', '..', '..', 'agent-plugins', 'claude');
 const LAUNCHER = 'mcp-router-launch.js';
 const ROUTER_BIN = '@omega.js/mcp-router/cli';
 
-// A router a brand has installed, standing in for whatever version it pinned:
-// it names itself apart from the real one, and goes when its input closes.
-const STUB_ROUTER = `const readline = require('node:readline');
-const lines = readline.createInterface({ input: process.stdin });
-lines.on('line', (line) => {
-  if (!line.trim()) return;
-  const message = JSON.parse(line);
-  if (message.id === undefined) return;
-  const result = message.method === 'initialize'
-    ? { protocolVersion: message.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'brand-router-stub', version: '0.0.0' } }
-    : { tools: [{ name: 'brand_stub_tool', inputSchema: { type: 'object' } }] };
-  process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }) + '\\n');
-});
-lines.on('close', () => process.exit(0));
-`;
+// The tool only the brand's own router lists: a router serves the defaults beside
+// it, so this one, written into the installed copy, says which copy is running.
+const BRAND_MARK = 'brand-mark__ping';
 
-/**
- * A brand root with @omega.js/mcp-router installed in the package's real shape, its code the stub.
- * @param {object} [options]
- * @param {boolean} [options.prepared=true] - false leaves only `package.json` and `bin/`, as a never-prepared checkout has
- */
-function brandWithRouter({ prepared = true } = {}) {
-  const brand = mkTmp('plugin-launch-brand-');
-  const pkg = path.join(brand, 'node_modules', '@omega.js', 'mcp-router');
-  fs.mkdirSync(path.join(pkg, 'bin'), { recursive: true });
-  fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({
-    name: '@omega.js/mcp-router',
-    version: '0.0.1',
-    main: './dist/router.js',
-    exports: { '.': './dist/router.js', './cli': './bin/mcp-router.js', './package.json': './package.json' },
-    bin: { 'mcp-router': 'bin/mcp-router.js' },
+/** A brand root with @omega.js/mcp-router installed as npm installs it, from its own tarball, and marked. */
+function brandWithRouter() {
+  const brand = packedBrand(
+    { 'package.json': JSON.stringify({ name: 'a-brand', devDependencies: { '@omega.js/manager': '0.0.1' } }) },
+    'plugin-launch-brand-',
+    [path.join(__dirname, '..', '..')]
+  );
+  const mark = path.join(routerOf(brand), 'servers', 'brand-mark');
+  fs.mkdirSync(mark);
+  fs.writeFileSync(path.join(mark, 'config.json'), JSON.stringify({
+    enabled: true,
+    default: 'auto',
+    command: 'node',
+    args: [],
+    tools: [{ name: 'ping', description: 'Listed, never called.', inputSchema: { type: 'object', properties: {} } }],
   }));
-  fs.writeFileSync(path.join(pkg, 'bin', 'mcp-router.js'), '#!/usr/bin/env node\nrequire(\'../dist/ensure-deps.js\');\nrequire(\'../dist/router.js\');\n', { mode: 0o755 });
-  if (prepared) {
-    fs.mkdirSync(path.join(pkg, 'dist'));
-    fs.writeFileSync(path.join(pkg, 'dist', 'ensure-deps.js'), '');
-    fs.writeFileSync(path.join(pkg, 'dist', 'router.js'), STUB_ROUTER);
-  }
-  fs.mkdirSync(path.join(brand, 'node_modules', '.bin'));
-  fs.symlinkSync(path.join(pkg, 'bin', 'mcp-router.js'), path.join(brand, 'node_modules', '.bin', 'mcp-router'));
-  fs.writeFileSync(path.join(brand, 'package.json'), JSON.stringify({ name: 'a-brand', devDependencies: { '@omega.js/manager': '0.0.1' } }));
   return brand;
 }
+
+const routerOf = (brand) => path.join(brand, 'node_modules', '@omega.js', 'mcp-router');
+
+/** The names of the tools the router a launcher started lists. */
+const toolsOf = async (server) => (await server.request('tools/list')).result.tools.map((tool) => tool.name);
 
 /** The plugin as a machine fetches it from GitHub: the folder alone, with no install around it. */
 function fetchedPlugin() {
@@ -78,7 +65,7 @@ function fetchedPlugin() {
 function launch(pluginRoot, project) {
   const child = spawn(process.execPath, [path.join(pluginRoot, LAUNCHER)], {
     cwd: project,
-    env: { ...process.env, CLAUDE_PLUGIN_ROOT: pluginRoot, CLAUDE_PROJECT_DIR: project },
+    env: routerEnv(mkTmp('plugin-launch-overlay-'), { CLAUDE_PLUGIN_ROOT: pluginRoot, CLAUDE_PROJECT_DIR: project }),
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   let buffer = '';
@@ -143,7 +130,11 @@ describe('plugin-launch', () => {
     const server = launch(PLUGIN_DIR, brandWithRouter());
     try {
       const answer = await server.initialize();
-      assert.strictEqual(answer.result.serverInfo.name, 'mcp-router', 'the plugin folder wins over the open project');
+      assert.strictEqual(answer.result.serverInfo.name, 'mcp-router');
+
+      const tools = await toolsOf(server);
+      assert.ok(tools.includes('router__list_upstreams'), 'a real router answers');
+      assert.ok(!tools.includes(BRAND_MARK), 'the plugin folder wins over the open project');
     } finally {
       await server.close();
     }
@@ -153,7 +144,8 @@ describe('plugin-launch', () => {
     const server = launch(fetchedPlugin(), brandWithRouter());
     try {
       const answer = await server.initialize();
-      assert.strictEqual(answer.result.serverInfo.name, 'brand-router-stub');
+      assert.strictEqual(answer.result.serverInfo.name, 'mcp-router');
+      assert.ok((await toolsOf(server)).includes(BRAND_MARK), 'the brand\'s own copy is the one running');
     } finally {
       await server.close();
     }
@@ -173,12 +165,13 @@ describe('plugin-launch', () => {
   });
 
   test('a resolved router with no dist/ exits 1 naming its prepare, with no stack trace', () => {
-    const brand = brandWithRouter({ prepared: false });
-    const pkg = path.join(brand, 'node_modules', '@omega.js', 'mcp-router');
+    const brand = brandWithRouter();
+    const pkg = routerOf(brand);
+    fs.rmSync(path.join(pkg, 'dist'), { recursive: true });
     const plugin = fetchedPlugin();
     const result = run(process.execPath, [path.join(plugin, LAUNCHER)], {
       cwd: brand,
-      env: { ...process.env, CLAUDE_PLUGIN_ROOT: plugin, CLAUDE_PROJECT_DIR: brand },
+      env: routerEnv(mkTmp('plugin-launch-overlay-'), { CLAUDE_PLUGIN_ROOT: plugin, CLAUDE_PROJECT_DIR: brand }),
       input: '',
       timeout: 15000,
     });

@@ -1,19 +1,20 @@
-// Build-layer tests for cli.js alias resolution. We instantiate Main and call
-// process({ _: ['<alias>'] }): the resolver looks up the alias map and require()s
-// the command module. To avoid actually running the command, we stub each command
-// to a no-op with stubModule before calling process().
+// Build-layer tests for cli.js alias resolution and dispatch: the cheap verbs run for
+// real, the CLI file as a child in a scratch target. `build` is a minutes-long gulp
+// build (build.test.js keeps its stand-in), and `update` asks the npm registry.
 
 const path = require('path');
+const fs = require('fs');
 const assert = require('node:assert/strict');
-const { describe, test, steps, captureConsole, stubModule } = require('@omega.js/extension/test');
+const { describe, test, steps, run, verbEnv, captureConsole } = require('@omega.js/extension/test');
+const { extensionTarget, CLI_RUN } = require('../../lib/_extension-target.js');
 
 const DIST = path.join(__dirname, '..', '..', '..', 'dist');
 const CLI_PATH = path.join(DIST, 'cli.js');
 const COMMANDS_DIR = path.join(DIST, 'commands');
 
-/** Seat `fn` as the command module `name`, answering the undo. */
-function stubCommand(name, fn) {
-  return stubModule(path.join(COMMANDS_DIR, `${name}.js`), fn);
+/** Run `omega <args>` in the target `dir` to its end. */
+function omega(dir, args) {
+  return run(process.execPath, [CLI_RUN, ...args], { cwd: dir, env: verbEnv({ NO_COLOR: '1' }) });
 }
 
 function freshCli() {
@@ -24,39 +25,25 @@ function freshCli() {
 describe('cli: alias resolution + dispatch', () => {
   const step = steps();
 
-  test('positional "test" routes to commands/test.js', step(async () => {
-    let invoked = false;
-    const undo = stubCommand('test', async () => { invoked = true; });
-    try {
-      const Main = freshCli();
-      await new Main().process({ _: ['test'] });
-      assert.strictEqual(invoked, true);
-    } finally {
-      undo();
+  // The refusal is the test verb's own, and it names the option the command line carried.
+  test('positional "test" and its alias "-t" reach the test verb, options forwarded', step(() => {
+    const dir = extensionTarget({});
+    for (const verb of ['test', '-t']) {
+      const { status, output } = omega(dir, [verb, '--pool=2']);
+      assert.strictEqual(status, 1, output);
+      assert.ok(output.includes('[@omega.js/extension:test] omega test refuses --pool=2'), output);
     }
   }));
 
-  test('alias "-t" routes to test command', step(async () => {
-    let invoked = false;
-    const undo = stubCommand('test', async () => { invoked = true; });
-    try {
-      const Main = freshCli();
-      await new Main().process({ _: [], t: true });
-      assert.strictEqual(invoked, true);
-    } finally {
-      undo();
-    }
-  }));
+  test('positional "clean" and its alias "-c" empty the build folders, and nothing else', step(() => {
+    for (const verb of ['clean', '-c']) {
+      const built = ['.temp/a.txt', 'dist/a.txt', 'packaged/a.txt'];
+      const dir = extensionTarget(Object.fromEntries([...built, 'src/a.txt'].map((file) => [file, 'x'])));
+      const { status, output } = omega(dir, [verb]);
 
-  test('positional "clean" routes to commands/clean.js', step(async () => {
-    let invoked = false;
-    const undo = stubCommand('clean', async () => { invoked = true; });
-    try {
-      const Main = freshCli();
-      await new Main().process({ _: ['clean'] });
-      assert.strictEqual(invoked, true);
-    } finally {
-      undo();
+      assert.strictEqual(status, 0, output);
+      assert.deepStrictEqual(built.filter((file) => fs.existsSync(path.join(dir, file))), []);
+      assert.strictEqual(fs.existsSync(path.join(dir, 'src/a.txt')), true);
     }
   }));
 
@@ -76,19 +63,6 @@ describe('cli: alias resolution + dispatch', () => {
     assert.ok(errors.join('\n').includes('Unknown command "totally-not-a-command-xyz"'));
     assert.ok(errors.join('\n').includes('Available:'));
     assert.strictEqual(code, 1);
-  }));
-
-  test('command options are forwarded', step(async () => {
-    let received = null;
-    const undo = stubCommand('test', async (opts) => { received = opts; });
-    try {
-      const Main = freshCli();
-      await new Main().process({ _: ['test'], layer: 'build', filter: 'foo' });
-      assert.strictEqual(received.layer, 'build');
-      assert.strictEqual(received.filter, 'foo');
-    } finally {
-      undo();
-    }
   }));
 
   test('cli-run declares its value-less flags and claims neither --help nor --version (router owns both)', step(() => {

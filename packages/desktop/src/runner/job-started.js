@@ -1,29 +1,11 @@
-// The self-hosted signer's job-started hook
-// ([#875](https://github.com/Omega-JS-Stack/omega/issues/875)): the box refuses
-// any job that is not a trusted dispatch, before the job's first step runs.
+// The self-hosted signer's job-started hook: the box refuses any job that is not a
+// trusted dispatch from a listed repo by a listed actor (docs/desktop/runner.md § The
+// job guard). A nonzero exit fails the job and NOTHING of it runs, no signtool call
+// included. GitHub's docs name `.sh` and `.ps1`; the runner ALSO runs a `.js`, with its
+// OWN bundled node.
 //
-// The runner runs this file through `ACTIONS_RUNNER_HOOK_JOB_STARTED`, an
-// absolute path in the runner's own `<runner dir>\.env`. A nonzero exit fails
-// the job with this script's output and NOTHING of the job runs: no checkout,
-// no install, and no signtool call against the EV token. GitHub documents the
-// hook at https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/run-scripts
-// (the docs name `.sh` and `.ps1`; the runner ALSO handles `.js`, running it
-// with its OWN bundled node, per `GetDefaultShellForScript` in
-// `src/Runner.Common/HostContext.cs` of actions/runner v2.319.1, the version
-// `omega runner install` pins). So this is one plain Node file, no PowerShell,
-// and the unit suite runs it on any platform.
-//
-// The three checks, every one of which must pass:
-//   GITHUB_EVENT_NAME  the one trusted dispatch: `workflow_dispatch`
-//   GITHUB_REPOSITORY  listed in allowed-repos.txt
-//   GITHUB_ACTOR       listed in allowed-actors.txt
-// All three are the job's standard environment, exported to the hook by the
-// runner's `_contextEnvAllowlist` (`src/Runner.Worker/GitHubContext.cs`:
-// `actor`, `event_name`, `repository`).
-//
-// Node BUILTINS only, on purpose: this file is installed beside the runner, in
-// the runner home, where there is no `node_modules` to resolve `fs-jetpack`
-// from, and the runner's own node runs it, not the box's.
+// Node BUILTINS only, on purpose: this file is copied into the runner home, where there
+// is no `node_modules` to resolve `fs-jetpack` from.
 const fs   = require('fs');
 const path = require('path');
 

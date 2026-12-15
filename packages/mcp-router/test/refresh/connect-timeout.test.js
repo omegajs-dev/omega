@@ -4,11 +4,9 @@
  *
  * router__refresh_upstream spawns its OWN one-shot child. Without the timeout
  * that call waits on the SDK's 60s request timeout, and without the failure
- * close the child it started keeps running until the router exits. The proof
- * is one refresh: it answers AT the timeout, and the child it started is gone
- * by the time it answers.
+ * close the child it started keeps running until the router exits.
  *
- * The timeout is shrunk through its env seam (MCP_ROUTER_SPAWN_TIMEOUT_MS);
+ * The timeout is shrunk through the user's setting (MCP_ROUTER_SPAWN_TIMEOUT_MS);
  * the shipped 30s default is untouched.
  */
 
@@ -20,7 +18,7 @@ const path = require('node:path');
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
 
-const { writeOverlay, liveChildren } = require('../lib/helpers.js');
+const { writeOverlay, routerEnv, liveChildren } = require('../lib/helpers.js');
 
 const HANG_SERVER = path.join(__dirname, '..', 'fixtures', 'hang-server.js');
 const ROUTER = path.join(__dirname, '..', '..', 'src', 'router.js');
@@ -67,11 +65,7 @@ describe('refresh-connect-timeout', () => {
     await client.connect(new StdioClientTransport({
       command: process.execPath,
       args: [ROUTER],
-      env: {
-        ...process.env,
-        MCP_ROUTER_SERVERS_DIR: overlayDir,
-        MCP_ROUTER_SPAWN_TIMEOUT_MS: String(TIMEOUT_MS),
-      },
+      env: routerEnv(overlayDir, { MCP_ROUTER_SPAWN_TIMEOUT_MS: String(TIMEOUT_MS) }),
       stderr: 'ignore',
     }));
   });

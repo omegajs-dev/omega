@@ -699,11 +699,9 @@ export class FormManager {
     // Add invalid class to field
     $field.classList.add('is-invalid');
 
-    // Bootstrap requires `.has-validation` on the wrapping `.input-group` so the
-    // trailing element (e.g. a password-visibility toggle button) keeps its
-    // border-radius once a sibling `.invalid-feedback` is rendered. Without
-    // this, the appended feedback makes the trailing button no longer
-    // `:last-child` and Bootstrap strips its right corners to 0.
+    // Bootstrap needs `.has-validation` on the wrapping `.input-group`: the
+    // appended `.invalid-feedback` takes `:last-child` from a trailing button (the
+    // password toggle), and without the class its right corners go square.
     const $inputGroup = $field.closest('.input-group');
     if ($inputGroup) {
       $inputGroup.classList.add('has-validation');
@@ -804,12 +802,8 @@ export class FormManager {
     $field.scrollIntoView({ behavior: 'smooth', block: 'center' });
     $field.focus();
 
-    // Move cursor to end of input if it has existing text
-    // Disabled because throws errors on some inputs (eg email)
-    // if (typeof $autofocusField.setSelectionRange === 'function') {
-    //   const len = $autofocusField.value.length;
-    //   $autofocusField.setSelectionRange(len, len);
-    // }
+    // Never move the cursor to the end with setSelectionRange(): it throws on some
+    // inputs (an email field).
   }
 
 

@@ -1,10 +1,49 @@
 /**
- * Set or clear a few env vars and put each back after: `applyEnv` for a span
- * that is not one body (a before and its after), `withEnv` for one body. The
- * one way a test changes part of `process.env`.
+ * The env a case runs on. `ownEnv` answers a copy of its own to hand the code as
+ * `env`. `applyEnv` and `withEnv` change `process.env` itself: `applyEnv` once at the top of a
+ * file, for a value every case shares, and either one, put back, for a value that
+ * differs by case and only the process can hold. `changedEnvNames` checks that the
+ * code left `process.env` alone.
  */
 
 const { afterSettle } = require('./after-settle.js');
+
+/**
+ * The name and value pairs `vars` stands for: a list of names clears each one.
+ * @param {Object<string, string|undefined>|string[]} vars
+ * @returns {Array<[string, string|undefined]>}
+ */
+function envPairs(vars) {
+  return Array.isArray(vars) ? vars.map((name) => [name, undefined]) : Object.entries(vars);
+}
+
+/**
+ * A copy of `process.env` with `vars` applied, for the `env` option of the code
+ * under test. `undefined` removes the name, so the copy does not hold it at all.
+ *
+ * @param {Object<string, string|undefined>|string[]} [vars] - The vars to set or
+ *   remove, or a list of names to remove
+ * @returns {Object<string, string>}
+ */
+function ownEnv(vars = {}) {
+  const env = { ...process.env };
+  for (const [name, value] of envPairs(vars)) {
+    if (value === undefined) delete env[name];
+    else env[name] = value;
+  }
+  return env;
+}
+
+/**
+ * The names `process.env` holds at another value than in `before`, a copy taken
+ * earlier. Names alone, so a failure never prints a value of the machine's env.
+ *
+ * @param {Object<string, string>} before - The copy, `{ ...process.env }`
+ * @returns {string[]}
+ */
+function changedEnvNames(before) {
+  return Object.keys({ ...before, ...process.env }).filter((name) => process.env[name] !== before[name]);
+}
 
 // Per name in force: its value before the first layer, and each layer's value
 // oldest first, so a restore drops only its own layer in any order.
@@ -34,8 +73,7 @@ function show(name) {
  * @returns {function(): void} restore
  */
 function applyEnv(vars) {
-  const pairs = Array.isArray(vars) ? vars.map((name) => [name, undefined]) : Object.entries(vars);
-  const added = pairs.map(([name, value]) => {
+  const added = envPairs(vars).map(([name, value]) => {
     if (!stacks.has(name)) stacks.set(name, { original: process.env[name], layers: [] });
     const layer = { value };
     stacks.get(name).layers.push(layer);
@@ -66,4 +104,4 @@ function withEnv(vars, fn) {
   return afterSettle(fn, applyEnv(vars));
 }
 
-module.exports = { applyEnv, withEnv };
+module.exports = { ownEnv, applyEnv, withEnv, changedEnvNames };

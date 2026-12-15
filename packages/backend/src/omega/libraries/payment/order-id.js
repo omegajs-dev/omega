@@ -24,24 +24,17 @@ function generate() {
 /**
  * Mint an order id no intent already holds.
  *
- * The id keys `payments-intents/<orderId>` (and `payments-orders/<orderId>`
- * after it), so a repeat does not collide harmlessly — it OVERWRITES another
- * customer's intent, and hands both purchases the same analytics dedupe id. The
- * odds are small and they grow with volume, which is exactly the shape of bug
- * that is cheap now and unfixable later.
- *
- * An exhausted mint throws: an id that is already taken must never be handed
- * back, and there is nothing else this can return.
+ * The id keys `payments-intents/<orderId>`, so a repeat would OVERWRITE another
+ * customer's intent. An exhausted mint throws: a taken id is never handed back.
  *
  * @param {object} options
  * @param {object} options.admin - The firebase-admin app
  * @param {object} options.ctx - Context, for the collision record
- * @param {function} [options.generate] - The id source, injectable so a collision can be produced on demand
  * @returns {Promise<string>} An order id no intent doc holds
  */
-async function mint({ admin, ctx, generate: generateId = generate }) {
+async function mint({ admin, ctx }) {
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    const orderId = generateId();
+    const orderId = generate();
     const existing = await admin.firestore().doc(`payments-intents/${orderId}`).get();
 
     if (!existing.exists) {
@@ -54,4 +47,4 @@ async function mint({ admin, ctx, generate: generateId = generate }) {
   throw new Error(`Could not mint an unused order id in ${MAX_ATTEMPTS} attempts`);
 }
 
-module.exports = { generate, mint, MAX_ATTEMPTS };
+module.exports = { mint, MAX_ATTEMPTS };

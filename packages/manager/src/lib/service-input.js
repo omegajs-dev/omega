@@ -20,11 +20,11 @@ const { confirmSetup, readTriState } = require('./config-flow.js');
 
 /**
  * Ask for a service's missing inputs, with the three-outcome gate.
- * @param {object} context - Service context ({ brandRoot, brandConfig, brandId, options }).
- * @param {object} spec - serviceInputSpec(name)'s spec: `service`, `label`,
- *   `disablePath`, `instructions?`, `gate?` (false = the caller ran it),
- *   `narrowed?` (the caller named its inputs, each a key it is about to use,
- *   so one this brand does not owe skips the service) and `inputs`
+ * @param {object} context - Service context ({ brandRoot, brandConfig, brandId, options }); `options.env`
+ *   is what each input is read from and lands in (default: process.env).
+ * @param {object} spec - serviceInputSpec(name)'s spec: `service`, `label`, `disablePath`,
+ *   `instructions?`, `gate?` (false = the caller ran it), `narrowed?` (the caller named its inputs, each
+ *   a key it is about to use, so one this brand does not owe skips the service) and `inputs`
  *   ([{ name, label?, url?, hint?, gates? }]).
  * @param {object} [deps] - Test seam: { prompt } overrides devkit/prompt members.
  * @returns {Promise<object|null>} null to proceed, or the setup skip shape
@@ -32,8 +32,9 @@ const { confirmSetup, readTriState } = require('./config-flow.js');
  */
 async function requestServiceInput(context, spec, deps = {}) {
   const { brandConfig = {}, options = {} } = context;
+  const { env = process.env } = options;
 
-  const absent = spec.inputs.filter((input) => !process.env[input.name]);
+  const absent = spec.inputs.filter((input) => !env[input.name]);
   if (absent.length === 0) {
     return null;
   }
@@ -83,7 +84,7 @@ async function requestServiceInput(context, spec, deps = {}) {
 
   const mintAll = () => {
     for (const input of mintable) {
-      mintGeneratedKey(context.brandRoot, input.name, { indent: '    ' });
+      mintGeneratedKey(context.brandRoot, input.name, { indent: '    ', env });
     }
   };
 
@@ -177,10 +178,10 @@ async function requestServiceInput(context, spec, deps = {}) {
     // (pressEnterToOpen always prints the URL, so it stays clickable when the
     // user would rather not open a browser).
     if (input.url) {
-      await prompt.pressEnterToOpen(input.url, `the ${label} page`);
+      await prompt.pressEnterToOpen(input.url, `the ${label} page`, { env });
     }
 
-    const value = (await prompt.password({ message: `Paste ${input.name}:` }) || '').trim();
+    const value = (await prompt.password({ message: `Paste ${input.name}:`, env }) || '').trim();
     if (!value) {
       return {
         skip: true,
@@ -190,7 +191,7 @@ async function requestServiceInput(context, spec, deps = {}) {
     }
 
     writeEnvValue(context.brandRoot, input.name, value);
-    process.env[input.name] = value;
+    env[input.name] = value;
     console.log(`    ${chalk.green('✓')} ${input.name} saved to the brand .env`);
   }
 

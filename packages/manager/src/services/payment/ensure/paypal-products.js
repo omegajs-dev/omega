@@ -2,16 +2,10 @@
  * Ensure PayPal catalog products and billing plans exist for all paid
  * products.
  *
- * Product resolution: config productId → state (paypalProducts map) →
- * exact-name match against the catalog (self-heal when state is lost) →
- * create. Created/matched IDs are written back into omega.json5
- * (payment.products[id=…].paypal.productId — comment-preserving) and
- * mirrored in state. Plans are managed by interval + amount + trial-cycle
- * presence — matching active plans are kept, duplicates and stale plans
- * deactivated, missing ones created; a product with trial days carries a TWIN
- * pair per interval (with the trial cycle, and without it) so a buyer who is
- * not owed a trial has a plan to land on. Legacy products (product.paypal.legacyProductIds)
- * get their active plans deactivated so no new subscriptions land on them.
+ * A product resolves by its config productId, else by exact name in the catalog,
+ * else it is created, and its id is written back into omega.json5. A legacy
+ * product (product.paypal.legacyProductIds) gets its active plans deactivated, so
+ * no new subscription lands on it.
  *
  * In sandbox mode the ensured products are the payments-QA fixtures, so the
  * step closes with the sandbox-buyer reminder (see below).
@@ -109,18 +103,13 @@ function isPlanMatch(plan, intervalUnit, expectedAmount, expectedTrialDays) {
 }
 
 /**
- * Ensure billing plans on a PayPal product match config.
- * Creates new plans if missing, deactivates duplicates and stale plans.
+ * Ensure billing plans on a PayPal product match config: missing ones created,
+ * duplicates and stale ones deactivated.
  *
- * A product that configures trial days carries TWIN plans per paid interval:
- * the trial twin (TRIAL cycle + REGULAR) and the skip-trial twin (REGULAR
- * only). PayPal puts trials on the PLAN, never on the subscribe call, so a
- * returning buyer who is not owed a trial has to subscribe to a plan that has
- * no free cycle on it at all — the backend picks the twin by the same
- * interval + amount + trial-presence rule this walk matches on
- * ([#761](https://github.com/Omega-JS-Stack/omega/issues/761)). A product
- * without trial days carries one plan, as before. Neither twin is a duplicate
- * or a stale copy of the other, so a rerun creates and deactivates nothing.
+ * A product with trial days carries TWIN plans per paid interval, one with the
+ * TRIAL cycle and one without: PayPal puts a trial on the PLAN, never on the
+ * subscribe call, so a buyer not owed one needs a plan with no free cycle. The
+ * backend picks the twin by the interval + amount + trial rule matched here.
  */
 async function ensurePlans(api, paypalProductId, product, brandConfig, dryRun) {
   const plans = await api.listPlansForProduct(paypalProductId);

@@ -30,6 +30,7 @@ async function listMissing(api, publicationId) {
 
 module.exports = async function ensureSegments(context) {
   const { beehiivApi: api, serviceData, options = {} } = context;
+  const { env } = options;
 
   const publicationId = serviceData.publicationId;
   if (!publicationId) {
@@ -72,6 +73,7 @@ module.exports = async function ensureSegments(context) {
       { name: 'Skip', value: 'skip' },
     ],
     default: 'automate',
+    env,
   });
 
   if (action === 'skip') {
@@ -87,6 +89,7 @@ module.exports = async function ensureSegments(context) {
       promptMessage: `Create ${missing.length} missing segment(s) in Beehiiv`,
       waitMessage: 'Press ENTER when done',
       manualOnly: true,
+      env,
     });
   } else {
     // Automate via extension — open the dashboard first so the user can
@@ -97,10 +100,11 @@ module.exports = async function ensureSegments(context) {
       promptMessage: 'Select the correct publication in Beehiiv, then confirm to start automation',
       waitMessage: 'Press ENTER when ready',
       manualOnly: true,
+      env,
     });
 
     console.log(`      ${chalk.dim('Connecting to extension...')}`);
-    const client = new AutomationClient();
+    const client = new AutomationClient({ env });
 
     try {
       await client.connect();

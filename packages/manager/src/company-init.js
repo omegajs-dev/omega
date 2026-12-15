@@ -1,16 +1,8 @@
 /**
- * `omega company init`: the ONE command that creates a company's shared tree
- * ([#677](https://github.com/Omega-JS-Stack/omega/issues/677)).
- *
- * A company is not a separate repo and not a machine cache: it is the
- * `company/` folder INSIDE the brand that IS the company (`company: { id:
- * 'self' }`), shaped like a brand. The config layer every brand of the company
- * inherits, the `.env` that loads under every brand's own, the shared Apple
- * signing tree and the shared PSD templates all live there, and
- * @omega.js/config's ONE resolver reads them by relative path.
- *
- * Joining is the child's single `company: { id }` key, so there is nothing
- * else to run: no stamp, no adopt, no workspace.
+ * `omega company init`: the ONE command that creates a company's shared tree,
+ * the `company/` folder INSIDE the brand that IS the company (`company: { id:
+ * 'self' }`). Another brand joins with its own `company: { id }` key and runs
+ * nothing. What the tree holds: docs/manager/company.md.
  *
  * Idempotent: a rerun fills gaps only, existing files are never touched.
  */
@@ -51,9 +43,10 @@ function ensureCompanyDirs(companyDir) {
  * Scaffold the `company/` tree inside the brand containing `cwd`.
  *
  * @param {string} cwd - Where the command ran (any dir inside the brand).
+ * @param {object} [options] - `env`: what names the machine's brand registry (default: process.env).
  * @returns {{ brandRoot: string, companyDir: string, created: string[], kept: string[], planned: string[], dirs: string[] }}
  */
-function runCompanyInit(cwd) {
+function runCompanyInit(cwd, { env = process.env } = {}) {
   const brandRoot = resolveBrandRoot(cwd);
   if (!brandRoot) {
     throw new Error(
@@ -63,7 +56,7 @@ function runCompanyInit(cwd) {
 
   // Only the company brand itself owns a company tree: every other brand
   // JOINS one by naming it, and a tree in a child would never be read.
-  const company = resolveCompany(brandRoot);
+  const company = resolveCompany(brandRoot, undefined, { env });
   if (company.id !== COMPANY_SELF) {
     throw new Error(
       `${brandRoot} is not the company brand. Set company: { id: "${COMPANY_SELF}" } in config/omega.json5 first`,

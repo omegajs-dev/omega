@@ -3,57 +3,35 @@
  * icon maps it draws from: the view-mode toolbar and a campaign's status mark.
  *
  * Both maps carry the FULL Font Awesome class string and the emit adds only the
- * size, so a map entry can name any family the brand's set carries.
- *
- * The REAL modules through esbuild (harness: pages/account/billing/usage-bars.test.js),
- * so the map and the emit are proven together.
+ * size, so a map entry can name any family the brand's set carries. The REAL
+ * calendar is drawn in a page, so the map and the emit are proven together.
  */
 const assert = require('node:assert/strict');
-const { describe, test, loadModule } = require('@omega.js/web/test');
-const path = require('node:path');
-const { CORE_DIR } = require('../../lib/web-target.js');
-const { entryModule } = require('../../lib/entry-module.js');
-
-const CALENDAR_DIR = path.join(CORE_DIR, 'js', 'pages', 'admin', 'calendar');
-
-// One entry over BOTH modules: the renderer's emit and the core's map are the
-// two halves of one contract, so the test holds the real pair.
-const ENTRY = entryModule(CALENDAR_DIR, [
-  `export { default as CalendarRenderer } from './calendar-renderer.js';`,
-  `export { STATUS_STYLES } from './calendar-core.js';`,
-].join('\n'));
-
-/** The renderer, over the DOM-shaped stubs its constructor reaches for. */
-async function makeRenderer(core) {
-  globalThis.document = { getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] };
-  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
-
-  const calendar = await loadModule(ENTRY, { omega: { utilities: { escapeHTML: (value) => `${value}` } } });
-
-  return { renderer: new calendar.CalendarRenderer(core), STATUS_STYLES: calendar.STATUS_STYLES };
-}
+const { describe, test } = require('@omega.js/web/test');
+const { calendarPage } = require('../../lib/calendar-page.js');
 
 describe('calendar-icons', () => {
-  test('the view-mode toolbar emits its map entry verbatim', async () => {
-    const { renderer } = await makeRenderer({});
-
-    assert.strictEqual(renderer._getViewIcon('month'), '<i class="fa-solid fa-calendar fa-sm"></i>');
-    assert.strictEqual(renderer._getViewIcon('week'), '<i class="fa-solid fa-calendar-week fa-sm"></i>');
-  });
-
-  test('a campaign pill emits its status style\'s class string verbatim', async () => {
-    const { renderer, STATUS_STYLES } = await makeRenderer({
-      campaignColor: () => '#2563EB',
-      campaignStatusStyle: (campaign) => STATUS_STYLES[campaign.status] || STATUS_STYLES.pending,
-      isEditable: () => false,
-      isRecurring: () => false,
+  test('the view-mode toolbar and the campaign pills emit their map entries verbatim', async () => {
+    // Today, so the month on screen holds both.
+    const sendAt = Math.floor(Date.now() / 1000);
+    const { call } = await calendarPage({
+      campaigns: [
+        { id: 'c1', status: 'sent', sendAt, type: 'email', settings: { name: 'Launch' } },
+        { id: 'c2', status: 'pending', sendAt, type: 'push', settings: { name: 'Nudge' } },
+      ],
     });
 
-    const sent = renderer._renderEventPill({ id: 'c1', status: 'sent', sendAt: 1767225600, type: 'email', settings: { name: 'Launch' } });
-    assert.ok(sent.includes('<i class="fa-solid fa-circle-check fa-xs"></i>'), 'the status map\'s class string, as authored');
-    assert.ok(!sent.includes('fa-fa-'), 'and nothing wraps it a second time');
+    const { views, pills } = await call(() => {
+      const icons = ($el) => [...$el.querySelectorAll('i')].map(($icon) => $icon.className);
+      const byKey = (selector, key) => Object.fromEntries([...document.querySelectorAll(selector)].map(($el) => [$el.dataset[key], icons($el)]));
 
-    const pending = renderer._renderEventPill({ id: 'c2', status: 'pending', sendAt: 1767225600, type: 'push', settings: { name: 'Nudge' } });
-    assert.ok(!pending.includes('fa-circle-check'), 'a pending campaign carries no status mark at all');
+      return { views: byKey('[data-calendar-view]', 'calendarView'), pills: byKey('[data-campaign-id]', 'campaignId') };
+    });
+
+    assert.deepStrictEqual(views.month, ['fa-solid fa-calendar fa-sm']);
+    assert.deepStrictEqual(views.week, ['fa-solid fa-calendar-week fa-sm']);
+
+    assert.deepStrictEqual(pills.c1, ['fa-solid fa-circle-check fa-xs', 'fa-solid fa-envelope fa-xs'], 'the status map\'s class string, as authored, and nothing wraps it a second time');
+    assert.deepStrictEqual(pills.c2, ['fa-solid fa-bell fa-xs'], 'a pending campaign carries no status mark at all');
   });
 });

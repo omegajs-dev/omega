@@ -11,12 +11,13 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { describe, test, mkTmp, withEnv, runOk, withOrigin } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv, runOk, withOrigin } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 
 // The machine registry is per-machine state: this file's fixtures record into a temp home.
 require('../../../src/test/temp-home.js');
 
+const { CI_FLAGS } = require('../../../src/ci.js');
 const { collectTargetSecrets, publishTargetSecrets } = require('../../../src/target-secrets.js');
 
 const quiet = { log() {}, warn() {}, error() {} };
@@ -64,11 +65,9 @@ describe('target-secrets', () => {
     fs.writeFileSync(path.join(brand, '.env.production'), 'CHROME_CLIENT_ID=prod-id\n');
 
     for (const environment of ['development', 'testing', 'production']) {
-      withEnv({ OMEGA_ENVIRONMENT: environment }, () => {
-        assert.deepStrictEqual(collectTargetSecrets({ targetDir, target: 'extension' }), {
-          CHROME_CLIENT_ID: 'prod-id',
-        }, `a publish run under ${environment} still publishes the production value`);
-      });
+      assert.deepStrictEqual(collectTargetSecrets({ targetDir, target: 'extension', env: ownEnv({ OMEGA_ENVIRONMENT: environment }) }), {
+        CHROME_CLIENT_ID: 'prod-id',
+      }, `a publish run under ${environment} still publishes the production value`);
     }
   });
 
@@ -137,7 +136,7 @@ describe('target-secrets', () => {
       targetDir,
       target: 'web',
       logger: quiet,
-      env: {},
+      env: ownEnv(CI_FLAGS),
       execFn: (file, args, options) => { gh.push({ file, args, input: (options || {}).input }); return ''; },
     });
 
@@ -171,7 +170,7 @@ describe('target-secrets', () => {
       targetDir,
       target: 'web',
       logger: quiet,
-      env: {},
+      env: ownEnv(CI_FLAGS),
       resolveValue: (value, key) => (key === 'OMEGA_LICENSE_KEY' ? Buffer.from(value).toString('base64') : null),
       execFn: (file, args, options) => { gh.push({ args, input: (options || {}).input }); return ''; },
     });
@@ -196,20 +195,20 @@ describe('target-secrets', () => {
     const undeclared = tmpBrand({ target: 'web', brandEnv: 'OMEGA_LICENSE_KEY=omg_live_fixture\n' });
 
     // 1. CI already has the repo secrets, and the runner token can't write them.
-    assert.deepStrictEqual(publishTargetSecrets({ targetDir: keyed.targetDir, target: 'web', logger: loud, env: { CI: 'true' }, execFn: noExec }), { skipped: 'ci' });
+    assert.deepStrictEqual(publishTargetSecrets({ targetDir: keyed.targetDir, target: 'web', logger: loud, env: ownEnv({ CI: 'true' }), execFn: noExec }), { skipped: 'ci' });
 
     // 2. Nothing composed for this target.
-    assert.deepStrictEqual(publishTargetSecrets({ targetDir: empty.targetDir, target: 'web', logger: loud, env: {}, execFn: noExec }), { skipped: 'no-secrets' });
+    assert.deepStrictEqual(publishTargetSecrets({ targetDir: empty.targetDir, target: 'web', logger: loud, env: ownEnv(CI_FLAGS), execFn: noExec }), { skipped: 'no-secrets' });
 
     // 3. No GitHub remote to publish to: a checkout nobody has pushed yet.
     runOk('git', ['-C', keyed.brand, 'init', '-q']);
     assert.deepStrictEqual(publishTargetSecrets({
-        targetDir: keyed.targetDir, target: 'web', logger: loud, env: {}, execFn: noExec,
+        targetDir: keyed.targetDir, target: 'web', logger: loud, env: ownEnv(CI_FLAGS), execFn: noExec,
       }), { skipped: 'no-remote' });
 
     // 4. The brand names no repo: an inferred remote is never proof.
     assert.deepStrictEqual(publishTargetSecrets({
-        targetDir: undeclared.targetDir, target: 'web', logger: loud, env: {}, execFn: noExec,
+        targetDir: undeclared.targetDir, target: 'web', logger: loud, env: ownEnv(CI_FLAGS), execFn: noExec,
       }), { skipped: 'no-declared-repo' });
 
     const heard = said.join('\n');
@@ -230,7 +229,7 @@ describe('target-secrets', () => {
     withOrigin(keyed.brand, 'git@github.com:Omega-JS-Stack/omega.git');
 
     assert.throws(() => publishTargetSecrets({
-        targetDir: keyed.targetDir, target: 'web', logger: quiet, env: {},
+        targetDir: keyed.targetDir, target: 'web', logger: quiet, env: ownEnv(CI_FLAGS),
         execFn: (file, args) => { gh.push(args.join(' ')); return ''; },
       }), (error) => {
         assert.strictEqual(error.message, 'origin is Omega-JS-Stack/omega but config derives acme/my-brand-omega: fix repo.owner in config/omega.json5 or move the repo');
@@ -239,12 +238,10 @@ describe('target-secrets', () => {
     assert.deepStrictEqual(gh, [], 'not one gh call: no auth check, no secret set');
   });
 
-  // a NESTED brand (a brand that is a folder of a bigger repo, the way
-  // this monorepo's playground is) has a remote that answers the ENCLOSING repo
-  // by construction, and its deploy snapshots the folder to the DECLARED repo.
-  // The origin gate reads only a `.git` AT the brand root, never walking
-  // up, so it has nothing to compare there; the run's secrets have to be on the
-  // repo the workflow runs from.
+  // A NESTED brand (a folder of a bigger repo, as this monorepo's playground is) has a
+  // remote that answers the ENCLOSING repo. The origin gate reads only a `.git` AT the
+  // brand root, so it has nothing to compare there; the secrets have to be on the
+  // DECLARED repo, where the workflow runs.
   test('publish: a NESTED brand publishes to its DECLARED repo, remote mismatch and all', () => {
     // The brand folder sits inside a bigger checkout, whose remote is the
     // monorepo's: exactly the shape a walk-up read would take for a stranger's.
@@ -262,7 +259,7 @@ describe('target-secrets', () => {
       targetDir,
       target: 'web',
       logger: quiet,
-      env: {},
+      env: ownEnv(CI_FLAGS),
       execFn: (file, args, options) => { gh.push({ args, input: (options || {}).input }); return ''; },
     });
 
@@ -290,7 +287,7 @@ describe('target-secrets', () => {
       targetDir,
       target: 'web',
       logger: quiet,
-      env: {},
+      env: ownEnv(CI_FLAGS),
       extraSecrets: {
         // No schema key, no composed value: it exists only here
         OMEGA_SERVICE_ACCOUNT_JSON: '{"type":"service_account"}',
@@ -327,7 +324,7 @@ describe('target-secrets', () => {
       targetDir,
       target: 'web',
       logger: quiet,
-      env: {},
+      env: ownEnv(CI_FLAGS),
       extraSecrets: { OMEGA_SERVICE_ACCOUNT_JSON: '{"type":"service_account"}' },
       execFn: (file, args, options) => { gh.push({ args, input: (options || {}).input }); return ''; },
     });
@@ -367,7 +364,7 @@ describe('target-secrets', () => {
       targetDir,
       target: 'desktop',
       logger: quiet,
-      env: {},
+      env: ownEnv(CI_FLAGS),
       execFn: (file, args, options) => { gh.push({ args, input: (options || {}).input }); return ''; },
     });
 
@@ -396,7 +393,7 @@ describe('target-secrets', () => {
       targetDir,
       target: 'backend',
       logger: quiet,
-      env: {},
+      env: ownEnv(CI_FLAGS),
       execFn: (file, args, options) => { gh.push({ args, input: (options || {}).input }); return ''; },
     });
 
@@ -419,7 +416,7 @@ describe('target-secrets', () => {
         targetDir,
         target,
         logger: quiet,
-        env: {},
+        env: ownEnv(CI_FLAGS),
         execFn: (file, args, options) => { gh.push({ args, input: (options || {}).input }); return ''; },
       });
 
@@ -442,7 +439,7 @@ describe('target-secrets', () => {
       targetDir,
       target: 'extension',
       logger: { log: (line) => lines.push(line), warn: (line) => lines.push(line), error: (line) => lines.push(line) },
-      env: {},
+      env: ownEnv(CI_FLAGS),
       dryRun: true,
       // The guards run under a dry run too, so the checkout has to be
       // the brand's own for a plan to be printed at all.
@@ -469,7 +466,7 @@ describe('target-secrets', () => {
       '}',
     ].join('\n'));
 
-    assert.throws(() => publishTargetSecrets({ targetDir, target: 'desktop', logger: quiet, env: {}, dryRun: true, execFn: noExec }), (error) => {
+    assert.throws(() => publishTargetSecrets({ targetDir, target: 'desktop', logger: quiet, env: ownEnv(CI_FLAGS), dryRun: true, execFn: noExec }), (error) => {
         assert.match(error.message, /Nothing was published/);
         assert.match(error.message, /CSC_LINK/);
         assert.match(error.message, /omega manage --service certificates/, 'and the fix names the walk that produces the file');
@@ -502,13 +499,12 @@ describe('target-secrets', () => {
       '}',
     ].join('\n'));
 
-    withEnv({ OMEGA_ENVIRONMENT: undefined, ENVIRONMENT: 'development' }, () => {
-      assert.throws(() => publishTargetSecrets({ targetDir, target: 'desktop', logger: quiet, env: {}, dryRun: true, execFn: noExec }), (error) => {
-          assert.match(error.message, /Nothing was published/);
-          assert.match(error.message, /CSC_LINK/, 'the production declaration is what the publish owes');
-          return true;
-        });
-    });
+    const env = { ...ownEnv([...CI_FLAGS, 'OMEGA_ENVIRONMENT']), ENVIRONMENT: 'development' };
+    assert.throws(() => publishTargetSecrets({ targetDir, target: 'desktop', logger: quiet, env, dryRun: true, execFn: noExec }), (error) => {
+        assert.match(error.message, /Nothing was published/);
+        assert.match(error.message, /CSC_LINK/, 'the production declaration is what the publish owes');
+        return true;
+      });
   });
 
   // a dry run is the REAL preview, refusals included: the guards above the
@@ -526,7 +522,7 @@ describe('target-secrets', () => {
         targetDir: mismatched.targetDir,
         target: 'extension',
         logger,
-        env: {},
+        env: ownEnv(CI_FLAGS),
         dryRun: true,
         execFn: noExec,
       }), { message: /^origin is stranger\/other but config derives acme\/my-brand-omega: / }, 'the preview carries the refusal, naming the checkout it is standing in');
@@ -538,7 +534,7 @@ describe('target-secrets', () => {
       targetDir: silent.targetDir,
       target: 'extension',
       logger,
-      env: {},
+      env: ownEnv(CI_FLAGS),
       dryRun: true,
       execFn: noExec,
     });

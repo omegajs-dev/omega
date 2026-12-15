@@ -7,8 +7,7 @@
  *   - the testing service checks each target on ITS url (the name as a
  *     subdomain of the brand host, the brand url for the type-named one) and
  *     records deploys under the same name.
- * Real brand fixtures, recording fetch/exec fakes on the same seams as
- * services/testing/checks.test.js.
+ * Real brand fixtures, their live addresses answered by a server on this machine.
  */
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/devkit/test');
@@ -23,6 +22,7 @@ const { loadBrand } = require('../../src/lib/brand.js');
 const { OPERATIONS } = require('../../src/config.js');
 const structure = require('../../src/services/workspace/ensure/structure.js');
 const testingService = require('../../src/services/testing/index.js');
+const { liveSite, HANG_UP } = require('../lib/live-site.js');
 
 const WEB_URL = 'https://fixture-brand.test';
 const ADMIN_URL = 'https://admin.fixture-brand.test';
@@ -51,20 +51,6 @@ async function runStructure(root) {
   return structure({ brandRoot: root, brand, targets: brand.targets });
 }
 
-// Same recording fakes as services/testing/checks.test.js: a reusable Error = network failure
-function fakeFetch(responses = {}) {
-  const calls = [];
-  const fn = async (url) => {
-    calls.push(url);
-    if (!(url in responses)) throw new Error(`fakeFetch: unexpected fetch ${url}`);
-    const spec = responses[url];
-    if (spec instanceof Error) throw spec;
-    return { status: spec.status, json: async () => { throw new Error('no body'); } };
-  };
-  fn.calls = calls;
-  return fn;
-}
-
 async function runTesting(root, { fetch }) {
   const brand = loadBrand(root);
   return testingService.run({
@@ -73,7 +59,7 @@ async function runTesting(root, { fetch }) {
     brandConfig: brand.config,
     targets: brand.targets,
     operations: OPERATIONS.testing,
-    options: { fetch, exec: () => { throw new Error('no exec in this test'); }, retryDelayMs: 0 },
+    options: { fetch, exec: () => { throw new Error('no exec in this test'); } },
     serviceData: {},
   });
 }
@@ -123,12 +109,12 @@ describe('targets-by-name', () => {
   });
 
   // ─── Testing service: per-name live URLs + deploy records ────────────────────
-  test('testing: each target is checked on ITS url; a live record-less target adopts under its own name', async () => {
+  test('testing: each target is checked on ITS url; a live record-less target adopts under its own name', async (t) => {
     const root = stageBrand();
     // web already deployed; admin has no record yet
     jetpack.write(join(root, '.omega', 'state.json'), { deploy: { web: { at: '2026-07-17T00:00:00.000Z' } } });
 
-    const fetch = fakeFetch({ [WEB_URL]: { status: 200 }, [ADMIN_URL]: { status: 200 } });
+    const fetch = await liveSite(t, { [WEB_URL]: 200, [ADMIN_URL]: 200 });
     const result = await runTesting(root, { fetch });
 
     assert.strictEqual(result.status, 'success');
@@ -140,11 +126,11 @@ describe('targets-by-name', () => {
     assert.strictEqual(records.web.adopted, undefined, 'the existing record was not rewritten');
   });
 
-  test('testing: a down record-less target nudges (not deployed yet) while a recorded live one passes', async () => {
+  test('testing: a down record-less target nudges (not deployed yet) while a recorded live one passes', async (t) => {
     const root = stageBrand();
     jetpack.write(join(root, '.omega', 'state.json'), { deploy: { web: { at: '2026-07-17T00:00:00.000Z' } } });
 
-    const fetch = fakeFetch({ [WEB_URL]: { status: 200 }, [ADMIN_URL]: new Error('getaddrinfo ENOTFOUND') });
+    const fetch = await liveSite(t, { [WEB_URL]: 200, [ADMIN_URL]: HANG_UP });
     const result = await runTesting(root, { fetch });
 
     assert.strictEqual(result.status, 'warned', 'a never-deployed admin warns, never errors');
@@ -153,7 +139,7 @@ describe('targets-by-name', () => {
     assert.ok(result.output.results.passed.includes('web: homepage'));
   });
 
-  test('testing: a down target WITH a deploy record is an honest per-target error', async () => {
+  test('testing: a down target WITH a deploy record is an honest per-target error', async (t) => {
     const root = stageBrand();
     jetpack.write(join(root, '.omega', 'state.json'), {
       deploy: {
@@ -162,7 +148,7 @@ describe('targets-by-name', () => {
       },
     });
 
-    const fetch = fakeFetch({ [WEB_URL]: { status: 200 }, [ADMIN_URL]: new Error('ECONNREFUSED') });
+    const fetch = await liveSite(t, { [WEB_URL]: 200, [ADMIN_URL]: HANG_UP });
     const result = await runTesting(root, { fetch });
 
     assert.strictEqual(result.status, 'error');
@@ -171,14 +157,14 @@ describe('targets-by-name', () => {
     assert.ok(result.output.results.passed.includes('web: homepage'));
   });
 
-  test('testing: a live backend named api adopts its deploy record under "api", not "backend"', async () => {
+  test('testing: a live backend named api adopts its deploy record under "api", not "backend"', async (t) => {
     const root = stageBrand({ config: NAMED_BACKEND_CONFIG, dirs: ['web'] });
     jetpack.write(join(root, 'targets', 'api', 'package.json'), { name: 'fixture-api', private: true });
     jetpack.write(join(root, 'targets', 'api', 'firebase.json'), { functions: {} });
     jetpack.write(join(root, 'targets', 'api', 'dist', 'package.json'), { name: 'fixture-api-dist' });
     jetpack.write(join(root, '.omega', 'state.json'), { deploy: { web: { at: '2026-07-17T00:00:00.000Z' } } });
 
-    const fetch = fakeFetch({ [WEB_URL]: { status: 200 }, [API_HEALTH_URL]: { status: 200 } });
+    const fetch = await liveSite(t, { [WEB_URL]: 200, [API_HEALTH_URL]: 200 });
     const result = await runTesting(root, { fetch });
 
     assert.strictEqual(result.status, 'success');

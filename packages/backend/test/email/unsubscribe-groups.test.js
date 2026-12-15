@@ -6,50 +6,29 @@
  * The manager's campaigns service provisions the groups by name and writes each id
  * into `marketing.campaigns.providers.sendgrid.groups.<key>`. prepare.js reads it
  * there, and a missing one is a LOUD failure (the manage walk never ran), never a
- * silent send under someone else's group. Plain-node unit test: the build path is
- * pure, so the assertions run against the real Transactional.build().
+ * silent send under someone else's group. The real build on a real instance, whose
+ * config alone each case changes.
  */
 const { GROUP_KEYS, DEFAULT_GROUP_KEY } = require('../../dist/omega/libraries/email/constants.js');
 const assert = require('node:assert/strict');
-const { describe, test, applyEnv } = require('@omega.js/backend/test');
+const { describe, test } = require('@omega.js/backend/test');
+const { buildEmail } = require('../lib/_built-email.js');
 
-// A transactional build signs its unsubscribe link, so the file needs a key.
-applyEnv({ UNSUBSCRIBE_HMAC_KEY: process.env.UNSUBSCRIBE_HMAC_KEY || 'test-key' });
-
-// This brand's own account ids, deliberately nothing like the parent company's.
+// This brand's own account ids, deliberately nothing like the parent company's or the fixture's.
 const GROUP_IDS = {
-  orders: 900001,
-  hello: 900002,
-  account: 900003,
-  marketing: 900004,
-  security: 900005,
-  newsletter: 900006,
-  internal: 900007,
+  orders: 810001,
+  hello: 810002,
+  account: 810003,
+  marketing: 810004,
+  security: 810005,
+  newsletter: 810006,
+  internal: 810007,
 };
 
-function makeOmega(groups) {
-  return {
-    config: {
-      brand: { id: 'testbrand', name: 'Test Brand', url: 'https://test.dev', contact: { email: 'hello@test.dev' }, images: {} },
-      ...(groups ? { marketing: { campaigns: { providers: { sendgrid: { groups } } } } } : {}),
-    },
-    project: { websiteUrl: 'https://test.dev' },
-    firebase: { admin: {} },
-  };
-}
-
+/** One email on a brand whose SendGrid groups are `groups`; null is a brand that has none. */
 function build(settings, { groups = GROUP_IDS } = {}) {
-
-  const Transactional = require('../../dist/omega/libraries/email/transactional/index.js');
-  const omega = makeOmega(groups);
-  const ctx = { omega, log: () => {}, error: () => {} };
-
-  return new Transactional(ctx).build({
-    to: 'user@test.dev',
-    subject: 'Group resolution',
-    template: 'card',
-    data: { content: { message: 'Hi' } },
-    ...settings,
+  return buildEmail({ subject: 'Group resolution', data: { content: { message: 'Hi' } }, ...settings }, (config) => {
+    config.marketing = groups ? { campaigns: { providers: { sendgrid: { groups } } } } : {};
   });
 }
 

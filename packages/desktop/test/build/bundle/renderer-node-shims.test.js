@@ -4,7 +4,6 @@
 // substituted before it can resolve, never inlined into the renderer.
 
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 
 const FRAMEWORK_ROOT = path.join(__dirname, '..', '..', '..');
@@ -12,29 +11,25 @@ const { bundle } = require('../../../dist/vendor/devkit/bundle.js');
 const { emptyModulesPlugin } = require('../../../dist/vendor/devkit/empty-modules-plugin.js');
 const task = require(path.join(FRAMEWORK_ROOT, 'dist', 'gulp', 'tasks', 'bundle.js'));
 const assert = require('node:assert/strict');
-const { describe, test, steps } = require('@omega.js/desktop/test');
+const { describe, test, steps, mkTmp } = require('@omega.js/desktop/test');
 
 // A browser bundle of an entry that imports built-ins the way a real library
 // spells them, built with the renderer lane's platform and its shim list.
 async function buildRenderer(source) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-desktop-shims-'));
+  const dir = mkTmp('omega-desktop-shims-');
   fs.writeFileSync(path.join(dir, 'entry.js'), source);
   const outfile = path.join(dir, 'dist', 'entry.bundle.js');
 
-  try {
-    await bundle({
-      frameworkRoot: FRAMEWORK_ROOT,
-      entries: [path.join(dir, 'entry.js')],
-      outfile,
-      platform: 'browser',
-      format: 'iife',
-      dev: true,
-      plugins: [emptyModulesPlugin(task.RENDERER_EMPTY_MODULES)],
-    });
-    return fs.readFileSync(outfile, 'utf8');
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+  await bundle({
+    frameworkRoot: FRAMEWORK_ROOT,
+    entries: [path.join(dir, 'entry.js')],
+    outfile,
+    platform: 'browser',
+    format: 'iife',
+    dev: true,
+    plugins: [emptyModulesPlugin(task.RENDERER_EMPTY_MODULES)],
+  });
+  return fs.readFileSync(outfile, 'utf8');
 }
 
 describe('renderer Node-builtin shims: a browser bundle answers a Node-builtin import with an empty module', () => {

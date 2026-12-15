@@ -3,7 +3,7 @@
 // tested pieces (discoverTargets, resolveTargetNode, watch-all's forwarding
 // pattern); the SELECTION is the behavior with rules worth pinning: default
 // set, --target=/--all, unknown tokens, backend-first ordering.
-const { describe, test, mkTmp, withEnv, captureConsole, stubModule } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv, captureConsole, stubModule } = require('@omega.js/devkit/test');
 const { setTimeout: delay } = require('node:timers/promises');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -11,7 +11,7 @@ const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const { EventEmitter } = require('node:events');
 const childProcess = require('node:child_process');
-const { withoutCI } = require('@omega.js/devkit/test/without-ci');
+const { CI_FLAGS } = require('@omega.js/devkit/ci');
 
 // ─── Boot-sequence instrumentation ───────────────────────────────────────────
 // Every boundary dev.js binds at load time (child_process.spawn, manage's
@@ -26,6 +26,10 @@ let manageSideEffect = () => {};
 // What OMEGA_NON_INTERACTIVE reads as at each boundary: '1' during the
 // boot manage cycle, back to its prior value by the time a leg spawns.
 const nonInteractiveAt = { manage: [], spawn: [], spawnEnv: [] };
+
+// The env object the boot in hand was given, read by the spawn fake: the boot
+// sets and restores its switch on that object
+let runEnv = null;
 
 // What FORCE_COLOR each leg is spawned with — the legs pipe, so chalk
 // downstream reads this switch instead of a TTY.
@@ -50,10 +54,10 @@ const spawned = [];
 
 childProcess.spawn = (command, args, options) => {
   boot.push(`spawn:${path.basename(options.cwd)}`);
-  // A LEG is spawned with an explicit env; the watch child inherits
-  // this process' own, so record only what a leg carried.
-  if (options.env) {
-    nonInteractiveAt.spawn.push(process.env.OMEGA_NON_INTERACTIVE);
+  // A LEG runs in a target; the watch child runs in the monorepo, so record
+  // only what a leg carried.
+  if (options.cwd !== linkedMonorepo) {
+    nonInteractiveAt.spawn.push(runEnv.OMEGA_NON_INTERACTIVE);
     nonInteractiveAt.spawnEnv.push(options.env.OMEGA_NON_INTERACTIVE);
     forceColorAt.push(options.env.FORCE_COLOR);
     spawnDetached.push(options.detached);
@@ -112,10 +116,10 @@ stubModule(require.resolve('@omega.js/devkit/local-https'), {
 });
 
 stubModule(require.resolve('../../../src/manage.js'), {
-  runManage: async (startDir, options) => {
+  runManage: async (startDir, { env, ...asked }) => {
     boot.push(`manage:${startDir}`);
-    nonInteractiveAt.manage.push(process.env.OMEGA_NON_INTERACTIVE);
-    manageOptions.push(options);
+    nonInteractiveAt.manage.push(env.OMEGA_NON_INTERACTIVE);
+    manageOptions.push(asked);
     manageSideEffect(startDir);
     return manageReport;
   },
@@ -123,7 +127,7 @@ stubModule(require.resolve('../../../src/manage.js'), {
 
 // The machine registry is per-machine state: this file's fixtures write into a
 // temp home, never the developer's ~/.omega.
-require('@omega.js/devkit/test/temp-home');
+require('../../lib/machine-floor.js');
 
 const devCommand = require('../../../src/commands/dev.js');
 const { STOP_SIGNALS } = require('@omega.js/devkit/stop-signals');
@@ -160,14 +164,15 @@ function stageBrand() {
 /**
  * Boot the dev command from `cwd`. It never resolves by design (it holds the
  * orchestrator alive while children run), so the run races a settle timer;
- * a rejection still surfaces.
+ * a rejection still surfaces. Each boot gets an env of its own.
  */
-async function bootDev(cwd, options = {}) {
+async function bootDev(cwd, { env = ownEnv(['OMEGA_NON_INTERACTIVE']), ...options } = {}) {
   const cwd0 = process.cwd();
+  runEnv = env;
   process.chdir(cwd);
   try {
     return await Promise.race([
-      devCommand({ execFn: require('../../lib/tool-probe.js').toolProbe(), ...options }), // every machine tool probe passes
+      devCommand({ execFn: require('../../lib/tool-probe.js').toolProbe(), ...options, env }), // every machine tool probe passes
       delay(250, 'running'),
     ]);
   } finally {
@@ -292,7 +297,7 @@ async function forceColorForLeg({ isTTY, inherited }) {
   process.stdout.isTTY = isTTY;
 
   try {
-    await withEnv({ FORCE_COLOR: inherited }, () => bootDev(root, { target: 'web' }));
+    await bootDev(root, { target: 'web', env: ownEnv({ FORCE_COLOR: inherited }) });
   } finally {
     process.stdout.isTTY = priorTTY;
   }
@@ -313,7 +318,7 @@ async function bootWithCaPem({ pem, inherited, brandRoot }) {
   caRootPem = pem;
 
   try {
-    await withEnv({ NODE_EXTRA_CA_CERTS: inherited }, () => bootDev(brandRoot));
+    await bootDev(brandRoot, { env: ownEnv({ NODE_EXTRA_CA_CERTS: inherited }) });
   } finally {
     caRootPem = null;
   }
@@ -422,12 +427,13 @@ describe('dev', () => {
     manageReport = { hasErrors: false, results: {}, brand: {} };
     const root = stageBrand();
 
-    await bootDev(root, { target: 'web' });
+    const env = ownEnv(['OMEGA_NON_INTERACTIVE']);
+    await bootDev(root, { target: 'web', env });
 
     assert.deepStrictEqual(boot, ['sweep:@omega.js/web', `manage:${root}`, 'spawn:web'], 'the boot still runs manage, then the leg');
-    assert.deepStrictEqual(nonInteractiveAt.spawn, [undefined], 'the switch is off the process env again by spawn time');
+    assert.deepStrictEqual(nonInteractiveAt.spawn, [undefined], 'the switch is off the run\'s env again by spawn time');
     assert.deepStrictEqual(nonInteractiveAt.spawnEnv, [undefined], "the leg's inherited env carries no switch");
-    assert.strictEqual(process.env.OMEGA_NON_INTERACTIVE, undefined, 'and nothing leaks past the boot');
+    assert.strictEqual(env.OMEGA_NON_INTERACTIVE, undefined, 'and nothing leaks past the boot');
   });
 
   test('omega dev --local links the whole brand from the monorepo once, before the sweep and the legs', async () => {
@@ -476,13 +482,12 @@ describe('dev', () => {
     manageReport = { hasErrors: false, results: {}, brand: {} };
     const root = stageBrand();
 
-    await withEnv({ OMEGA_NON_INTERACTIVE: '1' }, async () => {
-      await bootDev(root, { target: 'web' });
+    const env = ownEnv({ OMEGA_NON_INTERACTIVE: '1' });
+    await bootDev(root, { target: 'web', env });
 
-      assert.deepStrictEqual(nonInteractiveAt.manage, ['1']);
-      assert.strictEqual(process.env.OMEGA_NON_INTERACTIVE, '1', "the caller's own switch is put back, not dropped");
-      assert.deepStrictEqual(nonInteractiveAt.spawnEnv, ['1'], 'so the legs inherit what the caller asked for');
-    });
+    assert.deepStrictEqual(nonInteractiveAt.manage, ['1']);
+    assert.strictEqual(env.OMEGA_NON_INTERACTIVE, '1', "the caller's own switch is put back, not dropped");
+    assert.deepStrictEqual(nonInteractiveAt.spawnEnv, ['1'], 'so the legs inherit what the caller asked for');
   });
 
   // ─── Boot lane ────────────────────────────────────────────────────────
@@ -925,7 +930,7 @@ describe('dev', () => {
     // it does not decline, so the signal is lifted for the duration.
     const restoreTee = require('@omega.js/devkit/attach-log-file').mark();
     try {
-      await withoutCI(() => bootDev(root, { target: 'web' }));
+      await bootDev(root, { target: 'web', env: ownEnv(CI_FLAGS) });
     } finally {
       // dev() never returns, so nothing else would restore the writers.
       restoreTee();
@@ -955,10 +960,8 @@ describe('dev', () => {
     const root = stageBrand();
 
     // A signal with no listener is not a shutdown: node kills the orchestrator
-    // outright, and the legs (detached, so its group signal never reaches them)
-    // orphan with the emulator tree behind them. So the diff is per signal, and
-    // the list is the devkit one every supervisor registers, never a subset
-    // typed here.
+    // outright, and the detached legs orphan with the emulator tree behind them.
+    // So the diff is per signal, over devkit's list, never a subset typed here.
     const before = Object.fromEntries(STOP_SIGNALS.map((signal) => [signal, process.listeners(signal)]));
     const added = {};
 

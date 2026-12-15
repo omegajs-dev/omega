@@ -1,29 +1,13 @@
 /**
- * Which page routes the translation pass sends to a provider
- * ([#858](https://github.com/Omega-JS-Stack/omega/issues/858), Ian 2026-09-13).
+ * Which page routes the translation pass sends to a provider: the config list
+ * `translation.include`, read like a .gitignore. The LAST pattern matching a route
+ * decides it, `!` negates, and a route no pattern matches is not translated. A
+ * brand list REPLACES the default outright.
  *
- * The config key used to be `translation.exclude`, a plain list of routes to
- * skip that defaulted to nothing: a brand that never thought about it paid a
- * provider for every post it had. `translation.include` is the inverse and
- * carries a real default (`['**', '!blog/**']`: the whole site except the
- * blog, which is where the words pile up), so the framework's answer is the
- * one a brand gets for free.
- *
- * The list reads like a .gitignore: patterns in ORDER, `!` negates, and the
- * LAST pattern that matches a route decides it. A route no pattern matches at
- * all is not translated, so an empty list translates nothing. A brand list
- * REPLACES the default outright (arrays replace at every level of the merge
- * chain, @omega.js/config's src/merge.js), never half of each.
- *
- * A page overrides the list for itself with `translation.include: true`/`false`
- * in its own frontmatter, the same key name one level down (Ian's 2026-09-09
- * same-name ruling). The build stamps that answer on `<html>`, the same seam
- * #355's base path uses, because the pass runs post-build over dist/ and
- * `omega translate` runs standalone, with no frontmatter in reach either way.
- *
- * None of this touches the framework's OWN default pages: their exclusion is
- * DERIVED from the packaged defaults tree (./default-routes.js, #605) and no
- * brand list or page stamp can put one back in front of a provider.
+ * A page overrides the list with `translation.include: true`/`false`, which the
+ * build stamps on `<html>`: the pass runs over dist/, with no frontmatter in reach.
+ * The framework's OWN default pages are excluded by ./default-routes.js, and no
+ * list or stamp can put one back in front of a provider.
  */
 const { minimatch } = require('minimatch');
 const { TRANSLATION_INCLUDE_DEFAULT } = require('@omega.js/config/schema');

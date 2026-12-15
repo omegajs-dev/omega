@@ -1,33 +1,13 @@
 /**
- * Port auto-allocation (N7) — classic defaults, probe at boot, bump-if-taken.
+ * Port auto-allocation: classic defaults, probe at boot, bump +1 if taken. A pin (config
+ * `ports` section) never bumps: a busy one throws.
  *
- * The allocator is boot-time only: when the classic defaults are free (the
- * single-brand case) resolution returns them untouched and dev behaves
- * exactly as it always has. When a port is taken (a second brand's stack is
- * up), that port bumps +1 until free — per port, with a shared claimed-set so
- * two names never land on the same number.
+ * The RESOLVED map reaches sibling processes through `<projectDir>/.temp/ports.json` and
+ * spawned children through `OMEGA_<NAME>_PORT`. The website's dev ORIGIN rides the same
+ * file, because a port alone cannot say the protocol.
  *
- * The RESOLVED map publishes two ways (the CLI that booted the stack owns
- * both): a ports file (`<projectDir>/.temp/ports.json`, pid-stamped, deleted
- * on clean shutdown) for sibling processes of the same brand, and
- * `OMEGA_<NAME>_PORT` env vars injected into spawned children for URL
- * getters. Browser code receives `dev.ports` via the injected dev config —
- * it can read neither env nor files.
- *
- * A port is not always the whole fact: the website's dev ORIGIN carries a
- * protocol too (mkcert HTTPS by default), and a sibling reading `website:
- * 4000` cannot guess it. The publisher writes the resolved origin string
- * beside the map in the same file, and `readSiblingOrigin` reads it back
- * ([#262](https://github.com/Omega-JS-Stack/omega/issues/262)).
- *
- * Under local HTTPS the map carries two hosting entries: `https` is the
- * public origin (the mkcert proxy) and `hosting` is the proxy's INTERNAL
- * plain-http port. A consumer process targets `https`, never `hosting`
- * ([#795](https://github.com/Omega-JS-Stack/omega/issues/795)).
- *
- * Explicit pins (config `ports` section) never bump: a pinned port that is
- * busy is a hard error naming the pin, because the user asked for exactly
- * that port.
+ * Under local HTTPS a consumer targets `https` (the mkcert proxy), never `hosting`, the
+ * proxy's INTERNAL plain-http port. docs/shared/config.md § Port auto-allocation.
  */
 
 const dgram = require('dgram');
@@ -139,19 +119,16 @@ async function isPortFree(port) {
 }
 
 /**
- * Resolve a port map: each wanted port keeps its value when free, bumps +1
- * until free when taken. Pinned ports (explicit config) never bump — busy
- * pin throws.
+ * Resolve a port map: each wanted port keeps its value when free, bumps +1 until free
+ * when taken.
  *
  * @param {object} options
- * @param {object} options.wanted - Name → desired port (usually the classic
- *   defaults or a brand's firebase.json values).
- * @param {object} [options.pins] - Name → explicitly-configured port (config
- *   `ports` section). Pinned names use the pin verbatim; busy → throw.
- * @param {Set<number>} [options.claimed] - Ports already claimed in this
- *   process run (shared across resolvePorts calls for multi-family boots).
- * @returns {Promise<{ ports: object, bumped: string[] }>} Resolved map + the
- *   names that moved off their wanted value.
+ * @param {object} options.wanted - Name → desired port.
+ * @param {object} [options.pins] - Name → port from config `ports`, used verbatim.
+ * @param {Set<number>} [options.claimed] - Ports already claimed in this process run,
+ *   shared across resolvePorts calls so two names never land on one number.
+ * @returns {Promise<{ ports: object, bumped: string[] }>} Map + the names that moved.
+ * @throws {Error} When a pinned port is busy.
  */
 async function resolvePorts({ wanted, pins = {}, claimed = new Set() }) {
   const ports = {};
@@ -256,18 +233,11 @@ function clearPortsFile(projectDir) {
 }
 
 /**
- * Merge the live ports files of the sibling targets in the same brand — a
- * running backend's resolved emulator map, as the website/desktop/extension
- * target beside it sees it. Dead-pid leftovers are ignored by readPortsFile; the
- * caller's OWN target dir is skipped (a previous run of the same process).
+ * Merge the live ports files of the sibling targets in the same brand: a running backend's
+ * resolved emulator map, as the target beside it sees it. Empty with no brand root.
  *
- * Read at USE time, never once at boot: the ports file is pid-stamped and
- * deleted on shutdown, so a boot-time read races the sibling that has not
- * booted yet and goes stale the moment an emulator restarts on new numbers
- * ([#300](https://github.com/Omega-JS-Stack/omega/issues/300)).
- *
- * No brand root (standalone consumer) → empty map, and the caller falls back
- * to the classic ports.
+ * Read at USE time, never once at boot: a boot-time read races the sibling that has not
+ * booted yet and goes stale the moment an emulator restarts on new numbers.
  * @param {string} targetDir - The reading target's root (its own file is skipped).
  * @returns {object} Merged name → port map.
  */
@@ -349,10 +319,11 @@ function portsToEnv(ports) {
 /**
  * Read a port from the environment (`OMEGA_<NAME>_PORT`).
  * @param {string} name - Port name ('auth', 'hosting', ...).
- * @param {object} [env] - Env object (defaults to process.env).
+ * @param {object} [options]
+ * @param {object} [options.env] - Env object (defaults to process.env).
  * @returns {number|null} The port, or null when unset/invalid.
  */
-function envPort(name, env = process.env) {
+function envPort(name, { env = process.env } = {}) {
   return parsePort(env[envName(name)]);
 }
 
@@ -360,10 +331,11 @@ function envPort(name, env = process.env) {
  * Every `OMEGA_<NAME>_PORT` in an environment as a resolved map — the inverse
  * of portsToEnv, for a spawned child reading the whole map its parent
  * injected rather than one name at a time.
- * @param {object} [env] - Env object (defaults to process.env).
+ * @param {object} [options]
+ * @param {object} [options.env] - Env object (defaults to process.env).
  * @returns {object} Name → port map (lowercased names, invalid values dropped).
  */
-function envPorts(env = process.env) {
+function envPorts({ env = process.env } = {}) {
   const ports = {};
   for (const key of Object.keys(env)) {
     const match = /^OMEGA_([A-Z0-9]+)_PORT$/.exec(key);
@@ -371,7 +343,7 @@ function envPorts(env = process.env) {
       continue;
     }
     const name = match[1].toLowerCase();
-    const port = envPort(name, env);
+    const port = envPort(name, { env });
     if (port) {
       ports[name] = port;
     }

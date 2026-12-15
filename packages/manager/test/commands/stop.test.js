@@ -1,21 +1,23 @@
 /**
  * A stop signal sent to a brand root's `omega update` or `omega deploy` alone,
  * as a supervisor sends it: the real CLI in a process of its own, over targets
- * whose programs are stand-ins. Only the manage cycle a deploy runs first and
- * the npm registry stand down. The program starts a child in a process group of
- * its own, which no signal to the program's group reaches.
+ * whose programs are stand-ins. Only the manage cycle a deploy runs first stands
+ * down, and npm is set to a registry on this machine. The program starts a child
+ * in a process group of its own, which no signal to the program's group reaches.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, start, alive, pidIn, writeTree, verbEnv, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
+const { startRegistry } = require('@omega.js/devkit/test/loopback-registry');
+
+// The started verb inherits it: no real `claude` or `gh`, and no real ~/.omega
+require('../lib/machine-floor.js');
 
 const MANAGER = path.resolve(__dirname, '..', '..');
 
-// The manager's CLI, the manage cycle stood down and a registry of one package, whose newer version is long out.
-const CLI = `const registry = { 'dist-tags': { latest: '0.2.0' }, versions: { '0.1.0': {}, '0.2.0': {} }, time: { '0.1.0': '2026-01-01T00:00:00Z', '0.2.0': '2026-02-01T00:00:00Z' } };
-globalThis.fetch = async () => Response.json(registry);
-const { stubModule } = require(${JSON.stringify(require.resolve('@omega.js/devkit/test'))});
+// The manager's CLI, the manage cycle stood down.
+const CLI = `const { stubModule } = require(${JSON.stringify(require.resolve('@omega.js/devkit/test'))});
 stubModule(${JSON.stringify(path.join(MANAGER, 'src', 'manage.js'))}, { runManage: async () => ({ hasErrors: false, results: {}, brand: {} }) });
 require(${JSON.stringify(require.resolve('@omega.js/devkit/omega-bin'))}).exitWith(require(${JSON.stringify(path.join(MANAGER, 'src', 'cli-run.js'))}).run());
 `;
@@ -81,7 +83,10 @@ async function startVerb(t, verb) {
   }, 'omega-verb-stop-');
   const at = (name) => path.join(root, name);
   Object.keys(files).filter((file) => file.startsWith('bin/')).forEach((file) => fs.chmodSync(at(file), 0o755));
-  const env = verbEnv({ OMEGA_SKIP_FRESHNESS: '1', BRAND_ROOT: root, PATH: `${at('bin')}${path.delimiter}${process.env.PATH}` });
+  // A newer manager than the pin, for the case whose install moves it
+  const registry = await startRegistry({ '@omega.js/manager': { latest: '0.2.0', versions: ['0.1.0', '0.2.0'] } });
+  t.after(registry.close);
+  const env = verbEnv({ npm_config_registry: registry.env.npm_config_registry, OMEGA_SKIP_FRESHNESS: '1', BRAND_ROOT: root, PATH: `${at('bin')}${path.delimiter}${process.env.PATH}` });
   const run = start(process.execPath, ['cli.js', ...argv], { cwd: root, env, detached: true, timeout: SPAWN_TIMEOUT * 2 });
   const pids = () => ['program.pid', 'child.pid'].map((name) => pidIn(at(name)));
   t.after(async () => {

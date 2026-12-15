@@ -1,29 +1,14 @@
 /**
- * Test: webhook robustness — ordering, staleness, unknown types, and the update
+ * Test: webhook robustness, meaning ordering, staleness, unknown types, and the update
  * that changes nothing
  *
- * Providers do not promise delivery order. Stripe says so outright, PayPal
- * retries on its own schedule, and a redelivery of an old event can land after
- * a newer one has already been applied. The pipeline's answer is a STALENESS
- * CLOCK: the second the event arrived (`metadata.created.timestampUNIX`, written
- * by the webhook route) against the second the order was last written. Older
- * loses, and loses SILENTLY — no subscription write, no order write, no
- * transition, no conversion.
+ * Providers promise no delivery order, so the pipeline keeps a STALENESS CLOCK: the
+ * second the event arrived (`metadata.created.timestampUNIX`, written by the webhook
+ * route) against the second the order was last written. Older loses and writes nothing.
+ * Without an ORDER the guard cannot run, and its warning is the only signal of that.
  *
- * The clock only exists when the event resolves an ORDER. Without one the guard
- * cannot run at all, and the pipeline says so out loud rather than pretending it
- * checked — that warning is the only signal a human gets, so it is pinned here.
- *
- * Also here: the two shapes that must produce nothing rather than something
- * wrong. An event category the pipeline does not know is a parser fault, not a
- * payment — it fails loudly instead of guessing a branch. And a payment-method
- * update (the expiring-card round trip) is a real `customer.subscription.updated`
- * that changes no subscription state at all: the correct outcome is the state
- * refreshed and NO transition, because there is no email to send about a card.
- *
- * Plain-node (no emulator, no network): the real trigger over the shared
- * in-memory Firestore stand-in, which is the only way to hand one run an order
- * already written into an exact prior second.
+ * The real trigger runs on the emulator, over a project of the run's own whose order was
+ * written in an exact prior second (_webhook-harness.js).
  */
 const { runTrigger, subscriptionPayload } = require('../../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');

@@ -14,12 +14,10 @@ export default function ({ omega }) {
   // IntersectionObserver instance
   let observer = null;
 
-  // Whether a URL is a first-party asset this build owns — the ONLY kind a
-  // cache buster belongs on (#368).
-  //
-  // ⚠️ Mirrors `isLocal()` in `packages/web/src/cachebreak-html.js`, the
-  // build-time half of the same rule: a `?cb=` on a `data:` URI corrupts the
-  // payload, and one on an external URL rewrites somebody else's URL.
+  // Whether a URL is a first-party asset this build owns, the ONLY kind a cache
+  // buster belongs on: a `?cb=` corrupts a `data:` URI and rewrites somebody
+  // else's URL. ⚠️ Mirrors `isLocal()` in `packages/web/src/cachebreak-html.js`,
+  // the build-time half of the same rule.
   function isLocalUrl(url) {
     const value = String(url).trim();
     if (!value) return false;

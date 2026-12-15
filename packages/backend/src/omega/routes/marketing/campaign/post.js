@@ -11,6 +11,7 @@
  */
 import pushid from 'pushid';
 import { buildCampaignDoc } from './utils.js';
+import Marketing from '../../../libraries/email/marketing/index.js';
 import prepare from '../../../libraries/email/prepare.js';
 
 export default async ({ ctx, omega, user, data, analytics }) => {
@@ -68,6 +69,7 @@ export default async ({ ctx, omega, user, data, analytics }) => {
 
   // If sendAt is now/past, fire immediately
   let results = null;
+  let status = doc.status;
 
   if (!isFuture) {
     if (docFields.type === 'email') {
@@ -91,7 +93,7 @@ export default async ({ ctx, omega, user, data, analytics }) => {
     }
 
     if (results) {
-      const status = Object.values(results).some(r => r.success || r.sent > 0) ? 'sent' : 'failed';
+      status = Marketing.campaignSucceeded(results) ? 'sent' : 'failed';
 
       await admin.firestore().doc(`marketing-campaigns/${campaignId}`).set({
         status,
@@ -117,7 +119,7 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   return ctx.respond({
     success: true,
     id: campaignId,
-    status: isFuture ? 'pending' : (results ? 'sent' : 'pending'),
+    status,
     sendAt: docFields.sendAt,
     providers: results,
   });

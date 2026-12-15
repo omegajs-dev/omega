@@ -4,16 +4,16 @@
 
 const client = require('./client');
 
-module.exports = async function (options) {
+module.exports = async function ({ env } = {}) {
   let pages;
   try {
-    pages = await client.targets();
+    pages = await client.targets({ env });
   } catch (error) {
     console.log(`App: NOT RUNNING (${error.message})`);
     return 1;
   }
 
-  console.log(`App: running (CDP port ${client.port()})`);
+  console.log(`App: running (CDP port ${client.port({ env })})`);
   console.log('\nTargets:');
   for (const t of pages) {
     const role = t.url.includes(client.MAIN_VIEW) ? 'main' : '    ';
@@ -30,7 +30,7 @@ module.exports = async function (options) {
     window: { x: window.screenX, y: window.screenY, width: window.outerWidth, height: window.outerHeight },
     bsTheme: document.documentElement.getAttribute('data-bs-theme'),
     theme: window.desktop?.theme ? await window.desktop.theme.get() : null,
-  }))()`);
+  }))()`, { env });
 
   console.log(`\nWindow: ${info.window.width}x${info.window.height} at (${info.window.x}, ${info.window.y})`);
   console.log(`Theme: ${info.theme ? `source=${info.theme.source} resolved=${info.theme.resolved}` : '(em.theme unavailable)'}${info.bsTheme ? ` data-bs-theme=${info.bsTheme}` : ''}`);

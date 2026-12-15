@@ -15,13 +15,9 @@ export function loadData(account) {
   updateInboundReferral(account.attribution?.affiliate);
 }
 
-// Update referral code display
-//
-// The button rides `data-omega-copy`
-// ([#727](https://github.com/Omega-JS-Stack/omega/issues/727)), and the value
-// it copies is set HERE rather than read off the field: the placeholder the
-// field shows when the account has no code is a sentence, not a link, and an
-// empty explicit value is what makes the mechanism say "Nothing to copy".
+// Update referral code display. The `data-omega-copy` button's value is set HERE,
+// never read off the field: with no code the field shows a sentence, not a link,
+// and an empty explicit value makes the copy say "Nothing to copy".
 function updateReferralCode(code) {
   const $codeInput = document.getElementById('referral-code-input');
   const $copyBtn = document.getElementById('copy-referral-code-btn');
@@ -39,13 +35,10 @@ function updateReferralCode(code) {
   }
 }
 
-// When a referral happened, in milliseconds.
-//
-// A signup appends `{ uid, timestamp }` with an ISO STRING (@omega.js/backend
-// routes/user/signup/post.js processAffiliate), so every read below has to go
-// through a parse: comparing or subtracting that string produced NaN, and the
-// whole list rendered as "NaN years ago" against real data (#343). Read once,
-// here, and `timestampUNIX` still answers for a record that carries one.
+// When a referral happened, in milliseconds. A signup appends `{ uid, timestamp }`
+// with an ISO STRING (@omega.js/backend routes/user/signup/post.js), so every read
+// goes through here: subtracting the string itself gives NaN. `timestampUNIX`
+// still answers for a record that carries one.
 function getReferralTime(referral) {
   const parsed = referral.timestamp ? new Date(referral.timestamp).getTime() : NaN;
 
@@ -56,13 +49,9 @@ function getReferralTime(referral) {
   return referral.timestampUNIX ? referral.timestampUNIX * 1000 : 0;
 }
 
-// Update the inbound referral line
-//
-// The OTHER half of a referral: `attribution.affiliate` is what a signup writes
-// on the account that arrived through someone's code (@omega.js/account schema),
-// and it carries the code, not a name, so the code and when it was used is
-// everything there is to show. No code, no line: an account nobody referred
-// keeps the element hidden exactly as the markup ships it.
+// Update the inbound referral line, from the `attribution.affiliate` a signup
+// writes on the account that arrived through someone's code. It carries the code,
+// never a name. No code, no line.
 function updateInboundReferral(affiliate) {
   const $referredBy = document.getElementById('referred-by');
   const $code = document.getElementById('referred-by-code');

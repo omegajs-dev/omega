@@ -6,8 +6,9 @@
 // variable. The three is*() checks derive from getEnvironment(), so they can
 // never disagree with it, and exactly one is true in every lane.
 
-const { describe, test, withEnv } = require('@omega.js/devkit/test');
+const { describe, test, applyEnv, ownEnv, bundledModule } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
+const path = require('node:path');
 
 const {
   ENV_ENVIRONMENTS,
@@ -20,10 +21,13 @@ const {
   buildLaneEnvironment,
 } = require('../../src/environment.js');
 
-// Run a thunk with OMEGA_ENVIRONMENT set to exactly `value` (absent when
-// undefined), restoring the real one afterwards. It is the ONLY input on Node,
-// so this is the whole raw-signal surface.
-const withVar = (value, fn) => withEnv({ [ENVIRONMENT_VAR]: value }, fn);
+// This process is a test run, so a read that misses the env it was handed shows.
+applyEnv({ [ENVIRONMENT_VAR]: 'testing' });
+
+// The options of a call on an env where OMEGA_ENVIRONMENT is exactly `value`
+// (absent when undefined). It is the ONLY input on Node, so this is the whole
+// raw-signal surface.
+const named = (value) => ({ env: ownEnv({ [ENVIRONMENT_VAR]: value }) });
 
 describe('environment', () => {
   test('the vocabulary is the three names, and the variable is named once', () => {
@@ -33,110 +37,110 @@ describe('environment', () => {
 
   test('getEnvironment(): each of the three names, and exactly one is*() true in each', () => {
     for (const name of ENV_ENVIRONMENTS) {
-      withVar(name, () => {
-        assert.strictEqual(getEnvironment(), name);
-        assert.strictEqual(isDevelopment(), name === 'development', `isDevelopment for ${name}`);
-        assert.strictEqual(isTesting(), name === 'testing', `isTesting for ${name}`);
-        assert.strictEqual(isProduction(), name === 'production', `isProduction for ${name}`);
+      const options = named(name);
+      assert.strictEqual(getEnvironment(options), name);
+      assert.strictEqual(isDevelopment(options), name === 'development', `isDevelopment for ${name}`);
+      assert.strictEqual(isTesting(options), name === 'testing', `isTesting for ${name}`);
+      assert.strictEqual(isProduction(options), name === 'production', `isProduction for ${name}`);
 
-        const trueCount = [isDevelopment(), isTesting(), isProduction()].filter(Boolean).length;
-        assert.strictEqual(trueCount, 1, `exactly one is*() true for ${name}`);
-      });
+      const trueCount = [isDevelopment(options), isTesting(options), isProduction(options)].filter(Boolean).length;
+      assert.strictEqual(trueCount, 1, `exactly one is*() true for ${name}`);
     }
   });
 
+  test('with no env, the process names the environment', () => {
+    assert.strictEqual(getEnvironment(), 'testing');
+  });
+
   test('isProduction() is a real positive check, never !isDevelopment()', () => {
-    withVar('testing', () => {
-      assert.strictEqual(isDevelopment(), false);
-      assert.strictEqual(isProduction(), false);
-      assert.strictEqual(isTesting(), true);
-    });
+    const options = named('testing');
+    assert.strictEqual(isDevelopment(options), false);
+    assert.strictEqual(isProduction(options), false);
+    assert.strictEqual(isTesting(options), true);
   });
 
   test('a missing input is a loud error naming OMEGA_ENVIRONMENT', () => {
-    withVar(undefined, () => {
-      assert.throws(() => getEnvironment(), { message: /OMEGA_ENVIRONMENT/ });
-      assert.throws(() => isDevelopment(), { message: /OMEGA_ENVIRONMENT/ });
-      assert.throws(() => isProduction(), { message: /OMEGA_ENVIRONMENT/ });
-      assert.throws(() => isTesting(), { message: /OMEGA_ENVIRONMENT/ });
-    });
+    const options = named(undefined);
+    assert.throws(() => getEnvironment(options), { message: /OMEGA_ENVIRONMENT/ });
+    assert.throws(() => isDevelopment(options), { message: /OMEGA_ENVIRONMENT/ });
+    assert.throws(() => isProduction(options), { message: /OMEGA_ENVIRONMENT/ });
+    assert.throws(() => isTesting(options), { message: /OMEGA_ENVIRONMENT/ });
   });
 
   test('an unknown name is a loud error naming OMEGA_ENVIRONMENT and the value', () => {
-    withVar('staging', () => {
-      assert.throws(() => getEnvironment(), (error) => {
-        assert.match(error.message, /OMEGA_ENVIRONMENT/);
-        assert.match(error.message, /staging/);
-        return true;
-      });
+    assert.throws(() => getEnvironment(named('staging')), (error) => {
+      assert.match(error.message, /OMEGA_ENVIRONMENT/);
+      assert.match(error.message, /staging/);
+      return true;
     });
-    withVar('', () => assert.throws(() => getEnvironment(), { message: /OMEGA_ENVIRONMENT/ }));
+    assert.throws(() => getEnvironment(named('')), { message: /OMEGA_ENVIRONMENT/ });
   });
 
   test('a browser context reads the baked config.environment, and the variable wins when both exist', () => {
     const baked = { config: { environment: 'production' } };
 
-    withVar(undefined, () => {
-      assert.strictEqual(getEnvironment.call(baked), 'production');
-      assert.strictEqual(isProduction.call(baked), true);
-    });
+    assert.strictEqual(getEnvironment.call(baked, named(undefined)), 'production');
+    assert.strictEqual(isProduction.call(baked, named(undefined)), true);
 
     // Node's own input is the answer wherever it exists: a lane that named one
     // is never overruled by an artifact's record of what it was BUILT as.
-    withVar('testing', () => {
-      assert.strictEqual(getEnvironment.call(baked), 'testing');
-    });
+    assert.strictEqual(getEnvironment.call(baked, named('testing')), 'testing');
 
     // A context carrying an unknown word is the same loud error.
-    withVar(undefined, () => {
-      assert.throws(() => getEnvironment.call({ config: { environment: 'staging' } }), { message: /OMEGA_ENVIRONMENT/ });
-      assert.throws(() => getEnvironment.call({ config: {} }), { message: /OMEGA_ENVIRONMENT/ });
-      assert.throws(() => getEnvironment.call({}), { message: /OMEGA_ENVIRONMENT/ });
-    });
+    assert.throws(() => getEnvironment.call({ config: { environment: 'staging' } }, named(undefined)), { message: /OMEGA_ENVIRONMENT/ });
+    assert.throws(() => getEnvironment.call({ config: {} }, named(undefined)), { message: /OMEGA_ENVIRONMENT/ });
+    assert.throws(() => getEnvironment.call({}, named(undefined)), { message: /OMEGA_ENVIRONMENT/ });
+  });
+
+  test('in a browser bundle, where there is no process, the baked config.environment answers', async (t) => {
+    const environment = await bundledModule(t, require.resolve('../../src/environment.js'), path.join(__dirname, '..', '..', '..', 'web'));
+
+    assert.strictEqual(environment.getEnvironment.call({ config: { environment: 'production' } }), 'production');
   });
 
   test('setEnvironment(): the one writer, it validates, sets the variable and returns it', () => {
-    withVar(undefined, () => {
-      assert.strictEqual(setEnvironment('development'), 'development');
-      assert.strictEqual(process.env[ENVIRONMENT_VAR], 'development');
-      assert.strictEqual(getEnvironment(), 'development');
+    const options = named(undefined);
 
-      assert.strictEqual(setEnvironment('production'), 'production');
-      assert.strictEqual(getEnvironment(), 'production');
+    assert.strictEqual(setEnvironment('development', options), 'development');
+    assert.strictEqual(options.env[ENVIRONMENT_VAR], 'development');
+    assert.strictEqual(getEnvironment(options), 'development');
 
-      // A fourth word never reaches the variable.
-      assert.throws(() => setEnvironment('staging'), { message: /OMEGA_ENVIRONMENT/ });
-      assert.throws(() => setEnvironment(undefined), { message: /OMEGA_ENVIRONMENT/ });
-      assert.strictEqual(process.env[ENVIRONMENT_VAR], 'production', 'the refused value never landed');
-    });
+    assert.strictEqual(setEnvironment('production', options), 'production');
+    assert.strictEqual(getEnvironment(options), 'production');
+
+    // A fourth word never reaches the variable.
+    assert.throws(() => setEnvironment('staging', options), { message: /OMEGA_ENVIRONMENT/ });
+    assert.throws(() => setEnvironment(undefined, options), { message: /OMEGA_ENVIRONMENT/ });
+    assert.strictEqual(options.env[ENVIRONMENT_VAR], 'production', 'the refused value never landed');
+
+    assert.strictEqual(process.env[ENVIRONMENT_VAR], 'testing', 'the process keeps its own');
   });
 
   // The rule the desktop and extension BUILD lanes name at load, which each of
   // them carried as its own copy of the same expression.
   test('buildLaneEnvironment(): build mode wins, else the inherited word, else development', () => {
-    withVar(undefined, () => {
-      // 1. The build-mode flag is the lane saying it produces a PRODUCTION
-      // artifact, and it beats anything inherited: a production build spawned
-      // from a test run still bakes production.
-      assert.strictEqual(buildLaneEnvironment(true), 'production');
-    });
+    // 1. The build-mode flag is the lane saying it produces a PRODUCTION
+    // artifact, and it beats anything inherited: a production build spawned
+    // from a test run still bakes production.
+    assert.strictEqual(buildLaneEnvironment(true, named(undefined)), 'production');
+    assert.strictEqual(buildLaneEnvironment(true, named('testing')), 'production', 'the flag wins over an inherited word');
 
-    withVar('testing', () => {
-      assert.strictEqual(buildLaneEnvironment(true), 'production', 'the flag wins over an inherited word');
-
-      // 2. Otherwise a lane that already named one keeps it (the test runners
-      // spawn their children with `testing`).
-      assert.strictEqual(buildLaneEnvironment(false), 'testing');
-    });
+    // 2. Otherwise a lane that already named one keeps it (the test runners
+    // spawn their children with `testing`).
+    assert.strictEqual(buildLaneEnvironment(false, named('testing')), 'testing');
 
     // 3. And a bare dev boot is development, never a guessed production.
-    withVar(undefined, () => {
-      assert.strictEqual(buildLaneEnvironment(false), 'development');
-    });
+    assert.strictEqual(buildLaneEnvironment(false, named(undefined)), 'development');
   });
 
   test('no mixin: every framework calls the functions directly, so nothing attaches them to a class', () => {
     assert.strictEqual(require('../../src/environment.js').attachTo, undefined);
     assert.strictEqual(require('../../src/index.js').attachEnvironment, undefined);
+  });
+
+  // Last in the file: it changes the process's own value, and no case after it reads that name.
+  test('setEnvironment() with no env writes the process\'s own variable', () => {
+    assert.strictEqual(setEnvironment('development'), 'development');
+    assert.strictEqual(process.env[ENVIRONMENT_VAR], 'development');
   });
 });

@@ -15,6 +15,6 @@ module.exports = async function (options) {
     throw new Error("Usage: npx omega cdp eval <target-match> '<expression>'");
   }
 
-  const value = await client.evaluate(String(matcher), String(expression));
+  const value = await client.evaluate(String(matcher), String(expression), { env: options.env });
   console.log(JSON.stringify(value, null, 2));
 };

@@ -11,15 +11,12 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/web/test');
+const { describe, test, before } = require('@omega.js/web/test');
 
 const { buildSite, miniData, MINI } = require('../lib/build.js');
-const { WEB } = require('../lib/web-target.js');
+const { ownSite } = require('../lib/own-site.js');
 
-// Inside the package, not os.tmpdir: Eleventy matches its ignores against
-// CWD-relative paths, and a `../../var/folders/…` fixture makes the
-// `**/_layouts/**` ignore miss the mini theme's layouts (engine.js).
-const CONSUMER = path.join(WEB, '.omega', 'site-collection-content-src');
+const CONSUMER = ownSite(MINI);
 
 // A body long enough that its readtime cannot be the tag's own "no content"
 // answer: omega_readtime is 269 wpm with a floor of 1, so ~1,200 words is a
@@ -45,9 +42,6 @@ function probed() {
 
 describe('site-collection-content', () => {
   before(async () => {
-    fs.rmSync(CONSUMER, { recursive: true, force: true });
-    fs.cpSync(MINI, CONSUMER, { recursive: true });
-
     // The newest post, so it lands in the homepage's cover-story slot.
     fs.mkdirSync(path.join(CONSUMER, '_posts', '2025'), { recursive: true });
     fs.writeFileSync(path.join(CONSUMER, '_posts', '2025', '2025-06-01-the-long-read.md'), [
@@ -80,9 +74,6 @@ describe('site-collection-content', () => {
     ].join('\n'));
 
     pages = await buildSite(CONSUMER, nfData, {}, 'site-collection-content');
-  });
-  after(() => {
-    fs.rmSync(CONSUMER, { recursive: true, force: true });
   });
 
   test('a site.posts loop reads each post\'s rendered body at render time', () => {

@@ -4,8 +4,8 @@
  * succeeded: never the tokens, the decoded profile or the identity response,
  * and no identity fetch runs with wonderful-fetch's `log: true`.
  *
- * The assertions read the captured `ctx` output; the call may REJECT after the
- * line under test is written (the hand-rolled omega has no Firestore). The one
+ * The assertions read every line a real `ctx` wrote; the call may REJECT after the
+ * line under test is written. The one
  * stand-in is `wonderful-fetch`, replaced in this file's require cache: it
  * answers with a profile, so a leak has something to leak.
  */
@@ -29,6 +29,7 @@ const discord = require('../../../../dist/omega/routes/user/connections/provider
 const spotify = require('../../../../dist/omega/routes/user/connections/providers/spotify.js');
 const twitch = require('../../../../dist/omega/routes/user/connections/providers/twitch.js');
 const kick = require('../../../../dist/omega/routes/user/connections/providers/kick.js');
+const { ownOmega, ownContext } = require('../../../lib/_own-omega.js');
 
 const UID = 'user-641';
 const ACCESS_TOKEN = 'ya29.fake_access_token_641';
@@ -63,10 +64,7 @@ const PII = ['buyer@example.com', 'Ian Wiedenman', 'ianwieds', 'provider-user-1'
 async function captureIdentityCheck(t, provider) {
   // An object argument is rendered whole, so a secret nested inside one is seen
   const render = (args) => args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ');
-  const captured = [];
-  const record = (...args) => captured.push(render(args));
-
-  const ctx = { log: record, warn: record, error: record };
+  const { ctx, logs: captured } = ownContext(ownOmega());
   const logged = captureConsole(t, ['log'], { raw: true });
 
   // The ONE context every step takes: `token` is the exchange response, and
@@ -126,8 +124,7 @@ describe('Connections provider log privacy (provider + uid + outcome, never the 
   // and a route that answered 400 with nothing logged was the other half of why
   // the response object was being dumped in the first place.
   test('a-token-exchange-that-came-back-empty-says-so', async () => {
-    const captured = [];
-    const ctx = { log: (...args) => captured.push(args.join(' ')), warn: () => {}, error: () => {} };
+    const { ctx, logs: captured } = ownContext(ownOmega());
 
     await google.identity({ ctx, uid: UID, token: { id_token: ID_TOKEN } }).catch(() => {});
 

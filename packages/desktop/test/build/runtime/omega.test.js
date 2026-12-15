@@ -3,66 +3,37 @@
 //
 // main.js, preload.js and renderer.js each export ONE ready-made instance as the
 // module and its class as `.Omega`; a consumer never writes `new`. The renderer
-// extends @omega.js/client's base class and requires the preload's bridge, so it
-// is loaded here with a `window.desktop` present (and pinned to refuse to load
-// without one). Everything that needs a real Electron is the main layer's.
+// extends @omega.js/client's base class and requires the preload's bridge, so here
+// it is only pinned to refuse to load; its instance is the boot layer's, in a real
+// window. Everything that needs a real Electron is the main layer's.
 
 const fs = require('fs');
 const path = require('path');
 const build = require('../../../dist/build.js');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, withEnv } = require('@omega.js/desktop/test');
+const { describe, test, mkTmp, ownEnv } = require('@omega.js/desktop/test');
+const { inProject } = require('../../lib/_in-project.js');
 
 const ROOT = path.join(__dirname, '..', '..', '..', 'dist');
 const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
 
-/**
- * Load renderer.js fresh with `window` set to `win` (null = no window at all),
- * then put the globals back: the module reads the one global `window` at load.
- * @param {object|null} win - the window the module loads under.
- * @returns {object} the module's export.
- */
-function loadRenderer(win) {
-  const file = require.resolve(path.join(ROOT, 'renderer.js'));
-  const saved = globalThis.window;
-  delete require.cache[file];
-  if (win) globalThis.window = win;
-  else delete globalThis.window;
-  try {
-    return require(file);
-  } finally {
-    delete require.cache[file];
-    if (saved === undefined) delete globalThis.window;
-    else globalThis.window = saved;
-  }
-}
-
 // The production preload's `window.desktop` keys, in source order
 const DESKTOP_KEYS = ['environment', 'ipc', 'storage', 'theme', 'fontawesome', 'logger', 'autoUpdater', 'analytics', 'context', 'usage', 'remoteConfig'];
 
-// The one input and the two lane flags that decide it, cleared around every
-// case that touches them, which then sets its own lane.
-const CLEARED = { OMEGA_ENVIRONMENT: undefined, OMEGA_BUILD_MODE: undefined, NODE_ENV: undefined };
+// An env of the case's own naming one lane: the one input, the two flags that
+// decide it and the ports an artifact falls back from are cleared, then `vars` set.
+const lane = (vars = {}) => ({
+  ...ownEnv(['OMEGA_ENVIRONMENT', 'OMEGA_BUILD_MODE', 'NODE_ENV', 'OMEGA_HOSTING_PORT', 'OMEGA_HTTPS_PORT']),
+  ...vars,
+});
 
 /**
  * What build.js resolves at LOAD for a given lane. build.js sets the input
  * once, at require time, so this loads a fresh copy of it per lane.
  * @param {object} vars - the lane env.
- * @returns {string} the resolved environment.
+ * @returns {Promise<string>} the resolved environment.
  */
-function laneEnvironment(vars) {
-  const buildPath = require.resolve('../../../dist/build.js');
-  return withEnv({ ...CLEARED, ...vars }, () => {
-    const saved = require.cache[buildPath];
-    delete require.cache[buildPath];
-    try {
-      return require(buildPath).getEnvironment();
-    } finally {
-      if (saved) require.cache[buildPath] = saved;
-      else delete require.cache[buildPath];
-    }
-  });
-}
+const laneEnvironment = (vars) => inProject(process.cwd(), (fresh) => fresh.getEnvironment(), 'build.js', { env: lane(vars) });
 
 describe('Omega runtimes (main, preload, renderer) + the build module (build.js)', () => {
   // independent tests; run all even on failure
@@ -109,45 +80,21 @@ describe('Omega runtimes (main, preload, renderer) + the build module (build.js)
     main.config = baked;
     preload.config = baked;
 
-    withEnv(['OMEGA_HOSTING_PORT', 'OMEGA_HTTPS_PORT'], () => {
-      const answers = (omega) => [omega.getEnvironment(), omega.isTesting(), omega.getApiUrl()];
-      withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'testing' }, () => {
-        assert.deepStrictEqual(answers(preload), ['testing', true, 'http://127.0.0.1:5012']);
-        assert.deepStrictEqual(answers(preload), answers(main));
-      });
-      withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'development' }, () => {
-        assert.deepStrictEqual(answers(preload), answers(main));
-      });
-      // No lane variable: the baked config.environment answers
-      withEnv(CLEARED, () => {
-        assert.deepStrictEqual(answers(preload), ['production', false, 'https://api.demo.example.com']);
-        assert.deepStrictEqual(answers(preload), answers(main));
-      });
-    });
+    const answers = (omega, env) => [omega.getEnvironment({ env }), omega.isTesting({ env }), omega.getApiUrl(undefined, { env })];
+    const testing = lane({ OMEGA_ENVIRONMENT: 'testing' });
+    assert.deepStrictEqual(answers(preload, testing), ['testing', true, 'http://127.0.0.1:5012']);
+    assert.deepStrictEqual(answers(preload, testing), answers(main, testing));
+    const development = lane({ OMEGA_ENVIRONMENT: 'development' });
+    assert.deepStrictEqual(answers(preload, development), answers(main, development));
+    // No lane variable: the baked config.environment answers
+    assert.deepStrictEqual(answers(preload, lane()), ['production', false, 'https://api.demo.example.com']);
+    assert.deepStrictEqual(answers(preload, lane()), answers(main, lane()));
   });
 
-  // A window built without the framework's preload has no bridge: a
-  // programmer error, loud at load
-  test('renderer refuses to load without window.desktop', () => {
-    assert.throws(() => loadRenderer(null), { message: /window\.desktop is missing/ });
-    assert.throws(() => loadRenderer({}), { message: /window\.desktop is missing/ });
-  });
-
-  test('renderer exports ONE instance of a subclass of the client base, with omega.desktop the bridge', async () => {
-    const { Omega: ClientOmega } = require('@omega.js/client');
-    const desktop = { ipc: {}, storage: {} };
-    const omega = loadRenderer({ desktop });
-
-    assert.strictEqual(typeof omega.Omega, 'function');
-    assert.ok(omega instanceof omega.Omega);
-    assert.ok(omega instanceof ClientOmega);
-    assert.strictEqual(omega.desktop, desktop);
-    assert.strictEqual(omega.storage === desktop.storage, false);
-    assert.strictEqual(omega.auth.user.constructor.name, 'User');
-    assert.strictEqual(omega.auth.user.authenticated, false);
-    for (const name of ['signOut', 'getMainUser', 'enableFontAwesome', 'getWebsiteUrl', 'getAuthUrl', 'getVersion']) {
-      assert.strictEqual(typeof omega[name], 'function');
-    }
+  // Node has no window at all. A window with no preload, and the instance a real one
+  // holds, are boot/renderer-instance.test.js's.
+  test('renderer refuses to load where there is no window', () => {
+    assert.throws(() => require(path.join(ROOT, 'renderer.js')), { message: /window\.desktop is missing/ });
   });
 
   test('each process module defines class Omega and exports its instance (source pin)', () => {
@@ -204,54 +151,45 @@ describe('Omega runtimes (main, preload, renderer) + the build module (build.js)
   // boots or builds this app sets it (src/build.js does, at load). Nothing
   // sniffs NODE_ENV or app.isPackaged.
   test('getEnvironment answers the one input, for each of the three names', () => {
-    withEnv(CLEARED, () => {
-      for (const name of ['development', 'testing', 'production']) {
-        process.env.OMEGA_ENVIRONMENT = name;
-        assert.strictEqual(build.getEnvironment(), name);
-      }
-    });
+    for (const name of ['development', 'testing', 'production']) {
+      assert.strictEqual(build.getEnvironment({ env: lane({ OMEGA_ENVIRONMENT: name }) }), name);
+    }
   });
 
   // With no signal, the build lane answers production and a dev boot answers
   // development, as @omega.js/extension does from the same inputs: a plain
   // `npm start` never bundles itself as a production artifact.
-  test('the build lane resolves production, a dev boot resolves development', () => {
-    const buildLane = laneEnvironment({ OMEGA_BUILD_MODE: 'true' });
+  test('the build lane resolves production, a dev boot resolves development', async () => {
+    const buildLane = await laneEnvironment({ OMEGA_BUILD_MODE: 'true' });
     assert.strictEqual(buildLane, 'production');
 
-    const devBoot = laneEnvironment({});
+    const devBoot = await laneEnvironment({});
     assert.strictEqual(devBoot, 'development');
 
     // A lane that already named one keeps it, EXCEPT a build lane: a
     // production build spawned from a test run still bakes production.
-    assert.strictEqual(laneEnvironment({ OMEGA_ENVIRONMENT: 'testing' }), 'testing');
-    assert.strictEqual(laneEnvironment({ OMEGA_ENVIRONMENT: 'testing', OMEGA_BUILD_MODE: 'true' }), 'production');
+    assert.strictEqual(await laneEnvironment({ OMEGA_ENVIRONMENT: 'testing' }), 'testing');
+    assert.strictEqual(await laneEnvironment({ OMEGA_ENVIRONMENT: 'testing', OMEGA_BUILD_MODE: 'true' }), 'production');
   });
 
   test('no input at all is a loud error naming OMEGA_ENVIRONMENT, never a default', () => {
-    withEnv(CLEARED, () => {
-      delete process.env.OMEGA_ENVIRONMENT;
-      assert.throws(() => build.getEnvironment(), { message: /OMEGA_ENVIRONMENT/ });
-      process.env.OMEGA_ENVIRONMENT = 'staging';
-      assert.throws(() => build.getEnvironment(), { message: /OMEGA_ENVIRONMENT/ });
-    });
+    assert.throws(() => build.getEnvironment({ env: lane() }), { message: /OMEGA_ENVIRONMENT/ });
+    assert.throws(() => build.getEnvironment({ env: lane({ OMEGA_ENVIRONMENT: 'staging' }) }), { message: /OMEGA_ENVIRONMENT/ });
   });
 
   // The core invariant: is*() DERIVE from getEnvironment(), so they can
   // NEVER disagree with it, and exactly one is always true.
   test('invariant: is*() exactly matches getEnvironment() + mutually exclusive (every scenario)', () => {
-    withEnv(CLEARED, () => {
-      for (const name of ['development', 'testing', 'production']) {
-        process.env.OMEGA_ENVIRONMENT = name;
-        const e = build.getEnvironment();
-        assert.strictEqual(e, name);
-        assert.strictEqual(build.isDevelopment(), e === 'development');
-        assert.strictEqual(build.isTesting(), e === 'testing');
-        assert.strictEqual(build.isProduction(), e === 'production');
-        const trueCount = [build.isDevelopment(), build.isTesting(), build.isProduction()].filter(Boolean).length;
-        assert.strictEqual(trueCount, 1);
-      }
-    });
+    for (const name of ['development', 'testing', 'production']) {
+      const env = lane({ OMEGA_ENVIRONMENT: name });
+      const e = build.getEnvironment({ env });
+      assert.strictEqual(e, name);
+      assert.strictEqual(build.isDevelopment({ env }), e === 'development');
+      assert.strictEqual(build.isTesting({ env }), e === 'testing');
+      assert.strictEqual(build.isProduction({ env }), e === 'production');
+      const trueCount = [build.isDevelopment({ env }), build.isTesting({ env }), build.isProduction({ env })].filter(Boolean).length;
+      assert.strictEqual(trueCount, 1);
+    }
   });
 
   test('getPackage("main") resolves to @omega.js/desktop package.json', () => {
@@ -267,10 +205,10 @@ describe('Omega runtimes (main, preload, renderer) + the build module (build.js)
     assert.ok(root.length > (0));
   });
 
-  test('getLiveReloadPort defaults to 35729', () => {
-    withEnv(['OMEGA_LIVERELOAD_PORT'], () => {
-      assert.strictEqual(build.getLiveReloadPort(), 35729);
-    });
+  test('getLiveReloadPort defaults to 35729, and publishes it into the env it is given', () => {
+    const env = ownEnv(['OMEGA_LIVERELOAD_PORT']);
+    assert.strictEqual(build.getLiveReloadPort({ env }), 35729);
+    assert.strictEqual(Number(env.OMEGA_LIVERELOAD_PORT), 35729);
   });
 
   test('getWindowsSignStrategy defaults to self-hosted when no config', () => {

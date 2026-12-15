@@ -6,11 +6,9 @@
  *   parent — the referring host (the utm_source fallback)
  *   brand  — the referring brand's id (becomes utm_source when given)
  *
- * Looks the vert up by id and 302s to ITS stored link only — never to a
- * caller-supplied URL. Unknown id (or a vert without a valid http(s) link)
- * → 404. UTM params: utm_source=<brand id, else parent host, if given>,
- * utm_medium=omega-vert, utm_campaign=<vertId> — added by the shared tagger,
- * so any param the advertiser already put on the link wins.
+ * 302s to the vert's OWN stored link only, never to a caller-supplied URL: an unknown id
+ * or a link that is not http(s) is a 404. A UTM param the advertiser already put on the
+ * link wins over ours.
  */
 import { getVertById, normalizeHost, normalizeBrandId, isHttpUrl, buildClickDestination } from '../utils.js';
 

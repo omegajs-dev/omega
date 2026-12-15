@@ -2,15 +2,12 @@
  * Test: the framework's field helpers, on CREATE and on UPDATE.
  *
  * `resource` is null on a create, and reading through a null is an ERROR that
- * denies the whole rule — so the v2 helpers (`!(field in resource.data) && …`)
- * were silently false on every create, and `!isWritingProtectedUserField()`
- * denied every client create outright. v3 reads an absent document as the
- * empty map (`getExistingData()`), which is what makes the helpers mean the same
- * thing on both paths. This suite pins that on the real engine, both ways.
+ * denies the whole rule. The helpers read an absent document as the empty map
+ * (`getExistingData()`), so they mean the same thing on both paths.
  *
  * The probe collections are BRAND-only paths compiled in through the same
- * merge-by-match pipeline a consumer uses — which also proves a brand's rules
- * can call the framework's helpers across the seam.
+ * merge-by-match pipeline a consumer uses, which also proves a brand's rules
+ * can call the framework's helpers.
  */
 const { assertSucceeds, assertFails } = require('@firebase/rules-unit-testing');
 const { compiledWith, environment } = require('../lib/_environment.js');

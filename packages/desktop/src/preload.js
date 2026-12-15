@@ -50,12 +50,9 @@ class Omega {
     // Expose a stable, namespaced surface to the renderer.
     // Real impl in pass 2 will type the channel list and proxy storage through here.
     contextBridge.exposeInMainWorld('desktop', {
-      // The RUNNING environment, for the one context that cannot read it: a page has
-      // no `process`, so its instance answers `OMEGA_BUILD_JSON.config.environment`,
-      // the word the BUILD was for. A test lane boots a production artifact with
-      // `OMEGA_ENVIRONMENT=testing`, so the two differ there, and a preload is Node
-      // ([#925](https://github.com/Omega-JS-Stack/omega/issues/925)). The renderer
-      // bootstrap applies this over the baked word, so it answers what main answers.
+      // The RUNNING environment, for a page, which has no `process` and knows only the
+      // word the BUILD was for. The two differ when a test lane boots a production
+      // artifact; the renderer bootstrap puts this one over the baked one.
       environment: process.env[ENVIRONMENT_VAR] || null,
       ipc: {
         invoke: (channel, payload) => ipcRenderer.invoke(channel, payload),
@@ -86,11 +83,9 @@ class Omega {
           return () => ipcRenderer.removeListener('desktop:storage:change', wrapped);
         },
       },
-      // Theme: system-aware appearance. get/set proxy to main (lib/theme.js owns
-      // nativeTheme.themeSource + persistence). onChange is MATCHMEDIA-powered, not an
-      // IPC broadcast: setting themeSource flips `prefers-color-scheme` in every
-      // renderer of the app (including embedded WebContentsViews, which ipc.broadcast
-      // can never reach), so each renderer self-resolves. Returns an unsubscribe fn.
+      // Theme: get/set proxy to main (lib/theme.js). onChange is MATCHMEDIA-powered, never
+      // an IPC broadcast, which cannot reach an embedded WebContentsView. Returns an
+      // unsubscribe fn.
       theme: {
         get: ()       => ipcRenderer.invoke('desktop:theme:get'),
         set: (source) => ipcRenderer.invoke('desktop:theme:set', { source }),
@@ -107,11 +102,8 @@ class Omega {
       fontawesome: {
         get: (name, style) => ipcRenderer.invoke('desktop:fontawesome:get', { name, style }).then((r) => r?.svg ?? null),
       },
-      // Renderer logger: writes to console (visible in DevTools) AND forwards each
-      // call to main where it's written through electron-log's file transport. Same
-      // file (logs/runtime.log in dev, OS logs/<AppName>/runtime.log in prod) where
-      // main + preload logs land too. Each entry is scoped 'renderer' so you can
-      // grep for renderer-only output.
+      // Renderer logger: the DevTools console AND, through main, the one runtime.log every
+      // process writes. Each entry is scoped 'renderer', so it can be grepped for.
       logger: makeForwardingLogger('renderer', ipcRenderer),
       autoUpdater: {
         getStatus:  ()  => ipcRenderer.invoke('desktop:auto-updater:status'),
@@ -155,14 +147,9 @@ class Omega {
       },
     });
 
-    // Auto-updater activity tracking: listen for renderer-side mouse / keyboard / wheel
-    // / focus events and debounce-fire an `desktop:auto-updater:activity` IPC ping to main.
-    // Main uses these pings to keep `lastActivityAt` fresh so a downloaded update only
-    // auto-installs when the user has been idle for 15+ minutes.
-    //
-    // Debounced to once per 5s, anything more granular is just noise (the threshold is
-    // 15 min; sub-second precision doesn't matter). Listeners attach in `capture` phase
-    // on `window` so renderer code can't accidentally suppress them via stopPropagation.
+    // Auto-updater activity tracking: user input pings main (once per 5s at most), so a
+    // downloaded update installs only when the user is idle. The listeners attach in the
+    // `capture` phase on `window`, so renderer code can't suppress them by stopPropagation.
     try {
       let lastPing = 0;
       const ACTIVITY_DEBOUNCE_MS = 5000;
@@ -180,14 +167,10 @@ class Omega {
       }
     } catch (e) { /* DOM not available (test mode), skip */ }
 
-    // Theme applier: keeps `<html data-bs-theme>` matched to the RESOLVED appearance
-    // ('light'/'dark'), live, on every framework-templated page. Opt-in by presence: only pages
-    // that already carry the attribute (stamped by the page template at build) are
-    // managed: pages without it (e.g. external sites loaded in a consumer's embedded
-    // web views, which get this same preload) are never touched.
-    //
-    // This is the live-update path for ALL renderers: main flips nativeTheme.themeSource
-    // → `prefers-color-scheme` flips here → matchMedia 'change' fires → re-apply. No IPC.
+    // Theme applier: keeps `<html data-bs-theme>` on the RESOLVED appearance, live and with
+    // no IPC (main flips nativeTheme.themeSource, matchMedia fires here). Only a page that
+    // already carries the attribute is managed: an external site in a consumer's web view
+    // gets this same preload and must never be touched.
     try {
       const media = window.matchMedia('(prefers-color-scheme: dark)');
       const apply = () => {
@@ -212,14 +195,10 @@ class Omega {
   }
 }
 
-// Build a console+forward logger object suitable for exposing through contextBridge
-// to the renderer. Each method:
-//   1. Writes to the renderer's DevTools console (live debug visibility).
-//   2. Sends an 'desktop:log:forward' IPC to main, which replays through electron-log's
-//      file transport. Result: every renderer log call lands in runtime.log too.
-//
-// Args are JSON-serialized before sending (IPC requires structured-cloneable values).
-// Errors and other non-cloneable values are flattened to objects with a __error flag.
+// Build the console+forward logger exposed to the renderer: each call goes to DevTools and
+// over 'desktop:log:forward' to main, which writes runtime.log. Args are serialized first,
+// because IPC takes only structured-cloneable values: an Error becomes an object with a
+// __error flag.
 function makeForwardingLogger(scope, ipcRenderer) {
   const FORWARD_CHANNEL = 'desktop:log:forward';
   // Mirror the same keyset as LoggerLite for parity (log/info/warn/error/debug).

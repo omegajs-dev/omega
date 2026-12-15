@@ -1,18 +1,10 @@
 /**
- * Ensure the brand's Chatsy agent has the correct settings + knowledge.
+ * Ensure the brand's Chatsy agent has the correct settings + knowledge: the
+ * shared baseline with the brand's values, then the brand's config/chatsy.md.
  *
- * Knowledge = baseline (data/baseline-knowledge.md with brand values +
- * generated pricing) + the brand repo's config/chatsy.md when present
- * (omega-manager read `.brands/{id}/chatsy.md`). The agent image comes
- * from brand.images.brandmark — omega-manager hardcoded the company CDN;
- * without a brandmark the image field simply isn't managed.
- *
- * Diff-synced on the managed leaf fields and patched with a leaf mask so
- * Chatsy-owned fields (owner, id, metadata, other settings) survive —
- * omega-manager merge-wrote on every run with no dry-run guard, and
- * silently created an orphan agent document when the id was wrong; a
- * missing agent is a visible error now (agents are created in the Chatsy
- * dashboard).
+ * Patched with a leaf mask, so Chatsy-owned fields (owner, id, metadata, other
+ * settings) survive. Without a brandmark the image field isn't managed. An agent
+ * id that points at nothing is an error, never a new orphan document.
  */
 const { join } = require('node:path');
 const fs = require('node:fs');

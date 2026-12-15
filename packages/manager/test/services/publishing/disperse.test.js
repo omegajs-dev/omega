@@ -13,6 +13,9 @@ const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
+// A call that missed its `env` reaches no real `claude` or `gh`, and no real ~/.omega
+require('../../lib/machine-floor.js');
+
 const { OPERATIONS, BOOT_SERVICES, SERVICE_ORDER } = require('../../../src/config.js');
 const { runService: runManageService } = require('../../../src/manage.js');
 const service = require('../../../src/services/disperse/index.js');

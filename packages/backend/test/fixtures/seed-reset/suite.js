@@ -104,5 +104,6 @@ test('records a seed whose bulk clear is refused', async (t) => {
   await new Promise((resolve) => { door.listen(0, '127.0.0.1', resolve); });
   t.after(() => { door.closeAllConnections(); door.close(); });
 
+  // The process is changed and put back: firebase-admin reads the Auth host off it alone.
   record('refused.json', await withEnv({ FIREBASE_AUTH_EMULATOR_HOST: `127.0.0.1:${door.address().port}` }, () => seedAgain(run)));
 });

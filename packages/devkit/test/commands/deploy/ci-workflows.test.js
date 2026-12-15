@@ -1,10 +1,6 @@
-// Unit tests for src/ci-workflows.js — brand-monorepo CI composition.
-//
-// GitHub only executes workflows from the REPO ROOT's .github/workflows/, so a
-// per-target `targets/<dir>/.github/workflows/*.yml` scaffolded into a brand monorepo
-// is dead on arrival: CI builds and store publishes silently never exist. Setup
-// composes the target's workflow into the root dir instead, scoped to the target's
-// path, one file per target, regenerated (never duplicated) on every setup.
+// Unit tests for src/ci-workflows.js: brand-monorepo CI composition. GitHub only
+// runs workflows from the REPO ROOT's .github/workflows/, so a target's workflow is
+// composed into the root dir, scoped to the target's path, one file per target.
 //
 // Each test builds a brand tree under .temp/ programmatically.
 
@@ -696,11 +692,9 @@ describe('ci-workflows', () => {
       assert.doesNotMatch(steps, /\bnpx\b/, `${template.label}: a step runs npx, which can reach the registry`);
       assert.doesNotMatch(steps, /\bomega-(backend|web|desktop|extension)\b/, `${template.label}: names a removed per-framework bin`);
 
-      // What it runs instead: the framework's own bin FILE. Which package won
-      // npm's shared-bin link is an install-order accident, so nothing here
-      // resolves a name, and the path is anchored at the workspace root because
-      // npm hoists a workspace's dependencies there, out of reach of the
-      // `./node_modules` a target-scoped step would see.
+      // What it runs instead: the framework's own bin FILE, since which package won
+      // npm's shared-bin link is an install-order accident. The path is anchored at
+      // the workspace root, where npm hoists a workspace's dependencies.
       const invocations = lines.filter((line) => line.includes('bin/omega'));
       assert.ok(invocations.length, `${template.label}: runs no framework verb at all`);
 
@@ -721,12 +715,10 @@ describe('ci-workflows', () => {
         assert.ok(line.trim().endsWith(INSTALL_WORKSPACE_TOKEN), `${template.label}: \`${line.trim()}\` installs without the ${INSTALL_WORKSPACE_TOKEN} token`);
       }
 
-      // Composed into a brand root, every install is scoped to the target the job
-      // belongs to: at the brand root npm installs EVERY target's workspace, and
-      // the desktop job on Electron's node then installed the backend workspace
-      // whose engines.node is the Firebase pin. `.` is the target dir
-      // itself: npm resolves --workspace against the cwd, and every composed run
-      // step already carries `working-directory: targets/<name>`.
+      // Composed, every install is scoped to its job's own target: at the brand root
+      // npm installs EVERY target's workspace, another target's engines.node pin
+      // included. `.` is the target dir itself: npm resolves --workspace against the
+      // cwd, and every composed run step already runs in targets/<name>.
       const composed = composeWorkflow(template.contents, { targetPath: 'targets/thing', targetName: 'thing' });
       for (const line of installLines(composed)) {
         assert.ok(line.trim().endsWith(INSTALL_WORKSPACE_FLAG), `${template.label}: composed, \`${line.trim()}\` installs the whole brand root`);
@@ -744,11 +736,8 @@ describe('ci-workflows', () => {
     }
   });
 
-  // One install step on every lane:
-  // the runner
-  // installs the brand's lockfile as pushed, `npm ci`, on all four frameworks.
-  // `npm install` re-resolves around a stale lock instead of refusing it, which
-  // is how web deployed off local-era link entries while desktop refused them.
+  // One install step on every lane: the runner installs the brand's lockfile as
+  // pushed. `npm install` would re-resolve around a stale lock instead of refusing it.
   test('the REAL templates: all four install with `npm ci`, composed as `sfw npm ci --workspace .`', () => {
     const templates = frameworkTemplates();
     assert.strictEqual(templates.length, 4, `expected the four framework templates, found ${templates.map((t) => t.label).join(', ')}`);
@@ -766,12 +755,9 @@ describe('ci-workflows', () => {
     }
   });
 
-  // One action version across all four templates:
-  // every runner
-  // checks out and sets up node with the same two actions, so four templates
-  // drifting apart is four upgrades to remember instead of one. The majors are
-  // hard-coded on purpose: a pin read off the templates themselves would agree
-  // with whatever they happen to say.
+  // One action version across all four templates, so an upgrade is one to remember.
+  // The majors are hard-coded on purpose: a pin read off the templates themselves
+  // would agree with whatever they happen to say.
   test('the REAL templates: all four pin the SAME actions/checkout and actions/setup-node', () => {
     const EXPECTED = { 'actions/checkout': 'v7', 'actions/setup-node': 'v7' };
     const templates = frameworkTemplates();

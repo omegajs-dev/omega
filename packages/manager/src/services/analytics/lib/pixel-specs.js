@@ -1,19 +1,11 @@
 /**
- * The two pixel providers, declared once — the SSOT the ensure handlers
- * (ensure/meta-pixel.js, ensure/tiktok-pixel.js) run on and the service setup
- * reads to decide whether a provider has work and needs a client at all.
+ * The two pixel providers, declared once. `discoverAccounts` marks a provider
+ * whose client can enumerate the accounts its token sees; any other needs a
+ * configured accountId. `acquire` names the flow of a token that is MINTED
+ * rather than pasted.
  *
- * Each spec names: the config key under `analytics.providers`, the .env key
- * @omega.js/backend reads, the context key its API client rides on, and what
- * the platform calls the account the pixel lives on. `discoverAccounts` marks
- * a provider whose client can enumerate the accounts its token sees
- * (lib/pixel-account.js) — the others stay gated on a configured accountId.
- *
- * WHERE a human gets the token is NOT here: the REQUIRES registry
- * (src/config.js) owns every env descriptor — label, mint URL, hint — so the
- * shared setup contract (#608) and the preflight walkthrough read one home.
- * `acquire` names the provider whose token is MINTED rather than pasted
- * (TikTok's portal exchange, #448); without it the generic paste lane runs.
+ * WHERE a human gets the token is NOT here: its label, mint URL and hint are the
+ * env schema's, in @omega.js/config.
  */
 const chalk = require('chalk').default;
 

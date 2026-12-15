@@ -58,7 +58,7 @@ Source: [src/utils/mode-helpers.js](../../packages/extension/src/utils/mode-help
 `getEnvironment()` reads ONE input, and there is no precedence ladder under it
 ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)):
 
-1. **`process.env.OMEGA_ENVIRONMENT`**, wherever this context has a `process` (build-time Node, the test harness).
+1. **`OMEGA_ENVIRONMENT`** in the `{ env }` it was handed, else in `process.env`, wherever this context has a `process` (build-time Node, the test harness). The URL helpers read their ports the same way.
 2. **The baked `config.environment`** off the `omega` the call is made on, for every extension context. It is the build fact every OMEGA surface spells the same way ([#896](https://github.com/Omega-JS-Stack/omega/issues/896)), written into every bundle by the bundle task.
 3. **Neither** is a loud error naming `OMEGA_ENVIRONMENT`. There is no default, because the four framework copies this replaced each had one and they disagreed: this one answered `development` with no signal while @omega.js/desktop's answered `production`.
 

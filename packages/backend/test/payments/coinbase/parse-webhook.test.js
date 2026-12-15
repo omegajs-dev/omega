@@ -1,15 +1,12 @@
 /**
- * Test: Coinbase Commerce parseWebhook()
- * Unit tests for the Coinbase webhook provider's event categorization and routing.
+ * Test: Coinbase Commerce parseWebhook(), its event categorization and routing.
  *
- * Every Coinbase Commerce event is about a CHARGE, and a charge is one payment —
- * this API has no subscription of any kind — so the whole surface is the one-time
- * category. Mirrors paypal/parse-webhook.js for consistent coverage.
+ * Every Coinbase Commerce event is about a CHARGE, and this API has no subscription of
+ * any kind, so the whole surface is the one-time category.
  *
- * The delivery itself is authenticated by the shared `?key=` param, in the route
- * (routes/payments/webhook/post.js), the one check every provider rides: nothing
- * here verifies Coinbase's X-CC-Webhook-Signature, and the body is read for
- * IDENTIFIERS only.
+ * The route (routes/payments/webhook/post.js) authenticates the delivery by the shared
+ * `?key=` param: nothing here verifies Coinbase's X-CC-Webhook-Signature, and the body
+ * is read for IDENTIFIERS only.
  */
 const coinbaseProvider = require('../../../dist/omega/routes/payments/webhook/providers/coinbase.js');
 const Coinbase = require('../../../dist/omega/libraries/payment/providers/coinbase.js');

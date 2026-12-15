@@ -311,11 +311,9 @@ describe('env-schema', () => {
     assert.deepStrictEqual(entry.targets, ['web', 'backend', 'desktop', 'extension']);
     assert.deepStrictEqual(entry.delivery, { web: 'ci', backend: 'ci', desktop: 'ci', extension: 'ci' });
 
-    // `ci` is the WHOLE of what keeps it out of the functions upload: an 'env'
-    // delivery would compose the key into dist/.env and ship it INSIDE the
-    // deployed artifact, which is the one thing it must not do. The two lanes
-    // that write a backend .env both read that declaration (env-delivery's
-    // envFileKeys for the workflow's writer, artifactEnvValues for the stage).
+    // `ci` is the WHOLE of what keeps it out of the functions upload: an 'env' delivery
+    // would compose the key into dist/.env and ship it INSIDE the deployed artifact. Both
+    // writers of a backend .env read it (env-delivery's envFileKeys, artifactEnvValues).
     assert.strictEqual(entry.delivery.backend, 'ci', 'the runner env carries it for the check, the artifact never does');
 
     assert.strictEqual('publicAtRest' in entry, false, 'nothing bakes it — a baked license key is a license key anyone can copy');
@@ -415,11 +413,9 @@ describe('env-schema', () => {
       }
     }
 
-    // The backend is the one target that ships an .env with its artifact, so
-    // `env` is how a brand key reaches it. Its `ci` deliveries are the two keys
-    // the RUNNER needs and the artifact never does:
-    // the deploy
-    // credential, and the license key the deploy checks before it stages.
+    // The backend is the one target that ships an .env with its artifact, so `env` is how a
+    // brand key reaches it. Its `ci` deliveries are the two keys the RUNNER needs and the
+    // artifact never does: the deploy credential, and the license key the deploy checks.
     const backendModes = new Set(ENV_SCHEMA.filter((entry) => entry.delivery?.backend).map((entry) => entry.delivery.backend));
     assert.deepStrictEqual([...backendModes].sort(), ['ci', 'env']);
     assert.deepStrictEqual(ENV_SCHEMA.filter((entry) => entry.delivery?.backend === 'ci').map((entry) => entry.name), ['OMEGA_LICENSE_KEY', 'OMEGA_SERVICE_ACCOUNT_JSON']);

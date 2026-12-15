@@ -8,12 +8,9 @@ const { createCliRouter } = require('@omega.js/devkit/cli-router');
 // GOOGLE_ANALYTICS_SECRET_EXTENSION arrives as GOOGLE_ANALYTICS_SECRET.
 require('@omega.js/config').loadEnv(process.cwd(), { target: 'extension' });
 
-// Main class — dispatch (positional/flag alias resolution, command loading,
-// error surfacing) is the shared devkit router; this file owns only the alias
-// table and the commands directory.
-//
-// A bare `omega` prints help: setup is retired and every verb runs the local
-// scaffold itself ([#675](https://github.com/Omega-JS-Stack/omega/issues/675)).
+// Dispatch is the shared devkit router's; this file owns only the alias table
+// and the commands directory. A bare `omega` prints help: there is no setup
+// verb, since every verb runs the local scaffold itself.
 module.exports = createCliRouter({
   commandsDir: path.join(__dirname, 'commands'),
   defaultCommand: 'help',

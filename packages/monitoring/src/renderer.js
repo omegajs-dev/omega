@@ -22,11 +22,13 @@ const renderer = {
 
   /**
    * @param {object} host - the desktop Omega instance: { config, getVersion() }
+   * @param {object} [options]
+   * @param {object} [options.env] - the env object the gates read (default `process.env`)
    */
-  initialize(host) {
+  initialize(host, { env } = {}) {
     renderer._initialized = true;
 
-    const { shouldEnable, options, reason } = resolveConfig(host && host.config && host.config.monitoring, readGates(host));
+    const { shouldEnable, options, reason } = resolveConfig(host && host.config && host.config.monitoring, readGates(host, { env }));
     renderer._options = options;
 
     if (!shouldEnable) {

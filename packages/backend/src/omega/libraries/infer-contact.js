@@ -10,7 +10,7 @@
  *   // { firstName, lastName, company, confidence, method }
  */
 const path = require('path');
-const env = require('./env.js');
+const { envReader } = require('./env.js');
 
 const PROMPT_PATH = path.join(__dirname, 'prompts', 'infer-contact.md');
 
@@ -19,11 +19,15 @@ const PROMPT_PATH = path.join(__dirname, 'prompts', 'infer-contact.md');
  *
  * @param {string} email - Email address
  * @param {object} ctx - Assistant instance (for AI access)
+ * @param {object} [options]
+ * @param {object} [options.env] - The env object the key is read from (default `process.env`)
  * @returns {{ firstName: string, lastName: string, company: string, confidence: number, method: string }}
  */
-async function inferContact(email, ctx) {
-  if (env.get('OPENAI_API_KEY')) {
-    const aiResult = await inferContactWithAI(email, ctx);
+async function inferContact(email, ctx, { env } = {}) {
+  const apiKey = envReader({ env }).get('OPENAI_API_KEY');
+
+  if (apiKey) {
+    const aiResult = await inferContactWithAI(email, ctx, apiKey);
     if (aiResult) {
       return aiResult;
     }
@@ -40,12 +44,13 @@ async function inferContact(email, ctx) {
  *
  * @param {string} email - Email address
  * @param {object} ctx - Assistant instance
+ * @param {string} apiKey - The OpenAI key the request is made with
  * @returns {object|null} Inferred contact or null on failure
  */
-async function inferContactWithAI(email, ctx) {
+async function inferContactWithAI(email, ctx, apiKey) {
   try {
     const result = await ctx.ai.request({
-      apiKey: env.get('OPENAI_API_KEY'),
+      apiKey,
       model: 'gpt-5.4-mini',
       timeout: 60000,
       maxTokens: 1024 * 2,

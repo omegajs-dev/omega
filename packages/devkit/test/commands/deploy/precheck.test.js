@@ -69,14 +69,16 @@ describe('deploy-precheck', () => {
     assert.match(lines.warn.join('\n'), /boom failed during the deploy precheck \(non-fatal\): boom exploded/);
   });
 
-  test('every step gets the projectDir and the two loggers', async () => {
+  test('every step gets the projectDir, the env object the caller passed and the two loggers', async () => {
     const { logger, lines } = recorder();
     const seen = [];
     const list = [{ name: 'probe', run: (input) => { seen.push(input); input.log('hi'); input.warn('careful'); } }];
+    const env = { OMEGA_ENVIRONMENT: 'testing' };
 
-    await runDeployPrecheck({ projectDir: '/tmp/target', options: {}, logger, steps: list });
+    await runDeployPrecheck({ projectDir: '/tmp/target', options: {}, logger, env, steps: list });
 
     assert.strictEqual(seen[0].projectDir, '/tmp/target');
+    assert.ok(seen[0].env === env, 'the very object, so a key a step writes reaches the deploy');
     assert.deepStrictEqual(lines.log, ['hi']);
     assert.deepStrictEqual(lines.warn, ['careful']);
   });
@@ -93,6 +95,20 @@ describe('deploy-precheck', () => {
     await assert.rejects((() => runDeployPrecheck({ projectDir: '/tmp/x', options: {}, logger, steps: list }))(), { message: /push-secrets failed during the deploy precheck: 3 secret\(s\) are empty/ });
 
     assert.deepStrictEqual(ran, ['first'], 'nothing after the fatal step runs');
+  });
+
+  test('a step that answers failed keys failed: fatal, it stops the run naming each one and its reason', async () => {
+    const { logger, lines } = recorder();
+    const run = () => ({ published: ['GOOD'], failed: [{ key: 'ONE', message: 'HTTP 403: no access' }, { key: 'TWO', message: 'HTTP 422: too long' }] });
+
+    await assert.rejects(runDeployPrecheck({ projectDir: '/tmp/x', options: {}, logger, steps: [{ name: 'push-secrets', fatal: true, run }] }), {
+      message: 'push-secrets failed during the deploy precheck: ONE: HTTP 403: no access; TWO: HTTP 422: too long',
+    });
+
+    assert.deepStrictEqual(await runDeployPrecheck({ projectDir: '/tmp/x', options: {}, logger, steps: [{ name: 'soft', run }] }), { ran: [] });
+    assert.strictEqual(lines.warn.length, 1);
+    // Nothing failed is a step that ran
+    assert.deepStrictEqual(await runDeployPrecheck({ projectDir: '/tmp/x', options: {}, logger, steps: [{ name: 'all sent', fatal: true, run: () => ({ published: ['GOOD'], failed: [] }) }] }), { ran: ['all sent'] });
   });
 
   test('dryRun reaches every step, and defaults to false', async () => {

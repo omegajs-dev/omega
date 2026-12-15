@@ -39,11 +39,8 @@ export default () => {
 };
 
 /* @dev-only:start */
-/**
- * The palette's Extension section: pick one of the browsers the page lists and
- * fire its install click, tracking and all — the same path the real button
- * takes, without hunting for the card.
- */
+// The palette's Extension section: pick a browser the page lists and fire its
+// install click, tracking and all, the same path the real button takes.
 function buildExtensionDevSection(doc) {
   const wrap = doc.createElement('div');
   wrap.className = 'omega-devbar__fields';

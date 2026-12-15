@@ -9,30 +9,23 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, writeTree, applyEnv } = require('@omega.js/web/test');
+const { describe, test, writeTree, ownEnv } = require('@omega.js/web/test');
 
 const reads = require('../../dist/vendor/devkit/reads.js');
-const { setEnvironment } = require('../../dist/vendor/config/environment.js');
 const { createDecisions } = require('../../dist/decisions.js');
 
-// A consumer tree ({ 'relative/path': contents }) inside an open capture scope
-// — the shape configureOmega builds these in.
-//
-// The lane NAMES the environment: `omega build` names production for the
-// whole process and `omega dev` names development, so the collision gate reads
-// the one input rather than a loose `options.environment` of its own.
-function consumer(t, files, options) {
+// A consumer tree ({ 'relative/path': contents }) inside an open capture scope,
+// the shape configureOmega builds these in. Its env names the environment, as
+// `omega build` and `omega dev` do: the collision gate reads that one input,
+// never an option of its own.
+function consumer(t, files, { environment = 'development' } = {}) {
   const root = writeTree(files, 'omega-decisions-');
-  const restoreEnvironment = applyEnv(['OMEGA_ENVIRONMENT']);
-  setEnvironment((options && options.environment) || 'development');
-  t.after(() => {
-    reads.closeScope();
-    restoreEnvironment();
-  });
+  t.after(() => reads.closeScope());
 
   reads.openScope({ consumerDir: root });
   const logged = [];
   const decisions = createDecisions({
+    env: ownEnv({ OMEGA_ENVIRONMENT: environment }),
     consumerDir: root,
     collectionDirs: ['_posts'],
     log: (message) => logged.push(message),

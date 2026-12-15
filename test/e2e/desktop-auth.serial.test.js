@@ -13,14 +13,14 @@ const assert = require('node:assert/strict');
 const path = require('path');
 const fs = require('fs');
 const {
-  describe, test, after, steps, applyEnv, mkTmp, suiteTimeout,
+  describe, test, after, steps, applyEnv, ownEnv, mkTmp, suiteTimeout, SPAWN_TIMEOUT,
 } = require('@omega.js/devkit/test');
-const { takeScratchHome } = require('@omega.js/devkit/test/scratch-home');
+const { tableForStop } = require('@omega.js/devkit/stop-signals');
 const { writeRunFacts, RUN_FACTS_ENV } = require('@omega.js/devkit/test/run-facts');
 
-const { startPlaygroundEmulator, stopPlaygroundEmulator, playgroundProjectId } = require('./_emulator');
+const { startPlaygroundEmulator, stopPlaygroundEmulator, playgroundProjectId, EMULATOR_CASE_TIMEOUT } = require('./_emulator');
 const { mintPersonaToken } = require('../../scripts/roster-persona');
-const { e2eSkipReason, E2E_CASE_TIMEOUT } = require('@omega.js/devkit/test/e2e-harness');
+const { e2eSkipReason, E2E_BUILD_TIMEOUT } = require('@omega.js/devkit/test/e2e-harness');
 
 // A cold emulator, gulp and Electron run can pass the kit's 10 minutes for a file.
 suiteTimeout(1_200_000);
@@ -39,12 +39,15 @@ const LOG_DIR = path.join(ROOT, '.temp', 'desktop-auth-e2e');
 
 const BRAND_ID = 'desktop-auth-e2e';
 
-// The gulp build's own limit, past the kit's case default.
-const BUILD_BUDGET = 300000;
-
 // This lane's own seeded persona, never shared with another suite
 const PERSONA_LOCALPART = '_test.desktop-auth-e2e';
 const API_KEY = 'fake-api-key';
+
+// The run's facts, which the boot drive reads. The in-app cases are no steps of the
+// flow, so until the build step writes the app it built, the facts say there is none:
+// a failed step skips them too.
+const FACTS_DIR = mkTmp('desktop-auth-e2e-');
+applyEnv({ [RUN_FACTS_ENV]: writeRunFacts(FACTS_DIR, { boot: { skip: 'the app was not built: an earlier step failed' } }) });
 
 /**
  * Why this lane cannot run here, or false: the root e2e skip rule, then the
@@ -141,6 +144,20 @@ function stageApp({ projectId, apiKey, ports }) {
   ].join('\n'));
 }
 
+// Build the staged app for the boot run. The gulp build has no limit of its own, so
+// it hears this one as a stop, which ends gulp and everything under it.
+async function buildApp(bootFacts, env) {
+  const { promise: asked, resolve: ask } = Promise.withResolvers();
+  let late = false;
+  const timer = setTimeout(() => {
+    late = true;
+    ask({ signal: 'SIGINT', rows: tableForStop() });
+  }, E2E_BUILD_TIMEOUT);
+  const facts = await bootFacts(APP_DIR, { stop: { asked }, env }).finally(() => clearTimeout(timer));
+  if (late && facts.boot.error) facts.boot.error = `desktop build not finished after ${E2E_BUILD_TIMEOUT / 1000}s`;
+  return facts;
+}
+
 describe('desktop auth e2e (real Electron app, real deep link, main + renderer)', { skip: skipReason() }, () => {
   // Only a lane that runs loads the desktop door, which reads the desktop dist.
   const { inApp } = require('@omega.js/desktop/test');
@@ -151,15 +168,15 @@ describe('desktop auth e2e (real Electron app, real deep link, main + renderer)'
   let ports = null;
   let projectId = null;
   let signIn = null;
-  // What the boot step set up, each undone once the app is stopped.
-  const undo = [];
+  // The built app's own cleanup, run once it is stopped.
+  let cleanApp = null;
 
   after(async () => {
-    for (const each of undo.reverse()) each();
+    if (cleanApp) cleanApp();
     await stopPlaygroundEmulator(emulator);
   });
 
-  test('playground emulator boots (auth, functions, hosting) and seeds its personas', { timeout: E2E_CASE_TIMEOUT }, step(async (t) => {
+  test('playground emulator boots (auth, functions, hosting) and seeds its personas', { timeout: EMULATOR_CASE_TIMEOUT }, step(async (t) => {
     // --no-https: the app resolves its API base from the OMEGA_*_PORT env channel
     // and speaks plain http to the hosting emulator; an mkcert-fronted stack would
     // move plain hosting off the port the child was told about.
@@ -183,19 +200,19 @@ describe('desktop auth e2e (real Electron app, real deep link, main + renderer)'
     t.diagnostic(path.relative(ROOT, APP_DIR));
   }));
 
-  test('the staged app builds for the boot run, its facts and env handed to the app', { timeout: BUILD_BUDGET }, step(async () => {
+  test('the staged app builds for the boot run, its facts and env handed to the app', { timeout: E2E_BUILD_TIMEOUT + SPAWN_TIMEOUT }, step(async () => {
     // The staged brand's build and boot record in a scratch home; the playground
     // emulator keeps the real one, which finds its parent.
-    undo.push(takeScratchHome());
-    const { boot, done } = await bootFacts(APP_DIR);
-    if (done) undo.push(done);
+    const OMEGA_HOME = mkTmp('desktop-auth-e2e-home-');
+    const { boot, done } = await buildApp(bootFacts, ownEnv({ OMEGA_HOME }));
+    cleanApp = done;
     assert.strictEqual(boot.error, undefined, boot.error);
     assert.strictEqual(boot.skip, undefined, boot.skip);
 
-    // The boot drive reads the facts file, and the app child takes this process's env.
-    const facts = writeRunFacts(mkTmp('desktop-auth-e2e-'), { projectRoot: APP_DIR, boot });
-    undo.push(applyEnv({
-      [RUN_FACTS_ENV]: facts,
+    // Set once for the file's own process, whose env the app child takes: the
+    // ports and the token exist only from here on, and nothing puts them back.
+    applyEnv({
+      OMEGA_HOME,
       OMEGA_HOSTING_PORT: String(ports.hosting),
       OMEGA_AUTH_PORT: String(ports.auth),
       OMEGA_FUNCTIONS_PORT: String(ports.functions),
@@ -207,7 +224,9 @@ describe('desktop auth e2e (real Electron app, real deep link, main + renderer)'
       OMEGA_E2E_ELECTRON_BIN: require(require.resolve('electron', { paths: [DESKTOP] })),
       OMEGA_E2E_APP_CHILD: path.join(DESKTOP_RUNNERS, 'app-child.js'),
       OMEGA_E2E_SECOND_INSTANCE_LOG: path.join(LOG_DIR, 'second-instance.log'),
-    }));
+    });
+    // Last, so a failure above leaves the in-app cases skipped.
+    writeRunFacts(FACTS_DIR, { projectRoot: APP_DIR, boot });
   }));
 
   // These run INSIDE the booted app's main process: the frame is sent as text, so a

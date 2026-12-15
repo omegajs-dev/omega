@@ -2,10 +2,8 @@
  * Test: Payment Journey - Cancel with no order doc
  * Simulates: paid active WITHOUT an order doc → POST /payments/cancel → cancellation pending
  *
- * The cancel test provider resolved the plan's product from the payments-orders doc only,
- * so a paid user with no order got a webhook carrying plan.product = null — the pipeline
- * resolved that to Basic and downgraded the user mid-cancel instead of scheduling the
- * cancellation. The product falls back to the subscription's own product.
+ * With no order to read, the cancel test provider takes the plan's product from the
+ * subscription. A null product would resolve to Basic and downgrade the user mid-cancel.
  *
  * The cancel-no-order persona is seeded paid on the test provider with payment.orderId null.
  * Product-agnostic: the persona's 'premium' is remapped to the brand's first paid product at

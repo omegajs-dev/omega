@@ -13,15 +13,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, before } = require('@omega.js/web/test');
-// The lane NAMES the environment:
-// the engine reads
-// that ONE input instead of a loose `options.environment`, and a fixture build
-// with no verb above it is a development build, which is what it always was.
-const { setEnvironment } = require('../../dist/vendor/config/environment.js');
+const { describe, test, before, mkTmp, ownEnv } = require('@omega.js/web/test');
 const { configureOmega } = require('../../dist/index.js');
 
-const { WEB } = require('../lib/web-target.js');
 const PORTS = path.join(__dirname, '..', 'fixtures', 'ports-site');
 const siteData = JSON.parse(fs.readFileSync(path.join(PORTS, 'site-data.json'), 'utf8'));
 
@@ -30,17 +24,16 @@ const siteData = JSON.parse(fs.readFileSync(path.join(PORTS, 'site-data.json'), 
  * @returns {Promise<Map<string, string>>}
  */
 async function buildPorts() {
-  setEnvironment('development');
   const Eleventy = require('@11ty/eleventy').default;
-  const elev = new Eleventy(PORTS, path.join(WEB, '.omega', 'test-out-ports'), {
+  const elev = new Eleventy(PORTS, mkTmp('omega-ports-'), {
     quietMode: true,
     configPath: false,
     config: (eleventyConfig) => {
       eleventyConfig.setUseTemplateCache(false);
       return configureOmega(eleventyConfig, {
+        env: ownEnv({ OMEGA_ENVIRONMENT: 'development' }),
         consumerDir: PORTS,
         siteData,
-        farmDir: path.join(WEB, '.omega', 'layout-farm-ports'),
         assetManifest: { js: { pages: {} }, css: { main: '/assets/css/main-TEST.css', pages: {}, layouts: {} } },
       });
     },

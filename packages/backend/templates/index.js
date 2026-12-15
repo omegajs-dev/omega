@@ -7,9 +7,8 @@ omega.initialize({
 });
 
 /*
-  Routes
-  Add custom routes below. Built-in routes (auth, payments, newsletters,
-  usage, etc.) are registered automatically by OMEGA Backend.
+  Routes: add custom ones below. The built-in routes (auth, payments,
+  newsletters, usage, etc.) are registered automatically by OMEGA Backend.
 */
 
 module.exports = omega.functions;

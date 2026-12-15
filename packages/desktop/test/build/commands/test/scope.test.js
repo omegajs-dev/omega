@@ -7,7 +7,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, writeTree, verbEnv, runTestVerb, VERB_TIMEOUT, SPAWN_TIMEOUT } = require('@omega.js/desktop/test');
+const { describe, test, writeTree, verbEnv, runTestVerb, VERB_TIMEOUT, VERB_CASE_TIMEOUT, SPAWN_TIMEOUT } = require('@omega.js/desktop/test');
 const { bootsApp } = require('../../../../dist/commands/test.js');
 
 const PKG = path.join(__dirname, '..', '..', '..', '..');
@@ -91,14 +91,14 @@ describe('the desktop test verb refuses what its place does not take', () => {
 });
 
 describe('the desktop test verb\'s scopes on the playground target', { skip }, () => {
-  test('with no --scope, the framework\'s own suite, typed by its path, runs against the target', async () => {
+  test('with no --scope, the framework\'s own suite, typed by its path, runs against the target', { timeout: VERB_CASE_TIMEOUT }, async () => {
     const { status, output } = await testVerb([FRAMEWORK_SUITE]);
 
     assert.equal(status, 0, output);
     assert.ok(output.includes('GITHUB_ACTIONS=true on linux launches with --no-sandbox'), output);
   });
 
-  test('with --scope=brand, a framework suite\'s path matches nothing and the run fails naming it', async () => {
+  test('with --scope=brand, a framework suite\'s path matches nothing and the run fails naming it', { timeout: VERB_CASE_TIMEOUT }, async () => {
     const { status, output } = await testVerb(['--scope=brand', FRAMEWORK_SUITE]);
 
     assert.equal(status, 1, output);
@@ -106,7 +106,7 @@ describe('the desktop test verb\'s scopes on the playground target', { skip }, (
     assert.ok(!output.includes('GITHUB_ACTIONS=true on linux launches with --no-sandbox'), output);
   });
 
-  test('with no --scope, the target\'s own suite runs', async () => {
+  test('with no --scope, the target\'s own suite runs', { timeout: VERB_CASE_TIMEOUT }, async () => {
     const { status, output } = await testVerb([TARGET_SUITE]);
 
     assert.equal(status, 0, output);

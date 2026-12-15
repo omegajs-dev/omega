@@ -100,11 +100,9 @@ const RELOAD_WATCHER = 'node /Users/ian/.nvm/versions/node/v22.22.1/bin/nodemon 
 /**
  * A fixture process table plus the seams the sweep reads the world through.
  *
- * `readTable` renders the rows exactly as `ps -A -o pid=,ppid=,uid=,command=`
- * does, `readProcess` is the per-pid re-read the escalation proves itself with,
- * `kill` is the signal, and `isFree` is the port probe — so a case states what
- * is running and reads back what would have been signalled. Nothing leaves this
- * process.
+ * `readTable` renders the rows as `ps -A -o pid=,ppid=,uid=,command=` does, and
+ * `readProcess` is the per-pid re-read made before the escalation. A case states what
+ * is running and reads back what would have been signalled; nothing leaves this process.
  * @param {object} table - pid → { ppid, uid, command } as ps would report it.
  * @param {object} [options]
  * @param {Function} [options.afterTerm] - What SIGTERM does (default: it exits).

@@ -1,34 +1,9 @@
-// Usage tracking — opens (= launchCount) + hours-of-use accumulation.
-// Sister of legacy @omega.js/desktop's Usage library, but without the
-// electron-store-cwd hack (uses our omega.storage instead).
+// Usage tracking: opens + hours of use. The persisted shape and the steps:
+// docs/desktop/usage.md.
 //
-// Persisted shape (storage.usage):
-//   {
-//     opens: number,                  // total app launches
-//     hoursTotal: number,             // sum of all session lengths (hours, float)
-//     hoursThisSession: number,       // computed live; not persisted
-//     installedAt: ISO string,
-//     lastLaunchAt: ISO string,
-//     lastQuitAt: ISO string | null,  // null → either first launch or app crashed mid-session
-//   }
-//
-// On boot:
-//   1. Read previous snapshot.
-//   2. If lastQuitAt is set, accumulate (lastQuitAt - prevLaunchAt) into hoursTotal —
-//      this is the "the previous session ended cleanly" case. If lastQuitAt is null,
-//      we credit nothing (the prior session crashed; we don't know how long it was).
-//   3. opens += 1, lastLaunchAt = now, lastQuitAt = null.
-//   4. Persist.
-//
-// On quit (via app.on('before-quit')):
-//   5. lastQuitAt = now. Persist.
-//   6. The next launch's step 2 picks up the duration.
-//
-// hoursThisSession is computed live from `Date.now() - sessionStart`.
-//
-// app-state.js already tracks launchCount + installedAt. To avoid two sources of
-// truth, usage syncs from app-state where they overlap (opens === launchCount,
-// installedAt mirrored).
+// A session's hours are credited at the NEXT launch, from lastQuitAt. A null lastQuitAt
+// means the last session crashed, so nothing is credited: hoursTotal is a lower bound.
+// opens and installedAt are counted here on their own, apart from app-state's.
 
 const LoggerLite = require('./logger-lite.js');
 const logger = new LoggerLite('usage');

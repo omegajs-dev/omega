@@ -11,17 +11,14 @@
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const build = require('../build.js');
-const attachLogFile = require('@omega.js/devkit/attach-log-file');
 const { isInside } = require('@omega.js/devkit/typed-path');
-const { readTestArgs } = require('@omega.js/devkit/test/scope');
 const { runScopes, suitePaths } = require('@omega.js/devkit/test/run-kit');
+const { openTestRun } = require('@omega.js/devkit/test/open-run');
 const { exitFlushed } = require('@omega.js/devkit/test/exit');
-const { startExtendedMode } = require('@omega.js/devkit/test/extended-mode-warning');
 const { fixtureScratchHome } = require('@omega.js/devkit/test/scratch-home');
-const { setEnvironment } = require('@omega.js/config/environment');
 const { ensureTarget } = require('./lib/ensure-target.js');
 const { bootFacts, FIXTURE_PROJECT } = require('../test/runners/boot-app.js');
-const { PACKAGE_ROOT } = require('../utils/package-root.js');
+const { PACKAGE_ROOT, PACKAGE_JSON } = require('../utils/package-root.js');
 
 const logger = build.logger('test');
 
@@ -53,36 +50,28 @@ function bootsApp(runs) {
 }
 
 module.exports = async function (options) {
+  const { env = process.env, ...argv } = options;
   const cwd = process.cwd();
   const manifest = jetpack.read(path.join(cwd, 'package.json'), 'json');
-  const selfTest = Boolean(manifest) && manifest.name === '@omega.js/desktop';
+  const selfTest = Boolean(manifest) && manifest.name === PACKAGE_JSON.name;
 
-  // Desktop owns no lane runner, so it declares no lane and every one is refused.
-  const { scope, paths, filter, refused } = readTestArgs(options, selfTest ? 'package' : 'target', [], { pool: POOL });
-  if (refused !== null) {
-    logger.error(refused);
-    return exitFlushed(1);
-  }
-
-  // Every suite and every app child reads `testing`; the runner verbs read it
-  // too (utils/runner-env.js) and refuse to touch a real runner home.
-  setEnvironment('testing');
-
-  attachLogFile(path.join(cwd, 'logs', 'test.log'));
-
-  if (options.extended) startExtendedMode((line) => logger.warn(line), EXTENDED_MODE_LINES);
+  // The runner verbs read the `testing` this names too (utils/runner-env.js),
+  // and refuse to touch a real runner home.
+  const asked = openTestRun(argv, { root: cwd, logger, place: selfTest ? 'package' : 'target', pool: POOL, extendedLines: EXTENDED_MODE_LINES, env });
+  if (asked === null) return exitFlushed(1);
+  const { scope, paths, filter } = asked;
 
   if (selfTest) {
     // The package has no consumer app of its own: its boot suites boot the bundled fixture.
-    if (!process.env.OMEGA_TEST_BOOT_PROJECT) process.env.OMEGA_TEST_BOOT_PROJECT = FIXTURE_PROJECT;
-    fixtureScratchHome(process.env.OMEGA_TEST_BOOT_PROJECT, FIXTURE_PROJECT);
+    if (!env.OMEGA_TEST_BOOT_PROJECT) env.OMEGA_TEST_BOOT_PROJECT = FIXTURE_PROJECT;
+    fixtureScratchHome(env.OMEGA_TEST_BOOT_PROJECT, FIXTURE_PROJECT, { env });
   } else {
-    await ensureTarget({ projectDir: cwd, log: (line) => logger.log(line), warn: (line) => logger.warn(line) });
+    await ensureTarget({ projectDir: cwd, log: (line) => logger.log(line), warn: (line) => logger.warn(line), env });
   }
 
   const projectRoot = selfTest ? PACKAGE_ROOT : cwd;
   // OMEGA_TEST_BOOT_PROJECT boots another project than the run's (the package's bundled fixture).
-  const bootRoot = process.env.OMEGA_TEST_BOOT_PROJECT ? path.resolve(process.env.OMEGA_TEST_BOOT_PROJECT) : projectRoot;
+  const bootRoot = env.OMEGA_TEST_BOOT_PROJECT ? path.resolve(env.OMEGA_TEST_BOOT_PROJECT) : projectRoot;
 
   exitFlushed(await runScopes({
     scope,
@@ -92,10 +81,11 @@ module.exports = async function (options) {
     paths,
     filter,
     pool: POOL,
+    env,
     log: (line) => logger.log(line),
     error: (line) => logger.error(line),
     prepare: async (runs, { stop }) => {
-      const { boot, done } = bootsApp(runs) ? await bootFacts(bootRoot, { stop }) : { boot: { skip: NO_BOOT_SUITE } };
+      const { boot, done } = bootsApp(runs) ? await bootFacts(bootRoot, { stop, env }) : { boot: { skip: NO_BOOT_SUITE } };
       return { facts: { projectRoot, boot }, done };
     },
   }));

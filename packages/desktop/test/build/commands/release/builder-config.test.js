@@ -5,37 +5,37 @@
 require('../../../../dist/vendor/devkit/test/temp-home.js');
 
 const path = require('path');
-const fs = require('fs');
 const jetpack = require('fs-jetpack');
 const yaml = require('js-yaml');
 const sharp = require('sharp');
 const assert = require('node:assert/strict');
-const { describe, test, steps, mkTmp, withEnv, stubModule } = require('@omega.js/desktop/test');
+const { describe, test, steps, mkTmp, ownEnv, applyEnv, stubModule } = require('@omega.js/desktop/test');
 const { toSiteGlobal } = require('../../../../dist/vendor/config/site-global.js');
 const { copyDefaults } = require('../../../../dist/commands/lib/ensure-target.js');
+const { inProject, endOf } = require('../../../lib/_in-project.js');
 
 const QUIET = { log() {}, warn() {}, error() {} };
 const SNAP_LOGIN = { SNAPCRAFT_STORE_CREDENTIALS: 'fake-creds-blob' };
+// The whole file runs signed in to the Snap Store; a case without the login hands its own env.
+applyEnv(SNAP_LOGIN);
 const TASKS = path.join(__dirname, '..', '..', '..', '..', 'dist', 'gulp', 'tasks');
 
 /**
- * Run `fn` as a process on `platform`, in `cwd`, with `env` laid over process.env
- * (undefined unsets a name), then put all of it back. The tasks read the host
- * platform, the cwd's config and process.env, and take no seam for any of them.
- * @param {{ platform: string, cwd?: string, env: object }} host - Node's platform word, the cwd, the variables.
- * @param {function} fn - The body, sync or async.
+ * Run `fn(module)` on a gulp task of a project as a process on `platform`, then put the
+ * host's platform back: the tasks read it and take no seam for it.
+ * @param {string} task - The task file's name under gulp/tasks.
+ * @param {{ platform: string, cwd: string, env: object }} host - Node's platform word, the project, the environment.
+ * @param {function} fn - Handed the task's module, sync or async.
  * @returns {Promise<*>} What `fn` returns.
  */
-async function inProcess({ platform, cwd, env }, fn) {
-  const saved = { cwd: process.cwd(), platform: Object.getOwnPropertyDescriptor(process, 'platform') };
+async function onHost(task, { platform, cwd, env }, fn) {
+  const saved = Object.getOwnPropertyDescriptor(process, 'platform');
 
-  if (cwd) process.chdir(cwd);
-  Object.defineProperty(process, 'platform', { ...saved.platform, value: platform });
+  Object.defineProperty(process, 'platform', { ...saved, value: platform });
   try {
-    return await withEnv(env, fn);
+    return await inProject(cwd, fn, `gulp/tasks/${task}.js`, { env });
   } finally {
-    Object.defineProperty(process, 'platform', saved.platform);
-    process.chdir(saved.cwd);
+    Object.defineProperty(process, 'platform', saved);
   }
 }
 
@@ -58,15 +58,11 @@ async function driveTask(task, { platform, login, snap = {} }) {
   const built = [];
   const unstub = stubModule(resolved, { ...require(resolved), build: async (options) => { built.push(options); return []; } });
 
-  const env = { SNAPCRAFT_STORE_CREDENTIALS: login ? SNAP_LOGIN.SNAPCRAFT_STORE_CREDENTIALS : undefined, OMEGA_BUILD_OUTPUT: undefined };
+  const env = { ...ownEnv(['SNAPCRAFT_STORE_CREDENTIALS', 'OMEGA_BUILD_OUTPUT']), ...(login ? SNAP_LOGIN : {}) };
   try {
-    return await inProcess({ platform, cwd: root, env }, async () => {
-      const error = await new Promise((resolve) => require(path.join(TASKS, `${task}.js`))((ended) => resolve(ended || null)));
-      return { error, built };
-    });
+    return { error: await onHost(task, { platform, cwd: root, env }, endOf), built };
   } finally {
     unstub();
-    fs.rmSync(root, { recursive: true, force: true });
   }
 }
 
@@ -85,16 +81,10 @@ async function buildConfigUnderParent({ brand, parent }) {
   jetpack.write(path.join(root, 'home', 'brands.json'), JSON.stringify({ [parent.id]: { root: parentRoot } }));
   jetpack.write(path.join(projectRoot, 'package.json'), '{ "name": "acme-desktop", "version": "1.0.0" }');
 
-  const env = { OMEGA_BUILD_OUTPUT: undefined, OMEGA_HOME: path.join(root, 'home') };
-  try {
-    const error = await inProcess({ platform: 'darwin', cwd: projectRoot, env }, () => new Promise((resolve) => {
-      require(path.join(TASKS, 'build-config.js'))((ended) => resolve(ended || null));
-    }));
-    if (error) throw error;
-    return yaml.load(jetpack.read(path.join(projectRoot, 'dist', 'electron-builder.yml')));
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+  const env = ownEnv({ OMEGA_BUILD_OUTPUT: undefined, OMEGA_HOME: path.join(root, 'home') });
+  const error = await onHost('build-config', { platform: 'darwin', cwd: projectRoot, env }, endOf);
+  if (error) throw error;
+  return yaml.load(jetpack.read(path.join(projectRoot, 'dist', 'electron-builder.yml')));
 }
 
 // electron-builder names the snap after the Linux executable: linux.executableName,
@@ -440,11 +430,9 @@ describe('build-config: generate electron-builder.yml from omega.json5', () => {
     // second gate is its credentials, which is what keeps a brand that has
     // not run the Snap ask yet from failing CI.
     const { baseConfig } = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'gulp', 'tasks', 'build-config.js'));
-    withEnv(SNAP_LOGIN, () => {
-      const out = baseConfig({});
-      assert.deepStrictEqual(out.linux.target.map((t) => t.target), ['deb', 'AppImage', 'snap']);
-      assert.notStrictEqual(out.snap, undefined);
-    });
+    const out = baseConfig({});
+    assert.deepStrictEqual(out.linux.target.map((t) => t.target), ['deb', 'AppImage', 'snap']);
+    assert.notStrictEqual(out.snap, undefined);
   }));
 
   test('baseConfig: the snap is named brand.id, the same name the Snap Store link ends in', step(() => {
@@ -461,11 +449,9 @@ describe('build-config: generate electron-builder.yml from omega.json5', () => {
   }));
 
   test('baseConfig: a Linux build in build mode with the snap on and no snap login goes on', step(async () => {
-    const { baseConfig } = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'gulp', 'tasks', 'build-config.js'));
-
     // Build mode as the real getMode() reads it, the way `omega build` and the boot runner set it
-    const env = { OMEGA_BUILD_MODE: 'true', OMEGA_IS_PUBLISH: undefined, SNAPCRAFT_STORE_CREDENTIALS: undefined };
-    const out = await inProcess({ platform: 'linux', env }, () => baseConfig({}, { logger: QUIET }));
+    const env = ownEnv({ OMEGA_BUILD_MODE: 'true', OMEGA_IS_PUBLISH: undefined, SNAPCRAFT_STORE_CREDENTIALS: undefined });
+    const out = await onHost('build-config', { platform: 'linux', cwd: mkTmp('desktop-snap-build-'), env }, ({ baseConfig }) => baseConfig({}, { logger: QUIET }));
 
     assert.ok(out.linux.target.map((t) => t.target).includes('deb'), `expected ${JSON.stringify(out.linux.target.map((t) => t.target))} to include ${JSON.stringify('deb')}`);
   }));
@@ -519,40 +505,32 @@ describe('build-config: generate electron-builder.yml from omega.json5', () => {
 
   test('the generated build workflow installs snapcraft on the Linux job', step(async () => {
     const tmp = mkTmp('desktop-snap-workflow-');
-    try {
-      await copyDefaults(tmp);
-      const workflow = yaml.load(jetpack.read(path.join(tmp, '.github', 'workflows', 'build.yml')));
+    await copyDefaults(tmp);
+    const workflow = yaml.load(jetpack.read(path.join(tmp, '.github', 'workflows', 'build.yml')));
 
-      const installs = Object.values(workflow.jobs).flatMap((job) => (job.steps || [])
-        .filter((step) => /snap install snapcraft/.test(step.run || '') || /snapcraft/i.test(step.uses || ''))
-        .map((step) => ({ job, step })));
-      assert.strictEqual(installs.length, 1);
-      const { job, step } = installs[0];
-      assert.match(`${job.if || ''} ${step.if || ''} ${JSON.stringify(job['runs-on'])}`, /linux|ubuntu/i);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    const installs = Object.values(workflow.jobs).flatMap((job) => (job.steps || [])
+      .filter((step) => /snap install snapcraft/.test(step.run || '') || /snapcraft/i.test(step.uses || ''))
+      .map((step) => ({ job, step })));
+    assert.strictEqual(installs.length, 1);
+    const { job, step } = installs[0];
+    assert.match(`${job.if || ''} ${step.if || ''} ${JSON.stringify(job['runs-on'])}`, /linux|ubuntu/i);
   }));
 
   test('baseConfig: snap dropped with `false`, no snap target regardless of creds', step(() => {
     const { baseConfig } = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'gulp', 'tasks', 'build-config.js'));
-    withEnv(SNAP_LOGIN, () => {
-      const out = baseConfig({ platforms: { linux: { formats: { snap: false } } } });
-      assert.strictEqual(out.linux.target.find((t) => t.target === 'snap'), undefined);
-      assert.strictEqual(out.snap, undefined);
-    });
+    const out = baseConfig({ platforms: { linux: { formats: { snap: false } } } });
+    assert.strictEqual(out.linux.target.find((t) => t.target === 'snap'), undefined);
+    assert.strictEqual(out.snap, undefined);
   }));
 
   test('baseConfig: snap declared + creds present emits snap target + snap publish block', step(() => {
     const { baseConfig } = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'gulp', 'tasks', 'build-config.js'));
-    withEnv(SNAP_LOGIN, () => {
-      const out = baseConfig({ platforms: { linux: { formats: { snap: { channels: ['edge'] } } } } });
-      assert.notStrictEqual(out.linux.target.find((t) => t.target === 'snap'), undefined);
-      assert.notStrictEqual(out.snap, undefined);
-      assert.strictEqual(out.snap.confinement, 'strict');
-      assert.strictEqual(out.snap.publish.provider, 'snapStore');
-      assert.deepStrictEqual(out.snap.publish.channels, ['edge'], 'the format\'s own settings ride inside it');
-    });
+    const out = baseConfig({ platforms: { linux: { formats: { snap: { channels: ['edge'] } } } } });
+    assert.notStrictEqual(out.linux.target.find((t) => t.target === 'snap'), undefined);
+    assert.notStrictEqual(out.snap, undefined);
+    assert.strictEqual(out.snap.confinement, 'strict');
+    assert.strictEqual(out.snap.publish.provider, 'snapStore');
+    assert.deepStrictEqual(out.snap.publish.channels, ['edge'], 'the format\'s own settings ride inside it');
   }));
 
   test('baseConfig: platforms.<plat>.arch overrides apply per-platform', step(() => {
@@ -704,21 +682,15 @@ describe('build-config: generate electron-builder.yml from omega.json5', () => {
     jetpack.write(path.join(root, 'assets', 'logo', 'brandmark.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100"><rect width="100" height="100" fill="#ff0000"/></svg>');
     jetpack.write(path.join(projectRoot, 'package.json'), '{ "name": "acme-desktop", "version": "1.0.0" }');
 
-    const env = { OMEGA_BUILD_OUTPUT: undefined, OMEGA_HOME: path.join(root, 'home') };
-    try {
-      const error = await inProcess({ platform: 'darwin', cwd: projectRoot, env }, () => new Promise((resolve) => {
-        require(path.join(TASKS, 'build-config.js'))((ended) => resolve(ended || null));
-      }));
+    const env = ownEnv({ OMEGA_BUILD_OUTPUT: undefined, OMEGA_HOME: path.join(root, 'home') });
+    const error = await onHost('build-config', { platform: 'darwin', cwd: projectRoot, env }, endOf);
 
-      assert.strictEqual(error, null);
-      for (const platform of ['mac', 'windows', 'linux']) {
-        const icon = path.join(projectRoot, 'dist', 'config', 'icons', platform, 'icon.png');
-        const { width, height } = await sharp(icon).metadata();
-        const centre = await sharp(icon).extract({ left: width / 2, top: height / 2, width: 1, height: 1 }).ensureAlpha().raw().toBuffer();
-        assert.deepStrictEqual([...centre], [255, 0, 0, 255], `${platform} app icon is the red brandmark`);
-      }
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
+    assert.strictEqual(error, null);
+    for (const platform of ['mac', 'windows', 'linux']) {
+      const icon = path.join(projectRoot, 'dist', 'config', 'icons', platform, 'icon.png');
+      const { width, height } = await sharp(icon).metadata();
+      const centre = await sharp(icon).extract({ left: width / 2, top: height / 2, width: 1, height: 1 }).ensureAlpha().raw().toBuffer();
+      assert.deepStrictEqual([...centre], [255, 0, 0, 255], `${platform} app icon is the red brandmark`);
     }
   }));
 });

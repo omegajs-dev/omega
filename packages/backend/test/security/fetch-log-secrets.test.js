@@ -1,17 +1,13 @@
 /**
  * Test: no request options object ever combines `log: true` with a secret header.
  *
- * `wonderful-fetch` prints its WHOLE configuration — headers included — when a
- * caller passes `log: true`, so an options object carrying both a credential
- * header and that flag writes the live credential into Cloud Logging on every
- * call. The discord/spotify providers already carry the NO-`log: true` comment
- * for exactly this reason; this is the guard that keeps the idiom from rotting.
+ * `wonderful-fetch` prints its WHOLE configuration, headers included, when a caller
+ * passes `log: true`, so beside a credential header that flag writes the live credential
+ * into Cloud Logging on every call.
  *
- * The scan is a source read, not a callee resolution: ANY options object that
- * pairs `log: true` with a secret-shaped header key is a leak whatever library
- * consumes it, so the check does not care which function is being called. Full-
- * line comments are blanked first (an idle `// log: true` is inert), preserving
- * byte offsets so reported line numbers stay true.
+ * The scan reads source and does not care which function is called: ANY options object
+ * pairing the two is a leak. Full-line comments are blanked first, keeping byte offsets
+ * so reported line numbers stay true.
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
@@ -26,13 +22,10 @@ const SOURCE_DIRS = [
 // `log: true` anywhere in an options object.
 const LOG_FLAG = /\blog\s*:\s*true\b/g;
 
-// A key that carries a credential: the middleware's CREDENTIAL_HEADERS set
-// (authorization, omega-admin-key, cookie — src/omega/pipeline.js),
-// an api key, or any dash/underscore `*-key` / `*-token` / `*-secret` key (the
-// snake_case form covers body fields like `client_secret` — `log: true` dumps
-// the whole config, body included). Requires the trailing `:` so a VALUE like
-// `grant_type: 'authorization_code'` and a dashless field like `pageToken`
-// never match.
+// A key that carries a credential: a credential header, an api key, or any dash or
+// underscore `*-key` / `*-token` / `*-secret` key, since `log: true` dumps the body
+// (`client_secret`) too. The trailing `:` keeps a VALUE (`'authorization_code'`)
+// from matching, and the dash keeps `pageToken` out.
 const SECRET_KEY = /['"]?(?:omega-admin-key|authorization|cookie|api[-_]?key|[a-z0-9]+(?:[-_][a-z0-9]+)*[-_](?:key|token|secret))['"]?\s*:/i;
 
 /**

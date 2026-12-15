@@ -5,16 +5,20 @@
  * exec answering canned output; nothing here reaches GitHub.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after } = require('@omega.js/devkit/test');
+const { describe, test } = require('@omega.js/devkit/test');
+const { replaceEnv } = require('@omega.js/devkit/test/replace-env');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
+// A call that missed its `env` reaches no real `claude` or `gh`, and no real ~/.omega
+require('../../lib/machine-floor.js');
+
 const { listOwners, orderOwners, askOwner } = require('../../../src/lib/github-owners.js');
-const { createGh, activate } = require('../../lib/fake-gh.js');
+const { createGh, ghOnPath } = require('../../lib/fake-gh.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 
-// A runner the code does not read falls through to the `gh` on PATH: the fake, signed out.
-after(activate().restore);
+// A runner the code does not read falls through to the `gh` on PATH: the fake, signed out, for the whole file.
+replaceEnv(ghOnPath().env);
 
 const MANAGER = path.join(__dirname, '..', '..', '..');
 

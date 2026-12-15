@@ -36,19 +36,13 @@ function bemGitignoreBlockRegex() {
 const PRE_FAMILY_VERSION_LINE = /\/\/\/---version=(.*?)---\/\/\//;
 
 /**
- * `omega migrate:markers` — the one-time conversion of PRE-FAMILY marker
- * formats onto the family grammar
- * ([#40](https://github.com/Omega-JS-Stack/omega/issues/40)).
- *
- * Four shapes predate the family (_attic/plans/archive/marker-harmonization.md):
- * the hand-written `{{ backend-manager }}` placeholder, the `# BEM>>>` gitignore
- * block, the `///---backend-manager---///` rules block, and the cp72-74
- * `///---omega---///` interim flavor. Nothing evergreen matches any of them, so
- * a tree carried over from BEM never converges — the verbs report the shape and
- * point here rather than converting behind the brand's back.
- *
- * Idempotent: a target already speaking the family is reported clean and left
- * byte-untouched.
+ * `omega migrate:markers`: the one-time conversion of PRE-FAMILY marker formats
+ * onto the family grammar. Four shapes predate it: the `{{ backend-manager }}`
+ * placeholder, the `# BEM>>>` gitignore block, and the
+ * `///---backend-manager---///` and `///---omega---///` rules blocks. The other
+ * verbs match none of them: they report the shape and point here rather than
+ * convert behind the brand's back. Idempotent: a target already on the family
+ * grammar is left byte for byte.
  */
 class MigrateMarkersCommand extends BaseCommand {
   async execute() {
@@ -93,7 +87,7 @@ class MigrateMarkersCommand extends BaseCommand {
     }
 
     jetpack.write(filePath, contents.replace(bemGitignoreBlockRegex(), ''));
-    const shown = shownPath('.gitignore');
+    const shown = shownPath('.gitignore', { env: this.env });
     this.ui.status('change', `Removed the legacy ${chalk.bold('# BEM>>>')} block from ${chalk.bold(shown)}: its lines were framework-owned, and the Default zone carries them now. Everything you wrote is untouched.`);
 
     return shown;
@@ -115,7 +109,7 @@ class MigrateMarkersCommand extends BaseCommand {
     }
 
     jetpack.write(filePath, migratePreFamilyMarkerFile(contents));
-    const shown = shownPath(BRAND_RULES_FILE);
+    const shown = shownPath(BRAND_RULES_FILE, { env: this.env });
     this.ui.status('change', `Migrated ${chalk.bold(shown)} onto the compiled-rules source shape: your own rules were kept, and the framework's managed block is gone (it ships inside @omega.js/backend and compiles in).`);
 
     return shown;
@@ -148,7 +142,7 @@ class MigrateMarkersCommand extends BaseCommand {
       .replace(/^[^\S\n]*\/\/\/-+(?:tests|resources)-+\/\/\/[^\S\n]*\n/gm, '')
       .replace(/^([^\S\n]*)\/\/\/---------end---------\/\/\/[^\S\n]*$/m, '$1// ========== End OMEGA Rules ==========')
       .replace(preFamilyPlaceholderRegex(), () => managedRealtimeBlock()));
-    const shown = shownPath(REALTIME_RULES_FILE);
+    const shown = shownPath(REALTIME_RULES_FILE, { env: this.env });
     this.ui.status('change', `Re-cut the managed block in ${chalk.bold(shown)} to the family grammar (${chalk.bold(`// ========== OMEGA Rules (v${stamp}) ==========`)}): the rules inside it are unchanged.`);
 
     return shown;

@@ -9,7 +9,7 @@ const { describe, test, captureConsole, withOrigin } = require('@omega.js/devkit
 const { setTimeout: delay } = require('node:timers/promises');
 
 const {
-  useGh, withoutGh, ghCalls, folder, readConfig, pluginInstalled, CONSOLE_METHODS, quietly, driveWizard, pressEnterThrough,
+  useGh, withoutGh, ghCalls, folder, readConfig, CONSOLE_METHODS, quietly, driveWizard, pressEnterThrough,
   ENTER_THE_REST,
 } = require('../../lib/onboard-seams.js');
 require('@omega.js/devkit/test/temp-home');
@@ -18,8 +18,6 @@ const { runOnboard } = require('../../../src/onboard.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 const { createGh } = require('../../lib/fake-gh.js');
 const { createMachine } = require('../../lib/fake-claude.js');
-
-pluginInstalled();
 
 const FLAGS = { name: 'Acme', url: 'https://acme.test', targets: 'web', manage: false };
 const CREATE_ORG_URL = 'https://github.com/account/organizations/new';
@@ -35,7 +33,7 @@ function terminal(t) {
 
 describe('onboard-owner', () => {
   test('in the wizard: the org holding <brand id>-omega ranks first, and a probe that fails counts as not the holder', async (t) => {
-    t.after(useGh({ user: 'jane', orgs: ['beta', 'zz-holder', 'alpha'], repos: { 'zz-holder/acme-omega': {} }, failing: ['beta/acme-omega'] }));
+    const env = useGh({ user: 'jane', orgs: ['beta', 'zz-holder', 'alpha'], repos: { 'zz-holder/acme-omega': {} }, failing: ['beta/acme-omega'] });
     const root = folder('holder');
     const { tty } = terminal(t);
 
@@ -46,7 +44,7 @@ describe('onboard-owner', () => {
       await delay(150);
       await tty.answer('zz-holder', '\r');
     };
-    const { report } = await driveWizard(tty, runOnboard(root, { id: 'acme', ...FLAGS }), { ...ENTER_THE_REST, 'zz-holder': pickSecond });
+    const { report } = await driveWizard(tty, runOnboard(root, { id: 'acme', ...FLAGS, env }), { ...ENTER_THE_REST, 'zz-holder': pickSecond });
 
     assert.strictEqual(report.valid, true, 'the failed probe threw nothing');
     assert.deepStrictEqual(readConfig(root).repo, { owner: 'zz-holder' });
@@ -58,10 +56,10 @@ describe('onboard-owner', () => {
     assert.deepStrictEqual(readConfig(headless).repo, { owner: 'someone' });
 
     // In a terminal, Enter takes the default, ahead of the org named like the brand
-    t.after(useGh({ user: 'jane', orgs: ['acme', 'someone', 'zeta'] }));
+    const env = useGh({ user: 'jane', orgs: ['acme', 'someone', 'zeta'] });
     const typed = withOrigin(folder('acme-omega'), 'https://github.com/someone/acme-omega.git');
     const { tty } = terminal(t);
-    await pressEnterThrough(tty, runOnboard(typed, { id: 'acme', ...FLAGS }));
+    await pressEnterThrough(tty, runOnboard(typed, { id: 'acme', ...FLAGS, env }));
     assert.deepStrictEqual(readConfig(typed).repo, { owner: 'someone' });
   });
 
@@ -104,10 +102,9 @@ describe('onboard-owner', () => {
     assert.ok(firstText.includes(SKIP_LINE), `signed out, the skip line: ${firstText}`);
     assert.ok(!('repo' in readConfig(signedOut)));
 
-    t.after(withoutGh());
     const missing = folder('no-gh');
     const second = terminal(t);
-    await pressEnterThrough(second.tty, runOnboard(missing, { id: 'acme', ...FLAGS }));
+    await pressEnterThrough(second.tty, runOnboard(missing, { id: 'acme', ...FLAGS, env: withoutGh() }));
     const secondText = second.lines.join('\n');
     assert.ok(secondText.includes(SKIP_LINE), `no gh at all, the skip line: ${secondText}`);
     assert.ok(!('repo' in readConfig(missing)));
@@ -122,20 +119,19 @@ describe('onboard-owner', () => {
     assert.deepStrictEqual(readConfig(signedOut).repo, { owner: 'someone' }, 'signed out');
     assert.ok(!firstText.includes(SKIP_LINE), `no skip line when the origin answers: ${firstText}`);
 
-    t.after(withoutGh());
     const missing = withOrigin(folder('acme-omega'), 'https://github.com/someone/acme-omega.git');
     const second = terminal(t);
-    await pressEnterThrough(second.tty, runOnboard(missing, { id: 'acme', ...FLAGS }));
+    await pressEnterThrough(second.tty, runOnboard(missing, { id: 'acme', ...FLAGS, env: withoutGh() }));
     assert.deepStrictEqual(readConfig(missing).repo, { owner: 'someone' }, 'no gh at all');
     assert.ok(!second.lines.join('\n').includes(SKIP_LINE));
   });
 
   test('an old GitHub CLI: when `gh api user/orgs` fails (no --slurp), the wizard skips the question and never throws', async (t) => {
-    t.after(useGh({ user: 'jane', orgs: ['acme', 'beta'], noSlurp: true }));
+    const env = useGh({ user: 'jane', orgs: ['acme', 'beta'], noSlurp: true });
     const root = folder('old-gh');
     const { tty } = terminal(t);
 
-    const report = await pressEnterThrough(tty, runOnboard(root, { id: 'acme', ...FLAGS }));
+    const report = await pressEnterThrough(tty, runOnboard(root, { id: 'acme', ...FLAGS, env }));
 
     assert.strictEqual(report.valid, true);
     assert.ok(!('repo' in readConfig(root)), 'no repo block');
@@ -171,7 +167,7 @@ describe('onboard-owner', () => {
   });
 
   test('picking "create a new org" prints the GitHub page for it and asks again', async (t) => {
-    t.after(useGh({ user: 'jane', orgs: ['zeta', 'acme', 'beta'] }));
+    const env = useGh({ user: 'jane', orgs: ['zeta', 'acme', 'beta'] });
     const root = folder('creator');
     const { tty, lines } = terminal(t);
     // Printed to the console or onto the prompt itself
@@ -190,7 +186,7 @@ describe('onboard-owner', () => {
       await tty.answer('zeta', '\r');
     };
 
-    await driveWizard(tty, runOnboard(root, { id: 'acme', ...FLAGS }), { ...ENTER_THE_REST, zeta: pickOwner });
+    await driveWizard(tty, runOnboard(root, { id: 'acme', ...FLAGS, env }), { ...ENTER_THE_REST, zeta: pickOwner });
 
     assert.ok(pageShown(), 'the GitHub page for a new org was printed');
     assert.deepStrictEqual(readConfig(root).repo, { owner: 'acme' }, 'the question came back, and the second answer was written');

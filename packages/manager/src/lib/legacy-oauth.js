@@ -1,18 +1,10 @@
 /**
- * The one-time legacy OAuth-secret conversion, run at PORT time
- * ([#501](https://github.com/Omega-JS-Stack/omega/issues/501)).
+ * The one-time legacy OAuth-secret conversion, run when a brand is onboarded: a
+ * carried `oauth.json` (`{ googleClientId, googleClientSecret }`) becomes the
+ * `{ clientId, clientSecret }` file `GOOGLE_OAUTH_REL` names.
  *
- * omega-manager kept the brand's Google OAuth client in `oauth.json` with the
- * keys `{ googleClientId, googleClientSecret }`. OMEGA's home is the path
- * `GOOGLE_OAUTH_REL` names (@omega.js/devkit/service-account owns every brand
- * secrets path), holding `{ clientId, clientSecret }`
- * (services/cloud/ensure/authentication.js), so a hand-carried legacy file sat
- * inert beside it — the client only became real again once a live `omega
- * manage` re-derived it from Firebase.
- *
- * Per the standing ruling (Ian 2026-08-21) no framework run dual-reads an old
- * shape: onboarding CONVERTS the carried file once and removes it, and the
- * authentication service never learns the legacy filename or key names.
+ * No framework run reads an old shape beside the new one, so this is the only
+ * code that knows the legacy filename and key names.
  */
 const { basename, join } = require('node:path');
 const jetpack = require('fs-jetpack');

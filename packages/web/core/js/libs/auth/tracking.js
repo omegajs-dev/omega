@@ -11,18 +11,13 @@ export function trackLogin(method, user) {
 }
 
 /**
- * The BROWSER half of `sign_up` — the catalog's one `placement: 'both'` event.
- *
- * The server half fires from the backend's auth trigger the moment Auth creates
- * the account (`events/auth/on-create.js`), and the two MUST deduplicate or
- * every registration is counted twice. The shared key is the uid:
+ * The BROWSER half of `sign_up`. The server half fires from the backend's signup
+ * route, and the two MUST deduplicate or every registration is counted twice:
  *
  *   THE DEDUPE ID IS `sign_up.<uid>`.
  *
- * Meta deduplicates on the (event_name, event_id) pair and TikTok on `event_id`,
- * so both halves name the same string — computed from the one thing both sides
- * hold before either fires. GA4 has NO cross-source deduplication, which is why
- * the server half is Meta + TikTok only: this half owns GA4 outright.
+ * Meta and TikTok deduplicate on it. GA4 has NO cross-source deduplication, so
+ * the server half never sends it there: this half owns GA4 outright.
  */
 export function trackSignup(method, user) {
   event('sign_up', {

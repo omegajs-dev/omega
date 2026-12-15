@@ -19,8 +19,9 @@ const jetpack = require('fs-jetpack');
 const logger = new Logger('translate');
 
 module.exports = async function (options) {
+  const { env = process.env } = options || {};
   const paths = consumerPaths();
-  const { config, errors } = loadConfig(paths.root, 'web');
+  const { config, errors } = loadConfig(paths.root, 'web', { env });
 
   if (errors && errors.length) {
     throw new Error(`config/omega.json5 is invalid:\n${formatErrors(errors)}`);
@@ -36,7 +37,8 @@ module.exports = async function (options) {
     outDir: paths.out,
     config,
     logger,
-    only: process.env.OMEGA_TRANSLATE_ONLY,
+    only: env.OMEGA_TRANSLATE_ONLY,
+    env,
   });
 
   if (stats.skipped) {

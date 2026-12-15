@@ -22,8 +22,8 @@ Mirrored across all four OMEGA frameworks — same ID means the same check every
 
 | ID | Sev | Scope | Check |
 |----|-----|-------|-------|
-| U-01 | HIGH | B | Every feature has tests at EVERY layer it surfaces (build / background / view / boot) — never mocked, real harness only ([test-framework.md](test-framework.md)) |
-| U-02 | HIGH | B | Test hygiene: real-external-API tests gated behind `TEST_EXTENDED_MODE` in-source via `t.skip(...)` (not mocked); no tests that assert nothing ([test-framework.md](test-framework.md)) |
+| U-01 | HIGH | B | Every feature has tests at EVERY layer it surfaces (build / background / view / boot); a test replaces only what [Allowed stand-ins](../shared/testing.md#allowed-stand-ins) names ([test-framework.md](test-framework.md)) |
+| U-02 | HIGH | B | Test hygiene: a normal run never calls a real external service: the case gives its answer, or skips, and `--extended` calls the real one ([Allowed stand-ins](../shared/testing.md#allowed-stand-ins)); no tests that assert nothing ([test-framework.md](test-framework.md)) |
 | U-03 | CRIT | B | XSS: inline `omega.utilities.escapeHTML(value)` at EVERY DOM sink, `sanitizeURL(url)` at executable URL sinks, zero local escape helpers ([xss-prevention.md](xss-prevention.md)) |
 | U-04 | HIGH | B | @omega.js/client owns Firebase: no direct `firebase` imports anywhere; `omega.auth` / `omega.firestore` ([common-mistakes.md](common-mistakes.md)) |
 | U-05 | HIGH | C | Bundled code imports a framework dependency bare (the bundler's framework-deps hook resolves it); a `hooks/` file either declares the package in the consumer `package.json` or loads it through `extension.require(name)` after `import extension from '@omega.js/extension'` ([common-mistakes.md](common-mistakes.md), [the framework guide](index.md) §Dependency Resolution) |

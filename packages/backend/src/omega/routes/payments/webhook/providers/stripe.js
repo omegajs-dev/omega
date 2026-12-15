@@ -6,18 +6,10 @@
  * the resource type + ID needed to fetch the latest state from Stripe's API.
  */
 
-// Invoice events, successful and failed. A renewal produces NO subscription
-// transition (active → active, same product), so the invoice event is the only
-// thing that tells the pipeline money moved — without it Stripe recurring
-// revenue never reaches analytics ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
-//
-// `invoice.paid` is deliberately NOT here. Stripe fires it alongside
-// `invoice.payment_succeeded` for the same paid invoice, and the analytics
-// resolver treats every renewal-shaped webhook as its own payment — ingesting
-// both would report a renewal's revenue TWICE. `invoice.payment_succeeded` is
-// the narrower of the two (a payment attempt actually succeeded), so it is the
-// one that carries renewals. A brand must send `invoice.payment_succeeded`:
-// `invoice.paid` is rejected at the route (`isSupported`) and never stored.
+// A renewal causes NO subscription transition, so the invoice event is the only thing
+// that tells the pipeline money moved. `invoice.paid` is deliberately NOT here: Stripe
+// fires it beside `invoice.payment_succeeded` for the same invoice, and both would
+// report a renewal's revenue TWICE. A brand must send `invoice.payment_succeeded`.
 const INVOICE_EVENTS = new Set([
   'invoice.payment_failed',
   'invoice.payment_succeeded',
@@ -59,10 +51,8 @@ module.exports = {
    *   - category: 'subscription' | 'one-time' | null (null = skip)
    *   - resourceType: 'subscription' | 'invoice' | 'session' | 'charge'
    *   - resourceId: ID to fetch from provider API
-   *   - chargeId: THIS charge's own id, where a subscription event names one —
-   *     Stripe's invoice id. The resourceId is the subscription, which is
-   *     constant for its whole life, so it can never key a single charge
-   *     ([#656](https://github.com/Omega-JS-Stack/omega/issues/656)).
+   *   - chargeId: Stripe's invoice id, where a subscription event names one: the
+   *     resourceId is the subscription, which can never key a single charge
    */
   parseWebhook(req) {
     const event = req.body;

@@ -1,36 +1,13 @@
 /**
- * consumer-assets.js — the consumer asset-layer migration step (JS + CSS).
+ * consumer-assets.js: the consumer asset-layer migration step (JS + CSS).
  *
- * JS: UJM consumers ship `src/assets/js/main.js` importing
- * 'ultimate-jekyll-manager' (webpack bundled the runtime through it). In
- * @omega.js/web the core asset layer OWNS main.js and the boot runtime does
- * the initialize dance — a consumer main.js SHADOWS the core one entirely.
- * - Seed-identical main.js (the untouched UJM scaffold) → deleted; the core
- *   main takes over. Detected by comment/whitespace-insensitive comparison.
- * - Customized main.js → error finding with the port recipe (compose the
- *   core main: `import coreMain from '__main_assets__/js/main.js'` inside an
- *   `export default async ({ omega, options })` module). Custom logic is
- *   not mechanically separable from the seed boilerplate.
- * - Any OTHER src/assets/js file importing 'ultimate-jekyll-manager' →
- *   error finding (no equivalent module exists to alias).
- *
- * CSS: consumers customize theme variables via
- * `@use 'ultimate-jekyll-manager' as * with ($primary: …)` in
- * `src/assets/css/main.scss`. The migrated spelling is `omega:main` — the
- * layered sass importer resolves it to the main bundle from the layers BELOW
- * the consumer (theme → core), and core main.scss forwards `omega:theme`, so
- * `with (…)` configuration reaches the theme variables. Mechanical rewrite,
- * applied to every scss file referencing the old package name.
- *
- * Page css (`css/pages/<key>.scss`): the UJM seed pulls the theme's page
- * styles with a same-name `@use 'pages/<key>'` (webpack-era single bundle).
- * The new pipeline compiles EVERY layer's sheet for a key and the head links
- * them all in layer order (#624), so the self-@use would double every
- * framework rule AND self-loop through the loadPaths. The line is dropped.
- *
- * Page modules (`js/pages/**`) keep their export-default convention and port
- * verbatim here. The context they receive is `{ omega, options }` and the
- * instance import is '@omega.js/web/runtime' (aliased by the asset pipeline).
+ * JS: a consumer main.js SHADOWS the core one entirely. An untouched UJM seed is
+ * deleted so the core main takes over; a customized one, or any other file
+ * importing 'ultimate-jekyll-manager', is an error finding, because custom logic
+ * is not mechanically separable from the seed.
+ * CSS: the package `@use` becomes `omega:main`, whose `with (…)` still reaches the
+ * theme variables. A page sheet's same-name `@use 'pages/<key>'` is dropped:
+ * every layer's sheet already loads, so it would double every framework rule.
  */
 const fs = require('node:fs');
 const path = require('node:path');

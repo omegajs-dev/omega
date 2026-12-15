@@ -2,7 +2,8 @@
  * verbEnv(extra, drop), startTestVerb and runTestVerb: a framework's real
  * `omega test` run as a child in a scratch target, leading its own process group,
  * on an env free of the outer run's runner context, CI flag and run mode, with a
- * scratch machine home. askUntilEnded: the one second ask that ends a run.
+ * scratch machine home. timedOutOutput: what a command its limit ended answers.
+ * askUntilEnded: the one second ask that ends a run.
  * runKitFixture: the kit's own runner as such a child, over a suite's fixture folder.
  */
 
@@ -43,7 +44,19 @@ function startTestVerb(cli, cwd, args, { env = verbEnv(), timeout }) {
 }
 
 /**
+ * The output of a command its timeout ended, closing on a line that says which limit ended it.
+ * @param {string} command - The command as a reader types it (`omega test`)
+ * @param {number} timeout - The limit that ended it, in ms
+ * @param {string} output - What it printed, kept as it is
+ * @returns {string}
+ */
+function timedOutOutput(command, timeout, output) {
+  return `${output}\n${command} timed out after ${timeout}ms`;
+}
+
+/**
  * Run `node <cli> test <args>` in `cwd` to its end, its output without colour codes.
+ * The output of a run its timeout ended closes on a line saying so.
  * @param {string} cli - The framework's CLI file
  * @param {string} cwd - The target
  * @param {string[]} args - The verb's arguments after `test`
@@ -53,7 +66,9 @@ function startTestVerb(cli, cwd, args, { env = verbEnv(), timeout }) {
 async function runTestVerb(cli, cwd, args, options) {
   const verb = startTestVerb(cli, cwd, args, options);
   const { status, timedOut } = await verb.done;
-  return { status, pid: verb.pid, output: stripVTControlCharacters(verb.output()), timedOut };
+  const printed = stripVTControlCharacters(verb.output());
+  const output = timedOut ? timedOutOutput('omega test', options.timeout, printed) : printed;
+  return { status, pid: verb.pid, output, timedOut };
 }
 
 // Past the window in which a copy of a signal is the same ask.
@@ -90,4 +105,4 @@ function runKitFixture(dir, paths = [], env = {}) {
   return { status, output, lines: output.split('\n').map((line) => line.trim()) };
 }
 
-module.exports = { verbEnv, startTestVerb, runTestVerb, askUntilEnded, runKitFixture };
+module.exports = { verbEnv, startTestVerb, runTestVerb, timedOutOutput, askUntilEnded, runKitFixture };

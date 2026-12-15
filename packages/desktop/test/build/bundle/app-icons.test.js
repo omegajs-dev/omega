@@ -4,21 +4,20 @@
 
 const path    = require('path');
 const fs      = require('fs');
-const os      = require('os');
 const jetpack = require('fs-jetpack');
 const sharp   = require('sharp');
 const assert = require('node:assert/strict');
-const { describe, test, steps } = require('@omega.js/desktop/test');
+const { describe, test, steps, mkTmp } = require('@omega.js/desktop/test');
 
 function stage() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-icons-'));
+  const root = mkTmp('desktop-icons-');
   const projectRoot    = path.join(root, 'project');
   const distRoot       = path.join(root, 'project', 'dist');
   const emDefaultsRoot = path.join(root, 'desktop-defaults');
   jetpack.dir(projectRoot);
   jetpack.dir(distRoot);
   jetpack.dir(emDefaultsRoot);
-  return { root, projectRoot, distRoot, emDefaultsRoot };
+  return { projectRoot, distRoot, emDefaultsRoot };
 }
 
 // Emit a real PNG so sharp can read metadata (used for retina slots).
@@ -61,7 +60,7 @@ async function centreColour(file) {
 
 // A desktop target inside a brand monorepo whose brandmark is red, with blue bundled defaults.
 async function stageBrand() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-icons-brand-'));
+  const root = mkTmp('desktop-icons-brand-');
   const brandRoot      = path.join(root, 'brand');
   const projectRoot    = path.join(brandRoot, 'targets', 'desktop');
   const distRoot       = path.join(projectRoot, 'dist');
@@ -72,7 +71,7 @@ async function stageBrand() {
   jetpack.dir(distRoot);
   await solidPng(path.join(emDefaultsRoot, 'icons', 'mac', 'icon.png'), 'blue');
   await solidPng(path.join(emDefaultsRoot, 'icons', 'windows', 'icon.png'), 'blue');
-  return { root, brandRoot, projectRoot, distRoot, emDefaultsRoot };
+  return { brandRoot, projectRoot, distRoot, emDefaultsRoot };
 }
 
 // Every file in the target's source tree (all but dist/) with its bytes.
@@ -87,298 +86,242 @@ describe('resolve-icons: convention waterfall + retina derivation', () => {
   const step = steps();
 
   test('falls back to @omega.js/desktop bundled defaults when consumer has nothing', step(async () => {
-    const { root, projectRoot, distRoot, emDefaultsRoot } = stage();
-    try {
-      fakePng(path.join(emDefaultsRoot, 'icons', 'mac', 'icon.png'));
-      fakePng(path.join(emDefaultsRoot, 'icons', 'windows', 'icon.png'));
+    const { projectRoot, distRoot, emDefaultsRoot } = stage();
+    fakePng(path.join(emDefaultsRoot, 'icons', 'mac', 'icon.png'));
+    fakePng(path.join(emDefaultsRoot, 'icons', 'windows', 'icon.png'));
 
-      const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
-      const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot });
+    const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
+    const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot });
 
-      assert.strictEqual(out.mac.app, path.join(distRoot, 'config', 'icons', 'mac', 'icon.png'));
-      assert.strictEqual(out.windows.app, path.join(distRoot, 'config', 'icons', 'windows', 'icon.png'));
-      assert.ok(jetpack.exists(out.mac.app));
-      assert.ok(jetpack.exists(out.windows.app));
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    assert.strictEqual(out.mac.app, path.join(distRoot, 'config', 'icons', 'mac', 'icon.png'));
+    assert.strictEqual(out.windows.app, path.join(distRoot, 'config', 'icons', 'windows', 'icon.png'));
+    assert.ok(jetpack.exists(out.mac.app));
+    assert.ok(jetpack.exists(out.windows.app));
   }));
 
   test('platform-specific override beats bundled default', step(async () => {
-    const { root, projectRoot, distRoot, emDefaultsRoot } = stage();
-    try {
-      fakePng(path.join(emDefaultsRoot, 'icons', 'mac', 'icon.png'));
-      const consumerIcon = path.join(projectRoot, 'config', 'icons', 'mac', 'icon.png');
-      fakePng(consumerIcon);
-      fs.writeFileSync(consumerIcon, Buffer.from('consumer-bytes'));
+    const { projectRoot, distRoot, emDefaultsRoot } = stage();
+    fakePng(path.join(emDefaultsRoot, 'icons', 'mac', 'icon.png'));
+    const consumerIcon = path.join(projectRoot, 'config', 'icons', 'mac', 'icon.png');
+    fakePng(consumerIcon);
+    fs.writeFileSync(consumerIcon, Buffer.from('consumer-bytes'));
 
-      const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
-      const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot });
+    const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
+    const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot });
 
-      const bytes = fs.readFileSync(out.mac.app);
-      assert.strictEqual(bytes.toString(), 'consumer-bytes');
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    const bytes = fs.readFileSync(out.mac.app);
+    assert.strictEqual(bytes.toString(), 'consumer-bytes');
   }));
 
   test('global/ fallback covers all platforms when no platform-specific override exists', step(async () => {
-    const { root, projectRoot, distRoot, emDefaultsRoot } = stage();
-    try {
-      // Bundled defaults exist for all three platforms, but consumer-global wins.
-      fakePng(path.join(emDefaultsRoot, 'icons', 'mac', 'icon.png'));
-      fakePng(path.join(emDefaultsRoot, 'icons', 'windows', 'icon.png'));
+    const { projectRoot, distRoot, emDefaultsRoot } = stage();
+    // Bundled defaults exist for all three platforms, but consumer-global wins.
+    fakePng(path.join(emDefaultsRoot, 'icons', 'mac', 'icon.png'));
+    fakePng(path.join(emDefaultsRoot, 'icons', 'windows', 'icon.png'));
 
-      // Consumer ships ONE file at the global path. All three platforms pick it up.
-      const globalIcon = path.join(projectRoot, 'config', 'icons', 'global', 'icon.png');
-      fakePng(globalIcon);
-      fs.writeFileSync(globalIcon, Buffer.from('global-bytes'));
+    // Consumer ships ONE file at the global path. All three platforms pick it up.
+    const globalIcon = path.join(projectRoot, 'config', 'icons', 'global', 'icon.png');
+    fakePng(globalIcon);
+    fs.writeFileSync(globalIcon, Buffer.from('global-bytes'));
 
-      const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
-      const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot });
+    const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
+    const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot });
 
-      for (const platform of ['mac', 'windows', 'linux']) {
-        assert.notStrictEqual(out[platform].app, undefined);
-        const bytes = fs.readFileSync(out[platform].app);
-        assert.strictEqual(bytes.toString(), 'global-bytes');
-      }
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
+    for (const platform of ['mac', 'windows', 'linux']) {
+      assert.notStrictEqual(out[platform].app, undefined);
+      const bytes = fs.readFileSync(out[platform].app);
+      assert.strictEqual(bytes.toString(), 'global-bytes');
     }
   }));
 
   test('platform-specific override beats global fallback', step(async () => {
-    const { root, projectRoot, distRoot, emDefaultsRoot } = stage();
-    try {
-      fakePng(path.join(emDefaultsRoot, 'icons', 'windows', 'icon.png'));
+    const { projectRoot, distRoot, emDefaultsRoot } = stage();
+    fakePng(path.join(emDefaultsRoot, 'icons', 'windows', 'icon.png'));
 
-      // Global file exists.
-      const globalIcon = path.join(projectRoot, 'config', 'icons', 'global', 'icon.png');
-      fakePng(globalIcon);
-      fs.writeFileSync(globalIcon, Buffer.from('global-bytes'));
+    // Global file exists.
+    const globalIcon = path.join(projectRoot, 'config', 'icons', 'global', 'icon.png');
+    fakePng(globalIcon);
+    fs.writeFileSync(globalIcon, Buffer.from('global-bytes'));
 
-      // Mac-specific override exists, and should win for macOS.
-      const macIcon = path.join(projectRoot, 'config', 'icons', 'mac', 'icon.png');
-      fakePng(macIcon);
-      fs.writeFileSync(macIcon, Buffer.from('mac-specific-bytes'));
+    // Mac-specific override exists, and should win for macOS.
+    const macIcon = path.join(projectRoot, 'config', 'icons', 'mac', 'icon.png');
+    fakePng(macIcon);
+    fs.writeFileSync(macIcon, Buffer.from('mac-specific-bytes'));
 
-      const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
-      const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot });
+    const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
+    const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot });
 
-      assert.strictEqual(fs.readFileSync(out.mac.app).toString(), 'mac-specific-bytes');
-      assert.strictEqual(fs.readFileSync(out.windows.app).toString(), 'global-bytes');
-      assert.strictEqual(fs.readFileSync(out.linux.app).toString(), 'global-bytes');
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    assert.strictEqual(fs.readFileSync(out.mac.app).toString(), 'mac-specific-bytes');
+    assert.strictEqual(fs.readFileSync(out.windows.app).toString(), 'global-bytes');
+    assert.strictEqual(fs.readFileSync(out.linux.app).toString(), 'global-bytes');
   }));
 
   test('Windows tray falls back to Windows app icon when no tray.png exists', step(async () => {
-    const { root, projectRoot, distRoot, emDefaultsRoot } = stage();
-    try {
-      fakePng(path.join(emDefaultsRoot, 'icons', 'windows', 'icon.png'));
-      // No windows/tray.png anywhere.
+    const { projectRoot, distRoot, emDefaultsRoot } = stage();
+    fakePng(path.join(emDefaultsRoot, 'icons', 'windows', 'icon.png'));
+    // No windows/tray.png anywhere.
 
-      const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
-      const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot });
+    const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
+    const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot });
 
-      assert.notStrictEqual(out.windows.tray, undefined);
-      assert.strictEqual(out.windows.tray, out.windows.app);
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    assert.notStrictEqual(out.windows.tray, undefined);
+    assert.strictEqual(out.windows.tray, out.windows.app);
   }));
 
   test('Linux resolves through Windows bundled defaults when no Linux source exists', step(async () => {
-    const { root, projectRoot, distRoot, emDefaultsRoot } = stage();
-    try {
-      fakePng(path.join(emDefaultsRoot, 'icons', 'windows', 'icon.png'));
-      // No Linux bundled dir anywhere: Linux must walk the chain through Windows bundled.
+    const { projectRoot, distRoot, emDefaultsRoot } = stage();
+    fakePng(path.join(emDefaultsRoot, 'icons', 'windows', 'icon.png'));
+    // No Linux bundled dir anywhere: Linux must walk the chain through Windows bundled.
 
-      const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
-      const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot });
+    const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
+    const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot });
 
-      // Linux gets its own dist path (icon copied INTO linux/), populated from the
-      // Windows bundled source.
-      assert.strictEqual(out.linux.app, path.join(distRoot, 'config', 'icons', 'linux', 'icon.png'));
-      assert.ok(jetpack.exists(out.linux.app));
-      // Tray: no tray source anywhere → linux.tray falls back to windows.tray, which
-      // itself fell back to windows.app (the Windows-tray-to-Windows-app special case).
-      assert.strictEqual(out.linux.tray, out.windows.app);
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    // Linux gets its own dist path (icon copied INTO linux/), populated from the
+    // Windows bundled source.
+    assert.strictEqual(out.linux.app, path.join(distRoot, 'config', 'icons', 'linux', 'icon.png'));
+    assert.ok(jetpack.exists(out.linux.app));
+    // Tray: no tray source anywhere → linux.tray falls back to windows.tray, which
+    // itself fell back to windows.app (the Windows-tray-to-Windows-app special case).
+    assert.strictEqual(out.linux.tray, out.windows.app);
   }));
 
   test('Linux: consumer windows/ override beats bundled (the linux→windows fallback)', step(async () => {
-    const { root, projectRoot, distRoot, emDefaultsRoot } = stage();
-    try {
-      fakePng(path.join(emDefaultsRoot, 'icons', 'linux', 'icon.png'));
-      // No bundled linux defaults; consumer ships a windows/ override.
-      const winIcon = path.join(projectRoot, 'config', 'icons', 'windows', 'icon.png');
-      fakePng(winIcon);
-      fs.writeFileSync(winIcon, Buffer.from('win-consumer-bytes'));
+    const { projectRoot, distRoot, emDefaultsRoot } = stage();
+    fakePng(path.join(emDefaultsRoot, 'icons', 'linux', 'icon.png'));
+    // No bundled linux defaults; consumer ships a windows/ override.
+    const winIcon = path.join(projectRoot, 'config', 'icons', 'windows', 'icon.png');
+    fakePng(winIcon);
+    fs.writeFileSync(winIcon, Buffer.from('win-consumer-bytes'));
 
-      const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
-      const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot });
+    const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
+    const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot });
 
-      // Linux pulled from the consumer's windows/ dir (the fallback), not bundled linux/.
-      assert.strictEqual(fs.readFileSync(out.linux.app).toString(), 'win-consumer-bytes');
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    // Linux pulled from the consumer's windows/ dir (the fallback), not bundled linux/.
+    assert.strictEqual(fs.readFileSync(out.linux.app).toString(), 'win-consumer-bytes');
   }));
 
   test('retina slots: source treated as @2x, @1x derived at half size', step(async () => {
-    const { root, projectRoot, distRoot, emDefaultsRoot } = stage();
-    try {
-      fakePng(path.join(emDefaultsRoot, 'icons', 'mac', 'icon.png'));
-      // Input source files at retina (native) size. @omega.js/desktop should emit both @1x + @2x in dist.
-      // Tray input is `tray.png`; @omega.js/desktop renames the dist output to `trayTemplate.png` (macOS magic).
-      await realPng(path.join(emDefaultsRoot, 'icons', 'mac', 'tray.png'), 32, 32);
-      await realPng(path.join(emDefaultsRoot, 'icons', 'mac', 'dmg.png'), 1080, 760);
+    const { projectRoot, distRoot, emDefaultsRoot } = stage();
+    fakePng(path.join(emDefaultsRoot, 'icons', 'mac', 'icon.png'));
+    // Input source files at retina (native) size. @omega.js/desktop should emit both @1x + @2x in dist.
+    // Tray input is `tray.png`; @omega.js/desktop renames the dist output to `trayTemplate.png` (macOS magic).
+    await realPng(path.join(emDefaultsRoot, 'icons', 'mac', 'tray.png'), 32, 32);
+    await realPng(path.join(emDefaultsRoot, 'icons', 'mac', 'dmg.png'), 1080, 760);
 
-      const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
-      const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot });
+    const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
+    const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot });
 
-      // Both @1x and @2x slots populated.
-      assert.notStrictEqual(out.mac.tray, undefined);
-      assert.notStrictEqual(out.mac.tray2x, undefined);
-      assert.notStrictEqual(out.mac.dmg, undefined);
-      assert.notStrictEqual(out.mac.dmg2x, undefined);
-      // app slot has no retina flag.
-      assert.strictEqual(out.mac.app2x, undefined);
+    // Both @1x and @2x slots populated.
+    assert.notStrictEqual(out.mac.tray, undefined);
+    assert.notStrictEqual(out.mac.tray2x, undefined);
+    assert.notStrictEqual(out.mac.dmg, undefined);
+    assert.notStrictEqual(out.mac.dmg2x, undefined);
+    // app slot has no retina flag.
+    assert.strictEqual(out.mac.app2x, undefined);
 
-      // Tray output filename is trayTemplate.png (renamed for macOS auto-inversion magic).
-      assert.strictEqual(path.basename(out.mac.tray), 'trayTemplate.png');
-      assert.strictEqual(path.basename(out.mac.tray2x), 'trayTemplate@2x.png');
+    // Tray output filename is trayTemplate.png (renamed for macOS auto-inversion magic).
+    assert.strictEqual(path.basename(out.mac.tray), 'trayTemplate.png');
+    assert.strictEqual(path.basename(out.mac.tray2x), 'trayTemplate@2x.png');
 
-      // @1x derived at half the @2x dimensions.
-      const tray1xMeta = await sharp(out.mac.tray).metadata();
-      const tray2xMeta = await sharp(out.mac.tray2x).metadata();
-      assert.strictEqual(tray1xMeta.width, 16);
-      assert.strictEqual(tray1xMeta.height, 16);
-      assert.strictEqual(tray2xMeta.width, 32);
-      assert.strictEqual(tray2xMeta.height, 32);
+    // @1x derived at half the @2x dimensions.
+    const tray1xMeta = await sharp(out.mac.tray).metadata();
+    const tray2xMeta = await sharp(out.mac.tray2x).metadata();
+    assert.strictEqual(tray1xMeta.width, 16);
+    assert.strictEqual(tray1xMeta.height, 16);
+    assert.strictEqual(tray2xMeta.width, 32);
+    assert.strictEqual(tray2xMeta.height, 32);
 
-      const dmg1xMeta = await sharp(out.mac.dmg).metadata();
-      const dmg2xMeta = await sharp(out.mac.dmg2x).metadata();
-      assert.strictEqual(dmg1xMeta.width, 540);
-      assert.strictEqual(dmg1xMeta.height, 380);
-      assert.strictEqual(dmg2xMeta.width, 1080);
-      assert.strictEqual(dmg2xMeta.height, 760);
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    const dmg1xMeta = await sharp(out.mac.dmg).metadata();
+    const dmg2xMeta = await sharp(out.mac.dmg2x).metadata();
+    assert.strictEqual(dmg1xMeta.width, 540);
+    assert.strictEqual(dmg1xMeta.height, 380);
+    assert.strictEqual(dmg2xMeta.width, 1080);
+    assert.strictEqual(dmg2xMeta.height, 760);
   }));
 
   test('consumer single-file retina source overrides bundled default', step(async () => {
-    const { root, projectRoot, distRoot, emDefaultsRoot } = stage();
-    try {
-      fakePng(path.join(emDefaultsRoot, 'icons', 'mac', 'icon.png'));
-      await realPng(path.join(emDefaultsRoot, 'icons', 'mac', 'tray.png'), 32, 32);
-      // Consumer ships ONE file as `tray.png` (at @2x native size).
-      const consumerTray = path.join(projectRoot, 'config', 'icons', 'mac', 'tray.png');
-      await realPng(consumerTray, 32, 32);
+    const { projectRoot, distRoot, emDefaultsRoot } = stage();
+    fakePng(path.join(emDefaultsRoot, 'icons', 'mac', 'icon.png'));
+    await realPng(path.join(emDefaultsRoot, 'icons', 'mac', 'tray.png'), 32, 32);
+    // Consumer ships ONE file as `tray.png` (at @2x native size).
+    const consumerTray = path.join(projectRoot, 'config', 'icons', 'mac', 'tray.png');
+    await realPng(consumerTray, 32, 32);
 
-      const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
-      const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot });
+    const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
+    const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot });
 
-      assert.notStrictEqual(out.mac.tray, undefined);
-      assert.notStrictEqual(out.mac.tray2x, undefined);
-      // Output is still trayTemplate.png regardless of input name.
-      assert.strictEqual(path.basename(out.mac.tray), 'trayTemplate.png');
-      const tray1xMeta = await sharp(out.mac.tray).metadata();
-      assert.strictEqual(tray1xMeta.width, 16);
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    assert.notStrictEqual(out.mac.tray, undefined);
+    assert.notStrictEqual(out.mac.tray2x, undefined);
+    // Output is still trayTemplate.png regardless of input name.
+    assert.strictEqual(path.basename(out.mac.tray), 'trayTemplate.png');
+    const tray1xMeta = await sharp(out.mac.tray).metadata();
+    assert.strictEqual(tray1xMeta.width, 16);
   }));
 
   test('global/ retina source covers all platforms (tray)', step(async () => {
-    const { root, projectRoot, distRoot, emDefaultsRoot } = stage();
-    try {
-      fakePng(path.join(emDefaultsRoot, 'icons', 'mac', 'icon.png'));
-      fakePng(path.join(emDefaultsRoot, 'icons', 'windows', 'icon.png'));
+    const { projectRoot, distRoot, emDefaultsRoot } = stage();
+    fakePng(path.join(emDefaultsRoot, 'icons', 'mac', 'icon.png'));
+    fakePng(path.join(emDefaultsRoot, 'icons', 'windows', 'icon.png'));
 
-      // Consumer ships ONE tray file under global/.
-      await realPng(path.join(projectRoot, 'config', 'icons', 'global', 'tray.png'), 32, 32);
+    // Consumer ships ONE tray file under global/.
+    await realPng(path.join(projectRoot, 'config', 'icons', 'global', 'tray.png'), 32, 32);
 
-      const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
-      const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot });
+    const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
+    const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot });
 
-      assert.notStrictEqual(out.mac.tray, undefined);
-      assert.notStrictEqual(out.mac.tray2x, undefined);
-      assert.notStrictEqual(out.windows.tray, undefined);
-      assert.notStrictEqual(out.linux.tray, undefined);
+    assert.notStrictEqual(out.mac.tray, undefined);
+    assert.notStrictEqual(out.mac.tray2x, undefined);
+    assert.notStrictEqual(out.windows.tray, undefined);
+    assert.notStrictEqual(out.linux.tray, undefined);
 
-      // macOS @1x derived at half size from the global @2x source.
-      const macTrayMeta = await sharp(out.mac.tray).metadata();
-      assert.strictEqual(macTrayMeta.width, 16);
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    // macOS @1x derived at half size from the global @2x source.
+    const macTrayMeta = await sharp(out.mac.tray).metadata();
+    assert.strictEqual(macTrayMeta.width, 16);
   }));
 
   test('no app icon of its own: every platform takes the brand brandmark over the bundled default', step(async () => {
-    const { root, brandRoot, projectRoot, distRoot, emDefaultsRoot } = await stageBrand();
-    try {
-      const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
-      const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot, brandRoot });
+    const { brandRoot, projectRoot, distRoot, emDefaultsRoot } = await stageBrand();
+    const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
+    const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot, brandRoot });
 
-      for (const platform of ['mac', 'windows', 'linux']) {
-        assert.strictEqual(await centreColour(out[platform].app), 'red');
-      }
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
+    for (const platform of ['mac', 'windows', 'linux']) {
+      assert.strictEqual(await centreColour(out[platform].app), 'red');
     }
   }));
 
   test('config/icons/mac/icon.png beats the brand brandmark on mac', step(async () => {
-    const { root, brandRoot, projectRoot, distRoot, emDefaultsRoot } = await stageBrand();
-    try {
-      const macIcon = path.join(projectRoot, 'config', 'icons', 'mac', 'icon.png');
-      await solidPng(macIcon, 'green');
+    const { brandRoot, projectRoot, distRoot, emDefaultsRoot } = await stageBrand();
+    const macIcon = path.join(projectRoot, 'config', 'icons', 'mac', 'icon.png');
+    await solidPng(macIcon, 'green');
 
-      const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
-      const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot, brandRoot });
+    const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
+    const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot, brandRoot });
 
-      assert.strictEqual(fs.readFileSync(out.mac.app).equals(fs.readFileSync(macIcon)), true);
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    assert.strictEqual(fs.readFileSync(out.mac.app).equals(fs.readFileSync(macIcon)), true);
   }));
 
   test('no brand root: a brandmark-shaped file in a standalone project is ignored and the bundled default applies', step(async () => {
-    const { root, projectRoot, distRoot, emDefaultsRoot } = stage();
-    try {
-      await solidPng(path.join(emDefaultsRoot, 'icons', 'mac', 'icon.png'), 'blue');
-      await solidPng(path.join(emDefaultsRoot, 'icons', 'windows', 'icon.png'), 'blue');
-      brandmark(path.join(projectRoot, 'assets', 'logo', 'brandmark.svg'), 'red');
+    const { projectRoot, distRoot, emDefaultsRoot } = stage();
+    await solidPng(path.join(emDefaultsRoot, 'icons', 'mac', 'icon.png'), 'blue');
+    await solidPng(path.join(emDefaultsRoot, 'icons', 'windows', 'icon.png'), 'blue');
+    brandmark(path.join(projectRoot, 'assets', 'logo', 'brandmark.svg'), 'red');
 
-      const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
-      const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot, brandRoot: null });
+    const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
+    const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot, brandRoot: null });
 
-      for (const platform of ['mac', 'windows', 'linux']) {
-        assert.strictEqual(await centreColour(out[platform].app), 'blue');
-      }
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
+    for (const platform of ['mac', 'windows', 'linux']) {
+      assert.strictEqual(await centreColour(out[platform].app), 'blue');
     }
   }));
 
   test('resolving from the brand brandmark writes nothing into the target source tree', step(async () => {
-    const { root, brandRoot, projectRoot, distRoot, emDefaultsRoot } = await stageBrand();
-    try {
-      await solidPng(path.join(projectRoot, 'config', 'icons', 'mac', 'tray.png'), 'green', 32);
-      const before = sourceTree(projectRoot);
+    const { brandRoot, projectRoot, distRoot, emDefaultsRoot } = await stageBrand();
+    await solidPng(path.join(projectRoot, 'config', 'icons', 'mac', 'tray.png'), 'green', 32);
+    const before = sourceTree(projectRoot);
 
-      const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
-      await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot, brandRoot });
+    const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
+    await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot, brandRoot });
 
-      assert.deepStrictEqual(sourceTree(projectRoot), before);
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    assert.deepStrictEqual(sourceTree(projectRoot), before);
   }));
 });

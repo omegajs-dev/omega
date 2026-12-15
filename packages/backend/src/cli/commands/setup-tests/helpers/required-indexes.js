@@ -69,9 +69,8 @@ module.exports = [
     ],
   },
 
-  // Trial-lapse sweep cron — claimed trials that expired inside the sweep window
-  // Query: .where('subscription.trial.claimed', '==', true)
-  //        .where('subscription.status', '==', 'active')
+  // Trial-lapse sweep cron: claimed trials that expired inside the sweep window
+  // Query: .where('subscription.trial.claimed', '==', true).where('subscription.status', '==', 'active')
   //        .where('subscription.trial.expires.timestampUNIX', '>=', floor)
   //        .where('subscription.trial.expires.timestampUNIX', '<=', ceiling)
   {

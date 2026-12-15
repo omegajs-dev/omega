@@ -1,66 +1,19 @@
 /**
- * Conversion match data — everything a platform needs to tie a SERVER event back
- * to the person who clicked the ad
- * ([#385](https://github.com/Omega-JS-Stack/omega/issues/385), stage D of
- * [#302](https://github.com/Omega-JS-Stack/omega/issues/302)).
+ * Conversion match data: what ties a SERVER event back to the person who clicked
+ * the ad. The match keys and their rules: docs/shared/analytics.md.
  *
- * Two halves, because the adapters already own the split:
- *
- *   buildAttributionContext() — the FLAT attribution the adapters read out of
- *     `context.attribution`: GA4 takes the campaign fields as event params,
- *     Meta takes `fbc`/`fbp` and TikTok `ttclid`/`ttp` into the descriptor's
- *     `userData` match block, and both take the touch's page (`url`/`referrer`)
- *     into the descriptor's own `page` member. What each provider wants is the
- *     adapter's call, never a caller's.
- *
- *   buildIdentity() — who the person is: the uid, their hashed email/phone, the
- *     IP + user agent of the request that started this, and EVERY other match
- *     parameter the platforms accept off the account doc — name, city, state,
- *     zip, country, date of birth, gender
- *     ([#577](https://github.com/Omega-JS-Stack/omega/issues/577)). Each sender
- *     maps these into its own spec's key names.
- *
- * RAW PII NEVER LEAVES. Every personal value is SHA256 hex, the same mechanism
- * the GA4 Measurement Protocol helper uses (`services/analytics.js`) — with the
- * normalization each platform requires on top, because an unnormalized hash
- * matches nobody. Email is the one value everybody normalizes alike (trimmed +
- * lowercased); the PHONE is not (#392): Meta's advanced matching hashes bare
- * digits, GA4's Measurement Protocol and TikTok's Events API both hash the E.164
- * form WITH the `+`. So the identity block carries BOTH digests under the same
- * key names the browser half uses (`web core/js/libs/analytics.js`), and each
- * sender picks its own.
- *
- * ONE TABLE PER PROVIDER, and no shared "close enough" normalizer: the rules
- * genuinely differ key by key (Meta wants a state as the 2-letter ANSI code and
- * a country lowercase; GA4 wants the region NAME and the country UPPERCASE), and
- * a value normalized by the wrong platform's rule is accepted by the API and
- * matched to nobody. Both tables were written against the platforms' live specs
- * (fetched 2026-08-24), each cited above its table below.
- *
- * TIKTOK gets no personal table because its Events API has no parameter to put
- * one in: the 2.0 `user` object documents email, phone, external_id, ttclid,
- * ttp, ip and user_agent, full stop.
- *
- * The email/phone/external-id normalizers are the shared package's —
- * `@omega.js/analytics/identity` is where a spec is written down once for BOTH
- * halves of a conversion. Only the digest is local: the shared `sha256()` is
- * async (a page's only hash is `crypto.subtle`), and everything here is sync.
- * The rules below are the ones written down here instead, for the reason the
- * NAME rule (#403) always was: no browser surface sends any of these, so the
- * shared package carries no key for them — the day one does, they move there
- * with the rest.
- *
- * Everything here tolerates absence. The raw-API recovery lane writes orders with
- * no attribution and no request context at all, and a fire with external_id alone
- * is worth more than a throw.
+ * ONE TABLE PER PROVIDER, never a shared "close enough" normalizer: a value
+ * normalized by the wrong platform's rule is accepted by the API and matched to
+ * nobody. RAW PII never reaches an ad platform. A rule a browser surface needs too
+ * belongs in `@omega.js/analytics/identity`; only the digest is local, since its
+ * `sha256()` is async. Everything here tolerates absence: a fire with external_id
+ * alone is worth more than a throw.
  */
 const crypto = require('crypto');
 
-// @omega.js/analytics is a private workspace package: in the monorepo the bare
-// specifier resolves via the workspace link (and the prepare-package vendor hook
-// rewrites it in dist/), but src/ ships in the tarball UNREWRITTEN and the test
-// corpus deep-requires it in consumers — so fall back to the copy vendored into
-// dist/, which sits at the same depth from both trees.
+// @omega.js/analytics is a private workspace package: the bare name resolves in the
+// monorepo, and prepare rewrites it in dist/. Where it resolves nowhere, fall back
+// to the copy vendored into dist/, which sits at the same depth from both trees.
 let normalizeEmail;
 let normalizeExternalId;
 let metaPhone;
@@ -102,16 +55,13 @@ function hashEmail(email) {
 }
 
 // ---------------------------------------------------------------------------
-// META's customer-information table
+// META's customer-information table: every parameter below is "Hashing required"
 // https://developers.facebook.com/docs/marketing-api/conversions-api/parameters/customer-information-parameters
-// Every parameter below is "Hashing required", each with its own normalization.
 // ---------------------------------------------------------------------------
 
-// The 2-character ANSI abbreviation Meta's `st` asks for, by the name a
-// geolocation header writes it under (`cf-region` sends "California" where
-// `x-appengine-region` sends "ca"). A state Meta cannot be given as its code is
-// a state matched to nobody, so the lookup is the difference between sending the
-// key and wasting it. Non-US states fall through to Meta's own second rule.
+// The 2-character ANSI abbreviation Meta's `st` asks for, by the name a geolocation
+// header writes it under (`cf-region` sends "California", `x-appengine-region`
+// "ca"): a US state sent as its name matches nobody. Non-US states fall through.
 const US_STATE_CODES = {
   alabama: 'al', alaska: 'ak', arizona: 'az', arkansas: 'ar', california: 'ca',
   colorado: 'co', connecticut: 'ct', delaware: 'de', 'district of columbia': 'dc',
@@ -177,13 +127,10 @@ function metaCountry(value) {
 }
 
 /**
- * Meta `db`: YYYYMMDD. The account schema stores a birthday as the `$timestamp`
- * pair, and UTC is what it was stamped in.
+ * Meta `db`: YYYYMMDD, in UTC like the account's own stamp.
  *
- * THE EPOCH IS NOT A BIRTHDAY. That pair's default is `1970-01-01` /
- * `timestampUNIX: 0`, so hashing it would hand every account with nothing on
- * file the digest of `19700101` — one junk match key shared by all of them, the
- * same trap `personal.telephone`'s `0` default is (#388).
+ * THE EPOCH IS NOT A BIRTHDAY: it is the schema's default for "nothing on file", so
+ * hashing it would give every such account one shared junk match key.
  *
  * @param {object|string|number} [birthday] - `{ timestamp, timestampUNIX }`, an
  *   ISO string, or epoch millis.
@@ -243,10 +190,8 @@ function buildMetaMatch(fields) {
 }
 
 // ---------------------------------------------------------------------------
-// GA4's user-data table
+// GA4's user-data table: names and street HASHED, the rest of the address in clear
 // https://developers.google.com/analytics/devguides/collection/ga4/uid-data
-// Names and street are HASHED; city, region, postal code and country ride in
-// the clear — and none of these rules is Meta's.
 // ---------------------------------------------------------------------------
 
 /**
@@ -346,24 +291,9 @@ function hashPhoneE164(telephone) {
 }
 
 /**
- * Hash the uid the way TIKTOK's Events API demands of `external_id`: trimmed,
- * then SHA256 ([#410](https://github.com/Omega-JS-Stack/omega/issues/410)).
- *
- * Verified against the live docs, because a raw id here was the #397 failure
- * mode again — accepted by the API and matched to nobody. TikTok's
- * `/event/track/` reference: "external_id ... SHA-256 hashing is required", and
- * its Advanced Matching table takes the pixel half "Unhashed or hashed SHA-256.
- * Trim any leading and trailing spaces before hashing and ensure you are
- * consistent with the External ID used" — so the browser half hashes the same
- * uid the same way and the two halves still meet. The trim rule itself is the
- * shared package's `normalizeExternalId()`, like every other normalizer here:
- * one home, so the two halves cannot drift apart a character at a time.
- *
- * META is the deliberate exception and stays RAW on `identity.externalId`: its
- * customer-information reference marks external_id "Hashing recommended" (not
- * required), and its own Pixel example passes a bare id — so the raw uid is
- * what both Meta halves carry. GA4's sender needs it raw for a third reason:
- * `ctx.analytics.forUser(uuid)` derives the `user_id` from it.
+ * Hash the uid the way TIKTOK's Events API demands of `external_id`: trimmed, then
+ * SHA256. A raw id is accepted by the API and matched to nobody; the browser half
+ * hashes the same uid the same way, so the two meet. Meta and GA4 take it RAW.
  *
  * @param {string} [uid] - The owner's uid.
  * @returns {string|null} The digest, or null when there is no uid.
@@ -388,16 +318,11 @@ function resolveTouch(attribution) {
 }
 
 /**
- * Meta's `fbc` from a click id, per its spec: `fb.<subdomainIndex>.<creationTime>.<fbclid>`.
+ * Meta's `fbc` from a click id, per its spec: `fb.<subdomainIndex>.<creationTime>.<fbclid>`,
+ * for a visitor whose `_fbc` cookie never made it to checkout.
  *
- * The client only ever sends REAL cookies, so this is the server's half of the
- * deal: a visitor who landed on an ad but whose `_fbc` cookie never made it to
- * checkout (a different device, a cleared cookie jar, an ITP-shortened lifetime)
- * still matches, because the fbclid was captured at landing and rode the order.
- *
- * subdomainIndex is 1 — the cookie the Pixel would have written lives on the
- * brand's own domain. creationTime is the moment the click id was CAPTURED (the
- * touch's timestamp), which is what the cookie would have carried.
+ * subdomainIndex is 1: the Pixel's cookie lives on the brand's own domain.
+ * creationTime is when the click id was CAPTURED (the touch's timestamp).
  *
  * @param {object} touch - The winning touch.
  * @returns {string|null} The constructed fbc, or null with no fbclid to build from.
@@ -448,12 +373,9 @@ function buildAttributionContext(attribution) {
     // file, see conversions.js) is what consumes it as identity.
     gclid: clickIds.gclid,
 
-    // The page the credited touch happened on. A server conversion fires from a
-    // webhook or an auth trigger and has no page of its own, so this is the only
-    // URL it can honestly claim — and both ad platforms read one (TikTok's
-    // `page: { url, referrer }`, Meta's `event_source_url`), so dropping it cost
-    // match quality on both ([#497](https://github.com/Omega-JS-Stack/omega/issues/497)).
-    // The adapters place it; a touch that carried none sends none.
+    // The page the credited touch happened on: a server conversion has no page of its
+    // own, so this is the only URL it can honestly claim, and both ad platforms read
+    // one. The adapters place it; a touch that carried none sends none.
     url: touch.url,
     referrer: touch.referrer,
   };
@@ -463,18 +385,8 @@ function buildAttributionContext(attribution) {
 
 /**
  * The match values a user doc holds, by the name the tables above ask for them.
- *
- * The ONE reader (#577): every server-side caller hands `buildIdentity()` the
- * doc and nothing else decides which key an address lives under. A call site
- * that read `personal.location.region` itself is how `personal.telephone.number`
- * — a field no account has ever carried — went unnoticed for a year (#388).
- *
- * `zip` is the PLATFORM's parameter name, so it stays the bag key the tables
- * above normalize — the account schema calls the field
- * `personal.location.postalCode`, because a postal code is not a US zip
- * ([#663](https://github.com/Omega-JS-Stack/omega/issues/663)). It and
- * `personal.location.street` are the account page's optional address fields; an
- * account that left them empty sends no key, like any other absent value.
+ * The ONE reader: a caller hands `buildIdentity()` the doc and never picks the
+ * fields itself. `zip` is the platform's name for the account's `postalCode`.
  *
  * @param {object} [user] - A `users/{uid}` doc.
  * @returns {object} The flat field bag the per-provider tables normalize.
@@ -501,16 +413,12 @@ function readUserMatchFields(user) {
  * Who the conversion belongs to.
  *
  * @param {object} options
- * @param {string} options.uid - The owner's uid — the external_id every platform
- *   gets, raw for Meta and GA4, hashed for TikTok (`hashExternalId()`).
- * @param {object} [options.user] - The owner's user doc, read by the ONE reader
- *   above for every personal parameter the platforms accept.
- * @param {string} [options.email] - An email that beats the doc's (Firebase Auth's
- *   record on the signup path). Hashed here, never sent raw.
- * @param {object|string} [options.telephone] - `{ countryCode, national }`, or an
- *   E.164 string; beats the doc's the same way.
- * @param {object} [options.request] - The captured `{ ip, userAgent }` of the
- *   checkout intent, or of the post-auth request on a signup.
+ * @param {string} options.uid - The owner's uid: the external_id every platform gets.
+ * @param {object} [options.user] - The owner's user doc.
+ * @param {string} [options.email] - Beats the doc's (Auth's record on a signup). Hashed here.
+ * @param {object|string} [options.telephone] - `{ countryCode, national }`, or an E.164
+ *   string; beats the doc's the same way.
+ * @param {object} [options.request] - The checkout intent's or signup's `{ ip, userAgent }`.
  * @returns {object} Only the keys that resolved to a value.
  */
 function buildIdentity({ uid, user, email, telephone, request }) {

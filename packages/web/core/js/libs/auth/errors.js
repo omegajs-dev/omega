@@ -58,31 +58,20 @@ export function isUserError(errorCode) {
 }
 
 /**
- * Extract the readable message from a Firebase Auth blocking-function error.
+ * Extract the readable message from a Firebase Auth blocking-function error: the
+ * inner string, or null if nothing useful was found.
  *
- * When a @omega.js/backend blocking function (before-create / before-signin)
- * throws HttpsError('resource-exhausted', 'Too many signups...'), Firebase
- * surfaces it as `auth/internal-error` (sometimes also `auth/error-code:-47`)
- * and stashes the actual server response on `error.customData.serverResponse`.
- * The blob looks like:
+ * Firebase surfaces the backend's HttpsError as `auth/internal-error` and puts
+ * the server response on `error.customData.serverResponse`:
  *
- *   {
- *     "error": {
- *       "code": 400,
- *       "message": "BLOCKING_FUNCTION_ERROR_RESPONSE : ((error : (message : \"Too many signups...\")))",
- *       ...
- *     }
- *   }
- *
- * Returns just the inner message string, or null if nothing useful was found.
+ *   { "error": { "code": 400,
+ *     "message": "BLOCKING_FUNCTION_ERROR_RESPONSE : ((error : (message : \"Too many signups...\")))" } }
  */
 export function extractBlockingFunctionMessage(error) {
-  // The OAuth redirect path (signInWithIdp → 503) delivers the rejection as
-  // `auth/error-code:-47` with NO `customData.serverResponse` blob — Firebase
-  // strips the @omega.js/backend-side message before it reaches the client.
-  // The code is 1:1 with "blocking-function rejected this signup," so surface
-  // a generic-but-helpful message that covers all three @omega.js/backend
-  // beforeCreate reasons (rate limit, disposable email, custom hook reject).
+  // The OAuth redirect path delivers the rejection as `auth/error-code:-47` with
+  // NO serverResponse blob: Firebase strips the backend's message. The code always
+  // means a blocking function refused the signup, so this message covers all three
+  // reasons (rate limit, disposable email, custom hook reject).
   if (error?.code === 'auth/error-code:-47') {
     return 'Account creation is temporarily restricted. This can happen if you\'ve recently created too many accounts, or your email is on our blocked list. Please try again later or contact support.';
   }

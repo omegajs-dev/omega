@@ -1,21 +1,9 @@
-// Audit — fail-fast schema + filesystem checks for the consumer's config/omega.json5.
+// Audit: fail-fast schema + filesystem checks for the consumer's
+// config/omega.json5, before electron-builder sees it (its error messages are
+// useless).
 //
-// Runs as part of `gulp build` between sass/bundle/html and build-config. Catches the
-// "I forgot to set X" / "icon path is wrong" / "main entry was renamed" footguns at build time
-// rather than letting them reach electron-builder (where the error messages are useless).
-//
-// Failure mode: collects every problem into a single thrown Error with a numbered list.
-// One error per problem so the consumer can fix them all in one shot instead of fix-rebuild-fix.
-//
-// Categories of check:
-//   - REQUIRED config keys present (brand.id, brand.name).
-//     app.appId / app.productName are optional — derived from brand.id / brand.name if unset.
-//   - File existence for any path-shaped config value (brand.images.icon).
-//   - Format checks for fields with constrained shapes (brand.id as URL scheme, startup.mode, signing strategy).
-//   - Consumer entrypoints exist (src/main.js, src/preload.js) — these are what the `bundle` task hands to esbuild.
-//   - In publish mode, the releases repo RESOLVES (@omega.js/config's releasesRepo:
-//     `<brand.id>-releases` under the brand repo owner unless config names another)
-//     and electron-builder.yml exists.
+// Every problem is collected into ONE thrown Error with a numbered list, so the
+// consumer fixes them all in one pass instead of fix-rebuild-fix.
 
 const path    = require('path');
 const jetpack = require('fs-jetpack');

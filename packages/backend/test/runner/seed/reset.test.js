@@ -12,6 +12,7 @@ const { backendTarget, freePins, runVerb } = require('../../lib/_backend-target.
 const { TEST_ACCOUNTS, GOOGLE_ACCOUNTS } = require('../../../dist/test/test-accounts.js');
 
 // An emulator boot, a seed over late functions, two seeds more and two resets: several spawn timeouts.
+// The hook that awaits the run has one more, so the run's own limit ends first.
 const RUN_TIMEOUT = SPAWN_TIMEOUT * 8;
 
 const fixture = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'fixtures', 'seed-reset', name), 'utf8');
@@ -29,7 +30,7 @@ describe('the seed resets the emulator before it creates an account', () => {
       'test/seed/reset.test.js': fixture('suite.js'),
     }, { ports: await freePins() });
     result = await runVerb(dir, [], { timeout: RUN_TIMEOUT });
-  }, { timeout: RUN_TIMEOUT });
+  }, { timeout: RUN_TIMEOUT + SPAWN_TIMEOUT });
 
   // What the target's suite recorded under `name`, or a failure carrying the run's output.
   const recorded = (name) => {

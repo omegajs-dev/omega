@@ -1,20 +1,11 @@
 /**
- * features — the features contract, reachable from a page
- * ([#647](https://github.com/Omega-JS-Stack/omega/issues/647)).
+ * features: the features contract, reachable from a page. The derivations live
+ * ONCE, in `@omega.js/account`, which @omega.js/backend's `consume` gate also
+ * reads, so a usage card never draws a number the gate would not enforce.
  *
- * The derivations live ONCE, in `@omega.js/account` — the same module
- * @omega.js/backend's `consume` gate reads — so the number that refuses a
- * request and the number a usage card draws can never be two different numbers:
- * the effective limit (a per-user `usage.overrides.<feature>` wins over the
- * plan's), the day's share of a month limit, and what is left of each.
- *
- * This module is the door a frontend goes through. `@omega.js/account` is a
- * private package a consumer's install never resolves by name, and this
- * package's dist carries it vendored — exactly the way `modules/analytics.js`
- * fronts `@omega.js/analytics`.
- *
- * The catalog itself is CONFIG: `omega.config.features`, which the embedding
- * framework's build bridges in beside `omega.config.payment`.
+ * A frontend imports it from here: `@omega.js/account` is a private package a
+ * consumer's install never resolves by name, and this package's dist carries it
+ * vendored. The catalog itself is config, `omega.config.features`.
  */
 export {
   isCountedFeature,

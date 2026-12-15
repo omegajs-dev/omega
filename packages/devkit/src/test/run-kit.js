@@ -59,11 +59,12 @@ function kitBin() {
  * in, so only a run in this process's own folder is read.
  * @param {string} text - Whole lines of the runner's output.
  * @param {string} root - The folder the runner starts in.
+ * @param {object} options - `env`, the run's environment, which names the folder it was typed in.
  * @returns {string}
  */
-function suitesAsTyped(text, root) {
+function suitesAsTyped(text, root, { env }) {
   if (root !== process.cwd()) return text;
-  const spell = (line, lead, name) => `${lead}${fs.existsSync(path.join(root, name)) ? shownPath(name) : name}`;
+  const spell = (line, lead, name) => `${lead}${fs.existsSync(path.join(root, name)) ? shownPath(name, { env }) : name}`;
   return text
     .replace(NAMES_SUITE, spell)
     .replace(SLOWEST_LINE, (line) => line.replace(SLOWEST_SUITE, spell));
@@ -73,11 +74,12 @@ function suitesAsTyped(text, root) {
  * This process's stdout behind the kit's painter, which colors a line by how it
  * starts, so each is written once its end arrives.
  * @param {string} root - The folder the runner starts in.
+ * @param {object} options - `env`, as suitesAsTyped takes it.
  * @returns {{write: function(string): void, end: function(): void}} `end` writes a last line with no end of its own.
  */
-function paintedStdout(root) {
+function paintedStdout(root, { env }) {
   const { paint } = require(kitFile('test', 'lib', 'paint.js'));
-  const show = (text) => process.stdout.write(paint(suitesAsTyped(text, root), process.stdout));
+  const show = (text) => process.stdout.write(paint(suitesAsTyped(text, root, { env }), process.stdout));
   let rest = '';
   return {
     write: (chunk) => {
@@ -237,10 +239,10 @@ function hintPath(typed, roots, from = process.cwd()) {
  * in it. A path picking no suite in any scope is an error line naming it and ends the run.
  * @param {Array<{scope: string, root: string, env: object}>} scopes - Where each scope's runner starts (scopeRoots).
  * @param {string[]} typed - The paths as typed.
- * @param {{log: function(string): void, error: function(string): void}} print - The verb's loggers, one line each.
+ * @param {{log: function(string): void, error: function(string): void, env: object}} options - The verb's loggers, one line each, and the run's environment.
  * @returns {{runs: Array<{scope: string, root: string, env: object, paths: string[]}>, exitCode: number|null}} Each scope with suites to run and its paths from its root, or the code to end the run with.
  */
-function planRuns(scopes, typed, { log, error }) {
+function planRuns(scopes, typed, { log, error, env }) {
   if (typed.length === 0) {
     const held = scopes.filter((each) => {
       if (suitePaths(each.root, [SUITE_DIR]).length > 0) return true;
@@ -248,18 +250,18 @@ function planRuns(scopes, typed, { log, error }) {
       return false;
     });
     // A run that would test nothing is never a pass, so it ends ahead of the build or the boot
-    return { runs: held.map((each) => ({ ...each, paths: [SUITE_DIR] })), exitCode: held.length === 0 ? noMatchExitCode() : null };
+    return { runs: held.map((each) => ({ ...each, paths: [SUITE_DIR] })), exitCode: held.length === 0 ? noMatchExitCode({ env }) : null };
   }
 
   const picked = scopes.map((scope) => scopePaths(scope.root, typed));
   const unmatched = typed.filter((one, at) => picked.every((picks) => picks[at].length === 0));
   if (unmatched.length > 0) {
     for (const one of unmatched) {
-      const asTyped = shownPath(one);
+      const asTyped = shownPath(one, { env });
       const hint = hintPath(asTyped, scopes.map((scope) => scope.root));
-      error(noMatchMessage(asTyped, hint === null ? null : shownPath(hint)));
+      error(noMatchMessage(asTyped, hint === null ? null : shownPath(hint, { env })));
     }
-    return { runs: [], exitCode: noMatchExitCode() };
+    return { runs: [], exitCode: noMatchExitCode({ env }) };
   }
   const runs = scopes.map((scope, at) => ({ ...scope, paths: [...new Set(picked[at].flat())] }));
   return { runs: runs.filter((run) => run.paths.length > 0), exitCode: null };
@@ -271,10 +273,10 @@ function planRuns(scopes, typed, { log, error }) {
  * that matched no case in every run answers `noMatchExitCode()`, and once the
  * run is asked to stop no other starts.
  * @param {Array<{scope: string, root: string, env: object, paths: string[]}>} runs - The planned runs.
- * @param {{filter?: string|null, pool?: number|null, env?: object, log: function(string): void, stop: object}} options - The case filter, the pool width, the env every run gets besides its own, the verb's logger, and the run's hearStop.
+ * @param {{filter?: string|null, pool?: number|null, env: object, log: function(string): void, stop: object}} options - The case filter, the pool width, the whole environment each run's own `env` goes over, the verb's logger, and the run's hearStop.
  * @returns {Promise<number>} The walk's exit code; 0 when there was nothing to run.
  */
-async function runPlanned(runs, { filter = null, pool = null, env = {}, log, stop }) {
+async function runPlanned(runs, { filter = null, pool = null, env, log, stop }) {
   let code = 0;
   let missed = 0;
   for (const run of runs) {
@@ -284,7 +286,7 @@ async function runPlanned(runs, { filter = null, pool = null, env = {}, log, sto
     if (end.missed) missed++;
     else if (code === 0) code = end.code;
   }
-  return runs.length > 0 && missed === runs.length ? noMatchExitCode({ ...process.env, ...env }) : code;
+  return runs.length > 0 && missed === runs.length ? noMatchExitCode({ env }) : code;
 }
 
 /**
@@ -314,11 +316,11 @@ async function initSetups(roots, targetRoot, error) {
  * prepare on, ends the runner, then `done()`, then whatever is left. `handOver(done)` gives a teardown ahead of a boot,
  * for a stop during it: one that may run again once the boot has settled.
  * @param {{scope: string, own?: boolean, targetRoot: string, frameworkRoot: string, paths?: string[], filter?: string|null, pool?: number|null, env?: object, log: function(string): void, error?: function(string): void, prepare?: function(Array<object>, object): Promise<object>}} options - What `readTestArgs` read, the paths read from the cwd;
- *   `own` for a framework package's own run, the framework scope alone; the two roots, the pool width, the env every run gets, the verb's loggers, and its once-per-run work.
+ *   `own` for a framework package's own run, the framework scope alone; the two roots, the pool width, the run's whole environment (default process.env; what `prepare` answers as `env` goes over it), the verb's loggers, and its once-per-run work.
  * @returns {Promise<number>} The exit code, a stopped run's 128 plus the signal's number.
  */
-async function runScopes({ scope, own = false, targetRoot, frameworkRoot, paths = [], filter = null, pool = null, env = {}, log, error = log, prepare = async () => ({}) }) {
-  const planned = planRuns(scopeRoots({ scope: own ? 'framework' : scope, targetRoot, frameworkRoot }), paths, { log, error });
+async function runScopes({ scope, own = false, targetRoot, frameworkRoot, paths = [], filter = null, pool = null, env = process.env, log, error = log, prepare = async () => ({}) }) {
+  const planned = planRuns(scopeRoots({ scope: own ? 'framework' : scope, targetRoot, frameworkRoot }), paths, { log, error, env });
   if (planned.exitCode !== null) return planned.exitCode;
 
   const stop = hearStop();
@@ -374,24 +376,23 @@ async function runReady(runs, { facts, env, ...options }) {
 
 /**
  * Start `workkit test` in `cwd` over `paths`, with `--filter=<filter>` and
- * `--pool=<pool>` when given, the runner's environment this process's with `env` over it.
+ * `--pool=<pool>` when given, in `env` and nothing of this process's besides it.
  * The run's first stop ends the runner, its output passed through, and what its suites left.
- * @param {{cwd: string, paths?: string[], filter?: string|null, env?: object, pool?: number|null, stop: object}} options - The folder the runner starts in, the suite paths (from `cwd`), the case filter, the env vars the runner and its suites get besides this process's, how many suites run at once (the kit's own width when null), and the run's hearStop.
+ * @param {{cwd: string, paths?: string[], filter?: string|null, env: object, pool?: number|null, stop: object}} options - The folder the runner starts in, the suite paths (from `cwd`), the case filter, the whole environment the runner and its suites get, how many suites run at once (the kit's own width when null), and the run's hearStop.
  * @returns {Promise<{code: number, missed: boolean}>} Its exit code (a signal's own when one ended it), and whether its filter matched no case.
  */
-async function startKit({ cwd, paths = [], filter = null, env: extra = {}, pool = null, stop }) {
+async function startKit({ cwd, paths = [], filter = null, env, pool = null, stop }) {
   const args = [kitBin(), 'test', ...(filter === null ? [] : [`--filter=${filter}`]), ...(pool === null ? [] : [`--pool=${pool}`]), ...paths];
   const scratch = filter === null ? null : makeTempDir('omega-run-kit-');
   const noMatchFile = scratch === null ? null : scratch.path('no-match');
-  const stdout = paintedStdout(cwd);
-  const env = {
-    ...process.env,
-    ...extra,
+  const stdout = paintedStdout(cwd, { env });
+  const runnerEnv = {
+    ...env,
     ...kitGitEnv(cwd),
     ...(noMatchFile === null ? {} : { [NO_MATCH_ENV]: noMatchFile }),
   };
   try {
-    const { child, closed } = startProgram(process.execPath, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], ownGroup: true, stop });
+    const { child, closed } = startProgram(process.execPath, args, { cwd, env: runnerEnv, stdio: ['ignore', 'pipe', 'pipe'], ownGroup: true, stop });
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
     child.stdout.on('data', stdout.write);
@@ -399,8 +400,8 @@ async function startKit({ cwd, paths = [], filter = null, env: extra = {}, pool 
     child.on('close', stdout.end);
     const { code } = await closed;
     const missed = noMatchFile !== null && fs.existsSync(noMatchFile);
-    // A root run that handed this process a no-match file of its own still hears the miss.
-    if (missed && process.env[NO_MATCH_ENV]) fs.appendFileSync(process.env[NO_MATCH_ENV], fs.readFileSync(noMatchFile));
+    // A root run that handed this run a no-match file of its own still hears the miss.
+    if (missed && env[NO_MATCH_ENV]) fs.appendFileSync(env[NO_MATCH_ENV], fs.readFileSync(noMatchFile));
     return { code, missed };
   } finally {
     if (scratch !== null) scratch.remove();

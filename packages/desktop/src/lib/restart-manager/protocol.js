@@ -1,35 +1,11 @@
-// Restart Manager protocol v1 — the shared contract SSOT.
+// Restart Manager protocol v1: the wire protocol, the shared filesystem layout and the
+// payload shapes (docs/desktop/restart-manager.md). BOTH sides import this file, the RM
+// app through require('@omega.js/desktop/lib/restart-manager/protocol'), so NEVER copy
+// these constants. Bump PROTOCOL_VERSION on any breaking change.
 //
-// BOTH sides of the Restart Manager system import this file:
-//   - @omega.js/desktop's own lib (src/lib/restart-manager/index.js) — the registering side that
-//     every @omega.js/desktop app runs.
-//   - The Restart Manager app itself (an @omega.js/desktop consumer) via the sanctioned deep
-//     require: require('@omega.js/desktop/lib/restart-manager/protocol').
-//
-// NEVER copy these constants into another repo — this file is the single
-// authoritative definition of the wire protocol, the shared filesystem layout,
-// and the payload shapes. Bump PROTOCOL_VERSION on any breaking change.
-//
-// Deliberately pure Node: no electron import, no @omega.js/desktop imports, no I/O. Everything
-// takes plain values so it's testable at the build layer and bundles anywhere.
-//
-// The shared root (`<appData>/restart-manager/`) is NEUTRAL ground — it is NOT
-// any app's userData dir, so @omega.js/desktop's dev/test userData suffixing never moves it:
-//   runtime.json    — written atomically by the RM app while its HTTP server is
-//                     listening; removed on graceful quit. The pid inside is the
-//                     liveness truth check — a stale file is harmless.
-//   app/            — the installed RM app on mac/linux (owned by @omega.js/desktop's install
-//                     machinery). Windows installs via silent NSIS instead, so
-//                     the exe lives in %LOCALAPPDATA%\Programs\ (see
-//                     getInstalledAppPath) — NSIS is what lets RM self-update
-//                     through electron-updater on Windows.
-//   install.lock    — advisory lock so two @omega.js/desktop apps can't run installers concurrently.
-//
-// Updates: RM updates ITSELF via @omega.js/desktop's standard autoUpdater (registrations are
-// storage-persisted, so they survive the update relaunch). @omega.js/desktop's lib only ever
-// installs RM when it's missing.
-//
-// Full reference: docs/desktop/restart-manager.md.
+// Deliberately pure Node (no electron, no I/O), so it bundles anywhere. The shared root is
+// NOT any app's userData dir: dev/test userData suffixing never moves it. A stale
+// runtime.json is harmless, because the pid inside it is the liveness check.
 
 const path = require('path');
 
@@ -68,12 +44,12 @@ const ENVIRONMENTS = Object.freeze(['development', 'testing', 'production']);
  * set it to keep dev/test runs away from the real `<appData>/restart-manager`.
  *
  * @param {string} appDataPath - `app.getPath('appData')` (the PARENT of userData dirs).
- * @param {object} [env] - environment map, defaults to process.env.
+ * @param {object} [options]
+ * @param {object} [options.env] - environment map, defaults to process.env.
  * @returns {string} absolute shared-root path.
  */
-function resolveSharedRoot(appDataPath, env) {
-  const e = env || process.env;
-  return e.OMEGA_RM_ROOT || path.join(appDataPath, SHARED_DIR_NAME);
+function resolveSharedRoot(appDataPath, { env = process.env } = {}) {
+  return env.OMEGA_RM_ROOT || path.join(appDataPath, SHARED_DIR_NAME);
 }
 
 /**
@@ -107,16 +83,16 @@ function getLockPath(root) {
  *
  * @param {string} root - shared root (used for mac/linux).
  * @param {string} platform - process.platform value ('darwin' | 'win32' | 'linux').
- * @param {object} [env] - environment map (win32 only), defaults to process.env.
+ * @param {object} [options]
+ * @param {object} [options.env] - environment map (win32 only), defaults to process.env.
  * @returns {string} absolute path to the installed RM app entry.
  */
-function getInstalledAppPath(root, platform, env) {
+function getInstalledAppPath(root, platform, { env = process.env } = {}) {
   const name = RM_APP_NAMES[platform];
   if (!name) throw new Error(`restart-manager: unsupported platform "${platform}"`);
   if (platform === 'win32') {
-    const e = env || process.env;
-    if (!e.LOCALAPPDATA) throw new Error('restart-manager: LOCALAPPDATA not set');
-    return path.join(e.LOCALAPPDATA, 'Programs', WIN_INSTALL_DIR_NAME, name);
+    if (!env.LOCALAPPDATA) throw new Error('restart-manager: LOCALAPPDATA not set');
+    return path.join(env.LOCALAPPDATA, 'Programs', WIN_INSTALL_DIR_NAME, name);
   }
   return path.join(getAppDir(root), name);
 }

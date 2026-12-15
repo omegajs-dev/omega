@@ -1,21 +1,13 @@
 /**
- * `omega audit` — Lighthouse over a production build. The site builds FULL through the same `omega build`
- * plumbing a deploy runs, dist/ is served on an ephemeral loopback port, and
- * Lighthouse scores the home page plus every page path passed as an argument.
+ * `omega audit`: Lighthouse over a full production build served on a loopback
+ * port, for the home page plus every page path passed as an argument. Scores are
+ * Lighthouse's default preset, mobile emulation on Slow 4G, the shape PageSpeed
+ * Insights reports for mobile.
+ * Report-only by default (exit 0); a `--min-<category>` or `--max-lcp` flag arms
+ * a gate, and any page that misses it exits 1.
  *
- * Every page also reports its LCP and CLS, and the form factor the run used
- * (Lighthouse's default preset is mobile emulation on Slow 4G, the same shape
- * PageSpeed Insights reports for mobile).
- *
- * Report-only by default (the scores print, the command
- * exits 0). A `--min-<category>` flag ARMS the gate for that category, and
- * `--max-lcp=<ms>` arms the perceived-usability bar (#467) — any page under a
- * stated minimum, or over the stated LCP, fails loudly and exits non-zero.
- *
- *   omega audit                                   # home page, report only
- *   omega audit /pricing /blog                    # home + two more pages
- *   omega audit --min-performance=90 --min-seo=95 # gated: under = exit 1
- *   omega audit --max-lcp=1300                    # gated: LCP over 1.3s = exit 1
+ *   omega audit /pricing /blog                    # home + two more, report only
+ *   omega audit --min-performance=90 --max-lcp=1300
  */
 const http = require('node:http');
 const fs = require('node:fs');
@@ -92,7 +84,7 @@ module.exports = async function (options) {
   const results = [];
   let chrome = null;
   try {
-    chrome = await launchChrome();
+    chrome = await launchChrome({ env: options.env });
     for (const page of pages) {
       logger.log(`Auditing ${page}...`);
       const { scores, metrics } = await auditPage(`${server.origin}${page}`, chrome.port);
@@ -276,14 +268,16 @@ function serveDist(outDir) {
 /**
  * Headless Chrome, found the way every browser lane in this repo finds it:
  * puppeteer's downloaded Chrome for Testing (test/e2e/flows.serial.test.js,
- * packages/extension's chromium runner), with CHROME_PATH — chrome-launcher's
- * own convention — winning when set. Null means "let chrome-launcher find a
+ * packages/extension's chromium runner), with CHROME_PATH (chrome-launcher's
+ * own convention) winning when set. Null means "let chrome-launcher find a
  * system Chrome"; nothing here hardcodes a path.
+ * @param {object} [options]
+ * @param {object} [options.env] - the environment holding CHROME_PATH (default: process.env)
  * @returns {string|null} absolute Chrome executable path
  */
-function resolveChromePath() {
-  if (process.env.CHROME_PATH) {
-    return process.env.CHROME_PATH;
+function resolveChromePath({ env = process.env } = {}) {
+  if (env.CHROME_PATH) {
+    return env.CHROME_PATH;
   }
 
   // puppeteer is not a dependency of this framework — it is the repo's test
@@ -299,15 +293,18 @@ function resolveChromePath() {
 
 /**
  * Launch headless Chrome for Lighthouse to drive.
+ * @param {object} [options]
+ * @param {object} [options.env] - the environment Chrome is found by and runs in (default: process.env)
  * @returns {Promise<object>} the chrome-launcher instance (`.port`, `.kill()`)
  */
-async function launchChrome() {
+async function launchChrome({ env = process.env } = {}) {
   const { launch } = await import('chrome-launcher');
 
   try {
     return await launch({
-      chromePath: resolveChromePath() || undefined,
+      chromePath: resolveChromePath({ env }) || undefined,
       chromeFlags: ['--headless', '--disable-gpu', '--no-sandbox'],
+      envVars: env,
     });
   } catch (error) {
     throw new Error(`Could not launch headless Chrome (${error.message}) — install one with \`npx puppeteer browsers install chrome\`, or point CHROME_PATH at an executable`);

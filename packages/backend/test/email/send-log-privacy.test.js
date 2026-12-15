@@ -6,17 +6,15 @@
  * Logging keeps a line for the whole retention window, so the `Email.send():` line
  * never JSON.stringifies what it was handed.
  *
- * Plain-node unit test (no emulator, no network): the line is written before send()
- * reaches SendGrid, so the send is allowed to reject at that seam and the assertions
- * read the captured ctx output.
+ * The whole send runs on a real instance, its users in a project of the case's own on
+ * the emulator, up to the capture that stands in for SendGrid; the assertions read
+ * every line it wrote.
  */
 
-const Transactional = require('../../dist/omega/libraries/email/transactional/index.js');
 const assert = require('node:assert/strict');
-const { describe, test, applyEnv } = require('@omega.js/backend/test');
-
-// A transactional build signs its unsubscribe link, so the file needs a key.
-applyEnv({ UNSUBSCRIBE_HMAC_KEY: process.env.UNSUBSCRIBE_HMAC_KEY || 'test-key' });
+const { describe, test } = require('@omega.js/backend/test');
+const { ownMailer } = require('../lib/_own-omega.js');
+const { ownFirestore } = require('../lib/_own-firestore.js');
 
 // The leak fixture: a user document shaped the way a sender hands it to Email.send().
 const LEAKED_KEY = 'sk_test_fake_leak';
@@ -29,22 +27,12 @@ const USER_DOC = {
 };
 
 async function captureSend(to) {
+  const { admin } = await ownFirestore({ docs: { [`users/${USER_DOC.auth.uid}`]: USER_DOC } });
+  const { ctx, logs: captured } = ownMailer({ admin });
 
-  const omega = {
-    config: {
-      brand: { id: 'testbrand', name: 'Test Brand', url: 'https://test.dev', contact: { email: 'hello@test.dev' }, images: {} },
-    },
-    project: { websiteUrl: 'https://test.dev' },
-    firebase: { admin: {} },
-  };
+  const { status } = await ctx.email.send({ to, subject: 'Your order', template: 'order' });
 
-  const captured = [];
-  const record = (...args) => captured.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' '));
-  const ctx = { omega, log: record, warn: record, error: record };
-
-  // There is no SendGrid in a unit test — the send rejects at that seam, long after
-  // the line under test was written. The assertions are on the log, not the result.
-  await new Transactional(ctx).send({ to, subject: 'Your order', template: 'order' }).catch(() => {});
+  assert.strictEqual(status, 'captured', 'the send ran whole, so every line of it is among these');
 
   return captured;
 }

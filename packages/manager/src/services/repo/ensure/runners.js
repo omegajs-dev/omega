@@ -1,33 +1,23 @@
 /**
- * Ensure the org's Actions runner groups can actually serve this brand's
- * repo (#872): the one setting that decides whether a dispatched desktop
- * release RUNS or sits queued forever with no error anywhere.
+ * Ensure the org's Actions runner groups can serve this brand's repo: a group
+ * refuses public repositories by default, yet GitHub accepts the dispatch, so the
+ * windows-sign job sits queued forever with no error anywhere.
  *
- * A self-hosted Windows signer (the EV USB token runner) is registered to
- * the ORG, and an org runner group refuses public repositories unless
- * "Allow public repositories" is checked on it. A brand that publishes its
- * source hits both defaults at once, silently: GitHub accepts the dispatch
- * and the windows-sign job never starts.
+ * It FAILS LOUDLY and never flips the checkbox, which is the owner's. It also
+ * warns on a brand workflow whose push or pull_request trigger would reach the
+ * self-hosted box.
  *
- * Ian's ruling (2026-09-10): this FAILS LOUDLY, never a flip (the checkbox
- * is the owner's, and flipping it needs org-admin rights) and never a quiet
- * warning. The walk stops on the message with the checkbox and the link.
- *
- * Runs only where all three hold: a desktop target, a PUBLIC source repo (the
- * brand root's package.json says which, #883), and the self-hosted Windows
- * signing strategy (the default). A personal-account owner has no runner
- * groups at all, so there is nothing to check.
- *
- * The same three conditions gate the second check
- * ([#875](https://github.com/Omega-JS-Stack/omega/issues/875)): the brand's own
- * composed workflows, warned on for a `push` or `pull_request` trigger in any
- * file that puts a job on a self-hosted runner. The org group decides whether a
- * dispatch REACHES the box; this decides what else could.
+ * Both need a desktop target, a PUBLIC source repo and the self-hosted Windows
+ * signing strategy (docs/manager/repo.md).
  */
 const path = require('path');
 const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
 const { hasTargetOfType, targetsOfType, windowsSigningStrategy } = require('@omega.js/config');
+const { httpStatus } = require('@omega.js/devkit/github-repo');
+
+// What GitHub answers a token without the org-admin scope
+const UNREADABLE = [403, 404];
 
 /**
  * The triggers that must never reach a self-hosted runner
@@ -49,14 +39,10 @@ function runnerGroupsUrl(org) {
 }
 
 /**
- * Does this workflow put a job on a self-hosted runner?
- *
- * Read off the TEXT, not a YAML tree: the manager declares no YAML parser, and
- * the shape a `runs-on:` takes is the one thing this question does not care
- * about: a plain string, a label list, a `group:`/`labels:` map, or desktop's
- * own `${{ ... fromJSON('["self-hosted","windows","ev-token"]') ... }}` all say
- * the same word. So each `runs-on:` value is taken with the indented block that
- * may follow it and searched for the label.
+ * Does this workflow put a job on a self-hosted runner? Read off the TEXT, not a
+ * YAML tree: a string, a label list, a map and desktop's own `fromJSON(...)`
+ * expression all say the same word, so each `runs-on:` value is searched for it,
+ * the indented block that may follow included.
  *
  * @param {string} content - The workflow file.
  * @returns {boolean} Whether any job targets a self-hosted runner.
@@ -171,12 +157,9 @@ module.exports = async function ensureRunners(context) {
     return { status: 'success', output: { runners: { skipped: `Windows signing strategy is ${strategy}` } } };
   }
 
-  // The brand's own workflows, before the org's settings: the runner group says
-  // whether a dispatch REACHES the box, and this says what else could
-  // ([#875](https://github.com/Omega-JS-Stack/omega/issues/875)). One line per
-  // stray trigger, naming the file and the trigger, and the step warns rather
-  // than fails: the file is the brand's to fix, and every legitimate deploy
-  // still runs.
+  // The runner group says whether a dispatch REACHES the box, and this says what
+  // else could. It warns rather than fails: the file is the brand's to fix, and
+  // every legitimate deploy still runs.
   const stray = strayTriggers(context.brandRoot);
   for (const { file, trigger } of stray) {
     console.log(`      ${chalk.yellow('⚠')} ${file} fires on ${trigger} and puts a job on a self-hosted runner: a self-hosted-runner workflow fires only on dispatch`);
@@ -220,7 +203,7 @@ async function checkRunnerGroups(context) {
     // 403/404 = a token without the org-admin scope: not a verdict, so the
     // check is handed back by hand. Anything else broke the read itself, and a
     // read that broke is not "probably fine" (Ian's ruling on this step: loud).
-    if (!/\b40[34]\b/.test(error.message)) {
+    if (!UNREADABLE.includes(httpStatus(error))) {
       const message = `Could not read ${owner}'s Actions runner groups: ${error.message}`;
       console.log(`      ${chalk.red('✗')} ${message}`);
       return { status: 'error', error: message };
@@ -242,12 +225,10 @@ async function checkRunnerGroups(context) {
     return { status: 'error', error: message };
   }
 
-  // "Allow public repositories" is only half the answer: a group can also be
-  // scoped to SELECTED repos, and a brand repo the list leaves out queues the
-  // same way with the checkbox green (#879). visibility 'all' (or absent, the
-  // pre-scoping shape) already answers for every repo. EVERY allowing group
-  // gets its turn in API order: one scoped group that leaves the repo out is
-  // not a verdict while a later group still serves it.
+  // A group can also be scoped to SELECTED repos, and a brand repo the list leaves
+  // out queues forever with the checkbox green. EVERY allowing group gets its
+  // turn: one that leaves the repo out is no verdict while a later one serves it.
+  // Any other visibility serves every repo.
   const repoName = source.name;
   const fullName = source.slug;
   const excluded = [];
@@ -258,7 +239,7 @@ async function checkRunnerGroups(context) {
       try {
         scoped = api.getRunnerGroupRepositories(owner, group.id);
       } catch (error) {
-        if (!/\b40[34]\b/.test(error.message)) {
+        if (!UNREADABLE.includes(httpStatus(error))) {
           const message = `Could not read the repositories runner group ${group.name} serves: ${error.message}`;
           console.log(`      ${chalk.red('✗')} ${message}`);
           return { status: 'error', error: message };

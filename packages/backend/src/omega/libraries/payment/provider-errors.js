@@ -1,43 +1,13 @@
 /**
- * Provider-error classification — does a provider's failure mean the resource is
- * AFFIRMATIVELY GONE, or was the provider simply unreachable?
+ * Does a provider's failure mean the resource is GONE, or that the provider was
+ * unreachable? The one place that is decided, for every provider and caller
+ * (docs/backend/payment-system.md § Pipeline, the lookup that cannot be answered).
  *
- * The one place the difference is decided, for every provider and every caller:
+ * Anything unrecognized is transient: the cancel route force-writes a cancellation
+ * on "gone", so an unknown error must never be the one that writes.
  *
- * - **The cancel route** may force-write a cancelled subscription for a suspended
- *   user whose provider record no longer exists, so the user can re-subscribe.
- *   That write must answer to the provider saying "no such subscription" and
- *   nothing else: a network blip, an expired key, or a rate limit is transient,
- *   and treating it as "already gone" hands out a cancellation the provider never
- *   made ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
- * - **The trial lapse sweep** only lapses a trial the provider says is gone.
- * - **`fetchResource()`** ([fetch-failure.js](fetch-failure.js)) splits a webhook's
- *   failed lookup into the two outcomes the pipeline acts on: a resource the
- *   provider does not have is REFUSED and acknowledged, while an unreachable
- *   provider DEFERS for redelivery ([#506](https://github.com/Omega-JS-Stack/omega/issues/506)).
- *
- * The shapes, as each SDK/client in this repo actually surfaces them:
- *
- * - **Stripe** — the SDK throws `StripeInvalidRequestError` with
- *   `code: 'resource_missing'` and `statusCode: 404` ("No such subscription: …").
- * - **Chargebee** — `libraries/payment/providers/chargebee.js` stamps
- *   `err.statusCode` from the HTTP response; a deleted subscription answers 404
- *   (`resource_not_found`).
- * - **Coinbase Commerce** — `libraries/payment/providers/coinbase.js` stamps
- *   `err.statusCode` from the HTTP response the same way, so a charge Coinbase
- *   does not have (404) needs no rule of its own here
- *   ([#642](https://github.com/Omega-JS-Stack/omega/issues/642)).
- * - **PayPal** — `libraries/payment/providers/paypal.js` throws a plain Error
- *   whose message carries the status: `PayPal API 404: …` (`RESOURCE_NOT_FOUND`).
- *   PayPal's other "already gone" answer — 422 with issue
- *   `SUBSCRIPTION_STATUS_INVALID` for an already-cancelled subscription — is
- *   deliberately NOT classified: that client surfaces only `data.message`, never
- *   the `details[].issue` code, so a 422 here is indistinguishable from any
- *   other validation failure. It stays in the transient bucket.
- * - **test** — throws plain Errors; nothing it raises means "already gone".
- *
- * Anything unrecognized is transient by construction: an unknown error must
- * never be the one that writes.
+ * PayPal's 422 for an already-cancelled subscription is NOT classified: its client
+ * surfaces only `data.message`, so that 422 reads like any other validation failure.
  */
 
 // `PayPal API <status>: <message>`, the one shape the PayPal client throws with.

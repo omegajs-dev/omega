@@ -193,8 +193,8 @@ describe('scope', () => {
     assert.strictEqual(NO_MATCH_EXIT_CODE, 3);
     assert.strictEqual(FANOUT_ENV, 'OMEGA_TEST_FANOUT');
 
-    assert.strictEqual(noMatchExitCode({}), 1);
-    assert.strictEqual(noMatchExitCode({ OMEGA_TEST_FANOUT: '' }), 1);
-    assert.strictEqual(noMatchExitCode({ OMEGA_TEST_FANOUT: '1' }), 3);
+    assert.strictEqual(noMatchExitCode({ env: {} }), 1);
+    assert.strictEqual(noMatchExitCode({ env: { OMEGA_TEST_FANOUT: '' } }), 1);
+    assert.strictEqual(noMatchExitCode({ env: { OMEGA_TEST_FANOUT: '1' } }), 3);
   });
 });

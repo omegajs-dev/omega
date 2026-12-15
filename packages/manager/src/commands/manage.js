@@ -14,7 +14,7 @@ module.exports = async (options) => {
   // Tee the whole walk to <brandRoot>/logs/manage.log (#197): one greppable
   // record of the service walk. Outside a brand the verb errors out anyway, so
   // cwd is the honest fallback.
-  attachLogFile(path.join(resolveBrandRoot(process.cwd()) || process.cwd(), 'logs', 'manage.log'));
+  attachLogFile(path.join(resolveBrandRoot(process.cwd()) || process.cwd(), 'logs', 'manage.log'), { env: options.env });
 
   const report = await runManage(process.cwd(), {
     service: options.service,
@@ -28,6 +28,7 @@ module.exports = async (options) => {
     ids: options.ids,
     resetAssets: options.resetAssets,
     force: options.force,
+    env: options.env,
   });
 
   if (report.hasErrors) {

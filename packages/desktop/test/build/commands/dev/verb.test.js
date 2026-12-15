@@ -6,7 +6,7 @@
 const path = require('path');
 const fs   = require('fs');
 const assert = require('node:assert/strict');
-const { describe, test, steps, withEnv } = require('@omega.js/desktop/test');
+const { describe, test, steps, ownEnv } = require('@omega.js/desktop/test');
 
 const SRC      = path.join(__dirname, '..', '..', '..', '..', 'dist');
 const pipeline = require(path.join(SRC, 'utils', 'build-pipeline.js'));
@@ -32,10 +32,9 @@ describe('dev verb: clean, then the gulp default task', () => {
   test('runPipeline runs the dev plan in order and leaves the build-mode flag unset', step(async () => {
     const log = [];
     const record = (type) => (options, step) => { log.push(step.task ? `${type}:${step.task}` : type); };
-    await withEnv(['OMEGA_BUILD_MODE'], async () => {
-      await pipeline.runPipeline(dev.plan({}, []), {}, { clean: record('clean'), gulp: record('gulp') });
-      assert.strictEqual(process.env.OMEGA_BUILD_MODE, undefined);
-    });
+    const env = ownEnv(['OMEGA_BUILD_MODE']);
+    await pipeline.runPipeline(dev.plan({}, []), { env }, { clean: record('clean'), gulp: record('gulp') });
+    assert.strictEqual(env.OMEGA_BUILD_MODE, undefined);
     assert.deepStrictEqual(log, ['clean', 'gulp:default']);
   }));
 

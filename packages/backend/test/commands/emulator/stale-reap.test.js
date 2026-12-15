@@ -5,19 +5,17 @@
  * and reaped from BEFORE it is overwritten. A recorded pid is a NUMBER the OS
  * hands out again, so this suite is about the gate between that number and a
  * signal: the `ps` read, the signal and the port probe are injected seams, and
- * nothing real is signalled. The rows are real ones from a booted sandbox.
+ * nothing real is signalled. The rows are real ones from a booted sandbox. The
+ * boot case starts a real child (_bootable-command.js).
  *
  * Run (from packages/backend): npm test -- test/commands/emulator/stale-reap.test.js
  */
-const path = require('path');
-const childProcess = require('child_process');
-const { EventEmitter } = require('events');
 const jetpack = require('fs-jetpack');
 
 const EmulatorCommand = require('../../../dist/cli/commands/emulator.js');
+const { FIREBASE_READY_THEN_EXITS, bootableCommand } = require('../../lib/_bootable-command.js');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, withEnv } = require('@omega.js/backend/test');
-const { portEnvNow } = require('../../lib/_backend-target.js');
+const { describe, test, mkTmp } = require('@omega.js/backend/test');
 
 const OURS = 'demo-sandbox-brand';
 
@@ -112,35 +110,6 @@ function failingFor(unreadable, table) {
     if (Number(pid) === Number(unreadable)) throw new Error(`process ${pid} could not be read: spawn ps EAGAIN`);
     return table.seams.readProcess(pid);
   };
-}
-
-/**
- * A throwaway backend target root whose emulator ports are nowhere near the
- * classic map — the boot path resolves its ports from this file.
- */
-function makeProject() {
-  const projectDir = mkTmp('omega-stale-boot-');
-  const base = 49000 + Math.floor(Math.random() * 8000);
-  const names = ['auth', 'functions', 'firestore', 'database', 'hosting', 'storage', 'pubsub', 'ui'];
-
-  jetpack.write(path.join(projectDir, 'firebase.json'), JSON.stringify({
-    emulators: Object.fromEntries(names.map((name, index) => [name, { port: base + index }])),
-  }, null, 2));
-
-  return { projectDir, cleanup: () => jetpack.remove(projectDir) };
-}
-
-/** The `firebase emulators:start` child, as a fixture: no shell, no ports, no pid to signal. */
-function fixtureChild() {
-  const child = new EventEmitter();
-
-  child.pid = -1;
-  child.stdout = new EventEmitter();
-  child.stderr = new EventEmitter();
-  child.exitCode = null;
-  child.signalCode = null;
-
-  return child;
 }
 
 describe('emulator pre-boot reap of a stale pid record', () => {
@@ -388,46 +357,29 @@ describe('emulator pre-boot reap of a stale pid record', () => {
     }
   });
 
-  test('the-boot-path-reaps-the-stale-record-before-it-overwrites-it', async function (t) {
+  test('the-boot-path-reaps-the-stale-record-before-it-overwrites-it', async () => {
     // Nothing else in this suite executes the CALL from startEmulators. This
-    // one drives the real boot path: the reap runs, it is handed the PREVIOUS
-    // record (the file this boot is about to replace), and the replacement
-    // happens after.
-    const { projectDir, cleanup } = makeProject();
+    // one drives the real boot path, over a real child: the reap runs, it is
+    // handed the PREVIOUS record (the file this boot is about to replace), and
+    // the replacement, naming that child, happens after.
+    const { command } = await bootableCommand(FIREBASE_READY_THEN_EXITS);
     const table = processTable({ 4002: { ppid: ORPHANED, command: NODEMON_WATCHER } });
+    const { reapStaleRecordedProcesses, writeEmulatorPidRecord } = EmulatorCommand.prototype;
     const order = [];
-    const spawned = [];
-    let child = null;
+    let recorded = [];
 
-    // The one thing this boot may never do is spawn a real emulator: the
-    // fixture stands in for `spawn` itself, for as long as the boot runs.
-    const fixtureSpawn = (file, args) => {
-      spawned.push({ file, args });
-      child = fixtureChild();
-      // Emitted once the boot has attached its readiness handlers.
-      setImmediate(() => child.stdout.emit('data', Buffer.from('[fixture] All emulators ready\n')));
-      return child;
-    };
-
-    const command = new EmulatorCommand({ firebaseProjectPath: projectDir, argv: { https: false, seed: false }, options: {} });
-    const reap = EmulatorCommand.prototype.reapStaleRecordedProcesses;
-
-    command.log = () => {};
-    command.logWarning = () => {};
-    command.ensureStaged = () => {};
-    command.startStageWatch = () => ({ close: () => {} });
-    // The machine-wide sweep and the port preflight both signal REAL pids
-    // on REAL ports: never run them from a test. This case is about the
-    // record-driven reap beside them.
-    command.reapMachineOrphans = async () => {};
-    command.preflightEmulatorPorts = async () => [];
+    // The recorded numbers are the fixture table's
     command.reapStaleRecordedProcesses = function (ownership) {
       order.push('reap');
-      return reap.call(this, ownership, table.seams);
+      return reapStaleRecordedProcesses.call(this, ownership, table.seams);
     };
-    command.writeEmulatorPidRecord = () => { order.push('record'); return []; };
+    command.writeEmulatorPidRecord = function (...args) {
+      order.push('record');
+      recorded = writeEmulatorPidRecord.apply(this, args);
+      return recorded;
+    };
 
-    jetpack.write(path.join(projectDir, '.temp', 'emulator-pids.json'), {
+    jetpack.write(command.getTempPath('emulator-pids.json'), {
       pids: [4001, 4002],
       projectId: OURS,
       rootPid: 4001,
@@ -435,21 +387,13 @@ describe('emulator pre-boot reap of a stale pid record', () => {
       startedAt: new Date().toISOString(),
     });
 
-    try {
-      // spawn-shell reads `childProcess.spawn` at CALL time, so the mock stands for the boot alone.
-      // The boot publishes its OMEGA_*_PORT block into this process: each is put back after.
-      t.mock.method(childProcess, 'spawn', fixtureSpawn);
-      await withEnv(portEnvNow(), () => command.startEmulators({ https: false }));
-      t.mock.restoreAll();
+    const stack = await command.startEmulators({ https: false });
+    await stack.exitPromise;
 
-      assert.strictEqual(spawned.length, 1, 'the boot spawned exactly one child: the fixture, never a real emulator');
-      assert.deepStrictEqual(order, ['reap', 'record'], 'the stale record is reaped BEFORE this boot overwrites it');
-      assert.deepStrictEqual(table.signalled(4002), ['SIGTERM'], "the previous run's watcher is stopped by the boot path itself");
-    } finally {
-      // The child's close handler owns the log sink's timer.
-      if (child) child.emit('close', 0, null);
-      cleanup();
-    }
+    assert.deepStrictEqual(order, ['reap', 'record'], 'the stale record is reaped BEFORE this boot overwrites it');
+    assert.deepStrictEqual(table.signalled(4002), ['SIGTERM'], "the previous run's watcher is stopped by the boot path itself");
+    assert.strictEqual(recorded.includes(stack.child.pid), true, 'and the new record names the child this boot started');
+    assert.strictEqual(recorded.includes(4002), false, 'never a number of the record it replaced');
   });
 
   // A failed read proves nothing: never a root gone, never a member's identity.

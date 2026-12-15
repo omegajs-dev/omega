@@ -4,16 +4,13 @@
 // `--extended` opt-in first; the one case that runs everywhere pins the gate.
 
 const fs   = require('fs');
-const os   = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const jetpack = require('fs-jetpack');
 const assert = require('node:assert/strict');
-const { describe, test, after, steps, withEnv, applyEnv } = require('@omega.js/desktop/test');
+const { describe, test, steps, mkTmp, ownEnv } = require('@omega.js/desktop/test');
 
-const signerPath = path.join(__dirname, '..', '..', '..', 'dist', 'commands', 'sign-windows.js');
-const eventsPath = path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'sign-events.js');
-const signWindows = require(signerPath);
+const signWindows = require(path.join(__dirname, '..', '..', '..', 'dist', 'commands', 'sign-windows.js'));
 const build = require(path.join(__dirname, '..', '..', '..', 'dist', 'build.js'));
 
 const NOT_WINDOWS  = 'Windows-only: signtool + the EV token live on the signing box';
@@ -35,7 +32,7 @@ function gateReason(platform, env, hasSigntool, strategy) {
   if (strategy === 'cloud') return CLOUD;
 
   try {
-    signWindows.resolveSigntoolEnv(env);
+    signWindows.resolveSigntoolEnv({ env });
   } catch (e) {
     return `no EV token configured on this box: ${e.message}`;
   }
@@ -46,44 +43,34 @@ function gateReason(platform, env, hasSigntool, strategy) {
 // Only ever called on Windows (the platform arm short-circuits first), where an
 // explicit SIGNTOOL_PATH is the binary itself and anything else has to be on PATH.
 function signtoolOnPath(env) {
-  env = env || process.env;
   if (env.SIGNTOOL_PATH) return jetpack.exists(env.SIGNTOOL_PATH) === 'file';
   return spawnSync('where', ['signtool'], { encoding: 'utf8' }).status === 0;
 }
 
-function currentGate() {
+function currentGate(env = process.env) {
   // Extended mode FIRST: these cases sign for real against the EV token, so the
-  // opt-in decides before anything about the box does. Read from the
-  // environment at call time, never a module const, so the gate case can take
-  // the variable away and prove this arm.
-  const extended = process.env.TEST_EXTENDED_MODE === 'true' || process.env.TEST_EXTENDED_MODE === '1';
+  // opt-in decides before anything about the box does. The gate case hands an
+  // env without the variable and proves this arm.
+  const extended = env.TEST_EXTENDED_MODE === 'true' || env.TEST_EXTENDED_MODE === '1';
   if (!extended) return NOT_EXTENDED;
 
   // The strategy comes from the project's own config, the same call the signer
   // makes, and is only worth resolving where the rest of the gate has passed.
-  if (process.platform !== 'win32') return gateReason(process.platform, process.env, false, null);
-  return gateReason(process.platform, process.env, signtoolOnPath(process.env), build.getWindowsSignStrategy());
+  if (process.platform !== 'win32') return gateReason(process.platform, env, false, null);
+  return gateReason(process.platform, env, signtoolOnPath(env), build.getWindowsSignStrategy());
 }
 
 // What the signing cases share, filled by the first one that signs.
 const state = {};
 
-// The signer, loaded with its event log pointed inside this file's scratch tree.
-// sign-events resolves that path ONCE, at require time, so the redirect happens
-// before the signer pulls it in, or a test run would append to the box's real
-// signing trail. The `after` hook restores the process-wide instances.
-function signerFor() {
-  if (state.signer) return state.signer;
+// The scratch tree the signing cases share, with the env every signer call takes: its
+// event log sits inside that tree, or a run would append to the box's real signing trail.
+function stage() {
+  if (state.env) return;
 
-  state.scratch    = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-sign-e2e-'));
-  state.logPath    = path.join(state.scratch, 'events', 'omega-signing.log');
-  state.restoreEnv = applyEnv({ OMEGA_SIGN_LOG: state.logPath });
-
-  delete require.cache[require.resolve(eventsPath)];
-  delete require.cache[require.resolve(signerPath)];
-  state.signer = require(signerPath);
-
-  return state.signer;
+  state.scratch = mkTmp('omega-sign-e2e-');
+  state.logPath = path.join(state.scratch, 'events', 'omega-signing.log');
+  state.env     = ownEnv({ OMEGA_SIGN_LOG: state.logPath });
 }
 
 function readEvents(logPath) {
@@ -96,18 +83,6 @@ function readEvents(logPath) {
 
 describe('sign-windows (e2e): real signtool against the EV token [Windows only]', () => {
   const step = steps();
-
-  after(() => {
-    // Nothing was loaded when every case skipped: leave the environment alone.
-    if (!state.scratch) return;
-
-    state.restoreEnv();
-    delete require.cache[require.resolve(eventsPath)];
-    delete require.cache[require.resolve(signerPath)];
-    require(signerPath);
-
-    jetpack.remove(state.scratch);
-  });
 
   test('the gate names why a run cannot sign: platform, signtool, the strategy, the token', step(() => {
     // The only case that runs everywhere: it asserts the skip reasons the
@@ -136,11 +111,8 @@ describe('sign-windows (e2e): real signtool against the EV token [Windows only]'
     assert.strictEqual(gateReason('win32', token, true, 'local'), null);
 
     // And before any of that: these five drive the REAL token, so the bare
-    // lane never reaches them. currentGate reads the opt-in at call time,
-    // which is what lets this case take it away and see the reason change.
-    withEnv(['TEST_EXTENDED_MODE'], () => {
-      assert.strictEqual(currentGate(), NOT_EXTENDED);
-    });
+    // lane never reaches them.
+    assert.strictEqual(currentGate(ownEnv(['TEST_EXTENDED_MODE'])), NOT_EXTENDED);
 
     // And every OTHER case in this file asks the gate before it does
     // anything: on the box these drive the real token, so an ungated one
@@ -160,16 +132,16 @@ describe('sign-windows (e2e): real signtool against the EV token [Windows only]'
     const reason = currentGate();
     if (reason) return t.skip(reason);
 
-    const signer = signerFor();
+    stage();
     const inDir  = path.join(state.scratch, 'in');
     const outDir = path.join(state.scratch, 'out');
     jetpack.dir(inDir);
 
     // The same sample binary `--smoke` signs, from the signer's own helper.
-    const target = signer.copySampleExe(path.join(inDir, 'omega-sign-e2e.exe'));
+    const target = signWindows.copySampleExe(path.join(inDir, 'omega-sign-e2e.exe'), { env: state.env });
     const before = fs.readFileSync(target);
 
-    await signer.signWithSigntool([target], inDir, outDir);
+    await signWindows.signWithSigntool([target], inDir, outDir, { env: state.env });
 
     const signedPath = path.join(outDir, 'omega-sign-e2e.exe');
     assert.strictEqual(fs.existsSync(signedPath), true);
@@ -189,7 +161,7 @@ describe('sign-windows (e2e): real signtool against the EV token [Windows only]'
     const reason = currentGate();
     if (reason) return t.skip(reason);
 
-    const result = await state.signer.verifyOnly([state.signedPath]);
+    const result = await signWindows.verifyOnly([state.signedPath], { env: state.env });
 
     assert.strictEqual(result.signed, 1);
     assert.strictEqual(result.unsigned, 0);
@@ -202,7 +174,7 @@ describe('sign-windows (e2e): real signtool against the EV token [Windows only]'
 
     // The other half of the proof: verify has to say no to the copy that was
     // never signed, or a green verify means nothing.
-    const result = await state.signer.verifyOnly([state.unsignedPath]);
+    const result = await signWindows.verifyOnly([state.unsignedPath], { env: state.env });
 
     assert.strictEqual(result.signed, 0);
     assert.strictEqual(result.unsigned, 1);
@@ -225,7 +197,7 @@ describe('sign-windows (e2e): real signtool against the EV token [Windows only]'
     assert.strictEqual(attempts[0].of, signWindows.SIGN_ATTEMPTS);
 
     const start = events.find((e) => e.event === 'sign-start');
-    assert.strictEqual(start.mode, signWindows.resolveSigntoolEnv().useThumbprint ? 'thumbprint' : 'pfx');
+    assert.strictEqual(start.mode, signWindows.resolveSigntoolEnv({ env: state.env }).useThumbprint ? 'thumbprint' : 'pfx');
     assert.strictEqual(typeof start.ts, 'string');
   }));
 
@@ -236,18 +208,18 @@ describe('sign-windows (e2e): real signtool against the EV token [Windows only]'
     // The CI job runs `npx omega sign-windows --in release --out release/signed`.
     // The runner only hosts the job, so this drives the command module the CLI
     // dispatches to, with the flags parsed the way the router hands them over.
-    const signer     = signerFor();
+    stage();
     const releaseDir = path.join(state.scratch, 'job', 'release');
     const signedDir  = path.join(releaseDir, 'signed');
     jetpack.dir(releaseDir);
-    signer.copySampleExe(path.join(releaseDir, 'omega-runner-job.exe'));
+    signWindows.copySampleExe(path.join(releaseDir, 'omega-runner-job.exe'), { env: state.env });
 
-    await signer({ _: ['sign-windows'], in: releaseDir, out: signedDir });
+    await signWindows({ _: ['sign-windows'], in: releaseDir, out: signedDir, env: state.env });
 
     const signedPath = path.join(signedDir, 'omega-runner-job.exe');
     assert.strictEqual(fs.existsSync(signedPath), true);
 
-    const result = await signer.verifyOnly([signedPath]);
+    const result = await signWindows.verifyOnly([signedPath], { env: state.env });
     assert.strictEqual(result.signed, 1);
 
     // The job's own bookends, which is what `runner monitor` renders per job.

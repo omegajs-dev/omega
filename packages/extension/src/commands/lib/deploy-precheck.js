@@ -1,26 +1,12 @@
 /**
- * deploy-precheck — the NETWORK half `omega setup` used to own
- * ([#675](https://github.com/Omega-JS-Stack/omega/issues/675)).
+ * deploy-precheck: the extension's steps for `omega deploy`'s network half, run
+ * before the dispatch. The runner is `@omega.js/devkit/deploy-precheck`.
  *
- * Setup's local half now rides every verb (ensure-target.js); what needs the
- * network rides the ONE verb that needs the remote side right —
- * `omega deploy` — as a precheck before the dispatch:
+ * - framework-freshness: the registry's latest vs the installed version. Soft.
+ * - push-secrets: the composed target env into GitHub Actions secrets. FATAL,
+ *   since the dispatched publish reads what it sends.
  *
- *   framework-freshness  the npm registry's latest vs the installed version,
- *                        since CI builds this deploy with whatever the
- *                        manifest pins
- *   push-secrets         the composed target env → GitHub Actions repo secrets,
- *                        which the dispatched workflow's generated env block
- *                        consumes ([#680](https://github.com/Omega-JS-Stack/omega/issues/680))
- *
- * The freshness check is soft (it reports); `push-secrets` is FATAL on all four
- * frameworks ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)): the
- * dispatched publish reads what it sends, so a refused or half publish stops
- * the deploy. `--no-secrets` skips the whole precheck, the same opt-out name on
- * web, desktop and extension (parity).
- *
- * The RUNNER is `@omega.js/devkit/deploy-precheck` (one copy for every
- * framework); this file is the extension's STEPS.
+ * `--no-secrets` skips the whole precheck, not only the secrets.
  */
 const build = require('../../build.js');
 const { runDeployPrecheck } = require('@omega.js/devkit/deploy-precheck');
@@ -29,23 +15,21 @@ const { updateManager } = require('./dependencies.js');
 
 const package = build.getPackage('main');
 
-/**
- * The default steps, in order. Named so a test can hand its own recorder in
- * and read back exactly which ones ran.
- */
+// The steps, in order
 const STEPS = [
   {
     name: 'framework-freshness',
-    run: ({ projectDir, log, warn }) => updateManager({ projectDir, package, log, error: warn }),
+    run: ({ projectDir, log, warn, env }) => updateManager({ projectDir, package, log, error: warn, env }),
   },
   {
     name: 'push-secrets',
     fatal: true,
-    run: ({ projectDir, log, warn, dryRun }) => publishTargetSecrets({
+    run: ({ projectDir, log, warn, dryRun, env }) => publishTargetSecrets({
       targetDir: projectDir,
       target: 'extension',
       logger: { log, warn, error: warn },
       dryRun,
+      env,
     }),
   },
 ];
@@ -55,12 +39,12 @@ const STEPS = [
  * @param {string} input.projectDir - The target root.
  * @param {object} input.options - The parsed CLI options (`secrets: false` = opted out).
  * @param {object} input.logger - `{ log, warn, error }`.
- * @param {Array} [input.steps] - Injectable step list (tests).
  * @param {boolean} [input.dryRun] - Plan only; handed to every step (#895).
+ * @param {object} [input.env] - The environment every step runs in (default: process.env).
  * @returns {Promise<{ skipped: string }|{ ran: string[] }>} The steps that ran, or the opt-out marker.
  */
-function deployPrecheck({ projectDir, options, logger, steps, dryRun }) {
-  return runDeployPrecheck({ projectDir, options, logger, steps: steps || STEPS, dryRun });
+function deployPrecheck({ projectDir, options, logger, dryRun, env = process.env }) {
+  return runDeployPrecheck({ projectDir, options, logger, steps: STEPS, dryRun, env });
 }
 
-module.exports = { deployPrecheck, STEPS };
+module.exports = { deployPrecheck };

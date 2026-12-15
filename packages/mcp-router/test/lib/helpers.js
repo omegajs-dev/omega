@@ -1,13 +1,13 @@
 /**
  * The mcp-router suites' shared pieces: the bundled layer read alone, the
- * overlay a router process under test reads, and the live children a run tagged.
+ * overlay and the env a router under test reads, and the live children a run tagged.
  */
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { run, describeRun } = require('@omega.js/devkit/test');
+const { run, describeRun, ownEnv } = require('@omega.js/devkit/test');
 
 const registry = require('../../src/lib/registry.js');
 
@@ -29,6 +29,20 @@ function writeOverlay(overlayDir, entries = {}) {
 }
 
 /**
+ * The env a router or CLI under test runs on: the overlay at <overlayDir>, and
+ * the `.env` inside it, absent unless a suite writes one, so no run opens the
+ * machine's real one.
+ * @param {string} overlayDir - The overlay it reads
+ * @param {Object<string, string|undefined>} [vars] - More vars, as `ownEnv` takes them
+ * @returns {Object<string, string>}
+ */
+const routerEnv = (overlayDir, vars) => ownEnv({
+  MCP_ROUTER_SERVERS_DIR: overlayDir,
+  MCP_ROUTER_ENV_FILE: path.join(overlayDir, '.env'),
+  ...vars,
+});
+
+/**
  * The pids whose command line holds <tag>, none when nothing matches. No shell:
  * `pgrep -f` would match a `sh -c` wrapper's own argv. It exits 0 on a match and
  * 1, printing nothing, on none; any other end is pgrep failing, which throws.
@@ -41,4 +55,4 @@ const liveChildren = (tag) => {
   return result.stdout.split('\n').filter(Boolean);
 };
 
-module.exports = { BUNDLED_ONLY, writeOverlay, liveChildren };
+module.exports = { BUNDLED_ONLY, writeOverlay, routerEnv, liveChildren };

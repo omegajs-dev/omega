@@ -205,7 +205,7 @@ Rules of the road:
 Because the synthetic library stays wired, every LATER trigger drives it too: the hourly feed-check tick calls `checkForUpdates()` with no scenario, the simulator falls back to `available`, and the state machine lands on a fake `downloaded v999.0.0`. So the first `simulate()` also latches the process into simulation mode, and `_isSimulating()` reads:
 
 ```js
-!!process.env.OMEGA_DEV_UPDATE || _devSimulationSession
+!!updaterEnv.OMEGA_DEV_UPDATE || _devSimulationSession   // updaterEnv: initialize(omega, { env }), default process.env
 ```
 
 That latch is what keeps a synthetic update out of the real install path. Every existing guard is written against `_isSimulating()`, so with it set:
@@ -239,4 +239,4 @@ So your private app repo and your public release repo are completely decoupled â
 
 ## Tests
 
-- `test/main/updates/auto-updater.test.js`: state machine, dev simulation (env var + `simulate()` per scenario, argument validation, production refusal, the session latch keeping a simulated download out of the real install path, re-entrancy refusal, `shutdown()` clearing the latch, neither trigger writing the `pendingUpdate` key), 30-day gate (first-download-wins, force install at age, fresh updates ignored), pendingUpdate clear on version match, IPC handler registration, `enabled=false` skip.
+- `test/main/updates/auto-updater.test.js`: state machine, dev simulation (env var + `simulate()` per scenario, argument validation, production refusal, the session latch keeping a simulated download out of the real install path, re-entrancy refusal, `shutdown()` clearing the latch, neither trigger writing the `pendingUpdate` key), a printed updater never showing the env it reads, 30-day gate (first-download-wins, force install at age, fresh updates ignored), pendingUpdate clear on version match, IPC handler registration, `enabled=false` skip.

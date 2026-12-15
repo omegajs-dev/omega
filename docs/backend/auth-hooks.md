@@ -24,6 +24,30 @@ export default async ({ ctx, omega, user, context }) => {
 };
 ```
 
+## What `user` and `context` carry
+
+| Hook | `user` | `context` |
+|---|---|---|
+| `before-create`, `before-signin` (blocking) | `AuthUserRecord` | `AuthEventContext` |
+| `on-create`, `on-delete` (triggers) | firebase-admin's `UserRecord` | `EventContext`: no `ipAddress`, `userAgent` or `locale` |
+
+### The fields of `user`
+
+- Both records have the same fields:
+  - **Identity**: `uid`, `email`, `emailVerified`, `displayName`, `photoURL`, `phoneNumber`, `disabled`, `tenantId`.
+  - **Sign-in**: `passwordHash`, `passwordSalt`, `customClaims`, `tokensValidAfterTime`, and `multiFactor` with its `enrolledFactors[]`.
+  - `metadata`: `{ creationTime, lastSignInTime }`.
+  - `providerData[]`: `{ uid, displayName, email, photoURL, providerId, phoneNumber }`.
+
+### The fields of `context`
+
+- **Both contexts**: `eventId`, `eventType`, `timestamp`, `resource` (`{ service, name }`) and `params`.
+- **`AuthEventContext` adds**: `ipAddress`, `userAgent`, `locale`, `authType`, `additionalUserInfo`, `credential`, `emailType` and `smsType`.
+- `additionalUserInfo`: `{ providerId, profile, username, isNewUser, recaptchaScore, email, phoneNumber }`.
+  - `recaptchaScore` arrives only when the Firebase project runs reCAPTCHA Enterprise for authentication.
+- `credential`: `{ providerId, signInMethod, claims, idToken, accessToken, refreshToken, expirationTime, secret }`, or `null` when the sign-in sent neither claims nor a token.
+  - The three tokens are opt-in per trigger (`blockingOptions`), and @omega.js/backend asks for none of them, so a hook never sees one.
+
 ## Blocking hook example (before-create)
 
 ```javascript

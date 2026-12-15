@@ -1,27 +1,19 @@
 /**
- * serving a built site under a URL PATH (a GitHub Pages project site at
- * `https://<user>.github.io/<repo>/`). The publisher supplies the base path as
- * `OMEGA_PATH_PREFIX`; everything the build emits root-relative carries it.
+ * Serving a built site under a URL PATH (a GitHub Pages project site). The
+ * publisher supplies the base path as `OMEGA_PATH_PREFIX`, and three lanes carry
+ * it: the HTML transform, the css emit step, and the runtime helper that reads the
+ * stamp on <html> (src/path-prefix.js).
  *
- * Three lanes, one mechanism each, pinned here:
- *   HTML - the `omega-path-prefix` transform (registered ONLY when a prefix is
- *          set), which rewrites href/src/srcset/action and stamps the value on
- *          <html> for the browser half.
- *   CSS  - the emit step in [assets.js](../src/assets.js) (`url(/assets/fonts/…)`
- *          lives in the theme sheets).
- *   JS   - the runtime helper (core/js/libs/path-prefix.js) reading that stamp.
- *
- * The default lane matters as much as the prefixed one: an unset (or `/`)
- * prefix must leave today's output alone, byte for byte, which is why the
- * transform is not registered at all in that case.
+ * The default lane matters as much: an unset (or `/`) prefix must leave the output
+ * alone, byte for byte, so the transform is not even registered.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, after } = require('@omega.js/web/test');
+const { describe, test, after, casePage } = require('@omega.js/web/test');
 
 const { resolvePathPrefix, prefixUrl, stripPathPrefix, readPathPrefixStamp, prefixHtml, prefixCss } = require('../../../dist/path-prefix.js');
-const { pathPrefix, siteUrl } = require('../../../core/js/libs/path-prefix.js');
+const { pathPrefix } = require('../../../core/js/libs/path-prefix.js');
 const { buildAssets } = require('../../../dist/assets.js');
 const { buildWith: sharedBuildWith, miniData } = require('../../lib/build.js');
 const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('../../lib/web-target.js');
@@ -154,25 +146,8 @@ describe('path-prefix', () => {
     assert.strictEqual(prefixCss(css, ''), css, 'no prefix → the sheet is returned untouched');
   });
 
-  test('runtime helper: reads the build stamp, falls back to "/"', (t) => {
-    const original = global.document;
-    t.after(() => { global.document = original; });
-
-    global.document = { documentElement: { dataset: {} } };
-    assert.strictEqual(pathPrefix(), '/', 'unstamped page → the site root');
-    assert.strictEqual(siteUrl('/assets/fa/solid/star.svg'), '/assets/fa/solid/star.svg', 'unstamped → identity');
-
-    global.document = { documentElement: { dataset: { omegaPathPrefix: '/workkit' } } };
-    assert.strictEqual(pathPrefix(), '/workkit', 'the stamped value');
-    assert.strictEqual(siteUrl('/assets/fa/solid/star.svg'), '/workkit/assets/fa/solid/star.svg', 'asset URL mounted');
-    assert.strictEqual(siteUrl('https://cdn.x/a.svg'), 'https://cdn.x/a.svg', 'external untouched');
-    assert.strictEqual(siteUrl('relative.svg'), 'relative.svg', 'bare-relative untouched');
-
-    global.document = {};
-    assert.strictEqual(pathPrefix(), '/', 'a DOM with no <html> yet → the site root');
-
-    global.document = undefined;
-    assert.strictEqual(pathPrefix(), '/', 'no document (worker scope) → the site root');
+  test('runtime helper: with no document (a worker scope) the prefix is the site root', () => {
+    assert.strictEqual(pathPrefix(), '/');
   });
 
   test('engine: a prefixed build mounts every emitted URL under the base path', async () => {
@@ -252,5 +227,31 @@ describe('path-prefix', () => {
     assert.ok(mountedCss.includes('url(/workkit/assets/fonts/'), 'those URLs are mounted under the base path');
     assert.ok(!mountedCss.includes('url(/assets/fonts/'), 'and none is left at the domain root');
     assert.notStrictEqual(mounted.css.main, plain.css.main, 'the content hash follows the bytes actually served');
+  });
+
+  // The page case, last: once no Chrome is found, every case after it skips too.
+  test('runtime helper: reads the build stamp, falls back to "/"', async () => {
+    const { load, call } = await casePage({ url: 'https://brand.test/workkit/pricing' });
+    await load({ prefix: path.join(CORE_DIR, 'js', 'libs', 'path-prefix.js') });
+
+    const seen = await call(({ prefix: { pathPrefix, siteUrl } }) => {
+      const icon = '/assets/fa/solid/star.svg';
+      const unstamped = [pathPrefix(), siteUrl(icon)];
+
+      document.documentElement.dataset.omegaPathPrefix = '/workkit';
+      const stamped = [pathPrefix(), siteUrl(icon), siteUrl('https://cdn.x/a.svg'), siteUrl('relative.svg')];
+
+      document.documentElement.remove();
+      return { unstamped, stamped, noHtml: pathPrefix() };
+    });
+
+    assert.deepStrictEqual(seen.unstamped, ['/', '/assets/fa/solid/star.svg'], 'unstamped page → the site root, and identity');
+    assert.deepStrictEqual(seen.stamped, [
+      '/workkit', // the stamped value
+      '/workkit/assets/fa/solid/star.svg', // an asset URL is mounted
+      'https://cdn.x/a.svg', // external untouched
+      'relative.svg', // bare-relative untouched
+    ]);
+    assert.strictEqual(seen.noHtml, '/', 'a DOM with no <html> yet → the site root');
   });
 });

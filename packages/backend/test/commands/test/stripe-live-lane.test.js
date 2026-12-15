@@ -9,28 +9,17 @@
  * Run (from packages/backend): npm test -- test/commands/test/stripe-live-lane.test.js
  */
 const lane = require('../../../dist/cli/commands/test-lanes/stripe-live.js');
+const { envReader } = require('../../../dist/omega/libraries/env.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
-/** An env reader stand-in: the ONE reader's surface, answering what a suite says */
-function reader(answer) {
-  return {
-    get: () => {
-      if (answer instanceof Error) {
-        throw answer;
-      }
+/** The ONE env reader, over an env of the case's own that holds this Stripe secret */
+const reader = (secret) => envReader({ env: { STRIPE_SECRET_KEY: secret } });
 
-      return answer;
-    },
-  };
-}
-
-/** A reader fault the lane must surface as a skip rather than a crash */
-function readerFault() {
-  const error = new Error('STRIPE_SECRET_KEY is not declared in the env schema');
-  error.name = 'UnknownEnvKeyError';
-  return error;
-}
+/** The same reader over an env that cannot be read: the schema declares the key, so nothing else makes the reader throw */
+const faultyReader = () => envReader({
+  env: { get STRIPE_SECRET_KEY() { throw new Error('STRIPE_SECRET_KEY could not be read'); } },
+});
 
 const CATALOGUE = [
   { id: 'basic', name: 'Basic', type: 'subscription' },
@@ -70,7 +59,7 @@ describe('The stripe-live lane: the gate that keeps it shut, and the fixtures it
     }
 
     // A reader FAULT is surfaced as a skip too, not a crash
-    const faulted = lane.resolveGate({ env: reader(readerFault()), hasStripeCli: true });
+    const faulted = lane.resolveGate({ env: faultyReader(), hasStripeCli: true });
 
     assert.strictEqual(faulted.ok, false, 'a lane that cannot resolve its key must not run');
     assert.ok(faulted.reason.includes('STRIPE_SECRET_KEY'), `the skip line carries the reader's own words, got: ${faulted.reason}`);

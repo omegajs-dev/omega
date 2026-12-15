@@ -1,19 +1,12 @@
 /**
- * Attribution fold fix — converts the pre-#384 attribution blob
- * (`attribution.utm`, last-tagged-wins) into the touch model
- * (`attribution.first` + `attribution.last`) every current reader expects.
+ * Attribution fold fix: converts the legacy `attribution.utm` blob into the
+ * `attribution.first` + `attribution.last` every current reader expects. It is
+ * the server-side mirror of @omega.js/web's migrateLegacyAttribution
+ * (core/js/core/query-strings.js): keep the two folds identical.
  *
- * The same fold runs on every surface that stores attribution: user docs,
- * payments-orders, payments-intents. The client already ships the identical
- * fold for its localStorage copy (@omega.js/web core/js/core/query-strings.js
- * migrateLegacyAttribution) — this is its server-side mirror, so a browser and
- * its documents converge on the same shape.
- *
- * What the old blob cannot answer stays unanswered: the true first touch is
- * unrecoverable (the blob only ever held the newest tagged visit), so both
- * slots take the same touch; `clickIds` and `referrer` were never captured, so
- * they are omitted/null rather than invented as empty husks — the capture
- * convention writes a key only when the visit carried one.
+ * The blob only ever held the newest tagged visit, so the true first touch is
+ * unrecoverable and both slots take the same one. What it never captured stays
+ * omitted or null, never invented.
  */
 const { FieldValue } = require('./migration-runner.js');
 

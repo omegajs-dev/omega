@@ -1,21 +1,12 @@
 /**
- * log-tags tests — the ONE identity tag guard.
+ * log-tags tests: the ONE identity tag guard (the contract: docs/shared/logging.md).
  *
- * Every OMEGA log line carries exactly one identity tag,
- * `[@omega.js/<package>:<module>]`, emitted by a logger — never hand-written
- * per module. Build-time output prefixes its own `[HH:MM:SS]` bracket; runtime
- * console lines carry no timestamp. `[DRY RUN]` survives as a separate marker
- * AFTER the tag.
+ * A logger emits the tag `[@omega.js/<package>:<module>]`, so a log call whose message
+ * STARTS with a literal bracket tag is a hand-written one, and fails here.
+ * Interpolated brackets (`[${lang}]`, `[Memory ${label}]`) are data in the message,
+ * not identity tags, so they pass.
  *
- * This scan is the mechanism that keeps it true: a log call whose message
- * STARTS with a literal bracket tag is a hand-written tag, and fails here.
- * Interpolated brackets (`[${lang}]`, `[Memory ${label}]`) are data in the
- * message, not identity tags, so they pass.
- *
- * Two layers: fixture self-tests (synthetic source that must go red), then a
- * live scan over every packages/<pkg>/src and packages/<pkg>/servers file.
- *
- * Run: node --test scripts/log-tags.test.js
+ * Run: npm test -- scripts/log-tags.test.js
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
@@ -25,15 +16,10 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const PACKAGES_DIR = path.join(ROOT, 'packages');
 
-// A log call whose first argument opens with a bracket tag. Four wrappers count
-// as the same thing, because in each the tag is still hand-written:
-//   console.warn('[Sentry] …')                       plain
-//   logger.log(`[watcher] …`)  this.logger.log('[AUTH] …')
-//   console.log('%c[Checkout Dev] …', 'color: …')    devtools styling
-//   log(`${chalk.yellow('[DRY RUN]')} …`)            the manager's chalk style
-//   log('[Tag] …')                                   an INJECTED line printer
-// The receiver is optional so a bare `log(` — a function passed in as `spec.log`
-// — is caught too; `\W` before the method name keeps `blog(`/`catalog(` out.
+// A log call whose first argument opens with a bracket tag, plain, devtools-styled
+// (`%c[Tag]`) or chalk-wrapped: in each the tag is still hand-written. The receiver
+// is optional so a bare `log(` (an injected line printer) is caught too; the
+// character class before the method name keeps `blog(`/`catalog(` out.
 const LOG_CALL = /(?:^|[^\w$.])((?:[A-Za-z_$][\w$]*\.)*)(log|info|warn|error|debug)\(\s*(?:`\$\{\s*)?(?:chalk\.[a-z]+\(\s*)?(['"`])(?:%c)?\[([^\]\n]*)\]/g;
 
 // The tag that IS allowed, `@omega.js/<package>:<module>` with any `:<sub>`
@@ -88,10 +74,9 @@ function findHandWrittenWriteTags(source) {
 }
 
 // Every packages/<pkg>/{src,servers}/**/*.js outside a harness/fixture path, plus web's
-// browser runtime (packages/web/core/js) — shipped source that logs to the
-// visitor's console, so it carries the same tag. The harness exemption does NOT
-// apply inside core/js: its `pages/test/` tree is web's own DEMO PAGES (real
-// shipped source), not a test harness.
+// browser runtime (packages/web/core/js), which logs to the visitor's console. The
+// harness exemption does NOT apply inside core/js: its `pages/test/` tree is web's own
+// DEMO PAGES (real shipped source), not a test harness.
 function sourceFiles() {
   const files = [];
   const walk = (dir, { exemptHarnessPaths }) => {

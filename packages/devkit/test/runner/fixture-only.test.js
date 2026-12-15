@@ -1,5 +1,5 @@
 /**
- * `fixtureOnly(fixture, env)`: a framework case's `skip` option. It reads the
+ * `fixtureOnly(fixture, { env })`: a framework case's `skip` option. It reads the
  * run's facts, finds the root the run boots at `boot.projectRoot`, and answers
  * false when that root is the fixture or inside it, else the reason naming the root.
  *
@@ -12,10 +12,10 @@ const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const { fixtureOnly } = require('@omega.js/devkit/test/fixture-only');
 const { RUN_FACTS_ENV, writeRunFacts } = require('@omega.js/devkit/test/run-facts');
 
-// An env object of its own naming a facts file whose run boots <projectRoot>, or skips its boot layer when null.
+// The options carrying an env of its own, which names a facts file whose run boots <projectRoot>, or skips its boot layer when null.
 function runBooting(projectRoot) {
   const boot = projectRoot === null ? { skip: 'no app built' } : { projectRoot };
-  return { [RUN_FACTS_ENV]: writeRunFacts(mkTmp('devkit-fixture-only-'), { boot }) };
+  return { env: { [RUN_FACTS_ENV]: writeRunFacts(mkTmp('devkit-fixture-only-'), { boot }) } };
 }
 
 describe('fixtureOnly', () => {

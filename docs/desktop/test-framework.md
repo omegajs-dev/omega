@@ -12,18 +12,14 @@
 - **Do NOT hand-roll fake/stub/mock objects**: no mock `omega`, fake `ipc`/`storage`/`window`/`tray`, stubbed `app`/`BrowserWindow`, or fake IPC channels. Every test gets the **real** framework context.
   - `test/build/` runs real @omega.js/desktop helper code in plain Node.
   - `inApp('main' | 'renderer' | 'boot', fn)` runs inside a **real spawned Electron process**, where the handed `omega` is the **real booted main-process instance**: real `omega.storage`, `omega.ipc`, `omega.tray`, `omega.windows`. Use them; exercise the code the way production does.
-- **Pure functions are the ONLY exception.** A function with zero I/O (config-defaults merge, icon-path resolver, schema validator, CLI alias resolver, a string transform) can be `require()`d and called directly with plain inputs: there is nothing to mock.
-  - The moment a function touches `app.*` / `BrowserWindow` / `ipcMain` / `Tray` / the real bundle / an external service, it MUST run against the real harness in the layer that owns it, not a stub.
-- **Real external APIs are gated behind extended mode (`TEST_EXTENDED_MODE`), NOT mocked** ([Extended vs normal mode](#extended-vs-normal-mode)). Normal mode skips them *in the source*; extended mode runs them for real.
+- **A pure function is called directly.** A function with zero I/O (config-defaults merge, icon-path resolver, schema validator, CLI alias resolver, a string transform) can be `require()`d and called directly with plain inputs: there is nothing to mock.
+  - The moment a function touches `app.*` / `BrowserWindow` / `ipcMain` / `Tray` / the real bundle, it MUST run against the real harness in the layer that owns it, not a stub.
+- **A normal run never calls a real external service**: the case gives its answer, or skips. `--extended` calls the real one ([Allowed stand-ins](../shared/testing.md#allowed-stand-ins), [Extended vs normal mode](#extended-vs-normal-mode)).
   - **Anything an extended test creates in a real external system MUST be cleaned up** by the test, in an `after` hook: external systems are not reset between runs.
 - If you find yourself writing `const mockX = {...}` to satisfy code under test, STOP: use the handed `omega` (or its real sub-object), or, if the function is genuinely pure, call it directly with plain data.
 
-### The ONLY two exceptions where a narrow stub is allowed
-
-- Mock **nothing** by default. Where the real dependency genuinely cannot run in the test environment, stub the *smallest possible seam* (one method, one object), restore it at once, and comment *why*:
-  1. **A side effect that would destroy the test run itself.** If the real call would kill or corrupt the harness (`app.quit()`, a process exit, `autoUpdater.quitAndInstall()`, a destructive wipe), stub *that one call* to a no-op, assert the surrounding decision logic, then restore. (`main/windows/manager.test.js` stubs `app.quit`; `auto-updater.test.js` stubs `installNow`/`_promptToInstall`.)
-  2. **A real dependency the test environment can't provide.** When the real object only exists from infra a unit test can't stand up (a live `webContents` from a not-yet-created window, a second running app), a unit test may hand a minimal stub to verify a *narrow side effect*. Prefer the real object from the harness when you can.
-- If you can run it for real, you must. These exceptions are not a license to unit-test in isolation when an in-app layer would work.
+- **What a test may replace is one list, shared by every framework**: [Allowed stand-ins](../shared/testing.md#allowed-stand-ins). On desktop that is mostly a call that would end the run (`app.quit`, an update's `installNow`), another operating system (`process.platform`, the signing tools), the developer's browser (`shell.openExternal`) and their keychain.
+- If you can run it for real, you must. The list is no license to unit-test in isolation when an in-app layer would work.
 
 ## Test coverage: every surface gets a test (HARD RULE)
 
@@ -76,8 +72,9 @@ OMEGA_TEST_BOOT_TIMEOUT_MS=120000 npx omega test   # an app launch's idle budget
 
 - Suites that hit a live backend (a real GitHub API call, a store publish) are gated behind **extended mode**: `npx omega test --extended` or `TEST_EXTENDED_MODE=true`.
 - `TEST_EXTENDED_MODE` is the **shared, unprefixed env var across every OMEGA framework**: set on `process.env`, it reaches every suite process and every app it launches.
-- These external calls are **skipped in-source, NOT mocked**: a Node case calls `t.skip('extended mode off')` when `TEST_EXTENDED_MODE` is unset; an in-app case returns early, or sits behind a `skip` option the app reads. With it set, the case calls the real service.
-- Default is to skip them so `npx omega test` is fast and green offline; a warning prints when extended mode is on.
+- A normal run never calls a real external service: the case gives its answer, or skips. `--extended` calls the real one ([Allowed stand-ins](../shared/testing.md#allowed-stand-ins)).
+  - To skip, a Node case calls `t.skip('extended mode off')` when `TEST_EXTENDED_MODE` is unset; an in-app case returns early, or sits behind a `skip` option the app reads.
+- So a plain `npx omega test` is fast and green offline; a warning prints when extended mode is on.
 - Anything an extended suite creates externally is torn down in its own `after` hook: the harness only resets local Electron state between runs, never external systems.
 
 ### `OMEGA_ENVIRONMENT=testing`, the one input a test run names
@@ -106,7 +103,7 @@ OMEGA_TEST_BOOT_TIMEOUT_MS=120000 npx omega test   # an app launch's idle budget
   - Support, not suites: `test/_in-app/` (the suites the in-app runner's own tests start). A helper goes in `test/lib/` and a fixture in `test/fixtures/`.
 - **A target's**: `<target>/test/**/*.test.js`.
 - The `.test.js` suffix is the discovery signal. A file without it is never a suite, nor is a `_`-prefixed file or folder at any depth, so a target's own `test/` may keep a helper beside the suites that use it (`test/main/_helper.js`).
-- **A framework case that asserts what only the bundled fixture app has** skips on a real target through the door's `fixtureOnly()`, saying why, and never fails there:
+- **A framework case that asserts what only the bundled fixture app has** skips on a real target through the door's `fixtureOnly()` (`fixtureOnly({ env })` reads another env's run facts), saying why, and never fails there:
   - a Node case: `test('...', { skip: fixtureOnly() }, () => { ... })`;
   - in-app cases: an in-app case's options are read inside the app, where a `renderer` or `boot` `fn` reaches no door, so fixture-only cases go in an `inApp` call of their own inside `describe('...', { skip: fixtureOnly() }, () => { inApp(...) })`. A `main` file runs that `describe` in the app too, and the app door's `fixtureOnly()` reads the same run facts as Node's, so both skip it alike.
 
@@ -177,7 +174,7 @@ describe('storage (main)', () => {
 - **The app door.** Inside the harness app a `main` file's `require('@omega.js/desktop/test')`, or an ES file's `import` of it, answers the app door: `inApp`, `describe`, `steps` and `fixtureOnly()` (Node's answer, read off the same run facts). Every other export is a no-op there.
   - So in-app code that needs a devkit helper requires the vendored copy by path, `require('../../dist/vendor/devkit/test/free-port.js')`, never through the door.
 - **The harness ends its run with `endRun`** (`src/utils/end-run.js`): it flushes stdout and stderr, runs the `exit` listeners and ends the process at once, never through Electron's `app.exit()`, which waits on the profile's shutdown work.
-- **A Node case beside them** takes the kit's helpers from the same door (`mkTmp`, `withEnv`, ...), cleans up through `t.after(fn)`, waits through `t.waitFor` and skips through `t.skip(reason)`.
+- **A Node case beside them** takes the kit's helpers from the same door (`mkTmp`, `ownEnv`, ...), cleans up through `t.after(fn)`, waits through `t.waitFor` and skips through `t.skip(reason)`.
 
 ### Testing your own views
 

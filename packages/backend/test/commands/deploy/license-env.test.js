@@ -2,7 +2,7 @@
  * Test: the deploy lane LOADS the .env cascade before it resolves the license.
  *
  * A backend deploy runs straight from the CLI, so the key never rides the
- * artifact: it comes out of this process's environment. Without the lane's
+ * artifact: it comes out of the env the verb runs on. Without the lane's
  * own load, a brand whose OMEGA_LICENSE_KEY sits in the brand-root .env
  * resolved `keyless` and gated every payment provider in production.
  *
@@ -14,9 +14,9 @@ const path = require('path');
 const jetpack = require('fs-jetpack');
 
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, withEnv } = require('@omega.js/backend/test');
+const { describe, test, mkTmp, ownEnv } = require('@omega.js/backend/test');
 const frameworkPackage = require('../../../package.json');
-const { withoutCI } = require('../../../dist/vendor/devkit/test/without-ci.js');
+const { CI_FLAGS } = require('../../../dist/vendor/devkit/ci.js');
 require('../../../dist/vendor/devkit/test/temp-home.js');
 
 // Thrown from the license seam: the deploy stops there, so nothing is staged
@@ -70,19 +70,19 @@ describe('The deploy lane loads the .env cascade before the license check', () =
     const seen = [];
     t.after(attachLogFile.mark());
 
-    // The stamp reads its key from process.env, so what the environment
+    // The stamp reads its key from the env it is handed, so what that one
     // carries AT THE CALL is the whole question.
-    const DeployCommand = deployWithSeam(t, () => {
-      seen.push(process.env.OMEGA_LICENSE_KEY);
+    const DeployCommand = deployWithSeam(t, ({ env }) => {
+      seen.push(env.OMEGA_LICENSE_KEY);
       throw new ResolvedHere();
     });
 
     // The direct lane is the one that resolves the license: the bare verb
     // dispatches a runner, which runs `--direct` itself.
-    const command = new DeployCommand({ firebaseProjectPath: projectDir, argv: { direct: true }, options: {} });
+    const command = new DeployCommand({ firebaseProjectPath: projectDir, argv: { direct: true }, options: {}, env: ownEnv(['OMEGA_LICENSE_KEY']) });
     command.log = () => {};
 
-    await withEnv(['OMEGA_LICENSE_KEY'], () => assert.rejects(command.execute(), ResolvedHere));
+    await assert.rejects(command.execute(), ResolvedHere);
 
     assert.deepStrictEqual(seen, ['brand-root-key'], 'the cascade is loaded first, so the brand root\'s key is the one the verdict answers for');
   });
@@ -100,24 +100,23 @@ describe('The deploy lane loads the .env cascade before the license check', () =
 
     // The tee declines under a runner by design; this asserts what it does
     // when it does not decline.
-    await withoutCI(async () => {
-      const restoreOuter = attachLogFile.mark();
-      attachLogFile(outerPath);
-      const restoreTee = attachLogFile.mark();
+    const env = ownEnv(CI_FLAGS);
+    const restoreOuter = attachLogFile.mark();
+    attachLogFile(outerPath, { env });
+    const restoreTee = attachLogFile.mark();
 
-      try {
-        const command = new DeployCommand({ firebaseProjectPath: projectDir, argv: { direct: true }, options: {} });
-        command.log = () => {};
+    try {
+      const command = new DeployCommand({ firebaseProjectPath: projectDir, argv: { direct: true }, options: {}, env });
+      command.log = () => {};
 
-        await assert.rejects(command.execute(), ResolvedHere);
-        process.stdout.write('after the refusal\n');
-        restoreTee();
-        process.stdout.write('after the restore\n');
-      } finally {
-        restoreTee();
-        restoreOuter();
-      }
-    });
+      await assert.rejects(command.execute(), ResolvedHere);
+      process.stdout.write('after the refusal\n');
+      restoreTee();
+      process.stdout.write('after the restore\n');
+    } finally {
+      restoreTee();
+      restoreOuter();
+    }
 
     const outer = fs.readFileSync(outerPath, 'utf8');
     const lane = fs.readFileSync(laneLog, 'utf8');

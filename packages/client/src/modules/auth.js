@@ -8,15 +8,14 @@ import { createLogger } from './logger.js';
 
 const logger = createLogger('auth');
 
-// The auth codes the session probe refuses to read as a verdict on the session
-// ([#798](https://github.com/Omega-JS-Stack/omega/issues/798)): the connection,
-// a throttle, and the Auth server failing to answer at all. They all clear on
-// their own, and signing a user out over one loses a session that never died.
-// Every OTHER `auth/*` code is a definite verdict, so it signs out.
-const TRANSIENT_PROBE_CODES = new Set([
-  'auth/network-request-failed',
-  'auth/too-many-requests',
-  'auth/internal-error',
+// The token endpoint's answers that say a session is over, as the SDK names them:
+// expired, revoked or its account deleted; disabled; a refresh token it does not
+// know. The SDK makes a code of any other text it is sent, a server fault's
+// included, so only these sign a user out.
+const SESSION_OVER_CODES = new Set([
+  'auth/user-token-expired',
+  'auth/user-disabled',
+  'auth/invalid-refresh-token',
 ]);
 
 class Auth {
@@ -226,11 +225,9 @@ class Auth {
         document = (await this._getAccountData(firebaseUser.uid)) || {};
       } catch (error) {
         // The one failure _getAccountData rethrows: rules denied the read.
-        // Consumers branch on `denied` and never on an empty account, since a
-        // doc that is not written yet is the normal state right after signup
-        // ([#700](https://github.com/Omega-JS-Stack/omega/issues/700)). The
-        // User still builds from the identity below, so nothing downstream
-        // has to null-check.
+        // Consumers branch on `denied`, never on an empty account, since a doc
+        // not written yet is normal right after signup. The User still builds
+        // from the identity below, so nothing downstream null-checks.
         logger.warn('Account read denied, flagging the state as denied:', error.message);
         denied = true;
       }
@@ -266,18 +263,10 @@ class Auth {
     return true;
   }
 
-  // Resolve usage bindings from the User's stored usage + the EFFECTIVE limits
-  // of its plan, `user.plan` ([#647](https://github.com/Omega-JS-Stack/omega/issues/647)).
-  // Returns, per counted feature:
+  // The usage bindings, per counted feature:
   //   { monthly, daily, total, limit, left, day: { limit, used, left }, override }
-  //
-  // Both halves are config: the FEATURES CATALOG (`config.features`) says what
-  // a feature is and whether it is counted, and the product's `features` map
-  // (`config.payment.products[].features`) says what this tier promises. The
-  // arithmetic — the per-user override winning over the plan's number, the day
-  // share of a month limit — is @omega.js/account's, the same module the
-  // backend's `consume` gate reads, so a bar can never draw a limit the gate
-  // would not enforce.
+  // The arithmetic is @omega.js/account's, which the backend's `consume` gate
+  // also reads, so a bar can never draw a limit the gate would not enforce.
   _resolveUsage(user) {
     const accountUsage = user.usage || {};
     const productId    = user.plan;
@@ -325,17 +314,10 @@ class Auth {
     }
   }
 
-  // Ask the Auth SERVER whether this session is still good, at a moment of
-  // doubt ([#798](https://github.com/Omega-JS-Stack/omega/issues/798)). Firebase
-  // itself only asks at page load and at the hourly refresh, so a revoked,
-  // disabled or deleted account keeps an open tab signed in until a reload,
-  // and a dev backend restart leaves the tab on a session the emulator no
-  // longer has. The probe is a FORCED token refresh, which exchanges the
-  // refresh token with the Auth server; it never asks our backend, so dev and
-  // production run the same code.
-  //
-  // Resolves 'signed-out' | 'alive' | 'gone' | 'unknown', and never rejects on
-  // the classification itself: callers fire it and move on.
+  // Ask the Auth SERVER whether this session is still good: Firebase asks only at
+  // page load and the hourly refresh, so a revoked account would stay signed in.
+  // A FORCED token refresh, never a call to our backend. Resolves 'signed-out' |
+  // 'alive' | 'gone' | 'unknown'; the verdict itself never rejects.
   probeSession() {
     // The Firebase session itself, not `this.user`: the probe refreshes that
     // session's token, and it runs whether or not anything listens to auth
@@ -363,10 +345,9 @@ class Auth {
     } catch (error) {
       const code = error.code || '';
 
-      // An auth error carrying a verdict means the session is gone: expired,
-      // revoked, disabled, deleted. Sign out: the onAuthStateChanged emission
-      // is what drives every surface's policy listener.
-      if (code.startsWith('auth/') && !TRANSIENT_PROBE_CODES.has(code)) {
+      // A verdict on the session: sign out, since the onAuthStateChanged
+      // emission is what drives every surface's policy listener.
+      if (SESSION_OVER_CODES.has(code)) {
         logger.warn(`Session is gone (${code}); signing out`);
         await this.signOut();
         return 'gone';
@@ -453,11 +434,9 @@ class Auth {
       console.error('Get account data error:', error);
       this.omega.sentry.captureException(new Error('Failed to get account data', { cause: error }));
 
-      // Rules refused the read: a REAL failure, and the caller has to be able to
-      // tell it apart from a doc that simply is not written yet: that one
-      // returns an empty document above and is normal
-      // ([#700](https://github.com/Omega-JS-Stack/omega/issues/700)). Every
-      // other failure keeps degrading to null.
+      // Rules refused the read: a REAL failure, which the caller must tell apart
+      // from a doc not written yet (an empty document above, and normal). Every
+      // other failure degrades to null.
       if (error?.code === 'permission-denied') {
         throw error;
       }

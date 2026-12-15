@@ -1,25 +1,11 @@
 /**
- * PSD templates — seed the brand's editable Photoshop sources and keep
- * their derived PNGs current.
+ * PSD templates: seed the brand's editable Photoshop sources from its company's,
+ * and when a PSD or the brandmark is newer than the exports, replace the logo
+ * and text layers, write the PSD back and export the PNGs.
  *
- * Per TEMPLATE_CONFIG entry:
- *   1. `assets/templates/{name}.psd` missing in the brand repo → seed it
- *      from the company root's `assets/templates/` (company-managed
- *      brands only — the marker locates the company; omega-manager baked
- *      ITW's binaries into its own src/defaults/ instead)
- *   2. When the PSD or the brandmark is newer than the exports: replace
- *      the logo layers (brandmark rendered via sharp, black variant for
- *      tray templates) and text layers (brandConfig values, font shrunk
- *      to fit), write the PSD back, composite all visible layers, and
- *      export the PNGs into `.omega/assets/{outputDir}/`
- *
- * Manual Photoshop edits persist — editing the PSD bumps its mtime, so
- * the next run re-replaces the logo/text layers and re-exports. Note
- * that PSDs store each layer's raster: replaced TEXT content lands in
- * the layer metadata (Photoshop re-renders it on open), so a text change
- * appears in the exports after the PSD is opened + saved once. The logo
- * layers are re-rastered here, so they're always current. Converged
- * brands are zero-work (mtime-diffed like every assets operation).
+ * A PSD stores each layer's raster: replaced TEXT lands in the layer metadata,
+ * so it appears in the exports only after the PSD is opened and saved once in
+ * Photoshop. Logo layers are re-rastered here, so they are always current.
  */
 const { join } = require('node:path');
 const chalk = require('chalk').default;
@@ -245,7 +231,7 @@ module.exports = async function writeTemplates(context) {
   const brandTemplatesDir = join(brandRoot, 'assets', 'templates');
   // The shared templates resolve by the ONE inheritance rule: the same
   // relative path inside the company tree, or null (#677).
-  const companyTemplatesDir = resolveCompany(brandRoot).file(join('assets', 'templates'));
+  const companyTemplatesDir = resolveCompany(brandRoot, undefined, { env: options?.env }).file(join('assets', 'templates'));
 
   let seeded = 0;
   let processed = 0;

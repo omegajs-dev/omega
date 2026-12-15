@@ -1,19 +1,13 @@
 /**
  * Test: the daily trial-lapse sweep
  *
- * A trial that ends without converting should leave the user on basic. The providers
- * say so with a webhook, and when that webhook is missed the user keeps a paid product
- * they never paid for — invisibly, because `trial.claimed` means "this subscription HAD
- * a trial", never "it converted".
- *
- * The sweep is a BACKSTOP, so what it must NOT do matters as much as what it does: it
- * never infers a lapse from dates alone (every candidate is confirmed against live
- * provider state), it leaves the 24h grace window and everything older than 30 days
- * alone, and a second run changes nothing.
+ * The BACKSTOP for a missed trial-end webhook, which would leave the user on a paid
+ * product they never paid for. It never infers a lapse from dates alone (live provider
+ * state confirms each one), it leaves the 24h grace window and everything older than
+ * 30 days alone, and a second run changes nothing.
  *
  * The test provider answers `fetchResource` from `payments-orders`, so "the provider
- * says X" is seeded as an order doc — or, for "the subscription is gone", as no order
- * doc at all.
+ * says X" is seeded as an order doc, and "the subscription is gone" as no order doc.
  */
 const { resolveTrialOutcomeConversion } = require('../../../../dist/omega/events/cron/helpers/trial-lapse-sweep.js');
 const analytics = require('../../../../dist/omega/events/firestore/payments-webhooks/analytics.js');

@@ -11,6 +11,7 @@ const provider = require('../../../dist/omega/routes/payments/plan/providers/pay
 const PayPal = require('../../../dist/omega/libraries/payment/providers/paypal.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
 
 const TRIAL_PRODUCT = { id: 'premium', name: 'Premium', type: 'subscription', trial: { days: 7 }, prices: { monthly: 20 }, paypal: { productId: 'PROD-PREMIUM' } };
 const PLAIN_PRODUCT = { id: 'proof-press', name: 'Proof Press', type: 'subscription', prices: { monthly: 5 }, paypal: { productId: 'PROD-PROOF' } };
@@ -51,7 +52,7 @@ async function switchTo(product, subscription) {
   };
 
   try {
-    await provider.switchPlan({ resourceId: 'I-TEST', uid: '_test-switcher', subscription, product, frequency: 'monthly', ctx: { log() {} } });
+    await provider.switchPlan({ resourceId: 'I-TEST', uid: '_test-switcher', subscription, product, frequency: 'monthly', ctx: ownContext(ownOmega()).ctx });
   } finally {
     PayPal.request = realRequest;
   }

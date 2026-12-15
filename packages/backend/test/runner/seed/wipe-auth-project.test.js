@@ -90,14 +90,14 @@ describe('the auth bulk-clear targets THIS project, and fails loudly when it can
     // A stale GCLOUD_PROJECT from another brand's shell would send the wipe
     // at a store this process never reads or writes. Success there clears
     // nothing this run owns, so it throws.
-    assert.match(messageOf(() => resolveWipeProjectId(admin, { GCLOUD_PROJECT: 'demo-somebody-else' })), /demo-somebody-else/, 'a project id that disagrees with the admin app must abort the wipe');
+    assert.match(messageOf(() => resolveWipeProjectId(admin, { env: { GCLOUD_PROJECT: 'demo-somebody-else' } })), /demo-somebody-else/, 'a project id that disagrees with the admin app must abort the wipe');
 
     // Agreement is the normal case, from either source alone.
-    assert.strictEqual(resolveWipeProjectId(admin, {}), config.cloud.config.projectId);
-    assert.strictEqual(resolveWipeProjectId(undefined, { GCLOUD_PROJECT: config.cloud.config.projectId }), config.cloud.config.projectId);
+    assert.strictEqual(resolveWipeProjectId(admin, { env: {} }), config.cloud.config.projectId);
+    assert.strictEqual(resolveWipeProjectId(undefined, { env: { GCLOUD_PROJECT: config.cloud.config.projectId } }), config.cloud.config.projectId);
 
     // Nothing to resolve is never a silent default: a `|| 'demo-test'`
     // fallback lets a wipe with no identity report success.
-    assert.match(messageOf(() => resolveWipeProjectId(undefined, {})), /project id/);
+    assert.match(messageOf(() => resolveWipeProjectId(undefined, { env: {} })), /project id/);
   });
 });

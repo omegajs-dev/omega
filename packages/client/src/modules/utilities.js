@@ -5,11 +5,9 @@
 //   items.map(omega.utilities.escapeHTML); // ✓ works
 // Safe because `omega.utilities` is built once per instance, so an alias always points at the live one.
 
-// renderMarkdown links are restricted to the two schemes a browser may navigate
-// safely. sanitizeURL already rejects javascript:/data:, but it resolves a bare
-// path against the current origin and returns it — and the bracket syntax is the
-// one place the source supplies an attribute VALUE rather than text, so a link is
-// only ever minted from a URL that says its own scheme out loud.
+// The only schemes a renderMarkdown link may carry. sanitizeURL rejects
+// javascript: and data:, but it resolves a bare path against the current origin,
+// so a link is only ever made from a URL that spells its own scheme.
 const SAFE_HREF = /^https?:\/\//i;
 
 // The inline grammar, applied to an already-escaped line.
@@ -50,11 +48,8 @@ class Utilities {
     this.omega = omega;
   }
 
-  // Copy text to clipboard
-  //
-  // Always a promise, and a REFUSED copy REJECTS
-  // ([#726](https://github.com/Omega-JS-Stack/omega/issues/726)). Every caller
-  // draws its confirmation off this promise, so a failure that resolves tells
+  // Copy text to clipboard. Always a promise, and a REFUSED copy REJECTS: every
+  // caller draws its confirmation off it, so a failure that resolved would tell
   // the visitor their credential is in the buffer when it is not.
   clipboardCopy = async (input) => {
     // Get the text from the input
@@ -163,19 +158,10 @@ class Utilities {
     }
   }
 
-  // Render hostile text as safe markup with a small markdown grammar: headings,
-  // fenced and inline code, lists, bold/italic, and links restricted to http(s).
-  //
-  // The input is untrusted (an API answer, another user's words), so nothing here
-  // ever passes markup through: the text is ESCAPED FIRST, once, and every rule
-  // below works on that escaped string — a `<script>` is already `&lt;script&gt;`
-  // before any rule decides what a line means, so no rule can resurrect it.
-  // Escaping is escapeHTML's job and scheme safety is sanitizeURL's; this method
-  // only decides what a line MEANS.
-  //
-  // Not a markdown engine and not trying to be one — anything outside the grammar
-  // renders as the text it was. Empty input renders as '', so the caller can say
-  // what empty means in its own words.
+  // Render UNTRUSTED text as safe markup with a small markdown grammar. The text is
+  // ESCAPED FIRST, once, and every rule below works on the escaped string, so no
+  // rule can bring a `<script>` back. Anything outside the grammar renders as the
+  // text it was, and empty input as ''.
   renderMarkdown = (text) => {
     const source = String(text === null || text === undefined ? '' : text);
     if (!source.trim()) {
@@ -392,11 +378,8 @@ class Utilities {
   }
 
   // Get runtime environment: 'web' | 'browser-extension' | 'electron'
-  //
-  // The BAKED fact wins (#896). A surface whose runtime cannot be sniffed from
-  // inside the page bakes it into OMEGA_BUILD_JSON.config.runtime, which is how
-  // a packaged Electron renderer (a browser with no Electron globals of its
-  // own) says what it is instead of reading as plain 'web'.
+  // The BAKED config.runtime wins: a packaged Electron renderer is a browser with
+  // no Electron globals, so the sniff would read it as plain 'web'.
   getRuntime = () => {
     // Use config runtime if provided
     if (this.omega?.config?.runtime) {

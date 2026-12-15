@@ -32,7 +32,7 @@ export default async ({ omega, options }) => {
 │       ├── auth.js            # Firebase Auth wrapper: auth.user, listen, reload
 │       ├── bindings.js        # Reactive DOM data binding
 │       ├── device.js          # Local device stats
-│       ├── dom.js             # loadScript, ready, whenSettled (the settle scheduler), replaceChildren
+│       ├── dom.js             # pageDocument, loadScript, ready, whenSettled (the settle scheduler), replaceChildren
 │       ├── firebase-services.js # The Firestore and messaging loaders (first use, never boot)
 │       ├── firestore.js       # Firestore wrapper with chainable queries
 │       ├── form-manager.js    # FormManager, constructed per form with the instance

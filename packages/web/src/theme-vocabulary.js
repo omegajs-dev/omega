@@ -1,13 +1,9 @@
 /**
- * The CSS fall-through guard (#98) — a build-time WARNING when a non-classy
- * theme skips the two blessed lanes of docs/shared/theming.md § "CSS
- * fall-through".
+ * The CSS fall-through guard: a build-time WARNING when a theme skips the two
+ * lanes of docs/shared/theming.md § "CSS fall-through".
  *
- * Framework pages a theme doesn't cover (auth, account, legal) render the
- * shared `omega-*` vocabulary. A theme reaches it either through the
- * inheritance hatch (`@forward 'omega:theme';` — partial themes) or by
- * importing classy's token-pure floor partials (full sibling themes with
- * their own Bootstrap). A theme that does neither still builds — and those
+ * Framework pages a theme doesn't cover (auth, account, legal) render the shared
+ * `omega-*` vocabulary. A theme that takes neither lane still builds, and those
  * pages render unstyled with zero signal. This check reads the COMPILED main
  * bundle, so it sees what is true rather than guessing from source.
  */
@@ -19,11 +15,9 @@ const Logger = require('@omega.js/devkit/logger');
 // Variables
 const logger = new Logger('theme-vocabulary');
 
-// The sentinels: one selector per fall-through surface, each guaranteed by
-// BOTH lanes (the hatch emits classy's whole chain; the ratified floor set
-// names these exact partials). A theme that deliberately RE-styles the
-// vocabulary defines the same selectors itself and passes — the check asks
-// only "is the shared vocabulary painted at all".
+// The sentinels: one selector per fall-through surface, each guaranteed by BOTH
+// lanes. A theme that deliberately RE-styles the vocabulary defines the same
+// selectors and passes: the check asks only whether it is painted at all.
 const SENTINELS = [
   { selector: '.omega-auth', partial: 'pages/auth', surface: 'auth pages (sign-in, sign-up, reset)' },
   { selector: '.omega-statgrid', partial: 'app/panels', surface: 'account/app panels' },
@@ -31,10 +25,8 @@ const SENTINELS = [
 ];
 
 // A theme that DEFINES Bootstrap's body-bg custom property ships its own
-// Bootstrap (bootstrap/scss/_root.scss, or classy's bridge when the chain
-// emitted) — so its lane is the floor, never the whole-chain hatch (two
-// Bootstraps). Core css only ever READS --bs-* properties, never defines
-// this one.
+// Bootstrap, so its lane is the floor: the whole-chain hatch would bring a
+// second one. Core css only ever READS --bs-* properties, never defines this one.
 const OWN_BOOTSTRAP = '--bs-body-bg:';
 
 /**

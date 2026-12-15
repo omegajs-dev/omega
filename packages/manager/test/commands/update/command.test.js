@@ -12,7 +12,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
+// A call that missed its `env` reaches no real `claude` or `gh`, and no real ~/.omega
+require('../../lib/machine-floor.js');
+
 const devkitUpdate = require('@omega.js/devkit/update');
+const { startRegistry } = require('@omega.js/devkit/test/loopback-registry');
 const { VERBS } = require('@omega.js/devkit/verbs');
 const updateCommand = require('../../../src/commands/update.js');
 
@@ -92,32 +96,27 @@ async function runUpdateCommand(cwd, options = {}) {
 
 // ─── The brand root rides the fan-out for its own pin ────────────────
 
+/** A publish time <daysAgo> whole days before this run. */
+const day = (daysAgo) => new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000).toISOString();
+
 /**
- * The real devkit runUpdate, with only its documented seams replaced: a fixture
- * packument (no registry) and a recording exec (no install). What comes back is
- * the exact command npm would have run.
+ * Run the command on the brand with npm set to a registry on this machine that holds
+ * the manager as `held`. The report is devkit's own, read over HTTP; only the install
+ * is recorded, since a real one takes minutes and the network.
+ *
+ * @returns {Promise<{ commands: string[], asked: string[] }>} What npm would have run, and the registry's requests
  */
-async function withOfflineUpdate(fn, {
-  now = '2026-09-03T00:00:00Z',
-  packument = {
-    latest: '0.5.0',
-    versions: ['0.4.0', '0.5.0'],
-    times: { '0.5.0': '2026-01-01T00:00:00Z', '0.4.0': '2025-12-01T00:00:00Z' },
-  },
-} = {}) {
+async function runRegistryUpdate(t, brand, options = {}, held = { latest: '0.5.0', versions: ['0.4.0', '0.5.0'], time: { '0.5.0': day(30), '0.4.0': day(60) } }) {
+  const registry = await startRegistry({ '@omega.js/manager': held });
+  t.after(registry.close);
+
   const real = devkitUpdate.runUpdate;
   const commands = [];
-
-  const stub = mock.method(devkitUpdate, 'runUpdate', (options) => real({
-    ...options,
-    hasNpu: false,
-    now: Date.parse(now),
-    lookup: async (name) => ({ ...packument, name }),
-    execFn: (command) => commands.push(command),
-  }));
+  const stub = mock.method(devkitUpdate, 'runUpdate', (given) => real({ ...given, hasNpu: false, execFn: (command) => commands.push(command) }));
 
   try {
-    return { value: await fn(), commands };
+    await runUpdateCommand(brand, { ...options, env: registry.env });
+    return { commands, asked: registry.requests };
   } finally {
     stub.mock.restore();
   }
@@ -125,17 +124,20 @@ async function withOfflineUpdate(fn, {
 
 // ─── The by-hand steps the manager move crossed ─────────────────────────────
 
+// The days the register's entries carry, and the pins' publish times beside them
+const [NEWEST, OLDER, NOT_DUE] = [20, 21, 31].map((daysAgo) => day(daysAgo).slice(0, 10));
+
 const REGISTER = `# Breaking changes
 
-## 2026-10-01: the update quarantine exempts the family ([#1046](https://github.com/Omega-JS-Stack/omega/issues/1046))
+## ${NEWEST}: the update quarantine exempts the family ([#1046](https://github.com/Omega-JS-Stack/omega/issues/1046))
 
 Nothing to do.
 
-## 2026-09-30: the backend and the router have exports maps ([#1009](https://github.com/Omega-JS-Stack/omega/issues/1009))
+## ${OLDER}: the backend and the router have exports maps ([#1009](https://github.com/Omega-JS-Stack/omega/issues/1009))
 
 Load \`emulator\` from \`@omega.js/backend/test\`.
 
-## 2026-09-20: an older shape
+## ${NOT_DUE}: an older shape
 
 An older step.
 
@@ -144,13 +146,12 @@ An older step.
 The legacy section.
 `;
 
-// Two versions published a day apart, both long aged by `now`
-const MANAGER_PACKUMENT = {
+// Two versions published a day apart, the old one on the OLDER entry's day
+const MANAGER_HELD = {
   latest: '0.55.0',
   versions: ['0.54.1', '0.55.0'],
-  time: { '0.54.1': '2026-09-30T12:00:00.000Z', '0.55.0': '2026-10-01T09:00:00.000Z' },
+  time: { '0.54.1': day(21), '0.55.0': day(20) },
 };
-const REGISTRY_NOW = '2026-10-20T00:00:00Z';
 
 /** The staged brand with its root pinned to `pin` and the installed manager carrying `register`. */
 function stageManagerBrand({ pin = '0.54.1', register = REGISTER } = {}) {
@@ -267,29 +268,30 @@ describe('update-command', () => {
     assert.ok(fs.existsSync(path.join(Main.config.commandsDir, 'update.js')));
   });
 
-  test('the brand ROOT rides the fan-out for @omega.js/manager, applied with --save-exact', async () => {
+  test('the brand ROOT rides the fan-out for @omega.js/manager, applied with --save-exact', async (t) => {
     const { brand } = stageBrand();
     jetpack.write(path.join(brand, 'package.json'), JSON.stringify({
       name: 'fixture-brand', private: true, workspaces: ['targets/*'],
       devDependencies: { '@omega.js/manager': '0.4.0', 'some-brand-tool': '^1.0.0' },
     }));
 
-    const { commands } = await withOfflineUpdate(() => runUpdateCommand(brand));
+    const { commands, asked } = await runRegistryUpdate(t, brand);
 
-    assert.deepStrictEqual(commands, ['npm install @omega.js/manager@0.5.0 --save-dev --save-exact'], 'the root pin moves with the family, exactly — and nothing else at the root is touched');
+    assert.deepStrictEqual(commands, ['npm install @omega.js/manager@0.5.0 --save-dev --save-exact'], 'the root pin moves with the family, exactly, and nothing else at the root is touched');
+    assert.deepStrictEqual(asked.map(decodeURIComponent), ['/@omega.js/manager'], 'the registry npm is set to was asked for that one package');
 
     // The targets still fan out exactly as before
     assert.deepStrictEqual(readCalls(brand).map((c) => c.name).sort(), ['backend', 'web']);
   });
 
-  test('--dry-run at the brand root installs nothing for the root pin, and forwards to every target', async () => {
+  test('--dry-run at the brand root installs nothing for the root pin, and forwards to every target', async (t) => {
     const { brand } = stageBrand();
     jetpack.write(path.join(brand, 'package.json'), JSON.stringify({
       name: 'fixture-brand', private: true, workspaces: ['targets/*'],
       devDependencies: { '@omega.js/manager': '0.4.0' },
     }));
 
-    const { commands } = await withOfflineUpdate(() => runUpdateCommand(brand, { 'dry-run': true, dryRun: true }));
+    const { commands } = await runRegistryUpdate(t, brand, { 'dry-run': true, dryRun: true });
 
     assert.deepStrictEqual(commands, [], 'the root leg only reports');
     const calls = readCalls(brand);
@@ -297,14 +299,14 @@ describe('update-command', () => {
     for (const call of calls) assert.deepStrictEqual(call.argv, ['update', '--dry-run']);
   });
 
-  test('a picked run leaves the brand root alone — --target= names targets', async () => {
+  test('a picked run leaves the brand root alone — --target= names targets', async (t) => {
     const { brand } = stageBrand();
     jetpack.write(path.join(brand, 'package.json'), JSON.stringify({
       name: 'fixture-brand', private: true, workspaces: ['targets/*'],
       devDependencies: { '@omega.js/manager': '0.4.0' },
     }));
 
-    const { commands } = await withOfflineUpdate(() => runUpdateCommand(brand, { target: 'web' }));
+    const { commands } = await runRegistryUpdate(t, brand, { target: 'web' });
 
     assert.deepStrictEqual(commands, [], 'nothing ran for the root');
     assert.deepStrictEqual(readCalls(brand).map((c) => c.name), ['web']);
@@ -315,42 +317,39 @@ describe('update-command', () => {
 
     let commands;
     const lines = await captureLines(t, async () => {
-      ({ commands } = await withOfflineUpdate(() => runUpdateCommand(brand), { now: REGISTRY_NOW, packument: MANAGER_PACKUMENT }));
+      ({ commands } = await runRegistryUpdate(t, brand, {}, MANAGER_HELD));
     });
     assert.deepStrictEqual(commands, ['npm install @omega.js/manager@0.55.0 --save-dev --save-exact'], 'the pin moved');
 
     const tail = afterSummary(lines);
     const at = (text) => tail.findIndex((line) => line.includes(text));
     const header = at('By-hand steps since 0.54.1 (2):');
-    const newest = at('  2026-10-01: the update quarantine exempts the family');
-    const older = at('  2026-09-30: the backend and the router have exports maps');
+    const newest = at(`  ${NEWEST}: the update quarantine exempts the family`);
+    const older = at(`  ${OLDER}: the backend and the router have exports maps`);
     const register = at(`Each entry's step is in: ${file}`);
 
     assert.ok(header >= 0, `the block opens after the summary:\n${lines.join('\n')}`);
     assert.ok(header < newest && newest < older && older < register, `entries newest first, then the register path:\n${tail.join('\n')}`);
-    assert.strictEqual(at('2026-09-20'), -1, 'an entry older than the publish day is not due');
+    assert.strictEqual(at(NOT_DUE), -1, 'an entry older than the publish day is not due');
     assert.ok(!tail.some((line) => line.includes('ultimate-jekyll-manager')), 'an undated section is never an entry');
   });
 
   test('a moved pin with no publish time for the old version prints the one line naming the register', async (t) => {
     const { brand, file } = stageManagerBrand();
-    const packument = { ...MANAGER_PACKUMENT, time: { '0.55.0': '2026-10-01T09:00:00.000Z' } };
+    const held = { ...MANAGER_HELD, time: { '0.55.0': day(20) } };
 
-    const lines = await captureLines(t, () => withOfflineUpdate(() => runUpdateCommand(brand), { now: REGISTRY_NOW, packument }));
+    const lines = await captureLines(t, () => runRegistryUpdate(t, brand, {}, held));
 
     const tail = afterSummary(lines);
     assert.ok(tail.some((line) => line.includes(`By-hand steps for every shape OMEGA changed since 0.54.1: ${file}`)), tail.join('\n'));
     assert.ok(!tail.some((line) => line.includes('By-hand steps since')), 'no counted header');
-    assert.ok(!tail.some((line) => /\s{2}2026-\d\d-\d\d: /.test(line)), 'no entry line');
+    assert.ok(!tail.some((line) => /\s{2}\d{4}-\d\d-\d\d: /.test(line)), 'no entry line');
   });
 
   test('--dry-run prints no by-hand block', async (t) => {
     const { brand } = stageManagerBrand();
 
-    const lines = await captureLines(t, () => withOfflineUpdate(
-      () => runUpdateCommand(brand, { 'dry-run': true, dryRun: true }),
-      { now: REGISTRY_NOW, packument: MANAGER_PACKUMENT },
-    ));
+    const lines = await captureLines(t, () => runRegistryUpdate(t, brand, { 'dry-run': true, dryRun: true }, MANAGER_HELD));
 
     assert.ok(!lines.some((line) => line.includes('By-hand steps')), lines.join('\n'));
     assert.ok(!lines.some((line) => line.includes('Each entry\'s step is in')), lines.join('\n'));
@@ -361,7 +360,7 @@ describe('update-command', () => {
 
     let commands;
     const lines = await captureLines(t, async () => {
-      ({ commands } = await withOfflineUpdate(() => runUpdateCommand(brand), { now: REGISTRY_NOW, packument: MANAGER_PACKUMENT }));
+      ({ commands } = await runRegistryUpdate(t, brand, {}, MANAGER_HELD));
     });
 
     assert.deepStrictEqual(commands, [], 'the pin is already current');
@@ -369,12 +368,12 @@ describe('update-command', () => {
   });
 
   test('a moved pin with no due entry in the register prints no by-hand block', async (t) => {
-    const register = '# Breaking changes\n\n## 2026-09-20: an older shape\n\nAn older step.\n\n## ultimate-jekyll-manager → @omega.js/web\n\nThe legacy section.\n';
+    const register = `# Breaking changes\n\n## ${NOT_DUE}: an older shape\n\nAn older step.\n\n## ultimate-jekyll-manager → @omega.js/web\n\nThe legacy section.\n`;
     const { brand } = stageManagerBrand({ register });
 
     let commands;
     const lines = await captureLines(t, async () => {
-      ({ commands } = await withOfflineUpdate(() => runUpdateCommand(brand), { now: REGISTRY_NOW, packument: MANAGER_PACKUMENT }));
+      ({ commands } = await runRegistryUpdate(t, brand, {}, MANAGER_HELD));
     });
 
     assert.deepStrictEqual(commands, ['npm install @omega.js/manager@0.55.0 --save-dev --save-exact'], 'the pin moved');

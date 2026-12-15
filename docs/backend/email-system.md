@@ -38,7 +38,7 @@ How the rows are reached:
 
 - `emailProvider(id)` and `emailProviderForRole(role)` answer a row, or null for an unknown id or role.
 - The provider functions stay in the backend, one file per row at `libraries/email/providers/<id>.js`, gathered by the registry `libraries/email/providers/index.js` (static requires; `providerModule(id)` answers the module and throws for an id with none). `test/email/provider-registry.test.js` pins rows against files and every listed operation against the file's exports.
-- Callers reach a provider through its role, never its name: `Marketing.roleProvider(role)` (`marketing/index.js`) answers the module through the registry, and `Marketing.roleOn(config, role)` is the one role gate (`marketing.<role>.enabled` not false, and the row's `envKey` set). The marketing library and the daily prune read the provider this way; the manager's campaigns and newsletter services find theirs with `emailProviderForRole`, and the env schema's two marketing ask rules read the row ids.
+- Callers reach a provider through its role, never its name: `Marketing.roleProvider(role)` (`marketing/index.js`) answers the module through the registry, and `Marketing.roleOn(config, role, { env })` is the one role gate (`marketing.<role>.enabled` not false, and the row's `envKey` set). The marketing library and the daily prune read the provider this way; the manager's campaigns and newsletter services find theirs with `emailProviderForRole`, and the env schema's two marketing ask rules read the row ids.
 - The role words are the public shape: results, `settings.providers`, `data.providers.*` and config keep `campaigns` and `newsletter`.
 
 ### Shared Preparation (`prepare.js`)
@@ -52,7 +52,7 @@ Both transactional and marketing paths share the same preparation layer:
 | `renderContent({ content, html, trusted }, utmOptions)` | Markdown→HTML via markdown-it, applies UTM link tagging. Raw HTML in `content` is DISABLED unless `trusted` is set — see [Content trust](#content-trust) |
 | `resolveSignoff(signoff)` | The caller's signoff, passed through untouched; none is the team signoff (`{ type: 'team' }`). Nothing is filled from config |
 | `buildCategories(type, brandId, extra)` | Builds categories array: `['transactional', brandId, ...extra]` |
-| `buildUnsubscribeUrl({ email, groupId, template, websiteUrl })` | HMAC-signed one-click unsubscribe URL |
+| `buildUnsubscribeUrl({ email, groupId, template, websiteUrl, env })` | HMAC-signed one-click unsubscribe URL |
 | `buildTemplateData({ brand, subject, ... })` | Deep-merges system defaults with caller data into the template data tree |
 | `render({ brand, template, data, utm })` | Compiles MJML template to email-safe HTML via `renderEmail()` |
 
@@ -142,6 +142,7 @@ After `build()`, `send()` delivers via SendGrid, handles scheduled sends (>71h �
 ### Recurring campaigns (`recurring-campaigns.js`)
 
 - The five recurring campaigns every brand carries have their one definition here, `recurringCampaigns()`, and the frequent cron ensures them through `ensureRecurringCampaigns()`: the rule, the ids, the enforced fields and the schedule are in [marketing-campaigns.md](marketing-campaigns.md#the-built-in-recurring-campaigns).
+- When the cron stores a campaign's end state: [marketing-campaigns.md § Claim/Lease Lifecycle](marketing-campaigns.md#claimlease-lifecycle).
 
 ### Email Validation Pipeline (`validation.js`)
 
@@ -404,7 +405,12 @@ above — and nothing else; the id of each lives in the brand's own config at
 
 Outside extended mode, `Transactional.send()` **records** the email instead of delivering it and returns `{ status: 'captured' }` ([#774](https://github.com/Omega-JS-Stack/omega/issues/774)). The seam sits past `build()` (after the brand, the recipients, the template data and the MJML render, before SendGrid is even required), so a broken template or a config hole fails a test rather than reaching production, and the audit trail and the `admin/email` analytics event (both facts about a DELIVERY) are not written.
 
-**The gate is the mailer's, not the caller's.** `ctx.isTesting() && !TEST_EXTENDED_MODE` is asked in exactly one place (`isCapturing()`), the way the marketing library gates `add`/`sync`/`remove` at the SSOT level. Do not add an `isTesting()` check around a new `send()` call — the seam already covers it. What the seam does NOT cover: a send scheduled past `SEND_AT_LIMIT` is queued to `emails-queue` before the seam is reached (assert it there), and extended mode still sends real mail.
+**The gate is the library's, not the caller's.** `isCapturing(ctx)` (`src/omega/libraries/capture-gate.js`) is the one gate, true on a testing run without `--extended`, read from the instance's [env object](index.md#the-env-object):
+
+- Asked by the libraries: the mailer, the push library ([test-framework.md](test-framework.md#push-notifications-are-captured-too)), the marketing library's `add`/`sync`/`remove`, the newsletter generator and the blog auto-publisher.
+- Asked by a handler for its own outside work: signup's marketing sync, the marketing contact, email-preferences and webhook routes, and the payment transition handlers.
+- Do not add an `isTesting()` check around a new `send()` call: the seam already covers it.
+- Not covered: a send scheduled past `SEND_AT_LIMIT` is queued to `emails-queue` before the seam is reached (assert it there), and extended mode still sends real mail.
 
 **The store is a file:** `<projectDir>/.temp/test-emails.jsonl`, one JSON record per line, beside `test-mode.json` and resolved the same way (the parent of `omega.cwd`). A file rather than a `_test/emails` Firestore collection because a test drives the mailer from three places and only a file serves all three: the emulator's function worker (another process from the test runner, so an in-memory array is impossible), the test-runner process itself, and a plain-node case with no emulator and therefore no Firestore to read. It also needs no rules, no index and no cleanup lane, and `.temp/` is already gitignored. Cross-process appends stay atomic by keeping every record under `PIPE_BUF` (the summary absorbs the trim).
 
@@ -444,7 +450,7 @@ All email tests live under `test/email/`, mirroring the source at `src/omega/lib
 
 Extended tests (`TEST_EXTENDED_MODE`) send real emails to `_test-*@{domain}` addresses. See [test-framework.md](test-framework.md) for the full test framework reference.
 
-The last six are pure plain-node units — no emulator, no providers, no network — but they run in the package's suite like everything else (`npm test -- test/email` in `packages/backend`).
+None of the others reaches a provider. The suites that read or write Firestore (`marketing/consent-gate`, `marketing/prune-per-provider`, the `campaigns/` crons) do it on the emulator, and the rest are plain calls. All run with `npm test -- test/email` in `packages/backend`.
 
 ### Test recipient convention
 
@@ -474,6 +480,7 @@ All extended email tests send to `_test-<purpose>@{domain}` addresses (e.g. `_te
 | Custom disposable domains | `src/omega/libraries/email/data/custom-disposable-domains.json` |
 | Disposable-domain seed/cache contract | `src/omega/libraries/email/disposable-domains.js` |
 | NeverBounce provider | `src/omega/libraries/email/validation-provider-neverbounce.js` |
+| Capture gate (`isCapturing()`) | `src/omega/libraries/capture-gate.js` |
 | Testing-mode capture (the SendGrid stand-in) | `src/test/utils/email-capture.js` |
 | ZeroBounce provider | `src/omega/libraries/email/validation-provider-zerobounce.js` |
 | Validation tests | `test/email/validation/rules.test.js`, `test/email/validation/case-corpus.test.js` |

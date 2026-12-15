@@ -1,17 +1,12 @@
 /**
  * Validate the brand's own classic reCAPTCHA keys.
  *
- * omega-manager only printed a checkmark outside onboarding; this port
- * actually proves the secret: siteverify with a throwaway token answers
- * invalid-input-response when the secret is valid and invalid-input-secret
- * when it isn't. The key's domain list has no read API (classic reCAPTCHA),
- * so domain membership can't be proven — interactive runs open the console
- * and confirm once, stamping config (a confirm nothing can re-check is the
- * one reconcile flag config keeps, #434 — same pattern as the ga-link
- * confirm); non-interactive runs keep the printed guidance.
+ * siteverify with a throwaway token answers invalid-input-response when the
+ * secret is valid and invalid-input-secret when it isn't. The probe is a pure
+ * read, so a dry run probes too.
  *
- * The probe is a pure read (no assessment is created), so dry-run behaves
- * identically to a normal run.
+ * The key's domain list has no read API, so it can't be proven: a terminal run
+ * opens the console and confirms once, stamping config.
  */
 const chalk = require('chalk').default;
 const { openBrowserAndPoll } = require('@omega.js/devkit/flows');
@@ -69,6 +64,7 @@ module.exports = async function ensureSiteKey(context) {
       waitMessage: 'Waiting for the domains to be saved',
       manualOnly: true,
       indent: '        ',
+      env: options.env,
     });
 
     if (result.success) {

@@ -1,24 +1,19 @@
 /**
  * Test: a cart with checkout activity inside its window is not abandoned.
  *
- * Seen in the playground logs: the sweep mailed "Complete your … checkout" at
- * 01:50:28Z, the intent POST followed at 01:52:54Z and the purchase completed at
- * 01:53:35Z. The cart's reminder clock was set ONCE, when the checkout page
- * opened, and nothing ever moved it — so a shopper still working through the
- * checkout was nudged about the cart they were paying for.
+ * The intent route stamps `lastActivityAt` on the cart when a shopper asks for a
+ * provider session. The sweep restarts the current reminder's clock from that touch
+ * instead of mailing someone about the cart they are paying for.
  *
- * The signal is the intent route's own: asking for a provider session is the
- * loudest "I am buying this right now" the backend ever hears, and it stamps
- * `lastActivityAt` on the cart. The sweep restarts the current reminder's clock
- * from that touch instead of mailing.
- *
- * Plain-node: the real cron against the webhook suites' in-memory Firestore
- * stand-in, with the email library RECORDED (it is an external sink).
+ * The real cron on a real instance, over a project of the case's own on the emulator, so the
+ * one cart it finds is the case's. Each reminder runs the real mailer up to the capture.
  */
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const sweep = loadHandler(require.resolve('../../../../dist/omega/events/cron/frequent/abandoned-carts.js'));
 const { REMINDER_DELAYS, COLLECTION } = require('../../../../dist/omega/libraries/abandoned-cart-config.js');
-const { buildAdmin, CONFIG } = require('../../../lib/_webhook-harness.js');
+const { CONFIG } = require('../../../lib/_webhook-harness.js');
+const { ownFirestore } = require('../../../lib/_own-firestore.js');
+const { ownMailer } = require('../../../lib/_own-omega.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -45,36 +40,24 @@ function dueCart(extra) {
  * Run the real sweep over one seeded cart
  *
  * @param {object} cart - The payments-carts document
- * @returns {Promise<{ store: Map, logs: string[], sent: object[] }>}
+ * @returns {Promise<{ swept: object, logs: string[], sent: object[] }>} `swept` is the cart as the sweep left it
  */
 async function runSweep(cart) {
-  const { admin, store } = buildAdmin({
-    seed: {
+  const { admin, read } = await ownFirestore({
+    docs: {
       [`${COLLECTION}/${UID}`]: cart,
       [`users/${UID}`]: { auth: { uid: UID, email: 'shopper@test.dev' }, subscription: { product: { id: 'basic' }, status: 'active' } },
     },
     authUids: [UID],
   });
 
-  const logs = [];
-  const sent = [];
-  const omega = {
-    config: { ...CONFIG, brand: { name: 'Test Brand' } },
-    project: { websiteUrl: 'https://test.dev' },
-    firebase: { admin },
-  };
-  const ctx = {
-    omega,
-    email: { send: async (payload) => { sent.push(payload); return { status: 'sent' }; } },
-    isTesting: () => true,
-    log: (...args) => logs.push(args.join(' ')),
-    warn: (...args) => logs.push(args.join(' ')),
-    error: (...args) => logs.push(args.join(' ')),
-  };
+  const { omega, ctx, logs, sent, statuses } = ownMailer({ config: CONFIG, admin });
 
   await sweep({ omega, ctx, context: {} });
 
-  return { store, logs, sent };
+  assert.ok((await statuses()).every((status) => status === 'captured'), `every reminder is built and rendered whole: ${logs.join(' | ')}`);
+
+  return { swept: await read(`${COLLECTION}/${UID}`), logs, sent };
 }
 
 describe('Abandoned-cart sweep: checkout activity inside the window defers the reminder', () => {
@@ -83,11 +66,9 @@ describe('Abandoned-cart sweep: checkout activity inside the window defers the r
 
     // The shopper asked for a session a minute ago and is at the provider's
     // page right now, which is exactly the state that got mailed.
-    const { store, sent, logs } = await runSweep(dueCart({ lastActivityAt: nowUNIX - 60 }));
+    const { swept: cart, sent, logs } = await runSweep(dueCart({ lastActivityAt: nowUNIX - 60 }));
 
     assert.strictEqual(sent.length, 0, `A shopper mid-checkout owes no nudge, got ${sent.length}: ${logs.join(' | ')}`);
-
-    const cart = store.get(`${COLLECTION}/${UID}`);
 
     assert.strictEqual(cart.status, 'pending', 'The cart is still open: deferring is not completing it');
     assert.strictEqual(cart.reminderIndex, 0, 'And it did not spend a reminder it never sent');

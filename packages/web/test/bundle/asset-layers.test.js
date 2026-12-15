@@ -1,16 +1,11 @@
 /**
- * Asset-pipeline invariants over LAYER ROOTS (site → theme(s) → core): page
- * modules layered via esbuild boot stubs, ESM + code splitting (@omega.js/client
- * and the boot runtime in ONE shared chunk — the cross-bundle singleton),
- * the real UJM main bundle (core runtime + dynamic theme import via
- * __theme__), the real @omega.js/client via the @omega.js/client alias (subpaths
- * included), layered sass through omega:theme, dev-mode stable names, and the
- * PurgeCSS pass.
+ * Asset-pipeline invariants over LAYER ROOTS (site → theme(s) → core), on the real
+ * core bundle and the real @omega.js/client. Code splitting puts the client and
+ * the boot runtime in ONE shared chunk, the cross-bundle singleton.
  *
- * The rule page and layout assets follow: EVERY layer that ships a file
- * for a key is built and loads, in layer order, JS and CSS alike. The one
- * replace-with-extend lane is the site-wide main bundle — `omega:main` on both
- * sides.
+ * The rule page and layout assets follow: EVERY layer that ships a file for a key
+ * is built and loads, in layer order, JS and CSS alike. The one
+ * replace-with-extend lane is the site-wide main bundle, `omega:main`.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -61,11 +56,9 @@ function readGraph(manifestUrl) {
     if (!fs.existsSync(file)) return;
     const content = fs.readFileSync(file, 'utf8');
     seen.set(file, content);
-    // Shared chunks (chunk-HASH) AND dynamic-import chunks (_theme-HASH,
-    // dev-HASH, ...). An entry names them through the `chunks/` dir; a chunk
-    // names its PEERS by bare relative path ("./chunk-HASH.js"), and a module
-    // shared by two entries lives exactly there — miss it and the graph reads
-    // as if the shared code vanished.
+    // Shared chunks AND dynamic-import chunks. An entry names them through the
+    // `chunks/` dir; a chunk names its PEERS by bare relative path
+    // ("./chunk-HASH.js"). Miss that form and shared code reads as vanished.
     for (const m of content.matchAll(/["']((?:[^"']*chunks\/|\.\/)[\w.-]+-[A-Z0-9]+\.js)["']/g)) {
       visit(path.resolve(path.dirname(file), m[1]));
     }

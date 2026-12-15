@@ -1,18 +1,9 @@
 /**
- * `editorial` template — magazine-style with masthead, drop-cap intro,
- * numbered sections, alternating image layout, pull-quotes, plain signoff.
+ * `editorial` template: magazine-style with a dark masthead, drop-cap intro,
+ * numbered sections, alternating image layout, pull-quotes and a plain signoff.
  *
- * The shell handles cross-cutting concerns (top/end sponsorships, citations,
- * footer with CAN-SPAM address) automatically. This file only owns the
- * editorial identity:
- *
- *   - Dark masthead with oversized wordmark + issue line + serif tagline
- *   - Cover headline ("In this issue" eyebrow + giant subject)
- *   - Drop-cap intro
- *   - Numbered section layout with alternating image/numeral columns
- *   - Pull-quote per section
- *   - Optional inline 'middle' sponsorships between sections
- *   - Plain italic-serif sign-off on white
+ * The shell renders the top/end sponsorships, the citations and the footer with the
+ * CAN-SPAM address; the 'middle' sponsorships are this file's to place.
  */
 const {
   shell,
@@ -49,11 +40,9 @@ function build({ structure, imagePaths, theme: themeIn, brandName, brandUrl, bra
   const WHITE = '#ffffff';
   const issue = issueLine({ now });
 
-  // Section rendering — sections NEVER render their own trailing divider.
-  // The build orchestrator inserts dividers BETWEEN blocks below, so we have
-  // exactly one separator between any two adjacent blocks and zero stacking.
-  // Sections array is optional — a structure with no sections renders just
-  // masthead + cover + intro + signoff + footer.
+  // Sections NEVER render their own trailing divider: the dividers go BETWEEN blocks
+  // below, so any two adjacent blocks have exactly one. The sections array is
+  // optional.
   const safeSections = Array.isArray(structure.sections) ? structure.sections : [];
   const sectionBlocks = safeSections.map((section, i) =>
     editorialSection({

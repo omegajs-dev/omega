@@ -5,10 +5,10 @@
  * imports or holds, each `expect` check its `node:assert/strict` call. A
  * new-shape file taking `expect` from a door gets the checks pass alone. A file
  * it cannot convert safely is left byte for byte and listed with the reason.
- * Prints `converted <path> (<n> cases)` (`cases built in a loop` in place of
- * the count when a loop builds them) or `left <path>:<line> <why>` per file,
- * `note <path>:<line> <what>` to check, and `hand <path>:<line> <why>` for each
- * check an in-app suite keeps in its run until a hand lifts it.
+ * Prints `converted <path> (<n> cases)` (`cases built in code` in place of the
+ * count when a loop, a callback or a helper makes them) or `left <path>:<line> <why>` per
+ * file, `note <path>:<line> <what>` to check, and `hand <path>:<line> <why>` for
+ * each check an in-app suite keeps in its run until a hand lifts it.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -39,7 +39,7 @@ const CASE_KEYS = ['name', 'run', 'skip', 'timeout', 'auth'];
 
 /**
  * One file's text in the new shape and its case count: `{ text, cases, notes }`, its `cases` null
- * when a loop builds the cases. Answers null, converting nothing, for a file that is neither a
+ * when a loop, a callback or a helper builds the cases. Answers null, converting nothing, for a file that is neither a
  * `defineCases` suite nor takes `expect` from a door.
  */
 function convertText(text, file) {
@@ -499,7 +499,7 @@ function convertFolder(folder, { cwd = process.cwd() } = {}) {
       const result = convertText(fs.readFileSync(file, 'utf8'), file);
       if (!result) continue;
       fs.writeFileSync(file, result.text);
-      const count = result.cases === null ? 'cases built in a loop' : `${result.cases} case${result.cases === 1 ? '' : 's'}`;
+      const count = result.cases === null ? 'cases built in code' : `${result.cases} case${result.cases === 1 ? '' : 's'}`;
       lines.push(`converted ${rel} (${count})`);
       for (const note of [...result.notes].sort((a, b) => a.line - b.line)) lines.push(`note ${rel}:${note.line} ${note.message}`);
       for (const hand of result.hands || []) lines.push(`hand ${rel}:${hand.line} ${hand.why}`);

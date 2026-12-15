@@ -9,6 +9,9 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, start, alive, pidIn, writeTree, verbEnv, askUntilEnded, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
 
+// The started verb inherits it: no real `claude` or `gh`, and no real ~/.omega
+require('../../lib/machine-floor.js');
+
 const MANAGER = path.resolve(__dirname, '..', '..', '..');
 
 // The dev command on the brand it starts in, with nothing of the machine's read or built.

@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 // Before the source loads: no real npm install, dev stack or GitHub call
-const { folder, quietly, pluginInstalled } = require('../lib/onboard-seams.js');
+const { folder, quietly } = require('../lib/onboard-seams.js');
 // The machine registry is per-machine state: this file's fixtures record into a temp home.
 require('@omega.js/devkit/test/temp-home');
 
@@ -21,8 +21,6 @@ const { runOnboard } = require('../../src/onboard.js');
 const { stageTemplate } = require('../lib/brand-template.js');
 const { install } = require('../lib/brand-install.js');
 const { toolProbe } = require('../lib/tool-probe.js');
-
-pluginInstalled();
 
 const BIN = path.join(__dirname, '..', '..', 'bin', 'omega');
 const FIELDS = ['brand', 'brandRoot', 'inTarget', 'missing', 'next', 'state', 'targets'];

@@ -1,60 +1,40 @@
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
-require('../lib/setup.js');
-const { createOmega, clearStorage, disposeOmega } = require('../lib/helpers.js');
-
-const beforeEachHook = clearStorage;
+const { describe, test, before, casePage } = require('../lib/door.js');
 
 let doc;
 let verts;
 
 /**
- * Run the frame document's own inline script against a stub frame environment
- * (node carries no DOM) and return every postMessage the frame made.
+ * Put a vert document in a 300x250 frame of a page, as the host does.
  * @param {string} html - a rendered vert document
- * @param {object} box - { rootHeight, cardHeight } the frame measures
- * @returns {Array<{ message: object, origin: string }>} posted messages
+ * @returns {Promise<{posted: object[], root: number, card: number}>} every message the
+ *   page heard from it by the next frame drawn, and the heights of its root and its card
  */
-function runFrameScript(html, box) {
-  const source = html.slice(html.indexOf('<script>') + '<script>'.length, html.indexOf('</script>'));
-  const posted = [];
-  const listeners = {};
-
-  const card = {
-    getBoundingClientRect: () => ({ height: box.cardHeight }),
-    addEventListener: () => {},
-  };
-  const frameDocument = {
-    documentElement: { scrollHeight: box.rootHeight, scrollWidth: 300 },
-    getElementById: (id) => (id === 'omega-vert' ? card : null),
-  };
-  const frameWindow = {
-    parent: { postMessage: (message, origin) => posted.push({ message, origin }) },
-    addEventListener: (name, handler) => { listeners[name] = handler; },
-    ResizeObserver: null,
-  };
-
-  new Function('window', 'document', source)(frameWindow, frameDocument);
-  listeners.load();
-
-  return posted;
+async function framed(html) {
+  const { call } = await casePage();
+  return call(async (loaded, srcdoc) => {
+    const posted = [];
+    window.addEventListener('message', ({ data }) => posted.push(data));
+    const $frame = Object.assign(document.createElement('iframe'), { srcdoc, width: 300, height: 250 });
+    await new Promise((resolve) => {
+      $frame.addEventListener('load', resolve);
+      document.body.append($frame);
+    });
+    await new Promise((resolve) => { requestAnimationFrame(() => setTimeout(resolve, 0)); });
+    const { documentElement: $root } = $frame.contentDocument;
+    return { posted, root: $root.scrollHeight, card: $root.querySelector('#omega-vert').getBoundingClientRect().height };
+  }, html);
 }
 
 describe('vert-document', () => {
-  before(() => createOmega());
-  after(() => disposeOmega());
-
   {
-    let beforeHookRun;
-    const beforeHook = () => (beforeHookRun ||= Promise.resolve().then(() => (async () => {
+    before(async () => {
       doc = await import('../../src/modules/vert-document.js');
-      // the px table lives with the host module — the ceiling is read, never copied
+      // the px table lives with the host module: the ceiling is read, never copied
       verts = await import('../../src/modules/verts.js');
-    })()));
+    });
 
     test('Vert Document Renderer > the document shell > renders a complete, self-contained, noindex document', async () => {
-      await beforeHook();
-      await beforeEachHook();
       const html = doc.renderVertDocument({ title: 'A Vert', href: 'https://verts.example/r?id=a' });
 
       assert.ok(html.startsWith('<!DOCTYPE html>'));
@@ -66,8 +46,6 @@ describe('vert-document', () => {
     });
 
     test('Vert Document Renderer > the document shell > paints NOTHING outside the card: transparent root, a themed canvas in every branch', async () => {
-      await beforeHook();
-      await beforeEachHook();
       // Only the card may paint. The canvas underneath it is what the browser
       // falls back to when it rasterizes the frame without that transparency
       // (first paint, a re-raster on scroll or zoom) — untold, it is light-mode
@@ -96,8 +74,6 @@ describe('vert-document', () => {
     });
 
     test('Vert Document Renderer > the document shell > speaks the fixed postMessage vocabulary at the given target origin', async () => {
-      await beforeHook();
-      await beforeEachHook();
       const html = doc.renderVertDocument({ id: 'a1', targetOrigin: 'https://site.example' });
 
       assert.ok(html.includes(doc.MESSAGE_DIMENSIONS), 'reports dimensions');
@@ -109,38 +85,10 @@ describe('vert-document', () => {
     });
 
     test('Vert Document Renderer > the document shell > falls back to a wildcard target origin when the parent is unknown', async () => {
-      await beforeHook();
-      await beforeEachHook();
       assert.ok(doc.renderVertDocument({}).includes('var TARGET_ORIGIN = "*";'));
     });
 
-    test('Vert Document Renderer > the document shell > reports the CARD box, so a frame sized to the slot preset still shrinks', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      // The frame arrives at the preset (250) and the card is content-sized
-      // (126): the root element can never measure shorter than the frame, so a
-      // documentElement report would pin the host at the preset forever
-      const html = doc.renderVertDocument({ id: 'a1', height: 250, targetOrigin: 'https://site.example' });
-      const posted = runFrameScript(html, { rootHeight: 250, cardHeight: 126 });
-
-      assert.ok(posted.length >= 1, 'the load handler reported');
-      assert.strictEqual(posted[0].message.type, doc.MESSAGE_DIMENSIONS);
-      assert.strictEqual(posted[0].message.height, 126, 'the card box IS the reported height');
-      assert.strictEqual(posted[0].origin, 'https://site.example');
-    });
-
-    test('Vert Document Renderer > the document shell > rounds a fractional card box UP, never cropping the last pixel row', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      const html = doc.renderVertDocument({ height: 250 });
-      const posted = runFrameScript(html, { rootHeight: 250, cardHeight: 125.4 });
-
-      assert.strictEqual(posted[0].message.height, 126);
-    });
-
     test('Vert Document Renderer > the document shell > carries the theme as literal colour pairs, both modes either way', async () => {
-      await beforeHook();
-      await beforeEachHook();
       const dark = doc.renderVertDocument({ theme: 'dark' });
       const unthemed = doc.renderVertDocument({});
 
@@ -151,8 +99,6 @@ describe('vert-document', () => {
     });
 
     test('Vert Document Renderer > the media row > lays out thumb, copy, hairline, label, and cta', async () => {
-      await beforeHook();
-      await beforeEachHook();
       const html = doc.renderVertDocument({
         title: 'Rakuten',
         description: 'Cash back at 3,500 stores.',
@@ -171,14 +117,10 @@ describe('vert-document', () => {
     });
 
     test('Vert Document Renderer > the media row > labels a vert with no label of its own plainly Sponsored', async () => {
-      await beforeHook();
-      await beforeEachHook();
       assert.ok(doc.renderVertDocument({ title: 'A' }).includes('<span class="omega-vert-label">Sponsored</span>'));
     });
 
     test('Vert Document Renderer > the media row > renders an http image as the thumbnail, and nothing when there is none', async () => {
-      await beforeHook();
-      await beforeEachHook();
       const withImage = doc.renderVertDocument({ imageUrl: 'https://cdn.example/a.png' });
       const without = doc.renderVertDocument({ title: 'No image' });
 
@@ -189,16 +131,12 @@ describe('vert-document', () => {
     });
 
     test('Vert Document Renderer > the media row > takes trusted markup for the promo thumbnail slot only', async () => {
-      await beforeHook();
-      await beforeEachHook();
       const html = doc.renderVertDocument({ imageMarkup: '<svg class="omega-vert-image"></svg>' });
 
       assert.ok(html.includes('<span class="omega-vert-thumb"><svg class="omega-vert-image"></svg></span>'));
     });
 
     test('Vert Document Renderer > the media row > is content-sized: the slot height is never baked into the card', async () => {
-      await beforeHook();
-      await beforeEachHook();
       const html = doc.renderVertDocument({ title: 'A', height: 250, width: 300 });
 
       assert.ok(!html.includes('height: 250px'), 'the reserved height is a ceiling the host applies, not a card height');
@@ -206,8 +144,6 @@ describe('vert-document', () => {
     });
 
     test('Vert Document Renderer > the media row > tightens the row in a short or narrow slot instead of wrapping tall', async () => {
-      await beforeHook();
-      await beforeEachHook();
       const short = doc.renderVertDocument({ title: 'A', description: 'A pitch line.', height: 90 });
       const narrow = doc.renderVertDocument({ title: 'A', description: 'A pitch line.', width: 320, height: 250 });
       const roomy = doc.renderVertDocument({ title: 'A', description: 'A pitch line.', height: 250 });
@@ -220,8 +156,6 @@ describe('vert-document', () => {
     });
 
     test('Vert Document Renderer > the media row > budgets the compact card UNDER the leaderboard ceiling, so nothing crops', async () => {
-      await beforeHook();
-      await beforeEachHook();
       // The leaderboard preset is the shortest slot in the px table, so the
       // compact card must fit inside it: the ceiling clamp would otherwise eat
       // the card's bottom border. Every term below is read back out of the
@@ -243,16 +177,12 @@ describe('vert-document', () => {
     });
 
     test('Vert Document Renderer > the media row > stacks a skyscraper-shaped slot vertically', async () => {
-      await beforeHook();
-      await beforeEachHook();
       const sky = doc.renderVertDocument({ title: 'A', width: 200, height: 600 });
 
       assert.ok(sky.includes('flex-direction: column;'), 'the row becomes a stack');
     });
 
     test('Vert Document Renderer > click destination utm > tags a bare destination with the full vert utm set', async () => {
-      await beforeHook();
-      await beforeEachHook();
       const tagged = new URL(doc.applyVertUtm('https://omegajs.dev', {
         source: 'site.example',
         medium: doc.UTM_MEDIUM,
@@ -269,8 +199,6 @@ describe('vert-document', () => {
     });
 
     test('Vert Document Renderer > click destination utm > leaves the advertiser own tagging untouched and never double-appends', async () => {
-      await beforeHook();
-      await beforeEachHook();
       const href = 'https://shop.example/p?ref=house&utm_source=partner&utm_campaign=spring';
       const tagged = new URL(doc.applyVertUtm(href, {
         source: 'site.example',
@@ -286,8 +214,6 @@ describe('vert-document', () => {
     });
 
     test('Vert Document Renderer > click destination utm > skips empty params and returns anything unusable untouched', async () => {
-      await beforeHook();
-      await beforeEachHook();
       const noSource = new URL(doc.applyVertUtm('https://shop.example/p', { medium: doc.UTM_MEDIUM, campaign: 'vert-a' }));
 
       assert.strictEqual(noSource.searchParams.get('utm_source'), null, 'an unknown host adds no source');
@@ -299,8 +225,6 @@ describe('vert-document', () => {
     });
 
     test('Vert Document Renderer > accent + escaping > defaults to the neutral ink accent and takes an accent pair', async () => {
-      await beforeHook();
-      await beforeEachHook();
       const plain = doc.renderVertDocument({ title: 'A' });
       const indigo = doc.renderVertDocument({ title: 'A', accent: doc.OMEGA_ACCENT });
 
@@ -311,8 +235,6 @@ describe('vert-document', () => {
     });
 
     test('Vert Document Renderer > accent + escaping > escapes every field that comes from vert data', async () => {
-      await beforeHook();
-      await beforeEachHook();
       const html = doc.renderVertDocument({
         title: '<script>alert("xss")</script>',
         description: '"><img src=x onerror=alert(1)>',
@@ -329,6 +251,30 @@ describe('vert-document', () => {
       assert.ok(html.includes('&lt;i&gt;'));
       assert.ok(html.includes('src="https://cdn.example/a.png&quot;&gt;&lt;script&gt;"'));
       assert.ok(html.includes('href="https://verts.example/r?a=1&amp;b=2&quot;&gt;&lt;script&gt;"'));
+    });
+
+    test('Vert Document Renderer > the document shell > reports the CARD box, so a frame sized to the slot preset still shrinks, to its target origin alone', async () => {
+      // The frame arrives at the preset (250) and the card is content-sized: the
+      // root element can never measure shorter than the frame, so a
+      // documentElement report would pin the host at the preset forever
+      const vert = { id: 'a1', title: 'A vert', button: 'Go', height: 250 };
+      const { posted, root, card } = await framed(doc.renderVertDocument({ ...vert, targetOrigin: 'https://brand.test' }));
+
+      assert.ok(posted.length >= 1, 'the load handler reported');
+      assert.deepStrictEqual([posted[0].type, posted[0].id], [doc.MESSAGE_DIMENSIONS, 'a1']);
+      assert.strictEqual(posted[0].height, Math.ceil(card), 'the card box IS the reported height');
+      assert.deepStrictEqual([root, card < 250], [250, true], 'and shorter than the root it sits in');
+
+      const elsewhere = await framed(doc.renderVertDocument({ ...vert, targetOrigin: 'https://site.example' }));
+      assert.deepStrictEqual(elsewhere.posted, [], 'a host of another origin hears nothing');
+    });
+
+    test('Vert Document Renderer > the document shell > rounds a fractional card box UP, never cropping the last pixel row', async () => {
+      const html = doc.renderVertDocument({ height: 250 }).replace('</style>', '.omega-vert { height: 125.4px; }</style>');
+      const { posted, card } = await framed(html);
+
+      assert.ok(card > 125 && card < 126, `the card measures a fraction: ${card}`);
+      assert.strictEqual(posted[0].height, 126);
     });
   }
 });

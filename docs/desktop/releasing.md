@@ -84,10 +84,7 @@ npm i @omega.js/desktop --save-dev
 npx omega build
 ```
 
-Every verb runs `ensureTarget()` first ([#675](https://github.com/Omega-JS-Stack/omega/issues/675)):
-1. Ensures peer deps (`gulp`, `electron`, `electron-builder`) are installed.
-2. Writes @omega.js/desktop's `projectScripts` into your `package.json` (`start`, `build`, `release`, `test`).
-3. Copies framework defaults (config, builder yml, hooks, scaffold src/, build/) — merging `.env` and `.gitignore` so user customizations are preserved.
+- Every verb runs `ensureTarget()` first, the local scaffold: [index.md § What `ensureTarget()` guarantees](index.md#what-ensuretarget-guarantees).
 
 `npx omega deploy` adds the network half as a precheck (`--no-secrets` opts out):
 

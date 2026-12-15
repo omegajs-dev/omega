@@ -5,9 +5,12 @@
 const path = require('path');
 const fs = require('fs');
 const assert = require('node:assert/strict');
-const { describe, test, withEnv } = require('@omega.js/desktop/test');
+const { describe, test, mkTmp, ownEnv, applyEnv, withEnv } = require('@omega.js/desktop/test');
 
 const signWindows = require(path.join(__dirname, '..', '..', '..', 'dist', 'commands', 'sign-windows.js'));
+
+// For the whole file: the process names no runner home, as on a machine that is no box.
+applyEnv(['OMEGA_RUNNER_HOME']);
 
 describe('sign-windows: signtool command construction + retry policy', () => {
   test('this suite can never sign for real: every call that reaches signtool injects its exec', () => {
@@ -41,34 +44,54 @@ describe('sign-windows: signtool command construction + retry policy', () => {
     const jetpack = require('fs-jetpack');
     const signer = require(path.join(__dirname, '..', '..', '..', 'dist', 'commands', 'sign-windows.js'));
 
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-sign-home-'));
+    const scratch = mkTmp('omega-sign-home-');
     const realish = path.join(os.homedir(), `omega-runner-fake-${process.pid}`);
     try {
       // Pure half: the decision, with the home coming from the passed env and
-      // the "is this a test" answer coming from process.env, always.
-      withEnv({ OMEGA_ENVIRONMENT: 'testing' }, () => {
-        assert.strictEqual(signer.boxLogTarget({ OMEGA_RUNNER_HOME: scratch }, 'darwin'), path.join(scratch, 'logs', 'runner.log'));
-        assert.strictEqual(signer.boxLogTarget({ OMEGA_RUNNER_HOME: realish }, 'darwin'), null);
-        assert.strictEqual(signer.boxLogTarget({}, 'darwin'), null);                    // no box home off Windows
-      });
-      withEnv({ OMEGA_ENVIRONMENT: 'production' }, () => {                             // the box itself
-        assert.strictEqual(signer.boxLogTarget({ OMEGA_RUNNER_HOME: realish }, 'darwin'), path.join(realish, 'logs', 'runner.log'));
+      // the "is this a test" answer from the process, which no `env` can change.
+      const production = { OMEGA_ENVIRONMENT: 'production' };
+      assert.strictEqual(signer.boxLogTarget({ env: { ...production, OMEGA_RUNNER_HOME: scratch } }), path.join(scratch, 'logs', 'runner.log'));
+      assert.strictEqual(signer.boxLogTarget({ env: { ...production, OMEGA_RUNNER_HOME: realish } }), null);
+      // Fallback: only the process itself can say it is no test run, the box's own answer.
+      withEnv(production, () => {
+        assert.strictEqual(signer.boxLogTarget({ env: { OMEGA_RUNNER_HOME: realish } }), path.join(realish, 'logs', 'runner.log'));
       });
 
       // And the command itself: pointed at a real home from a test run, it
       // leaves no runner.log behind (it refuses --smoke off Windows).
-      await withEnv({ OMEGA_ENVIRONMENT: 'testing', OMEGA_RUNNER_HOME: realish }, async () => {
-        let threw;
-        try {
-          await signer({ smoke: true });
-        } catch (e) { threw = e; }
-        assert.notStrictEqual(threw, undefined);
-        assert.strictEqual(jetpack.exists(path.join(realish, 'logs', 'runner.log')), false);
-      });
+      let threw;
+      try {
+        await signer({ smoke: true, env: ownEnv({ OMEGA_RUNNER_HOME: realish }) });
+      } catch (e) { threw = e; }
+      assert.notStrictEqual(threw, undefined);
+      assert.strictEqual(jetpack.exists(path.join(realish, 'logs', 'runner.log')), false);
     } finally {
-      jetpack.remove(scratch);
       jetpack.remove(realish);
     }
+  });
+
+  // A Windows machine is the box itself, so there the default home answers (sign-events.test.js).
+  const onWindows = process.platform === 'win32' && 'a Windows machine has a default runner home';
+  test('off Windows an env that names no runner home has no box log', { skip: onWindows }, () => {
+    assert.strictEqual(signWindows.boxLogTarget({ env: {} }), null);
+  });
+
+  test('the job-start event carries the options a run was given and never its env', async () => {
+    // The event log outlives the job on the box, so the PIN an `env` holds must not reach it.
+    const scratch = mkTmp('omega-sign-job-start-');
+    const log = path.join(scratch, 'events', 'omega-signing.log');
+    const missing = path.join(scratch, 'never-built');
+    const env = ownEnv({ OMEGA_SIGN_LOG: log, OMEGA_RUNNER_HOME: scratch, WIN_CSC_KEY_PASSWORD: 'the-token-pin' });
+
+    await assert.rejects(() => signWindows({ _: ['sign-windows'], in: missing, env }), /Input directory does not exist/);
+
+    const written = fs.readFileSync(log, 'utf8');
+    const [start] = written.trim().split('\n').map((line) => JSON.parse(line));
+    assert.strictEqual(start.event, 'job-start');
+    // Names first: comparing the options whole would print a leaked env
+    assert.deepStrictEqual(Object.keys(start.options), ['in']);
+    assert.strictEqual(start.options.in, missing);
+    assert.ok(!written.includes('the-token-pin'), 'the PIN is in the event log');
   });
 
   test('a 40-hex value is a thumbprint, a path is not', () => {
@@ -129,16 +152,16 @@ describe('sign-windows: signtool command construction + retry policy', () => {
     // Windows runs the same kind of proof (`signtool verify /pa`) and says so in
     // the same shape. Driven through the injected signtool: the ORDER (sign,
     // then verify, THEN the line) is what makes the line true.
-    const os = require('os');
     const jetpack = require('fs-jetpack');
 
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-sign-proof-'));
+    const tmp = mkTmp('omega-sign-proof-');
     const inDir = path.join(tmp, 'release');
     const outDir = path.join(inDir, 'signed');
     const target = path.join(inDir, 'App-windows.msi');
     // .msi on purpose: it needs no latest.yml, so the loop is the whole test.
     jetpack.write(target, 'unsigned bytes');
 
+    const eventLog = path.join(tmp, 'omega-signing.log');
     const commands = [];
     const lines = [];
     const fakeLogger = {
@@ -147,15 +170,12 @@ describe('sign-windows: signtool command construction + retry policy', () => {
       error: (m) => lines.push(String(m)),
     };
 
-    try {
-      // Thumbprint mode with no PIN: SafeNet owns it, so no console-lock check.
-      await withEnv({ WIN_EV_TOKEN_PATH: 'f'.repeat(40), WIN_CSC_KEY_PASSWORD: undefined }, () => signWindows.signWithSigntool([target], inDir, outDir, {
-        exec:   (cmd) => { commands.push(cmd); return Promise.resolve('Successfully signed'); },
-        logger: fakeLogger,
-      }));
-    } finally {
-      jetpack.remove(tmp);
-    }
+    // Thumbprint mode with no PIN: SafeNet owns it, so no console-lock check.
+    await signWindows.signWithSigntool([target], inDir, outDir, {
+      exec:   (cmd) => { commands.push(cmd); return Promise.resolve('Successfully signed'); },
+      logger: fakeLogger,
+      env:    ownEnv({ WIN_EV_TOKEN_PATH: 'f'.repeat(40), WIN_CSC_KEY_PASSWORD: undefined, OMEGA_SIGN_LOG: eventLog }),
+    });
 
     assert.strictEqual(commands.length, 2);
     assert.ok(commands[0].includes(' sign /sha1 '), `expected ${JSON.stringify(commands[0])} to include ${JSON.stringify(' sign /sha1 ')}`);
@@ -165,12 +185,15 @@ describe('sign-windows: signtool command construction + retry policy', () => {
     assert.strictEqual(lines[lines.length - 1], 'Signed and verified: signtool verify /pa accepts App-windows.msi.');
     // A line claiming only a signature would leave the check unsaid.
     assert.strictEqual(lines.some((line) => line.includes('Signed: ')), false);
+    // The whole trail, the retry wrapper's line included, is in the log the env names.
+    const events = fs.readFileSync(eventLog, 'utf8').trim().split('\n').map((line) => JSON.parse(line).event);
+    assert.deepStrictEqual(events, ['sign-start', 'sign-attempt', 'sign-done']);
   });
 
   test('WIN_EV_TOKEN_PATH is the ONE cert-reference key: WIN_CSC_LINK is not read', () => {
     let threw;
     try {
-      signWindows.resolveSigntoolEnv({ WIN_CSC_LINK: 'C:\\certs\\ev.pfx', WIN_CSC_KEY_PASSWORD: 'hunter2' });
+      signWindows.resolveSigntoolEnv({ env: { WIN_CSC_LINK: 'C:\\certs\\ev.pfx', WIN_CSC_KEY_PASSWORD: 'hunter2' } });
     } catch (e) { threw = e; }
 
     assert.notStrictEqual(threw, undefined);
@@ -179,15 +202,17 @@ describe('sign-windows: signtool command construction + retry policy', () => {
   });
 
   test('signtool path + timestamp url come from env with documented defaults', () => {
-    const bare = signWindows.resolveSigntoolEnv({ WIN_EV_TOKEN_PATH: 'f'.repeat(40) });
+    const bare = signWindows.resolveSigntoolEnv({ env: { WIN_EV_TOKEN_PATH: 'f'.repeat(40) } });
     assert.strictEqual(bare.signtool, 'signtool');
     assert.strictEqual(bare.timestampUrl, 'http://timestamp.sectigo.com');
     assert.strictEqual(bare.useThumbprint, true);
 
     const set = signWindows.resolveSigntoolEnv({
-      WIN_EV_TOKEN_PATH: 'f'.repeat(40),
-      SIGNTOOL_PATH:     'C:\\sdk\\signtool.exe',
-      WIN_TIMESTAMP_URL: 'http://timestamp.digicert.com',
+      env: {
+        WIN_EV_TOKEN_PATH: 'f'.repeat(40),
+        SIGNTOOL_PATH:     'C:\\sdk\\signtool.exe',
+        WIN_TIMESTAMP_URL: 'http://timestamp.digicert.com',
+      },
     });
     assert.strictEqual(set.signtool, 'C:\\sdk\\signtool.exe');
     assert.strictEqual(set.timestampUrl, 'http://timestamp.digicert.com');
@@ -196,13 +221,13 @@ describe('sign-windows: signtool command construction + retry policy', () => {
   test('a .pfx without WIN_CSC_KEY_PASSWORD refuses; a thumbprint without one is fine', () => {
     let threw;
     try {
-      signWindows.resolveSigntoolEnv({ WIN_EV_TOKEN_PATH: 'C:\\certs\\ev.pfx' });
+      signWindows.resolveSigntoolEnv({ env: { WIN_EV_TOKEN_PATH: 'C:\\certs\\ev.pfx' } });
     } catch (e) { threw = e; }
     assert.notStrictEqual(threw, undefined);
     assert.match(threw.message, /WIN_CSC_KEY_PASSWORD/);
 
     // Thumbprint mode: SafeNet owns the PIN, so no password is required here.
-    assert.strictEqual(signWindows.resolveSigntoolEnv({ WIN_EV_TOKEN_PATH: 'f'.repeat(40) }).password, undefined);
+    assert.strictEqual(signWindows.resolveSigntoolEnv({ env: { WIN_EV_TOKEN_PATH: 'f'.repeat(40) } }).password, undefined);
   });
 
   test('a timestamp-server failure is retried three times, then throws', async () => {

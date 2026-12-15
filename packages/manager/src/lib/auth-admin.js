@@ -1,16 +1,10 @@
 /**
- * Firebase Auth admin client over the Identity Toolkit REST API — the
- * non-interactive replacement for omega-manager's firebase-admin
- * `getAuth(brandId)`. Authenticates with the brand's own service account
- * (.omega/secrets/service-account.json, provisioned by the firebase
- * service) via the shared google-token provider; custom tokens are signed
- * locally with the shared jwt helper, so there is no SDK dependency.
- * Shared by the account service (required accounts) and the migrations
- * service (orphaned-doc detection + creation-time reconciliation).
+ * Firebase Auth admin client over the Identity Toolkit REST API, with no SDK
+ * dependency: it authenticates with the service account it is handed and signs
+ * custom tokens locally.
  *
- * Handlers call named methods, so tests fake this surface
- * method-for-method. Lookups return null for missing users (instead of
- * firebase-admin's auth/user-not-found throw).
+ * Unlike firebase-admin, a lookup returns null for a missing user instead of
+ * throwing.
  */
 const { createTokenProvider } = require('./google-token.js');
 const { signJwt } = require('./jwt.js');

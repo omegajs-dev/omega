@@ -25,5 +25,5 @@ module.exports = createCliRouter({
   aliases: ALIASES,
   defaultCommand: 'help',
   // A framework verb the manager keeps no command for runs on the picked targets, raw args forwarded
-  fallback: (command) => (passThroughRow(command) ? () => runPassThrough(command, process.argv.slice(2)) : null),
+  fallback: (command) => (passThroughRow(command) ? ({ env }) => runPassThrough(command, process.argv.slice(2), { env }) : null),
 });

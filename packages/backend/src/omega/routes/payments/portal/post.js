@@ -64,12 +64,8 @@ export default async ({ ctx, omega, user, data }) => {
 /**
  * Resolve the URL the provider sends the user back to.
  *
- * `returnUrl` is client-settable and lands in the provider's hosted page, so an
- * arbitrary host would make the brand's own billing portal a redirector to
- * anywhere. Only the brand's OWN origins pass — the resolved website URL (which
- * is localhost during a dev/test run) and the configured brand URL. Anything
- * else, and anything unparseable, falls back to the brand's account page with a
- * warning ([#212]).
+ * `returnUrl` is client-settable and lands in the provider's hosted page, so only the
+ * brand's OWN origins pass: any other host would make its billing portal an open redirect.
  *
  * @param {object} omega - The Omega instance
  * @param {object} ctx - Assistant instance for logging

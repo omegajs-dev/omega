@@ -161,4 +161,4 @@ omega.menu.getMenu()                         // the underlying Electron Menu ins
 
 ## Default scaffold
 
-The scaffold every verb runs ships `src/integrations/menu/index.js` calling `menu.useDefaults()` plus commented-out examples (show preferences, insertAfter, update, remove, hide, add a Tools menu, appendTo).
+The scaffold every verb runs ships `src/integrations/menu/index.js` calling `menu.useDefaults()` plus three commented-out examples: show preferences, add a Tools menu, remove.

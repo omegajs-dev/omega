@@ -11,9 +11,12 @@
 const path = require('path');
 const { verify } = require('../../dist/omega/libraries/recaptcha.js');
 const assert = require('node:assert/strict');
-const { describe, test, withEnv, applyEnv, captureConsole, stubModule } = require('@omega.js/backend/test');
+const { describe, test, ownEnv, captureConsole, stubModule } = require('@omega.js/backend/test');
 
 const MODULE_PATH = require.resolve('../../dist/omega/libraries/recaptcha.js');
+
+/** An env of the case's own for a brand with reCAPTCHA keyed. */
+const keyedEnv = () => ownEnv({ RECAPTCHA_SECRET_KEY: 'test-secret-never-sent' });
 
 /**
  * Run verify() against a STUBBED siteverify, with console.warn recorded. The
@@ -37,15 +40,13 @@ async function verifyOnStubbedSiteverify(t, { answer, token }) {
   });
   delete require.cache[MODULE_PATH];
 
-  const restoreEnv = applyEnv({ RECAPTCHA_SECRET_KEY: 'test-secret-never-sent' });
   const warnings = captureConsole(t, ['warn']);
 
   try {
-    const result = await require(MODULE_PATH).verify(token || 'test-token-never-logged');
+    const result = await require(MODULE_PATH).verify(token || 'test-token-never-logged', { env: keyedEnv() });
 
     return { result: result, warnings: warnings, calls: calls };
   } finally {
-    restoreEnv();
     unstubFetch();
     delete require.cache[MODULE_PATH];
     require(MODULE_PATH);
@@ -54,18 +55,18 @@ async function verifyOnStubbedSiteverify(t, { answer, token }) {
 
 describe('recaptcha.verify() no-secret leniency + the rejection trail', () => {
   test('no-secret-configured-passes-any-token-shape', async () => {
-    await withEnv({ RECAPTCHA_SECRET_KEY: undefined }, async () => {
-      assert.strictEqual(await verify(''), true, 'empty token passes without a secret');
-      assert.strictEqual(await verify(undefined), true, 'missing token passes without a secret');
-      assert.strictEqual(await verify('anything'), true, 'any token passes without a secret');
-    });
+    const env = ownEnv(['RECAPTCHA_SECRET_KEY']);
+
+    assert.strictEqual(await verify('', { env }), true, 'empty token passes without a secret');
+    assert.strictEqual(await verify(undefined, { env }), true, 'missing token passes without a secret');
+    assert.strictEqual(await verify('anything', { env }), true, 'any token passes without a secret');
   });
 
   test('secret-configured-rejects-a-missing-token-before-any-network-call', async () => {
-    await withEnv({ RECAPTCHA_SECRET_KEY: 'test-secret-never-sent' }, async () => {
-      assert.strictEqual(await verify(''), false, 'empty token fails closed with a secret');
-      assert.strictEqual(await verify(undefined), false, 'missing token fails closed with a secret');
-    });
+    const env = keyedEnv();
+
+    assert.strictEqual(await verify('', { env }), false, 'empty token fails closed with a secret');
+    assert.strictEqual(await verify(undefined, { env }), false, 'missing token fails closed with a secret');
   });
 
   test('low-score-rejection-logs-googles-verdict-once', async (t) => {

@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const {
-  describe, test, before, writeTree, writeLinkedTree, run, fileBlock, failureOf, runKitFixture,
+  describe, test, before, writeTree, writeLinkedTree, run, fileBlock, marksOf, failureOf, runKitFixture,
 } = require('@omega.js/devkit/test');
 const { convertFolder } = require('./convert-suites');
 
@@ -584,6 +584,36 @@ describe('looped moved', () => {
 });
 `;
 
+// New-shape files whose one test call sits in a forEach callback, and in a helper the file calls twice.
+const CALLBACK_MOVED = `const { describe, test, expect } = require('@omega.js/devkit/test');
+
+describe('callback moved', () => {
+  ['gamma', 'alpha', 'beta'].forEach((word) => test('reads ' + word, () => { expect(typeof word).toBe('string'); }));
+});
+`;
+
+const HELPER_MOVED = `const { describe, test, expect } = require('@omega.js/devkit/test');
+
+function readsWord(word) {
+  test('reads ' + word, () => { expect(typeof word).toBe('string'); });
+}
+
+describe('helper moved', () => {
+  readsWord('gamma');
+  readsWord('alpha');
+});
+`;
+
+// A toThrow string holding a slash, a bracket and a line end, against an error that holds it and one that does not.
+const THROWN_TEXT = `const { describe, test, expect } = require('@omega.js/devkit/test');
+const refuse = (text) => () => { throw new Error(text); };
+
+describe('thrown text', () => {
+  test('an error holding the text', () => { expect(refuse('read a/b [x\\ny] twice')).toThrow('a/b [x\\ny]'); });
+  test('an error lacking its line end', () => { expect(refuse('read a/b [x y] twice')).toThrow('a/b [x\\ny]'); });
+});
+`;
+
 // A check the mapping marks a hand line, in each shape.
 const PARTIAL = `${HEAD}
 module.exports = defineCases({
@@ -793,16 +823,6 @@ function linesNaming(output, file) {
 /** A listed line with its scratch folder cut from the path. */
 const unrooted = (line) => line.replace(/^(\w+) \S*\//, '$1 ');
 
-/**
- * The mark lines (`✓ name`, `✗ name`, `⊘ name: reason`) the kit's runner printed for <suite>, in order.
- * @param {string} output - the run's output
- * @param {string} suite - the suite's printed name
- * @returns {string[]}
- */
-function marksOf(output, suite) {
-  return fileBlock(output, suite).split('\n').map((line) => line.trim()).filter((line) => /^[✓✗⊘] /.test(line));
-}
-
 /** The marks of <suite> whose case is one of <names>, in run order. */
 function marksNamed(output, suite, names) {
   return marksOf(output, suite).filter((mark) => names.includes(mark.slice(2)));
@@ -995,8 +1015,8 @@ describe('a converted folder under the kit runner', () => {
 
   test('a case list built in a loop prints no count, where a plain list prints its own', () => {
     const convertedLine = (name) => linesNaming(said, `/${name}`).filter((line) => line.startsWith('converted ')).map(unrooted);
-    assert.deepStrictEqual(convertedLine('loop.test.js'), ['converted loop.test.js (cases built in a loop)'], said);
-    assert.deepStrictEqual(convertedLine('pairs.test.js'), ['converted pairs.test.js (cases built in a loop)'], said);
+    assert.deepStrictEqual(convertedLine('loop.test.js'), ['converted loop.test.js (cases built in code)'], said);
+    assert.deepStrictEqual(convertedLine('pairs.test.js'), ['converted pairs.test.js (cases built in code)'], said);
     assert.strictEqual(marksOf(output, 'pairs.test.js').length, 4, output);
     assert.deepStrictEqual(convertedLine('group.test.js'), ['converted group.test.js (3 cases)'], said);
   });
@@ -1183,6 +1203,9 @@ describe('checks moved onto node:assert/strict, run under the kit runner', () =>
     'moved-devkit.test.js': MOVED_DEVKIT,
     'moved-kit.test.js': MOVED_KIT,
     'looped-moved.test.js': LOOPED_MOVED,
+    'callback-moved.test.js': CALLBACK_MOVED,
+    'helper-moved.test.js': HELPER_MOVED,
+    'thrown-text.test.js': THROWN_TEXT,
     'partial.test.js': PARTIAL,
     'partial-moved.test.js': PARTIAL_MOVED,
     'more-checks.test.js': MORE_CHECKS,
@@ -1226,8 +1249,26 @@ describe('checks moved onto node:assert/strict, run under the kit runner', () =>
   });
 
   test('a new-shape file calling test in a loop prints no count, and runs every case', () => {
-    assert.deepStrictEqual(linesNaming(first, 'looped-moved.test.js').map(unrooted), ['converted looped-moved.test.js (cases built in a loop)'], first);
+    assert.deepStrictEqual(linesNaming(first, 'looped-moved.test.js').map(unrooted), ['converted looped-moved.test.js (cases built in code)'], first);
     assert.deepStrictEqual(marksOf(output, 'looped-moved.test.js'), ['✓ reads gamma', '✓ reads alpha', '✓ reads beta'], output);
+  });
+
+  /** <name> converts with its one line, which states no exact case count. */
+  const convertsUncounted = (name) => {
+    const said = linesNaming(first, name).map(unrooted);
+    assert.strictEqual(said.length, 1, first);
+    assert.ok(said[0].startsWith(`converted ${name}`), first);
+    assert.doesNotMatch(said[0], /\d+ cases?\b/, first);
+  };
+
+  test('a new-shape file calling test in a forEach callback prints no exact count, and runs every case', () => {
+    convertsUncounted('callback-moved.test.js');
+    assert.deepStrictEqual(marksOf(output, 'callback-moved.test.js'), ['✓ reads gamma', '✓ reads alpha', '✓ reads beta'], output);
+  });
+
+  test('a new-shape file calling test in a helper it calls twice prints no exact count, and runs every case', () => {
+    convertsUncounted('helper-moved.test.js');
+    assert.deepStrictEqual(marksOf(output, 'helper-moved.test.js'), ['✓ reads gamma', '✓ reads alpha'], output);
   });
 
   test('toBe holds on equal values and breaks on unequal ones with its message and Node comparison', () => {
@@ -1334,6 +1375,13 @@ describe('checks moved onto node:assert/strict, run under the kit runner', () =>
   test('toThrow with a string holds only when the thrown message holds that text, regex characters and all', () => {
     assert.deepStrictEqual(marksNamed(output, 'checks.test.js', ['toThrow text the error holds', 'toThrow text the error lacks']), [
       '✓ toThrow text the error holds', '✗ toThrow text the error lacks',
+    ], output);
+  });
+
+  test('toThrow with a string holding a slash, a bracket and a line end converts to a file that loads, its pattern matching that text alone', () => {
+    assert.notStrictEqual(afterFirst['thrown-text.test.js'], THROWN_TEXT, first);
+    assert.deepStrictEqual(marksOf(output, 'thrown-text.test.js'), [
+      '✓ an error holding the text', '✗ an error lacking its line end',
     ], output);
   });
 

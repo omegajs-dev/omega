@@ -1,4 +1,5 @@
 const isTrialing = require('../_is-trialing.js');
+const { instanceEnv } = require('../../../../libraries/env.js');
 
 /**
  * Stripe cancel provider
@@ -7,10 +8,7 @@ const isTrialing = require('../_is-trialing.js');
 module.exports = {
   /**
    * Cancel a Stripe subscription
-   *
-   * If the subscription is currently trialing, cancel immediately to avoid
-   * giving free premium access for the remainder of the trial.
-   * Otherwise, cancel at the end of the current billing period.
+   * A trial ends NOW, so the rest of it is never free premium access.
    *
    * @param {object} options
    * @param {string} options.resourceId - Stripe subscription ID (e.g., 'sub_xxx')
@@ -20,7 +18,7 @@ module.exports = {
    */
   async cancelAtPeriodEnd({ resourceId, uid, subscription, ctx }) {
     const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
-    const stripe = StripeLib.init();
+    const stripe = StripeLib.init({ env: instanceEnv(ctx.omega) });
 
     if (isTrialing(subscription)) {
       await stripe.subscriptions.cancel(resourceId);

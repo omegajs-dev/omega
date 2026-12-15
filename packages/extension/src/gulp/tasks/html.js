@@ -12,7 +12,7 @@ const { isInside } = require('@omega.js/devkit/typed-path');
 // Load package
 const package = build.getPackage('main');
 const project = build.getPackage('project');
-const config = build.getConfig('project');
+const config = build.getConfig();
 const rootPathPackage = build.getRootPath('main');
 const rootPathProject = build.getRootPath('project');
 

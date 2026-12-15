@@ -1,62 +1,46 @@
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
-require('../lib/setup.js');
-const { getOmega, TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('../lib/helpers.js');
+const { describe, test, clientPage, PAGE_CONFIG } = require('../lib/door.js');
 
-const beforeEachHook = clearStorage;
+// The flat SENTRY PROVIDER block the build maps from monitoring.providers.sentry
+const PROVIDER = { dsn: 'https://key@o1.ingest.sentry.io/1' };
 
-// The release tag every browser surface reports under. `init()` builds the
-// @sentry/browser options for real and only THEN hands them to the SDK, whose
-// boot needs a live browser (globalThis event targets, web-vitals listeners) —
-// so the boot is allowed to fail here and the options it was handed are what
-// gets asserted. The tag itself is @omega.js/monitoring's: `brand.id@version`.
-async function initOptions(config) {
-  const omega = getOmega();
-  await omega.initialize({ ...TEST_CONFIG, ...config });
-
-  const sentry = omega.sentry;
-  // The flat SENTRY PROVIDER block the build maps from monitoring.providers.sentry
-  await sentry.init({ dsn: 'https://key@o1.ingest.sentry.io/1' }).catch(() => {});
-
-  return sentry.config;
+// What the real SDK was started with, on a page booted on <config>.
+async function startedWith(config) {
+  const { call } = await clientPage({ config: { ...PAGE_CONFIG, ...config } });
+  return call(async ({ omega }, provider) => {
+    await omega.sentry.init(provider);
+    const { release, environment } = omega.sentry.Sentry.getClient().getOptions();
+    return { release, environment };
+  }, PROVIDER);
 }
 
 describe('sentry', () => {
-  before(() => createOmega());
-  after(() => disposeOmega());
-
+  // The release tag every browser surface reports under, `brand.id@version`.
   test('Sentry release tagging > should tag the release brand.id@version when the host blob carries a version', async () => {
-    await beforeEachHook();
     // @omega.js/extension's build bakes the app's package version into the blob.
-    const options = await initOptions({ version: '1.2.3', buildTime: 1755648000000 });
-    assert.strictEqual(options.release, 'test@1.2.3');
+    assert.strictEqual((await startedWith({ version: '1.2.3', buildTime: 1755648000000 })).release, 'test@1.2.3');
   });
 
   test('Sentry release tagging > should fall back to the build stamp on a host whose blob carries no version', async () => {
-    await beforeEachHook();
     // @omega.js/web and the @omega.js/desktop renderer ship no version yet.
-    const options = await initOptions({ buildTime: 1755648000000 });
-    assert.strictEqual(options.release, 'test@1755648000000');
+    assert.strictEqual((await startedWith({ buildTime: 1755648000000 })).release, 'test@1755648000000');
   });
 
   // the environment an event is tagged with comes from the ONE environment
   // surface, the same module every OMEGA target answers from, never off
   // `config.environment` by hand.
   test('Sentry environment tagging > should tag the environment the one surface answers', async () => {
-    await beforeEachHook();
-    const options = await initOptions({ environment: 'development' });
-    assert.strictEqual(options.environment, 'development');
+    assert.strictEqual((await startedWith({ environment: 'development' })).environment, 'development');
   });
 
   test('Sentry environment tagging > should refuse to initialize by name when the artifact baked no environment', async () => {
-    await beforeEachHook();
-    const omega = getOmega();
-    const { environment, ...withoutEnvironment } = TEST_CONFIG;
-
     // A build that baked no environment is a broken artifact, so the reporter
     // says which fact is missing instead of tagging every event `undefined`.
-    await omega.initialize({ ...withoutEnvironment, serviceWorker: { enabled: false } });
-
-    await assert.rejects((() => omega.sentry.init({ dsn: 'https://key@o1.ingest.sentry.io/1' }))(), { message: /OMEGA_ENVIRONMENT/ });
+    const { environment, ...withoutEnvironment } = PAGE_CONFIG;
+    const { call } = await clientPage();
+    await assert.rejects(call(async ({ omega }, config, provider) => {
+      omega.config = omega._processConfiguration(config);
+      await omega.sentry.init(provider);
+    }, withoutEnvironment, PROVIDER), { message: /OMEGA_ENVIRONMENT/ });
   });
 });

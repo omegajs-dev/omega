@@ -2,15 +2,10 @@
  * Test: helpers/schema.js (the ONE schema adapter) and services/settings.js
  * (the request service that loads a route's schema and runs it)
  *
- * - The reference schema (schemas/test/schema/post.js) resolved against
- *   hard-coded output: a full input, a defaults-only input, an empty input.
- * - The vocabulary: coerce-never-reject, bounds, `of`, nested `fields`,
- *   `enum`/`pattern` on sent values, the `min` length refusal, forced
- *   `value`, `path` ids, and the malformed-declaration throws (the
- *   `required` + `default` footgun by name).
- * - The service: method file first, index.js fallback, the masking guard,
- *   the raw-parts context, and one case per split kind (plan, query, path,
- *   method, header).
+ * - The reference schema (schemas/test/schema/post.js) against hard-coded output.
+ * - The vocabulary: coercion never rejects, while `enum`, `pattern` and a `min` length
+ *   refuse a sent value, and a malformed declaration throws (`required` + `default`).
+ * - The service: method file first, then index.js, and one case per split kind.
  *
  * Schema files are written to a real temp dir and loaded through the real require.
  */
@@ -21,19 +16,17 @@ const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const referenceSchema = loadHandler(require.resolve('../../dist/omega/schemas/test/schema/post.js'));
 const assert = require('node:assert/strict');
 const { describe, test, writeTree } = require('@omega.js/backend/test');
+const Context = require('../../dist/omega/context.js');
+const { ownOmega } = require('../lib/_own-omega.js');
 
 const basicUser = new User({ auth: { uid: 'basic-uid' } });
 const premiumUser = new User({ auth: { uid: 'premium-uid' }, subscription: { product: { id: 'pro' }, status: 'active' } });
 
-// The ctx surface Settings.resolve touches
-function makeCtx(request, user) {
-  return {
-    omega: { cwd: '/nonexistent-cwd' },
-    user: user || basicUser,
-    log: () => {},
-    report: (message, options) => Object.assign(new Error(message), options),
-    request: { method: 'POST', body: {}, query: {}, path: '', headers: {}, geolocation: {}, data: {}, ...request },
-  };
+const omega = ownOmega();
+
+/** A real, signed-out ctx on this request. */
+function makeCtx(request) {
+  return new Context(omega, { req: { method: 'POST', body: {}, query: {}, path: '', headers: {}, ...request } });
 }
 
 // Write a schema tree ({ 'relative/path': source }) into a fresh temp dir
@@ -296,17 +289,24 @@ describe('The schema adapter and the Settings service', () => {
             return { html: { type: 'string', default: '', sanitize: false }, title: { type: 'string', default: '' } };
           };`,
     });
-    const request = { body: { a: 1 }, query: { q: '2' }, path: '/echo', headers: { h: 'x' }, geolocation: { country: 'US' } };
-    const settings = new Settings(makeCtx(request, premiumUser));
+    const request = { body: { a: 1 }, query: { q: '2' }, path: '/echo', headers: { h: 'x', 'cf-ipcountry': 'US' } };
+    const ctx = makeCtx(request);
+    const settings = new Settings(ctx);
+    // What the schema was handed by one resolve
+    const handed = (options) => {
+      settings.resolve({ dir, schema: 'echo', ...options });
+      const context = global.__omegaSchemaContext;
+      delete global.__omegaSchemaContext;
 
-    settings.resolve({ dir, schema: 'echo' });
-    const context = global.__omegaSchemaContext;
-    delete global.__omegaSchemaContext;
+      return context;
+    };
+    const context = handed();
 
     assert.deepStrictEqual(Object.keys(context).sort(), ['body', 'geolocation', 'headers', 'method', 'path', 'query', 'user']);
-    assert.strictEqual(context.user, premiumUser, 'the User instance itself');
-    assert.strictEqual(context.user.plan, 'pro', 'getters, never raw');
-    assert.deepStrictEqual([context.body, context.query, context.path, context.method, context.headers, context.geolocation], [request.body, request.query, '/echo', 'POST', request.headers, request.geolocation]);
+    assert.strictEqual(context.user, ctx.user, 'the caller, the User instance itself');
+    assert.strictEqual(handed({ user: premiumUser }).user.plan, 'pro', 'or the one it is told, getters, never raw');
+    assert.deepStrictEqual([context.body, context.query, context.path, context.method, context.headers], [request.body, request.query, '/echo', 'POST', request.headers]);
+    assert.strictEqual(context.geolocation.country, 'US', 'the geolocation read off the request');
     assert.strictEqual(settings.declaration.html.sanitize, false, 'the sanitize pass reads the declaration');
   });
 
@@ -341,7 +341,7 @@ describe('The schema adapter and the Settings service', () => {
           };`,
     });
     const run = (request) => {
-      const ctx = makeCtx({ path: '/items/abc', ...request, data: { ...request.body, ...request.query } });
+      const ctx = makeCtx({ path: '/items/abc', ...request });
       try {
         return new Settings(ctx).resolve({ dir, schema: 'items' });
       } catch (e) {

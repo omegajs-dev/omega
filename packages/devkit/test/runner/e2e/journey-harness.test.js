@@ -4,11 +4,10 @@
  * outside-monorepo brand birth, and are exercised there, not here.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, withEnv } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, applyEnv } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const jetpack = require('fs-jetpack');
 
 const HARNESS_PATH = path.join(__dirname, '..', '..', '..', 'src', 'test', 'journey-harness.js');
 const harness = require(HARNESS_PATH);
@@ -17,6 +16,9 @@ const {
 } = harness;
 
 const STORED_LOGIN_VARS = ['GH_CONFIG_DIR', 'XDG_CONFIG_HOME', 'CLOUDSDK_CONFIG', 'GOOGLE_APPLICATION_CREDENTIALS'];
+// The machine may set any of these itself; cleared once for the whole file, so "none is set" reads plainly
+applyEnv(STORED_LOGIN_VARS);
+
 const STAGES = ['clone', 'onboard', 'link', 'bootDev', 'homepage', 'sampleContent', 'shutdown', 'manage'];
 
 /** A run bound to a throwaway log dir: no brand, no children. */
@@ -36,9 +38,8 @@ function runInTempLogDir(options = {}) {
 /** A run whose clone already landed: a temp root holding the brand dir, as clone() leaves it. */
 function runWithClonedBrand(options = {}) {
   const made = runInTempLogDir(options);
+  // The kit's scratch folder, so a kept brand still goes at exit
   const tempRoot = mkTmp('omega-journey-');
-  // The handle clone() keeps, on the kit's scratch folder so a kept brand still goes at exit
-  made.run.temp = jetpack.cwd(tempRoot);
   made.run.tempRoot = tempRoot;
   made.run.brandRoot = path.join(tempRoot, 'journey-brand');
   fs.mkdirSync(made.run.brandRoot);
@@ -79,17 +80,14 @@ describe('journey-harness', () => {
     // clone() sets the temp root; a unit run supplies its own
     run.tempRoot = logDir;
 
-    // The machine may set any of these itself; cleared here so "none is set" reads plainly
-    withEnv(STORED_LOGIN_VARS, () => {
-      const scrubbed = run.childEnv({}, { scrub: true });
-      assert.strictEqual(scrubbed.GH_CONFIG_DIR, path.join(logDir, 'gh'));
-      assert.strictEqual(scrubbed.XDG_CONFIG_HOME, path.join(logDir, 'xdg'));
-      assert.strictEqual(scrubbed.CLOUDSDK_CONFIG, path.join(logDir, 'gcloud'));
-      assert.strictEqual(scrubbed.GOOGLE_APPLICATION_CREDENTIALS, path.join(logDir, 'gcloud', 'application_default_credentials.json'));
+    const scrubbed = run.childEnv({}, { scrub: true });
+    assert.strictEqual(scrubbed.GH_CONFIG_DIR, path.join(logDir, 'gh'));
+    assert.strictEqual(scrubbed.XDG_CONFIG_HOME, path.join(logDir, 'xdg'));
+    assert.strictEqual(scrubbed.CLOUDSDK_CONFIG, path.join(logDir, 'gcloud'));
+    assert.strictEqual(scrubbed.GOOGLE_APPLICATION_CREDENTIALS, path.join(logDir, 'gcloud', 'application_default_credentials.json'));
 
-      const plain = run.childEnv();
-      for (const key of STORED_LOGIN_VARS) assert.strictEqual(key in plain, false, key);
-    });
+    const plain = run.childEnv();
+    for (const key of STORED_LOGIN_VARS) assert.strictEqual(key in plain, false, key);
   });
 
   test('childEnv points OMEGA_HOME at the omega-home folder under the run temp root, scrubbed or not', () => {

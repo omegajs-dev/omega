@@ -25,17 +25,9 @@ let uncancelSupported = true;
 let planSwitchSupported = true;
 let winbackSupported = true;
 
-// The save offer (#268) is pitched per CANCEL ATTEMPT, never once per session
-// ([#324]): every fresh click on "Cancel subscription" re-evaluates
-// eligibility, so a customer who declined, shut the questionnaire and came back
-// to cancel is pitched again — the subscription is still live and the offer is
-// still unclaimed, which is exactly the moment the pitch is for. A one-shot
-// flag made the SECOND attempt the silent one, which is the state Ian's QA
-// found.
-//
-// Only two things end the pitch, and both are facts about the account rather
-// than about the click: the offer has been CLAIMED (the discount is on the
-// subscription, and the backend refuses a second claim), or the backend has
+// The save offer is pitched per CANCEL ATTEMPT, never once per session: a customer
+// who declined and came back to cancel is pitched again. Only two things end it:
+// the offer was CLAIMED (the backend refuses a second claim), or the backend
 // refused it in a way no retry fixes (`winbackSupported`).
 let winbackClaimed = false;
 
@@ -67,13 +59,9 @@ const FREQUENCY_LABELS = { daily: 'day', weekly: 'week', monthly: 'month', annua
 const CADENCE_LABELS = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', annually: 'Annually' };
 
 // The details row's slots always render, so a value the subscription never
-// recorded needs something to SAY: one placeholder word for every slot, drawn
-// in the muted ink so it reads as "not known" rather than as a fact ([#236] QA
-// round 3). Never an empty gap, and never `undefined`/`NaN`.
-//
-// Both class names are spelled out in FULL, never composed: the purge pass
-// reads the built JS as content, and a class it only ever sees assembled at
-// runtime is a class it deletes.
+// recorded shows this word in the muted ink, never a gap or `undefined`. Both
+// class names are spelled out in FULL, never composed: the purge pass deletes a
+// class it only ever sees assembled at runtime.
 const UNKNOWN_DETAIL = 'Unknown';
 const DETAIL_CLASS = 'omega-billing-detail';
 const UNKNOWN_DETAIL_CLASS = 'omega-billing-detail omega-billing-detail--unknown';
@@ -134,17 +122,10 @@ function updateUI(account) {
   updateUsageInfo(account);
 }
 
-// Does a dialog stand in front of the questionnaire right now? ALL THREE
-// pre-questionnaire steps ride the same switch: the trial warning (#267), the
-// save offer (#268) and the retention warning ([#341]) each need the
-// declarative collapse toggle off the trigger, and they are mutually exclusive
-// by state.
-//
-// A step only counts if the DIALOG IT OPENS is on the page. The gate works by
-// taking the trigger's toggle away, so a layout that dropped a dialog (a
-// consumer override, a trimmed template) would otherwise be left with a cancel
-// button that opens nothing at all — the one path in this flow that cannot be
-// clicked out of ([#324]).
+// Does a dialog stand in front of the questionnaire right now: the trial warning,
+// the save offer or the retention warning? A step only counts if its DIALOG is on
+// the page. The gate takes the trigger's toggle away, so a layout that dropped a
+// dialog would be left with a cancel button that opens nothing.
 function dialogOwed(state) {
   return (state.billing.cancelWarning.show && !!document.getElementById('cancel-trial-warning-modal'))
     || (state.billing.winbackOffer.show && !!document.getElementById('cancel-winback-modal'))
@@ -172,13 +153,9 @@ function buildBillingState(account) {
   const trialEndDate = formatDate(subscription.trial?.expires?.timestampUNIX);
 
   // Pre-format billing details. EVERY paid state owes the user its price, its
-  // cadence and a date line — the row used to gate on `resolved.active &&
-  // hasValidBilling`, so a cancelled or cancelling account, the two states
-  // where "when does this end?" IS the question, showed nothing at all
-  // ([#236]). Every slot now RENDERS in every paid state: a piece the
-  // subscription does not record shows the placeholder (the QA persona whose
-  // doc carries neither price nor frequency dropped two of the three slots and
-  // left the row looking half-built).
+  // cadence and a date line, a cancelled or cancelling one most of all: "when does
+  // this end?" IS its question. A piece the subscription does not record shows the
+  // placeholder.
   const nextBillingUnix = subscription.expires?.timestampUNIX;
   const amount = subscription.payment?.price;
   const currency = paymentConfig?.currency || 'USD';
@@ -186,11 +163,9 @@ function buildBillingState(account) {
   const amountText = (typeof amount === 'number' && amount > 0) ? formatCurrency(amount, currency) : '';
   const cadenceText = CADENCE_LABELS[frequency] || frequency || '';
 
-  // The date line's LABEL is the claim it makes, so only a renewing
-  // subscription may say "renews": a scheduled cancellation says how long
-  // access lasts, an ended one says when it ended, and a suspended one — where
-  // nothing is scheduled while a payment is failing — names the slot without
-  // claiming a date for it.
+  // The date line's LABEL is the claim it makes, so only a renewing subscription
+  // may say "renews". A suspended one, with nothing scheduled while a payment is
+  // failing, names the slot without claiming a date.
   let dateLabel = 'Next billing';
   let dateValue = '';
   if (configKey === 'cancelled') {
@@ -214,21 +189,10 @@ function buildBillingState(account) {
   // dialog exists to fix.
   const trialCancel = canCancel && account.trialing;
 
-  // The save offer (#268): pitched to a PAID cancel, before the questionnaire.
-  // A trial is never offered a discount on a cycle it has not paid for — its
-  // access ends today (#267), so "off your next month" is the wrong sentence —
-  // which is what keeps the two gates from ever wanting the same click.
-  //
-  // The offer itself is the brand's, resolved at BUILD time from omega.json5
-  // (`payment.winback`, @omega.js/config's resolveWinbackOffer): the 50%-off
-  // default has one home and the browser never applies one of its own.
-  //
-  // The offer is only pitchable to a subscription the apply route can REACH:
-  // it discounts the live subscription at the provider, so it needs the
-  // provider and the resource it holds it under. A paid, active subscription
-  // can carry neither — granted by an admin, imported, a backfill that never
-  // landed — and pitching that account an offer whose only button can 400 is a
-  // dead end in front of the cancel it came to make ([#311]).
+  // The save offer: pitched to a PAID cancel, never a trial, before the
+  // questionnaire. Only a subscription the apply route can REACH is offered it: an
+  // admin grant or an import carries no provider and no resource, so its only
+  // button would fail in front of the cancel the customer came to make.
   const reachable = !!subscription.payment?.provider && !!subscription.payment?.resourceId;
 
   const offer = paymentConfig?.winback;
@@ -244,26 +208,15 @@ function buildBillingState(account) {
     // discount rides the same node with its own source and keeps the offer open.
     && subscription.discount?.source !== 'winback';
 
-  // The fallback dialog ([#341]): a cancel the other two steps have nothing to
-  // say to still gets a word before the questionnaire. Ian's QA found the hole
-  // in three states, and every one of them is a real cancel walking into
-  // silence: a brand that turned the offer off, a subscription the apply route
-  // cannot reach, a customer who already claimed the discount.
-  //
-  // It is the LAST gate by construction: it reads the other two rather than
-  // restating their rules, so exactly one dialog is ever owed and adding a
-  // condition to either of them can never leave the click with two.
+  // The fallback dialog: a cancel the other two steps have nothing to say to still
+  // gets a word before the questionnaire. It reads the other two rather than
+  // restating their rules, so exactly one dialog is ever owed, whatever condition
+  // either of them gains.
   const retentionCancel = canCancel && !offerable && !trialCancel;
 
-  // The discount riding the subscription right now ([#325]). Accepting the save
-  // offer applies a real discount at the provider and the card said nothing
-  // about it at all, so the saving a customer had just been given was invisible
-  // on the one page that exists to explain their billing.
-  //
-  // The shape is the one the whole payment stack already speaks — a
-  // discount-codes validate result (`{ valid, percent | amount, duration }`),
-  // the same object the apply route records and hands back — so nothing here
-  // learns a second shape, and an invalid one is no discount at all.
+  // The discount riding the subscription right now, in the one shape the payment
+  // stack speaks: a discount-codes validate result (`{ valid, percent | amount,
+  // duration }`). An invalid one is no discount at all.
   const discount = subscription.discount?.valid === true ? subscription.discount : null;
 
   return {
@@ -300,11 +253,10 @@ function buildBillingState(account) {
         cadence: cadenceText || UNKNOWN_DETAIL,
         cadenceClass: detailClass(cadenceText),
       },
-      // Cancelling a TRIAL ends access immediately (#267), which is the
-      // opposite of what the questionnaire's own copy promises — so a trial is
-      // told before it answers questions, never after. The gate reads the
-      // cancel button's OWN flag rather than restating its rule: a warning that
-      // could disagree with the button it guards is the bug twice.
+      // Cancelling a TRIAL ends access immediately, the opposite of what the
+      // questionnaire's copy promises, so a trial is told first. The gate reads
+      // the cancel button's OWN flag, so the warning never disagrees with the
+      // button it guards.
       cancelWarning: {
         show: trialCancel,
         trialEndDate: trialEndDate,
@@ -342,26 +294,20 @@ function buildBillingState(account) {
         change: canChangePlan(account),
         manage: isPaid && rawStatus !== 'cancelled',
         cancel: canCancel,
-        // Undo reads the SAME raw flag Change does, not `account.cancelling`
-        // (which is `pending && !trialing`): a TRIALING subscription with a
-        // scheduled cancellation is reachable — the provider's own billing
-        // portal schedules one — and reading the derived flag left that account
-        // with neither button, a dead end on its own billing page.
+        // Undo reads the SAME raw flag Change does, NEVER `account.cancelling`
+        // (`pending && !trialing`): the provider's own portal can schedule a
+        // cancellation on a TRIAL, and the derived flag would leave that account
+        // with neither button.
         uncancel: uncancelSupported && isPaid && rawStatus === 'active' && subscription.cancellation?.pending === true,
       },
     },
   };
 }
 
-// Is a plan switch on the table at all? ONE home for the rule, read by the
-// Change button and by the pricing page's preselect alike — a modal that opens
-// on a plan the button would not have offered is the same bug twice.
-//
-// Change is hidden while a cancellation is scheduled: the providers swap the
-// price, never the schedule, so the backend refuses the switch outright
-// (`cancellation-pending`, [#237]). Undo cancellation is the honest button in
-// that state, and this reads the SAME raw flag the backend guard does so the
-// two can never disagree.
+// Is a plan switch on the table at all? ONE home for the rule, read by the Change
+// button and by the pricing page's preselect alike. Hidden while a cancellation
+// is scheduled, off the SAME raw flag the backend guard reads: the providers swap
+// the price, never the schedule, so it refuses the switch (`cancellation-pending`).
 function canChangePlan(account) {
   return planSwitchSupported
     && account.active
@@ -542,12 +488,10 @@ function setupPlanSwitcher() {
     $confirmBtn.disabled = !getSelectedPlan();
   });
 
-  // The WHOLE card is the target, not just the head: the feature list and the
-  // card's padding are most of its area, and they were dead space — worst on
-  // touch, where the head is a thin strip. Two things keep their own clicks: a
-  // label (the browser already checks the radio for it, and doing it again
-  // would fire a second change event) and a feature's hover explanation, whose
-  // tooltip a stretched overlay would have swallowed entirely.
+  // The WHOLE card is the target, not just the head, which is a thin strip on
+  // touch. Two things keep their own clicks: a label (the browser already checks
+  // the radio, and a second check would fire a second change event) and a
+  // feature's tooltip.
   $options.addEventListener('click', (event) => {
     if (event.target.closest('[data-bs-toggle="tooltip"]') || event.target.closest('label')) {
       return;
@@ -569,14 +513,10 @@ function setupPlanSwitcher() {
 
 // ─── Arriving from the pricing page ─────────────────────────
 
-// The pricing page's "Switch to this plan" button lands here naming the plan it
-// meant: `/dashboard/account?product=<id>&frequency=<cadence>#billing`
-// ([#236]). Reading it is one thing and acting on it is another — the modal
-// cannot open while the billing section is still `d-none` — so the request is
-// read the moment the account loads and honoured when the tab is on screen.
-//
-// The params are consumed ONCE and struck from the URL right here: a refresh
-// (or a back to this page) must not reopen a modal the user already closed.
+// The pricing page lands here as `?product=<id>&frequency=<cadence>#billing`. Read
+// when the account loads, honoured once the tab is on screen: the modal cannot
+// open while the section is `d-none`. The params are struck from the URL right
+// here, so a refresh never reopens a modal the user closed.
 function readPlanSwitchRequest() {
   const params = new URLSearchParams(window.location.search || '');
   const productId = params.get('product');
@@ -696,17 +636,10 @@ function renderCadenceToggle($container) {
     `;
   }).join('');
 
-  // `data-omega-segmented` is the pricing page's own attribute: the motion
-  // engine injects the thumb and glides it under the checked segment. The
-  // engine's MutationObserver would find this node eventually, but the modal
-  // renders and opens in the same tick — scanning the container here is the
-  // deterministic path, and adoption is idempotent (`omegaSegmentedReady`
-  // makes a second pass a no-op). The thumb measures 0 while the modal is
-  // still hidden and the engine's own ResizeObserver re-places it the moment
-  // Bootstrap shows the dialog.
+  // The motion engine's own observer adopts a `data-omega-segmented` node and gives
+  // it its thumb before the first paint. The thumb measures 0 while the modal is
+  // hidden, and the engine's ResizeObserver re-places it once it shows.
   $container.innerHTML = `<div class="omega-billing-toggle" role="group" aria-label="Billing cadence" data-omega-segmented>${segments}</div>`;
-
-  omega.library?.().motion?.scan($container);
 }
 
 // The honest annual discount: the best saving the catalog really offers across
@@ -733,13 +666,10 @@ function annualSavingsPercent() {
   return best;
 }
 
-// ONE card per plan the brand sells at the cadence the toggle is on — the
-// price on the card follows the toggle, so the same plan never occupies two
-// rows ([#236] round 2). The plan the account is already on RENDERS —
-// greyed out, badged "Current plan", not selectable — rather than
-// disappearing: a plan list missing the plan you are on reads as a bug, and
-// dropping it was what let a no-op switch through when the recorded frequency
-// was absent.
+// ONE card per plan the brand sells at the toggle's cadence. The plan the account
+// is already on RENDERS, greyed out and not selectable, and is never dropped: a
+// list without your plan reads as a bug, and a no-op switch could slip through
+// when the subscription recorded no frequency.
 function populatePlanOptions($container) {
   const subscription = currentAccount?.subscription || {};
   const currentProductId = subscription.product?.id;
@@ -819,17 +749,10 @@ function isCurrentPlan(productId, frequency, currentProductId, currentFrequency)
   return !currentFrequency || frequency === currentFrequency;
 }
 
-// A plan's headline features, from the SAME two halves the pricing page composes
-// its cards from — the FEATURES CATALOG (name, icon, definition, row order) and
-// the product's own values map — and presented the way the pricing card presents
-// them: a green check, the value, and the feature's definition on hover behind
-// the same dotted underline. -1 is the catalog's "unlimited" sentinel, and a
-// value of `false` (or absent) means the tier does not include the feature at
-// all ([#647](https://github.com/Omega-JS-Stack/omega/issues/647)).
-//
-// The definition is ALSO spelled out for assistive tech: a tooltip is
-// hover/focus text on an element that is neither, and these bullets are a
-// radio's description rather than a stop of their own.
+// A plan's headline features, from the features catalog and the product's own
+// values, as the pricing card shows them. -1 means unlimited; `false` or absent
+// means the tier does not include the feature. The definition is ALSO spelled out
+// for assistive tech, since these bullets never take the focus a tooltip needs.
 function renderPlanFeatures(product, id) {
   const catalog = featureCatalog();
   const values = product.features || {};
@@ -847,11 +770,9 @@ function renderPlanFeatures(product, id) {
     const definition = feature.definition || null;
     let prefix = '';
 
-    // A value only prints when it SAYS something. `true` means "included" —
-    // which the check already says — and so do `false`, `''` and absent, which
-    // used to print themselves literally ("false Priority support"). A number
-    // always prints, zero included: "0 Seats" beside a check is the honest
-    // reading. Same visible output as the pricing composer's rule.
+    // A value only prints when it SAYS something: `true` is already the check, and
+    // `''` adds nothing. A number always prints, zero included, since "0 Seats" is
+    // the honest reading. Same visible output as the pricing composer's rule.
     if (value === -1) {
       prefix = 'Unlimited ';
     } else if (typeof value === 'number') {
@@ -963,19 +884,10 @@ function hidePlanSwitcher($modal) {
 
 // ─── Trial Cancel Warning ───────────────────────────────────
 
-// Cancelling a free trial ends access IMMEDIATELY (#267) — the opposite of what
-// the questionnaire's own copy promises — so a trial is told before it answers
-// questions. The "Cancel subscription" link opens the questionnaire
-// declaratively, and that toggle CANNOT be intercepted from the button:
-// Bootstrap's collapse data-api is a delegate on `document`, and its
-// EventHandler passes `isDelegated` straight through as `useCapture`, so it
-// runs on the way DOWN (`document` → button) and has already opened the
-// accordion before any listener on the button — capture or bubble — is
-// reached. Taking `data-bs-toggle` off the button is the only thing that stops
-// it, which is what syncCancelTriggerToggle() does for a cancel that owes a
-// warning; the listener below then owns that button's clicks outright. A paid
-// cancel keeps the attribute, is never intercepted, and behaves exactly as it
-// did.
+// A trial cancel is warned before the questionnaire. That collapse toggle CANNOT
+// be intercepted from the button: Bootstrap's data-api listens on `document` in
+// the CAPTURE phase, so it runs first. Taking `data-bs-toggle` off the button
+// (syncCancelTriggerToggle) is the only thing that stops it.
 function setupTrialCancelWarning() {
   const $trigger = document.getElementById('cancel-subscription-trigger-btn');
   const $modal = document.getElementById('cancel-trial-warning-modal');
@@ -1011,10 +923,8 @@ function setupTrialCancelWarning() {
   }, true);
 
   // While the gate holds the trigger, Bootstrap does not count it as one of the
-  // collapse's triggers and stops keeping its expanded state honest. Mirror it
-  // off the collapse itself, which covers every way the questionnaire opens or
-  // shuts — this button, "Keep my plan" inside it, and the auto-collapse after
-  // a cancel goes through.
+  // collapse's triggers and stops updating its expanded state. Mirror it off the
+  // collapse itself, which covers every way the questionnaire opens or shuts.
   $accordion?.addEventListener('shown.bs.collapse', () => setCancelTriggerExpanded($trigger, true));
   $accordion?.addEventListener('hidden.bs.collapse', () => setCancelTriggerExpanded($trigger, false));
 
@@ -1033,12 +943,10 @@ function setupTrialCancelWarning() {
   });
 }
 
-// The declarative collapse toggle on the "Cancel subscription" button: ON for
-// every cancel that goes straight to the questionnaire, OFF for one that owes a
-// warning first (#267). Bootstrap re-reads `[data-bs-toggle="collapse"]` from
-// the document on every click, so the attribute IS the switch — and it is
-// driven from the SAME state that decides whether the warning is owed at all,
-// so the markup and the gate can never disagree.
+// The collapse toggle on the "Cancel subscription" button: ON for a cancel that
+// goes straight to the questionnaire, OFF for one that owes a dialog first.
+// Bootstrap re-reads `[data-bs-toggle="collapse"]` on every click, so the
+// attribute IS the switch.
 function syncCancelTriggerToggle(warningOwed) {
   const $trigger = document.getElementById('cancel-subscription-trigger-btn');
 
@@ -1069,18 +977,10 @@ function needsTrialCancelWarning() {
 
 // ─── Winback Offer ──────────────────────────────────────────
 
-// A customer who starts cancelling a PAID subscription is pitched a discount on
-// the next cycle before they are asked why they are leaving (#268). The system
-// already read a returning subscriber as a purchase (the `subscription-winback`
-// transition); this is the offer made while they are still here to keep.
-//
-// The gate is #267's, for the same reason: the "Cancel subscription" link opens
-// the questionnaire through Bootstrap's collapse data-api, which is a delegate
-// on `document` running in the CAPTURE phase, so the only thing that stops it is
-// taking `data-bs-toggle` off the button (syncCancelTriggerToggle) — and this
-// listener then owns that button's clicks. The two gates never contend: a trial
-// cancel is warned, a paid cancel is offered, and `offersWinback()` reads the
-// same state the button does.
+// A PAID cancel is pitched a discount on the next cycle before the questionnaire.
+// The gate is setupTrialCancelWarning()'s, for the same reason. The two never want
+// one click: a trial is warned, a paid cancel is offered, and `offersWinback()`
+// reads the same state the button does.
 function setupWinbackOffer() {
   const $trigger = document.getElementById('cancel-subscription-trigger-btn');
   const $modal = document.getElementById('cancel-winback-modal');
@@ -1130,11 +1030,9 @@ function setupWinbackOffer() {
   $acceptBtn?.addEventListener('click', () => acceptWinbackOffer($acceptBtn, $modal, $accordion));
 }
 
-// Apply the discount to the live subscription and call the cancel off. The
-// route talks to the provider and the webhook pipeline writes whatever state
-// changes — the subscription the customer keeps is the one they already had, so
-// the only thing patched locally is the discount the route hands back, which is
-// what the billing card's indicator reads ([#325]).
+// Apply the discount to the live subscription and call the cancel off. The webhook
+// pipeline writes whatever state changes, so the only thing patched locally is the
+// discount the route hands back, which the billing card's indicator reads.
 async function acceptWinbackOffer($acceptBtn, $modal, $accordion) {
   const $btnText = $acceptBtn.querySelector('.button-text');
   const originalText = $btnText?.textContent;
@@ -1164,22 +1062,10 @@ async function acceptWinbackOffer($acceptBtn, $modal, $accordion) {
   } catch (error) {
     logger.error('Failed to apply the winback offer:', error);
 
-    // Same capability gate uncancel and plan-switch ride: the provider cannot
-    // discount a live subscription at all, the claim has nowhere to be
-    // recorded, or it was already claimed once (the offer's memory lives on the
-    // order doc, which the account this card reads never carries, so a past
-    // claimant IS pitched again) — either way the offer is a dead end for this
-    // account, so retire it and open the questionnaire — a customer who came
-    // here to cancel must never be left in a dialog that cannot answer them.
-    //
-    // The route names every refusal ([#311]), and the rest of them are dead
-    // ends for the same reason: the brand turned the offer off since this page
-    // loaded, the subscription is not the state the offer is for (ended,
-    // suspended, trialing, already scheduled to cancel), or it carries no
-    // provider to discount through. Pressing the button again changes none of
-    // them. The one refusal LEFT OFF is `confirmation-required`: that is a
-    // request that went out without its confirmation, which the same button
-    // sending it again is the fix for.
+    // The refusals no retry fixes: retire the offer and open the questionnaire, so a
+    // customer who came to cancel is never left in a dialog that cannot answer
+    // them. `confirmation-required` is LEFT OFF on purpose: pressing the same
+    // button again is the fix for it.
     const deadEndCodes = [
       'not-supported-by-provider',
       'offer-not-claimable',
@@ -1213,26 +1099,18 @@ async function acceptWinbackOffer($acceptBtn, $modal, $accordion) {
   }
 }
 
-// The offer has been CLAIMED. The discount is on the live subscription now and
-// the backend refuses a second claim, so no later cancel attempt is pitched it
-// again ([#324]). With nothing left to pitch, the trigger keeps its gate: the
-// next click meets the retention warning ([#341]) instead of the offer.
-//
-// The claim's durable home is the backend's (the order doc, and whatever the
-// webhook pipeline writes onto the account). The discount the route hands back
-// is patched onto the account this page holds so the card's indicator ([#325])
-// shows the saving in the same breath the customer earned it, exactly as the
-// cancel and plan-switch paths patch what they just changed.
+// The offer has been CLAIMED, so no later cancel attempt is pitched it again: the
+// next click meets the retention warning. The claim's durable home is the
+// backend's; the discount the route hands back is patched onto this page's account
+// so the card shows the saving at once.
 function claimWinbackOffer(discount) {
   winbackClaimed = true;
 
   const currentSub = currentAccount?.subscription;
   if (currentSub && discount?.valid === true) {
-    // The route's response is the discount shape without its source; the
-    // persisted doc carries source 'winback' (payments/winback/post.js), so the
-    // in-session patch stamps the same ([#325]). The persisted node also
-    // carries a resourceId stamp ([#333]) this patch skips: nothing on the
-    // client reads it, and the next account read carries it.
+    // The route's response is the discount without its source. The persisted doc
+    // carries source 'winback' (payments/winback/post.js), so this patch stamps the
+    // same. It skips the doc's resourceId, which nothing on the client reads.
     currentSub.discount = { ...discount, source: 'winback' };
   }
 
@@ -1247,17 +1125,10 @@ function offersWinback() {
 
 // ─── Retention Warning ──────────────────────────────────────
 
-// The cancel flow's LAST word ([#341]): a cancel that gets neither the save
-// offer (#268) nor the trial warning (#267) used to reach the questionnaire
-// with nothing said at all. This dialog is what it owes them: what leaving
-// might cost, stated as the retention policy states it.
-//
-// The gate is #267's and #268's, mechanism for mechanism: Bootstrap's collapse
-// data-api is a CAPTURE-phase delegate on `document`, so the only thing that
-// stops it is taking `data-bs-toggle` off the trigger (syncCancelTriggerToggle),
-// and this listener then owns that button's clicks. The three never contend:
-// `needsRetentionWarning()` reads the same state the other two do, and that
-// state only owes this dialog when neither of theirs is owed.
+// The cancel flow's LAST word: a cancel owed neither the save offer nor the trial
+// warning is told what leaving might cost, as the retention policy states it. The
+// gate is setupTrialCancelWarning()'s, and `needsRetentionWarning()` reads the same
+// state the other two do, so only one dialog is ever owed.
 function setupRetentionWarning() {
   const $trigger = document.getElementById('cancel-subscription-trigger-btn');
   const $modal = document.getElementById('cancel-retention-modal');
@@ -1636,14 +1507,10 @@ function shuffleArray(arr) {
 
 // ─── Tracking ────────────────────────────────────────────────
 
-// Counting a billing action may never COST the customer that action ([#283]).
-// An ad blocker does not stub these snippets, it stops them loading, so the
-// names are simply never defined — and every caller here counts before it acts,
-// so one ReferenceError turned "Undo cancellation" into a dead button. The
-// guard this card was given first is now the ONE canonical call ([#328]): the
-// catalog decides who hears `user_billing_action`, and the transport under it asks
-// for each provider on its own — blockers work per list, so a page with Google
-// allowed and Meta blocked still counts what it can.
+// Counting a billing action may never COST the customer that action. Every caller
+// counts before it acts, and an ad blocker leaves a provider's global undefined,
+// so never name one here: a ReferenceError would make a dead button. `event()`
+// guards each provider on its own.
 function trackBilling(action) {
   event('user_billing_action', {
     action: action,

@@ -35,14 +35,10 @@ export async function validateDiscountCode(code) {
   return response;
 }
 
-// What the intent route is ASKED for, which is not always what the page showed
-// (Ian 2026-08-27, #637). A confirmed answer is sent as it stands. An UNKNOWN
-// answer still asks for the trial the product sells: the route re-checks
-// eligibility against the buyer's own order history and silently downgrades
-// anyone who does not qualify, so asking costs a non-qualifying buyer nothing
-// and NOT asking costs a qualifying one their offer over a slow network. The
-// display stayed conservative either way, so nobody is quoted a price they are
-// not charged.
+// What the intent route is ASKED for, not always what the page showed. An UNKNOWN
+// answer still asks for the trial: the route re-checks eligibility and silently
+// downgrades a buyer who does not qualify, while NOT asking would cost a
+// qualifying one their offer over a slow network.
 export function trialForPayload(state) {
   if (state.trialEligibility === TRIAL_ELIGIBILITY_UNKNOWN) {
     return state.product?.trial?.days > 0;
@@ -125,11 +121,9 @@ export async function createPaymentIntent({ state, provider, formData }) {
 
   /* @dev-only:start */
   {
-    // Which of the cookies this payload sent actually ARRIVED — the route
-    // echoes their key names back and nothing else
-    // ([#577](https://github.com/Omega-JS-Stack/omega/issues/577)). The dev
-    // palette shows the browser's side of the same question; this is the half
-    // only the server can answer.
+    // Which of the cookies this payload sent actually ARRIVED: the route echoes
+    // their key names back and nothing else. The dev palette shows the browser's
+    // side of the same question.
     console.log('Payment intent match cookies (server received):', response.attribution?.cookies || []);
   }
   /* @dev-only:end */

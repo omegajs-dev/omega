@@ -9,7 +9,6 @@ require('../../../dist/vendor/devkit/test/temp-home.js');
 const path = require('path');
 const fs = require('fs');
 const { stripVTControlCharacters } = require('util');
-const jetpack = require('fs-jetpack');
 
 const { composeMessages } = require('../../../dist/gulp/tasks/translate.js');
 const { scaffoldDefaults } = require('../../../dist/gulp/tasks/defaults.js');
@@ -17,7 +16,7 @@ const { stageProject, inProject } = require('../../../dist/test/utils/package-pr
 const { hashKey, saveCache } = require('../../../dist/vendor/devkit/translate/index.js');
 const { CI_FLAGS } = require('../../../dist/vendor/devkit/ci.js');
 const assert = require('node:assert/strict');
-const { describe, test, withEnv, mkTmp, captureConsole, stubModule } = require('@omega.js/extension/test');
+const { describe, test, ownEnv, mkTmp, captureConsole, stubModule } = require('@omega.js/extension/test');
 
 const EN_MESSAGES = {
   appName: { message: 'OMEGA', description: 'The name of the extension.' },
@@ -42,11 +41,10 @@ function stageTranslating(files) {
  * Run the build's translate task in `dir` in build mode, on a runner (`ci`) or
  * a laptop, with `args` as the gulp lane's command line, and hand back its
  * outcome, its warnings (captured on the case's `t`) and the provider calls it
- * made. Every variable it sets is put back as it was.
+ * made.
  */
 async function runTranslate(t, dir, { ci, args = [] }) {
-  const env = { OMEGA_BUILD_MODE: 'true', OMEGA_ENVIRONMENT: undefined, ...Object.fromEntries(CI_FLAGS.map((name) => [name, undefined])) };
-  if (ci) env.CI = 'true';
+  const env = { ...ownEnv([...CI_FLAGS, 'OMEGA_ENVIRONMENT']), OMEGA_BUILD_MODE: 'true', ...(ci ? { CI: 'true' } : {}) };
   // The task reads its lane flags off the process's own argv: no seam takes a copy.
   const previousArgv = process.argv;
   const warned = captureConsole(t, ['warn']);
@@ -64,10 +62,10 @@ async function runTranslate(t, dir, { ci, args = [] }) {
   GULP.on('error', swallow);
 
   try {
-    const failure = await withEnv(env, () => inProject(dir, (task) => new Promise((resolve) => {
+    const failure = await inProject(dir, (task) => new Promise((resolve) => {
       const result = task(resolve);
       if (result && typeof result.then === 'function') result.then(() => resolve(), resolve);
-    }), path.join('gulp', 'tasks', 'translate.js')));
+    }), path.join('gulp', 'tasks', 'translate.js'), { env });
     return { failure, warnings: warned.map((line) => stripVTControlCharacters(line)), sdkCalls };
   } finally {
     GULP.removeListener('error', swallow);
@@ -92,8 +90,6 @@ describe('translation glue (devkit engine consumers)', () => {
     assert.strictEqual(composed.btnTooltip.message, 'Click to open');
     // Developer-facing descriptions never translate
     assert.strictEqual(composed.appName.description, 'The name of the extension.');
-
-    jetpack.remove(tmp);
   });
 
   test('source edit invalidates: a changed EN message misses the old cache entry', () => {
@@ -107,8 +103,6 @@ describe('translation glue (devkit engine consumers)', () => {
     );
 
     assert.strictEqual(composed.btnTooltip.message, 'New tooltip');
-
-    jetpack.remove(tmp);
   });
 
   test('readTranslatedDescription: the saved text for the current description, null when none is saved', async () => {
@@ -119,15 +113,11 @@ describe('translation glue (devkit engine consumers)', () => {
     // fr carries only a translation of an earlier source, which an edit made stale
     saveCache(translations, 'fr', 'description', { [hashKey('# The Old Description')]: '# L\'ancienne' }, ['# The Old Description']);
 
-    try {
-      await inProject(tmp, (task) => {
-        assert.strictEqual(task.readTranslatedDescription('es', translations), '# La Descripción\n\nHola.');
-        assert.strictEqual(task.readTranslatedDescription('fr', translations), null, 'a stale entry is no translation');
-        assert.strictEqual(task.readTranslatedDescription('de', translations), null, 'nothing saved');
-      }, path.join('gulp', 'tasks', 'translate.js'));
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    await inProject(tmp, (task) => {
+      assert.strictEqual(task.readTranslatedDescription('es', translations), '# La Descripción\n\nHola.');
+      assert.strictEqual(task.readTranslatedDescription('fr', translations), null, 'a stale entry is no translation');
+      assert.strictEqual(task.readTranslatedDescription('de', translations), null, 'nothing saved');
+    }, path.join('gulp', 'tasks', 'translate.js'));
   });
 
   test('on a runner cold messages call no provider, ship their source text, and the build passes with one warning for the language naming them', async (t) => {
@@ -140,23 +130,19 @@ describe('translation glue (devkit engine consumers)', () => {
     });
     saveCache(path.join(tmp, 'translations'), 'es', 'messages', { [hashKey('Staged')]: 'Staged·es' }, ['Staged']);
 
-    try {
-      const { failure, warnings, sdkCalls } = await runTranslate(t, tmp, { ci: true });
+    const { failure, warnings, sdkCalls } = await runTranslate(t, tmp, { ci: true });
 
-      assert.strictEqual(failure, undefined, 'the build goes on');
-      assert.strictEqual(sdkCalls, 0, 'CI with no flag is cache-only');
-      // One warning for the language, never one per key
-      const naming = warnings.filter((line) => line.includes('btnTooltip') || line.includes('appDescription'));
-      assert.strictEqual(naming.length, 1, `one warning names the cold keys: ${JSON.stringify(warnings)}`);
-      assert.ok(/\bes\b/.test(naming[0]) && naming[0].includes('messages'), 'it names the language and the namespace');
-      assert.ok(naming[0].includes('btnTooltip') && naming[0].includes('appDescription'), 'and every cold key');
+    assert.strictEqual(failure, undefined, 'the build goes on');
+    assert.strictEqual(sdkCalls, 0, 'CI with no flag is cache-only');
+    // One warning for the language, never one per key
+    const naming = warnings.filter((line) => line.includes('btnTooltip') || line.includes('appDescription'));
+    assert.strictEqual(naming.length, 1, `one warning names the cold keys: ${JSON.stringify(warnings)}`);
+    assert.ok(/\bes\b/.test(naming[0]) && naming[0].includes('messages'), 'it names the language and the namespace');
+    assert.ok(naming[0].includes('btnTooltip') && naming[0].includes('appDescription'), 'and every cold key');
 
-      const locale = JSON.parse(fs.readFileSync(path.join(tmp, 'dist', '_locales', 'es', 'messages.json'), 'utf8'));
-      assert.strictEqual(locale.appName.message, 'Staged·es', 'the saved translation ships');
-      assert.strictEqual(locale.btnTooltip.message, 'Click to open', 'the cold message ships its source text');
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    const locale = JSON.parse(fs.readFileSync(path.join(tmp, 'dist', '_locales', 'es', 'messages.json'), 'utf8'));
+    assert.strictEqual(locale.appName.message, 'Staged·es', 'the saved translation ships');
+    assert.strictEqual(locale.btnTooltip.message, 'Click to open', 'the cold message ships its source text');
   });
 
   test('off a runner, --cached-only on the gulp lane makes the task cache-only: no provider call, the cold message ships its source text', async (t) => {
@@ -164,16 +150,12 @@ describe('translation glue (devkit engine consumers)', () => {
       'config/messages.json': JSON.stringify({ btnTooltip: { message: 'Click to open', description: 'Tooltip for the button.' } }),
     });
 
-    try {
-      const { failure, sdkCalls } = await runTranslate(t, tmp, { ci: false, args: ['build', '--cached-only'] });
+    const { failure, sdkCalls } = await runTranslate(t, tmp, { ci: false, args: ['build', '--cached-only'] });
 
-      assert.strictEqual(failure, undefined, 'the build goes on');
-      assert.strictEqual(sdkCalls, 0, 'the flag alone makes the task cache-only');
-      const locale = JSON.parse(fs.readFileSync(path.join(tmp, 'dist', '_locales', 'es', 'messages.json'), 'utf8'));
-      assert.strictEqual(locale.btnTooltip.message, 'Click to open');
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    assert.strictEqual(failure, undefined, 'the build goes on');
+    assert.strictEqual(sdkCalls, 0, 'the flag alone makes the task cache-only');
+    const locale = JSON.parse(fs.readFileSync(path.join(tmp, 'dist', '_locales', 'es', 'messages.json'), 'utf8'));
+    assert.strictEqual(locale.btnTooltip.message, 'Click to open');
   });
 
   test('on a runner a cold store description calls no provider and the build passes with a warning naming it', async (t) => {
@@ -183,31 +165,23 @@ describe('translation glue (devkit engine consumers)', () => {
     });
     saveCache(path.join(tmp, 'translations'), 'es', 'messages', { [hashKey('Staged')]: 'Staged·es' }, ['Staged']);
 
-    try {
-      const { failure, warnings, sdkCalls } = await runTranslate(t, tmp, { ci: true });
+    const { failure, warnings, sdkCalls } = await runTranslate(t, tmp, { ci: true });
 
-      assert.strictEqual(failure, undefined, 'the build goes on');
-      assert.strictEqual(sdkCalls, 0, 'CI with no flag is cache-only');
-      assert.ok(warnings.some((line) => /\bes\b/.test(line) && line.includes('description')), `a warning names the language and the description: ${JSON.stringify(warnings)}`);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    assert.strictEqual(failure, undefined, 'the build goes on');
+    assert.strictEqual(sdkCalls, 0, 'CI with no flag is cache-only');
+    assert.ok(warnings.some((line) => /\bes\b/.test(line) && line.includes('description')), `a warning names the language and the description: ${JSON.stringify(warnings)}`);
   });
 
   test('the scaffolded publish workflow carries no AI key, even with one in the target .env', () => {
     const tmp = mkTmp('extension-translate-workflow-');
     fs.writeFileSync(path.join(tmp, '.env'), 'OPENAI_API_KEY="sk-fixture"\nANTHROPIC_API_KEY="sk-ant-fixture"\nFIXTURE_OWN_KEY="own"\n');
 
-    try {
-      scaffoldDefaults({ outputDir: tmp });
-      const workflow = fs.readFileSync(path.join(tmp, '.github', 'workflows', 'publish.yml'), 'utf8');
+    scaffoldDefaults({ outputDir: tmp });
+    const workflow = fs.readFileSync(path.join(tmp, '.github', 'workflows', 'publish.yml'), 'utf8');
 
-      // The control: the target's own .env reached the generated secrets block
-      assert.ok(workflow.includes('FIXTURE_OWN_KEY: ${{ secrets.FIXTURE_OWN_KEY }}'));
-      assert.strictEqual(workflow.includes('OPENAI_API_KEY'), false, 'no OpenAI key reaches the runner');
-      assert.strictEqual(workflow.includes('ANTHROPIC_API_KEY'), false, 'no Anthropic key reaches the runner');
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    // The control: the target's own .env reached the generated secrets block
+    assert.ok(workflow.includes('FIXTURE_OWN_KEY: ${{ secrets.FIXTURE_OWN_KEY }}'));
+    assert.strictEqual(workflow.includes('OPENAI_API_KEY'), false, 'no OpenAI key reaches the runner');
+    assert.strictEqual(workflow.includes('ANTHROPIC_API_KEY'), false, 'no Anthropic key reaches the runner');
   });
 });

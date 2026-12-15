@@ -5,20 +5,17 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, withEnv, applyEnv, stubModule } = require('@omega.js/backend/test');
+const { describe, test, mkTmp, ownEnv } = require('@omega.js/backend/test');
 
 describe('MCP utility functions', () => {
   // --- resolveAuthInfo ---
   test('resolveAuthInfo: admin key returns admin role', async () => {
     const { resolveAuthInfo } = require('../../dist/mcp/utils.js');
+    const result = resolveAuthInfo('test-admin-key', { env: ownEnv({ OMEGA_ADMIN_KEY: 'test-admin-key' }) });
 
-    await withEnv({ OMEGA_ADMIN_KEY: 'test-admin-key' }, () => {
-      const result = resolveAuthInfo('test-admin-key');
-
-      assert.strictEqual(result.role, 'admin', 'Should be admin');
-      assert.strictEqual(result.authType, 'adminKey', 'Should be adminKey type');
-      assert.strictEqual(result.token, 'test-admin-key', 'Token should match');
-    });
+    assert.strictEqual(result.role, 'admin', 'Should be admin');
+    assert.strictEqual(result.authType, 'adminKey', 'Should be adminKey type');
+    assert.strictEqual(result.token, 'test-admin-key', 'Token should match');
   });
 
   test('resolveAuthInfo: non-admin token returns user role', async () => {
@@ -47,46 +44,21 @@ describe('MCP utility functions', () => {
 
   test('resolveAuthInfo: returns public when OMEGA_ADMIN_KEY is not set', async () => {
     const { resolveAuthInfo } = require('../../dist/mcp/utils.js');
+    const result = resolveAuthInfo('any-token', { env: ownEnv(['OMEGA_ADMIN_KEY']) });
 
-    await withEnv({ OMEGA_ADMIN_KEY: undefined }, () => {
-      const result = resolveAuthInfo('any-token');
-
-      assert.strictEqual(result.role, 'user', 'Non-empty token with no config key should be user');
-    });
+    assert.strictEqual(result.role, 'user', 'Non-empty token with no config key should be user');
   });
 
-  test('resolveAuthInfo: the admin key check goes through safeCompare', async (t) => {
-    // Swap the helper in the require cache and load a fresh utils.js against it,
-    // restoring both entries so later cases keep the real modules.
-    const safeComparePath = require.resolve('../../dist/omega/helpers/safe-compare.js');
-    const utilsPath = require.resolve('../../dist/mcp/utils.js');
-    const realSafeCompare = require(safeComparePath);
-    const savedUtils = require.cache[utilsPath];
-    const calls = [];
+  test('resolveAuthInfo: only the whole admin key is the admin, whatever its length', async () => {
+    const { resolveAuthInfo } = require('../../dist/mcp/utils.js');
+    const env = ownEnv({ OMEGA_ADMIN_KEY: 'test-admin-key' });
 
-    t.after(applyEnv({ OMEGA_ADMIN_KEY: 'test-admin-key' }));
-
-    const unstubSafeCompare = stubModule(safeComparePath, (a, b) => {
-      calls.push([a, b]);
-      return realSafeCompare(a, b);
-    });
-
-    try {
-      delete require.cache[utilsPath];
-
-      const { resolveAuthInfo } = require(utilsPath);
-      const result = resolveAuthInfo('test-admin-key');
-
-      assert.strictEqual(result.role, 'admin', 'Should still classify the admin key as admin');
-      assert.deepStrictEqual(calls, [['test-admin-key', 'test-admin-key']], 'safeCompare receives the presented token and the admin key');
-    } finally {
-      unstubSafeCompare();
-      if (savedUtils) {
-        require.cache[utilsPath] = savedUtils;
-      } else {
-        delete require.cache[utilsPath];
-      }
+    // One character off, cut short, run long, in another case, and of as many characters but more bytes
+    for (const token of ['test-admin-kez', 'test-admin', 'test-admin-key-2', 'TEST-ADMIN-KEY', 'test-admin-kéy']) {
+      assert.strictEqual(resolveAuthInfo(token, { env }).role, 'user', `${token} is not the admin key`);
     }
+
+    assert.strictEqual(resolveAuthInfo('test-admin-key', { env }).role, 'admin', 'and the key itself is');
   });
 
   // --- filterToolsByRole ---

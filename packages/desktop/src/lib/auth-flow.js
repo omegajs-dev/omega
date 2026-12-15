@@ -1,36 +1,11 @@
-// Auth Flow — the framework-owned sign-in round trip: `omega.openAuthFlow()`.
+// Auth Flow: the sign-in round trip, `omega.openAuthFlow()`, in the user's REAL
+// default browser, never an embedded window (docs/desktop/environment-detection.md).
 //
-// Opens the user's REAL default browser on omega.getAuthUrl()'s /signin → /token
-// chain — never an embedded window, so sign-in rides the user's own browser session
-// (SSO with whatever they're already logged into). What differs per environment is
-// only the RETURN CHANNEL for the minted token:
-//
-//   production — the packaged app owns `<brand.id>://` with the OS (lib/protocol.js
-//                registers it), so the chain's default final hop
-//                (`<brand.id>://auth/token?authToken=…`) deep-links straight back
-//                into lib/deep-link.js's built-in auth/token route.
-//   dev/test   — the scheme is NOT OS-registered (protocol.js registers only in
-//                production, and macOS can't runtime-register schemes missing from
-//                the bundle's Info.plist at all), so the flow returns to a ONE-SHOT
-//                loopback HTTP listener instead (RFC 8252 §7.3): bind an ephemeral
-//                port on 127.0.0.1, pass `http://127.0.0.1:<port>/auth/token?state=
-//                <nonce>` as the chain's final hop, and on the browser's redirect
-//                validate the nonce + feed the token into the SAME deep-link pipeline
-//                (synthesized `<brand.id>://` URL) — downstream code is byte-identical
-//                across environments. Requires @omega.js/client ≥ 4.3.4 on the website
-//                (isValidRedirectUrl accepts loopback hosts while the SITE runs in dev).
-//
-// Listener hygiene: loopback-bound, single-flight (a new open() supersedes the last),
-// nonce-checked (mismatched/missing state → 400, listener stays up for the real
-// return), and self-expiring (default 5 min). The browser tab gets a tiny
-// "return to the app" page on success.
-//
-// Public API (via omega):
-//   omega.openAuthFlow(options?)  → Promise<{ url, port? }> — resolves once the flow
-//                                     is LAUNCHED; completion arrives later through
-//                                     auth/token → auth.handleToken →
-//                                     the desktop:auth:sign-in-with-token broadcast.
-//   omega.authFlow.cancel()       → tear down a pending dev listener (idempotent).
+// Only the RETURN CHANNEL differs: a packaged app owns `<brand.id>://` with the OS,
+// while dev cannot register it, so the token comes back to a ONE-SHOT listener on
+// 127.0.0.1 and into the SAME deep-link pipeline. A wrong nonce gets a 400 and the
+// listener stays up for the real return. openAuthFlow() resolves once the flow is
+// LAUNCHED, not when the user is signed in.
 
 const crypto = require('crypto');
 const http = require('http');

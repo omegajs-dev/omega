@@ -1,186 +1,104 @@
 /**
- * triggers tests — the ONE click-trigger registry: the `omega-<name>`
- * class rule, delegated dispatch through closest(), replacement-on-re-register,
- * and a click on unregistered markup costing nothing.
- *
- * The registry (`omega.triggers`, a Triggers instance) attaches its listener
- * to `document` on first registration, so the suite captures that handler by
- * swapping `document.addEventListener` BEFORE the first register() call, the
- * same seam notifications.test.js uses. The
- * DOM is the hand-rolled minimum the module touches (the shared setup.js
- * convention: Node has no DOM and the package pulls in no jsdom), and the
- * closest() here is a real parent-chain walk, not a stub of a match.
+ * triggers tests: the ONE click-trigger registry, over real elements and real
+ * clicks. A click the registry takes is one whose default is prevented and which
+ * never reaches the window behind the document.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mock, captureConsole } = require('@omega.js/devkit/test');
-require('../lib/setup.js');
+const path = require('node:path');
+const { describe, test, clientPage } = require('../lib/door.js');
 
-// ─── The minimum DOM the module touches ───
+const modules = { watch: path.join(__dirname, '..', 'lib', 'page', 'watch.js') };
 
-/**
- * One element in a parent chain.
- * @param {string[]} classNames
- * @param {object|null} parentElement
- * @returns {object}
- */
-function makeElement(classNames, parentElement = null) {
-  const element = {
-    classNames,
-    parentElement,
-    classList: {
-      contains: (name) => classNames.includes(name),
-    },
-  };
-
-  // Real walk up the chain against a `.a,.b` union selector — exactly what the
-  // registry asks the browser for.
-  element.closest = (selector) => {
-    const wanted = selector.split(',').map((part) => part.trim().replace(/^\./, ''));
-    let node = element;
-    while (node) {
-      if (node.classNames.some((name) => wanted.includes(name))) {
-        return node;
-      }
-      node = node.parentElement;
-    }
-    return null;
-  };
-
-  return element;
-}
-
-/**
- * A click event on `target`, recording the registry's default-suppression.
- * @param {object} target
- * @returns {object}
- */
-function makeClick(target) {
-  return {
-    target,
-    prevented: false,
-    stopped: false,
-    preventDefault() { this.prevented = true; },
-    stopPropagation() { this.stopped = true; },
-  };
+/** A page holding <html>, whose <clicked> selectors are clicked in turn once <register> has run there. */
+async function clicked(html, register, ...selectors) {
+  const { call } = await clientPage({ html, modules });
+  await call(register);
+  return call((loaded, asked) => {
+    const reached = [];
+    window.addEventListener('click', (event) => reached.push(event.target.id));
+    return asked.map((selector) => {
+      const $target = document.querySelector(selector);
+      reached.length = 0;
+      const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+      $target.dispatchEvent(event);
+      return { prevented: event.defaultPrevented, stopped: reached.length === 0, ran: window.ran.splice(0) };
+    });
+  }, selectors);
 }
 
 describe('triggers', () => {
-  {
-    let triggers;
-    let click;
-    let listenerCount;
-    let addEventListener;
-    let warnings;
-
-    let beforeHookRun;
-    const beforeHook = () => (beforeHookRun ||= Promise.resolve().then(() => (async () => {
-      listenerCount = 0;
-      addEventListener = mock.method(global.document, 'addEventListener', (type, handler) => {
-        if (type === 'click') {
-          listenerCount++;
-          click = handler;
-        }
-      });
-
-      const Triggers = (await import('../../src/modules/triggers.js')).default;
-      triggers = new Triggers();
-    })()));
-
-    const afterHook = () => {
-      addEventListener.mock.restore();
-    };
-
-    const beforeEachHook = (t) => {
-      warnings = captureConsole(t, ['warn']);
-    };
-
-    test('triggers > registers a handler and arms exactly one document listener', async (t) => {
-      await beforeHook();
-      beforeEachHook(t);
-      triggers.register('demo', () => {});
-
-      assert.strictEqual(typeof click, 'function', 'the delegated click handler is attached');
-      assert.strictEqual(listenerCount, 1);
-
-      triggers.register('other', () => {});
-      assert.strictEqual(listenerCount, 1, 'a second registration reuses the ONE listener');
-    });
-
-    test('triggers > dispatches to the handler for a click INSIDE the trigger element (closest)', async (t) => {
-      await beforeHook();
-      beforeEachHook(t);
-      const calls = [];
-      triggers.register('signout', (event, element) => calls.push([event, element]));
-
-      const button = makeElement(['btn', 'omega-signout']);
-      const icon = makeElement(['fa-solid', 'fa-right-from-bracket'], button);
-      const event = makeClick(icon);
-
-      click(event);
-
-      assert.strictEqual(calls.length, 1, 'the handler ran for a click on the child icon');
-      assert.strictEqual(calls[0][0], event, 'handler gets the event');
-      assert.strictEqual(calls[0][1], button, 'handler gets the TRIGGER element, not the click target');
-      assert.strictEqual(event.prevented, true, 'the framework owns the click: default suppressed');
-      assert.strictEqual(event.stopped, true, 'the framework owns the click: propagation stopped');
-    });
-
-    test('triggers > answers `omega-<name>` only: an unregistered class is ignored', async (t) => {
-      await beforeHook();
-      beforeEachHook(t);
-      let ran = 0;
-      triggers.register('password-toggle', () => { ran++; });
-
-      // The legacy name, and a bare name without the prefix: neither is a trigger.
-      for (const classNames of [['uj-password-toggle'], ['password-toggle'], ['btn']]) {
-        const event = makeClick(makeElement(classNames));
-        click(event);
-        assert.strictEqual(event.prevented, false, `${classNames.join('.')} is not a trigger`);
+  test('triggers > registers a handler and arms exactly one document listener', async () => {
+    const { call } = await clientPage({ modules });
+    const armed = await call(({ omega, watch }) => {
+      const listeners = watch.callsOf(document, 'addEventListener');
+      const counts = [];
+      for (const name of ['demo', 'other']) {
+        omega.triggers.register(name, () => {});
+        counts.push(listeners.filter(([type]) => type === 'click').length);
       }
-
-      assert.strictEqual(ran, 0, 'no handler ran');
-
-      const event = makeClick(makeElement(['omega-password-toggle']));
-      click(event);
-      assert.strictEqual(ran, 1, 'the omega- prefixed class does fire it');
+      return counts;
     });
+    assert.deepStrictEqual(armed, [1, 1], 'a second registration reuses the ONE listener');
+  });
 
-    test('triggers > re-registering a name REPLACES the handler and warns (never stacks)', async (t) => {
-      await beforeHook();
-      beforeEachHook(t);
+  test('triggers > dispatches to the handler for a click INSIDE the trigger element (closest)', async () => {
+    const [seen] = await clicked('<button id="out" class="btn omega-signout"><i class="fa-solid"></i></button>', ({ omega }) => {
+      window.ran = [];
+      omega.triggers.register('signout', (event, element) => window.ran.push([event.type, event.target.tagName, element.id]));
+    }, 'i');
+
+    assert.deepStrictEqual(seen.ran, [['click', 'I', 'out']], 'the handler gets the event and the TRIGGER element, not the click target');
+    assert.deepStrictEqual([seen.prevented, seen.stopped], [true, true], 'the framework owns the click: default suppressed, propagation stopped');
+  });
+
+  test('triggers > answers `omega-<name>` only: an unregistered class is ignored', async () => {
+    // The legacy name, and a bare name without the prefix: neither is a trigger.
+    const html = ['uj-password-toggle', 'password-toggle', 'btn', 'omega-password-toggle'].map((name) => `<p class="${name}"></p>`).join('');
+    const seen = await clicked(html, ({ omega }) => {
+      window.ran = [];
+      omega.triggers.register('password-toggle', () => window.ran.push('ran'));
+    }, '.uj-password-toggle', '.password-toggle', '.btn', '.omega-password-toggle');
+
+    const ignored = { prevented: false, stopped: false, ran: [] };
+    assert.deepStrictEqual(seen, [ignored, ignored, ignored, { prevented: true, stopped: true, ran: ['ran'] }]);
+  });
+
+  test('triggers > re-registering a name REPLACES the handler and warns (never stacks)', async () => {
+    const { call } = await clientPage({ html: '<p class="omega-replaceme"></p>', modules });
+    const seen = await call(({ omega, watch }) => {
       const ran = [];
-      triggers.register('replaceme', () => ran.push('first'));
-      assert.deepStrictEqual(warnings, [], 'a fresh name warns about nothing');
-
-      triggers.register('replaceme', () => ran.push('second'));
-      assert.strictEqual(warnings.length, 1, 'the replacement warns');
-      assert.match(warnings[0], /Trigger "replaceme" re-registered/);
-
-      click(makeClick(makeElement(['omega-replaceme'])));
-      assert.deepStrictEqual(ran, ['second'], 'only the new handler ran');
+      const warnings = watch.callsOf(console, 'warn');
+      omega.triggers.register('replaceme', () => ran.push('first'));
+      const fresh = warnings.length;
+      omega.triggers.register('replaceme', () => ran.push('second'));
+      document.querySelector('p').click();
+      return { ran, fresh, warnings: warnings.map((args) => args.join(' ')) };
     });
 
-    test('triggers > rejects a non-function handler', async (t) => {
-      await beforeHook();
-      beforeEachHook(t);
-      assert.throws(() => triggers.register('bogus', 'nope'), { message: /needs a handler function/ });
-    });
+    assert.strictEqual(seen.fresh, 0, 'a fresh name warns about nothing');
+    assert.strictEqual(seen.warnings.length, 1, 'the replacement warns');
+    assert.match(seen.warnings[0], /Trigger "replaceme" re-registered/);
+    assert.deepStrictEqual(seen.ran, ['second'], 'only the new handler ran');
+  });
 
-    test('triggers > a throwing handler is logged, never allowed to break the others', async (t) => {
-      t.after(afterHook);
-      await beforeHook();
-      beforeEachHook(t);
-      const errors = captureConsole(t, ['error']);
+  test('triggers > rejects a non-function handler', async () => {
+    const { call } = await clientPage();
+    await assert.rejects(call(({ omega }) => omega.triggers.register('bogus', 'nope')), { message: /needs a handler function/ });
+  });
 
+  test('triggers > a throwing handler is logged, never allowed to break the others', async () => {
+    const { call } = await clientPage({ html: '<p class="omega-boom omega-fine"></p>', modules });
+    const seen = await call(({ omega, watch }) => {
       let sibling = 0;
-      triggers.register('boom', () => { throw new Error('handler exploded'); });
-      triggers.register('fine', () => { sibling++; });
-
-      click(makeClick(makeElement(['omega-boom', 'omega-fine'])));
-
-      assert.strictEqual(sibling, 1, 'the sibling trigger on the same element still ran');
-      assert.strictEqual(errors.length, 1);
-      assert.match(errors[0], /Trigger "boom" failed/);
+      const errors = watch.callsOf(console, 'error');
+      omega.triggers.register('boom', () => { throw new Error('handler exploded'); });
+      omega.triggers.register('fine', () => { sibling += 1; });
+      document.querySelector('p').click();
+      return { sibling, errors: errors.map((args) => args.join(' ')) };
     });
-  }
+
+    assert.strictEqual(seen.sibling, 1, 'the sibling trigger on the same element still ran');
+    assert.strictEqual(seen.errors.length, 1);
+    assert.match(seen.errors[0], /Trigger "boom" failed/);
+  });
 });

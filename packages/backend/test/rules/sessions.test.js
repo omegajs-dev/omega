@@ -1,18 +1,13 @@
 /**
  * Test: Realtime Database Security Rules - Sessions
- * The `sessions/$room` tree is where a signed-in app records the devices it is
- * signed in on. Everything a route does there goes through the Admin SDK, which
- * bypasses rules entirely — so `database.rules.json` is the ONLY thing standing
- * between a client and every other user's session list.
+ * The `sessions/$room` tree records the devices a user is signed in on. A route reads it
+ * through the Admin SDK, which bypasses rules, so `database.rules.json` is the ONLY thing
+ * standing between a client and every other user's session list.
  *
- * Rules being tested:
- * - A user's own-uid query read of the room passes
- * - Another user's uid in the same query is denied
- * - An unfiltered list read (the room, and the tree above it) is denied
- * - A point read of another user's session record is denied
- * - A client write to another user's session record is denied
+ * A query on the caller's own uid passes; an unfiltered list, another uid, and a point
+ * read of or write to someone else's record are denied.
  *
- * @see templates/database.rules.json (the file `omega setup` ships to a brand)
+ * @see templates/database.rules.json (the file a verb's scaffold copies into a brand)
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');

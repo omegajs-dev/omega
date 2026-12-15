@@ -1,15 +1,8 @@
 // Generate dist/config/entitlements.mac.plist from @omega.js/desktop defaults + consumer overrides.
 //
-// Consumer config schema (in omega.json5):
-//   entitlements: {
-//     mac: {
-//       'com.apple.security.cs.allow-jit': false,           // override default `true`
-//       'com.apple.security.network.client': true,          // add a key not in defaults
-//     },
-//   }
-//
-// Empty/missing → defaults only. Consumer keys override defaults. Setting a key to `null` or
-// `undefined` removes it from the merged set (escape hatch to drop a default entitlement).
+// The overrides are config/omega.json5's `entitlements.mac`, one key per entitlement:
+//   'com.apple.security.cs.allow-jit': false
+// A key set to `null` or `undefined` drops that default entitlement.
 
 const path    = require('path');
 const jetpack = require('fs-jetpack');

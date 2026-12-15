@@ -19,11 +19,10 @@ const { WEB, CORE_DIR, THEMES_DIR } = require('../lib/web-target.js');
 
 const CSS_DIR = path.join(CORE_DIR, 'css');
 
-// themes/bootstrap/scss is vendored upstream Bootstrap. Its sheets are not
-// compilation units of their own (they read the vendor variable chain), so
-// the roster reaches them through themes/bootstrap/_theme.scss, which pulls
-// the whole vendor bundle plus this package's overrides. That is what makes
-// vendor-defined tokens count as DEFINED.
+// themes/bootstrap/scss is vendored upstream Bootstrap, whose sheets never compile
+// on their own (they read the vendor variable chain). The roster reaches them
+// through themes/bootstrap/_theme.scss, which is what makes vendor-defined tokens
+// count as DEFINED.
 const VENDOR_THEME = path.join(THEMES_DIR, 'bootstrap', 'scss') + path.sep;
 
 // core/css/main.scss is the build's bundle entry: its `omega:theme` and

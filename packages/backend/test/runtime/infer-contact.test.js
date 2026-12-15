@@ -6,8 +6,9 @@
  */
 const { inferContact, capitalize } = require('../../dist/omega/libraries/infer-contact.js');
 const assert = require('node:assert/strict');
-const { describe, test, emulator, applyEnv } = require('@omega.js/backend/test');
+const { describe, test, emulator, ownEnv } = require('@omega.js/backend/test');
 const Context = require('../../dist/omega/context.js');
+const { ownOmega, ownContext } = require('../lib/_own-omega.js');
 
 describe('Infer contact from email', () => {
   // ─── capitalize ───
@@ -40,11 +41,9 @@ describe('Infer contact from email', () => {
   });
 
   // ─── inferContact: returns empty without AI key ───
-  test('infer-contact-no-ai-returns-none', async (t) => {
+  test('infer-contact-no-ai-returns-none', async () => {
     // Without OPENAI_API_KEY, should return empty result
-    t.after(applyEnv({ OPENAI_API_KEY: undefined }));
-
-    const result = await inferContact('alice.wonderland@example.com');
+    const result = await inferContact('alice.wonderland@example.com', undefined, { env: ownEnv(['OPENAI_API_KEY']) });
 
     assert.strictEqual(result.firstName, '', 'No first name without AI');
     assert.strictEqual(result.lastName, '', 'No last name without AI');
@@ -56,24 +55,19 @@ describe('Infer contact from email', () => {
   // ─── inferContact: the ONE key name ───
   // The bare OPENAI_API_KEY is the only name (no OMEGA_ prefix), and a company-wide value reaches it through the .env cascade's
   // company layer under that same name.
-  test('infer-contact-reads-the-bare-openai-key', async (t) => {
-    t.after(applyEnv({ OPENAI_API_KEY: 'openai-key-fixture' }));
-
+  test('infer-contact-reads-the-bare-openai-key', async () => {
     let handedKey = null;
-    const ctx = {
-      log: () => {},
-      error: () => {},
-      ai: {
-        request: async (options) => {
-          handedKey = options.apiKey;
-          return {
-            content: { firstName: 'john', lastName: 'smith', company: 'acme', confidence: 0.9 },
-          };
-        },
-      },
+    const { ctx } = ownContext(ownOmega());
+
+    // The model is a cloud
+    ctx.ai.request = async (options) => {
+      handedKey = options.apiKey;
+      return {
+        content: { firstName: 'john', lastName: 'smith', company: 'acme', confidence: 0.9 },
+      };
     };
 
-    const result = await inferContact('john.smith@acme.com', ctx);
+    const result = await inferContact('john.smith@acme.com', ctx, { env: ownEnv({ OPENAI_API_KEY: 'openai-key-fixture' }) });
 
     assert.strictEqual(handedKey, 'openai-key-fixture', 'OPENAI_API_KEY reaches the AI request');
     assert.strictEqual(result.method, 'ai', 'the AI path ran');

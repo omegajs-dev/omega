@@ -63,29 +63,25 @@ describe('omega shell: vendored core mechanics + entry wiring', () => {
     const stubDir = mkTmp('omega-ext-shell-');
     fs.writeFileSync(path.join(stubDir, '_component-specific.scss'), '// test stub\n');
 
-    try {
-      const css = sass.compile(path.join(PACKAGE_ROOT, 'dist', 'assets', 'css', 'omega-extension.scss'), {
-        loadPaths: [
-          path.join(PACKAGE_ROOT, 'dist', 'assets', 'css'),
-          path.join(PACKAGE_ROOT, 'dist', 'assets', 'themes', 'classy'),
-          stubDir,
-        ],
-        quietDeps: true,
-        silenceDeprecations: ['import', 'global-builtin', 'color-functions'],
-      }).css;
+    const css = sass.compile(path.join(PACKAGE_ROOT, 'dist', 'assets', 'css', 'omega-extension.scss'), {
+      loadPaths: [
+        path.join(PACKAGE_ROOT, 'dist', 'assets', 'css'),
+        path.join(PACKAGE_ROOT, 'dist', 'assets', 'themes', 'classy'),
+        stubDir,
+      ],
+      quietDeps: true,
+      silenceDeprecations: ['import', 'global-builtin', 'color-functions'],
+    }).css;
 
-      assert.strictEqual(css.includes('--omega-shell-sidebar-w'), true);
-      assert.strictEqual(/\.omega-shell \{[^}]*display: grid/.test(css), true);
-      assert.strictEqual(css.includes('[data-shell-collapsed=true]'), true);
+    assert.strictEqual(css.includes('--omega-shell-sidebar-w'), true);
+    assert.strictEqual(/\.omega-shell \{[^}]*display: grid/.test(css), true);
+    assert.strictEqual(css.includes('[data-shell-collapsed=true]'), true);
 
-      // Cascade: the core mechanics land before classy's naked-sidebar skin,
-      // so the skin wins at equal specificity (same order as web's main.scss).
-      const coreAt = css.indexOf('--omega-shell-sidebar-w');
-      const skinAt = css.indexOf('.omega-shell__sidebar {\n  background: transparent');
-      assert.strictEqual(skinAt > -1, true);
-      assert.strictEqual(coreAt < skinAt, true);
-    } finally {
-      fs.rmSync(stubDir, { recursive: true, force: true });
-    }
+    // Cascade: the core mechanics land before classy's naked-sidebar skin,
+    // so the skin wins at equal specificity (same order as web's main.scss).
+    const coreAt = css.indexOf('--omega-shell-sidebar-w');
+    const skinAt = css.indexOf('.omega-shell__sidebar {\n  background: transparent');
+    assert.strictEqual(skinAt > -1, true);
+    assert.strictEqual(coreAt < skinAt, true);
   }));
 });

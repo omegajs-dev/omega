@@ -10,7 +10,7 @@
  * reconciliation, and the dry-run zero-write guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, mkTmp, withEnv, applyEnv, escapeRegex } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv, applyEnv, escapeRegex } = require('@omega.js/devkit/test');
 const { execSync } = require('node:child_process');
 const { generateKeyPairSync, verify } = require('node:crypto');
 const { join } = require('node:path');
@@ -28,14 +28,9 @@ const { APPLE_CREDENTIAL_NAMES } = require('../../lib/credential-names.js');
 const service = require('../../../src/services/certificates/index.js');
 
 // Tests must never see real credentials from the shell environment
-after(applyEnv(APPLE_CREDENTIAL_NAMES));
+applyEnv(APPLE_CREDENTIAL_NAMES);
 
-/** Run <fn> under the Apple credentials a case names; the rest of APPLE_CREDENTIAL_NAMES cleared, so a run's own writes are put back too. */
-const withAppleEnv = (issuer, keyId, fn) => withEnv(APPLE_CREDENTIAL_NAMES, () => withEnv({
-  APPLE_API_ISSUER: issuer,
-  APPLE_API_KEY_ID: keyId,
-  APPLE_TEAM_ID: 'TEAMTEST12',
-}, fn));
+const APPLE_KEYS = { APPLE_API_ISSUER: 'issuer-test', APPLE_API_KEY_ID: 'key-test', APPLE_TEAM_ID: 'TEAMTEST12' };
 
 const BRAND_ID = 'fixture-brand';
 const BRAND_NAME = 'Fixture Brand';
@@ -192,7 +187,7 @@ function stageLocalCert(root, type, { key = true, p12 = true, cert = FIXTURE_CER
   }
 }
 
-function runService(config, { root, client, options = {}, keychain, secrets, operations = OPERATIONS.certificates, serviceData = {}, downloadsDir, companyRoot = null } = {}) {
+function runService(config, { root, client, options = {}, keychain, secrets, operations = OPERATIONS.certificates, serviceData = {}, home, companyRoot = null } = {}) {
   return service.run({
     brandId: BRAND_ID,
     brandRoot: root,
@@ -201,15 +196,22 @@ function runService(config, { root, client, options = {}, keychain, secrets, ope
     brand: { id: BRAND_ID, config, enabledTargets: Object.keys(config.targets || {}), targets: [] },
     targets: [],
     operations,
-    options,
+    // The downloads are read from the home the env names
+    options: { env: ownEnv(home ? { HOME: home } : {}), ...options },
     serviceData,
     appleClient: client,
     appleSecrets: client ? (secrets ?? fakeSecrets()) : undefined,
     // Default to a silent fake so no test can ever touch the real keychain
     keychainImport: keychain || (() => ({ imported: 0, skipped: 0, failed: 0 })),
-    // The manual-cert walkthrough scans this instead of ~/Downloads
-    ...(downloadsDir ? { downloadsDir } : {}),
   });
+}
+
+/** A home of the case's own, and the Downloads folder the walkthroughs read in it. */
+function stageHome() {
+  const home = mkTmp('omega-certs-home-');
+  const downloads = join(home, 'Downloads');
+  jetpack.dir(downloads);
+  return { home, downloads };
 }
 
 const ONLY = (name) => OPERATIONS.certificates.filter((o) => o.name === name);
@@ -226,8 +228,8 @@ function stageP8(root) {
 
 // ─── Manual-cert interactive walkthrough ─────────────────────────────────────
 // Real prompts on fake TTY streams, a stubbed browser opener playing Apple
-// (issuing a cert against the CSR the SERVICE staged), and a temp dir as
-// Downloads — the whole rescue path runs for real except the portal itself.
+// (issuing a cert against the CSR the SERVICE staged), and a home of the case's
+// own: the whole rescue path runs for real except the portal itself.
 
 const MANUAL_ONLY_CONFIG = { apple: { certificates: [{ type: 'DEVELOPER_ID_INSTALLER_G2', manual: true }] } };
 
@@ -301,37 +303,34 @@ describe('certificates', () => {
   });
 
   test('certificates: skips when the AuthKey .p8 is missing', async () => {
-    await withAppleEnv('issuer-test', 'key-test', async () => {
-      const result = await runService(brandConfig(), { root: stageBrand() });
-      assert.strictEqual(result.status, 'skipped');
-      assert.match(result.reason, /AuthKey_<KEYID>\.p8/);
-    });
+    const result = await runService(brandConfig(), { root: stageBrand(), options: { env: ownEnv(APPLE_KEYS) } });
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /AuthKey_<KEYID>\.p8/);
   });
 
   test('certificates: CSC_KEY_PASSWORD is generated and persisted to the brand .env', async () => {
     const root = stageBrand();
     stageP8(root);
     jetpack.write(join(root, '.env'), 'EXISTING_VAR="keep-me"\n');
-    await withAppleEnv('issuer-test', 'key-test', async () => {
-      const result = await runService(brandConfig(), { root, operations: ONLY('api-key') });
+    const env = ownEnv(APPLE_KEYS);
+    const result = await runService(brandConfig(), { root, operations: ONLY('api-key'), options: { env } });
 
-      assert.strictEqual(result.status, 'success');
-      const env = jetpack.read(join(root, '.env'));
-      assert.match(env, /^EXISTING_VAR="keep-me"$/m);
-      assert.match(env, /^CSC_KEY_PASSWORD="[A-Za-z0-9_-]{20,}"$/m);
-    });
+    assert.strictEqual(result.status, 'success');
+    const envText = jetpack.read(join(root, '.env'));
+    assert.match(envText, /^EXISTING_VAR="keep-me"$/m);
+    const [, written] = /^CSC_KEY_PASSWORD="([A-Za-z0-9_-]{20,})"$/m.exec(envText);
+    assert.ok(env.CSC_KEY_PASSWORD === written, 'the run\'s env holds the password the .env does');
   });
 
   test('certificates: dry run never writes CSC_KEY_PASSWORD to .env', async () => {
     const root = stageBrand();
     stageP8(root);
-    await withAppleEnv('issuer-test', 'key-test', async () => {
-      const result = await runService(brandConfig(), { root, operations: ONLY('api-key'), options: { dryRun: true } });
+    const env = ownEnv(APPLE_KEYS);
+    const result = await runService(brandConfig(), { root, operations: ONLY('api-key'), options: { dryRun: true, env } });
 
-      assert.strictEqual(result.status, 'success');
-      assert.strictEqual(jetpack.exists(join(root, '.env')), false);
-      assert.strictEqual(process.env.CSC_KEY_PASSWORD, undefined);
-    });
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(jetpack.exists(join(root, '.env')), false);
+    assert.strictEqual(env.CSC_KEY_PASSWORD, undefined);
   });
 
   // ─── Converged full run ──────────────────────────────────────────────────────
@@ -444,11 +443,9 @@ describe('certificates', () => {
   });
 
   // ─── Company-shared signing tree ─────────────────────────────────────────────
-  // One Apple account signs everything a company ships: a brand of a company
-  // (context.companyRoot: the company TREE the walk resolved from its
-  // `company: { id }`) resolves the WHOLE signing tree: CSRs, certs,
-  // .p12s, the .p8, CSC_KEY_PASSWORD, there; standalone brands stay brand-local
-  // (every other test in this file, which passes no companyRoot).
+  // One Apple account signs everything a company ships, so a brand of a company
+  // (context.companyRoot) resolves the WHOLE signing tree there. Every other test
+  // in this file passes no companyRoot and stays brand-local.
   test('certificates: a brand of a company signs from the COMPANY tree', async () => {
     const root = stageBrand();
     const companyRoot = mkTmp('omega-certs-company-');
@@ -480,7 +477,7 @@ describe('certificates', () => {
   test('certificates: interactive p8 rescue files the download into the signing tree and lands CSC in its .env', async () => {
     const root = stageBrand();
     const companyRoot = mkTmp('omega-certs-company-');
-    const downloads = mkTmp('omega-certs-downloads-');
+    const { home, downloads } = stageHome();
 
     const tty = openTtyPrompt();
     setBrowserOpener(async () => {
@@ -490,22 +487,20 @@ describe('certificates', () => {
     });
 
     try {
-      await withAppleEnv('ISSUER-TEST', 'TEST123AB', async () => {
-        const run = runService(brandConfig(MANUAL_ONLY_CONFIG), {
-          root, operations: [], companyRoot, downloadsDir: downloads,
-        });
-        await tty.answer('Press Enter to open the App Store Connect API keys page', '\r');
-        const result = await run;
-
-        assert.strictEqual(result.status, 'success');
-        // The .p8 MOVED out of Downloads into the COMPANY signing tree
-        assert.strictEqual(jetpack.read(join(appleDirOf(companyRoot), 'AuthKey_TEST123AB.p8')), 'fixture-p8-key');
-        assert.strictEqual(jetpack.exists(join(downloads, 'AuthKey_TEST123AB.p8')), false);
-        // The shared .p12 password landed in the COMPANY .env (the env chain
-        // loads it under every sibling brand's own .env)
-        assert.match(jetpack.read(join(companyRoot, '.env')) || '', /CSC_KEY_PASSWORD="/);
-        assert.strictEqual(jetpack.exists(join(root, '.env')), false);
+      const run = runService(brandConfig(MANUAL_ONLY_CONFIG), {
+        root, operations: [], companyRoot, options: { env: ownEnv({ ...APPLE_KEYS, APPLE_API_KEY_ID: 'TEST123AB', HOME: home }) },
       });
+      await tty.answer('Press Enter to open the App Store Connect API keys page', '\r');
+      const result = await run;
+
+      assert.strictEqual(result.status, 'success');
+      // The .p8 MOVED out of Downloads into the COMPANY signing tree
+      assert.strictEqual(jetpack.read(join(appleDirOf(companyRoot), 'AuthKey_TEST123AB.p8')), 'fixture-p8-key');
+      assert.strictEqual(jetpack.exists(join(downloads, 'AuthKey_TEST123AB.p8')), false);
+      // The shared .p12 password landed in the COMPANY .env (the env chain
+      // loads it under every sibling brand's own .env)
+      assert.match(jetpack.read(join(companyRoot, '.env')) || '', /CSC_KEY_PASSWORD="/);
+      assert.strictEqual(jetpack.exists(join(root, '.env')), false);
     } finally {
       tty.close();
       setBrowserOpener(null);
@@ -658,7 +653,7 @@ describe('certificates', () => {
 
   test('certificates: walkthrough stages the CSR, opens the portal, and installs the paired download', async () => {
     const root = stageBrand();
-    const downloads = mkTmp('omega-certs-downloads-');
+    const { home, downloads } = stageHome();
     const client = fakeApple({ certificates: [] });
     const keychain = fakeKeychain();
     const certPath = join(appleDirOf(root), 'certificates', 'DEVELOPER_ID_INSTALLER_G2.cer');
@@ -678,7 +673,7 @@ describe('certificates', () => {
 
     try {
       const run = runService(brandConfig(MANUAL_ONLY_CONFIG), {
-        root, client, keychain: keychain.fn, operations: ONLY('certificates'), downloadsDir: downloads,
+        root, client, keychain: keychain.fn, operations: ONLY('certificates'), home,
       });
       await tty.answer('Press Enter to open the Apple Developer portal', '\r');
       const result = await run;
@@ -704,7 +699,7 @@ describe('certificates', () => {
 
   test('certificates: walkthrough rejects a download of the wrong type and (s) keeps the warn contract', async () => {
     const root = stageBrand();
-    const downloads = mkTmp('omega-certs-downloads-');
+    const { home, downloads } = stageHome();
     const client = fakeApple({ certificates: [] });
     const certPath = join(appleDirOf(root), 'certificates', 'DEVELOPER_ID_INSTALLER_G2.cer');
 
@@ -721,7 +716,7 @@ describe('certificates', () => {
 
     try {
       const run = runService(brandConfig(MANUAL_ONLY_CONFIG), {
-        root, client, operations: ONLY('certificates'), downloadsDir: downloads,
+        root, client, operations: ONLY('certificates'), home,
       });
       await tty.answer('Press Enter to open the Apple Developer portal', '\r');
       await tty.answer('(s)=skip', 's');
@@ -738,7 +733,7 @@ describe('certificates', () => {
 
   test('certificates: walkthrough rejects a cert that does not pair with the staged CSR key', async () => {
     const root = stageBrand();
-    const downloads = mkTmp('omega-certs-downloads-');
+    const { home, downloads } = stageHome();
     const client = fakeApple({ certificates: [] });
     const certPath = join(appleDirOf(root), 'certificates', 'DEVELOPER_ID_INSTALLER_G2.cer');
 
@@ -755,7 +750,7 @@ describe('certificates', () => {
 
     try {
       const run = runService(brandConfig(MANUAL_ONLY_CONFIG), {
-        root, client, operations: ONLY('certificates'), downloadsDir: downloads,
+        root, client, operations: ONLY('certificates'), home,
       });
       await tty.answer('Press Enter to open the Apple Developer portal', '\r');
       await tty.answer('(s)=skip', 's');

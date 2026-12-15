@@ -42,16 +42,14 @@ module.exports.run = createServiceRunner({
     }
 
     // Operator credentials first — create-on-missing needs them before the
-    // id resolution. Tests inject fakes via context.slapformDb/-AuthAdmin.
-    let db = context.slapformDb;
-    let authAdmin = context.slapformAuthAdmin;
-    if (!db) {
-      const envPath = process.env.SLAPFORM_SERVICE_ACCOUNT;
-      if (envPath) {
-        const serviceAccount = loadServiceAccount(envPath, context.brandRoot);
-        db = new FirestoreREST(serviceAccount);
-        authAdmin = createAuthAdmin(serviceAccount);
-      }
+    // id resolution.
+    const { env = process.env } = context.options || {};
+    let db;
+    let authAdmin;
+    if (env.SLAPFORM_SERVICE_ACCOUNT) {
+      const serviceAccount = loadServiceAccount(env.SLAPFORM_SERVICE_ACCOUNT, context.brandRoot);
+      db = new FirestoreREST(serviceAccount);
+      authAdmin = createAuthAdmin(serviceAccount);
     }
 
     const brand = context.brandConfig.brand || {};
@@ -61,7 +59,7 @@ module.exports.run = createServiceRunner({
     // 2b create-on-missing: operator SA + a template donor → a missing form
     // means MINT the brand's own (product user + doc), write the id back,
     // and let the ensures below converge it in this same run.
-    if (!formId && db && authAdmin && config?.templateFormId && brand.contact?.email) {
+    if (!formId && db && config?.templateFormId && brand.contact?.email) {
       const created = await createProductAsset({
         db,
         authAdmin,
@@ -73,6 +71,7 @@ module.exports.run = createServiceRunner({
           domain: new URL(brand.url || 'https://invalid.test').hostname,
           brand,
           dryRun,
+          env,
         }),
         dryRun,
         log: (line) => console.log(`      ${line}`),
@@ -104,7 +103,7 @@ module.exports.run = createServiceRunner({
     }
 
     if (!db) {
-      if (process.env.SLAPFORM_API_KEY) {
+      if (env.SLAPFORM_API_KEY) {
         return {
           skip: true,
           reason: 'SLAPFORM_API_KEY recognized, but product-API management is not wired yet — use the operator SA (SLAPFORM_SERVICE_ACCOUNT) or the dashboard',
@@ -116,7 +115,7 @@ module.exports.run = createServiceRunner({
       // which retires the ask for good.
       const gate = await requestServiceInput(context, serviceInputSpec('forms'));
       if (gate) return gate;
-      db = new FirestoreREST(loadServiceAccount(process.env.SLAPFORM_SERVICE_ACCOUNT, context.brandRoot));
+      db = new FirestoreREST(loadServiceAccount(env.SLAPFORM_SERVICE_ACCOUNT, context.brandRoot));
     }
 
     return { db, formId };

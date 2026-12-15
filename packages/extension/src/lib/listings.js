@@ -1,14 +1,14 @@
-// The store listing ids: the ONE home of the id each browser store knows this
-// extension by, public by design, so `targets.<name>.listings.<browser>.id` in
-// config and never `.env` (`omega migrate` names an old `.env` line). Every
-// reader takes the RESOLVED config, where `listings` sits at the top level: the
-// package task (the firefox gecko id), the publish task, the local scaffold.
+// The Firefox listing id: the add-on id addons.mozilla.org knows this extension
+// by, at `targets.<name>.listings.firefox.id` in config. Its readers take the
+// RESOLVED config, where `listings` sits at the top level: the package task, the
+// publish task and the local scaffold. What Chrome and Edge need before an
+// upload is devkit's ship-plan (listingPaths).
 
 /**
  * A browser's store listing id from the resolved config.
  *
  * @param {object} config - The resolved config (build.getConfig()).
- * @param {string} browser - `chrome`, `firefox` or `edge`.
+ * @param {string} browser - `firefox`, the one store read through here.
  * @returns {string} The id, or '' when the brand has not declared one.
  */
 function listingId(config, browser) {
@@ -18,15 +18,10 @@ function listingId(config, browser) {
 }
 
 /**
- * The Firefox add-on id a brand's own facts name, when it has declared none.
- *
- * The firefox id is OURS, not the store's: AMO adopts whatever gecko id the
- * packaged manifest carries as the add-on guid, so the value is deterministic
- * per brand and knowable before the first upload. Which is why it has ONE
- * derivation ([#893](https://github.com/Omega-JS-Stack/omega/issues/893)), read
- * by the package task (the gecko id it writes into the manifest) and by the
- * local scaffold (which pins it into config/omega.json5 so it stays stable
- * after that upload, `brand.url` being free to change afterwards).
+ * The Firefox add-on id a brand's own facts name, when it has declared none. AMO
+ * adopts the packaged manifest's gecko id as the add-on guid, so the package
+ * task and the local scaffold, which pins it into config/omega.json5, must both
+ * derive it here.
  *
  * @param {object} config - The resolved config (build.getConfig()).
  * @returns {string} e.g. `extension@example.com`, or '' with no brand facts at all.
@@ -43,8 +38,8 @@ function deriveFirefoxId(config) {
  * The config path a listing id is declared at, for a fix line a human can act on.
  *
  * @param {string} target - This extension target's NAME (its folder under targets/).
- * @param {string} browser - `chrome`, `firefox` or `edge`.
- * @returns {string} e.g. `targets.extension.listings.chrome.id`.
+ * @param {string} browser - `firefox`, the one store read through here.
+ * @returns {string} e.g. `targets.extension.listings.firefox.id`.
  */
 function listingConfigPath(target, browser) {
   return `targets.${target}.listings.${browser}.id`;

@@ -1,19 +1,11 @@
 /**
- * Ad-account discovery for the pixel provisioning path (#417, Ian
- * 2026-08-21: "auto-set accountId") — the near-zero-input half of the GA4
- * standard, applied to the pixels.
+ * Ad-account discovery for the pixel provisioning path: the token already names
+ * the accounts it can act on, so nobody looks one up. Exactly one is the answer
+ * and lands in omega.json5; several is a real choice; none is guidance, never a
+ * failure.
  *
- * The token already names the accounts it can act on, so a brand should
- * never have to look one up: with `analytics.providers.{provider}.accountId`
- * missing, ask the platform which accounts this token sees. Exactly one is
- * the answer (auto-selected, landed in omega.json5 — nothing to ask);
- * several is a real choice (the standard selection flow, with the tri-state
- * opt-out in the list); non-interactive runs print the candidates so the
- * value can be pasted into config, and zero means the token has no ad-account
- * access at all — guidance, never a failure.
- *
- * Only providers whose client can enumerate accounts take this path
- * (spec.discoverAccounts); the others keep the configured-accountId gate.
+ * Only a provider whose client can enumerate accounts takes this path
+ * (spec.discoverAccounts); the others need a configured accountId.
  */
 const chalk = require('chalk').default;
 

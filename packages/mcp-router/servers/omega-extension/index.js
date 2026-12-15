@@ -3,21 +3,13 @@
 /**
  * @file The `omega-extension` upstream's MCP server.
  *
- * Bridges an MCP client (over stdio) to the OMEGA Companion browser extension
- * (automation over WebSocket). Each MCP tool call becomes an OMEGA_AUTOMATE
- * message on the socket, and the extension's answer becomes the tool result.
+ * Bridges an MCP client (stdio) to the OMEGA Companion browser extension (WebSocket).
+ * Everything it imports has to be a router dependency, since it ships inside the router.
  *
- * It ships INSIDE the router ([#927](https://github.com/Omega-JS-Stack/omega/issues/927)):
- * it used to live in `@omega.js/manager`'s `extension/` tree, which that
- * package never publishes, so the upstream could not start on any install but
- * a monorepo checkout. Everything it imports is a router dependency.
- *
- * Transport: it dials `ws://localhost:<OMEGA_EXTENSION_PORT | 9876>` as a
- * client, and hosts a minimal WS server on that port when nobody answers, so
- * the extension can connect to it directly. The port name and default are
- * @omega.js/manager's (`src/lib/automation-client.js`): one name, one number,
- * whichever side is holding the socket. The extension always dials 9876, an
- * extension being unable to read an environment variable.
+ * It dials `ws://localhost:<OMEGA_EXTENSION_PORT | 9876>` as a client, and hosts a WS
+ * server on that port when nobody answers. The port name and default are
+ * @omega.js/manager's (`src/lib/automation-client.js`). The extension always dials 9876,
+ * since an extension cannot read an environment variable.
  */
 
 const { Server } = require('@modelcontextprotocol/sdk/server/index.js');

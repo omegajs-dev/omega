@@ -1,10 +1,7 @@
 /**
- * icons: the instance's Font Awesome auto-render (`omega.icons`), the one
- * renderer a surface binds to its icon transport.
- *
- * icon-core owns the icon semantics and icon-renderer owns the DOM watcher;
- * this module owns the renderer STATE for the instance, so a surface starts
- * the page's renderer through the instance instead of keeping one of its own:
+ * icons: the instance's Font Awesome auto-render (`omega.icons`). icon-core owns
+ * the semantics and icon-renderer the DOM watcher; this module owns the renderer
+ * STATE, so a surface never keeps a renderer of its own:
  *
  *   omega.icons.start({ resolve: (name, style) => fetch(...) });
  *   omega.icons.scan($detachedRoot);

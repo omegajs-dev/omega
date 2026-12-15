@@ -31,7 +31,7 @@ describe('omega.request (main)', () => {
     const step = steps();
 
     test('omega.request posts with the token omega.auth.getIdToken returns; signed out, getIdToken is null', step(async () => {
-      const { withEnv } = require('../../../dist/vendor/devkit/test/with-env.js');
+      const { applyEnv } = require('../../../dist/vendor/devkit/test/with-env.js');
       const auth = omega.auth;
       const api = await startApi();
       const savedFirebaseAuth = auth._firebaseAuth;
@@ -40,9 +40,10 @@ describe('omega.request (main)', () => {
         auth._firebaseAuth = { currentUser: { getIdToken: async () => 'token-1' } };
         const signedIn = await auth.getIdToken();
 
-        // The API base is read as the call starts: the local stack, here this server
-        const answer = await withEnv({ OMEGA_HTTPS_PORT: undefined, OMEGA_HOSTING_PORT: String(api.port) },
-          () => omega.request('/notes', { method: 'POST', body: { text: 'hi' } }));
+        // The API base is read as the call starts: the local stack, here this server. Set once
+        // and never put back: this app runs this one case.
+        applyEnv({ OMEGA_HTTPS_PORT: undefined, OMEGA_HOSTING_PORT: String(api.port) });
+        const answer = await omega.request('/notes', { method: 'POST', body: { text: 'hi' } });
         const received = api.received;
 
         auth._firebaseAuth = { currentUser: null };

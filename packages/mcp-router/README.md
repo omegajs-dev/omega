@@ -78,7 +78,7 @@ Registering the router with a client is not this CLI's job: the omega Claude plu
 |---|---|
 | `OMEGA_CDP_PORT` | The port `chrome-devtools-electron` attaches to (default `9222`) |
 | `OMEGA_EXTENSION_PATH` | The unpacked extension directory `chrome-devtools-extension` loads |
-| `MCP_ROUTER_SERVERS_DIR` | Overrides the overlay servers dir (tests, power users) |
+| `MCP_ROUTER_SERVERS_DIR` | Overrides the overlay servers dir |
 | `MCP_ROUTER_ENV_FILE` | Overrides the overlay `.env` path |
 | `MCP_ROUTER_SPAWN_TIMEOUT_MS` | How long a cold spawn (or either refresh surface's one-shot: `router__refresh_upstream` and `omega-mcp refresh` share one helper) gets to finish the MCP handshake before it is given up on (default `30000`) |
 | `MCP_ROUTER_IDLE_MS` | How long an upstream's child may sit with no call before the router closes it; the sweep runs at a quarter of it, floored at a second (default `900000`) |

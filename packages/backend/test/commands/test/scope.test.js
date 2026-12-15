@@ -8,7 +8,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, marked, VERB_TIMEOUT } = require('@omega.js/backend/test');
+const { describe, test, marked, VERB_TIMEOUT, VERB_CASE_TIMEOUT } = require('@omega.js/backend/test');
 const { backendTarget, runVerb, MARK_SUITE } = require('../../lib/_backend-target.js');
 
 // One framework suite as typed in a target that has it installed, and one of its cases.
@@ -30,7 +30,7 @@ export default () => ({
 `;
 
 describe('omega test with paths on a backend target', () => {
-  test('--scope=framework with a path runs only that framework file, never the target\'s own suite', { timeout: VERB_TIMEOUT }, async () => {
+  test('--scope=framework with a path runs only that framework file, never the target\'s own suite', { timeout: VERB_CASE_TIMEOUT }, async () => {
     const dir = backendTarget({ 'test/mark.test.js': MARK_SUITE }, { custom: true });
     const result = await runVerb(dir, ['--scope=framework', FRAMEWORK_SUITE], { timeout: VERB_TIMEOUT });
 
@@ -39,7 +39,7 @@ describe('omega test with paths on a backend target', () => {
     assert.ok(!fs.existsSync(path.join(dir, 'suite-ran.txt')), `the target's own suite never ran\n${result.output}`);
   });
 
-  test('--scope=framework runs only the chosen scope\'s test/_init.js setup, never the target\'s', { timeout: VERB_TIMEOUT }, async () => {
+  test('--scope=framework runs only the chosen scope\'s test/_init.js setup, never the target\'s', { timeout: VERB_CASE_TIMEOUT }, async () => {
     const dir = backendTarget({ 'test/_init.js': INIT_MARK }, { custom: true });
     const result = await runVerb(dir, ['--scope=framework', FRAMEWORK_SUITE], { timeout: VERB_TIMEOUT });
 
@@ -48,7 +48,7 @@ describe('omega test with paths on a backend target', () => {
     assert.ok(!fs.existsSync(path.join(dir, 'init-ran.txt')), `the target's setup never ran\n${result.output}`);
   });
 
-  test('with no --scope, the target\'s path runs, then the framework\'s, each in its own scope', { timeout: VERB_TIMEOUT }, async () => {
+  test('with no --scope, the target\'s path runs, then the framework\'s, each in its own scope', { timeout: VERB_CASE_TIMEOUT }, async () => {
     const dir = backendTarget({ 'test/mark.test.js': MARK_SUITE }, { custom: true });
     const result = await runVerb(dir, ['test/mark.test.js', FRAMEWORK_SUITE], { timeout: VERB_TIMEOUT });
 

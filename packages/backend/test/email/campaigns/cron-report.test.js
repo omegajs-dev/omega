@@ -1,28 +1,26 @@
 /**
  * The frequent cron's newsletter run sends the internal report email after the
  * send: on success it names the Beehiiv post the send created, and on a coded
- * 400 it names the failure before the campaign is marked failed. The report's
- * inputs ride the generator's result but never reach the stored campaign.
+ * 400 it names the failure, the campaign marked failed. The report's inputs
+ * ride the generator's result but never reach the stored campaign.
  *
- * Plain-node: the real cron, generator and Marketing library against the fake
- * provider API and an in-memory store. Stubbed edges: the source resolver
- * answers one source, the AI and the asset upload are the harness's.
+ * The real cron, generator and Marketing library on a real instance, over a project of
+ * the case's own on the emulator and the harness's fake of the clouds. The AI and the
+ * report's mail are its two stand-ins on the ctx.
  */
 const assert = require('node:assert/strict');
-const { describe, test, withEnv } = require('@omega.js/backend/test');
-const sourceResolver = require('../../../dist/omega/libraries/content/source-resolver.js');
-const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
+const { describe, test, applyEnv } = require('@omega.js/backend/test');
 const {
+  brandConfig,
   fakeProviderApi,
-  withProviderApi,
-  campaignCtx,
-  memoryAdmin,
+  PROVIDER_KEYS,
+  withCampaignCron,
   NEWSLETTER_FIXTURE,
-  NEWSLETTER_SOURCES,
-  newsletterAi,
-  stubAssetUpload,
   recurringNewsletter,
 } = require('../../lib/_campaign-harness.js');
+const { ownFirestore } = require('../../lib/_own-firestore.js');
+
+applyEnv(PROVIDER_KEYS);
 
 const CAMPAIGN_ID = '_newsletter-run';
 const NEWSLETTER_SETTINGS = recurringNewsletter().doc.settings;
@@ -42,39 +40,23 @@ function newsletterCampaign(extra = {}) {
   };
 }
 
-/** One cron pass over the seeded campaign; answers the store, the reports and the provider calls. */
-async function runCron(campaign) {
+/**
+ * One cron pass over the seeded campaign, on a brand whose `config` is the case's own when it
+ * gives one; answers its documents, the reports and the provider calls.
+ */
+async function runCron(campaign, config = brandConfig()) {
   const api = fakeProviderApi();
-  const store = memoryAdmin({ [`marketing-campaigns/${CAMPAIGN_ID}`]: campaign });
+  const own = await ownFirestore({ docs: { [`marketing-campaigns/${CAMPAIGN_ID}`]: campaign } });
   const reports = [];
-  let logs = [];
-  const original = { resolveSources: sourceResolver.resolveSources, trackContentSource: sourceResolver.trackContentSource };
+  const mail = async (settings) => { reports.push(settings); return { status: 'sent' }; };
+  const logs = await withCampaignCron(api, { admin: own.admin, config, mail }, async (pass, written) => {
+    await pass();
+    return written;
+  });
 
-  // The generator captures these at load, so they are swapped before the cron loads it
-  sourceResolver.resolveSources = async () => structuredClone(NEWSLETTER_SOURCES);
-  sourceResolver.trackContentSource = async () => {};
+  const campaigns = [...await own.all()].filter(([docPath]) => docPath.startsWith('marketing-campaigns/'));
 
-  try {
-    await withEnv({ GH_TOKEN: 'gh-test-token' }, () => withProviderApi(api, async (load) => {
-      stubAssetUpload(load);
-
-      const cron = loadHandler(require.resolve('../../../dist/omega/events/cron/frequent/marketing-campaigns.js'));
-      const ctx = campaignCtx(load, {
-        admin: store.admin,
-        ai: { request: newsletterAi },
-        email: { send: async (settings) => { reports.push(settings); return { status: 'sent' }; } },
-      });
-
-      logs = ctx.logs;
-      await cron({ ctx, omega: ctx.omega });
-    }));
-  } finally {
-    Object.assign(sourceResolver, original);
-  }
-
-  const campaigns = [...store.docs.entries()].filter(([docPath]) => docPath.startsWith('marketing-campaigns/'));
-
-  return { api, store, reports, campaigns, logged: logs.join(' | ').slice(0, 2000) };
+  return { api, reports, campaigns, logged: logs.join(' | ').slice(0, 2000) };
 }
 
 describe('The newsletter run reports after the send, and keeps the report out of the stored campaign', () => {
@@ -89,7 +71,7 @@ describe('The newsletter run reports after the send, and keeps the report out of
     assert.strictEqual(reports.length, 1, `one report email is sent, got ${reports.length}`);
     assert.ok(JSON.stringify(reports[0]).includes(postId), `the report names the post ${postId}`);
 
-    assert.strictEqual(campaigns.some(([, doc]) => doc.settings?.subject === NEWSLETTER_FIXTURE.subject), true, 'the generated settings are stored');
+    assert.strictEqual(campaigns.some(([, doc]) => doc.settings?.subject === NEWSLETTER_FIXTURE.subject), true, `the generated settings are stored; the cron logged: ${logged}`);
 
     for (const [docPath, doc] of campaigns) {
       assert.strictEqual(Boolean(doc.settings && 'report' in doc.settings), false, `${docPath} stores no report`);
@@ -98,11 +80,28 @@ describe('The newsletter run reports after the send, and keeps the report out of
 
   test('a coded 400 from the send is reported, naming the failure, and the campaign fails', async () => {
     // A segment key with no segment behind it: the send's permanent fault
-    const { api, reports, store, logged } = await runCron(newsletterCampaign({ segments: ['subscription_freee'] }));
+    const { api, reports, campaigns, logged } = await runCron(newsletterCampaign({ segments: ['subscription_freee'] }));
 
     assert.strictEqual(api.beehiivPosts().length, 0, 'nothing is posted');
     assert.strictEqual(reports.length, 1, `one report email is sent; the cron logged: ${logged}`);
     assert.ok(JSON.stringify(reports[0]).includes('subscription_freee'), 'the report names the failure');
-    assert.strictEqual(store.docs.get(`marketing-campaigns/${CAMPAIGN_ID}`).status, 'failed', 'the campaign is marked failed');
+    assert.strictEqual(new Map(campaigns).get(`marketing-campaigns/${CAMPAIGN_ID}`).status, 'failed', 'the campaign is marked failed');
+  });
+
+  test('a brand whose newsletter names its categories alone sends once, and the run is stored', async () => {
+    // `tone` and `template` are optional, and Firestore refuses a history holding an undefined
+    const config = brandConfig();
+    config.marketing.newsletter.content = { categories: ['platforms'] };
+
+    const { api, campaigns, logged } = await runCron(newsletterCampaign(), config);
+    const stored = campaigns.map(([, doc]) => doc);
+    const history = stored.filter((doc) => doc.generatedFrom === CAMPAIGN_ID);
+
+    assert.strictEqual(api.beehiivPosts().length, 1, `the newsletter is sent once; the cron logged: ${logged}`);
+    assert.strictEqual(history.length, 1, `its history is stored; the cron logged: ${logged}`);
+    assert.strictEqual(history[0].status, 'sent');
+    assert.match(history[0].assets.folderUrl, /\/newsletter-assets\/tree\/acme\/content\//, 'with the folder its assets were uploaded to');
+    assert.deepStrictEqual(history[0].meta.config, { categories: ['platforms'], tone: null, template: null }, 'what the config leaves out is stored as null');
+    assert.strictEqual(new Map(campaigns).get(`marketing-campaigns/${CAMPAIGN_ID}`).status, 'sent', 'and the campaign is ended');
   });
 });

@@ -1,14 +1,9 @@
 /**
  * Test: Firestore Security Rules - Verts Documents
- * The verts collection (house vert inventory) is client-inaccessible — all access
- * goes through the /omega/verts/* routes. No explicit rules entry exists for it;
- * it rides the framework's default lock (admin-only catch-all), mirroring the
- * other route-owned built-in collections (e.g. marketing-campaigns).
- *
- * Rules being tested:
- * - Anonymous cannot read/write verts docs
- * - Authenticated non-admin cannot read/write verts docs
- * - Admin can read/write verts docs (default catch-all)
+ * The verts collection (house vert inventory) is closed to clients: all access goes
+ * through the /omega/verts/* routes. No rules entry names it, so it rides the
+ * framework's default lock (admin-only catch-all), like the other route-owned
+ * collections (e.g. marketing-campaigns).
  *
  * @see templates/firestore.framework.rules (compiled into dist/firestore.rules)
  */

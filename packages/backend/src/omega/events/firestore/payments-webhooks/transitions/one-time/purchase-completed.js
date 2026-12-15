@@ -9,14 +9,10 @@ export default async function ({ ctx, before, after, order, uid, userDoc }) {
   const brandName = ctx.omega.config.brand?.name || '';
   const productName = after.product?.name || '';
 
-  // Pre-compute discount values for the email template. The total goes through
-  // applyToAmount() — its one home — for BOTH coupon shapes: gating it on a
-  // percent quoted the full list price on an amount code's receipt
-  // ([#239](https://github.com/Omega-JS-Stack/omega/issues/239)).
-  // The promo LINE is keyed off the shape the code actually carries. An order
-  // written before the amount field existed comes back valid with NEITHER, and
-  // this handler is dispatched fire-and-forget — reading a shape that isn't
-  // there would cost the customer their confirmation email, silently.
+  // The total goes through applyToAmount() for BOTH coupon shapes (percent, amount).
+  // The promo LINE is keyed off the shape the code carries: an old order can be
+  // valid with NEITHER, and this handler is fire-and-forget, so reading a shape
+  // that isn't there would silently cost the customer their confirmation email.
   const price = parseFloat(after.payment?.price || 0);
   const discount = order.discount;
   const hasPromoDiscount = discount?.valid === true;

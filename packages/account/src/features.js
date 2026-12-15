@@ -1,33 +1,13 @@
 /**
- * features.js — the ONE reading of the features contract
- * ([#647](https://github.com/Omega-JS-Stack/omega/issues/647)).
+ * features.js: the ONE reading of the features contract, shared by the backend's
+ * `consume` gate and the browser's account page so they never disagree on a limit.
  *
- * A feature is DEFINED once, in the config's top-level `features` catalog:
+ * The config's top-level `features` catalog defines a feature, and a `usage` block
+ * makes it COUNTED; without one it is a perk. A product names only its value: the
+ * MONTHLY limit on a counted feature, true/false/a string on a perk.
+ * -1 means unlimited wherever it appears: a limit, a day share, a remaining count.
  *
- *   features: {
- *     saves:   { name: 'Saves', icon: 'feather', definition: '…',
- *                usage: { pace: 'daily', mirror: ['teams'] } },
- *     support: { name: 'Priority support', icon: 'headset' },
- *   }
- *
- * A `usage` block makes the entry COUNTED (metered per user); an entry without
- * one is a PERK, never counted. Each product then names only its VALUE:
- * `features: { saves: 100, support: true }` — a number on a counted feature
- * (the MONTHLY limit, -1 unlimited), true/false/a string on a perk.
- *
- * This module is the shared home of every derivation both sides make from
- * those two halves plus a user's stored counters — the backend's `consume`
- * gate and the browser's account page must never disagree about what a user's
- * limit is:
- *   - the EFFECTIVE limit, where an admin-written `usage.overrides.<feature>`
- *     on the user doc wins over the plan's number;
- *   - the DAY share, `ceil(limit / days in this month)`, so a monthly quota
- *     cannot be burned on day one (pacing is the default; `pace: false` opts
- *     out to a plain monthly counter);
- *   - the two counters a counted feature carries per user, month and day.
- *
- * -1 is the unlimited sentinel everywhere it can appear: a limit, a day share,
- * and a remaining count.
+ * Contract: docs/shared/config.md (the catalog), docs/backend/usage-rate-limiting.md.
  */
 
 // Where a user's counters and overrides live on the account document.
@@ -159,16 +139,13 @@ function remaining(limit, used) {
 /**
  * Resolve ONE feature against a catalog, a product and an account: everything
  * a gate or an account page needs to speak about it in one object.
- *
  * @param {string} id - feature id
  * @param {object} options
  * @param {object} [options.catalog] - the top-level `features` catalog
  * @param {object} [options.product] - the account's resolved product
  * @param {object} [options.account] - the user document (counters + overrides)
  * @param {Date} [options.now] - the day being paced, defaults to now
- * @returns {object} { id, name, icon, definition, counted, paced, mirror,
- *   value, limit, planLimit, override, used, left, total,
- *   day: { limit, used, left } }
+ * @returns {object} the catalog facts, the effective limit and what is used and left
  */
 function resolveFeature(id, options) {
   options = options || {};

@@ -1,26 +1,32 @@
 /**
- * Firestore REST client authenticated with a Google service account —
- * the non-interactive replacement for omega-manager's firebase-admin
- * `getFirestore(brandId)` (which read `.output/{brandId}/secrets/`).
+ * Firestore REST client authenticated with a Google service account, with no SDK
+ * dependency. Documents cross the API as plain JS objects; the typed-value
+ * encoding is internal.
  *
- * Used by the services that write into an external product's Firestore
- * (forms, and chat/email when they port): the operator provides a
- * service-account JSON for that product's Firebase project via an env var
- * holding a file path (absolute, or relative to the brand root — e.g.
- * `.omega/secrets/slapform-service-account.json`).
- *
- * Auth is a plain RS256 JWT-bearer grant (node:crypto — no SDK dependency).
- * Documents cross the API as plain JS objects; the Firestore typed-value
- * encoding is internal. Handlers call named methods (getDoc/patchDoc/setDoc)
- * so tests fake this surface method-for-method.
+ * A service that writes into another product's Firestore names the account by
+ * an env var holding a file path, absolute or relative to the brand root.
  */
 const { isAbsolute, join } = require('node:path');
 const fs = require('node:fs');
 
+const { encodeFields, decodeFields } = require('@omega.js/devkit/firestore-values');
 const { createTokenProvider } = require('./google-token.js');
 
 const FIRESTORE_API_BASE = 'https://firestore.googleapis.com/v1';
 const SCOPE = 'https://www.googleapis.com/auth/datastore';
+
+/**
+ * Quote each key of a dotted path the way Firestore reads it: a key that is no
+ * plain word (`api-calls`) goes in backticks, or the write is refused.
+ *
+ * @param {string} path - Dotted field path
+ * @returns {string} The path as `updateMask` takes it
+ */
+function quoteFieldPath(path) {
+  return path.split('.')
+    .map((key) => (/^[A-Za-z_]\w*$/.test(key) ? key : `\`${key.replace(/[\\`]/g, '\\$&')}\``))
+    .join('.');
+}
 
 /**
  * Load and validate a service-account JSON from an env-provided path.
@@ -48,64 +54,6 @@ function loadServiceAccount(envValue, brandRoot) {
   }
 
   return serviceAccount;
-}
-
-/**
- * Encode a plain JS value as a Firestore typed value.
- */
-function encodeValue(value) {
-  if (value === null || value === undefined) {
-    return { nullValue: null };
-  }
-  if (typeof value === 'boolean') {
-    return { booleanValue: value };
-  }
-  if (typeof value === 'number') {
-    // REST integers are string-encoded (int64)
-    return Number.isInteger(value) ? { integerValue: String(value) } : { doubleValue: value };
-  }
-  if (typeof value === 'string') {
-    return { stringValue: value };
-  }
-  if (Array.isArray(value)) {
-    return { arrayValue: { values: value.map(encodeValue) } };
-  }
-  if (typeof value === 'object') {
-    return { mapValue: { fields: encodeFields(value) } };
-  }
-  throw new Error(`Cannot encode value of type ${typeof value} for Firestore`);
-}
-
-function encodeFields(obj) {
-  const fields = {};
-  for (const [key, value] of Object.entries(obj)) {
-    fields[key] = encodeValue(value);
-  }
-  return fields;
-}
-
-/**
- * Decode a Firestore typed value back to plain JS.
- */
-function decodeValue(typed) {
-  if ('nullValue' in typed) return null;
-  if ('booleanValue' in typed) return typed.booleanValue;
-  if ('integerValue' in typed) return parseInt(typed.integerValue, 10);
-  if ('doubleValue' in typed) return typed.doubleValue;
-  if ('stringValue' in typed) return typed.stringValue;
-  if ('timestampValue' in typed) return typed.timestampValue;
-  if ('referenceValue' in typed) return typed.referenceValue;
-  if ('arrayValue' in typed) return (typed.arrayValue.values || []).map(decodeValue);
-  if ('mapValue' in typed) return decodeFields(typed.mapValue.fields || {});
-  return null;
-}
-
-function decodeFields(fields) {
-  const obj = {};
-  for (const [key, typed] of Object.entries(fields)) {
-    obj[key] = decodeValue(typed);
-  }
-  return obj;
 }
 
 class FirestoreREST {
@@ -284,7 +232,7 @@ class FirestoreREST {
    */
   async patchDoc(docPath, data, fieldPaths) {
     return this.request('PATCH', docPath, {
-      query: { 'updateMask.fieldPaths': fieldPaths },
+      query: { 'updateMask.fieldPaths': fieldPaths.map(quoteFieldPath) },
       body: { fields: encodeFields(data) },
     });
   }
@@ -323,4 +271,4 @@ class FirestoreREST {
   }
 }
 
-module.exports = { FirestoreREST, loadServiceAccount, encodeFields, decodeFields };
+module.exports = { FirestoreREST, loadServiceAccount };

@@ -83,40 +83,29 @@ function reportBuildError(error, callback) {
 }
 
 // isBuildMode: checks if the build mode is enabled
-function isBuildMode() {
-  return process.env.OMEGA_BUILD_MODE === 'true';
+function isBuildMode({ env = process.env } = {}) {
+  return env.OMEGA_BUILD_MODE === 'true';
 }
 
 // getMode: the build's own verdict, in the shape every OMEGA framework's
-// OMEGA_BUILD_JSON wrapper records it under `mode`
-// ([#894](https://github.com/Omega-JS-Stack/omega/issues/894)).
-function getMode() {
+// OMEGA_BUILD_JSON wrapper records it under `mode`.
+function getMode({ env = process.env } = {}) {
   return {
-    build:   isBuildMode(),
-    publish: process.env.OMEGA_IS_PUBLISH === 'true',
-    environment: getEnvironment(),
+    build:   isBuildMode({ env }),
+    publish: env.OMEGA_IS_PUBLISH === 'true',
+    environment: getEnvironment({ env }),
   };
 }
 
 // actLikeProduction - determines if we should act like production mode
-function actLikeProduction() {
-  return Boolean(isBuildMode() || process.env.OMEGA_AUDIT_FORCE === 'true');
+function actLikeProduction({ env = process.env } = {}) {
+  return Boolean(isBuildMode({ env }) || env.OMEGA_AUDIT_FORCE === 'true');
 }
 
-// The environment is the ONE module's (@omega.js/config's environment.js,
-// [#817](https://github.com/Omega-JS-Stack/omega/issues/817)), re-exported
-// from utils/mode-helpers.js beside getVersion(), exactly as @omega.js/desktop
-// and @omega.js/web reach it. It reads ONE input and never guesses.
-//
-// THIS FILE IS THE BUILD LANE'S ONE SETTER, and it runs at load, before any
-// gulp task, verb or getConfig() asks. Two rules, no sniffing:
-//   1. OMEGA_BUILD_MODE is the lane saying it is producing a PRODUCTION
-//      artifact (`omega build` sets it). It WINS over an inherited variable, so
-//      a production build spawned from a test run still bakes production.
-//   2. Otherwise a lane that already named one keeps it (the test command names
-//      `testing`), and a bare dev boot is `development`.
-// The word set here is baked into every bundle as `config.environment`, which
-// is what an extension context (no process.env) answers from.
+// The build lane's ONE environment setter, at load, before any gulp task, verb
+// or getConfig() asks. OMEGA_BUILD_MODE wins over an inherited variable, so a
+// build spawned from a test run still bakes production. Every bundle bakes this
+// word as `config.environment`: an extension context has no process.env.
 setEnvironment(buildLaneEnvironment(isBuildMode()));
 
 // getManifest: requires and parses config.yml
@@ -128,18 +117,12 @@ function getManifest() {
 // shared sections at the top level, targets.extension overlaid onto them (brand
 // walk-up applies in brand monorepos). Secrets never live in the file; the loader
 // hard-fails on secret-shaped keys.
-function getConfig() {
+function getConfig({ env = process.env } = {}) {
   const { hasOmegaConfig, loadConfig, formatErrors } = require('@omega.js/config');
 
-  // WHICH environment overlay composes
-  // ([#856](https://github.com/Omega-JS-Stack/omega/issues/856)): a build bakes
-  // a PRODUCTION artifact, so it names production rather than asking the
-  // machine, which answers `development` in a terminal. That decision is made
-  // ONCE, at the top of this file, and lands in the one input (#817) every
-  // other read in the process answers from, so the overlay that composes and
-  // the environment the bundles bake can never be two different words. Same
-  // rule, same shape, in @omega.js/desktop's getConfig.
-  const environment = getEnvironment();
+  // The overlay to compose is the word this file set at load, so the config a
+  // build reads and the environment its bundles bake are never two words.
+  const environment = getEnvironment({ env });
 
   // No config at all (fresh dir, non-consumer cwd) → empty shape; callers
   // optional-chain and the defaults task scaffolds the real file on setup.
@@ -148,14 +131,12 @@ function getConfig() {
     return {};
   }
 
-  const { config, errors } = loadConfig(cwd, 'extension', { environment });
+  const { config, errors } = loadConfig(cwd, 'extension', { environment, env });
 
-  // Validation findings are FATAL at build time, the same contract as the web
-  // build's loadSiteData ([#426](https://github.com/Omega-JS-Stack/omega/issues/426)).
-  // A retired key reads as nothing at all, so a build that only warned shipped
-  // a bundle missing whatever lived under it and still exited 0. Thrown on
-  // EVERY call, never warn-once: tasks call this at require time, and a
-  // once-per-process flag left calls 2..n silently building on the bad config.
+  // Validation findings are FATAL at build time: an undeclared key reads as
+  // nothing, so a build that only warned would ship a bundle missing whatever
+  // lives under it. Thrown on EVERY call, never once per process, or the later
+  // calls would build on the bad config in silence.
   if (errors.length) {
     throw new Error(`[@omega.js/extension] config/omega.json5 is invalid:\n${formatErrors(errors)}`);
   }
@@ -178,28 +159,22 @@ function getRootPath(type) {
 }
 
 // getLiveReloadPort: (35729)
-function getLiveReloadPort() {
+function getLiveReloadPort({ env = process.env } = {}) {
   // Check if the port is set in the environment
-  process.env.OMEGA_LIVERELOAD_PORT = process.env.OMEGA_LIVERELOAD_PORT || 35729;
+  env.OMEGA_LIVERELOAD_PORT = env.OMEGA_LIVERELOAD_PORT || '35729';
 
   // Return the port
-  return parseInt(process.env.OMEGA_LIVERELOAD_PORT);
+  return parseInt(env.OMEGA_LIVERELOAD_PORT);
 }
 
 // getDevWebsiteOrigin: where the brand's dev website answers (protocol + port),
-// as the live sibling website app published it beside its port map. An extension
-// has no way to probe at runtime, so every dev-origin surface (the build.js
-// blob, the page config blob, the manifest's externally_connectable) BAKES this
-// one answer ([#262](https://github.com/Omega-JS-Stack/omega/issues/262)).
-//
-// null when nothing published one: presence is a RESOLVED FACT, absence means
-// "assume the classics" and say so (the N7 dev-map contract). A packaged build
-// never probes at all: its artifact must not depend on whether a dev server
-// happened to be running on the build machine.
-function getDevWebsiteOrigin() {
+// baked because an extension cannot probe at runtime. null when no sibling
+// published one, and always for a production build: its artifact must not
+// depend on a dev server that happened to run on the build machine.
+function getDevWebsiteOrigin({ env = process.env } = {}) {
   const { readSiblingOrigin } = require('@omega.js/config');
 
-  if (getEnvironment() === 'production') {
+  if (getEnvironment({ env }) === 'production') {
     return null;
   }
 

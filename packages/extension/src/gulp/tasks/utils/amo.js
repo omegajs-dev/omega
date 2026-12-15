@@ -1,17 +1,10 @@
-// The AMO listing metadata a FIRST Firefox publish has to carry
-// ([#884](https://github.com/Omega-JS-Stack/omega/issues/884)).
-//
-// addons.mozilla.org reuses the FIRST version's listing on every update, so
-// `web-ext sign` with credentials alone is enough forever after. Creating the
-// listing is the one moment AMO demands a summary, at least one category, and a
-// license, and without them the submission comes back "Bad Request" with
-// `version.license: this field is required` after a perfectly green build.
-// The publish task writes what this composes to `.temp/amo-metadata.json` and
-// passes it as `--amo-metadata`.
+// The AMO listing metadata a FIRST Firefox publish has to carry: a summary, at
+// least one category and a license, or AMO answers "Bad Request" after a green
+// build. Every update reuses the listing and sends none of it. The publish task
+// passes it as `--amo-metadata`: docs/extension/publishing.md.
 //
 // The category slugs live in @omega.js/config beside the schema rule that
-// validates a brand's picks, so the list a brand is checked against and the
-// list the store is sent are the same one.
+// validates a brand's picks, so both read one list.
 
 const { AMO_CATEGORIES, schemaDefaults } = require('@omega.js/config');
 
@@ -28,13 +21,9 @@ const AMO_ALL_RIGHTS_RESERVED = 'all-rights-reserved';
 const AMO_LICENSES = ['MPL-2.0', 'Apache-2.0', 'MIT', 'ISC', 'BSD-2-Clause', 'GPL-2.0-only', 'GPL-3.0-only', 'LGPL-2.1-only', 'LGPL-3.0-only', 'AGPL-3.0-only', 'Unlicense'];
 
 /**
- * The AMO license id a target's `package.json` license field means.
- *
- * Absent or npm's `UNLICENSED` (the field every OMEGA scaffold writes, npm's
- * word for closed-source commercial code) is AMO's `all-rights-reserved`; an
- * SPDX id AMO accepts passes through untouched. Note that SPDX's `Unlicense`
- * (public domain) is the OPPOSITE of npm's `UNLICENSED`, which is exactly why
- * this is a map and not a passthrough.
+ * The AMO license id a target's `package.json` license field means. A map, not a
+ * passthrough: npm's `UNLICENSED` (closed source) is AMO's
+ * `all-rights-reserved`, the OPPOSITE of SPDX's `Unlicense` (public domain).
  *
  * @param {string} [pkgLicense] - The `license` field of the target's package.json.
  * @returns {string} The AMO license id.

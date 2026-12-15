@@ -1,22 +1,13 @@
 /**
  * Test: a REFUSED event touches no doc the payload named, even when its own stamp fails
  *
- * A refusal writes one thing — the stamp on the event's own doc — and nothing
- * else. But if that write itself throws, the outer failure path took over and ran
- * `resolveOrderIdAfterFailure()`, which reads the orderId out of the PAYLOAD and
- * marks `payments-intents/{orderId}` failed. So the one doc a refused forgery
- * could still reach was a doc named entirely by the caller.
+ * The failure path reads the orderId out of the PAYLOAD and marks that intent failed, so
+ * a refused forgery could reach a doc its caller named. For a refusal it skips that
+ * write: the event doc is marked failed, and the retry sweep re-lands the stamp.
  *
- * The refusal is already the terminal state, so the failure path writes nothing
- * for it: the event doc is marked failed (the retry sweep re-lands the stamp on
- * the next pass) and the payload-derived intent write is skipped entirely.
- *
- * Plain-node control-flow test (no emulator, no network): the real trigger module
- * runs against the shared in-memory Firestore stand-in (_webhook-harness.js). The
- * emulator cannot produce this fault at all — the admin SDK bypasses rules and
- * every write is legal — so the stand-in fails the ONE write this is about: the
- * stamp, identified by the refusal it carries, leaving the failure stamp that
- * follows it on the same doc free to land.
+ * The real trigger runs on the emulator (_webhook-harness.js). The ONE write carrying the
+ * refusal fails, a fault laid over it since every admin SDK write is legal, and the
+ * failure stamp after it is free to land.
  */
 const { runTrigger, subscriptionPayload } = require('../../../lib/_webhook-harness.js');
 const Stripe = require('../../../../dist/omega/libraries/payment/providers/stripe.js');

@@ -9,13 +9,9 @@
 # "nothing here", never an error.
 
 # omega_skill_for <token>
-# The one table — every hook that maps a thing to a skill reads THIS. Takes a
-# package name (@omega.js/web), a config target key (web), or a monorepo
-# package directory name (web): three spellings of the same fact. Prints the
-# skill, or nothing when no skill owns the token:
-# a custom target, `mobile` (parked), and the internal packages (devkit,
-# config, account, analytics, monitoring, template-kit, mcp-router) all land
-# here deliberately.
+# Takes a package name (@omega.js/web), a config target type or a monorepo package
+# directory name (web). Prints the skill, or nothing when none owns the token, as
+# for a custom target, `mobile` (parked) and the internal packages.
 omega_skill_for() {
   case "$1" in
     @omega.js/web|web|website)         echo 'omega:web' ;;
@@ -36,11 +32,9 @@ omega_manifest_deps() {
 }
 
 # omega_brand_root <dir>
-# Walks up from a directory to the git root (inclusive) and prints the first
-# BRAND root it finds: a directory carrying config/omega.json5, or one whose
-# package.json depends on @omega.js/manager. Prints nothing when the walk
-# leaves no brand behind — a framework package, a plain project, the monorepo
-# root itself.
+# Prints the first BRAND root from a directory up to the git root (inclusive): one
+# carrying config/omega.json5, or whose package.json depends on @omega.js/manager.
+# Prints nothing for a framework package, a plain project or the monorepo root.
 omega_brand_root() {
   local dir="$1"
   [ -n "$dir" ] || return 0
@@ -62,14 +56,9 @@ omega_brand_root() {
 }
 
 # omega_config_target_types <config/omega.json5>
-# The `type` every entry of the config's `targets` block declares, one per
-# line. A target's KEY is its NAME now (#886), so the key says nothing about
-# which framework runs there and only `type` does. The config is JSON5
-# (comments, unquoted keys, trailing commas), so jq cannot read it and a scan
-# is the whole job: brace-depth tracking from the `targets:` line, reading each
-# entry's type, inline (`web: { type: 'web' }`) or on its own line one level
-# in. Nothing here is load-bearing: a miss just means the target's skill has to
-# come from the target's own manifest.
+# The `type` of every entry in the config's `targets` block, one per line (its KEY
+# is only a name). The config is JSON5, which jq cannot read, so this scans by
+# brace depth. A miss only means the skill comes from the target's own manifest.
 omega_config_target_types() {
   [ -r "$1" ] || return 0
   awk '
@@ -106,13 +95,9 @@ omega_config_target_types() {
 }
 
 # omega_brand_skills <brand_root>
-# Every skill a brand session needs, one per line, unsorted and possibly
-# repeated: omega:main and omega:manager (always, in a brand), plus one skill
-# per target — read from every targets/*/package.json (and the functions/
-# manifest a Firebase backend keeps its framework in) AND from the `type` each
-# config target declares, so a target declared before its directory exists
-# still counts, whatever the brand NAMED it (#886). A target no framework owns
-# contributes nothing.
+# Every skill a brand session needs, one per line, unsorted and possibly repeated.
+# Targets are read from their manifests AND from the config's `type`, so a target
+# declared before its directory exists still counts.
 omega_brand_skills() {
   local root="$1" manifest dep declared
   echo 'omega:main'
@@ -133,13 +118,9 @@ omega_brand_skills() {
 }
 
 # omega_theme_surface <path-relative-to-a-package-or-target-root>
-# Whether a path is one of the theme cascade's OWN surfaces — the layers
-# `resolveThemeLayers`/`overrideLanes` walk (packages/web's packaged themes, a
-# consumer-local theme at src/themes/<id>, the section folders a consumer
-# shadows — `_sections` AND `_components`, which overrideLanes resolves as one
-# lane — and the tier-1 scss entry). One table serves the monorepo and a
-# brand alike, since the caller passes the path relative to the package or
-# target root.
+# Whether a path is one of the theme cascade's OWN surfaces, the layers web's
+# `resolveThemeLayers`/`overrideLanes` walk. One table serves the monorepo and a
+# brand alike, since the path is relative to the package or target root.
 omega_theme_surface() {
   case "$1" in
     themes/*|src/themes/*|src/_sections/*|src/_components/*|src/assets/css/main.scss) return 0 ;;
@@ -148,15 +129,9 @@ omega_theme_surface() {
 }
 
 # omega_skill_for_file <file_path>
-# The skill(s) that OWN an editable surface, one per line, or nothing when no
-# skill does. The surface's own skill comes first; omega:theme joins it on a
-# theme surface (omega_theme_surface above), so a theme edit answers to both.
-# Three surfaces gate, and only these three:
-#   <brand>/targets/<t>/**   the target's own framework skill
-#   <brand>/config/omega.json5   omega:manager — the file the manage walk reconciles
-#   <monorepo>/packages/<pkg>/** that package's skill, where one exists
-# Everything else — docs, scripts, the plugin's own files, a brand's root
-# files, an internal package — answers nothing and stays free.
+# The skill(s) that OWN an editable surface, one per line: the surface's own skill
+# first, then omega:theme on a theme surface. Only a brand's targets/<t>/** and
+# config/omega.json5 and the monorepo's packages/<pkg>/** answer; the rest is free.
 omega_skill_for_file() {
   local file_path="$1"
   [ -n "$file_path" ] || return 0
@@ -164,12 +139,10 @@ omega_skill_for_file() {
 
   local brand rest target manifest skill
 
-  # The monorepo's own packages, ASKED FIRST: a package tree owns everything
-  # inside it, so a brand-shaped fixture living in one (devkit's test fixtures)
-  # is that package's business and never a brand of its own. The FIRST
-  # packages/ segment names the package — a nested packages/ inside a fixture
-  # cannot answer — and the manifest has to BE @omega.js/<pkg>; any other
-  # repo's packages/ directory falls through to the brand walk below.
+  # The monorepo's own packages, ASKED FIRST, so a brand-shaped fixture inside one
+  # is never a brand of its own. The FIRST packages/ segment names the package, and
+  # its manifest has to BE @omega.js/<pkg>: any other repo's packages/ directory
+  # falls through to the brand walk below.
   case "$file_path" in
     */packages/*/*)
       rest="${file_path#*/packages/}"

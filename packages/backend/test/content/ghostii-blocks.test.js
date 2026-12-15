@@ -1,20 +1,12 @@
 /**
- * Test: content/ghostii.blocksToPost()
- * Unit tests for the Ghostii-JSON → @omega.js/backend-post transform.
- *
- * Ghostii is unopinionated about @omega.js/backend: its /write/article response is a generic
- * block array ([{ name, content }], name ∈ heading-1..6/image/paragraph/blockquote/list).
- * blocksToPost() is the SSOT that turns those blocks into what admin/post wants —
- * title + header image as SEPARATE fields, body = content only.
- *
- * Pure function (no I/O) → required directly and called with plain inputs. NOT a mock.
+ * Test: content/ghostii.blocksToPost(), the one place Ghostii's generic block array
+ * ([{ name, content }], name ∈ heading-1..6/image/paragraph/blockquote/list) becomes
+ * the post admin/post wants. Pure function, no I/O.
  *
  * Contract:
  *   - title          ← first heading-1 block, leading markdown `#` stripped
  *   - headerImageUrl ← first image block's URL (from `![alt](url)`)
- *   - body           ← every remaining block, joined with blank lines, trimmed
- *   - the title block and the header-image block are EXCLUDED from body
- *   - section images (non-first image blocks) STAY in the body
+ *   - body           ← every other block, later images included, joined with blank lines
  *   - non-array / empty input → all empty strings
  */
 const { blocksToPost } = require('../../dist/omega/libraries/content/ghostii.js');

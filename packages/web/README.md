@@ -325,7 +325,11 @@ target) under it; at the domain root nothing changes. Pinned by
 (`__OMEGA_BUILD_STAMP__`), which is why the edge can cache `/build.js` for a
 year. Pinned by `test/runtime/service-worker-stamp.test.js`. Push (FCM background messages) rides it —
 `notifications.getToken({ serviceWorkerRegistration })` uses THIS
-registration. **Cross-project safety on one localhost port**: registering
+registration. A push holding a `notification` block is drawn by Firebase; the
+worker draws only a data-only push, from `data.title`, `data.body` and
+`data.icon`. A click opens the message's `click_action` or its
+`fcmOptions.link`, else the home page. Pinned by
+`test/runtime/service-worker-push.test.js`. **Cross-project safety on one localhost port**: registering
 replaces whatever worker last claimed the origin (one registration per
 scope), the fresh `/build.js` bytes force the update, `skipWaiting` +
 `clients.claim` take over immediately, and the worker's boot evicts every
@@ -557,13 +561,17 @@ plans (config order), one-time products (own section, no billing cadence),
 billing-toggle availability (both cadences must exist), an HONEST savings
 badge (computed from real prices), and the feature-comparison matrix (tiers
 inherit earlier plans' features) — and it surfaces as `resolved.pricing` in
-every theme's pricing layout. Optional presentation fields per product:
-`tagline`, `popular`, `url`, `hidden` (drops the product from every pricing
-lane while checkout still resolves it by id), `features [{ id, name, icon,
-definition, value }]` (value falls back to `limits[id]`; `-1` renders
-Unlimited). Free plan = no prices → anchors to `/signup`. Empty catalog —
-bare, or every product `hidden` — → an explicit `#pricing-empty` state + an
-`omega build` warning — never fictional plans.
+every theme's pricing layout.
+
+- A plan with no prices is the free plan.
+- An empty catalog (bare, or every product `hidden`) renders an explicit
+  `#pricing-empty` state and an `omega build` warning, never fictional plans.
+- A product's `features` is a map of `<catalog id>: value`
+  ([config.md § A product's values](../../docs/shared/config.md#a-products-values)).
+  Each feature's name, icon and definition come from the top-level `features` catalog.
+- The optional fields that shape a card (`tagline`, `popular`, `url`, `enterprise`, `hidden`):
+  [config.md § A product's presentation fields](../../docs/shared/config.md#a-products-presentation-fields).
+
 Consumer page frontmatter still overrides presentation per-page (hero copy,
 `faqs`, `social_proof`, `pricing.enterprise`, `pricing.promo`,
 `pricing.guarantee`, `pricing.price_per_unit`); the framework ships NO

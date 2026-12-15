@@ -56,10 +56,12 @@ function frameworkOf(entry) {
  *
  * @param {string} token - The verb as typed (a name or an alias), one passThroughRow answers.
  * @param {string[]} argv - The raw args after the bin, the verb included.
- * @param {object} [deps] - Test seam: { run } replaces runCommand.
+ * @param {object} [deps] - `env`, the environment the targets run in (default: process.env); and the
+ *   test seam `run`, which replaces runCommand.
  * @returns {Promise<number|undefined>} - 1 when a target failed, else nothing; a refusal throws before anything runs.
  */
 async function runPassThrough(token, argv, deps = {}) {
+  const { env = process.env } = deps;
   const row = passThroughRow(token);
   const owners = row.owners.filter((owner) => owner !== MANAGER).join(', ');
 
@@ -98,10 +100,10 @@ async function runPassThrough(token, argv, deps = {}) {
     // Typed at the brand root, read in the target's folder: each path is spelled from there, and printed from here
     const from = process.cwd();
     const spelled = (entry) => [token, ...respellArgs(forwarded, row.paths, from, entry.path)];
-    const run = (command, args, cwd) => (deps.run || runCommand)(command, args, cwd, typedFromEnv(from, cwd));
-    return walkTargets({ verb: row.name, selected, run, resolve: (entry) => resolveTargetCommand(entry, token, spelled(entry), { dryRun }) });
+    const run = (command, args, cwd) => (deps.run || runCommand)(command, args, cwd, typedFromEnv(from, cwd), { env });
+    return walkTargets({ verb: row.name, selected, run, env, resolve: (entry) => resolveTargetCommand(entry, token, spelled(entry), { dryRun }) });
   }
-  return walkTargets({ verb: row.name, selected, forwarded, dryRun, run: deps.run });
+  return walkTargets({ verb: row.name, selected, forwarded, dryRun, run: deps.run, env });
 }
 
 module.exports = { passThroughRow, runPassThrough };

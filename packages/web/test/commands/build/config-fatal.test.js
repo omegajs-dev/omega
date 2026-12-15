@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const assert = require('node:assert/strict');
-const { describe, test, applyEnv } = require('@omega.js/web/test');
+const { describe, test, ownEnv } = require('@omega.js/web/test');
 const { webTarget, WEB, RETIRED_KEY_CONFIG } = require('../../lib/web-target.js');
 
 const build = require('../../../dist/commands/build.js');
@@ -74,8 +74,8 @@ describe('build-config-fatal', () => {
 
     // This machine says `development`, the way a terminal running a local build
     // does. The lane still builds for production, which is the whole point.
-    t.after(applyEnv({ OMEGA_ENVIRONMENT: undefined, ENVIRONMENT: 'development' }));
+    const env = ownEnv({ OMEGA_ENVIRONMENT: undefined, ENVIRONMENT: 'development' });
 
-    await assert.rejects(build({ logFile: false }), { message: /config\/omega\.json5 is invalid:[\s\S]*payment\.processors\.stripe is not a key the schema declares/ }, 'the production overlay is a layer of the build config, so its retired key refuses the build');
+    await assert.rejects(build({ logFile: false, env }), { message: /config\/omega\.json5 is invalid:[\s\S]*payment\.processors\.stripe is not a key the schema declares/ }, 'the production overlay is a layer of the build config, so its retired key refuses the build');
   });
 });

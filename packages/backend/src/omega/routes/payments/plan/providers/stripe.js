@@ -9,6 +9,8 @@
  * invoice. Stripe then sends customer.subscription.updated, which the existing
  * pipeline processes into the plan-changed transition.
  */
+const { instanceEnv } = require('../../../../libraries/env.js');
+
 module.exports = {
   /**
    * Switch a Stripe subscription to another plan
@@ -23,9 +25,10 @@ module.exports = {
    */
   async switchPlan({ resourceId, uid, product, productType, frequency, ctx }) {
     const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
-    const stripe = StripeLib.init();
+    const env = instanceEnv(ctx.omega);
+    const stripe = StripeLib.init({ env });
 
-    const priceId = await StripeLib.resolvePriceId(product, productType, frequency);
+    const priceId = await StripeLib.resolvePriceId(product, productType, frequency, { env });
 
     // The item being replaced — read from the live subscription, never assumed
     const current = await stripe.subscriptions.retrieve(resourceId);
@@ -40,11 +43,9 @@ module.exports = {
       proration_behavior: 'create_prorations',
     };
 
-    // A switch never grants, resets, or extends a trial ([#237]): a subscription
-    // still IN its trial keeps the end date it already had, sent back to Stripe
-    // explicitly so the carry-over is this route's statement rather than a
-    // default we inherit. A trial that already ended is left alone — Stripe
-    // rejects a trial_end in the past, and its dates stay on the object anyway.
+    // A subscription still IN its trial keeps its end date, sent back explicitly so the
+    // carry-over never rests on a Stripe default. A trial that already ended is left
+    // alone: Stripe rejects a trial_end in the past.
     const nowUNIX = Math.floor(Date.now() / 1000);
     const trialing = current.status === 'trialing' && current.trial_end > nowUNIX;
 

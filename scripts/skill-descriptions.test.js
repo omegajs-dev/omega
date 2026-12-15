@@ -1,16 +1,12 @@
 /**
- * skill-description length test — every skill's frontmatter `description` is
+ * skill-description length test: every skill's frontmatter `description` is
  * resident in EVERY session (the listing Claude reads before it chooses to load
  * anything), so the descriptions are a shared context budget, not free text.
  *
  * A description is one tight trigger sentence: when to invoke the skill. The
- * detail belongs in the skill body and the framework docs. This caps the
- * sentence at 300 characters and fails hard on anything longer.
+ * detail belongs in the skill body and the framework docs.
  *
- * Two layers: parser self-tests over synthetic frontmatter (plain, folded, and
- * literal scalars), then the live scan over every real SKILL.md.
- *
- * Run: node --test scripts/skill-descriptions.test.js
+ * Run: npm test -- scripts/skill-descriptions.test.js
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');

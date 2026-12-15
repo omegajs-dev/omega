@@ -5,6 +5,7 @@
  */
 const Marketing = require('../../../libraries/email/marketing/index.js');
 const { User } = require('../../../helpers/account.js');
+const { instanceEnv } = require('../../../libraries/env.js');
 
 // The Beehiiv lane's inactivity rule, mirroring the SendGrid engagement_inactive_6m
 // segment (libraries/email/constants.js) with Beehiiv's own numbers: `received_gte: 5`
@@ -82,7 +83,7 @@ async function stagePrune(omega, ctx) {
     return;
   }
 
-  if (!Marketing.roleOn(omega.config, 'campaigns')) {
+  if (!Marketing.roleOn(omega.config, 'campaigns', { env: instanceEnv(omega) })) {
     ctx.log('Marketing prune: SendGrid not configured, skipping');
     return;
   }
@@ -211,7 +212,7 @@ async function stageNewsletterPrune(omega, ctx) {
     return;
   }
 
-  if (!Marketing.roleOn(omega.config, 'newsletter')) {
+  if (!Marketing.roleOn(omega.config, 'newsletter', { env: instanceEnv(omega) })) {
     ctx.log('Marketing prune: Beehiiv not configured, skipping');
     return;
   }

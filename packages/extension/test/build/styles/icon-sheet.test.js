@@ -36,31 +36,27 @@ describe('icon sheet: vendored cross-target sheet + entry wiring', () => {
     const stubDir = mkTmp('omega-ext-icons-');
     fs.writeFileSync(path.join(stubDir, '_component-specific.scss'), '// test stub\n');
 
-    try {
-      const css = sass.compile(path.join(PACKAGE_ROOT, 'dist', 'assets', 'css', 'omega-extension.scss'), {
-        loadPaths: [
-          path.join(PACKAGE_ROOT, 'dist', 'assets', 'css'),
-          path.join(PACKAGE_ROOT, 'dist', 'assets', 'themes', 'classy'),
-          stubDir,
-        ],
-        quietDeps: true,
-        silenceDeprecations: ['import', 'global-builtin', 'color-functions'],
-      }).css;
+    const css = sass.compile(path.join(PACKAGE_ROOT, 'dist', 'assets', 'css', 'omega-extension.scss'), {
+      loadPaths: [
+        path.join(PACKAGE_ROOT, 'dist', 'assets', 'css'),
+        path.join(PACKAGE_ROOT, 'dist', 'assets', 'themes', 'classy'),
+        stubDir,
+      ],
+      quietDeps: true,
+      silenceDeprecations: ['import', 'global-builtin', 'color-functions'],
+    }).css;
 
-      // The shared client renderer stamps data-omega-fa on the <i> it fills
-      // (src/lib/icons.js), so that is the hook the box keys on.
-      const box = css.match(/i\[data-omega-fa\] \{[^}]*\}/);
-      assert.strictEqual(box !== null, true);
-      assert.strictEqual(box[0].includes('display: inline-flex'), true);
-      assert.strictEqual(box[0].includes('width: 1em'), true);
-      assert.strictEqual(box[0].includes('height: 1em'), true);
+    // The shared client renderer stamps data-omega-fa on the <i> it fills
+    // (src/lib/icons.js), so that is the hook the box keys on.
+    const box = css.match(/i\[data-omega-fa\] \{[^}]*\}/);
+    assert.strictEqual(box !== null, true);
+    assert.strictEqual(box[0].includes('display: inline-flex'), true);
+    assert.strictEqual(box[0].includes('width: 1em'), true);
+    assert.strictEqual(box[0].includes('height: 1em'), true);
 
-      assert.strictEqual(css.includes('@keyframes fa-spin'), true);
+    assert.strictEqual(css.includes('@keyframes fa-spin'), true);
 
-      // Its own park block, not just any reduced-motion at-rule the theme ships.
-      assert.strictEqual(/@media \(prefers-reduced-motion: reduce\) \{\s*\.fa-spin,[^{]*\{\s*animation: none/.test(css), true);
-    } finally {
-      fs.rmSync(stubDir, { recursive: true, force: true });
-    }
+    // Its own park block, not just any reduced-motion at-rule the theme ships.
+    assert.strictEqual(/@media \(prefers-reduced-motion: reduce\) \{\s*\.fa-spin,[^{]*\{\s*animation: none/.test(css), true);
   }));
 });

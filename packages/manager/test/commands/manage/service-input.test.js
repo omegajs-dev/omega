@@ -1,15 +1,13 @@
-// Tests for src/lib/service-input.js — the ONE setup contract every
-// service asks its inputs through: present → proceed; missing +
-// non-interactive → a LOUD skip line with the machine-readable missingEnv
-// list; missing + interactive → the uniform Provide / Skip this run / Disable
-// permanently gate, whose Disable lands the service's `enabled: false` in
-// omega.json5 so it never asks again. Plus the sweep: every credential the env
-// schema says a service acquires is declared in the registry, every
-// service with declared inputs routes through this helper, and the gate's
-// wording has exactly one home.
+// Tests for src/lib/service-input.js, the ONE setup contract every service asks
+// its inputs through: proceed when present, a LOUD skip with the missingEnv list
+// when nobody can be asked, else the Provide / Skip / Disable gate.
+//
+// Plus the sweep: every credential the env schema gives a service is declared in
+// the registry, every service with declared inputs routes through this helper,
+// and the gate's wording has exactly one home.
 
 const assert = require('node:assert/strict');
-const { describe, test, withEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, ownEnv, captureConsole } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -53,7 +51,7 @@ const ASKED_KEYS = ['RECAPTCHA_SECRET_KEY', 'CLOUDFLARE_TOKEN', 'NAMECHEAP_USERN
  */
 function askHeadless(t, service, brandConfig) {
   captureConsole(t);
-  return withEnv(ASKED_KEYS, () => requestServiceInput({ brandRoot: '/nope', brandConfig, options: {} }, serviceInputSpec(service)));
+  return requestServiceInput({ brandRoot: '/nope', brandConfig, options: { env: ownEnv(ASKED_KEYS) } }, serviceInputSpec(service));
 }
 
 // ─── the mint lane (generated keys) ──────────────────────────────────────────
@@ -83,6 +81,13 @@ function sourceFiles(dir) {
 }
 
 /**
+ * Whether a source reads <name> off an env object, the run's own or `process.env`.
+ * A whole word, not a substring: `env.APPLE_API_KEY_ID` must not read as a use of
+ * APPLE_API_KEY (a derived signing PATH nobody pastes).
+ */
+const readsKey = (text, name) => new RegExp(`\\benv\\.${name}\\b`).test(text) || text.includes(`env[${JSON.stringify(name)}]`);
+
+/**
  * The service INPUTS, derived — not hand-kept: an acquired credential the env
  * schema assigns to a manage service AND the manager's own source
  * actually reads. A key it never reads (a backend-runtime key whose `owner`
@@ -98,10 +103,7 @@ function serviceInputKeys() {
     && fileGroups.has(entry.group)            // schema-only groups never reach a .env
     && SERVICE_ORDER.includes(entry.owner)    // owned by a manage service, not the backend runtime
     && !NOT_A_SETUP_GATE[entry.name]
-    // Word-boundary, not substring: `process.env.APPLE_API_KEY_ID` must not
-    // read as a use of APPLE_API_KEY (a derived signing PATH nobody pastes).
-    && sources.some(([, text]) => new RegExp(`process\\.env\\.${entry.name}\\b`).test(text)
-      || text.includes(`process.env[${JSON.stringify(entry.name)}]`)));
+    && sources.some(([, text]) => readsKey(text, entry.name)));
 }
 
 /**
@@ -124,15 +126,14 @@ function shipKeys() {
 describe('service-input', () => {
   // ─── the three outcomes ──────────────────────────────────────────────────────
   test('service-input: every input present → proceed, nothing asked', async () => {
-    const gate = await withEnv({ [VAR]: 'already-set' }, () => requestServiceInput({ brandRoot: '/nope', brandConfig: {}, options: {} }, fakeSpec()));
+    const gate = await requestServiceInput({ brandRoot: '/nope', brandConfig: {}, options: { env: ownEnv({ [VAR]: 'already-set' }) } }, fakeSpec());
     assert.strictEqual(gate, null);
   });
 
   test('service-input: missing + non-interactive → a LOUD skip line and the missingEnv list', async (t) => {
-    t.after(applyEnv([VAR, VAR2]));
     const lines = captureConsole(t);
     const gate = await requestServiceInput(
-      { brandRoot: '/nope', brandConfig: {}, options: {} },
+      { brandRoot: '/nope', brandConfig: {}, options: { env: ownEnv([VAR, VAR2]) } },
       fakeSpec([{ name: VAR }, { name: VAR2 }]),
     );
 
@@ -144,12 +145,11 @@ describe('service-input', () => {
     assert.match(lines.join('\n'), new RegExp(`${VAR}.*${VAR2}`));
   });
 
-  test('service-input: dry run never prompts, even on a TTY', async (t) => {
-    t.after(applyEnv([VAR]));
+  test('service-input: dry run never prompts, even on a TTY', async () => {
     const tty = openTtyPrompt();
     try {
       const gate = await requestServiceInput(
-        { brandRoot: '/nope', brandConfig: {}, options: { dryRun: true } },
+        { brandRoot: '/nope', brandConfig: {}, options: { dryRun: true, env: ownEnv([VAR]) } },
         fakeSpec(),
       );
       assert.strictEqual(gate.skip, true);
@@ -159,23 +159,23 @@ describe('service-input', () => {
     }
   });
 
-  test('service-input: PROVIDE → pastes, saves to the brand .env, exports, proceeds', async (t) => {
-    t.after(applyEnv([VAR]));
+  test('service-input: PROVIDE → pastes, saves to the brand .env, exports, proceeds', async () => {
+    const env = ownEnv([VAR]);
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
     fs.writeFileSync(path.join(brandRoot, '.env'), 'EXISTING_KEY="keep-me"\n');
 
     const tty = openTtyPrompt();
     try {
-      const run = requestServiceInput({ brandRoot, brandConfig: {}, brandId: 'b', options: {} }, fakeSpec());
+      const run = requestServiceInput({ brandRoot, brandConfig: {}, brandId: 'b', options: { env } }, fakeSpec());
       await tty.answer('Set up now?', '\r');            // Provide
       await tty.answer(`Paste ${VAR}`, 'pasted-value\r');
       const gate = await run;
 
       assert.strictEqual(gate, null);
-      assert.strictEqual(process.env[VAR], 'pasted-value');
-      const env = fs.readFileSync(path.join(brandRoot, '.env'), 'utf8');
-      assert.match(env, /EXISTING_KEY="keep-me"/);
-      assert.match(env, new RegExp(`${VAR}="pasted-value"`));
+      assert.strictEqual(env[VAR], 'pasted-value');
+      const written = fs.readFileSync(path.join(brandRoot, '.env'), 'utf8');
+      assert.match(written, /EXISTING_KEY="keep-me"/);
+      assert.match(written, new RegExp(`${VAR}="pasted-value"`));
       // Providing never disables anything
       assert.doesNotMatch(readConfigSource(brandRoot), /enabled/);
     } finally {
@@ -183,20 +183,20 @@ describe('service-input', () => {
     }
   });
 
-  test('service-input: SKIP THIS RUN → skips without writing config or .env', async (t) => {
-    t.after(applyEnv([VAR]));
+  test('service-input: SKIP THIS RUN → skips without writing config or .env', async () => {
+    const env = ownEnv([VAR]);
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
 
     const tty = openTtyPrompt();
     try {
-      const run = requestServiceInput({ brandRoot, brandConfig: {}, brandId: 'b', options: {} }, fakeSpec());
+      const run = requestServiceInput({ brandRoot, brandConfig: {}, brandId: 'b', options: { env } }, fakeSpec());
       await tty.answer('Set up now?', `${DOWN_ARROW}\r`);      // Skip for now
       const gate = await run;
 
       assert.strictEqual(gate.skip, true);
       assert.strictEqual(gate.disabled, undefined);
       assert.deepStrictEqual(gate.missingEnv, [VAR]);
-      assert.strictEqual(process.env[VAR], undefined);
+      assert.strictEqual(env[VAR], undefined);
       assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
       assert.doesNotMatch(readConfigSource(brandRoot), /enabled/);
     } finally {
@@ -204,14 +204,14 @@ describe('service-input', () => {
     }
   });
 
-  test('service-input: DISABLE PERMANENTLY → lands enabled: false in omega.json5 and stops asking', async (t) => {
-    t.after(applyEnv([VAR]));
+  test('service-input: DISABLE PERMANENTLY → lands enabled: false in omega.json5 and stops asking', async () => {
+    const env = ownEnv([VAR]);
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n  // keep me\n  fake: {},\n}\n');
     const brandConfig = { brand: { id: 'b' }, fake: {} };
 
     const tty = openTtyPrompt();
     try {
-      const run = requestServiceInput({ brandRoot, brandConfig, brandId: 'b', options: {} }, fakeSpec());
+      const run = requestServiceInput({ brandRoot, brandConfig, brandId: 'b', options: { env } }, fakeSpec());
       await tty.answer('Set up now?', `${DOWN_ARROW}${DOWN_ARROW}\r`); // Disable (stop prompting)
       const gate = await run;
 
@@ -224,18 +224,17 @@ describe('service-input', () => {
       assert.match(source, /enabled: false/);
       assert.match(source, /\/\/ keep me/);
       assert.strictEqual(brandConfig.fake.enabled, false);
-      assert.strictEqual(process.env[VAR], undefined);
+      assert.strictEqual(env[VAR], undefined);
     } finally {
       tty.close();
     }
   });
 
-  test('service-input: an already-disabled service never prompts again', async (t) => {
-    t.after(applyEnv([VAR]));
+  test('service-input: an already-disabled service never prompts again', async () => {
     const tty = openTtyPrompt();
     try {
       const gate = await requestServiceInput(
-        { brandRoot: '/nope', brandConfig: { fake: { enabled: false } }, options: {} },
+        { brandRoot: '/nope', brandConfig: { fake: { enabled: false } }, options: { env: ownEnv([VAR]) } },
         fakeSpec(),
       );
       assert.strictEqual(gate.skip, true);
@@ -245,15 +244,15 @@ describe('service-input', () => {
     }
   });
 
-  test('service-input: a url\'d input walks to the exact mint page before the paste', async (t) => {
-    t.after(applyEnv([VAR]));
+  test('service-input: a url\'d input walks to the exact mint page before the paste', async () => {
+    const env = ownEnv([VAR]);
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
 
     const tty = openTtyPrompt();
     const events = [];
     try {
       const run = requestServiceInput(
-        { brandRoot, brandConfig: {}, brandId: 'b', options: {} },
+        { brandRoot, brandConfig: {}, brandId: 'b', options: { env } },
         fakeSpec([{ name: VAR, label: 'Fake token', url: 'https://example.com/mint', hint: 'Create one with scopes: fake:write' }]),
         { prompt: { pressEnterToOpen: async (url, label) => { events.push([url, label]); return true; } } },
       );
@@ -263,26 +262,26 @@ describe('service-input', () => {
 
       assert.strictEqual(gate, null);
       assert.deepStrictEqual(events, [['https://example.com/mint', 'the Fake token page']]);
-      assert.strictEqual(process.env[VAR], 'v');
+      assert.strictEqual(env[VAR], 'v');
     } finally {
       tty.close();
     }
   });
 
-  test('service-input: an empty paste skips this run (no writeback, no export)', async (t) => {
-    t.after(applyEnv([VAR]));
+  test('service-input: an empty paste skips this run (no writeback, no export)', async () => {
+    const env = ownEnv([VAR]);
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
 
     const tty = openTtyPrompt();
     try {
-      const run = requestServiceInput({ brandRoot, brandConfig: {}, brandId: 'b', options: {} }, fakeSpec());
+      const run = requestServiceInput({ brandRoot, brandConfig: {}, brandId: 'b', options: { env } }, fakeSpec());
       await tty.answer('Set up now?', '\r');
       await tty.answer(`Paste ${VAR}`, '   \r');
       const gate = await run;
 
       assert.strictEqual(gate.skip, true);
       assert.deepStrictEqual(gate.missingEnv, [VAR]);
-      assert.strictEqual(process.env[VAR], undefined);
+      assert.strictEqual(env[VAR], undefined);
       assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
     } finally {
       tty.close();
@@ -308,12 +307,13 @@ describe('service-input', () => {
   });
 
   test('service-input: a real service with its key present proceeds, nothing asked', async () => {
-    const gate = await withEnv({ RECAPTCHA_SECRET_KEY: 'already-set' }, () => requestServiceInput({ brandRoot: '/nope', brandConfig: REAL_BRAND, options: {} }, serviceInputSpec('captcha')));
+    const env = ownEnv({ RECAPTCHA_SECRET_KEY: 'already-set' });
+    const gate = await requestServiceInput({ brandRoot: '/nope', brandConfig: REAL_BRAND, options: { env } }, serviceInputSpec('captcha'));
     assert.strictEqual(gate, null);
   });
 
   test('service-input: a GENERATED key is minted in place: no gate, no paste', async (t) => {
-    t.after(applyEnv([GENERATED]));
+    const env = ownEnv([GENERATED]);
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
 
     const tty = openTtyPrompt();
@@ -321,18 +321,18 @@ describe('service-input', () => {
       const lines = captureConsole(t);
       // Nothing to answer: OMEGA mints this one for itself
       const gate = await requestServiceInput(
-        { brandRoot, brandConfig: {}, brandId: 'b', options: {} },
+        { brandRoot, brandConfig: {}, brandId: 'b', options: { env } },
         { ...fakeSpec([{ name: GENERATED, label: 'Omega webhook key' }]), service: 'payment' },
       );
 
       assert.strictEqual(gate, null);
-      assert.match(process.env[GENERATED], /^[A-Za-z0-9_-]{43}$/);
-      const env = fs.readFileSync(path.join(brandRoot, '.env'), 'utf8');
-      assert.match(env, new RegExp(`^${GENERATED}="[A-Za-z0-9_-]{43}"$`, 'm'));
+      assert.match(env[GENERATED], /^[A-Za-z0-9_-]{43}$/);
+      const written = fs.readFileSync(path.join(brandRoot, '.env'), 'utf8');
+      assert.match(written, new RegExp(`^${GENERATED}="[A-Za-z0-9_-]{43}"$`, 'm'));
       // Names only — the value is never printed
       const text = lines.join('\n');
       assert.match(text, new RegExp(`${GENERATED} minted into the brand .env`));
-      assert.ok(!text.includes(process.env[GENERATED]), 'the minted value is never printed');
+      assert.ok(!text.includes(env[GENERATED]), 'the minted value is never printed');
       // Nothing was disabled and no gate ran
       assert.doesNotMatch(readConfigSource(brandRoot), /enabled/);
     } finally {
@@ -340,26 +340,26 @@ describe('service-input', () => {
     }
   });
 
-  test('service-input: a generated key is minted even on a headless run — nobody has to be asked', async (t) => {
-    t.after(applyEnv([GENERATED]));
+  test('service-input: a generated key is minted even on a headless run — nobody has to be asked', async () => {
+    const env = ownEnv([GENERATED]);
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
     const gate = await requestServiceInput(
-      { brandRoot, brandConfig: {}, brandId: 'b', options: {} },
+      { brandRoot, brandConfig: {}, brandId: 'b', options: { env } },
       { ...fakeSpec([{ name: GENERATED }]), service: 'campaigns' },
     );
 
     assert.strictEqual(gate, null);
-    assert.ok(process.env[GENERATED]);
+    assert.ok(env[GENERATED]);
   });
 
-  test('service-input: a generated key beside a pasted one mints the first and still asks for the second', async (t) => {
-    t.after(applyEnv([GENERATED, VAR]));
+  test('service-input: a generated key beside a pasted one mints the first and still asks for the second', async () => {
+    const env = ownEnv([GENERATED, VAR]);
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
 
     const tty = openTtyPrompt();
     try {
       const run = requestServiceInput(
-        { brandRoot, brandConfig: {}, brandId: 'b', options: {} },
+        { brandRoot, brandConfig: {}, brandId: 'b', options: { env } },
         fakeSpec([{ name: GENERATED }, { name: VAR, label: 'Fake token' }]),
       );
       await tty.answer('Set up now?', '\r');
@@ -367,20 +367,20 @@ describe('service-input', () => {
       const gate = await run;
 
       assert.strictEqual(gate, null);
-      assert.ok(process.env[GENERATED]);
-      assert.strictEqual(process.env[VAR], 'pasted-value');
+      assert.ok(env[GENERATED]);
+      assert.strictEqual(env[VAR], 'pasted-value');
     } finally {
       tty.close();
     }
   });
 
   test('service-input: a dry run PLANS the mint, writes nothing, and never calls it a missing secret', async (t) => {
-    t.after(applyEnv([GENERATED]));
+    const env = ownEnv([GENERATED]);
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
 
     const lines = captureConsole(t);
     const gate = await requestServiceInput(
-      { brandRoot, brandConfig: {}, brandId: 'b', options: { dryRun: true } },
+      { brandRoot, brandConfig: {}, brandId: 'b', options: { dryRun: true, env } },
       { ...fakeSpec([{ name: GENERATED }]), service: 'newsletter' },
     );
 
@@ -390,20 +390,20 @@ describe('service-input', () => {
     // ...but it is not a missing secret: the 🔑 section must never tell anyone
     // to paste a key only OMEGA can produce
     assert.deepStrictEqual(gate.missingEnv, []);
-    assert.strictEqual(process.env[GENERATED], undefined);
+    assert.strictEqual(env[GENERATED], undefined);
     assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
     assert.match(lines.join('\n'), new RegExp(`would mint ${GENERATED}`));
   });
 
-  test('service-input: DISABLE beside a generated key leaves NO minted secret behind', async (t) => {
-    t.after(applyEnv([GENERATED, VAR]));
+  test('service-input: DISABLE beside a generated key leaves NO minted secret behind', async () => {
+    const env = ownEnv([GENERATED, VAR]);
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n  fake: {},\n}\n');
     const brandConfig = { brand: { id: 'b' }, fake: {} };
 
     const tty = openTtyPrompt();
     try {
       const run = requestServiceInput(
-        { brandRoot, brandConfig, brandId: 'b', options: {} },
+        { brandRoot, brandConfig, brandId: 'b', options: { env } },
         fakeSpec([{ name: GENERATED }, { name: VAR, label: 'Fake token' }]),
       );
       await tty.answer('Set up now?', `${DOWN_ARROW}${DOWN_ARROW}\r`);          // Disable (stop prompting)
@@ -412,7 +412,7 @@ describe('service-input', () => {
       assert.strictEqual(gate.disabled, true);
       // The gate runs BEFORE the mint: a brand that just opted out never gains
       // a secret it did not ask for
-      assert.strictEqual(process.env[GENERATED], undefined);
+      assert.strictEqual(env[GENERATED], undefined);
       assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
       // ...and the key nobody can paste is not reported as one to paste
       assert.deepStrictEqual(gate.missingEnv, [VAR]);
@@ -453,9 +453,8 @@ describe('service-input', () => {
 
       for (const name of generated) {
         // A literal read is what binds the service to the key
-        const reads = sources.some(([, text]) => text.includes(`process.env.${name}`)
-          || text.includes(`process.env[${JSON.stringify(name)}]`));
-        if (reads && SERVICE_ORDER.indexOf(service.name) <= workspaceAt) {
+        const reads = sources.some(([, text]) => readsKey(text, name));
+        if (reads &&SERVICE_ORDER.indexOf(service.name) <= workspaceAt) {
           early.push(`${service.name}: ${name}`);
         }
       }
@@ -466,10 +465,9 @@ describe('service-input', () => {
 
   test('sweep: the mint has exactly ONE home', () => {
     // Both lanes (the workspace env-keys op, the setup contract) go through
-    // lib/env-secret.js's mintGeneratedKey — a second hand-rolled
-    // generate + write + export would drift in wording and in what it exports.
-    // Prose ABOUT the mint is not a second mint, so each line is read up to its
-    // comment marker — the registry annotates its env-keys op with that wording
+    // lib/env-secret.js's mintGeneratedKey. Prose ABOUT the mint is not a second
+    // mint, so each line is read up to its comment marker: the registry annotates
+    // its env-keys op with that wording.
     const homes = sourceFiles(SRC_DIR)
       .filter(([, text]) => text.split('\n')
         .some((line) => line.split('//')[0].includes('minted into the brand .env')))

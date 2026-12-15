@@ -13,9 +13,8 @@ const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
-const esbuild = require('esbuild');
 
+const { workerSource, workerPage } = require('../lib/service-worker.js');
 const { WEB, CORE_DIR } = require('../lib/web-target.js');
 
 /**
@@ -95,29 +94,13 @@ describe('runtime-omega', () => {
     assert.ok(!/\b\w+Module\(\{/.test(source), 'no bare `xModule({` call anywhere');
   });
 
-  test('sw/omega.js default export is an instance with initialize()', () => {
-    const { outputFiles } = esbuild.buildSync({
-      entryPoints: [path.join(WEB, 'sw', 'omega.js')],
-      bundle: true,
-      format: 'cjs',
-      write: false,
-      define: { __OMEGA_FIREBASE_VERSION__: '"0.0.0"', __OMEGA_BUILD_STAMP__: '"1700000000000"' },
-      logLevel: 'silent',
-    });
+  test('sw/omega.js default export is an instance with initialize()', async (t) => {
+    const source = await workerSource([
+      "import omega, { Omega } from '@omega.js/web/service-worker';",
+      'self.seen = { instance: omega instanceof Omega, initialize: typeof omega.initialize };',
+    ].join('\n'));
+    const { inWorker } = await workerPage(t, { source });
 
-    const module = { exports: {} };
-    const context = {
-      module,
-      exports: module.exports,
-      self: { location: new URL('https://example.com/service-worker.js'), addEventListener: () => {} },
-      importScripts: () => {},
-      URLSearchParams,
-      console: { log: () => {}, warn: () => {}, error: () => {} },
-    };
-    vm.runInNewContext(outputFiles[0].text, context, { filename: 'sw/omega.js' });
-
-    const { default: omega, Omega } = module.exports;
-    assert.ok(omega instanceof Omega, 'the default export is an instance of the exported class');
-    assert.strictEqual(typeof omega.initialize, 'function');
+    assert.deepStrictEqual(await inWorker(() => self.seen), { instance: true, initialize: 'function' }, 'the default export is an instance of the exported class');
   });
 });

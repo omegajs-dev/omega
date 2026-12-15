@@ -1,17 +1,10 @@
 /**
- * Payments-intents collection migration — converges `payments-intents`
- * documents to the current attribution shape.
+ * Payments-intents collection migration: folds the legacy `attribution.utm` blob
+ * into `attribution.first` and `attribution.last`. The webhook reads an intent's
+ * attribution back onto its order, so this is the upstream copy of what the
+ * orders migration cures.
  *
- * The intent is where the browser's attribution lands at checkout (the
- * webhook reads it back onto the order), so intents written before #384 hold
- * the legacy `attribution.utm` blob and are the upstream copy of the same
- * degradation the orders migration cures.
- *
- * Fixes:
- * - Folds legacy `attribution.utm` → `attribution.first` + `attribution.last`
- *
- * No schema validation: the intent's shape is owned by the payments intent
- * route — this migration touches attribution only.
+ * No schema validation on purpose: the payments intent route owns the shape.
  */
 const { runMigration } = require('../lib/migration-runner.js');
 const { createAttributionFoldFix } = require('../lib/attribution-touch.js');

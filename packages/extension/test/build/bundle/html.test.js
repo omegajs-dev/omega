@@ -8,7 +8,7 @@ const path = require('path');
 const fs   = require('fs');
 const gulp = require('gulp');
 const assert = require('node:assert/strict');
-const { describe, test, withEnv } = require('@omega.js/extension/test');
+const { describe, test, ownEnv } = require('@omega.js/extension/test');
 const { SRC, stageProject, inProject } = require('../../../dist/test/utils/package-project.js');
 
 const TASK_PATH = path.join(SRC, 'gulp', 'tasks', 'html.js');
@@ -28,7 +28,8 @@ async function runHtml(files) {
   gulp.on('error', listener);
   try {
     // The lane keys the task's build module reads at load.
-    const failure = await withEnv({ OMEGA_ENVIRONMENT: undefined, OMEGA_BUILD_MODE: 'true' }, () => inProject(tmp, (task) => new Promise((resolve) => task(resolve)), TASK_PATH));
+    const env = ownEnv({ OMEGA_ENVIRONMENT: undefined, OMEGA_BUILD_MODE: 'true' });
+    const failure = await inProject(tmp, (task) => new Promise((resolve) => task(resolve)), TASK_PATH, { env });
     return { tmp, failure };
   } finally {
     gulp.off('error', listener);
@@ -37,29 +38,21 @@ async function runHtml(files) {
 
 describe('html task: views render through the page template, and a leftover token fails the build', () => {
   test('a view with an unresolved {{ missing }} token fails the build, naming the file and the token', async () => {
-    const { tmp, failure } = await runHtml({
+    const { failure } = await runHtml({
       'src/views/orphan/index.html': '<h1>{{ brand.name }}</h1>\n<p>{{ missing }}</p>\n',
     });
-    try {
-      assert.ok(failure instanceof Error);
-      assert.ok(failure.message.includes('orphan'), `expected ${JSON.stringify(failure.message)} to include ${JSON.stringify('orphan')}`);
-      assert.ok(failure.message.includes('missing'), `expected ${JSON.stringify(failure.message)} to include ${JSON.stringify('missing')}`);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    assert.ok(failure instanceof Error);
+    assert.ok(failure.message.includes('orphan'), `expected ${JSON.stringify(failure.message)} to include ${JSON.stringify('orphan')}`);
+    assert.ok(failure.message.includes('missing'), `expected ${JSON.stringify(failure.message)} to include ${JSON.stringify('missing')}`);
   });
 
   test('a fully resolved view renders into dist/views with its tokens filled', async () => {
     const { tmp, failure } = await runHtml({
       'src/views/popup/index.html': '<h1>{{ brand.name }}</h1>\n',
     });
-    try {
-      assert.ok(!failure);
-      const page = fs.readFileSync(path.join(tmp, 'dist', 'views', 'popup', 'index.html'), 'utf8');
-      assert.ok(page.includes('<h1>Staged Brand</h1>'), `expected ${JSON.stringify(page)} to include ${JSON.stringify('<h1>Staged Brand</h1>')}`);
-      assert.ok(!page.includes('{{'), `expected ${JSON.stringify(page)} not to include ${JSON.stringify('{{')}`);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    assert.ok(!failure);
+    const page = fs.readFileSync(path.join(tmp, 'dist', 'views', 'popup', 'index.html'), 'utf8');
+    assert.ok(page.includes('<h1>Staged Brand</h1>'), `expected ${JSON.stringify(page)} to include ${JSON.stringify('<h1>Staged Brand</h1>')}`);
+    assert.ok(!page.includes('{{'), `expected ${JSON.stringify(page)} not to include ${JSON.stringify('{{')}`);
   });
 });

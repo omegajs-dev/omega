@@ -1,27 +1,16 @@
 /**
  * Every target's composed `.env` set, published as the SOURCE repo's Actions
- * secrets ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)).
+ * secrets, so a brand can be brought current without deploying anything. The
+ * publisher is devkit's, the one every deploy precheck calls
+ * (`@omega.js/devkit/target-secrets`).
  *
- * The push is a deploy PRECHECK first: a deploy is when a runner needs them,
- * and that is where it must never be forgotten. But it "could happen elsewhere
- * like manage too" (Ian, 2026-09-12), so the walk that owns the brand's repos
- * owns this too, and a brand can be brought current without deploying anything.
- *
- * The function is devkit's, the same one every deploy precheck calls
- * (`@omega.js/devkit/target-secrets`): the key set is @omega.js/config's ONE
- * delivery primitive, read off the env schema's declarations AND the composed
- * values (so a `match` family member and a key of the consumer's own travel
- * too, #876/#835), the values come from that same composed cascade (company
- * then brand then target, FILES only), and the target's own seams reshape what
- * needs reshaping. Nothing about the transport lives here; what lives here is the
- * manage-lane framing, which targets get a pass and how a refusal reads.
- *
- * A REFUSAL (a key this brand's config requires that the cascade cannot value)
- * is this operation's `status: 'error'`, so the run summary names it. Half a
- * signing set on a runner is a green build nobody can install, so the publisher
- * sends nothing on that path and the walk says which key and what fixes it.
+ * A REFUSAL (a key this brand's config requires that the cascade cannot value) is
+ * an error and nothing is sent for that target: half a signing set on a runner is
+ * a green build nobody can install. A key `gh` refuses is an error too, the rest of
+ * that target's keys sent. Either way the next target is still tried.
  */
 const chalk = require('chalk').default;
+const { failedKeys } = require('@omega.js/devkit/actions-secrets');
 const { publishTargetSecrets } = require('@omega.js/devkit/target-secrets');
 
 module.exports = async function ensureSecrets(context) {
@@ -55,8 +44,11 @@ module.exports = async function ensureSecrets(context) {
         target: entry.target,
         logger,
         dryRun: options.dryRun,
+        env: options.env,
         ...(context.execFn ? { execFn: context.execFn } : {}),
       });
+      const { failed = [] } = results[entry.name];
+      if (failed.length > 0) throw new Error(failedKeys(failed));
     } catch (error) {
       console.log(`      ${chalk.red('✗')} ${entry.dir}${chalk.dim(`: ${error.message}`)}`);
       failures.push(`${entry.dir}: ${error.message}`);

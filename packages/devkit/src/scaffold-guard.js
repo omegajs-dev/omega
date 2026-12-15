@@ -1,21 +1,12 @@
 /**
- * scaffold-guard — the refusal every framework's ensure-target runs before it
- * writes anything.
+ * scaffold-guard: the refusal every framework's ensure-target runs before it
+ * writes anything. Every verb scaffolds its target on the way past, so a verb run at
+ * a workspace ROOT would write a whole target into it. A target is a MEMBER of a
+ * workspace, never its root, so a manifest declaring `workspaces` is refused.
  *
- * Every verb heals its target on the way past ([#675](https://github.com/Omega-JS-Stack/omega/issues/675)),
- * which makes the cwd load-bearing: `omega deploy` run at a workspace ROOT
- * scaffolded a whole desktop target into it — gulpfile, src/, workflows, rewritten
- * root scripts — before failing anyway ([#699](https://github.com/Omega-JS-Stack/omega/issues/699)).
- * A workspace root is never a target: a target is a MEMBER of one. So a scaffold
- * aimed at a manifest declaring `workspaces` is a misfire, not a fresh project.
- *
- * Twin of the dispatcher's own refusal (`@omega.js/devkit/omega-bin`), one layer
- * lower and same shape: that one catches a verb run where NO context resolves,
- * this one catches a verb that reached a framework CLI anyway. Throwing is the
- * loud stop — every framework CLI prints the message and exits nonzero.
- *
- * Stdlib-only (fs/path), like the dispatcher: it is vendored into every framework
- * dist and runs before the framework's own dependencies matter.
+ * Twin of the dispatcher's refusal (omega-bin.js), one layer lower: that one catches
+ * a verb with NO context, this one a verb that reached a framework CLI anyway.
+ * Stdlib-only: it runs before the framework's own dependencies matter.
  */
 const fs = require('fs');
 const path = require('path');
@@ -93,4 +84,4 @@ function assertScaffoldable(projectDir) {
   );
 }
 
-module.exports = { assertScaffoldable, nearestManifest };
+module.exports = { assertScaffoldable, nearestManifest, refusal };

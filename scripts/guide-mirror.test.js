@@ -8,7 +8,7 @@
  * also names its playground target as the designated test consumer, in the
  * same words.
  *
- * Run: node --test scripts/guide-mirror.test.js
+ * Run: npm test -- scripts/guide-mirror.test.js
  */
 const assert = require('node:assert/strict');
 const { describe, test, escapeRegex } = require('@omega.js/devkit/test');

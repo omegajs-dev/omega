@@ -9,22 +9,17 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, mkTmp, ownEnv } = require('@omega.js/web/test');
 const { loadConfig, toSiteGlobal } = require('../../dist/vendor/config/index.js');
 
 const { purgeCss } = require('../../dist/assets.js');
-// The lane NAMES the environment:
-// the engine reads
-// that ONE input instead of a loose `options.environment`, and a fixture build
-// with no verb above it is a development build, which is what it always was.
-const { setEnvironment } = require('../../dist/vendor/config/environment.js');
 const { buildSite } = require('../../dist/build.js');
 
-const { WEB, CLIENT_ENTRY } = require('../lib/web-target.js');
+const { CLIENT_ENTRY } = require('../lib/web-target.js');
 
 describe('purge-css-safelist', () => {
   test('purge safelist: Bootstrap runtime classes + omega-stamped attributes survive; unused rules purge', async () => {
-    const outDir = path.join(WEB, '.omega', 'purge-safelist-test-out');
+    const outDir = mkTmp('omega-purge-safelist-');
     const cssDir = path.join(outDir, 'assets', 'css');
     fs.mkdirSync(cssDir, { recursive: true });
 
@@ -52,9 +47,8 @@ describe('purge-css-safelist', () => {
   // the brand's own safelist merged over it (the resolved web config carries the
   // section at `purgecss`).
   test('the config safelist merges over the built-in defaults', async () => {
-    const outDir = path.join(WEB, '.omega', 'purge-config-safelist-out');
+    const outDir = mkTmp('omega-purge-config-safelist-');
     const cssDir = path.join(outDir, 'assets', 'css');
-    fs.rmSync(outDir, { recursive: true, force: true });
     fs.mkdirSync(cssDir, { recursive: true });
 
     fs.writeFileSync(path.join(cssDir, 'main.css'), [
@@ -96,9 +90,9 @@ describe('purge-css-safelist', () => {
     const { config, errors } = loadConfig(brandRoot, 'web');
     assert.deepStrictEqual(errors, [], 'the fixture config validates clean');
 
-    const outDir = path.join(WEB, '.omega', 'purge-config-path');
-    setEnvironment('development');
+    const outDir = mkTmp('omega-purge-config-path-');
     const { manifest } = await buildSite({
+      env: ownEnv({ OMEGA_ENVIRONMENT: 'development' }),
       consumerDir: path.join(__dirname, '..', 'fixtures', 'bare-site'),
       siteData: toSiteGlobal(config),
       outDir,
@@ -114,9 +108,8 @@ describe('purge-css-safelist', () => {
   // names neither the lane nor the pattern: an unclosed bracket in omega.json5
   // would surface as an anonymous SyntaxError mid-build.
   test('an invalid safelist pattern fails naming its config key and the pattern', async () => {
-    const outDir = path.join(WEB, '.omega', 'purge-bad-pattern-out');
+    const outDir = mkTmp('omega-purge-bad-pattern-');
     const cssDir = path.join(outDir, 'assets', 'css');
-    fs.rmSync(outDir, { recursive: true, force: true });
     fs.mkdirSync(cssDir, { recursive: true });
     fs.writeFileSync(path.join(cssDir, 'main.css'), '.kept{color:blue}');
     fs.writeFileSync(path.join(outDir, 'index.html'), '<div class="kept"></div>');

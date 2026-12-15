@@ -1,65 +1,11 @@
 /**
- * The section/component library machinery (docs/web/omega-sections-spec.md):
- * `{% section "marketing/hero", key: value %}` and `{% component "frame/x" %}`
- * Liquid tags. One tag, two authoring forms:
+ * The section/component library machinery: the `{% section %}`, `{% component %}`
+ * and `{% composition %}` Liquid tags, their slots, schemas and resolution
+ * through the layer chain. The contract: docs/web/sections.md.
  *
- *   inline — {% section "marketing/hero", headline: "Ship it", data: resolved.hero %}
- *   block  — {% section "marketing/testimonials" %}
- *            headline: "What builders say"
- *            items:
- *              - quote: "…"
- *            {% endsection %}
- *
- * The block body is YAML (same dialect as frontmatter); using inline named
- * args AND a body on one call is an error. The reserved `data:` arg deep-
- * spreads an object between defaults and named args — the bridge that keeps
- * today's frontmatter-key overrides working (layouts pass `data: resolved.X`).
- *
- * Slots (Ian 2026-07-18): a body may carry named markup blocks —
- * {% slot demo %}<any html>{% endslot %} — alongside the YAML (or alongside
- * inline args: the XOR rule applies to the YAML remainder only). Slot content
- * renders in the CALLER's scope (site.*, captures, omega_* tags all work) and
- * reaches the section as a finished-HTML string arg (schema type 'html'),
- * merged OUTERMOST after call-site liquification — so slot output never
- * re-renders and literal braces (code samples via {% raw %}) survive. An
- * empty slot passes '' — the absence spine: it kills a default the same way
- * explicit-empty kills everywhere else. Same-tag nesting inside a slot
- * ({% section %} in a section slot) is not supported — the dual-form scan
- * would misread it (loud parse error); nest the OTHER tag instead
- * (components inside section slots, sections inside component slots).
- *
- * Resolution walks the layer chain (consumer `_sections`/`_components` →
- * active theme → base — first match wins), mirroring themes/layouts.
- * Each entry is a folder owning `section.html` + optional `section.json5`
- * ({ description, args, defaults, demo }) — defaults merge under passed args,
- * top-level args validate against the schema (warn + did-you-mean, never
- * throw).
- *
- * The name is usually a quoted literal; a bare expression that resolves to
- * an id string is also legal ({% section entry.id, data: variant.args %}) —
- * the auto-generated showcase's mechanism (spec §9), and how data-driven
- * composition stays one tag. The expression runs up to the first comma.
- *
- * Context-free rule (load-bearing): the markup renders against `{ args }`
- * ONLY — no page globals. Interpolation happens at the CALL site instead:
- * string values (passed or default) containing Liquid render against the
- * caller's scope before the section sees them, so defaults like
- * "Introducing {{ site.brand.name }}" work while markup stays portable to
- * any surface any framework builds.
- *
- * {% composition %}…{% endcomposition %} (spec §8) wraps a page layout's
- * default section composition. Two page states, both byte-parity with the
- * `{{ content | omega_content_format }}` layout line the wrap replaces:
- *   - empty page → the wrapped one-liners render (absence is the spine)
- *   - body content → the body REPLACES the composition (a page that writes
- *     a body means it — Ian's 2026-07-19 ruling; what `omega customize
- *     <url>` materializes supersedes the default while the sections inside
- *     keep flowing from the theme)
- *
- * There is no add-below flag (#607): a page that wants the default bands AND its own prose writes
- * the bands itself — `omega customize <url>` materializes exactly that — and
- * body content always renders below the sections THE BODY ITSELF calls, never
- * below the layout composition it replaced.
+ * Context-free, and load-bearing: section markup renders against `{ args }` ONLY,
+ * no page globals. A string value holding Liquid renders at the CALL site first,
+ * and slot output is merged after that, so it never renders twice.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -76,28 +22,10 @@ const Logger = require('@omega.js/devkit/logger');
 // Callers that inject a sink (tests, the engine) still own their formatting.
 const logger = new Logger('sections');
 
-// The two tiers share one implementation — only the folder family, the
-// filenames ({% section %} → _sections/<id>/section.*) and the gallery url
-// space differ.
-//
-// `gallery` is a kind's whole showcase URL SPACE
-// ([#602](https://github.com/Omega-JS-Stack/omega/issues/602)): `url` is its
-// index, `base` is what its entry pages hang off (`<base>/<id>`, frames at
-// `<base>/<id>/frames/<slug>`), `label` names it on both. The two galleries
-// MIRROR each other — an index, one page per entry, frames beside it — in
-// SEPARATE spaces: components used to live under the section space, which made
-// /test/components read like a second view of /test/sections instead of a
-// library of its own. ONE generator, kind-aware paths: the showcase templates
-// read these off the entry and never compose a url.
-//
-// The two spellings are HARMONIZED (Ian's #602 addendum, 2026-08-26): `base`
-// IS `url` on both, so an entry is `<index>/<id>` in either library and
-// neither carries a kind segment the other lacks. Sections used to hang off
-// `/test/sections/section/<id>`, which read as a leftover of the era when the
-// section space held both kinds; a gallery is dev-only (#554), so that
-// spelling just goes — no redirects. The index's own permalink gains the
-// `.html` Jekyll extension (engine.js jekyllPermalink), so `/test/sections`
-// the FILE and `/test/sections/` the DIRECTORY never collide.
+// The two tiers share one implementation; only the folder family, the filenames
+// and the gallery differ. `gallery` is a kind's showcase URL SPACE: `url` is its
+// index, `base` is what entry pages hang off (frames at `<base>/<id>/frames/<slug>`).
+// Showcase templates read these off the entry and never compose a url.
 const KINDS = {
   section: {
     dirname: '_sections',
@@ -289,22 +217,12 @@ function readInheritLanes(entryDir, basename) {
 }
 
 /**
- * Collect every section/component ASSET (section.scss / section.js and the
- * component.* twins) across the layer chain — the spec §7 asset lanes. Same
- * resolution semantics as the tags: first root owning the entry's .html wins
- * the WHOLE entry (markup + assets travel together — a consumer overriding a
- * section owns its styles/behavior too), with ONE declared exception: the
- * winning folder's json5 may carry `inherit: ['js']` (and/or 'scss') — lanes
- * it deliberately leaves to the chain, filled from the first LOWER full entry
- * (a folder owning the .html) that has the file. That's how a theme override
- * replaces markup while keeping the base section's behavior riding the
- * bundle without a copy (the newsflash newsletter-cta pattern — the base
- * js's DOM contract becomes part of the override's markup contract).
- * Declaring a lane the folder also ships throws (contradictory manifest);
- * a declaration no lower layer can fill warns and stays null. Sorted
- * (kind, id) for deterministic sheet/bundle order.
- * @param {string[]} baseDirs - resolution bases in precedence order
- *   (consumer dir first, then theme layers — registerSectionTags' order)
+ * Collect every section/component ASSET across the layer chain: the first root
+ * owning the entry's .html wins the WHOLE entry. The one exception is declared:
+ * `inherit: ['js']` (and/or 'scss') in the winner's json5 fills that lane from the
+ * first LOWER full entry. A declared lane the folder also ships throws; one no
+ * lower layer can fill warns and stays null. Sorted, for a stable bundle order.
+ * @param {string[]} baseDirs - resolution bases, consumer dir first, then theme layers
  * @param {object} [options]
  * @param {function} [options.warn] - warning sink (default console.warn)
  * @returns {Array<{kind: string, id: string, scss: string|null, js: string|null}>}
@@ -376,52 +294,13 @@ function collectSectionAssets(baseDirs, options = {}) {
 }
 
 /**
- * The resolved library with meta, for the auto-generated showcase + schema
- * docs (spec §9). Same first-match-wins resolution as the tags — the entry a
- * page composing that id would actually render — with the winning folder's
- * json5 normalized for template consumption:
- *
- *   argsTable    — [{ name, type, description }] rows (the reference docs;
- *                  a shorthand `name: 'string'` schema yields type only)
- *   defaultsJson — pretty-printed defaults ('' when none): display copy for
- *                  the docs, showing the raw {{ site.brand.name }} tokens a
- *                  consumer would see in the file
- *
- * Display strings (description, argsTable descriptions, defaultsJson) are
- * HTML-ESCAPED here, including `{` → &#123; — templates print them verbatim
- * (no | escape). That's load-bearing, not cosmetic: the library rides the
- * page data cascade, whose frontmatter/resolved walkers liquify any string
- * containing {{ — raw tokens would either render (wrong: docs must show the
- * contract) or throw (JSON.stringify's escaped quotes inside a token are
- * invalid Liquid). Demo args stay RAW — they liquify at the tag's call site
- * like every real composition.
- *   demo         — [{ label, slug, url, argsJson, args?, stage_class? }]
- *                  variants, each rendered in its own EMBEDDED FRAME page
- *                  (#463) that the entry page iframes in (args ride the data
- *                  bridge, so json5 defaults still apply underneath — exactly
- *                  the consumer experience); malformed variants warn + drop.
- *                  `slug` is the kebab-cased label, de-duplicated within the
- *                  entry (-2, -3 …) — it names the frame page's URL segment;
- *                  `url` is that frame page's permalink; `argsJson` is the
- *                  escaped authored-args display copy
- *   url          — the entry page's own permalink, off its KIND's gallery base
- *                  (#602) — the showcase templates never compose one
- *   gallery      — that kind's whole url space ({ kind, url, base, label }),
- *                  so an entry page can name its own library
- *   source       — which layer owns the entry: 'consumer' or the layer dir's
- *                  basename ('classy', 'newsflash')
- *   inherit      — declared §7 inherit lanes, for the docs chip
- *
- * `groups` clusters entries by (kind, category folder) for the index page —
- * sections first, then components, categories alphabetical (the spec §2
- * "the showcase groups by folder automatically"). `variants` is the same demo
- * variants FLATTENED across every entry ({ kind, id, source, label, slug, url,
- * gallery, args, stage_class }) — the pagination data of the per-variant frame pages,
- * one page per item.
- *
+ * The resolved library with meta, for the auto-generated showcase and schema docs
+ * (docs/web/sections.md § Showcase & docs). `variants` is every entry's demo
+ * variants flattened, one frame page each. Display strings are HTML-ESCAPED here,
+ * `{` included, so templates print them verbatim: the data-cascade walkers liquify
+ * any string holding {{. Demo args stay RAW and liquify at the tag's call site.
  * @param {object} options
- * @param {string[]} options.baseDirs - resolution bases in precedence order
- *   (registerSectionTags' order: consumer dir first, then theme layers)
+ * @param {string[]} options.baseDirs - resolution bases, consumer dir first, then theme layers
  * @param {string} [options.consumerDir] - labeled 'consumer' when it wins
  * @param {function} [options.warn] - warning sink (default console.warn)
  * @returns {{ entries: Array<object>, groups: Array<{kind: string, category: string, entries: Array<object>}>, variants: Array<object>, galleries: Array<object> }}
@@ -564,11 +443,9 @@ function buildSectionLibrary(options) {
 }
 
 /**
- * Register the {% section %} and {% component %} tags on a LiquidJS engine —
- * and, with them, `{% hero_animation %}` (#441): section MARKUP calls it
- * (`marketing/hero`'s custom demo branch does), so registering the family
- * without it leaves a tag no engine can parse. One call, one registration
- * point, and no harness can forget half of it.
+ * Register the {% section %} and {% component %} tags on a LiquidJS engine, and
+ * with them `{% hero_animation %}`: section MARKUP calls it, so registering the
+ * family without it leaves a tag no engine can parse.
  * @param {object} engine - LiquidJS engine (Eleventy's, via amendLibrary)
  * @param {object} options
  * @param {string[]} options.baseDirs - resolution bases in precedence order:
@@ -755,11 +632,10 @@ function registerSectionTags(engine, options) {
     });
   }
 
-  // ---- {% composition %}…{% endcomposition %} (spec §8): the page-body
-  // replacement guard. Wraps a layout's default composition; page content
-  // (blank for every default page) picks the branch. Parity templates parse
-  // lazily per engine so the non-blank branch renders the exact line the
-  // wrap replaced.
+  // ---- {% composition %}…{% endcomposition %}: wraps a layout's default
+  // composition, and page content (blank for every default page) picks the
+  // branch. The non-blank branch renders the exact content line the wrap
+  // replaced, parsed lazily once per engine.
   let contentParity = null;
   engine.registerTag('composition', {
     parse(tagToken, remainTokens) {
@@ -787,11 +663,9 @@ function registerSectionTags(engine, options) {
       const content = read('content');
       const blank = typeof content !== 'string' || content.trim() === '';
 
-      // Ian's ruling (2026-07-19): a page that writes a body MEANS it — the
-      // body REPLACES the layout's default composition, no flag needed (the
-      // old `composition: true` key is retired, and #607 retired the legacy
-      // add-below `append: true` escape hatch with it — a page that wants the
-      // default bands writes them, which is what `omega customize` hands it).
+      // A page that writes a body MEANS it: the body REPLACES the layout's default
+      // composition, with no flag and no add-below. A page that wants the default
+      // bands writes them, which is what `omega customize` hands it.
       if (!blank) {
         if (!contentParity) contentParity = this.liquid.parse('{{ content | omega_content_format }}');
         emitter.write(yield this.liquid.renderer.renderTemplates(contentParity, context));

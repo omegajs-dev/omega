@@ -71,6 +71,9 @@ build.reportBuildError(e); // → notifly + log
 
 The environment helpers are the same plain functions the runtime contexts call ([src/utils/mode-helpers.js](../../packages/extension/src/utils/mode-helpers.js)). See [environment-detection.md](environment-detection.md).
 
+- **Each one that reads an environment variable takes `{ env }`**, default `process.env`: `getConfig`, `isBuildMode`, `getMode`, `actLikeProduction`, `getLiveReloadPort`, `getDevWebsiteOrigin` and the environment four ([the rule](../shared/config.md#the-env-option)).
+- So do `runPlan`, the `build`, `dev`, `clean`, `deploy`, `test` and `update` verbs, and the store publishers. A gulp task is called with a callback alone, so it reads `process.env`.
+
 ## Boot flow inside a page context's `initialize()`
 
 1. **Boot the client**: `super.initialize(window.OMEGA_BUILD_JSON?.config)` (the snapshot the one `/build.js` the page template loads first assigns)

@@ -1,21 +1,12 @@
 /**
- * Ensure the GA4 property is linked to the brand's Firebase project.
+ * Ensure the GA4 property is linked to the brand's Firebase project, and rename
+ * the stream Firebase auto-creates on linking.
  *
- * Runs after the firebase service so the project exists. A property holds at
- * most one FirebaseLink, and a Firebase project links to at most one
- * property — so when our project is linked to the WRONG property, it's
- * unlinked there and linked here (config is the source of truth). Links may
- * store the project NUMBER rather than the ID; the number comes from config
- * (cloud.config.messagingSenderId IS the project number) — no second API
- * client needed.
- *
- * omega-manager retried "link still propagating" failures with blind sleeps and
- * a Firebase-API fallback; this one WAITS on the condition instead — an
- * interactive run polls the create until GA releases the link it just deleted
- * (skip allowed), and only a skipped or headless run reports warned (#662).
- *
- * Also normalizes the stream Firebase auto-creates when linking ("Web App",
- * often with no URI) to the naming convention — diff-gated.
+ * A property holds at most one link and a project links to at most one property,
+ * so a project linked to the WRONG property is unlinked there and linked here.
+ * GA holds a just-deleted link for a moment, so a terminal run polls the create
+ * and any other reports warned. A link may store the project NUMBER rather than
+ * the ID, and cloud.config.messagingSenderId IS that number.
  */
 const chalk = require('chalk').default;
 const { pollWithSpinner } = require('@omega.js/devkit/flows');
@@ -94,7 +85,7 @@ module.exports = async function ensureGoogleFirebaseLink(context) {
     }
 
     console.log(`      ${chalk.yellow('⚠')} Link not ready yet${chalk.dim(`: ${error.message}`)}`);
-    link = canPrompt(options) ? await waitForLink(api, propertyId, projectId) : null;
+    link = canPrompt(options) ? await waitForLink(api, propertyId, projectId, options) : null;
 
     if (!link) {
       console.log(`      ${chalk.dim('→')} Still not ready — rerun in a minute`);
@@ -122,7 +113,7 @@ function isLinkNotReady(error) {
  * @returns {Promise<object|null>} - The created link, or null when the wait
  *   was skipped.
  */
-async function waitForLink(api, propertyId, projectId) {
+async function waitForLink(api, propertyId, projectId, { env } = {}) {
   let fatal = null;
 
   const result = await pollWithSpinner({
@@ -140,6 +131,7 @@ async function waitForLink(api, propertyId, projectId) {
     intervalMs: LINK_RELEASE_INTERVAL_MS,
     message: 'Waiting for GA to release the previous Firebase link',
     indent: '      ',
+    env,
   });
 
   if (fatal) {

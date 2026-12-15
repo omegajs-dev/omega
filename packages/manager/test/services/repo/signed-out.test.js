@@ -3,29 +3,28 @@
  * injected client): signed out in a headless walk is a missing key, skipped
  * with the line that names it, like every other service's missing credential.
  * In a terminal, or with no `gh` at all, it stays an error. The `gh` is the
- * fake on PATH (test/lib/fake-gh.js); nothing here reaches GitHub.
+ * fake on each walk's own PATH (test/lib/fake-gh.js); nothing here reaches GitHub.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, mkTmp, withEnv } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv } = require('@omega.js/devkit/test');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
-require('@omega.js/devkit/test/temp-home');
+require('../../lib/machine-floor.js');
 
-const { activate } = require('../../lib/fake-gh.js');
+const { ghOnPath } = require('../../lib/fake-gh.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 const { OPERATIONS } = require('../../../src/config.js');
 const service = require('../../../src/services/repo/index.js');
 
-const { useGh, withoutGh, restore } = activate();
-after(restore);
+const { env: SIGNED_OUT, withoutGh } = ghOnPath(ownEnv(['GH_TOKEN', 'GITHUB_TOKEN', 'OMEGA_NON_INTERACTIVE']));
 
 const SIGN_IN_LINE = 'GitHub CLI is not authenticated. Run: gh auth login (or set GH_TOKEN in the brand .env)';
 const INSTALL_LINE = 'GitHub CLI (gh) is not installed. Install from: https://cli.github.com/';
 const JOURNEY = path.join(__dirname, '..', '..', '..', '..', '..', 'test', 'e2e', 'journey.serial.test.js');
 
-/** A brand with a repo block, walked through the service with no client injected. */
-function walk() {
+/** A brand with a repo block, walked on `env` through the service with no client injected. */
+function walk(env) {
   const root = mkTmp('omega-repo-signed-out-');
   jetpack.write(path.join(root, 'package.json'), { name: 'fixture-brand', private: true });
   const config = {
@@ -42,46 +41,35 @@ function walk() {
     brand: { id: 'fixture-brand', config, enabledTargets: ['web'], targets: [] },
     targets: [],
     operations: OPERATIONS.repo,
-    options: {},
+    options: { env },
     serviceData: {},
   }).then((result) => result, (error) => ({ status: 'error', error: error.message }));
 }
 
 describe('repo-signed-out', () => {
-  test('a headless walk with a signed-out gh skips the repo service, naming GH_TOKEN and gh auth login', async (t) => {
-    await withEnv({ OMEGA_NON_INTERACTIVE: '1', GH_TOKEN: undefined, GITHUB_TOKEN: undefined }, async () => {
-      t.after(useGh(null));
+  test('a headless walk with a signed-out gh skips the repo service, naming GH_TOKEN and gh auth login', async () => {
+    const result = await walk({ ...SIGNED_OUT, OMEGA_NON_INTERACTIVE: '1' });
 
-      const result = await walk();
-
-      assert.strictEqual(result.status, 'skipped', JSON.stringify(result));
-      assert.deepStrictEqual(result.missingEnv, ['GH_TOKEN']);
-      assert.match(result.reason, /gh auth login/);
-    });
+    assert.strictEqual(result.status, 'skipped', JSON.stringify(result));
+    assert.deepStrictEqual(result.missingEnv, ['GH_TOKEN']);
+    assert.match(result.reason, /gh auth login/);
   });
 
   test('in a terminal, a signed-out gh is still the repo service\'s error, with the sign-in line', async (t) => {
-    await withEnv({ OMEGA_NON_INTERACTIVE: undefined, GH_TOKEN: undefined, GITHUB_TOKEN: undefined }, async () => {
-      t.after(useGh(null));
-      const tty = openTtyPrompt();
-      t.after(() => tty.close());
+    const tty = openTtyPrompt();
+    t.after(() => tty.close());
 
-      const result = await walk();
+    const result = await walk(SIGNED_OUT);
 
-      assert.strictEqual(result.status, 'error', JSON.stringify(result));
-      assert.ok(String(result.error).includes(SIGN_IN_LINE), result.error);
-    });
+    assert.strictEqual(result.status, 'error', JSON.stringify(result));
+    assert.ok(String(result.error).includes(SIGN_IN_LINE), result.error);
   });
 
-  test('a gh that is not installed is the repo service\'s error, with the install line, headless too', async (t) => {
-    await withEnv({ OMEGA_NON_INTERACTIVE: '1' }, async () => {
-      t.after(withoutGh());
+  test('a gh that is not installed is the repo service\'s error, with the install line, headless too', async () => {
+    const result = await walk({ ...withoutGh(), OMEGA_NON_INTERACTIVE: '1' });
 
-      const result = await walk();
-
-      assert.strictEqual(result.status, 'error', JSON.stringify(result));
-      assert.ok(String(result.error).includes(INSTALL_LINE), result.error);
-    });
+    assert.strictEqual(result.status, 'error', JSON.stringify(result));
+    assert.ok(String(result.error).includes(INSTALL_LINE), result.error);
   });
 
   test('the journey lane allows no repo service error', () => {

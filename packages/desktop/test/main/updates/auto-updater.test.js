@@ -4,8 +4,9 @@
 // Each test resets the updater + clears storage so we get clean state.
 
 const assert = require('node:assert/strict');
+const util = require('node:util');
 const { describe, inApp } = require('@omega.js/desktop/test');
-const { applyEnv, withEnv } = require('../../../dist/vendor/devkit/test/with-env.js');
+const { ownEnv } = require('../../../dist/vendor/devkit/test/with-env.js');
 
 const STORAGE_KEY = 'autoUpdater';
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -13,20 +14,21 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const NEVER_DUE_MS = 1000000;
 // How often a case marks "the user" active: well inside the 3 s testing idle threshold.
 const ACTIVITY_BUMP_MS = 500;
+// A value only a case's own env holds.
+const ENV_MARKER = 'marker-only-the-env-holds';
 
-// Shut the updater down on a clean store and `env` (an undefined value clears the
-// var), boot it again, and answer the function that puts the env back and reboots.
-async function reinit(omega, env) {
+// Shut the updater down on a clean store, boot it again on an env of its own holding
+// `vars` (an undefined value clears the var), and answer the function that reboots it
+// on the process's env.
+async function reinit(omega, vars) {
   const updater = omega.autoUpdater;
   updater.shutdown();
   omega.storage.set(STORAGE_KEY, null);
 
-  const restoreEnv = applyEnv(env || {});
-  await updater.initialize(omega);
+  await updater.initialize(omega, { env: ownEnv(vars) });
   return async () => {
     updater.shutdown();
-    restoreEnv();
-    // Re-init with the original env so subsequent tests have a working updater + IPC handlers.
+    // Subsequent tests get a working updater + IPC handlers.
     await updater.initialize(omega);
   };
 }
@@ -60,6 +62,19 @@ describe('auto-updater (main)', () => {
       assert.strictEqual(status.code, 'idle');
       assert.strictEqual(status.percent, 0);
       assert.strictEqual(status.error, null);
+    });
+
+    // Booleans alone leave the app: a failure must not print what this case guards.
+    test('a printed updater or app never shows the env the updater reads', step(async () => {
+      const restore = await reinit(omega, { OMEGA_DEV_UPDATE: 'available', GH_TOKEN: ENV_MARKER });
+      const prints = (value) => util.inspect(value, { depth: Infinity, maxArrayLength: null, maxStringLength: null }).includes(ENV_MARKER);
+      try {
+        return { onThatEnv: omega.autoUpdater._isSimulating(), updater: prints(omega.autoUpdater), app: prints(omega) };
+      } finally { await restore(); }
+    }), ({ onThatEnv, updater, app }) => {
+      assert.strictEqual(onThatEnv, true, 'the updater runs on that env');
+      assert.strictEqual(updater, false, 'a printed updater holds no env value');
+      assert.strictEqual(app, false, 'nor does the printed app that holds it');
     });
 
     test('dev simulation: available scenario walks state through downloaded', step(async () => {
@@ -160,10 +175,10 @@ describe('auto-updater (main)', () => {
         const code = omega.autoUpdater.getStatus().code;
 
         // ...but a packaged QA build launched with the env var set may still simulate.
-        await withEnv({ OMEGA_DEV_UPDATE: 'available' }, async () => {
-          await omega.autoUpdater.simulate('unavailable');
-          await waitFor(() => omega.autoUpdater.getStatus().code === 'not-available');
-        });
+        omega.autoUpdater.shutdown();
+        await omega.autoUpdater.initialize(omega, { env: ownEnv({ OMEGA_DEV_UPDATE: 'available' }) });
+        await omega.autoUpdater.simulate('unavailable');
+        await waitFor(() => omega.autoUpdater.getStatus().code === 'not-available');
         return { refusal, code };
       } finally {
         omega.isProduction = origIsProduction;

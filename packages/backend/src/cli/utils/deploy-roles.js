@@ -1,25 +1,12 @@
 /**
- * deploy-roles: the precheck step that predicts the ONE permission a
- * DISPATCHED deploy needs and a laptop deploy never did
- * ([#878](https://github.com/Omega-JS-Stack/omega/issues/878)).
- *
- * A runner deploys as the Admin SDK service account (the key the brand
- * publishes as `OMEGA_SERVICE_ACCOUNT_JSON`), and that key carries the project
- * roles the manage walk grants. But a Cloud Functions deploy also ACTS AS the
+ * deploy-roles: the precheck step that predicts the ONE permission a DISPATCHED
+ * deploy needs and a laptop's Owner login hides. A functions deploy ACTS AS the
  * runtime accounts the functions run under, and `roles/iam.serviceAccountUser`
- * counts only where it is granted: on each runtime account's OWN policy, never
- * on the project's. On a laptop the developer's Owner login hides that
- * entirely; on a runner it is `Missing permissions required for functions
- * deploy`, after the checkout, the install and the stage.
+ * counts only on each runtime account's OWN policy, never on the project's.
  *
- * So the check runs FIRST in the precheck, ahead of the secrets publish: two
- * policy reads through `gcloud`, and a missing grant named with the exact
- * command that fixes it. The grant itself belongs to the manage walk (the cloud
- * service's service-account operation); this step only says when it is absent.
- *
- * Soft like every precheck step: a throw is the runner's warning, and a laptop
- * with no `gcloud` (or no key yet) reports that it could not check rather than
- * inventing a finding.
+ * It names a missing grant with the command that fixes it; the manage walk makes
+ * the grant (docs/manager/cloud.md). Soft: a laptop with no `gcloud`, or no key
+ * yet, reports that it could not check rather than inventing a finding.
  */
 const jetpack = require('fs-jetpack');
 const powertools = require('node-powertools');
@@ -47,10 +34,11 @@ function grantCommand(account, projectId, member) {
  * @param {object} options
  * @param {string} options.targetDir - The target root.
  * @param {object} options.logger - `{ log, warn }`.
+ * @param {object} [options.env] - The environment gcloud runs in and the config is resolved in (default: process.env).
  * @returns {Promise<void>} Resolves when verified, skipped or unverifiable.
  * @throws {Error} When a grant is genuinely missing, naming the fix.
  */
-async function verifyDeployRoles({ targetDir, logger }) {
+async function verifyDeployRoles({ targetDir, logger, env = process.env }) {
   const keyPath = resolveServiceAccountPath(targetDir);
   const clientEmail = keyPath ? jetpack.read(keyPath, 'json').client_email : null;
 
@@ -59,7 +47,7 @@ async function verifyDeployRoles({ targetDir, logger }) {
     return;
   }
 
-  const projectId = loadConfig(targetDir, 'backend').config.cloud?.config?.projectId;
+  const projectId = loadConfig(targetDir, 'backend', { env }).config.cloud?.config?.projectId;
 
   if (!projectId) {
     logger.log('Skipping the deploy role check: the config names no cloud.config.projectId');
@@ -72,12 +60,12 @@ async function verifyDeployRoles({ targetDir, logger }) {
   try {
     // The compute account is named by project NUMBER, which only the project
     // itself can answer for.
-    const projectNumber = (await powertools.execute(`gcloud projects describe ${projectId} --format="value(projectNumber)"`, { log: false })).trim();
+    const projectNumber = (await powertools.execute(`gcloud projects describe ${projectId} --format="value(projectNumber)"`, { log: false, config: { env } })).trim();
     const accounts = [`${projectId}@appspot.gserviceaccount.com`, `${projectNumber}-compute@developer.gserviceaccount.com`];
 
     policies = [];
     for (const account of accounts) {
-      const output = await powertools.execute(`gcloud iam service-accounts get-iam-policy ${account} --project ${projectId} --format=json`, { log: false });
+      const output = await powertools.execute(`gcloud iam service-accounts get-iam-policy ${account} --project ${projectId} --format=json`, { log: false, config: { env } });
       policies.push({ account, policy: JSON.parse(output) });
     }
   } catch (e) {

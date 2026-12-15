@@ -10,7 +10,7 @@ omega.isTesting()         // true ONLY in testing
 omega.isProduction()      // true ONLY in production
 ```
 
-**ONE input, and no default** ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)). `getEnvironment()` is `@omega.js/config`'s [environment.js](../../packages/config/src/environment.js), the module @omega.js/desktop, @omega.js/extension, @omega.js/web and @omega.js/client all answer from. It reads the `OMEGA_ENVIRONMENT` variable and nothing else, and a process whose lane never named one **throws**, naming the variable. `initialize()` sets it ONCE, right after the `.env` cascade loads, from `envEnvironment()`, the AMBIENT answer, whose rules are below. Nothing re-sniffs a raw signal at read time. The three `is*()` checks **derive** from it live on every call, so they can never disagree with `getEnvironment()`.
+**ONE input, and no default** ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)). `getEnvironment()` is `@omega.js/config`'s [environment.js](../../packages/config/src/environment.js), the module @omega.js/desktop, @omega.js/extension, @omega.js/web and @omega.js/client all answer from. It reads the `OMEGA_ENVIRONMENT` variable and nothing else, and a process whose lane never named one **throws**, naming the variable. `initialize()` sets it ONCE, right after the `.env` cascade loads, from `envEnvironment()`, the AMBIENT answer, whose rules are below. Nothing re-sniffs a raw signal at read time. The variable is read and set on the instance's own env object, `initialize({ env })`, `process.env` by default ([index.md](index.md#the-env-object)). The three `is*()` checks **derive** from it live on every call, so they can never disagree with `getEnvironment()`.
 
 **`ctx` forwards to the instance.** Every handler receives a `ctx`, so the same methods are exposed there and return identical results; call whichever is in scope:
 
@@ -55,7 +55,7 @@ omega.getApiUrl()  // this brand's API URL, the SSOT for calling the @omega.js/b
 
 **`omega.getApiUrl()` is the one and only way to get the API URL.** It resolves to the **local** hosting emulator (`http://localhost:5002`) in development OR testing, and to production otherwise: `apiAddress(brand.url, project.projectId)` from `@omega.js/config`, `https://api.{domain}` on an owned host and the project's `omega_api` functions url (`https://us-central1-{projectId}.cloudfunctions.net/omega_api`) on a default Pages host ([docs/shared/config.md](../shared/config.md)). Always call `getApiUrl()` directly; do NOT read the cached `omega.project.apiUrl` property (it's a boot-time snapshot kept only for internal env-var export; the getter is the SSOT and always fresh). Build full endpoints by appending the path: `` `${omega.getApiUrl()}/omega/admin/post` ``.
 
-Resolving local in test mode is required because tests hit the local emulator — without it, internal @omega.js/backend→@omega.js/backend calls (and tests calling `getApiUrl()`) would leak to the live production server. Pass an explicit `env` arg (`getApiUrl('production')`) only to force a specific environment regardless of the current one — rarely needed, and mainly used by tests to pin a specific environment's mapping.
+Resolving local in test mode is required because tests hit the local emulator — without it, internal @omega.js/backend→@omega.js/backend calls (and tests calling `getApiUrl()`) would leak to the live production server. The three getters take one argument, `environment`, an environment's name: pass it (`getApiUrl('production')`) only to force a specific environment regardless of the current one — rarely needed, and mainly used by tests to pin a specific environment's mapping.
 
 **Local scheme follows the https stack:** when this process runs behind the mkcert TLS proxy (`omega serve` / `omega emulator` set `OMEGA_HTTPS_PORT`), the local URLs carry `https` — `getApiUrl()` → `https://localhost:5002`, and `getWebsiteUrl()` follows the same signal for the website dev server (`https://localhost:4000`), since one mkcert install drives web and backend dev alike. Without the proxy (`--no-https` / no mkcert) both stay plain `http`. A **test run** is the one place that never inherits `OMEGA_HTTPS_PORT`: a suite holds no mkcert CA, so `omega test` hands the runner and every suite process hosting's internal plain-http port, and every in-process getter answers `http://localhost:<hosting>` ([docs/backend/test-framework.md](test-framework.md#the-stack-a-suite-resolves)).
 
@@ -69,21 +69,21 @@ Source: `@omega.js/config`'s [environment.js](../../packages/config/src/environm
 
 ## How detection works
 
-`getEnvironment()` reads ONE input, `process.env.OMEGA_ENVIRONMENT`, and throws
+`getEnvironment()` reads ONE input, `OMEGA_ENVIRONMENT` in the instance's env, and throws
 when it is absent ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)).
 @omega.js/backend is the target whose deployed runtime legitimately arrives with
 no lane above it, so `initialize()` resolves that input ONCE, from
 `@omega.js/config`'s `envEnvironment()`: the AMBIENT answer, in this order:
 
 1. **Already named**: an `OMEGA_ENVIRONMENT` the lane set stands. This is the ONE way a run is a test run: `omega test` and the emulator write `OMEGA_ENVIRONMENT=testing` into the child they spawn, and nothing else marks one.
-2. **Production** — `process.env.ENVIRONMENT === 'production'`.
-3. **Development** — `process.env.ENVIRONMENT === 'development'`, or `FUNCTIONS_EMULATOR` is set, or `TERM_PROGRAM` is `Apple_Terminal` / `vscode` (running locally).
+2. **Production** — `ENVIRONMENT` is `production` in the instance's env.
+3. **Development** — `ENVIRONMENT` is `development` there, or `FUNCTIONS_EMULATOR` is set, or `TERM_PROGRAM` is `Apple_Terminal` / `vscode` (running locally).
 4. **Else**: production. A deployed Cloud Function has no `FUNCTIONS_EMULATOR` and often no `ENVIRONMENT`, so "no signal" IS the normal production state.
 
 A deploy that named its own environment already set `OMEGA_ENVIRONMENT`, and the
 boot leaves it exactly as it is. `envEnvironment()` is the PRODUCER of the input,
 never a second reader of it, and it honors an already-set value first so the two
-can never disagree inside one process. The whole table of who names what across
+can never disagree over one env object. The whole table of who names what across
 the frameworks lives in [docs/shared/config.md](../shared/config.md).
 
 ## Adding a new helper

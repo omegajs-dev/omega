@@ -10,13 +10,14 @@
  */
 const path = require('node:path');
 
-const { describe, test, before, after, steps, suiteTimeout } = require('@omega.js/devkit/test');
+const { describe, test, before, after, steps, suiteTimeout, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
 const { e2eSkipReason } = require('@omega.js/devkit/test/e2e-harness');
 const { JourneyRun, TIMEOUTS, checkPreconditions } = require('@omega.js/devkit/test/journey-harness');
 const { TEMPLATE_URL } = require('../../packages/manager/src/lib/template-marker.js');
 
-// Cold registry installs and four app builds can pass the kit's 10 minutes for a file.
-suiteTimeout(1_200_000);
+// Above the sum of every stage's limit below, so the runner never ends the file before
+// a slow stage has named itself: raise it with any of them.
+suiteTimeout(10_000_000);
 
 const MONOREPO_ROOT = path.join(__dirname, '..', '..');
 
@@ -35,9 +36,9 @@ const SPEC = {
   allowedServiceErrors: ['publishing'],
 };
 
-// A stage's ceiling where it sets none; the harness's own ceiling rejects first, naming the stage log.
+// A stage's ceiling where it sets none, past each wait the harness limits in such a stage: that
+// limit ends first and says what was slow.
 const STAGE_TIMEOUT = 900000;
-const MARGIN = 60000;
 
 const skip = process.env.OMEGA_SKIP_JOURNEY === '1' ? 'OMEGA_SKIP_JOURNEY=1' : e2eSkipReason(process.env);
 
@@ -78,10 +79,10 @@ describe('wizard journey', { skip }, () => {
 
   stage('the brand template clones as a "Use this template" copy', 'clone');
   stage(`onboard replaces the template with ${SPEC.id}`, 'onboard');
-  stage('`omega i local` links every framework + the manager (one tree install)', 'link', TIMEOUTS.link + MARGIN);
+  stage('`omega i local` links every framework + the manager (one tree install)', 'link', TIMEOUTS.link + SPAWN_TIMEOUT);
   stage('`omega dev` boots web + backend emulator', 'bootDev');
   stage('homepage renders branded + themed', 'homepage');
   stage('sample content materialized (gitignored tree, rolling dates)', 'sampleContent');
   stage('dev stack shuts down cleanly, leaving no orphaned emulator', 'shutdown');
-  stage('headless manage: update builds every target; no service errors beyond the allowed set', 'manage', TIMEOUTS.manage + MARGIN);
+  stage('headless manage: update builds every target; no service errors beyond the allowed set', 'manage', TIMEOUTS.manage + SPAWN_TIMEOUT);
 });

@@ -36,18 +36,19 @@ function writeEnvValue(brandRoot, name, value) {
 }
 
 /**
- * Mint one of OMEGA's own generated keys into the brand .env and into THIS
- * process's env, so the same run that minted it can use it. Values are never
- * printed — the line names the key only.
- *
+ * Mint one of OMEGA's own generated keys into the brand .env and into the
+ * run's env, so the same run that minted it can use it. Values are never
+ * printed: the line names the key only.
  * @param {string} brandRoot - Brand-monorepo root (its .env is the target)
  * @param {string} name - An env-schema `generated:` key, e.g. 'OMEGA_WEBHOOK_KEY'
  * @param {object} [options]
  * @param {string} [options.indent] - Leading spaces for the success line, so a
  *   service-level caller and an operation-level one both sit at their own depth
+ * @param {object} [options.env] - The run's environment, which the key lands in (default: process.env)
  * @returns {string} The minted value
  */
 function mintGeneratedKey(brandRoot, name, options = {}) {
+  const { env = process.env } = options;
   const generate = generatedEnvKeys()[name];
   if (!generate) {
     // Programmer error: only the env schema says what OMEGA can mint, so a
@@ -57,7 +58,7 @@ function mintGeneratedKey(brandRoot, name, options = {}) {
 
   const value = generate();
   writeEnvValue(brandRoot, name, value);
-  process.env[name] = value;
+  env[name] = value;
   console.log(`${options.indent ?? '      '}${chalk.green('✓')} ${name} minted into the brand .env`);
 
   return value;

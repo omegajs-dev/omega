@@ -26,7 +26,7 @@ const SUBSCRIPTION_FIELD_PATHS = [
  * Ensure the owner account's subscription matches the comp plan.
  *
  * @param {Object} params
- * @param {Object} params.db - FirestoreREST client (or test fake)
+ * @param {Object} params.db - FirestoreREST client
  * @param {string} params.ownerUid - The owner account's UID
  * @param {{ id: string, name: string }} params.plan - The plan to grant
  * @param {boolean} params.dryRun - Report the patch instead of writing it

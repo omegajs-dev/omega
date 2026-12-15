@@ -1,7 +1,7 @@
 // Tests for secret handling: env-secret writeback, webhook-URL redaction,
 // and token-store file modes.
 
-const { describe, test, mkTmp, applyEnv } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -80,10 +80,9 @@ describe('security-fixes', () => {
     assert.deepStrictEqual(dotenv.parse(content), { MY_SECRET: 'new', OTHER: 'x' });
   });
 
-  test('redactWebhookUrl masks the key param and keeps the rest', (t) => {
+  test('redactWebhookUrl masks the key param and keeps the rest', () => {
     const brandConfig = { brand: { url: 'https://example.com' } };
-    t.after(applyEnv({ OMEGA_WEBHOOK_KEY: 'super-secret-key' }));
-    const url = buildWebhookUrl(brandConfig, 'stripe');
+    const url = buildWebhookUrl(brandConfig, 'stripe', undefined, { env: { OMEGA_WEBHOOK_KEY: 'super-secret-key' } });
     const redacted = redactWebhookUrl(url);
 
     assert.ok(url.includes('key=super-secret-key'));

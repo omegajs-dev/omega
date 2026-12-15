@@ -4,21 +4,27 @@
  * and byte parity with resolveAccount.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mock } = require('@omega.js/devkit/test');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const { User, resolveAccount } = require('../src/index.js');
-
-const FIXED_NOW_MS = 1783300000000; // 2026-07-06T01:06:40.000Z
-const FIXED_NOW_UNIX = Math.floor(FIXED_NOW_MS / 1000);
+const { nameWrittenStamps } = require('./lib/written-stamps.js');
 
 const GETTERS = ['authenticated', 'uid', 'email', 'plan', 'active', 'trialing', 'cancelling', 'everPaid'];
 
+// A claimed trial on a paid plan whose cancellation waits for it, ending at `expiresUnix`
+const trialUser = (expiresUnix) => new User({
+  subscription: {
+    product: { id: 'premium' },
+    status: 'active',
+    trial: { claimed: true, expires: { timestampUNIX: expiresUnix } },
+    cancellation: { pending: true },
+  },
+});
+
 describe('user', () => {
   // ─── Signed out ───
-  test('new User() is the signed-out user: basic, inactive, never null', (t) => {
-    mock.timers.enable({ apis: ['Date'], now: FIXED_NOW_MS });
-    t.after(() => mock.timers.reset());
-
+  test('new User() is the signed-out user: basic, inactive, never null', () => {
+    const started = Date.now();
     const user = new User();
 
     assert.strictEqual(user.authenticated, false);
@@ -30,8 +36,12 @@ describe('user', () => {
     assert.strictEqual(user.cancelling, false);
     assert.strictEqual(user.everPaid, false);
     assert.deepStrictEqual(user.profile, { displayName: null, photoURL: null, emailVerified: false });
-    assert.deepStrictEqual(user.toJSON(), resolveAccount({}));
-    assert.strictEqual(JSON.stringify(user), JSON.stringify(resolveAccount({})));
+
+    const stored = nameWrittenStamps(user.toJSON(), started);
+    const resolved = nameWrittenStamps(resolveAccount({}), started);
+
+    assert.deepStrictEqual(stored, resolved);
+    assert.strictEqual(JSON.stringify(stored), JSON.stringify(resolved));
   });
 
   // ─── Identity overlay & profile ───
@@ -100,26 +110,19 @@ describe('user', () => {
     assert.strictEqual(user.everPaid, true);
   });
 
-  test('an unexpired claimed trial is trialing, and stops at its expiry', (t) => {
-    mock.timers.enable({ apis: ['Date'], now: FIXED_NOW_MS });
-    t.after(() => mock.timers.reset());
-
-    const user = new User({
-      subscription: {
-        product: { id: 'premium' },
-        status: 'active',
-        trial: { claimed: true, expires: { timestampUNIX: FIXED_NOW_UNIX + 86400 } },
-        cancellation: { pending: true },
-      },
-    });
+  test('an unexpired claimed trial is trialing, and its pending cancel waits for the end', () => {
+    const user = trialUser(Math.floor(Date.now() / 1000) + 86400);
 
     assert.strictEqual(user.trialing, true);
     assert.strictEqual(user.cancelling, false, 'a pending cancel only counts once the trial is over');
     assert.strictEqual(user.plan, 'premium');
+  });
 
-    // The getters read the clock on every access: past the expiry, the trial is over
-    mock.timers.tick(86400 * 1000 + 1000);
-    assert.strictEqual(user.trialing, false);
+  // The getters read the clock on every access: a user made before its trial ends stops trialing with no new User
+  test('a trial stops at its expiry on the same user, and its pending cancel counts', async (t) => {
+    const user = trialUser(Math.floor(Date.now() / 1000) + 1);
+
+    await t.waitFor(() => assert.strictEqual(user.trialing, false), { timeout: 10000 });
     assert.strictEqual(user.cancelling, true);
   });
 
@@ -174,10 +177,7 @@ describe('user', () => {
   });
 
   // ─── Parity with resolveAccount ───
-  test('own keys and serialized bytes match resolveAccount, key order included', (t) => {
-    mock.timers.enable({ apis: ['Date'], now: FIXED_NOW_MS });
-    t.after(() => mock.timers.reset());
-
+  test('own keys and serialized bytes match resolveAccount, key order included', () => {
     const fixtures = [
       {},
       {
@@ -193,10 +193,12 @@ describe('user', () => {
     ];
 
     for (const fixture of fixtures) {
+      const started = Date.now();
       const user = new User(fixture);
+      const resolved = resolveAccount(fixture);
 
-      assert.deepStrictEqual(Object.keys(user), Object.keys(resolveAccount(fixture)));
-      assert.strictEqual(JSON.stringify(user), JSON.stringify(resolveAccount(fixture)));
+      assert.deepStrictEqual(Object.keys(user), Object.keys(resolved));
+      assert.strictEqual(JSON.stringify(nameWrittenStamps(user.toJSON(), started)), JSON.stringify(nameWrittenStamps(resolved, started)));
     }
   });
 

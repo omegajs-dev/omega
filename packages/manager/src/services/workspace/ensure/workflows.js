@@ -1,25 +1,11 @@
 /**
- * Reconcile the brand root's composed CI workflows (#636) — the ratified
- * example of a dropped config key becoming a real removal: take
- * `targets.extension` out of omega.json5 and the `extension-*.yml` files a
- * previous manage composed at the brand root are DELETED on the next walk.
+ * Reconcile the brand root's composed CI workflows: a target dropped from
+ * omega.json5 has its `<target>-*.yml` files DELETED on the next walk. It happens
+ * HERE because a dropped target's framework never runs again to clean up.
  *
- * The compose itself stays where it is, in each framework's own scaffold
- * (`@omega.js/devkit/ci-workflows`), which is per-target by construction — and
- * a dropped target's framework never runs again, so nothing there could ever
- * clean up after it. The full enabled-target set is knowable in exactly one
- * place, HERE: the workspace service already owns the brand root's own files
- * and runs first in every walk, boot lane included.
- *
- * LIVE means the config still enables it, not that the dir is still on disk:
- * removing `targets/<dir>` wholesale is deliberately out of scope (the dir
- * mixes human app code), so the dir outlives the key and only the generated
- * files go. Custom targets (`type: 'custom'`) are live whenever declared —
- * they have no framework, so they compose nothing anyway.
- *
- * The deletion's own safety is devkit's double lock (the GENERATED header plus
- * the composed naming): the brand's own hand-written workflows live in that
- * same dir and are never candidates.
+ * LIVE means the config still enables it, not that the dir is on disk: the dir
+ * holds human code and stays. Only a file with the GENERATED header AND the
+ * composed name goes, so a brand's hand-written workflow is never a candidate.
  */
 const chalk = require('chalk').default;
 

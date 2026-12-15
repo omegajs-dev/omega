@@ -9,16 +9,17 @@
  * a page that must reach GA4.
  */
 const assert = require('node:assert/strict');
-const { describe, test, loadModule } = require('@omega.js/web/test');
+const { describe, test, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const path = require('node:path');
-const { setTimeout: delay } = require('node:timers/promises');
 
+const { brandPage } = require('../lib/brand-page.js');
 const { WEB, CORE_DIR, THEMES_DIR } = require('../lib/web-target.js');
 const CORE_JS = path.join(CORE_DIR, 'js');
 const PAGE_ENTRY = path.join(CORE_JS, 'pages', '404', 'index.js');
+const PIXELS = path.join(__dirname, '..', 'lib', 'page', 'pixels.js');
 
-// The census roots: every tree of ours a page can load js from — web's own
+// The census roots: every tree of ours a page can load js from: web's own
 // modules, the boot runtime every generated bundle imports, and the theme
 // entries a page pulls in with its skin. dev-palette/hooks-guard.test.js's roots, minus
 // the shared client (the runtimes without pages fire their own screen events).
@@ -35,77 +36,38 @@ const SCAN_EXCLUDES = [
   path.join(THEMES_DIR, 'bootstrap', 'scss'),
 ];
 
-/** Land on a dead URL and run the page's real module over it. */
-async function land(href) {
-  const tracked = [];
-  const navigations = [];
-  const reported = [];
-  const $pageUrl = { id: 'page-url', innerText: '' };
+/**
+ * Land on a dead URL and run the page's real module over it. `tracked` is what
+ * GA4 was told, `shown` the address on the page, `sentTo` each place the page
+ * went next: the fixer's, whose timer runs inside the same call.
+ */
+async function land(href, routes) {
+  const { call, requests } = await brandPage({
+    url: href,
+    html: '<code id="page-url"></code>',
+    routes,
+    // An opt-out region grants everything; a denied category is consent/gating.test.js.
+    timeZone: 'America/New_York',
+    modules: { notFound: PAGE_ENTRY, pixels: PIXELS },
+    config: PAGE_CONFIG,
+  });
 
-  globalThis.window = {
-    location: {
-      get href() { return href; },
-      set href(value) { navigations.push(String(value)); },
-    },
-  };
-  globalThis.document = {
-    cookie: '',
-    getElementById: (id) => (id === 'page-url' ? $pageUrl : null),
-    querySelector: () => null,
-    querySelectorAll: () => [],
-    addEventListener: () => {},
-  };
-  const omega = {
-    config: { analytics: { providers: {} } },
-    dom: { ready: async () => {} },
-    sentry: { captureException: (e) => reported.push(e.message) },
-    // The visitor consented to everything — a denied category is its own suite
-    // (consent/gating.test.js).
-    storage: {
-      get: (key, fallback) => (key === 'trackingConsent'
-        ? { analytics: true, marketing: true, region: 'opt-out', version: 1 }
-        : fallback),
-      set: () => {},
-    },
-  };
+  const landed = await call(async ({ notFound, pixels }) => {
+    pixels.install(['gtag']);
 
-  globalThis.gtag = (...args) => tracked.push(['gtag', ...args]);
-  delete globalThis.fbq;
-  delete globalThis.ttq;
+    const sentTo = [];
+    navigation.addEventListener('navigate', (event) => sentTo.push(event.destination.url));
+    await notFound.default();
+    // Armed after the fixer's 1 ms timer, so it runs after it.
+    await new Promise((resolve) => setTimeout(resolve, 10));
 
-  const page = await loadModule(PAGE_ENTRY, { omega });
+    return { tracked: pixels.told, sentTo, shown: document.getElementById('page-url').innerText };
+  });
 
-  await page.default();
-
-  return { tracked, navigations, reported, $pageUrl };
+  return { ...landed, requests };
 }
 
 describe('page-not-found', () => {
-  test('a dead link counts one page_not_found, carrying the path asked for', async () => {
-    const { tracked, navigations, $pageUrl } = await land('https://brand.test/blog/moved-post?ref=newsletter');
-
-    assert.deepStrictEqual(tracked, [['gtag', 'event', 'page_not_found', { path: '/blog/moved-post' }]], 'the miss reaches GA4 once, under the canonical name, with the missed path');
-    assert.deepStrictEqual(navigations, [], 'a path with no trailing slash is not rewritten');
-    assert.strictEqual($pageUrl.innerText, 'https://brand.test/blog/moved-post?ref=newsletter', 'and the visitor is shown what they asked for');
-  });
-
-  test('the trailing-slash fixer counts the path asked for, exactly once', async () => {
-    // The fixer REWRITES the url it then reloads (`url.pathname` loses its slash),
-    // so the payload's path says which side of the fixer the count happened on:
-    // `/blog/moved-post/` is the visitor's own path, and `/blog/moved-post` would
-    // mean the count read the corrected url instead.
-
-    // That value is the assertion, not the call order: the reload is deferred
-    // through setTimeout, so ANY synchronous fire precedes it and a sequence
-    // assertion could never fail. The reload must also not turn one miss into two.
-    const { tracked, navigations } = await land('https://brand.test/blog/moved-post/');
-
-    await delay(10);
-
-    assert.deepStrictEqual(tracked, [['gtag', 'event', 'page_not_found', { path: '/blog/moved-post/' }]], 'the path the visitor asked for is the one counted, slash and all');
-    assert.deepStrictEqual(navigations, ['https://brand.test/blog/moved-post?404Fixer=trailing-slash'], 'and the fixer still runs');
-  });
-
   test('only the 404 page module counts a miss: a normal page cannot', async () => {
     // `page_not_found` belongs to the one page that IS the miss. A shared module
     // firing it (main.js, a core module, a lib, a THEME entry: themes ship
@@ -136,5 +98,30 @@ describe('page-not-found', () => {
     SCAN_ROOTS.forEach(walk);
 
     assert.deepStrictEqual(offenders, [path.join('core', 'js', 'pages', '404', 'index.js')], 'page_not_found belongs to the 404 page module alone: a shared module firing it counts every page view as a dead link');
+  });
+
+  test('a dead link counts one page_not_found, carrying the path asked for', async () => {
+    const { tracked, sentTo, shown } = await land('https://brand.test/blog/moved-post?ref=newsletter');
+
+    assert.deepStrictEqual(tracked, [['gtag', 'event', 'page_not_found', { path: '/blog/moved-post' }]], 'the miss reaches GA4 once, under the canonical name, with the missed path');
+    assert.deepStrictEqual(sentTo, [], 'a path with no trailing slash is not rewritten');
+    assert.strictEqual(shown, 'https://brand.test/blog/moved-post?ref=newsletter', 'and the visitor is shown what they asked for');
+  });
+
+  test('the trailing-slash fixer counts the path asked for, exactly once', async (t) => {
+    // The fixer REWRITES the url it then reloads (`url.pathname` loses its slash),
+    // so the payload's path says which side of the fixer the count happened on:
+    // `/blog/moved-post/` is the visitor's own path, and `/blog/moved-post` would
+    // mean the count read the corrected url instead.
+
+    // That value is the assertion, not the call order: the reload is deferred
+    // through setTimeout, so ANY synchronous fire precedes it and a sequence
+    // assertion could never fail. The reload must also not turn one miss into two.
+    // The fixer's address is aborted, so the page stays to be read.
+    const { tracked, sentTo, requests } = await land('https://brand.test/blog/moved-post/', { 'GET /blog/moved-post': { abort: true } });
+
+    assert.deepStrictEqual(tracked, [['gtag', 'event', 'page_not_found', { path: '/blog/moved-post/' }]], 'the path the visitor asked for is the one counted, slash and all');
+    assert.deepStrictEqual(sentTo, ['https://brand.test/blog/moved-post?404Fixer=trailing-slash'], 'and the fixer still runs');
+    await t.waitFor(() => assert.deepStrictEqual(requests('/blog/moved-post').map(({ url }) => url), sentTo, 'the browser really goes there'), { timeout: SPAWN_TIMEOUT });
   });
 });

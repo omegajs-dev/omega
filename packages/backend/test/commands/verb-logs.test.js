@@ -15,27 +15,24 @@ const jetpack = require('fs-jetpack');
 const BaseCommand = require('../../dist/cli/commands/base-command.js');
 const attachLogFile = require('../../dist/cli/utils/attach-log-file.js');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/backend/test');
-const { withoutCI } = require('../../dist/vendor/devkit/test/without-ci.js');
+const { describe, test, mkTmp, ownEnv } = require('@omega.js/backend/test');
+const { CI_FLAGS } = require('../../dist/vendor/devkit/ci.js');
 
-// A command bound to a throwaway target root — BaseCommand reads its paths off main.
+// A command bound to a throwaway target root: BaseCommand reads its paths off main.
+// The tee deliberately skips under a runner, so its env names none.
 function commandInTempApp() {
   const root = mkTmp('omega-backend-verb-logs-');
-  return { root, command: new BaseCommand({ firebaseProjectPath: root, argv: {}, options: {} }) };
+  return { root, command: new BaseCommand({ firebaseProjectPath: root, argv: {}, options: {}, env: ownEnv(CI_FLAGS) }) };
 }
 
 describe('log lanes — the verb tee at the target root, the sweep in dist/', () => {
   test('attach-verb-log-tees-this-process-to-target-root-logs', async () => {
     const { root, command } = commandInTempApp();
 
-    // The tee deliberately skips under a runner; this asserts what it does when it does not.
-    const logPath = withoutCI(() => {
-      const restoreTee = attachLogFile.mark();
-      const resolved = command.attachVerbLog('test');
-      console.log('\x1B[33mverb log line\x1B[0m');
-      restoreTee();
-      return resolved;
-    });
+    const restoreTee = attachLogFile.mark();
+    const logPath = command.attachVerbLog('test');
+    console.log('\x1B[33mverb log line\x1B[0m');
+    restoreTee();
 
     assert.strictEqual(logPath, path.join(root, 'logs', 'test.log'), 'the verb log lives at <targetRoot>/logs/');
 

@@ -1,40 +1,11 @@
-// attachLogFile(filePath, options) — tee process.stdout + process.stderr to a log file.
-//
-// Every chunk reaches BOTH sinks: the terminal exactly as written (colors intact) and the
-// file with ANSI escapes stripped, so `grep`/`tail -f` reads clean. The file opens
-// truncated — a new launch clears the previous run's log (no history kept).
-//
-// Writes go to an open fd SYNCHRONOUSLY. A stream's buffer dies with the process, which
-// dropped exactly the lines describing a crash; the per-write syscall buys the crash tail.
-//
-// `append: true` opens the file for APPEND instead, for a log MORE THAN ONE process writes
-// (the signing box's runner log: a `runner start` parent, then every `sign-windows` its
-// listener spawns). Default is unchanged — one launch, one log.
-//
-// attach(filePath, { env, attachInCI, append }) — `env` is the environment the CI check
-// reads (the test seam), `attachInCI` keeps the tee on a runner, `append` keeps what the
-// last process wrote.
-//
-// The default export is a process-wide SINGLETON (the common case: one CLI verb tees its
-// whole run to one file). `createTee()` returns an INDEPENDENT tee. Tees STACK: an attach
-// captures the CURRENT writers — the raw stream, or an outer tee's patched writer — so
-// writes fan out through every layer and each detach restores the exact writers it found.
-// That is what keeps an inner tee's detach from stealing (and truncating) the outer tee's
-// file, the way a shared singleton did.
-//
-// Two attaches on ONE tee stack the same way: a second attach of a DIFFERENT path pushes a
-// layer on top of the first instead of replacing it, so a verb that runs another verb in
-// process (`omega test` running `omega deploy`) keeps teeing both files. Detach order is
-// LIFO, and the module-level `detach()` pops the newest layer. A harness that runs a verb
-// takes `mark()` first and calls the restore it returns after, never a blind `detach()`.
-//
-// Skipped in CI: a runner has its own log capture and wants no logs/ left in the workspace.
-// `attachInCI: true` opts out of that skip, for a sink whose file is the POINT rather than
-// workspace debris (the signing box's own runner log, which a CI job is exactly when it
-// matters). Default is unchanged: every other caller still skips.
-//
-// `createChildLog()` is the sibling sink for output that never passes through this
-// process' writers at all — a SPAWNED child's piped stdout/stderr. See below.
+// attachLogFile(filePath, { env, attachInCI, append }): tee this process' stdout and stderr
+// to a log file, ANSI-stripped. `env` is what the CI check reads (the test seam); a CI run is
+// skipped unless `attachInCI`; the file opens truncated unless `append` (a log several
+// processes write). Writes are SYNCHRONOUS: a stream's buffer dies with a crash, taking the
+// lines that describe it.
+// Attaches stack and detach newest first. A harness that runs a verb takes `mark()` and calls
+// the restore it returns, never a blind `detach()`. The default export is one process-wide
+// tee, `createTee()` an independent one, `createChildLog()` the sink for a spawned child.
 
 // Libraries
 const fs = require('fs');
@@ -160,31 +131,17 @@ function createTee() {
   };
 }
 
-// createChildLog(options) — the sink for a SPAWNED process' output.
-//
-// The tee above patches this process' writers; a child's stdout/stderr never
-// pass through them — they arrive as buffers on a pipe. The caller mirrors each
-// buffer to the terminal untouched and hands it here, where it lands
-// ANSI-stripped in a file that opens truncated, same as the tee's.
-//
-// The roll is what the tee has no need for: a child that stays up for days (a
-// Firebase emulator) has to be truncatable MID-RUN, so a sibling process asks
-// for a fresh log by touching `resetPath` and the poll below honors it within
-// `pollMs`. The backend's emulator and serve commands share it.
-//
-// Writes go to an open fd synchronously, for the same reason the tee's do: the
-// lines describing a crash are the ones a buffered stream drops.
-//
-// Every operation is best-effort — a broken log sink must never break the
-// process it observes. It does say so ONCE though: a file that would not open
-// warns on the first write it drops, so a silently empty log is never a
-// surprise, and stays quiet after that.
-//
-// @param {object} options
-// @param {string} options.logPath - File the child's output lands in (truncated on open)
-// @param {string} [options.resetPath] - Sentinel another process touches to request a fresh log
-// @param {number} [options.pollMs=500] - Sentinel poll interval
-// @returns {{ path: string, write: Function, roll: Function, close: Function }}
+/**
+ * The sink for a SPAWNED child's output, which never passes through the writers
+ * the tee patches: the caller hands each piped buffer here. A child can stay up
+ * for days, so another process may ask for a fresh log mid-run by touching
+ * `resetPath`. Best-effort: a broken sink warns once and never breaks the child.
+ * @param {object} options
+ * @param {string} options.logPath - File the child's output lands in (truncated on open)
+ * @param {string} [options.resetPath] - Sentinel another process touches to request a fresh log
+ * @param {number} [options.pollMs=500] - Sentinel poll interval
+ * @returns {{ path: string, write: Function, roll: Function, close: Function }}
+ */
 function createChildLog(options) {
   const logPath = path.resolve(options.logPath);
   const resetPath = options.resetPath ? path.resolve(options.resetPath) : null;

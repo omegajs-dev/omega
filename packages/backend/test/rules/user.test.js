@@ -1,6 +1,5 @@
 /**
  * Test: Firestore Security Rules - User Documents
- * Tests that security rules correctly protect user data
  *
  * Rules being tested:
  * - Users can read their own document

@@ -1,30 +1,12 @@
 /**
- * Ensure one GA4 web data stream per enabled target.
+ * Ensure one GA4 web data stream per enabled target, found by URI and
+ * re-resolved from GA on every run. The measurement ID lands in config under the
+ * target, the Measurement Protocol secret in the brand .env.
  *
- * Streams are found by URI (the source of truth — each target gets a unique
- * subdomain of the brand domain, virtual for app targets): create when
- * missing, rename on displayName drift, enhanced measurement DIFFED before
- * patching (omega-manager blind-PATCHed it every run), and a clean
- * Measurement Protocol secret per stream (no dashes/underscores — regenerated
- * until clean). Every value is re-resolved from GA on each run — the stream
- * ids and URIs are pure derivation, so nothing about them is persisted.
- *
- * GA's "User Data Collection Acknowledgement" gate on secret creation has no
- * API — interactive runs open the settings page (Enter-gated, house rule)
- * and retry-poll until the acknowledgement lands, so ONE run finishes the
- * job; non-interactive runs warn with the URL and the rerun converges.
- * Acknowledging is per-property, so the first stream's prompt clears the
- * gate for every stream after it.
- *
- * The two halves land in their two homes as they resolve. Each stream's
- * measurement ID goes to CONFIG, at
- * `targets.{name}.analytics.providers.google.id`: the per-surface
- * override every framework reads through the merge chain, the same shape the
- * monitoring service uses for its per-target DSNs (#417). Each stream's
- * Measurement Protocol secret goes to the brand .env, under
- * `GOOGLE_ANALYTICS_SECRET_{TARGET}` (#434) — the delivery step composes it
- * into each target's runtime env as GOOGLE_ANALYTICS_SECRET, so the pair
- * travels together.
+ * GA's "User Data Collection Acknowledgement" gates secret creation and has no
+ * API: a terminal run opens the settings page and polls until it lands, any
+ * other warns with the URL. It is per property, so the first stream's prompt
+ * clears the gate for the rest (docs/manager/analytics.md).
  */
 const chalk = require('chalk').default;
 const { targetEntries, targetUrl, apiAddress, defaultAddressReason } = require('@omega.js/config');
@@ -59,6 +41,7 @@ function isCleanSecret(secret) {
 
 module.exports = async function ensureGoogleStreams(context) {
   const { analyticsApi: api, propertyId, accountId, domain, brandConfig, brandRoot, options = {} } = context;
+  const { env = process.env } = options;
 
   // Config drift check: a propertyId pointing at a deleted/inaccessible
   // property should say so instead of erroring cryptically per stream
@@ -147,7 +130,7 @@ module.exports = async function ensureGoogleStreams(context) {
     // value, so a failed listing below degrades to it instead of to nothing
     // The brand .env key is the env schema's, keyed by TYPE (#678)
     const secretEnvName = streamSecretEnvName(entry.type);
-    let apiSecret = process.env[secretEnvName] || null;
+    let apiSecret = env[secretEnvName] || null;
     try {
       const secrets = await api.listMeasurementProtocolSecrets(propertyId, streamId);
       const found = secrets.find((s) => s.displayName === SECRET_NAME);
@@ -179,7 +162,7 @@ module.exports = async function ensureGoogleStreams(context) {
         console.log(`        ${chalk.yellow('⚠')} Data collection acknowledgement required before secrets can be created`);
 
         if (canPrompt(options)) {
-          await pressEnterToOpen(settingsUrl, 'the data-collection acknowledgement page');
+          await pressEnterToOpen(settingsUrl, 'the data-collection acknowledgement page', { env });
           const poll = await pollWithSpinner({
             check: async () => {
               try {
@@ -194,6 +177,7 @@ module.exports = async function ensureGoogleStreams(context) {
             },
             intervalMs: 5000,
             message: 'Waiting for the acknowledgement',
+            env,
           });
 
           if (poll.success && poll.result) {
@@ -225,9 +209,9 @@ module.exports = async function ensureGoogleStreams(context) {
 
     // The secret's home is the brand .env — written only on drift, so a
     // converged rerun leaves the file alone
-    if (apiSecret && !options.dryRun && process.env[secretEnvName] !== apiSecret) {
+    if (apiSecret && !options.dryRun && env[secretEnvName] !== apiSecret) {
       writeEnvValue(brandRoot, secretEnvName, apiSecret);
-      process.env[secretEnvName] = apiSecret;
+      env[secretEnvName] = apiSecret;
       console.log(`        ${chalk.green('✓')} .env ← ${chalk.cyan(secretEnvName)}`);
     }
   }

@@ -6,14 +6,15 @@
  * / `revoke` override the defaults as METHODS on the module; the default
  * `revoke` is the RFC 7009 POST, and no `urls.revoke` answers "unsupported".
  *
- * Pure: the one seam is `context.fetch`, which a case hands a recorder. The
- * identity checks (Twitch, Kick) stand `wonderful-fetch` in through the require
- * cache: the identity APIs are real external services a run never calls.
+ * A step's one seam is `context.fetch`, which a case hands a recorder. The identity
+ * checks stand `wonderful-fetch` in through the require cache: their APIs are real
+ * external services. A route runs over the emulator (_connections-lane.js).
  */
-const path = require('path');
-const jetpack = require('fs-jetpack');
 const assert = require('node:assert/strict');
-const { describe, test, after, withEnv, mkTmp, stubModule } = require('@omega.js/backend/test');
+const { describe, test, after, applyEnv, stubModule } = require('@omega.js/backend/test');
+
+// A stale value the Twitch identity call must never read: its credentials ride the context.
+applyEnv({ CONNECTIONS_TWITCH_CLIENT_ID: 'never-read-793' });
 
 // Stand wonderful-fetch in BEFORE the lane is required: `_grant.js` and the
 // packaged providers reach it at module load. Restored after the file.
@@ -46,6 +47,11 @@ const {
   REVOKE_UNSUPPORTED,
 } = require('../../../../dist/omega/routes/user/connections/_grant.js');
 const { loadProvider } = require('../../../../dist/omega/routes/user/connections/_providers.js');
+const { connectionsLane, brandOmega, laneRequest } = require('../../../lib/_connections-lane.js');
+
+// The brand with no provider file of its own, and a request on it: what a step called alone is handed
+const BARE_BRAND = brandOmega({});
+const { ctx: stepCtx } = laneRequest(BARE_BRAND);
 
 // RFC 7636 appendix B — the one published verifier/challenge pair, so the S256
 // math is checked against something other than itself.
@@ -81,8 +87,8 @@ function stepContext(provider, extra) {
   const context = {
     provider,
     providerName: provider.provider,
-    omega: null,
-    ctx: { log() {} },
+    omega: BARE_BRAND,
+    ctx: stepCtx,
     uid: 'user-793',
     clientId: 'client-id-771',
     clientSecret: 'client-secret-771',
@@ -98,38 +104,6 @@ function stepContext(provider, extra) {
   };
 
   return { context, calls };
-}
-
-/** A throwaway brand provider directory: `${cwd}/connections/<name>.js`. */
-function brandDir(files) {
-  const dir = mkTmp('omega-connections-771-');
-
-  for (const [name, source] of Object.entries(files)) {
-    jetpack.write(path.join(dir, 'connections', `${name}.js`), source);
-  }
-
-  return { cwd: dir };
-}
-
-/**
- * A Firestore stand-in that records every write — the offline lane has no
- * emulator, and what these cases are about are writes on paths that fail.
- */
-function recordingFirestore(usageData) {
-  const writes = [];
-
-  const admin = {
-    firestore: () => ({
-      doc: (docPath) => ({
-        get: async () => ({ exists: !!usageData, data: () => usageData }),
-        update: async (payload) => writes.push({ verb: 'update', path: docPath, payload }),
-        set: async (payload) => writes.push({ verb: 'set', path: docPath, payload }),
-      }),
-      collection: () => ({ where: () => ({ get: async () => ({ docs: [], size: 0 }) }) }),
-    }),
-  };
-
-  return { admin, writes };
 }
 
 /** The body a step posted, as a plain object. */
@@ -259,7 +233,7 @@ describe('Connections grant: brand providers, PKCE, and the overridable steps', 
   // The record goes whatever the provider says: the user asked to be
   // disconnected, and a provider that cannot revoke does not get a veto
   test('the-delete-removes-the-record-even-when-the-revoke-cannot-run', async () => {
-    const omega = brandDir({
+    const providers = {
       'unrevokable-793': [
         'export default {',
         "  provider: 'unrevokable-793',",
@@ -268,27 +242,12 @@ describe('Connections grant: brand providers, PKCE, and the overridable steps', 
         "  async identity() { return { id: 'x' }; },",
         '};',
       ].join('\n'),
-    });
-
-    const { admin, writes } = recordingFirestore(null);
-
-    Object.assign(omega, {
-      firebase: { admin },
-      project: { websiteUrl: 'https://brand.test' },
-      config: { brand: { name: 'Test Brand' } },
-    });
-
-    const logged = [];
-    const responses = [];
-    const ctx = {
-      omega,
-      metadata: () => ({}),
-      log: (...args) => logged.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ')),
-      respond: (message, options) => {
-        responses.push({ message, options: options || {} });
-        return { message, options: options || {} };
-      },
     };
+    const account = (id) => ({ token: { access_token: 'access-793' }, identity: { id } });
+    const { ctx, read, logs, answered } = await connectionsLane({
+      providers,
+      docs: { 'users/user-793': { connections: { 'unrevokable-793': { x: account('x') }, twitch: { y: account('y') } } } },
+    });
 
     await deleteRoute({
       ctx,
@@ -296,26 +255,21 @@ describe('Connections grant: brand providers, PKCE, and the overridable steps', 
         authenticated: true,
         auth: { uid: 'user-793' },
         roles: { admin: false },
-        connections: { 'unrevokable-793': { x: { token: { access_token: 'access-793' }, identity: { id: 'x' } } } },
+        connections: { 'unrevokable-793': { x: account('x') } },
       },
       data: { provider: 'unrevokable-793' },
     });
 
-    assert.strictEqual(responses[0].message.success, true, 'the disconnect succeeds');
-    assert.ok(logged.some((line) => line.includes('unsupported')), `and the log says the provider could not be told: ${logged.join(' | ')}`);
-
-    const deleted = writes.find((write) => write.path === 'users/user-793');
-    const removed = deleted && (deleted.payload.connections?.['unrevokable-793']?.x ?? deleted.payload['connections.unrevokable-793.x']);
-
-    assert.ok(deleted, 'the record is deleted');
-    assert.strictEqual(removed?.methodName, 'FieldValue.delete', `and it is the one account's record that went: ${JSON.stringify(deleted?.payload)}`);
+    assert.strictEqual(answered().message.success, true, 'the disconnect succeeds');
+    assert.ok(logs.some((line) => line.includes('unsupported')), `and the log says the provider could not be told: ${logs.join(' | ')}`);
+    assert.deepStrictEqual((await read('users/user-793')).connections, { 'unrevokable-793': {}, twitch: { y: account('y') } }, "the one account's record is the one that went");
   });
 
   // A PUBLIC client: Twitch registers one, the brand holds a client id and no
   // secret, and an empty `client_secret=` in the body reads to a token
   // endpoint as a WRONG secret, not as no secret, and it refuses the grant.
   test('a-public-client-sends-no-client_secret-key-at-all', async () => {
-    const omega = brandDir({
+    const omega = brandOmega({
       'public-fixture-785': "export default { provider: 'public-fixture-785', name: 'Public Fixture', urls: { authorize: 'https://brand.test/a', token: 'https://brand.test/t' }, async identity() { return { id: 'x' }; } };",
     });
 
@@ -438,7 +392,7 @@ describe('Connections grant: brand providers, PKCE, and the overridable steps', 
   test('a-brand-provider-file-wins-over-the-package-one', async () => {
     const shape = "urls: { authorize: 'https://brand.test/a', token: 'https://brand.test/t' }, async identity() { return { id: 'x' }; }";
 
-    const omega = brandDir({
+    const omega = brandOmega({
       google: `export default { provider: 'google', name: 'Brand Google', ${shape} };`,
       'house-provider': `export default { provider: 'house-provider', name: 'House', ${shape} };`,
     });
@@ -451,7 +405,7 @@ describe('Connections grant: brand providers, PKCE, and the overridable steps', 
 
     assert.strictEqual(brandOnly.connectionProvider.name, 'House', 'a provider only the brand has loads');
 
-    const packaged = loadProvider('google', { cwd: mkTmp('omega-connections-771-empty-') });
+    const packaged = loadProvider('google', BARE_BRAND);
 
     assert.strictEqual(packaged.connectionProvider.name, 'Google', 'with no brand file, the package provider still loads');
 
@@ -461,7 +415,7 @@ describe('Connections grant: brand providers, PKCE, and the overridable steps', 
   });
 
   test('a-module-exports-brand-provider-is-refused-naming-the-file-and-the-es-module-form', async () => {
-    const omega = brandDir({
+    const omega = brandOmega({
       'old-form-provider': "module.exports = { provider: 'old-form-provider', name: 'Old Form', urls: { authorize: 'https://brand.test/a', token: 'https://brand.test/t' }, async identity() { return { id: 'x' }; } };",
     });
 
@@ -479,7 +433,7 @@ describe('Connections grant: brand providers, PKCE, and the overridable steps', 
   });
 
   test('an-unknown-provider-is-still-the-same-400', async () => {
-    const omega = brandDir({});
+    const omega = BARE_BRAND;
 
     const unknown = loadProvider('not-a-provider', omega);
 
@@ -494,7 +448,7 @@ describe('Connections grant: brand providers, PKCE, and the overridable steps', 
   test('a-provider-file-missing-its-shape-fails-loudly-at-load', async () => {
     const identity = "async identity() { return { id: 'x' }; }";
 
-    const omega = brandDir({
+    const omega = brandOmega({
       'no-authorize': `export default { provider: 'no-authorize', urls: { token: 'https://brand.test/t' }, ${identity} };`,
       'no-token': `export default { provider: 'no-token', urls: { authorize: 'https://brand.test/a' }, ${identity} };`,
       'no-identity': "export default { provider: 'no-identity', urls: { authorize: 'https://brand.test/a', token: 'https://brand.test/t' } };",
@@ -530,7 +484,7 @@ describe('Connections grant: brand providers, PKCE, and the overridable steps', 
   test('a-failing-exchange-still-clears-the-one-time-session', async () => {
     const uid = 'user-771';
     const providerName = 'failing-exchange';
-    const omega = brandDir({
+    const providers = {
       [providerName]: [
         'export default {',
         `  provider: '${providerName}',`,
@@ -541,42 +495,21 @@ describe('Connections grant: brand providers, PKCE, and the overridable steps', 
         "  async identity() { return { id: 'x' }; },",
         '};',
       ].join('\n'),
-    });
-
-    const { admin, writes } = recordingFirestore({
-      connections: { [providerName]: { csrf: 'csrf-771', verifier: 'verifier-771', createdAt: Date.now() } },
-    });
-
-    Object.assign(omega, {
-      firebase: { admin },
-      project: { websiteUrl: 'https://brand.test' },
-      config: { brand: { name: 'Test Brand' } },
-    });
-
-    const responses = [];
-    const ctx = {
-      omega,
-      metadata: () => ({}),
-      log() {},
-      respond: (message, options) => {
-        responses.push({ message, options });
-        return { message, options };
-      },
-      meta: { startTime: { timestamp: 'now', timestampUNIX: 1 } },
     };
+    const { ctx, all, answered } = await connectionsLane({
+      providers,
+      docs: { [`usage/${uid}`]: { connections: { [providerName]: { csrf: 'csrf-771', verifier: 'verifier-771', createdAt: Date.now() } } } },
+    });
 
     const encryptedState = encryptState({ provider: providerName, uid, csrf: 'csrf-771', ts: Date.now() });
 
     await postRoute({ ctx, user: {}, data: { action: 'tokenize', code: 'auth-code-771', encryptedState } });
 
-    assert.strictEqual(responses[0].options.code, 500, 'the exchange failure is still reported');
-    assert.strictEqual(responses[0].message.includes('Token exchange failed'), true, `with its own message: ${responses[0].message}`);
+    const response = answered();
 
-    const sessionDelete = writes.find((write) => write.path === `usage/${uid}` && write.verb === 'update');
-
-    assert.ok(sessionDelete, 'the one-time session was cleared even though the exchange failed');
-    assert.strictEqual(`connections.${providerName}` in sessionDelete.payload, true, 'and it is the provider entry that was deleted');
-    assert.strictEqual(writes.some((write) => write.path.startsWith('users/')), false, 'nothing was recorded on the user: there was no token to record');
+    assert.strictEqual(response.options.code, 500, 'the exchange failure is still reported');
+    assert.strictEqual(response.message.includes('Token exchange failed'), true, `with its own message: ${response.message}`);
+    assert.deepStrictEqual([...await all()], [[`usage/${uid}`, { connections: {} }]], 'the one-time session was cleared even though the exchange failed, and nothing was recorded on the user: there was no token to record');
   });
 
   test('twitch-identifies-against-helix-with-the-client-id-from-the-context', async () => {
@@ -586,15 +519,15 @@ describe('Connections grant: brand providers, PKCE, and the overridable steps', 
     assert.strictEqual(twitch.pkce, undefined, 'Twitch is a plain authorization-code provider');
     assert.strictEqual(typeof twitch.urls.authorize, 'string', 'it declares an authorize url');
 
-    // The credentials ride the context, resolved once by the lane: a stale
-    // env value must not be able to reach the call.
-    const identity = await withEnv({ CONNECTIONS_TWITCH_CLIENT_ID: 'never-read-793' }, () => twitch.identity({
-      ctx: { log() {} },
+    // The credentials ride the context, resolved once by the lane: the stale
+    // env value this process holds must not be able to reach the call.
+    const identity = await twitch.identity({
+      ctx: stepCtx,
       uid: 'user-771',
       clientId: 'twitch-client-771',
       token: { access_token: 'access-771', token_type: 'Bearer' },
       fetch: require('wonderful-fetch'),
-    }));
+    });
 
     assert.strictEqual(identity.id, 'twitch-1', "the helix payload's user is the identity, not the envelope");
     assert.strictEqual(identity.login, 'ianwieds', 'with its fields intact');
@@ -610,7 +543,7 @@ describe('Connections grant: brand providers, PKCE, and the overridable steps', 
     assert.strictEqual(kick.pkce, 'S256', 'Kick is OAuth 2.1: PKCE is not optional there');
 
     await kick.revoke({
-      ctx: { log() {} },
+      ctx: stepCtx,
       clientId: 'kick-client-771',
       clientSecret: 'kick-secret-771',
       token: { access_token: 'access-771' },
@@ -631,7 +564,7 @@ describe('Connections grant: brand providers, PKCE, and the overridable steps', 
     identityResponse = { data: [{ user_id: 8675309, name: 'ianwieds', email: 'buyer@example.com' }] };
 
     const identity = await kick.identity({
-      ctx: { log() {} },
+      ctx: stepCtx,
       uid: 'user-771',
       token: { access_token: 'access-771', token_type: 'Bearer' },
       fetch: require('wonderful-fetch'),

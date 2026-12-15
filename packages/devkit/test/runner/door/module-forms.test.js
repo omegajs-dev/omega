@@ -18,7 +18,7 @@ const KIT_TIMEOUTS = { SPAWN_TIMEOUT, CASE_TIMEOUT, SUITE_TIMEOUT };
 
 // Each door's package, and the words it adds to the kit's: named in full, since a suite imports each by name.
 const DOORS = {
-  devkit: ['steps', 'assertSuccess', 'assertError', 'happensWithin', 'withEnv', 'runTestVerb', 'VERB_TIMEOUT'],
+  devkit: ['steps', 'assertSuccess', 'assertError', 'happensWithin', 'withEnv', 'runTestVerb', 'VERB_TIMEOUT', 'VERB_CASE_TIMEOUT'],
   web: ['steps', 'require', 'loadModule', 'smokeCases'],
   backend: ['steps', 'emulator', 'LANE_ENV'],
   desktop: ['steps', 'inApp', 'secondLaunch', 'fixtureOnly'],

@@ -167,15 +167,11 @@ async function removeSubscriber(email, publicationId) {
 }
 
 /**
- * Get this brand's Beehiiv publication ID.
+ * Get this brand's Beehiiv publication ID, read from config, where the manager's
+ * `newsletter` service writes it. Never looked up by brand name, which is fuzzy.
  *
- * Reads `omega.config.marketing.newsletter.providers.beehiiv.publicationId`
- * (#425) — populated by OMEGA's `newsletter/ensure/publication.js` at
- * brand-onboarding time. No runtime API call, no fuzzy-match fragility.
- *
- * If the brand hasn't been onboarded yet (publicationId missing/empty), logs
- * a warning and returns null — the marketing sync will skip Beehiiv for this
- * brand. Fix: run OMEGA's beehiiv service to populate.
+ * A brand not yet onboarded logs a warning and gets null: the marketing sync skips
+ * Beehiiv for it. Fix: run the manager's `newsletter` service.
  *
  * @returns {string|null} Publication ID or null if not configured
  */
@@ -193,69 +189,6 @@ function getPublicationId() {
 
   return publicationId;
 }
-
-// LEGACY: Fuzzy-match-by-brand-name fallback. Kept commented out as a backstop
-// in case the config-based approach has an edge case we haven't seen yet.
-// Delete once we've verified the config-based approach works across all brands.
-//
-// let _publicationIdCache = null;
-//
-// async function getPublicationIdByFuzzyMatch() {
-//   if (_publicationIdCache) {
-//     return _publicationIdCache;
-//   }
-//
-//   const brandName = omega.config?.brand?.name;
-//
-//   if (!brandName) {
-//     console.error('Beehiiv: Brand name is required to find publication');
-//     return null;
-//   }
-//
-//   const brandNameLower = brandName.toLowerCase();
-//   const allPublications = [];
-//   let page = 1;
-//   const limit = 100;
-//
-//   try {
-//     while (true) {
-//       const data = await fetch(`${BASE_URL}/publications?limit=${limit}&page=${page}`, {
-//         response: 'json',
-//         headers: headers(),
-//         timeout: BEEHIIV_TIMEOUT_MS,
-//       });
-//
-//       if (!data.data || data.data.length === 0) {
-//         break;
-//       }
-//
-//       const matchedPub = data.data.find(pub =>
-//         pub.name.toLowerCase() === brandNameLower
-//         || pub.name.toLowerCase().includes(brandNameLower)
-//         || brandNameLower.includes(pub.name.toLowerCase())
-//       );
-//
-//       if (matchedPub) {
-//         _publicationIdCache = matchedPub.id;
-//         return matchedPub.id;
-//       }
-//
-//       allPublications.push(...data.data);
-//
-//       if (data.data.length < limit) {
-//         break;
-//       }
-//
-//       page++;
-//     }
-//
-//     console.error(`Beehiiv: No publication matched brand "${brandName}". Available: ${allPublications.map(p => p.name).join(', ')}`);
-//   } catch (e) {
-//     console.error('Beehiiv publication lookup error:', e);
-//   }
-//
-//   return null;
-// }
 
 /**
  * Add a contact to Beehiiv — resolves publication, adds subscriber with optional custom fields.
@@ -326,19 +259,16 @@ async function findContact(email) {
 }
 
 /**
- * List this brand's Beehiiv subscriptions, following cursor pagination to the
- * end. One publication belongs to one brand, so the result is brand-scoped by
- * construction — no brand filter needed (unlike SendGrid, whose account is
- * shared across brands).
+ * List this brand's Beehiiv subscriptions, following cursor pagination to the end.
+ * One publication belongs to one brand, so no brand filter is needed (unlike
+ * SendGrid, whose account is shared across brands).
  *
  * @param {object} [options]
  * @param {string} [options.status] - Beehiiv status filter ('active', 'inactive', ...); omitted = all
  * @param {Array<string>} [options.expand] - Expandable objects ('stats', 'custom_fields', ...)
- * @param {Function} [request] - HTTP call, injectable so the pagination contract
- *                               is testable without a network (defaults to wonderful-fetch)
  * @returns {{ success: boolean, subscriptions?: Array<object>, error?: string }}
  */
-async function listSubscriptions({ status, expand } = {}, request = fetch) {
+async function listSubscriptions({ status, expand } = {}) {
   const publicationId = getPublicationId();
 
   if (!publicationId) {
@@ -350,8 +280,8 @@ async function listSubscriptions({ status, expand } = {}, request = fetch) {
 
   try {
     for (let page = 0; page < SUBSCRIPTION_MAX_PAGES; page++) {
-      // Hand-built rather than URLSearchParams: the expandable list is
-      // Beehiiv's literal `expand[]` key, which URLSearchParams would encode.
+      // `expand[]` is Beehiiv's own key for the list. On the wire it is
+      // `expand%5B%5D`: wonderful-fetch re-encodes the query as it adds its `cb`.
       const params = [`limit=${SUBSCRIPTION_PAGE_LIMIT}`];
 
       if (status) {
@@ -366,7 +296,7 @@ async function listSubscriptions({ status, expand } = {}, request = fetch) {
         params.push(`cursor=${encodeURIComponent(cursor)}`);
       }
 
-      const data = await request(`${BASE_URL}/publications/${publicationId}/subscriptions?${params.join('&')}`, {
+      const data = await fetch(`${BASE_URL}/publications/${publicationId}/subscriptions?${params.join('&')}`, {
         response: 'json',
         headers: headers(),
         timeout: BEEHIIV_TIMEOUT_MS,
@@ -376,11 +306,9 @@ async function listSubscriptions({ status, expand } = {}, request = fetch) {
 
       subscriptions.push(...items);
 
-      // Beehiiv's deprecated offset shape carries no `has_more` at all, so the
-      // cursor walk below would stop after page 1 and report a truncated list
-      // as a complete one. There is more to come whenever the page count says
-      // so or the page came back full, and a walk that cannot continue fails
-      // rather than under-reporting who is left.
+      // Beehiiv's deprecated offset shape carries no `has_more` at all, so the cursor
+      // walk below would stop after page 1 and report a truncated list as complete.
+      // With more to come (the page count says so, or the page is full), fail instead.
       if (data.has_more === undefined && (data.total_pages > 1 || items.length >= SUBSCRIPTION_PAGE_LIMIT)) {
         console.error('[@omega.js/backend:email:providers:beehiiv] listSubscriptions got an offset-paginated response — refusing to report a truncated list');
 

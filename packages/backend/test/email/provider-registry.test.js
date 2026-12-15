@@ -10,11 +10,13 @@
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const assert = require('node:assert/strict');
-const { describe, test, withEnv } = require('@omega.js/backend/test');
-const { EMAIL_PROVIDERS, emailProviderForRole } = require('../../dist/vendor/config/index.js');
+const { describe, test, applyEnv, ownEnv } = require('@omega.js/backend/test');
+const { EMAIL_PROVIDERS } = require('../../dist/vendor/config/index.js');
 const { FIELDS, fieldsForProvider } = require('../../dist/omega/libraries/email/constants.js');
 const Marketing = require('../../dist/omega/libraries/email/marketing/index.js');
-const { fakeProviderApi, withProviderApi, campaignCtx } = require('../lib/_campaign-harness.js');
+const Context = require('../../dist/omega/context.js');
+const { bootOmega } = require('../lib/_boot-omega.js');
+const { fakeProviderApi, PROVIDER_KEYS, withProviderApi, campaignCtx } = require('../lib/_campaign-harness.js');
 
 const PROVIDERS_DIR = path.join(__dirname, '..', '..', 'dist', 'omega', 'libraries', 'email', 'providers');
 const ROWS = Object.values(EMAIL_PROVIDERS);
@@ -22,14 +24,7 @@ const EMAIL = 'row.reader@omegajs-test.dev';
 
 const providerFile = (id) => require(path.join(PROVIDERS_DIR, `${id}.js`));
 
-/** Run `fn` with one role's env key unset and every other row's key set. */
-async function withRoleOff(role, fn) {
-  const vars = Object.fromEntries(ROWS.map((row) => [row.envKey, `${row.id}-test-key`]));
-
-  vars[emailProviderForRole(role).envKey] = undefined;
-
-  return await withEnv(vars, fn);
-}
+applyEnv(PROVIDER_KEYS);
 
 /** Swap every row's removeContact for a recorder; answers who was asked. */
 async function removeWithRecorders(run) {
@@ -49,15 +44,13 @@ async function removeWithRecorders(run) {
   return asked;
 }
 
-function quietCtx() {
-  return {
-    omega: { firebase: { admin: null }, config: {} },
-    isTesting: () => false,
-    log: () => {},
-    debug: () => {},
-    warn: () => {},
-    error: () => {},
-  };
+/** A context on an instance of the case's own, on the extended lane: the one where a testing run reaches the providers. */
+function ctxOn(marketing) {
+  const omega = bootOmega(undefined, { env: ownEnv({ TEST_EXTENDED_MODE: '1' }) });
+
+  omega.config.marketing = marketing;
+
+  return new Context(omega);
 }
 
 describe('Email provider rows: files, operations, field views and the role gate', () => {
@@ -95,20 +88,28 @@ describe('Email provider rows: files, operations, field views and the role gate'
     }
   });
 
-  test('a role whose row\'s env key is unset is off, and the other role still runs', async () => {
+  test('a role whose row\'s env key is unset is off, and the other role stays on', () => {
     for (const row of ROWS) {
-      const asked = await withRoleOff(row.role, () => removeWithRecorders(() => new Marketing(quietCtx()).remove(EMAIL)));
-      const others = ROWS.filter((other) => other.id !== row.id).map((other) => other.id);
+      const env = ownEnv({ [row.envKey]: undefined });
+      const on = ROWS.filter((other) => Marketing.roleOn({}, other.role, { env })).map((other) => other.id);
 
-      assert.strictEqual(asked.includes(row.id), false, `with ${row.envKey} unset the ${row.role} role must not reach ${row.id}`);
-      assert.deepStrictEqual(asked.sort(), others.sort(), `with ${row.envKey} unset the other roles still run`);
+      assert.deepStrictEqual(on, ROWS.filter((other) => other.id !== row.id).map((other) => other.id), `with ${row.envKey} unset every role but ${row.role} is on`);
+    }
+  });
+
+  test('a role that is off is never reached, and the other role still runs', async () => {
+    for (const row of ROWS) {
+      const ctx = ctxOn({ [row.role]: { enabled: false } });
+      const asked = await removeWithRecorders(() => ctx.email.remove(EMAIL));
+
+      assert.deepStrictEqual(asked, ROWS.filter((other) => other.id !== row.id).map((other) => other.id), `with the ${row.role} role off only the other rows are asked`);
     }
   });
 
   test('a campaign saved for the newsletter role is sent through that role alone', async () => {
     const api = fakeProviderApi();
 
-    const result = await withProviderApi(api, (load) => campaignCtx(load).email.sendCampaign({
+    const result = await withProviderApi(api, () => campaignCtx().ctx.email.sendCampaign({
       name: '[TEST] Calendar newsletter',
       subject: 'Calendar newsletter',
       template: 'card',

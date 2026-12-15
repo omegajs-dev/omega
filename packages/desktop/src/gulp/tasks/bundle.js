@@ -34,33 +34,20 @@ const projectRoot   = build.getRootPath('project');
 const frameworkRoot = build.getRootPath();
 const outputRoot    = require('../../utils/dist-root.js')(projectRoot);
 
-// The renderer runs with contextIsolation on: a browser-like environment with
-// no Node globals. Libraries bundled through @omega.js/client (firebase and
-// friends) still IMPORT Node built-ins on code paths their browser builds never
-// take, so a browser bundle has to answer those imports with something. webpack
-// answered `resolve.fallback: { fs: false, ... }`; esbuild has no such option,
-// so the same list goes to @omega.js/devkit's `emptyModulesPlugin` — the shared
-// hook, because @omega.js/extension's browser bundles need the same answer.
-//
-// `electron` is on the list for the same reason and a sharper one: a renderer
-// that reached the real electron module would be a security hole, not a missing
-// polyfill. That is why the hook answers UNCONDITIONALLY and never resolves
-// first — `electron` DOES resolve from a desktop project.
+// Node built-ins the bundled libraries IMPORT on paths their browser builds never
+// take; devkit's `emptyModulesPlugin` answers each with an empty module. `electron`
+// is here because a renderer reaching the real one is a security hole, so the
+// plugin never resolves first: `electron` DOES resolve from a desktop project.
 const RENDERER_EMPTY_MODULES = [
   'fs', 'path', 'os', 'crypto', 'http', 'https', 'http2', 'net', 'tls', 'dns',
   'child_process', 'stream', 'zlib', 'util', 'url', 'assert', 'events', 'buffer',
   'querystring', 'string_decoder', 'electron',
 ];
 
-// The build FACTS this artifact carries, composed onto the resolved config by
-// both halves ([#894](https://github.com/Omega-JS-Stack/omega/issues/894)) and
-// spelled the way web and the extension spell them. The app's VERSION rides
-// INSIDE the config: the client tags every error report `<brand.id>@<version>`
-// and falls back to the build stamp without one (#380), and it never sees the
-// sibling `package` key. `runtime` is baked because the client's own sniff has
-// no Electron signal to find in a renderer and would answer `'web'`
-// ([#896](https://github.com/Omega-JS-Stack/omega/issues/896)). The dev map
-// (#300) is a dev-build key only.
+// The build FACTS composed onto the resolved config. The VERSION rides INSIDE it
+// because the client tags error reports with it and never sees the sibling
+// `package` key. `runtime` is baked because the client's own sniff finds no
+// Electron signal in a renderer and would answer `'web'`.
 function buildFacts({ pkg, mode, dev }) {
   return {
     runtime: 'electron',
@@ -86,19 +73,10 @@ function composeBuildConfig(config, facts) {
   return { ...config, ...facts };
 }
 
-// OMEGA_BUILD_JSON for the NODE half: the build's own record of what it
-// produced. The `license` stamp
-// ([#320](https://github.com/Omega-JS-Stack/omega/issues/320)) rides HERE and
-// not inside `config`: it is a fact about the build, not part of the client
-// contract the renderer hands @omega.js/client. Nothing in the app reads it
-// today (a packaged app has no attribution surface, and payments ride the
-// backend's own gate); it is what makes an artifact say which verdict it was
-// packaged under.
-//
-// Main and preload keep the whole resolved config because the main process
-// BOOTS from it (main.js reads OMEGA_BUILD_JSON.config in a packaged app, where
-// config/omega.json5 is inside the asar), and a preload is isolated from the
-// page. Both are Node, neither is a public surface.
+// OMEGA_BUILD_JSON for the NODE half. Main and preload keep the WHOLE resolved
+// config: the packaged main process boots from it, and neither is a public
+// surface. `license` rides beside `config`, never in it: it is a fact about the
+// build, not part of the client contract.
 function composeBuildJson({ config, facts, pkg, mode, license }) {
   return {
     config: composeBuildConfig(config, facts),
@@ -109,11 +87,9 @@ function composeBuildJson({ config, facts, pkg, mode, license }) {
   };
 }
 
-// The BROWSER half's snapshot ([#743](https://github.com/Omega-JS-Stack/omega/issues/743)):
-// @omega.js/devkit composes it (through @omega.js/config's browser subset) and
-// writes it to `dist/build.js`, which every view's page template loads with one
-// script tag ahead of its own bundle. One file, one shape and one consumption
-// on web, desktop and the extension alike.
+// The BROWSER half's snapshot, cut to @omega.js/config's browser subset: it lands
+// in `dist/build.js`, which every view loads with one script tag ahead of its own
+// bundle. Same file and shape on web, desktop and the extension.
 function composeClientBuildJson({ config, facts, pkg, mode, license }) {
   return buildJsonKit.composeBuildJson({ config, pkg, mode, license, facts });
 }
@@ -123,25 +99,15 @@ module.exports = function bundleTask(done) {
   const isProd = mode.environment === 'production';
   const config = build.getConfig();
 
-  // The renderer's @omega.js/client reads `config.dev` to reach the local
-  // stack (N7). A renderer has no env and no filesystem walk of its own, so
-  // the map has to be BAKED — the sibling backend's published map (this
-  // brand's live emulator suite) plus anything a parent injected on the env
-  // channel, resolved on every build so a rebuild picks up a restarted
-  // emulator ([#300](https://github.com/Omega-JS-Stack/omega/issues/300)).
-  // The sibling website's published dev ORIGIN rides the same bake
-  // ([#262](https://github.com/Omega-JS-Stack/omega/issues/262)). Never in
-  // production: a packaged app has no local stack, so its `dev` is null and
-  // every dev read throws by name rather than reaching a localhost port.
+  // A renderer has no env and no filesystem, so the local stack's ports and dev
+  // origin are BAKED into `config.dev`, resolved on every build so a rebuild
+  // picks up a restarted emulator. Never in production: `dev` is null there, so
+  // a dev read throws by name instead of reaching a localhost port.
   const devOrigin = isProd ? null : readSiblingOrigin(projectRoot);
   const dev = isProd ? null : {
-    // The classic map is the FLOOR, from @omega.js/config, the one place the
-    // numbers are defined ([#834](https://github.com/Omega-JS-Stack/omega/issues/834)).
-    // A live stack's resolved (possibly bumped) numbers land on top of it, so a
-    // dev artifact always carries a COMPLETE map and no browser-side code needs
-    // a second copy of the defaults to fall back to. The same floor goes under
-    // the origin: the classic dev origin is `omega dev`'s own default, and a
-    // live website's published one wins over it.
+    // The classic map is the FLOOR, and a live stack's numbers land on top of it:
+    // a dev artifact always carries a COMPLETE map, so no browser-side code needs
+    // a second copy of the defaults. The origin works the same way.
     ports: { ...CLASSIC_PORTS, ...readSiblingPorts(projectRoot), ...envPorts() },
     origin: devOrigin || CLASSIC_DEV_ORIGIN,
   };
@@ -232,17 +198,10 @@ function resolveTargets() {
   }
 }
 
-// Inject OMEGA_BUILD_JSON into the NODE bundles (main and preload) two ways:
-// 1. `define` replaces the bare `OMEGA_BUILD_JSON` identifier with the literal at build time
-//    (so framework code can reference it without globals).
-// 2. `banner` prepends a tiny IIFE that assigns the same value to globalThis.OMEGA_BUILD_JSON
-//    (so it's reachable from DevTools and consumer code via window.OMEGA_BUILD_JSON).
-//
-// Also: bake the schema's build-time secrets into the bundle as `process.env.<KEY>`
-// replacements. Packaged apps don't ship .env, so without this the analytics
-// module would have no secret at runtime in production. Local dev still reads
-// from process.env (the replacement only fires when the build runs with the key
-// set; otherwise the reference is left intact).
+// The NODE bundles' `define`s: the bare `OMEGA_BUILD_JSON` identifier (the banner
+// also sets it on globalThis, for DevTools), and the schema's build-time secrets
+// as `process.env.<KEY>`, because a packaged app ships no .env. A key unset at
+// build time is left as a live process.env read.
 function buildJsonDefines(buildJson, isProd) {
   return {
     OMEGA_BUILD_JSON: JSON.stringify(buildJson),
@@ -277,23 +236,9 @@ function buildJsonBanner(buildJson) {
 const BAKED_KEYS = bakeKeys('desktop');
 
 /**
- * The schema's presence rules at the BAKE seam
- * ([#626](https://github.com/Omega-JS-Stack/omega/issues/626)) — the last
- * moment a missing key is still fixable.
- *
- * A packaged app ships no `.env`, so what the bundle holds is what the app
- * holds forever: a brand with a GA4 stream id and no Measurement Protocol
- * secret used to bundle NO replacement at all and ship an app that sends no
- * events, silently — and a CI build, which has no `.env` on the runner, is
- * exactly where that happens. A build/publish run refuses; a development build
- * warns and keeps going, because a half-configured brand is a normal step on
- * the way to a configured one.
- *
- * Only keys this build BAKES are its business
- * ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)): the schema's
- * other desktop rules are CI-delivered signing credentials, which the deploy
- * lane owns (the deploy precheck refuses to publish a half set) and which a local
- * unsigned build has no need of at all.
+ * The last moment a missing key is still fixable: a packaged app ships no `.env`,
+ * so an unbaked key is a feature silently off forever. Only keys this build BAKES
+ * count (signing credentials are the deploy lane's). A development build warns.
  *
  * @param {object} config - The target's resolved omega.json5 config.
  * @param {object} env - The build env.
@@ -304,7 +249,7 @@ const BAKED_KEYS = bakeKeys('desktop');
  */
 function assertBakeRules(config, env, options) {
   options = options || {};
-  const mode = options.mode || build.getMode();
+  const mode = options.mode || build.getMode({ env });
   const warn = (options.logger || logger).warn.bind(options.logger || logger);
 
   // A `build` owes only what it bakes: @omega.js/config's one answer
@@ -333,13 +278,11 @@ function assertBakeRules(config, env, options) {
  * The presence guard runs FIRST: a build that would ship an unreplaced
  * reference over a configured stream refuses here rather than shipping the hole.
  *
- * @param {object} [env] - Env map (default: process.env).
+ * @param {object} env - The build env.
  * @param {object} [options] - `{ config, mode, logger }` — the guard's inputs; without a config there is no rule to answer.
  * @returns {Object<string, string>} `process.env.KEY` → JSON literal.
  */
 function bakeDefinitions(env, options) {
-  env = env || process.env;
-
   if (options && options.config) {
     assertBakeRules(options.config, env, options);
   }

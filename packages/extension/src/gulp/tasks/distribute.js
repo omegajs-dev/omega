@@ -13,7 +13,7 @@ const createTemplateTransform = require('./utils/template-transform');
 const package = build.getPackage('main');
 const project = build.getPackage('project');
 const manifest = build.getManifest();
-const config = build.getConfig('project');
+const config = build.getConfig();
 const rootPathPackage = build.getRootPath('main');
 const rootPathProject = build.getRootPath('project');
 
@@ -25,10 +25,8 @@ const input = [
   // Files to include
   'src/**/*',
 
-  // Files to exclude
-  // NOTE: images are NOT excluded — this framework ships no imagemin task, so
-  // excluding them only meant a consumer's static images never reached dist/
-  // and every project copied them by hand from a build:pre hook (#259).
+  // Files to exclude. Images are NOT excluded: no other task copies them, so a
+  // consumer's static images would never reach dist/.
   // JS files handled by the bundle task
   '!src/**/*.js',
   // CSS/SCSS files handled by sass task

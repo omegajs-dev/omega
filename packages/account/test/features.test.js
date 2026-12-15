@@ -1,17 +1,7 @@
 /**
- * Unit tests for the features contract:
- * the shared
- * derivation the backend's gate and the browser's account page BOTH read, so
- * the number that refuses a request and the number a usage card draws can never
- * be two different numbers.
- *
- * The promises:
- *  - a `usage` block is what meters a feature; everything else is a perk;
- *  - pacing by day is the DEFAULT, `pace: false` opts out, and the day's share
- *    is the month limit spread over the days of THIS month;
- *  - a per-user override wins over the plan's number, and the day share
- *    derives from the effective number, not the plan's;
- *  - -1 is unlimited all the way through: limit, day share, and what is left.
+ * Unit tests for the features contract: the shared derivation the backend's gate and
+ * the browser's account page BOTH read, so the number that refuses a request and the
+ * number a usage card draws can never be two different numbers.
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');

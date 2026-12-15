@@ -1,25 +1,11 @@
-// The dispatchable surface of `omega` (backend), as DATA.
-//
-// One table, read by both halves of the CLI: Main.process() dispatches down it
-// in order, and `omega help` renders it. Help can no longer drift from what
-// actually dispatches (issue #20 — a review already caught the install-spelling
-// mismatch when the listing was hand-maintained).
-//
-// The router frameworks get this for free from devkit's cli-router, which
-// generates help from its alias table + commands directory. Backend's CLI is a
-// different design (colon-style utility commands dispatching stateful command
-// classes, resolved in a deliberate order) — same guarantee, its own table.
-//
-// Entry shape:
-//   name        — the primary token, and the label help prints
-//   aliases     — other argv tokens that select this command
-//   description — the help line
-//   default     — the command a bare `omega` runs (no entry claims it since
-//                 #675 retired setup: a bare `omega` prints help)
-//   match       — optional custom resolver; returns a truthy value passed to run()
-//   run         — (self, matched) => the command's execute()
-//
-// ORDER IS DISPATCH ORDER. Entries are matched top to bottom, first hit wins.
+// The commands of `omega` (backend) as data: Main.process() dispatches down this
+// table and `omega help` renders it. ORDER IS DISPATCH ORDER, first hit wins.
+//   name, aliases: the primary token (the label help prints), and other tokens
+//   description: the help line
+//   default: marks the command a bare `omega` runs; no entry claims it, so a
+//     bare `omega` prints help
+//   match: optional custom resolver, its truthy value passed to run()
+//   run: (self, matched) => the command's execute()
 
 const VersionCommand = require('./commands/version');
 const ClearCommand = require('./commands/clear');

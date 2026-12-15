@@ -1,18 +1,13 @@
 /**
- * The SOURCE role (#883): `<brand.id>-omega`, the monorepo the brand is
- * written in, at the visibility its own package.json states.
+ * The SOURCE role: `<brand.id>-omega`, the monorepo the brand is written in, at
+ * the visibility its own package.json states.
  *
- * Missing means created EMPTY: the brand already exists locally and the user
- * pushes to it, so nothing is cloned and no initial commit is made (an
- * `--add-readme` here is a commit the first push has to fight). No homepage
- * either, because the brand's url belongs to the WEBSITE repo that serves it.
+ * Missing means created EMPTY: the brand exists locally, and an initial commit is
+ * one the first push has to fight. No homepage either: the brand's url belongs to
+ * the WEBSITE repo.
  *
- * The step also reports the Pages retirement: a source repo still serving
- * GitHub Pages is the pre-#883 shape, where the built site force-pushed a
- * `gh-pages` branch onto the monorepo. The walk never deletes it, since a
- * custom domain can only be on one repo at a time and the order is the
- * owner's call; it names the two by-hand steps and carries a warned status
- * until they are done.
+ * A source repo still serving GitHub Pages is warned about, never fixed: a custom
+ * domain can only be on one repo at a time, so the order is the owner's call.
  */
 const chalk = require('chalk').default;
 const { dryRunPlan } = require('../../../lib/run-gates.js');

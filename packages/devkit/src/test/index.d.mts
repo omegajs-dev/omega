@@ -37,8 +37,10 @@ export declare function happensWithin(
   options?: { timeout?: number; interval?: number },
 ): Promise<boolean>;
 
+export declare function ownEnv(vars?: Env | string[]): Record<string, string>;
 export declare function withEnv<R>(vars: Env | string[], fn: () => R): R;
 export declare function applyEnv(vars: Env | string[]): () => void;
+export declare function changedEnvNames(before: Env): string[];
 
 export declare function silenceConsole(t: TestContext): void;
 export declare function captureConsole<M extends ConsoleMethod>(
@@ -71,10 +73,12 @@ export declare function writeLinkedTree(
 
 export declare function marked(text: string, mark: string, name: string): boolean;
 export declare function fileBlock(text: string, file: string): string;
+export declare function marksOf(text: string, file: string): string[];
 export declare function failureOf(text: string, name: string): string;
 export declare function totals(text: string): { passed: number; failed: number } | null;
 
 export declare const VERB_TIMEOUT: number;
+export declare const VERB_CASE_TIMEOUT: number;
 export declare function verbEnv(extra?: Env, drop?: (key: string) => boolean): Env;
 export declare function startTestVerb(cli: string, cwd: string, args: string[], options: VerbOptions): Started;
 export declare function runTestVerb(
@@ -83,6 +87,7 @@ export declare function runTestVerb(
   args: string[],
   options: VerbOptions,
 ): Promise<{ status: number | null; pid: number; output: string; timedOut: boolean }>;
+export declare function timedOutOutput(command: string, timeout: number, output: string): string;
 export declare function askUntilEnded(
   t: TestContext,
   started: Started,
@@ -97,6 +102,7 @@ export declare function runKitFixture(
 
 export declare function stubModule(file: string, exports: unknown): () => void;
 export declare function assertStubsLoaded(verbFile: string, modules: object[]): void;
+export declare function bundledModule(t: TestContext, entry: string, frameworkRoot: string): Promise<any>;
 export declare function escapeRegex(text: string): string;
 
 // The context of a case that runs inside an app: the engine's own, smaller than Node's.
@@ -138,6 +144,42 @@ export type InAppNoOptions = Record<string, never>;
 
 // The function an `inApp` call takes: it lists its cases and returns, never a promise.
 export type InAppSuite<Helpers = {}> = (handed: InAppWords & Helpers) => void;
+
+// A request a case's page made, as `requests()` and a route function read it.
+export interface PageRequest {
+  method: string;
+  url: string;
+  path: string;
+  query: Record<string, string>;
+  headers: Record<string, string>;
+  body: any;
+  kind: 'route' | 'beacon' | 'unrouted';
+}
+
+// What a route answers a request with.
+export type PageAnswer =
+  | { status?: number; json?: unknown; body?: string | Uint8Array; headers?: Record<string, string> }
+  | { abort: true };
+
+interface CasePageOptions {
+  url?: string;
+  html?: string;
+  cookies?: Record<string, string>;
+  routes?: Record<string, PageAnswer | ((request: PageRequest) => PageAnswer | Promise<PageAnswer>)>;
+  timeZone?: string;
+  media?: Record<string, string>;
+  permissions?: string[];
+}
+
+// `casePage`, a fresh Chrome page of the running case's own. `page` is puppeteer's
+// Page, typed loosely: a package that hands this word out may install no puppeteer.
+export type CasePage = (options?: CasePageOptions) => Promise<{
+  load(modules?: Record<string, string>, options?: { stubs?: Record<string, string> }): Promise<void>;
+  call<A extends unknown[], R>(fn: (loaded: any, ...args: A) => R, ...args: A): Promise<Awaited<R>>;
+  requests(key?: string): PageRequest[];
+  clock: { pause(): Promise<void>; advance(ms: number): Promise<void> };
+  page: any;
+}>;
 
 // `callPage`, which two frameworks' doors hand out: a puppeteer page or frame, and a call into it.
 export type CallPage = <A extends unknown[], R>(

@@ -9,11 +9,9 @@ const logger = createLogger('token');
 // Module
 export default function () {
   // Warm the backend before the auth wait below: this page's whole job is the
-  // `/omega/user/token` POST, and it cannot send it until auth settles — so the
-  // ping and the settle run on the same clock instead of end to end. This is
-  // also where a desktop app and an extension sign in, which makes it the
-  // first-launch cold start for those surfaces too
-  // ([#644](https://github.com/Omega-JS-Stack/omega/issues/644)).
+  // `/omega/user/token` POST, which cannot go out until auth settles, so the two
+  // waits run together. A desktop app and an extension sign in here too, so it is
+  // their first-launch cold start as well.
   omega.request(WAKEUP_ROUTE, { wakeup: true });
 
   const $status = document.getElementById('token-status');

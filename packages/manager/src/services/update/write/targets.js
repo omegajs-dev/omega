@@ -1,26 +1,13 @@
 /**
  * Install + build every target-mapped dir.
  *
- * Install is ONE `npm install` at the brand root (npm workspaces cover every
- * target), and it's dependency-resolution-gated for idempotency: if every
- * target's
- * declared deps already resolve through the node_modules climb, the install
- * is skipped — so a second run is a no-op, and a brand nested inside a larger
- * workspace (the monorepo's sandbox brand) never grows a stray node_modules.
+ * ONE `npm install` at the brand root, skipped when every target's declared deps
+ * already resolve, so a brand nested inside a larger workspace never grows a stray
+ * node_modules. Builds are INCREMENTAL: a target unchanged since its last good
+ * build skips (lib/fingerprint.js), and `--force` ignores the cache.
  *
- * Build runs each target's own `npm run build`; targets without a build script are
- * recorded as skipped, not failed (a backend's "build" is its deploy story).
- * Those builds are the slow tail of every walk, so they are INCREMENTAL
- * (#445): a target whose own files AND whose installed `@omega.js/*` frameworks
- * are both unchanged since its last successful build is converged and skips
- * with one line (lib/fingerprint.js), the fingerprint pair living in
- * `.omega/cache/update.json` (lib/cache.js). Either set fresh → the full build
- * for that target; `--force` ignores the cache, and so does a brand whose cache
- * is missing or unreadable.
- *
- * Output shape matches omega-manager's update service so RunSummary's
- * drill-down works unchanged: { results: { [target]: { steps: [{ phase,
- * success, error?, skipped? }] } } }.
+ * RunSummary's drill-down reads the output shape: { results: { [target]: {
+ * steps: [{ phase, success, error?, skipped? }] } } }.
  */
 const path = require('node:path');
 const chalk = require('chalk').default;
@@ -38,14 +25,8 @@ const { readCache, writeCache, CACHE_VERSION } = require('../lib/cache.js');
 
 /**
  * One env LAYER's files: the base `.env` plus its `.env.<environment>` overlays.
- *
- * The overlay spelling is @omega.js/config's (`envLayerFiles`, #586), never a
- * join written out here, and EVERY environment is fingerprinted because a build
- * can run under any of them and an absent file digests as `absent` either way.
- * Fingerprinting the base file by exact path was the gap ([#681](https://github.com/Omega-JS-Stack/omega/issues/681)):
- * an overlay is a real layer of the cascade and carries the values that DIFFER
- * per environment, so an overlay edit left the target converged and its build
- * served the old value.
+ * EVERY environment is fingerprinted, since a build can run under any of them and
+ * an overlay edit must dirty the target like a base-file edit.
  *
  * @param {string} label - The layer's fingerprint label ('brand-env').
  * @param {string} root - The dir whose `.env` is this layer.
@@ -67,7 +48,7 @@ function envLayerEntries(label, root) {
  * whose tree resolves on this machine (#677). A brand-config edit must dirty
  * every target's fingerprint, or the converged skip serves stale output.
  */
-function chainFiles(brandRoot) {
+function chainFiles(brandRoot, { env }) {
   const files = [
     { label: 'brand-config', file: path.join(brandRoot, 'config', 'omega.json5') },
     ...envLayerEntries('brand-env', brandRoot),
@@ -76,7 +57,7 @@ function chainFiles(brandRoot) {
   // The ONE inheritance rule: each file resolves from the company tree at the
   // same relative path, so a company that is not on this machine (or has no
   // tree yet) simply contributes nothing to fingerprint.
-  const company = resolveCompany(brandRoot);
+  const company = resolveCompany(brandRoot, undefined, { env });
   const companyConfig = company.file(path.join('config', 'omega.json5'));
   const companyEnv = company.file(ENV_FILE);
 
@@ -103,6 +84,7 @@ function missingDeps(targetPath) {
 }
 
 module.exports = async ({ brandRoot, targets, options }) => {
+  const { env = process.env } = options;
   const mappedTargets = targets.filter((entry) => entry.target);
   const results = {};
   let failed = false;
@@ -119,7 +101,7 @@ module.exports = async ({ brandRoot, targets, options }) => {
     installSteps.push({ phase: 'install', success: true, skipped: true, dryRun: true });
   } else {
     console.log(`      ${chalk.dim('→')} npm install ${chalk.dim(`(missing: ${missing.join(', ')})`)}`);
-    const result = await npmInstall(brandRoot);
+    const result = await npmInstall(brandRoot, undefined, { env });
     installSteps.push({ phase: 'install', ...result });
     if (!result.success) {
       failed = true;
@@ -134,7 +116,7 @@ module.exports = async ({ brandRoot, targets, options }) => {
 
   // ─── Build phase (per target, incremental) ────────────────────────────────
   const cache = readCache(brandRoot);
-  const chain = chainFiles(brandRoot);
+  const chain = chainFiles(brandRoot, { env });
   const nextTargets = {};
 
   for (const entry of mappedTargets) {
@@ -175,11 +157,11 @@ module.exports = async ({ brandRoot, targets, options }) => {
       // cache only, never a live provider call mid-run (the law deploys follow).
       // New strings translate on the next interactive run.
       const buildArgs = ['run', 'build'];
-      if (targetType(entry.target)?.translates && process.env.OMEGA_NON_INTERACTIVE === '1') {
+      if (targetType(entry.target)?.translates && env.OMEGA_NON_INTERACTIVE === '1') {
         buildArgs.push('--', '--cached-only');
       }
       console.log(`      ${chalk.dim('→')} ${entry.name}: npm ${buildArgs.join(' ')}`);
-      const result = await runCommand('npm', buildArgs, entry.path);
+      const result = await runCommand('npm', buildArgs, entry.path, undefined, { env });
       // The walk ends here, and the command with it: no later target builds
       if (result.stopped) throw stopError(result.stopped);
       steps.push({ phase: 'build', ...result });

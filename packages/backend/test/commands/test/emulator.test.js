@@ -13,6 +13,7 @@ const { describe, test, before, marked, SPAWN_TIMEOUT } = require('@omega.js/bac
 const { backendTarget, freePins, runVerb } = require('../../lib/_backend-target.js');
 
 // An emulator boot, the seed, two suites and a second verb adopting the boot: several spawn timeouts.
+// The hook that awaits the run has one more, so the run's own limit ends first.
 const EMULATOR_TIMEOUT = SPAWN_TIMEOUT * 9;
 
 // The persona the target's hook adds to the seed.
@@ -175,7 +176,7 @@ describe('omega test on a backend target, against a real emulator', () => {
       adoptFacts: record('adopt-facts.json'),
       setupPids: fs.existsSync(setupFile) ? fs.readFileSync(setupFile, 'utf8').split('\n').filter(Boolean) : [],
     };
-  }, { timeout: EMULATOR_TIMEOUT });
+  }, { timeout: EMULATOR_TIMEOUT + SPAWN_TIMEOUT });
 
   test('the emulator boots and is seeded once, each file runs in its own process, http.as signs in a persona, and a connect off the machine throws', () => {
     const { result, facts } = run;

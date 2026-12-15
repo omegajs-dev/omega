@@ -1,32 +1,14 @@
 /**
- * The brand-root VERB fan-out — one target-independent verb run over every
- * target the brand has, framework and custom alike (#603).
+ * The brand-root VERB fan-out: `omega build` and `omega clean`, one walk over
+ * every target, framework and custom alike.
  *
- * `omega build` and `omega clean` are the two verbs a brand root had for no
- * target type at all: start, test and deploy each fanned out already, so a
- * brand could compile or wipe its targets only one `cd` at a time. Both are the
- * SAME walk with a different word, so they share this one implementation —
- * commands/build.js and commands/clean.js are its two callers.
+ * Unlike deploy, targets are INDEPENDENT: a failure never stops the walk, and
+ * any failure exits 1. A target with no such script steps aside LOUDLY and is
+ * never counted a failure.
  *
- * The shape is the deploy fan-out's, deliberately: the same target discovery,
- * the same `--target=` picker and the same dependency ORDER
- * (selectTargets — backend first, custom targets last), the same flag
- * forwarding, and `resolveTargetRun` as the one place a verb becomes a command
- * (the target's own `npm run <verb>`, framework and custom alike).
- *
- * What differs from deploy: targets are INDEPENDENT here. Neither verb
- * publishes anything, so a failure never stops the walk — knowing every broken
- * target after one run beats discovering them one build at a time — and any
- * failure still exits 1. A target that declares no such script steps aside
- * LOUDLY, naming the target and the verb, and is never counted a failure. And
- * --dry-run is CONSUMED here rather than forwarded: no framework's build/clean
- * honors it, so every target prints the command it would have run and the walk
- * executes nothing.
- *
- * The brand-root log tee lives HERE, not in the two verb files (#623): every
- * other fan-out attaches at the top of its own command, but build and clean
- * share this one walk and this is the only place that knows the brand root, so
- * one attach keyed by the verb serves both — logs/build.log and logs/clean.log.
+ * --dry-run is CONSUMED here, never forwarded: no framework's build or clean
+ * honors it, so a forwarded flag would really run. Every target prints the
+ * command it would have run instead.
  */
 const path = require('node:path');
 const chalk = require('chalk').default;
@@ -44,7 +26,8 @@ const DRY_RUN_KEYS = ['dry-run', 'dryRun'];
  * Run one verb across the brand's targets.
  *
  * @param {string} verb - The verb ('build' | 'clean').
- * @param {object} [options] - The parsed CLI options (--target= consumed, the rest forwarded).
+ * @param {object} [options] - The parsed CLI options (--target= consumed, the rest forwarded), and `env`,
+ *   the environment the targets run in (default: process.env).
  * @param {object} [deps] - Test seam: { run } replaces runCommand.
  * @returns {Promise<number|undefined>} - 1 on a failure, else nothing; only a retired
  *                                        picker throws, and it throws before any work.
@@ -52,6 +35,7 @@ const DRY_RUN_KEYS = ['dry-run', 'dryRun'];
 async function runVerbFanout(verb, options = {}, deps = {}) {
   assertPickerFlags(options);
 
+  const { env = process.env } = options;
   const run = deps.run || runCommand;
 
   const brandRoot = resolveBrandRoot(process.cwd());
@@ -63,7 +47,7 @@ async function runVerbFanout(verb, options = {}, deps = {}) {
   // Tee the whole fan-out to <brandRoot>/logs/<verb>.log (#623) — the walk's
   // OWN verdict on disk (a target's output rides its own log: runCommand
   // inherits the terminal, so a child never passes through these writers).
-  attachLogFile(path.join(brandRoot, 'logs', `${verb}.log`));
+  attachLogFile(path.join(brandRoot, 'logs', `${verb}.log`), { env });
 
   const targets = discoverTargets(brandRoot).filter((entry) => entry.target || entry.custom);
   const { selected } = selectTargets({ targets, target: options[PICKER_FLAG] });
@@ -78,7 +62,7 @@ async function runVerbFanout(verb, options = {}, deps = {}) {
 
   console.log(chalk.bold(`\nOMEGA brand ${verb}: ${path.basename(brandRoot)}${dryRun ? chalk.dim(' (dry run)') : ''} ${chalk.dim(`(${selected.map((entry) => entry.name).join(' → ')})`)}`));
 
-  return walkTargets({ verb, selected, forwarded, dryRun, run });
+  return walkTargets({ verb, selected, forwarded, dryRun, run, env });
 }
 
 /**
@@ -89,11 +73,11 @@ async function runVerbFanout(verb, options = {}, deps = {}) {
  * @param {Array} input.selected - The discovered targets, already in order.
  * @param {string[]} input.forwarded - The args every target's script receives after `--`.
  * @param {boolean} [input.dryRun] - Stop at each lane's plan where the verb's row says so.
- * @param {Function} [input.run] - The runner (runCommand unless a test seams it).
+ * @param {Function} [input.run] - The runner (runCommand unless a test seams it), handed `input.env` (default: process.env).
  * @param {Function} [input.resolve] - entry to its run; a fan-out verb's `resolveTargetRun` unless given.
  * @returns {Promise<number|undefined>} 1 when any target failed, a stop's own code once one ended a target, else nothing
  */
-async function walkTargets({ verb, selected, forwarded, dryRun = false, run = runCommand, resolve }) {
+async function walkTargets({ verb, selected, forwarded, dryRun = false, run = runCommand, resolve, env = process.env }) {
   const summary = [];
   const resolveEntry = resolve || ((entry) => resolveTargetRun(entry, verb, forwarded, { dryRun }));
 
@@ -123,7 +107,7 @@ async function walkTargets({ verb, selected, forwarded, dryRun = false, run = ru
     }
 
     console.log(chalk.cyan(`${`\n─── ${label} ${chalk.dim(`(${resolved.framework || 'custom'})`)} — ${resolved.label}`.trimEnd()} ───`));
-    const result = await run(resolved.command, resolved.args, entry.path);
+    const result = await run(resolved.command, resolved.args, entry.path, undefined, { env });
     if (result.stopped) return result.code;
 
     summary.push({ name: entry.name, ok: result.success, detail: result.error });

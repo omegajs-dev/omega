@@ -4,7 +4,7 @@
  * header and its version step are compared with the backend's, the canonical
  * template; neither carries a scaffold token, so each reads as it renders.
  *
- * Run: node --test scripts/workflow-headers.test.js
+ * Run: npm test -- scripts/workflow-headers.test.js
  */
 const fs = require('fs');
 const path = require('path');

@@ -1,19 +1,13 @@
 /**
- * The dependency checks the retired `omega setup` carried
- * ([#675](https://github.com/Omega-JS-Stack/omega/issues/675)), split by what
- * they need:
+ * A target's dependency checks, split by when they run:
  *
- *   ensurePeerDependencies  the target cannot build without them, LOCAL half:
- *                           every framework with peers (backend, desktop,
- *                           extension) runs it from its `ensureTarget` on every verb
- *   updateManager           asks the npm registry whether the framework itself
- *                           is stale — NETWORK half, deploy-precheck runs it
+ *   ensurePeerDependencies  on every verb, from each framework's `ensureTarget`:
+ *                           the target cannot build without them
+ *   updateManager           in the deploy precheck: asks the npm registry whether
+ *                           the framework itself is stale
  *
- * They share the same installer and the same version-check line, so they share
- * a file rather than a copy each — and every framework shares THIS file rather
- * than a drift-identical copy per package. What differs per framework is data,
- * not logic: the peer-dep install-location map and the framework's own
- * `safeInstall`, both passed in.
+ * What differs per framework is data passed in: the peer-dep install-location map
+ * and the framework's own `safeInstall`.
  */
 
 const path = require('path');
@@ -58,14 +52,14 @@ function isVersionSpec(spec) {
   return !!spec && spec !== 'latest' && spec !== '*' && !spec.startsWith('file:');
 }
 
-function install({ projectDir, project, log, safeInstall, pkg, ver, location, ignoreScripts }) {
+function install({ projectDir, project, log, safeInstall, pkg, ver, location, ignoreScripts, env }) {
   ver = ver === 'latest' || !ver ? 'latest' : version.clean(ver);
 
   const command = `npm install ${pkg}@${ver} ${location || '--save'}${ignoreScripts ? ' --ignore-scripts' : ''}`;
   log(`Installing: ${command}`);
 
   // The target, never the process cwd: a brand-root fan-out scaffolds targets in-process.
-  return safeInstall(command, { log: true, config: { cwd: projectDir } })
+  return safeInstall(command, { log: true, config: { cwd: projectDir }, env })
     .then(() => {
       const projectUpdated = readProject(projectDir);
       project.dependencies = projectUpdated.dependencies;
@@ -75,20 +69,17 @@ function install({ projectDir, project, log, safeInstall, pkg, ver, location, ig
 }
 
 /**
- * Install any peer dependency the target is missing or behind on. A satisfied
- * target installs nothing, which is what makes this safe on every verb. The
- * install skips lifecycle scripts, and a MAJOR gap installs nothing: it prints
- * the by-hand command, so no verb moves a brand across a major silently.
- *
- * @param {object} input
- * @param {string} input.projectDir - The target root.
+ * Install any peer dependency the target is missing or behind on, lifecycle scripts
+ * skipped. A MAJOR gap installs nothing and prints the by-hand command, so no verb
+ * moves a brand across a major silently.
+ * @param {object} input - `projectDir`, the target root, and `log`, a line logger.
  * @param {object} input.package - The framework manifest (its peerDependencies).
- * @param {function} input.log - Line logger.
  * @param {function} input.warn - Warning logger (the major-gap refusal).
  * @param {Object<string, string>} [input.dependencyMap] - Per-dep install location (`'dev'` = --save-dev).
  * @param {function} input.safeInstall - The framework's install runner.
+ * @param {object} [input.env] - The environment the install runs in (default: process.env).
  */
-async function ensurePeerDependencies({ projectDir, package: frameworkPackage, log, warn, dependencyMap, safeInstall }) {
+async function ensurePeerDependencies({ projectDir, package: frameworkPackage, log, warn, dependencyMap, safeInstall, env = process.env }) {
   const project = readProject(projectDir);
   const requiredPeerDependencies = frameworkPackage.peerDependencies || {};
   const map = dependencyMap || {};
@@ -115,7 +106,7 @@ async function ensurePeerDependencies({ projectDir, package: frameworkPackage, l
       continue;
     }
 
-    await install({ projectDir, project, log, safeInstall, pkg: dependency, ver, location, ignoreScripts: true });
+    await install({ projectDir, project, log, safeInstall, pkg: dependency, ver, location, ignoreScripts: true, env });
   }
 }
 
@@ -129,8 +120,9 @@ async function ensurePeerDependencies({ projectDir, package: frameworkPackage, l
  * @param {function} input.log - Line logger.
  * @param {function} input.error - Error logger.
  * @param {function} input.safeInstall - The framework's install runner.
+ * @param {object} [input.env] - The environment npm's registry setting is read from and the install runs in (default: process.env).
  */
-async function updateManager({ projectDir, package: frameworkPackage, log, error, safeInstall }) {
+async function updateManager({ projectDir, package: frameworkPackage, log, error, safeInstall, env = process.env }) {
   const project = readProject(projectDir);
 
   // Either section counts (friction #12) — the framework is a build-time dep,
@@ -141,7 +133,7 @@ async function updateManager({ projectDir, package: frameworkPackage, log, error
     throw new Error(`No installed version of ${frameworkPackage.name} found in dependencies or devDependencies.`);
   }
 
-  const latestVersion = (await getLatestVersion(frameworkPackage.name)) || '0.0.0';
+  const latestVersion = (await getLatestVersion(frameworkPackage.name, { env })) || '0.0.0';
 
   const isUpToDate = version.is(installedVersion, '>=', latestVersion);
   const levelDifference = version.levelDifference(installedVersion, latestVersion);
@@ -156,7 +148,7 @@ async function updateManager({ projectDir, package: frameworkPackage, log, error
     if (levelDifference === 'major' && installedVersion !== 'latest') {
       return error(`Major version difference detected. Please update to ${latestVersion} manually.`);
     }
-    await install({ projectDir, project, log, safeInstall, pkg: frameworkPackage.name, ver: latestVersion });
+    await install({ projectDir, project, log, safeInstall, pkg: frameworkPackage.name, ver: latestVersion, env });
   }
 }
 

@@ -1,31 +1,13 @@
 /**
- * Dynamic pages (#207) — the successor to jekyll-uj-powertools' dynamic-pages
- * generator: a brand that declares a collection in
- * `targets.web.collections` gets its listing page (paginated) and one page per
- * category, generated, with no page files to hand-author.
+ * Dynamic pages: a collection declared in `targets.web.collections` gets a
+ * paginated listing at `<base>` and `<base>/<n>`, and one page per term at
+ * `<base>/categories/<slug>`, grouped on its dotted `field` (docs/web/index.md).
  *
- *   targets.web.collections: {
- *     docs: { field: 'doc.category', size: 12, title: 'Docs', description: '…' },
- *   }
- *
- * `field` is the dotted frontmatter path the categories group on (legacy's
- * `recipe.cuisine`), holding either one value or a list. The generated pages
- * are SOURCE STRINGS registered as virtual templates on the same lane as the
- * framework's default pages (engine.js): they paginate real collections, they
- * step aside for a consumer page at the same permalink, and they carry
- * `eleventyExcludeFromCollections` in their own frontmatter because Eleventy
- * reads that key off RAW frontmatter when it expands pagination.
- *
- * The URL contract, all flat `.html` output (extensionless URLs, no trailing
- * slash — the engine's Jekyll parity):
- *   <base>              the listing, page 1        (base defaults to /<name>)
- *   <base>/<n>          listing pages 2..n
- *   <base>/categories/<slug>
- *   <base>/<slug>       the documents themselves (engine.js permalink lane)
- *
- * The documents are consumer FILES, so the one thing this module does for them
- * is fill their data cascade (applyDocumentData): the same collection block
- * the generated pages carry, plus their own meta.
+ * The pages are SOURCE STRINGS registered as virtual templates beside the
+ * framework's default pages, so each steps aside for a consumer page at the same
+ * permalink. `eleventyExcludeFromCollections` sits in their own frontmatter
+ * because Eleventy reads it RAW when it expands pagination. The documents are
+ * consumer FILES: this module only fills their data cascade.
  */
 const { BUILT_IN_COLLECTIONS } = require('./collections.js');
 const { CONFIG_SECTIONS, SITE_FACT_KEYS } = require('./config-sections.js');
@@ -91,12 +73,9 @@ function readCollection(name, value) {
     );
   }
 
-  // The other two rosters the name would collide with (#593). A declared
-  // collection publishes as `site.<name>`, so a build fact's name is silently
-  // OVERWRITTEN (site.pricing becomes []; site.time is not even an array, so
-  // the sync throws "push is not a function" mid-build), and a config
-  // section's name makes the collection's own `site.<name>` read fail the
-  // dead-read guard with advice that cannot fix it (#611).
+  // The other two rosters the name would collide with. A collection publishes as
+  // `site.<name>`, so a build fact's name is silently OVERWRITTEN, and a config
+  // section's name fails the dead-read guard with advice that cannot fix it.
   if (SITE_FACT_KEYS.includes(name)) {
     throw new Error(
       `${at} is already a site build fact — the build composes `
@@ -239,13 +218,10 @@ function collectionBlock(collection) {
 function applyDocumentData(collection, data, brandName) {
   data.collection = collectionFacts(collection);
 
-  // A document keeps its own fields under the namespace of the configured
-  // category field (doc.category → doc.title); a bare `title` is the flat
-  // spelling, and a title-cased slug is the last resort — a page with no name
-  // still must not answer to the site's.
-  // `name` is the other spelling a real corpus uses for the same thing (#596,
-  // soundgrail's `product.name`), and `title` outranks it when a document
-  // carries both.
+  // A document keeps its own fields under the namespace of the category field
+  // (doc.category → doc.title, or the `name` spelling, which `title` outranks);
+  // a bare `title` is the flat spelling. A title-cased slug is the last resort,
+  // since a page with no name must not answer to the site's.
   const entry = (collection.namespace && data[collection.namespace]) || {};
   const title = entry.title || entry.name || data.title || titleCase(String(data.page.fileSlug || ''));
   const meta = data.meta || {};
@@ -299,11 +275,9 @@ function collectionPages(collection) {
         // The listing survives an empty collection — a brand that declared it
         // before writing anything still gets the page (and its empty state).
         '  generatePageOnEmptyData: true',
-        // NO eleventyExcludeFromCollections, the blog listing's own exemption
-        // (#564, defaults/pages/blog.md): page 1 IS the collection's canonical
-        // page and belongs in sitemap.xml, and Eleventy adds only page 0 of a
-        // paginated template to collections, so pages 2..N stay out of the
-        // walk exactly as the index flag says they should.
+        // NO eleventyExcludeFromCollections, as in defaults/pages/blog.md: page 1
+        // is the canonical page and belongs in sitemap.xml, and Eleventy adds
+        // only page 0 of a paginated template, so pages 2..N stay out anyway.
         '---',
         '',
       ].join('\n'),
@@ -322,10 +296,8 @@ function collectionPages(collection) {
         `# Generated by @omega.js/web from targets.web.collections.${collection.name}.`,
         block,
         '',
-        // Per-term meta (#312): without it every category page of the
-        // collection falls back to the site default title/description — the
-        // same indexable duplication #294 fixed for the blog taxonomy pages,
-        // and the same per-term format. The term rides the `category`
+        // Per-term meta: without it every category page falls back to the site's
+        // default title and description. The term rides the `category`
         // pagination alias, so the meta reads it through `resolved`.
         'meta:',
         `  title: "{{ resolved.category.name | omega_title_case }} - ${escapeYaml(collection.title)} - {{ resolved.config.brand.name }}"`,

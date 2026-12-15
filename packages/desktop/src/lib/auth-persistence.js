@@ -1,41 +1,11 @@
-// Auth Persistence — pluggable MAIN-process storage for the Firebase auth session.
+// Auth Persistence: pluggable MAIN-process storage for the Firebase auth session. Main is
+// a Node context, where Firebase is in-memory only: without this a restart signs main out,
+// and main then signs out every renderer. The built-in strategies, the strategy interface
+// and how to register one: docs/desktop/auth.md § Session persistence (main).
 //
-// Every browser context (renderers here, popup/options/background in an extension) gets Firebase
-// session persistence for free via IndexedDB. Main is the one Node context — Firebase
-// defaults to in-memory there, so sign-in died with the process and the bridge's
-// authority rule signed every renderer out on the next boot.
-//
-// This module gives main a real vault through a PLUGGABLE STRATEGY (Ian: adaptable —
-// storage only; distribution to renderers stays the bridge's IPC sync protocol):
-//
-//   strategy interface: {
-//     name,
-//     async available()        → bool (checked once at auth boot)
-//     async setItem(key, str)  → persist plaintext string `str` under `key`
-//     async getItem(key)       → the string, or null
-//     async removeItem(key)    → forget `key`
-//   }
-//
-// Built-ins:
-//   'safeStorage' (DEFAULT) — Electron safeStorage (OS keychain: macOS Keychain,
-//        Windows DPAPI, kwallet/gnome-keyring). Values are encrypted BEFORE they
-//        touch disk ({userData}/omega-auth-session.json holds base64 ciphertext only).
-//        This is the same os_crypt machinery Chromium uses for its cookie jar —
-//        browser IndexedDB/localStorage are plaintext LevelDB, so this is STRONGER
-//        than "store it in a browser session".
-//   'none' — explicit opt-out; Firebase stays in-memory (pre-1.12 behavior).
-//
-// A TEST RUN is always 'none', whatever the config says: the test lanes never sign a
-// real user in, so the harness never touches the OS keychain. Both lanes, on the one
-// signal isTestRun() reads below ([#907](https://github.com/Omega-JS-Stack/omega/issues/907)).
-//
-// Select via config `omega.authPersistence` ('safeStorage' | 'none' | a custom
-// registered name). Register custom strategies BEFORE omega.initialize():
-//   require('@omega.js/desktop/lib/auth-persistence').register('keytar', {...})
-//
-// The firebase adapter mirrors firebase's own getReactNativePersistence(): a class
-// implementing the internal Persistence surface (_set/_get/_remove) over an
-// AsyncStorage-shaped backend — here, the active strategy.
+// The firebase adapter mirrors firebase's own getReactNativePersistence(): the internal
+// Persistence surface (_set/_get/_remove) over an AsyncStorage-shaped backend, here the
+// active strategy.
 
 const LoggerLite = require('./logger-lite.js');
 const { writeJson } = require('@omega.js/devkit/write-json');
@@ -114,11 +84,9 @@ const noneStrategy = {
   async removeItem() {},
 };
 
-// Is this process a TEST RUN, in either lane that reaches this lib? The omega instance
-// answers it, in both: each lane spawns its child with `OMEGA_ENVIRONMENT=testing`
-// and the baked word never writes over it
-// ([#925](https://github.com/Omega-JS-Stack/omega/issues/925)), so a booted
-// production artifact reports the lane it is running in too.
+// Is this process a TEST RUN? Each test lane spawns its child with
+// `OMEGA_ENVIRONMENT=testing` and the baked word never writes over it, so a booted
+// production artifact answers right too.
 function isTestRun(omega) {
   return !!omega?.isTesting?.();
 }
@@ -153,12 +121,9 @@ const authPersistence = {
   // Pick + availability-check the configured strategy. Returns the active strategy
   // or null (→ caller falls back to firebase's in-memory default).
   async resolve(omega) {
-    // A TEST RUN is `none`, before any config is read: the test lanes never sign a
-    // real user in, so the OS keychain is never asked. This overrides an explicit
-    // consumer value too, because the boot layer boots the brand's REAL config through
-    // the staged test app, and an unsigned Electron binary asking macOS for a keychain
-    // item parks the whole run behind a SecurityAgent prompt
-    // ([#907](https://github.com/Omega-JS-Stack/omega/issues/907)).
+    // A TEST RUN is `none`, whatever the config says: the boot layer boots the brand's
+    // REAL config, and an unsigned Electron binary asking macOS for a keychain item
+    // parks the whole run behind a SecurityAgent prompt.
     if (isTestRun(omega)) {
       logger.log('auth persistence: none (test mode)');
       authPersistence._active = null;

@@ -3,17 +3,24 @@
  *
  * Two modes:
  * - Anonymous HMAC: from email-footer unsubscribe link. Requires email + asmId + sig.
- *   Hits SendGrid ASM and (NEW) mirrors to user doc if email maps to a user.
- * - Authenticated: from account-page toggle. Requires only `action`.
- *   Writes consent.marketing to user doc with source='account' and hits SendGrid + Beehiiv
- *   via the email library.
+ *   Hits SendGrid ASM and mirrors to the user doc if the email maps to a user.
+ * - Authenticated: from account-page toggle. Requires only `action`. Writes
+ *   consent.marketing to the user doc with source='account', then both providers.
  *
  * Set TEST_EXTENDED_MODE=true to hit real SendGrid + Beehiiv. Otherwise provider calls
  * are skipped but user-doc mutations still happen.
  */
 const crypto = require('crypto');
 const assert = require('node:assert/strict');
-const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
+const { describe, test, emulator, assertSuccess, assertError, ownEnv } = require('@omega.js/backend/test');
+const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
+const { User } = require('../../../dist/omega/helpers/account.js');
+const { buildUnsubscribeUrl } = require('../../../dist/omega/libraries/email/prepare.js');
+const { callHandler } = require('../../lib/_route-harness.js');
+const { omegaOn } = require('../../lib/_staged-omega.js');
+const { productionEnv } = require('../../lib/_signal-env.js');
+
+const handler = loadHandler(require.resolve('../../../dist/omega/routes/marketing/email-preferences/post.js'));
 
 const TEST_EMAIL = 'rachel.greene+backend-unsub@gmail.com';
 const TEST_ASM_ID = '24077';
@@ -75,6 +82,42 @@ describe('Marketing email-preferences (anonymous HMAC + authenticated)', () => {
       sig: 'invalid-signature-value',
     });
     assertError(response, 403, 'Invalid sig should return 403');
+  });
+
+  test('anon-link-is-checked-with-the-key-the-instance-signed-it-with', async () => {
+    const { omega } = await emulator();
+    const env = ownEnv({ UNSUBSCRIBE_HMAC_KEY: 'own-signing-key' });
+    const link = new URL(buildUnsubscribeUrl({ email: TEST_EMAIL, groupId: TEST_ASM_ID, template: 'order', websiteUrl: 'https://brand.test', env }));
+    const data = { email: TEST_EMAIL, asmId: TEST_ASM_ID, action: 'unsubscribe', sig: link.searchParams.get('sig') };
+    const open = (on) => callHandler({ omega: on, handler, functionName: 'marketing-email-preferences', user: new User({}), data });
+
+    const own = await open(omegaOn(omega, env));
+    const other = await open(omega);
+
+    assert.strictEqual(own.code, 200, `the instance that signed the link accepts it, got ${own.code}: ${JSON.stringify(own.body)}`);
+    assert.strictEqual(other.code, 403, 'one that holds another key refuses it');
+  });
+
+  test('anon-suppression-carries-the-sendgrid-key-of-the-instance', async (t) => {
+    const { omega } = await emulator();
+    const own = omegaOn(omega, productionEnv({ SENDGRID_API_KEY: 'own-sendgrid-key' }));
+    const carried = [];
+
+    // SendGrid refuses, so the route stops there and asks no other provider
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+      carried.push(new Headers(init.headers).get('authorization'));
+      return new Response('{}', { status: 400 });
+    });
+
+    for (const action of ['unsubscribe', 'subscribe']) {
+      const data = { email: TEST_EMAIL, asmId: TEST_ASM_ID, action, sig: generateSig(TEST_EMAIL) };
+      const response = await callHandler({ omega: own, handler, functionName: 'marketing-email-preferences', user: new User({}), data });
+
+      assert.strictEqual(response.code, 500, `${action} reports the refusal, got ${response.code}: ${JSON.stringify(response.body)}`);
+    }
+
+    assert.strictEqual(carried.length, 2, 'each action asked SendGrid once');
+    assert.strictEqual(carried.every((value) => value === 'Bearer own-sendgrid-key'), true, 'each with the key of the instance that was asked');
   });
 
   test('anon-missing-email-rejected', async () => {

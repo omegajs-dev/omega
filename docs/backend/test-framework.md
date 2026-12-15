@@ -5,22 +5,31 @@
 Tests run against a **real Firebase emulator** (real Firestore/Auth). **Do NOT hand-roll fake/stub/mock objects**: no mock instance, mock admin, hand-built `omega`, fake Firestore or admin, stubbed `ctx`, or fake HTTP. `await emulator()` answers the **real** booted `omega`, `ctx`, `firestore`, `http`, and `accounts` (see [the emulator helpers](#the-emulator-helpers)). Use them.
 
 - Call routes over `http.as(...)`; call handlers/helpers with the real `omega`/`ctx` from `emulator()`; read/write/verify with the real `firestore` helper.
-- **Pure functions are the only exception** — a function with zero I/O can be `require()`d and called with plain inputs (nothing to mock). The instant it touches Firestore or any external system, it must run for real against the emulator.
-- **Real external APIs (OpenAI, PayPal, GitHub, SendGrid, Beehiiv, Stripe) are gated behind `TEST_EXTENDED_MODE` in the source, NOT mocked** — see [Extended Mode](#extended-mode-test_extended_mode). Normal mode skips them; extended mode runs them for real.
+- **A pure function is called directly**: one with zero I/O can be `require()`d and called with plain inputs (nothing to mock). The instant it touches Firestore, it must run for real against the emulator.
+- **A normal run never calls a real external service** (OpenAI, PayPal, GitHub, SendGrid, Beehiiv, Stripe): the case gives its answer, or skips. `--extended` calls the real one ([Allowed stand-ins](../shared/testing.md#allowed-stand-ins), [Extended Mode](#extended-mode-test_extended_mode)).
 - **Anything an extended test creates in an external system must be cleaned up by the test** (delete the GitHub file, cancel the PayPal invoice, etc.) — the runner's pre-test wipe only covers local Firestore/Auth.
 
 If you're writing `const mockX = {...}` to satisfy a function under test, STOP and pass the real `omega` or `ctx` from `emulator()` instead.
 
-### The ONLY three exceptions where a stub is allowed
+- **What a test may replace is one list, shared by every framework**: [Allowed stand-ins](../shared/testing.md#allowed-stand-ins). On the backend that is mostly a provider's API, a failed write or lookup, and the instant two writers meet. If you can run it for real, you must.
 
-Mock **nothing** by default. There are exactly three narrow cases where the real dependency genuinely cannot run in the test environment, and even then, stub the *smallest possible seam*, never a whole `omega`/`ctx`:
+### A Firestore of the case's own
 
-1. **A side effect that would destroy the test run itself.** If invoking the real method would kill or corrupt the harness — e.g. a process-exit, an `app.quit()`, a destructive filesystem wipe, a recursive re-invocation of the test/build command — you may stub *that one call* to a no-op, assert the surrounding logic, then restore it. You are not faking behavior; you are preventing the harness from terminating mid-assertion.
-2. **Cross-project fan-out that needs infrastructure you can't run locally.** Some routes fan out to *other* @omega.js/backend backends (parent → child brand servers). Only **one** @omega.js/backend emulator runs locally, so the real cross-project call has no second backend to hit. A unit test may hand-roll the minimal inputs (`makeManager`/`makeAdminMock`/mocked `wonderful-fetch`) to exercise the *fan-out logic* in isolation — but a companion integration test MUST still verify the real route's gate/wiring against the emulator. (Example: `test/routes/marketing/webhook-forward-fan-out.test.js`.)
-3. **A write order no real input can force (a race between two real writers).** A case may prove what code does when another real writer (the webhook pipeline in the emulator's process) lands between two of its own writes.
-   - No config or input fixes that order, so a stand-in may hold or follow the code's own write on a real instance. (Example: the `forward` stand-ins in `test/routes/payments/checkout/intent.test.js`.)
+- A framework suite whose case must hold a whole collection, or write a document the run's triggers would answer, opens a Firebase project of its own on the run's emulator: `ownFirestore({ docs, authUids })` ([test/lib/_own-firestore.js](../../packages/backend/test/lib/_own-firestore.js)).
+  - It answers `{ admin, read, all, changed }`, with `admin` what the code under test takes. No other suite sees the project, no function of the run fires on it, and it is cleared when the case ends.
+- The faults no emulator gives on demand lie over that real client, one at a time ([test/lib/_firestore-faults.js](../../packages/backend/test/lib/_firestore-faults.js)):
+  - `failWrites` fails one document's write, with the whole batch or transaction holding it, and `failLookups` throws from one query;
+  - `aroundReads` lands another writer before or after a document is read, and `meetAtReads` holds racing callers together.
+  - Every other call still reaches the emulator.
+- A route that fans out to other brands' backends is called directly, over its own project, with only `fetch` replaced, since each child is a live backend (`test/routes/marketing/webhook-forward-fan-out.test.js`). Its gate runs over real HTTP in `webhook-forward.test.js` beside it.
 
-**Rules for every exception:** stub the narrowest seam (one method / one module), restore it immediately, and add a comment stating *why the real thing can't run here*. If you can run it for real, you must.
+### An instance and a ctx of the case's own
+
+- A framework suite that needs a config, an env or a Firestore the run's instance does not have boots a real one, never a hand-built `omega` or `ctx` ([test/lib/_own-omega.js](../../packages/backend/test/lib/_own-omega.js)). It needs no emulator.
+  - `ownOmega({ config, admin, cwd, env, instance })` is the bundled fixture booted fresh. Each `config` key replaces the fixture's whole, and `admin` is the one `ownFirestore` answers.
+  - `ownContext(omega, exchange, { user })` is a real `Context` on any instance, the run's too. It answers `{ ctx, calls, logs }`: `calls` is every line with its level, the debug ones included, and `logs` the text of those a normal run prints. `user` signs a caller in.
+  - `ownMailer({ config, admin })` is both, for a handler that mails. Each email runs the real mailer up to the capture; `sent` is what each send was given, and `statuses()` how each ended.
+- A part that reaches a cloud is replaced on them alone: `ctx.ai.request`, `ctx.email.sendCampaign`, or `globalThis.fetch`, which every provider's request reaches.
 
 ## Test coverage — every surface gets a test (HARD RULE)
 
@@ -32,7 +41,7 @@ A feature is not done when it works — it's done when every surface it exposes 
 | **Wiring** | Route round-trips over `http.as(...)` | The route is registered, auth-gated, schema-validated, and answers correctly over the real HTTP surface — this IS @omega.js/backend's end-to-end |
 | **Rules** | `test/rules/` suites | Firestore AND Realtime Database security rules permit/deny exactly as intended (required whenever rules change) |
 
-@omega.js/backend has no UI layer: a feature's UI coverage lives in the consuming frontend (web, extension, desktop), which has its own mirrored coverage convention. External-API paths are covered for real via [Extended Mode](#extended-mode-test_extended_mode), never mocked.
+@omega.js/backend has no UI layer: a feature's UI coverage lives in the consuming frontend (web, extension, desktop), which has its own mirrored coverage convention. A normal run never calls a real external service: the case gives its answer, or skips. `--extended` calls the real one ([Allowed stand-ins](../shared/testing.md#allowed-stand-ins)).
 
 **Skipping a surface is the exception, not the default.** Skip ONLY when the feature genuinely doesn't expose that surface (a pure helper has no route; a route that touches no Firestore docs needs no rules test). Convenience is never a reason: "the handler test already covers it" does NOT excuse the route round-trip — handler tests prove the logic, round-trips prove the wiring (a route can be unregistered or mis-gated while every handler test stays green). When in doubt, write the test.
 
@@ -67,20 +76,23 @@ npx omega test
 
 - A run of the bundled fixture runs on a scratch home: the verb's `fixtureScratchHome` (`@omega.js/devkit/test/scratch-home`) requires `temp-home` before its first config load, so it, the runner, every suite and the emulator's workers record into a temp `OMEGA_HOME` and the machine's brand list stays as it was.
 - A consumer run, and a self-test against any other project (the sandbox target included), keep the real home: they record their brand and read the real list, which a sub-brand needs to find its parent. A framework suite's own `loadConfig` of a temp brand passes `record: false`, so that load adds no line to a brand's real list.
-  - A suite whose load cannot pass it takes `takeScratchHome()` from the same devkit module for one case instead ([testing.md](../shared/testing.md)): `t.after(takeScratchHome())`, from the vendored `dist/vendor/devkit/test/scratch-home.js`, gives the home back when the case ends, pass or fail.
+  - A suite whose load cannot pass it hands the code an `env` naming a home of its own, `ownEnv({ OMEGA_HOME: mkTmp('my-home-') })`, or requires `temp-home` from the vendored `dist/vendor/devkit/test/` when one home serves the whole file ([testing.md](../shared/testing.md#a-tests-environment)).
 - `Omega.initialize` loads the framework's own templates with `record: false`, so no backend start records them.
 - The function scan firebase-tools runs at an emulator boot or a deploy builds its own environment, with no `OMEGA_HOME`, so `Omega.initialize` records nothing in it (`FUNCTIONS_CONTROL_API` is `true` there); the verb that started it has already recorded the brand.
 
 ### The runner
 
-`omega test [--scope=brand|framework|all] [--filter=<text>] [paths]` in a backend target ([src/cli/commands/test.js](../../packages/backend/src/cli/commands/test.js), with the stack in `test-stack.js`, the seed in `test-seed.js` and the package's own project in `test-self.js` beside it), in order:
+`omega test [--scope=brand|framework|all] [--filter=<text>] [--pool=<n>] [paths]` in a backend target ([src/cli/commands/test.js](../../packages/backend/src/cli/commands/test.js), with the stack in `test-stack.js`, the seed in `test-seed.js` and the package's own project in `test-self.js` beside it), in order:
 
 1. **It refuses a word or flag no run takes** by name and runs nothing (`readTestArgs` in `@omega.js/devkit/test/scope`, [testing.md](../shared/testing.md#the-flags)): a prefix word (`framework:`, `project:`, `brand:`, `full:`, `mgr:`, `omega:`, `backend:`) naming `--scope`, a mistyped or gone flag, an unknown `--scope`, a `--filter` with no text after `=`, and a `--pool` other than 1, since every suite shares the one emulator. A `--lane` with a `--scope` other than `framework` is refused too: a lane's suites are the framework's.
 2. **It names `testing`** for the run and tees it to `logs/test.log` ([Log Files](#log-files)); `--extended` sets `TEST_EXTENDED_MODE` and prints the warning lines.
 3. **The target checks**: `ensureTarget` scaffolds what a fresh target lacks, then the checks run, healing what they can and halting on what they cannot. The bundled fixture skips both.
+   - `--continue` goes on past a check it could not fix, its failure still in the summary, instead of halting there ([cli-output.md](cli-output.md)).
 4. **The paths are checked before anything boots**, against each scope's suites by the kit's own suite walk (`runScopes` in `@omega.js/devkit/test/run-kit`, the one entry every framework's verb runs through): a path naming no suite prints `No test file matches "<path>".` and the run exits 1, so a typo costs a second rather than a whole stack.
 5. **It stages `dist/`**, writes the [test-mode file](#extended-mode-test_extended_mode), reads the port map (a running emulator's published map wins) and loads the config.
    - A missing `config/omega.json5`, `cloud.config.projectId`, admin key, webhook key, `brand.id` or `brand.url` is one error line, and the run exits 1.
+   - `--key=<key>` and `--webhook-key=<key>` set the admin key and the webhook key the suites send, `OMEGA_ADMIN_KEY` and `OMEGA_WEBHOOK_KEY` from the `.env` cascade when left off.
+   - They never change the keys the backend checks, which stay those in its own environment, so each must match the one the backend holds.
 6. **Boot or adopt**: it adopts a running emulator only when it proves to be this project's ([Project mismatch detection](#project-mismatch-detection)), else boots its own (Java and the Firebase CLI on the machine), and tears that one down when the run ends. A custom-server backend boots nothing.
 7. **The pre-flight, once per run, in the verb's own process** ([src/cli/utils/test-run.js](../../packages/backend/src/cli/utils/test-run.js)), in order:
    - the install check: `@omega.js/backend` running from `~/node_modules`, an accidental home install that shadows every project's own copy, fails naming the `rm -rf` that fixes it;
@@ -169,7 +181,7 @@ Some routes fan out to **other @omega.js/backend backends** — e.g. a sponsorsh
 
 This means:
 - The target backend must be **deployed** with up-to-date code for extended tests to pass.
-- Normal (non-extended) test mode **gates these calls** via `ctx.isTesting() && !process.env.TEST_EXTENDED_MODE` checks, returning synthetic results. Extended mode makes the real call.
+- Normal (non-extended) test mode **gates these calls** through `isCapturing(ctx)`, returning synthetic results. Extended mode makes the real call.
 - You **cannot** test cross-project API calls against a local emulator. If the live target is down or has a bug, extended tests that depend on it will fail.
 
 ## Test Data Cleanup — at the START of every run
@@ -203,7 +215,7 @@ Under `omega test`, `omega dev` and `omega emulator` no backend code reads or wr
   - Each stack has a temp folder of its own (`oemu-<random>`), gone when the stack ends: firebase-tools deletes the uploads in its temp folder as it stops, and one shared by two stacks would take the other's.
   - A stack ended by force leaves its folder, and the next boot removes it once the hub file in it names a process that is gone. One with no hub file yet, or a running one's, is never touched.
 - **The backup steps aside.** `POST /admin/backup` exports through a Google client that reads no emulator variable, so outside production it exports nothing and answers `{ skipped: true, reason }`.
-- **What stays live.** `omega serve` runs no data emulator, so its functions reach the live project; a page that imports `firebase/storage` itself is not pointed at the emulator; and a push notification is sent for real, since FCM has no emulator.
+- **What stays live.** `omega serve` runs no data emulator, so its functions reach the live project and its push notifications reach real devices; and a page that imports `firebase/storage` itself is not pointed at the emulator. FCM has no emulator, so the emulator [captures a push notification](#push-notifications-are-captured-too) in place of sending it.
 - **No live credential in a test process.** An instance booted in a `testing` process outside the emulator and a cloud runtime, without `runnerHost`, refuses its Firebase init (`A test run never opens the live project: ...`) rather than load the brand's service account or `GOOGLE_APPLICATION_CREDENTIALS`; [`emulator()`](#the-emulator-helpers) boots it as a runner host.
 - **The target checks are local-only.** They ride only `npx omega test` and `npx omega dev`, and no check ever reads or writes the live project: none opens a firebase-admin client, and the only commands they spawn are `firebase projects:list` and `gcloud --version`. A missing `firestore.indexes.json` takes the template, never the live set. Live work is `npx omega deploy` (it deploys the local `firestore.indexes.json` and sets the Artifact Registry cleanup policy) and `npx omega indexes` (it pulls the live indexes down).
 - **Each step checks its own clients.** Before a step deletes or writes, `assertEmulator()` reads the clients it is about to use, not only the env: the Firestore client must be bound to `FIRESTORE_EMULATOR_HOST`, Auth needs `FIREBASE_AUTH_EMULATOR_HOST`, the Realtime Database must sit on `FIREBASE_DATABASE_EMULATOR_HOST`, and the app must be one `emulatorAdmin()` made. A Firestore client made before the env was set stays bound to the real host, which is why the client is read.
@@ -219,7 +231,7 @@ Every seeded account is a **persona** usable two ways: backend tests authenticat
 
 Test signups never reach SendGrid + Beehiiv. The validation pipeline (`src/omega/libraries/email/validation.js`) blocks all `_test.*` emails at the marketing-library layer via the `/^_test\.(?!allow_)/` pattern in `blocked-local-patterns.js`.
 
-The single exception is the `_test.allow_*` prefix. Two long-lived test accounts (`_test.allow_consent-granted@...` and `_test.allow_consent-declined@...`) intentionally round-trip through SendGrid + Beehiiv as the live-provider integration sentinels. They are exercised by `test/marketing/consent-lifecycle.js`, which manages its own setup, assertions, and teardown.
+The single exception is the `_test.allow_*` prefix. Two long-lived test accounts (`_test.allow_consent-granted@...` and `_test.allow_consent-declined@...`) intentionally round-trip through SendGrid + Beehiiv as the live-provider integration sentinels. They are exercised by `test/email/marketing/consent-lifecycle.test.js`, which manages its own setup, assertions, and teardown.
 
 All cleanup follows the start-only rule. No trailing-cleanup exception.
 
@@ -270,17 +282,24 @@ export default ({ config }) => ({
 });
 ```
 
+### What a hook finds on `process.env`
+
+- **Under both verbs**: the emulator's host variables (`FIRESTORE_EMULATOR_HOST` and the rest) and `GCLOUD_PROJECT`.
+- **Under `npx omega test`**: the whole run env besides, which is the resolved `OMEGA_<NAME>_PORT` map without the TLS front and an opened lane's own variables.
+- **Under the emulator verb's boot seed**: nothing more is set for the hook (`pointAtEmulator()`). The port map is published on the command's env, TLS front included, so a hook sees it only where that env is `process.env`, as in a verb you type.
+- A hook that needs a port reads it from its `config` under `npx omega test` (`config.emulatorPorts`), never from a variable both verbs do not set.
+
 ## Extended Mode (`TEST_EXTENDED_MODE`)
 
-`TEST_EXTENDED_MODE` is the **shared, unprefixed** extended-mode switch standardized across all four frameworks. It opts **in** to REAL external services (default: skipped). The CLI shorthand `--extended` sets it for you, so `npx omega test --extended` is equivalent to `TEST_EXTENDED_MODE=true npx omega test`. Either form works; the flag is just sugar over the env var.
+`TEST_EXTENDED_MODE` is the **shared, unprefixed** extended-mode switch standardized across all four frameworks. It opts **in** to REAL external services (off by default). The CLI shorthand `--extended` sets it for you, so `npx omega test --extended` is equivalent to `TEST_EXTENDED_MODE=true npx omega test`. Either form works; the flag is just sugar over the env var.
 
-Several routes/handlers skip external API calls (Beehiiv, Stripe webhooks, dispute handlers, marketing libraries) when `process.env.TEST_EXTENDED_MODE` is unset, so unit tests don't fire real webhook side effects. Transactional email is the one that no longer SKIPS: it is built, rendered and [captured](#testing-mode-email-capture--how-a-test-reads-what-was-sent) instead of delivered, which is what makes an email assertable offline ([#774](https://github.com/Omega-JS-Stack/omega/issues/774)). Set the flag (or pass `--extended`) to opt **in** to real delivery and the rest of those side effects for a full end-to-end run.
+Several routes/handlers skip external API calls (Beehiiv, Stripe webhooks, dispute handlers, marketing libraries) when `TEST_EXTENDED_MODE` is unset in the instance's env, so unit tests don't fire real webhook side effects. Transactional email is the one that no longer SKIPS: it is built, rendered and [captured](#testing-mode-email-capture--how-a-test-reads-what-was-sent) instead of delivered, which is what makes an email assertable offline ([#774](https://github.com/Omega-JS-Stack/omega/issues/774)). Set the flag (or pass `--extended`) to opt **in** to real delivery and the rest of those side effects for a full end-to-end run.
 
-**@omega.js/backend propagates the mode to BOTH spawned environments, the distinctive @omega.js/backend detail.** The mode reaches (1) the **kit's runner and every suite process** (`runScopes` hands them this process's env, so `TEST_EXTENDED_MODE` carries through) AND (2) the **running emulator's function workers** (via the `.temp/test-mode.json` shared state file written pre-flight by `src/test/utils/test-mode-file.js`, allowlisted in `SYNCED_ENV_KEYS`). That's why a single `--extended` on the test command flips both the runner's in-source gates and the live emulator without restarting it.
+**@omega.js/backend propagates the mode to BOTH spawned environments, the distinctive @omega.js/backend detail.** The mode reaches (1) the **kit's runner and every suite process** (`runScopes` hands them the command's env, so `TEST_EXTENDED_MODE` carries through) AND (2) the **running emulator's function workers** (via the `.temp/test-mode.json` shared state file written pre-flight by `src/test/utils/test-mode-file.js`, allowlisted in `SYNCED_ENV_KEYS`). That's why a single `--extended` on the test command flips both the runner's in-source gates and the live emulator without restarting it.
 
-The marketing library gates at the SSOT level: `Marketing.add()`, `Marketing.sync()`, and `Marketing.remove()` each short-circuit with `if (ctx.isTesting() && !process.env.TEST_EXTENDED_MODE) return {}` before touching any provider. Callers (auth `onDelete`, webhook providers, contact-delete route) inherit the gate for free — do NOT rely on a per-caller guard for provider safety; add the gate to the library method itself when introducing a new provider-touching method.
+The marketing library gates at the SSOT level: `Marketing.add()`, `Marketing.sync()`, and `Marketing.remove()` each answer `{}` when `isCapturing(ctx)` says so, before touching any provider. Callers (auth `onDelete`, webhook providers, contact-delete route) inherit the gate for free: do NOT rely on a per-caller guard for provider safety; add the gate to the library method itself when introducing a new provider-touching method.
 
-**Live sync — no env coordination across terminals.** The flag flows automatically from the test command to the running emulator via a small shared state file at `<projectRoot>/.temp/test-mode.json`. The test command writes the file pre-flight; the emulator's function workers watch it via `fs.watch` and mutate their own `process.env.TEST_EXTENDED_MODE` in place. Effect: you only need to set the flag on **the test command**. The emulator follows.
+**Live sync — no env coordination across terminals.** The flag flows automatically from the test command to the running emulator via a small shared state file at `<projectRoot>/.temp/test-mode.json`. The test command writes the file pre-flight; the emulator's function workers watch it via `fs.watch` and change `TEST_EXTENDED_MODE` in their instance's env (`process.env`) in place. Effect: you only need to set the flag on **the test command**. The emulator follows.
 
 ```bash
 # Terminal 1 — start once, leave running. NO flag needed.
@@ -352,6 +371,14 @@ Two things the capture is NOT. A send scheduled past `SEND_AT_LIMIT` (71 hours) 
 
 A handler that dispatches its send fire-and-forget (the payment transitions) needs a poll rather than a look — see [test/events/payments/transition-order-emails.test.js](../../packages/backend/test/events/payments/transition-order-emails.test.js).
 
+### Push notifications are captured too
+
+- `notification.send()` asks the same gate (`isCapturing()`) right before it would call FCM, so the admin route and a push campaign both get it.
+- **Captured**: `omega emulator`, `omega dev` and every `omega test` run. **Sent**: under `--extended`, under `omega serve` and in production.
+- Everything before the send is real: the payload, the filters and the token reads.
+- The answer counts the tokens in `captured`, beside `sent` (0 on a captured run), and the log says `Captured batch #<n>`. Nothing is written to the email store.
+- A captured token keeps its record: only FCM's own answer marks a token bad and deletes it.
+
 ## Log Files
 
 The verb tees its whole run to `logs/test.log` at the target root: its setup lines, the port summary, the emulator boot, and the kit's runner's output, which flows through the verb's own streams. That is the one test log; the runner writes none of its own. An emulator the run starts also keeps its own `dist/emulator.log`. Full reference (file table, the `dist/` location exception, `production.log`): [logging.md](logging.md).
@@ -411,7 +438,7 @@ The gate and the fixture plan are pure functions with their own offline suite (`
 
 - A suite is a CommonJS `*.test.js` that registers its cases with `describe` and `test` from the test door, `@omega.js/backend/test`, and checks with Node's own `node:assert/strict` (`const assert = require('node:assert/strict');`). The framework's own suites take the same door.
 - **Require the door at the top of the file**: `emulator()` hangs its file-end hook from the context the door loaded in.
-- **The door passes on everything `@omega.js/devkit/test` exports**: Node's `describe`, `test`, `before`, `after`, the kit's helpers (`mkTmp`, `run`, a case's `t.waitFor`) and devkit's (`steps`, `assertSuccess`, `assertError`, `withEnv`, the rest: [devkit/index.md](../devkit/index.md#test-modules-srctest)). It adds `emulator()` and `LANE_ENV`.
+- **The door passes on everything `@omega.js/devkit/test` exports**: Node's `describe`, `test`, `before`, `after`, the kit's helpers (`mkTmp`, `run`, a case's `t.waitFor`) and devkit's (`steps`, `assertSuccess`, `assertError`, `ownEnv`, the rest: [devkit/index.md](../devkit/index.md#test-modules-srctest)). It adds `emulator()` and `LANE_ENV`.
 - **The door ships its types**, so an editor completes every word it hands out, with `require` and with `import`, the `emulator()` helpers included (`omega`, `ctx` and `config` are untyped).
   - It checks them too, a wrong argument an error as you type, in a file with `// @ts-check` on line 1 or a project with `checkJs` on.
   - Both need `@types/node` 22 or later, whose types the case functions keep.

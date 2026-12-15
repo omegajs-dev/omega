@@ -1,19 +1,10 @@
 /**
- * The desktop target's ONE env load
- * ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)).
+ * The desktop target's ONE env load, for both boots: the CLI (`src/cli.js`) and gulp
+ * (`src/gulp/main.js`, its own process under `npm start`). A signing path is derived once,
+ * here, and every reader after it reads the answer instead of deriving its own.
  *
- * Two boots populate `process.env` for a desktop target: the CLI (`src/cli.js`)
- * and gulp (`src/gulp/main.js`, which runs as its own process and is invoked
- * directly by `npm start`). Both call HERE, so a signing path is derived once,
- * by one rule, and every reader after it (the build, `validate-certs`, the
- * deploy precheck's secrets publish) reads the answer instead of deriving its
- * own. The derivation itself is `@omega.js/devkit/signing-env`: the signing
- * tree, company tier first.
- *
- * The lines it prints name PATHS, never contents: `CSC_LINK derived from
- * <path>` is exactly what a signing failure is diagnosed from. WHEN they print
- * is the caller's (gulp holds them until its log tee is attached, so build.log
- * carries them); the SHAPE of them is here, once.
+ * The lines it prints name PATHS, never contents. WHEN they print is the caller's: gulp
+ * holds them until its log tee is attached, so build.log carries them.
  */
 const { loadEnv } = require('@omega.js/config');
 const { deriveSigningEnv } = require('@omega.js/devkit/signing-env');
@@ -28,17 +19,15 @@ const { deriveSigningEnv } = require('@omega.js/devkit/signing-env');
  * @param {object} [options.env] - The env map to populate (default process.env).
  * @returns {{ derived: Array<{ key: string, value: string }>, problems: Array<{ key: string, reason: string }> }}
  */
-function loadDesktopEnv(projectRoot, options = {}) {
-  const env = options.env || process.env;
-
+function loadDesktopEnv(projectRoot, { logger, env = process.env } = {}) {
   // The cascade first (shell > target .env > brand .env > company .env). The
-  // target name delivers the schema's `deliverAs` renames (#678).
-  loadEnv(projectRoot, { target: 'desktop' });
+  // target name delivers the schema's `deliverAs` renames.
+  loadEnv(projectRoot, { target: 'desktop', env });
 
   const result = deriveSigningEnv({ env, targetDir: projectRoot });
 
-  if (options.logger) {
-    reportSigningEnv(result, options.logger);
+  if (logger) {
+    reportSigningEnv(result, logger);
   }
 
   return result;

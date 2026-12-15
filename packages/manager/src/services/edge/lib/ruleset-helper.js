@@ -1,8 +1,6 @@
 /**
  * Shared helpers for Cloudflare ruleset operations (cache, redirect,
- * configuration, response-headers, security). Ported from omega-manager with
- * one addition: applyRuleset honors dryRun (reports the planned write, makes
- * no API call).
+ * configuration, response-headers, security).
  *
  * Cloudflare's "rulesets" feature backs many of its policies, all reachable via:
  *   GET    /zones/{id}/rulesets/phases/{phase}/entrypoint   (fetch)

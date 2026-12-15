@@ -1,35 +1,14 @@
 const powertools = require('node-powertools');
 
 /**
- * Test dispute provider
+ * Test dispute provider: the Stripe provider's two functions, against the emulator's
+ * own records. It matches by AMOUNT and CARD, as Stripe's charge search does, so a
+ * mismatched alert reaches the no-match branch. Its cancel writes the synthetic
+ * `customer.subscription.deleted` document Stripe's own cancel produces, never the
+ * user: the webhook pipeline revokes the access, as in production.
  *
- * The dispute pipeline's counterpart to the payment test processors
- * (routes/payments/*\/providers/test.js): it implements the same two functions
- * the Stripe provider does, against the emulator's own records instead of a
- * payment processor's API.
- *
- * It exists because a dispute is the one payment path with no simulatable half.
- * `searchAndMatch` needs a real charge and `processDispute` needs a real refund
- * and a real cancel, so the whole chain — alert in, access revoked — could only
- * ever be proven against a live Stripe account, and the assertion that matters
- * most (a chargeback takes the subscription away) had no test at any tier
- * ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
- *
- * The simulation is deliberately shaped like the real thing:
- *   - the match is found by AMOUNT and CARD, the way Stripe's charge search is,
- *     so a mismatched alert reaches the no-match branch rather than being waved
- *     through on the email alone
- *   - the cancel is not written directly onto the user. It writes the same
- *     synthetic `customer.subscription.deleted` pipeline document the test
- *     refund processor writes, which is exactly what Stripe's
- *     `subscriptions.cancel()` produces: the webhook pipeline is what revokes
- *     access, here as in production
- *
- * NEVER available in production. The alert's `provider` comes off the alert
- * payload (Chargeblast's `processor` field), so an attacker who reached the
- * dispute door could otherwise name this provider and force-cancel a real
- * subscriber — the same reason the payment webhook route refuses `provider=test`
- * in production.
+ * NEVER available in production: the alert's payload names its `provider`, so whoever
+ * reached the dispute door could name this one and force-cancel a real subscriber.
  */
 
 // The card the simulation issues against. A dispute alert names the last four

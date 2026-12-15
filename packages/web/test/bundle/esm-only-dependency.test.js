@@ -11,13 +11,13 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');
 const { buildAssets } = require('../../dist/assets.js');
 const { buildServiceWorker } = require('../../dist/service-worker.js');
 const { installEsmOnlyFixture, FIXTURE_NAME, BROWSER_MARKER } = require('../../dist/vendor/devkit/test/esm-only-fixture.js');
 
+const { workerPage } = require('../lib/service-worker.js');
 const { CORE_DIR, THEMES_DIR, CLIENT_ENTRY } = require('../lib/web-target.js');
 
 // One temp site per process, so a second run never shares it, holding
@@ -77,7 +77,7 @@ describe('esm-only-dependency', () => {
     assert.ok(emitted.some((source) => source.includes(BROWSER_MARKER)), 'the ESM-only dependency was bundled into the page assets');
   });
 
-  test('the service worker bundles an ESM-only dependency and RUNS it (iife, browser)', async () => {
+  test('the service worker bundles an ESM-only dependency and RUNS it (iife, browser)', async (t) => {
     const url = await buildServiceWorker({
       consumerDir: path.join(SITE, 'sw'),
       outDir: OUT,
@@ -86,14 +86,8 @@ describe('esm-only-dependency', () => {
     });
     assert.strictEqual(url, '/service-worker.js');
 
-    // Evaluated the way a browser evaluates a classic worker script: one
-    // self-contained iife, against a worker global and nothing else.
-    const scope = {};
-    scope.self = scope;
-    scope.globalThis = scope;
-    vm.runInNewContext(fs.readFileSync(path.join(OUT, 'service-worker.js'), 'utf8'), scope);
+    const { inWorker } = await workerPage(t, { source: fs.readFileSync(path.join(OUT, 'service-worker.js'), 'utf8') });
 
-    assert.strictEqual(scope.__marker, BROWSER_MARKER);
-    assert.strictEqual(scope.__described, `${BROWSER_MARKER}:browser`);
+    assert.deepStrictEqual(await inWorker(() => [self.__marker, self.__described]), [BROWSER_MARKER, `${BROWSER_MARKER}:browser`]);
   });
 });

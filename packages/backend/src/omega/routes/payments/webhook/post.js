@@ -83,12 +83,9 @@ export default async ({ ctx, omega }) => {
   const now = powertools.timestamp(new Date(), { output: 'string' });
   const nowUNIX = powertools.timestamp(now, { output: 'unix' });
 
-  // Claim the event, then save — in ONE transaction. Providers retry, and a
-  // retry can arrive while the first delivery is still in flight: a read
-  // followed by a separate write leaves a window where both deliveries see no
-  // doc and both write, so the pipeline runs the same event twice. The
-  // transaction's read locks the document, so exactly one delivery claims it
-  // and the other is told it is a duplicate ([#212]).
+  // Claim the event and save it in ONE transaction: a provider's retry can arrive while
+  // the first delivery is still in flight, and a read followed by a separate write would
+  // let both run the pipeline on the same event
   const docRef = admin.firestore().doc(`payments-webhooks/${eventId}`);
   const claimed = await admin.firestore().runTransaction(async (transaction) => {
     const existingDoc = await transaction.get(docRef);
@@ -115,10 +112,8 @@ export default async ({ ctx, omega }) => {
         resourceType: resourceType,
         resourceId: resourceId,
         // THIS charge's own id (Stripe/Chargebee invoice, PayPal sale), where a
-        // subscription event names one. The resourceId is the subscription, which
-        // never changes, so only this can key a single charge — and GA4
-        // deduplicates `purchase` on the id it is sent
-        // ([#656](https://github.com/Omega-JS-Stack/omega/issues/656))
+        // subscription event names one. The resourceId is the subscription, which never
+        // changes, so only this can key a single charge for GA4's `purchase` dedupe
         chargeId: chargeId || null,
         // The refund's own id, where the parser separates it from the resource the
         // refund reversed — the key the trigger looks its amounts up by

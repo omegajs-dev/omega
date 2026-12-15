@@ -1,29 +1,7 @@
 /**
- * Unified email library — transactional + marketing
- *
- * Usage:
- *   const email = ctx.email;
- *
- *   // Transactional (default)
- *   await email.send({ to, subject, template, ... });
- *   await email.build({ ... });
- *
- *   // Marketing campaign
- *   await email.send({ type: 'marketing', name, subject, segments, ... });
- *
- *   // Add a new contact (newsletter subscribe)
- *   await email.add({ email, firstName, lastName, source });
- *
- *   // Sync full user data to SendGrid/Beehiiv (all custom fields)
- *   await email.sync(userDoc);
- *
- *   // Remove contact from all providers
- *   await email.remove('user@example.com');
- *
- *   // Campaign management
- *   await email.cancelCampaign(id);
- *   await email.getCampaign(id);
- *   await email.listCampaigns({ status: 'scheduled' });
+ * Unified email library: transactional + marketing, reached as `ctx.email` (or
+ * `omega.email` outside a request). `send()` is transactional unless `type` is
+ * 'marketing'. The whole system: docs/backend/email-system.md.
  */
 const Transactional = require('./transactional/index.js');
 const Marketing = require('./marketing/index.js');

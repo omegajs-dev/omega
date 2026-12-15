@@ -33,14 +33,15 @@ function apexOf(url) {
  *
  * @param {object} options
  * @param {object} options.config - resolved web config (edge.providers.cloudflare.zone, brand.url)
- * @param {string} [options.token] - Cloudflare API token (default: env CLOUDFLARE_TOKEN)
+ * @param {string} [options.token] - Cloudflare API token (default: the env's CLOUDFLARE_TOKEN)
+ * @param {object} [options.env] - the environment holding that token (default: process.env)
  * @param {boolean} [options.dryRun] - resolve + plan, send nothing
  * @param {function} [options.fetcher] - injection point for tests (default: wonderful-fetch)
  * @returns {Promise<{ status: 'purged'|'planned'|'skipped', reason?: string, zone?: string, zoneName?: string }>}
  */
 async function purgeZoneCache(options) {
-  const { config, dryRun = false, fetcher = fetch } = options;
-  const token = options.token !== undefined ? options.token : process.env.CLOUDFLARE_TOKEN;
+  const { config, dryRun = false, fetcher = fetch, env = process.env } = options;
+  const token = options.token !== undefined ? options.token : env.CLOUDFLARE_TOKEN;
 
   if (!token) {
     return { status: 'skipped', reason: 'no CLOUDFLARE_TOKEN in the env cascade' };

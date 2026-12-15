@@ -1,19 +1,9 @@
 const chalk = require('chalk').default;
 
 /**
- * Shared CLI styling helpers — the SSOT for @omega.js/backend's console output look.
- *
- * Mirrors the OMEGAn Omega instance (omega-manager) styling conventions so every @omega.js/backend
- * command renders with the same dividers, indentation, timestamps, colors, and
- * status symbols. Pull these helpers into any command (setup/serve/deploy/test/
- * emulator/...) instead of hand-rolling chalk + console.log.
- *
- * Conventions (matching OMEGA):
- *   - 70-char `━` horizontal rules wrap section titles.
- *   - Indentation is 2 spaces per level (level 1 = 2 spaces, level 2 = 4, ...).
- *   - Dimmed labels (`ID:`, `URL:`, `Local:`) with normal-weight values.
- *   - Status symbols: → (running) ✓ (pass) ✗ (fail) ⊘ (skip) ⚠ (warn) ✅ (done).
- *   - Timestamps via `new Date().toLocaleTimeString()` (e.g. "7:47:12 PM").
+ * Shared CLI styling helpers, the one home of @omega.js/backend's console look:
+ * every command uses these instead of hand-rolling chalk + console.log. The
+ * conventions (rules, indentation, labels, symbols): docs/backend/cli-output.md.
  */
 
 // Divider width + character (OMEGA uses 70 × `━`).
@@ -64,11 +54,8 @@ function banner(title) {
 }
 
 /**
- * Print a divider-wrapped section header with an optional subtitle + timestamp.
- *
- *   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- *     Title  subtitle  @ 7:47:12 PM
- *   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ * Print a section header between two rules, with an optional subtitle and
+ * timestamp: `Title  subtitle  @ 7:47:12 PM`.
  *
  * @param {string} title - Bold white title.
  * @param {object} [opts]

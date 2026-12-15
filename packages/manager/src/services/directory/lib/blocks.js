@@ -1,20 +1,11 @@
 /**
- * The directory payload — brand IDENTITY plus the opt-in BLOCKS the brand
- * declares — and the list of sections the framework OWNS in the entry.
+ * The directory payload, brand IDENTITY plus the BLOCKS the brand declares, and
+ * the list of sections the framework OWNS in the entry.
  *
- * Identity is not optional: a directory entry with no name addresses nothing.
- * The repo slug comes from @omega.js/config's one derivation (#883), the same
- * `{ owner, name, slug }` the backend hands consumers as the source repo, and
- * is never re-derived here.
+ * The next block is one entry in BLOCKS plus its schema line in @omega.js/config.
  *
- * BLOCKS is the extension point (#246). One entry per publishable block,
- * naming the brand-config section it reads; a block crosses only when the
- * brand DECLARES that section, which is what "opt-in blocks" means. Adding the
- * next block is one entry here plus its schema line in @omega.js/config.
- *
- * Sections are pushed VERBATIM. Nothing is redacted on the way out, because
- * nothing secret can be in them: these are schema-known public config keys and
- * @omega.js/config hard-fails secret-shaped keys before any merge happens.
+ * Sections are pushed VERBATIM, with nothing redacted: these are public config
+ * keys, and @omega.js/config hard-fails a secret-shaped key before any merge.
  */
 const { sourceRepo } = require('@omega.js/config');
 

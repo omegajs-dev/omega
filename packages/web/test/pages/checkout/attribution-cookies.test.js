@@ -4,17 +4,15 @@
  * conversion match the browser session that clicked the ad, so the intent
  * carries them, read FRESH at send time and never persisted: a stale value from
  * an earlier session would match the wrong click.
- *
- * The harness drives the REAL file through esbuild; the assertion is the payload
- * the intent route would have received.
  */
 const assert = require('node:assert/strict');
-const { describe, test, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
-const { get: _get, set: _set } = require('lodash');
+const { describe, test, PAGE_CONFIG } = require('@omega.js/web/test');
+const { brandPage } = require('../../lib/brand-page.js');
 const { CORE_DIR } = require('../../lib/web-target.js');
 
 const API_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'payment', 'checkout', 'modules', 'api.js');
+const INTENT = 'POST /omega/payments/intent';
 
 // The stored attribution a returning visitor carries into checkout.
 const STORED_ATTRIBUTION = {
@@ -22,42 +20,33 @@ const STORED_ATTRIBUTION = {
   last: { clickIds: { fbclid: 'FB-CLICK' }, referrer: 'https://facebook.com/', url: 'https://brand.test/pricing', page: '/pricing', timestamp: '2026-08-01T00:00:00.000Z' },
 };
 
-/** Run the REAL intent call once with a given cookie jar; hand back the payload + storage. */
-async function createIntent({ cookie = '', attribution = STORED_ATTRIBUTION } = {}) {
-  const storage = { attribution: attribution };
-  const requests = [];
-
-  globalThis.window = { location: { search: '' } };
-  globalThis.document = { cookie: cookie };
-  const omega = {
-    config: { environment: 'production' },
-    isDevelopment: () => false,
-    storage: {
-      get: (keyPath, defaultValue) => _get(storage, keyPath, defaultValue),
-      set: (keyPath, value) => _set(storage, keyPath, value),
-      remove: (keyPath) => _set(storage, keyPath, undefined),
-    },
-    request: async (url, options) => {
-      requests.push({ url, options });
-      return { url: 'https://provider.test/checkout/abc' };
-    },
-  };
-
-  const api = await loadModule(API_ENTRY, { omega });
-
-  await api.createPaymentIntent({
-    state: { product: { id: 'premium' }, frequency: 'monthly', trialEligible: false },
-    provider: 'stripe',
-    formData: {},
+/** Run the real intent call once over a cookie jar; hand back the payload sent and the attribution left in storage. */
+async function createIntent({ cookies = {}, attribution = STORED_ATTRIBUTION } = {}) {
+  const { call, requests } = await brandPage({
+    url: 'https://brand.test/payment/checkout',
+    cookies,
+    routes: { [INTENT]: { json: { url: 'https://provider.test/checkout/abc' } } },
+    modules: { api: API_ENTRY },
+    config: { ...PAGE_CONFIG, environment: 'production' },
   });
 
-  return { payload: requests.at(-1).options.body, storage: storage };
+  const stored = await call(async ({ api, omega }, seed) => {
+    omega.storage.set('attribution', seed);
+    await api.createPaymentIntent({
+      state: { product: { id: 'premium' }, frequency: 'monthly', trialEligible: false },
+      provider: 'stripe',
+      formData: {},
+    });
+    return omega.storage.get('attribution');
+  }, attribution);
+
+  return { payload: requests(INTENT).at(-1).body, stored };
 }
 
 describe('checkout-attribution-cookies', () => {
   test('platform cookies: every present cookie rides the intent attribution', async () => {
     const { payload } = await createIntent({
-      cookie: '_ga=GA1.1.123; _fbc=fb.1.1754006400000.FB-CLICK; _fbp=fb.1.1754006400000.987654321; _ttp=TTP-COOKIE; session=abc',
+      cookies: { _ga: 'GA1.1.123', _fbc: 'fb.1.1754006400000.FB-CLICK', _fbp: 'fb.1.1754006400000.987654321', _ttp: 'TTP-COOKIE', session: 'abc' },
     });
 
     assert.deepStrictEqual(payload.attribution.cookies, {
@@ -74,27 +63,27 @@ describe('checkout-attribution-cookies', () => {
     // A visitor who has the Meta pixel's browser id but never clicked a Meta ad,
     // and no TikTok pixel at all. The server constructs `fbc` from the captured
     // fbclid: the client only ever sends real cookies.
-    const { payload } = await createIntent({ cookie: '_fbp=fb.1.1754006400000.987654321' });
+    const { payload } = await createIntent({ cookies: { _fbp: 'fb.1.1754006400000.987654321' } });
 
     assert.deepStrictEqual(payload.attribution.cookies, { fbp: 'fb.1.1754006400000.987654321' });
   });
 
   test('platform cookies: an empty jar sends no cookies key at all', async () => {
-    const { payload } = await createIntent({ cookie: '' });
+    const { payload } = await createIntent();
 
     assert.strictEqual(Object.hasOwn(payload.attribution, 'cookies'), false, 'no husk when the pixels wrote nothing');
     assert.deepStrictEqual(payload.attribution, STORED_ATTRIBUTION, 'the stored attribution rides exactly as captured');
   });
 
   test('platform cookies: the read is fresh and never persisted', async () => {
-    const { payload, storage } = await createIntent({ cookie: '_fbc=fb.1.1754006400000.FB-CLICK' });
+    const { payload, stored } = await createIntent({ cookies: { _fbc: 'fb.1.1754006400000.FB-CLICK' } });
 
     assert.strictEqual(payload.attribution.cookies.fbc, 'fb.1.1754006400000.FB-CLICK');
-    assert.strictEqual(Object.hasOwn(storage.attribution, 'cookies'), false, 'a stale cookie in storage would match the wrong click on the next checkout');
+    assert.strictEqual(Object.hasOwn(stored, 'cookies'), false, 'a stale cookie in storage would match the wrong click on the next checkout');
   });
 
   test('platform cookies: a checkout with no stored attribution still sends what the jar holds', async () => {
-    const { payload } = await createIntent({ cookie: '_ttp=TTP-COOKIE', attribution: {} });
+    const { payload } = await createIntent({ cookies: { _ttp: 'TTP-COOKIE' }, attribution: {} });
 
     assert.deepStrictEqual(payload.attribution, { cookies: { ttp: 'TTP-COOKIE' } });
   });

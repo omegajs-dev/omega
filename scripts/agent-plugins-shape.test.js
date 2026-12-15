@@ -1,6 +1,6 @@
 /**
  * The shape hook (PreToolUse Write|Edit): the mirrored-suite-shape guard.
- * Run: node --test scripts/agent-plugins-shape.test.js
+ * Run: npm test -- scripts/agent-plugins-shape.test.js
  */
 const assert = require('node:assert/strict');
 const { describe, test, run, describeRun } = require('@omega.js/devkit/test');

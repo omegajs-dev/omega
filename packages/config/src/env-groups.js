@@ -53,7 +53,7 @@ const ENV_GROUPS = [
   },
   {
     id: 'extension-stores',
-    comment: 'Extension store API credentials (extension target: Chrome Web Store, Firefox Add-ons, Edge Add-ons); each store\'s own listing id is config, targets.<name>.listings.<browser>.id',
+    comment: 'Extension store API credentials (extension target: Chrome Web Store, Firefox Add-ons, Edge Add-ons); each store\'s own listing id is config, targets.<name>.listings.<browser>.id, and so is Chrome\'s publisher ID, targets.<name>.listings.chrome.publisher',
   },
   { id: 'fontawesome', comment: 'Font Awesome Pro (icons): path to the local Pro package dir' },
   { id: 'backend-services', comment: 'Backend service keys (composed into targets/backend/dist/.env by the env composer)' },

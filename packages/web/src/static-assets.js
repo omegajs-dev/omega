@@ -19,10 +19,8 @@ const {
 } = require('@omega.js/config');
 const { PATHS } = require('./paths.js');
 
-// The ASSET PIPELINE owns these src/assets children — it reads them as layer
-// roots (assets.js) and writes its own dist/assets/<lane> from the layered
-// union: content-hashed js/css bundles, and fonts pruned to the faces some
-// emitted stylesheet references. The static phase runs after it, so a verbatim
+// The ASSET PIPELINE owns these src/assets children and writes its own
+// dist/assets/<lane> (assets.js). The static phase runs after it, so a verbatim
 // copy would drop unbundled sources beside the bundles and undo the font prune.
 const PIPELINE_LANES = new Set(['js', 'css', 'fonts']);
 
@@ -87,11 +85,9 @@ async function resolveStaticDirs(options) {
 
   entries.push(...await deriveBrandImages(options));
 
-  // images/ stays its OWN entry (imagemin and the favicon probe both address
-  // that destination by name); everything else the consumer keeps under
-  // src/assets rides beside it, one entry per child, in a stable order.
-  // Hidden entries never ride: the widened lane listed .DS_Store & co. as
-  // content and shipped Finder noise to dist.
+  // images/ stays its OWN entry (imagemin and the favicon probe both address that
+  // destination by name); every other src/assets child rides beside it, in a
+  // stable order. Hidden entries never ride, or .DS_Store would ship to dist.
   entries.push({ src: path.join(options.assetsDir, 'images'), dest: 'assets/images' });
   for (const name of (jetpack.list(options.assetsDir) || []).sort()) {
     if (name.startsWith('.') || name === 'images' || PIPELINE_LANES.has(name)) continue;

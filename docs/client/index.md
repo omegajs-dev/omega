@@ -171,8 +171,8 @@ One forced token refresh at a moment of doubt, and nothing else ([#798](https://
 |---|---|---|
 | `signed-out` | no `currentUser` | nothing; a probe on a signed-out client is a no-op |
 | `alive` | the refresh succeeded | nothing |
-| `gone` | a DEFINITE `auth/*` verdict, meaning any `auth/*` code that is not one of the three transient ones below (`auth/user-token-expired`, `auth/user-disabled`, `auth/user-not-found`, `auth/invalid-refresh-token`, …) | `signOut()`, whose `onAuthStateChanged` emission drives each surface's own policy listener |
-| `unknown` | the three TRANSIENT codes (`auth/network-request-failed`, `auth/too-many-requests`, `auth/internal-error`), or an error carrying no auth code | keeps the user: a bad connection, a throttle and a failing Auth server are no verdict on the session, and neither is the "Backend starting" window |
+| `gone` | one of the three codes that ARE a verdict: `auth/user-token-expired` (expired, revoked, or the account deleted), `auth/user-disabled`, `auth/invalid-refresh-token` | `signOut()`, whose `onAuthStateChanged` emission drives each surface's own policy listener |
+| `unknown` | every other error, with an auth code or none | keeps the user: a bad connection, a throttle and a failing Auth server are no verdict on the session, and neither is the "Backend starting" window. The SDK makes a code of whatever text a server fault sends (`auth/the-service-is-currently-unavailable.`), so the verdicts are named and never the faults |
 
 **Three moments, no timer.** The tab coming back into view (`visibilitychange` to visible) and the network coming back (`online`) are wired once per instance beside the auth state listener, guarded for a host with no `document` (the extension's background service worker). The third is a 401 on an authenticated `omega.request()`: the request layer calls its optional `onUnauthorized` dep WITHOUT awaiting it and throws the caller's error unchanged, so nothing waits on a token refresh and a failed probe is never the request's failure. Probes coalesce, one in flight per Auth instance, because focus, online and a 401 arrive together all the time and are all asking the same question. A periodic ping would be a request per open tab for nothing; page load and the hourly refresh stay Firebase's own.
 
@@ -227,7 +227,7 @@ Deep references live in `docs/client/`, beside this guide. Treat docs as a first
 - [docs/client/modules.md](modules.md): full module quick reference (Storage, Auth + `auth.user` + one state per auth change, Bindings, Firestore, Notifications, ServiceWorker, Sentry, DOM, Utilities)
 - [docs/client/bindings.md](bindings.md) — `data-omega-bind` deep reference: actions, comma syntax, condition operators, state paths, skeleton loaders, root-key update filtering
 - [docs/client/build-system.md](build-system.md) — `prepare-package` ES5 transpile, build commands, package exports
-- [docs/client/testing.md](testing.md): the suites on the kit's runner, the `setup.js` browser globals each suite requires, the shared-instance helpers, running one file
+- [docs/client/testing.md](testing.md): the suites on the kit's runner, running one file. A case that touches the browser runs in a real Chrome page of its own, through `casePage` from `test/lib/door.js`, which hands it the real client as `omega` ([docs/shared/testing.md § A page case](../shared/testing.md#a-page-case))
 - [docs/client/cdp-debugging.md](cdp-debugging.md) — driving a live browser (per-session isolated Chrome via the `chrome-devtools` MCP) to verify @omega.js/client inside a consuming site
 - [docs/client/common-tasks.md](common-tasks.md) — adding a utility, adding a module, modifying config defaults, payment config (OMEGA SSOT shape), adding a binding action
 - [docs/client/dependencies.md](dependencies.md) — dependencies table + important notes (no TypeScript, prefer fs-jetpack, no backwards-compat requirement, etc.)

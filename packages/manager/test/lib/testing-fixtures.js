@@ -1,7 +1,8 @@
 /**
- * Fixtures for the testing service's suites: staged brand roots and targets,
- * recording fetch/exec fakes keyed by URL and command, and runService, which
- * drives the real service through the same injection seam runManage exposes.
+ * Fixtures for the testing service's suites: staged brand roots and targets, a
+ * recording exec fake keyed by command (npm and gh reach the network), and
+ * runService, which drives the real service through the options runManage hands
+ * on. The live addresses are live-site.js's.
  */
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -75,36 +76,6 @@ function stageBackendTarget(root, { installed = '5.9.0' } = {}) {
 }
 
 /**
- * Recording fetch fake keyed by URL. Spec per URL: { status, body? } (body
- * absent → json() throws like a non-JSON response), an Error (network
- * failure, reusable), or an array of those consumed one per call.
- */
-function fakeFetch(responses = {}) {
-  const calls = [];
-  const fn = async (url) => {
-    calls.push(url);
-    if (!(url in responses)) {
-      throw new Error(`fakeFetch: unexpected fetch ${url}`);
-    }
-    let spec = responses[url];
-    if (Array.isArray(spec)) {
-      if (spec.length === 0) throw new Error(`fakeFetch: exhausted responses for ${url}`);
-      spec = spec.shift();
-    }
-    if (spec instanceof Error) throw spec;
-    return {
-      status: spec.status,
-      json: async () => {
-        if (!('body' in spec)) throw new Error('no body');
-        return structuredClone(spec.body);
-      },
-    };
-  };
-  fn.calls = calls;
-  return fn;
-}
-
-/**
  * Recording exec fake keyed by exact command. Spec: stdout string or an
  * Error to throw. Records [command, cwd|null]. Unconfigured commands throw,
  * and checks that swallow exec errors (git, gh, npm view) dim out by design.
@@ -131,7 +102,7 @@ async function runService(config, { root, targets, fetch, exec, options = {} }) 
     brandConfig: config,
     targets,
     operations: OPERATIONS.testing,
-    options: { fetch, exec, retryDelayMs: 0, ...options },
+    options: { fetch, exec, ...options },
     serviceData: {},
   });
 }
@@ -144,7 +115,6 @@ module.exports = {
   brandConfig,
   stageWebTarget,
   stageBackendTarget,
-  fakeFetch,
   fakeExec,
   runService,
 };

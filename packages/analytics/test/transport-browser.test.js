@@ -77,10 +77,8 @@ describe('transport-browser', () => {
 
   test('a mapping that names a pixel METHOD calls it instead of ttq.track', (t) => {
     // TikTok documents its page view as the SDK-managed `ttq.page()`, and
-    // `ttq.track('Pageview')` appears nowhere in that surface — sending one would
+    // `ttq.track('Pageview')` appears nowhere in that surface: sending one would
     // risk a Pageview metric that silently reads zero.
-    // So the catalog
-    // names the method and the transport calls exactly that.
     clearGlobals();
     t.after(clearGlobals);
 

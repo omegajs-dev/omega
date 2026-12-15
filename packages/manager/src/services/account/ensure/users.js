@@ -1,16 +1,10 @@
 /**
- * Ensure the configured admin accounts exist in Firebase Auth with the
- * resolved passwords (env var → owner hook → seed derivation, see
- * lib/resolve-password.js), carry roles.admin + the highest plan on their
- * Firestore user doc, and — the audit — that NO other user holds
- * roles.admin. Unauthorized admins fail the service.
+ * Ensure the configured admin accounts exist in Firebase Auth with the resolved
+ * passwords (lib/resolve-password.js) and carry roles.admin + the highest plan.
+ * Then the audit: ANY other user holding roles.admin fails the service.
  *
- * Per entry:
- *   account: true  → create if missing (then POST /user/signup to complete
- *                    the flow), else converge the password; admin role +
- *                    plan on the user doc; marketing sync when flagged
- *   marketing: true (only) → push the contact to marketing providers when
- *                    the auth user exists, skip quietly when not
+ * An entry with `account: true` is created or converged; one with `marketing`
+ * alone only syncs the contact, and skips quietly when no auth user exists.
  */
 const chalk = require('chalk').default;
 

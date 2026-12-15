@@ -13,12 +13,9 @@ const logger = require('../../build.js').logger('sign-events');
 // (`OMEGA_RUNNER_HOME`, else on Windows `%LOCALAPPDATA%\omega-runner`, the one file every
 // signing job on the box writes and `runner monitor` reads with no args); the CI runner's
 // tools directory; else `logs/signing.log` beside dev.log. `home` is null off the second step.
-function resolveLogPath(env, platform) {
-  env      = env || process.env;
-  platform = platform || process.platform;
-
+function resolveLogPath({ env = process.env } = {}) {
   if (env.OMEGA_SIGN_LOG) return { file: env.OMEGA_SIGN_LOG, home: null };
-  const home = runnerEnv.boxRunnerHome(env, platform);
+  const home = runnerEnv.boxRunnerHome({ env });
   if (home) return { file: path.join(home, 'omega-signing.log'), home };
   const ciRoot = env.RUNNER_TOOLSDIRECTORY
     || env.RUNNER_WORKSPACE
@@ -29,13 +26,23 @@ function resolveLogPath(env, platform) {
   return { file: path.join(process.cwd(), 'logs', 'signing.log'), home: null };
 }
 
-const { file: logPath, home: logHome } = resolveLogPath();
-// The rule sign-windows' runner.log tee follows: a test run pointed at a runner home
-// that is not a scratch writes nowhere, since that file is the box's own record.
-const writesLog = !logHome || runnerEnv.isTestSafeRunnerHome(logHome);
+// The path the monitor reads, written or not.
+function getLogPath({ env } = {}) {
+  return resolveLogPath({ env }).file;
+}
 
-function emit(event, data) {
-  if (!writesLog) return;
+// The path `emit` writes, or null. The rule sign-windows' runner.log tee follows: a test
+// run pointed at a runner home that is not a scratch writes nowhere, since that file is
+// the box's own record.
+function writtenLogPath({ env } = {}) {
+  const { file, home } = resolveLogPath({ env });
+  return !home || runnerEnv.isTestSafeRunnerHome(home) ? file : null;
+}
+
+// `data` is written as it is, so a caller never puts its env object in it.
+function emit(event, data, { env } = {}) {
+  const logPath = writtenLogPath({ env });
+  if (!logPath) return;
   const line = `${JSON.stringify({
     ts:    new Date().toISOString(),
     pid:   process.pid,
@@ -56,9 +63,8 @@ function emit(event, data) {
 }
 
 module.exports = {
-  // The path the monitor reads, written or not; `writtenLogPath` is null when emit writes nothing.
-  getLogPath: () => logPath,
-  writtenLogPath: () => (writesLog ? logPath : null),
+  getLogPath,
+  writtenLogPath,
   emit,
   resolveLogPath,
 };

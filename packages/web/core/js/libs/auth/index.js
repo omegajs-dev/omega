@@ -1,16 +1,7 @@
-// Auth pages orchestrator — required by /signin, /signup, and /reset (the
-// logic is mostly shared). Boot order matters and is the whole job of this
-// file; the flows live in focused modules:
-//
-//   forms.js           FormManager wiring, validation, consent UI
-//   email.js           email/password signin, signup, reset
-//   oauth.js           provider popup/redirect flows + accidental-signup reversal
-//   session-params.js  ?authSignout / ?authCustomToken / ?authPrivateKey / returnUrl / subdomain policy
-//   errors.js          Firebase error translation (pure)
-//   tracking.js        GA4/FB/TikTok auth events
-//
-// The password eye is NOT wired here any more: it is a click trigger on the
-// shared registry (#16), registered once by the global module.
+// Auth pages orchestrator, required by /signin, /signup, and /reset. Boot order
+// matters and is the whole job of this file; the flows live in the modules beside
+// it. The password eye is NOT wired here: it is a click trigger on the shared
+// registry, registered once by the global module.
 
 // Libraries
 import omega from '@omega.js/web/runtime';
@@ -108,12 +99,9 @@ export default function () {
   });
 
   /* @dev-only:start */
-  /**
-   * The palette's OAuth section: rehearse a returning provider redirect without
-   * leaving for a provider. A URL param and a navigation to apply it, because
-   * handleRedirectResult reads it once, on page init — the same reason the
-   * checkout's controls navigate.
-   */
+  // The palette's OAuth section: rehearse a returning provider redirect without
+  // leaving for a provider. It sets a URL param and navigates, because
+  // handleRedirectResult reads it once, on page init.
   function buildOauthDevSection(doc) {
     const SIMULATE_PARAM = '_dev_simulateRedirect';
 

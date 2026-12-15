@@ -16,34 +16,17 @@ const { describe, test, mkTmp } = require('@omega.js/extension/test');
 const { ENV_FILE } = require('../../../dist/vendor/devkit/env-file.js');
 const { sectionMarkers } = require('../../../dist/vendor/devkit/merge-line-files.js');
 
-const SRC = path.join(__dirname, '..', '..', '..', 'dist');
+const { SRC, inProject } = require('../../../dist/test/utils/package-project.js');
+
 // The consumer Node the scaffold pins: .nvmrc and the composed workflow render it.
 const NODE_RUNTIME = JSON.parse(fs.readFileSync(path.join(SRC, '..', 'package.json'), 'utf8')).omega.nodeRuntime;
 
-// The defaults task reads the consumer config from cwd at REQUIRE time, so a
-// case that needs a REAL brand config stages one, chdirs in, and requires the
-// task fresh: the same model as build/bundle/package.test.js's inProject().
-function scaffoldWithBrand(brand) {
+// The defaults task reads the consumer config from cwd at REQUIRE time, so a case
+// that needs a REAL brand config stages one and loads the task fresh inside it.
+async function scaffoldWithBrand(brand) {
   const tmp = mkTmp('extension-defaults-brand-');
   jetpack.write(path.join(tmp, 'config', 'omega.json5'), `${JSON.stringify({ brand, targets: { extension: { type: 'extension' } } }, null, 2)}\n`);
-
-  // The process has one cwd and the task takes no root in its place: borrow it, hand it back.
-  const oldCwd = process.cwd();
-  const flush = () => {
-    for (const key of Object.keys(require.cache)) {
-      if (key.startsWith(SRC + path.sep)) delete require.cache[key];
-    }
-  };
-
-  flush();
-  try {
-    process.chdir(tmp);
-    require(path.join(SRC, 'gulp', 'tasks', 'defaults.js')).scaffoldDefaults({ outputDir: tmp });
-  } finally {
-    process.chdir(oldCwd);
-    flush();
-  }
-
+  await inProject(tmp, (task) => task.scaffoldDefaults({ outputDir: tmp }), 'gulp/tasks/defaults.js');
   return tmp;
 }
 
@@ -272,29 +255,29 @@ describe('defaults scaffold (devkit engine)', () => {
     assert.strictEqual(jetpack.exists(path.join(tmp, '.github', 'workflows', 'publish.yml')), 'file');
   });
 
-  test('appDescription seeds from brand.description when it fits the store cap', () => {
+  test('appDescription seeds from brand.description when it fits the store cap', async () => {
     // A description with an apostrophe: the seed is a single-quoted JSON5
     // string, so an unescaped one would make the scaffolded file unparseable
     const description = `Save what you find \\u2014 the world's tidiest clipper.`;
-    const tmp = scaffoldWithBrand({ id: 'acme', name: 'Acme', description });
+    const tmp = await scaffoldWithBrand({ id: 'acme', name: 'Acme', description });
 
     assert.strictEqual(readAppDescription(tmp), description);
   });
 
-  test('appDescription falls back to the official-extension phrasing over the cap, or with no description', () => {
+  test('appDescription falls back to the official-extension phrasing over the cap, or with no description', async () => {
     const tooLong = `${'x'.repeat(201)}`;
-    const overCap = scaffoldWithBrand({ id: 'acme', name: 'Acme', description: tooLong });
-    const none    = scaffoldWithBrand({ id: 'acme', name: 'Acme' });
+    const overCap = await scaffoldWithBrand({ id: 'acme', name: 'Acme', description: tooLong });
+    const none    = await scaffoldWithBrand({ id: 'acme', name: 'Acme' });
 
     assert.strictEqual(readAppDescription(overCap), 'The official Acme browser extension.');
     assert.strictEqual(readAppDescription(none), 'The official Acme browser extension.');
   });
 
-  test('every seeded message escapes the brand name: an apostrophe keeps the file parseable', () => {
+  test('every seeded message escapes the brand name: an apostrophe keeps the file parseable', async () => {
     // appName/appNameShort/btnTooltip render `[ site.brand.name ]` into the same
     // single-quoted JSON5 as the description, so each is escaped too.
     const name = `Ian's Clipper`;
-    const messages = readMessages(scaffoldWithBrand({ id: 'acme', name }));
+    const messages = readMessages(await scaffoldWithBrand({ id: 'acme', name }));
 
     assert.strictEqual(messages.appName.message, name);
     assert.strictEqual(messages.appNameShort.message, name);

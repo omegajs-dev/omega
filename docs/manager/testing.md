@@ -20,8 +20,18 @@ drill-down works unchanged.
 ## Config
 
 No config of its own; it reads the brand's targets, `repo.owner`, and
-`cloud.shared`. Injection seams for the network-free tests ride `options` (`fetch`, `exec`,
-`retryDelayMs`).
+`cloud.shared`.
+
+## How the manager's own suites run
+
+- No case of the service's suites leaves the machine. Two things come in through `options`, since what they reach is live ([Allowed stand-ins](../shared/testing.md#allowed-stand-ins)):
+  - `fetch` takes the brand's own addresses to a real local HTTP server (`test/lib/live-site.js`). A network failure there is a really dropped connection, and the retries wait their real time;
+  - `exec` stands in for `npm view`, `gh` and `git`.
+- **The services that keep records in Firebase run on real emulators.** Chat, forms, email, server, directory, the brand account, the image pipeline's MrLogo case and the migrations each boot Firestore and Auth once per suite file (`startEmulator` from `@omega.js/devkit/test/firebase-emulator`).
+  - Every case takes a Firebase project of its own there (`test/lib/emulator-projects.js`), and production's own clients run from a service account file on.
+  - Google's token exchange has no emulator, so the helper answers it.
+  - On a machine with no firebase CLI or JVM those cases skip, naming the missing tool.
+- **Which stand-in for a signed-in tool**: `test/lib/fake-gh.js` and `fake-claude.js` where the code reads one account or machine over several commands, and devkit's `recordTools` ([devkit/index.md](../devkit/index.md#test-modules-srctest)) where the case sets single commands' answers or checks the words, env or stdin each was sent.
 
 ## Gotchas
 

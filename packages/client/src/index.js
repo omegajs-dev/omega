@@ -58,7 +58,7 @@ class Omega {
   /**
    * @param {Document|null} [doc] - the page this instance runs on; none in a worker
    */
-  constructor(doc = typeof document !== 'undefined' ? document : null) {
+  constructor(doc = domUtils.pageDocument()) {
     this.doc = doc;
 
     // Configuration from init()
@@ -149,31 +149,19 @@ class Omega {
         this.sentry.schedule(this.config.sentry.config);
       }
 
-      // Initialize Firebase if a config blob is present (presence-driven — matches @omega.js/backend
-      // convention). Reads `cloud.config` (the omega.json5 canonical shape — desktop passes its
-      // resolved config through) and falls back to nested `firebase.app.config` (the web/extension
-      // bridge contract shape).
-      // Initialize Firebase only when the resolved config can actually boot the
-      // SDK — apiKey is mandatory (init without one crashes with auth/invalid-api-key).
-      // Configs carrying only projectId still resolve for getFunctionsUrl derivation.
+      // Initialize Firebase only when the resolved config can boot the SDK: without
+      // an apiKey it crashes with auth/invalid-api-key. A config carrying only a
+      // projectId still resolves, for the getFunctionsUrl derivation.
       if (this._resolveFirebaseConfig()?.apiKey) {
         await this._initializeFirebase();
       } else {
         firebaseLogger.log('Skipped: config has no apiKey (Firebase-less site or empty framework merge blob)');
       }
 
-      // Initialize Analytics when the google provider is configured
-      // (canonical shape: analytics.providers.google.{id,secret} — C4 cp106a;
-      // projectId feeds the cross-surface uuidv5 identity namespace)
-      // Web is the exception: its transport is the page's own gtag, so there
-      // is no id or secret to require here (#159): the api_secret must never
-      // reach a page at all.
-      // Desktop's renderer is the other exception: it never sends at all
-      // ([#411](https://github.com/Omega-JS-Stack/omega/issues/411)). When the
-      // host injected an analytics bridge, every event forwards over IPC to the
-      // main process, whose sender owns the one device id, the one session id
-      // and the real engagement time — so a bridged renderer initializes with
-      // no id and no secret of its own.
+      // Initialize Analytics when the google provider has an id and a secret. Two
+      // surfaces need neither: web sends through the page's own gtag, and its
+      // api_secret must NEVER reach a page; a bridged desktop renderer never sends,
+      // it forwards every event to the main process.
       const googleAnalytics = this.config.analytics?.providers?.google;
       const isWebRuntime = this.utilities.getRuntime() === 'web';
       const analyticsBridge = this._resolveAnalyticsBridge();
@@ -188,16 +176,10 @@ class Omega {
         analyticsLogger.log('Skipped: missing analytics.providers.google id or secret');
       }
 
-      // Initialize service worker if enabled — dev included (push/caching are
-      // testable locally). Registering at the page's scope ('/', or the base
-      // path the site is mounted under — #360) REPLACES whatever worker last
-      // claimed it (a different project on the same localhost port), and the
-      // worker itself evicts foreign caches on boot. When a
-      // project explicitly disables the SW, sweep the origin clean instead so
-      // a previous project's worker can't keep serving its stale caches.
-      // Only http(s) origins are eligible: file:// (desktop) and
-      // chrome-extension:// (extension) pages ship the API but cannot host a
-      // page-scope worker, so they skip the branch entirely — no register, no sweep.
+      // Registering REPLACES whatever worker last claimed this scope (another
+      // project on the same localhost port). A project that disables the worker
+      // sweeps the origin instead, or the old worker keeps serving stale caches.
+      // file:// and chrome-extension:// pages cannot host a page-scope worker.
       const originProtocol = window.location?.protocol;
 
       if (originProtocol === 'http:' || originProtocol === 'https:') {
@@ -229,9 +211,6 @@ class Omega {
         this._initializeChatsy();
       }
 
-      // Old IE force polyfill
-      // await this._loadPolyfillsIfNeeded();
-
       // Initialize local device-stats tracking (installed/session/version)
       await this.device.initialize();
 
@@ -257,11 +236,9 @@ class Omega {
     // Default configuration structure
     const defaults = {
       runtime: null, // Auto-detect if not provided (web, browser-extension, electron, node)
-      // NO `environment` default (#817). It used to default to 'production'
-      // here, which is a fourth surface quietly deciding the answer: a page
-      // whose build forgot to bake the fact read as production and talked to
-      // the LIVE stack. The fact is baked by every OMEGA build, so its absence
-      // is a broken artifact, and getEnvironment() says so by name.
+      // NO `environment` default, on purpose: every OMEGA build bakes the fact, so
+      // its absence is a broken artifact and getEnvironment() says so by name. A
+      // 'production' default would let such a page talk to the LIVE stack.
       buildTime: Date.now(),
       brand: {
         id: 'brand',
@@ -301,11 +278,9 @@ class Omega {
           }
         }
       },
-      // Consent (#383) — the region-gated banner. The palette/theme keys the
-      // old `cookieConsent` blob carried are gone: the panel paints itself from
-      // the --omega-* token sheet, which is the only way it is correct in both
-      // color modes. `type` is gone too — the visitor's timezone decides opt-in
-      // vs opt-out, never a config key.
+      // Consent: the region-gated banner. No palette key: the panel paints itself
+      // from the --omega-* tokens, the only way it is right in both color modes.
+      // No opt-in or opt-out key: the visitor's timezone decides.
       consent: {
         enabled: true,
         config: {
@@ -449,24 +424,12 @@ class Omega {
   }
 
   /**
-   * The ONE bridge from omega.json5's CANONICAL shape to this contract
-   * ([#894](https://github.com/Omega-JS-Stack/omega/issues/894)).
+   * The ONE bridge from omega.json5's shape to this contract, so no surface maps
+   * its own config (docs/client/index.md):
+   * - `client` IS this contract's top level (auth, consent, exitPopup, ...).
+   * - A DSN at `monitoring.providers.sentry` IS the reporting switch, and it
+   *   outranks a `client.sentry` blob.
    *
-   * Every surface hands over the same browser-safe subset of its resolved
-   * config now (`OMEGA_BUILD_JSON.config`, @omega.js/config's clientConfig),
-   * so the two mappings that used to be copied into web's engine.js, web's
-   * foot.html and the extension's bundle task live here instead:
-   *
-   *   `client`                       the settings blob's home in omega.json5 IS
-   *                                  this contract's top level (auth, consent,
-   *                                  exitPopup, serviceWorker, env, …)
-   *   `monitoring.providers.sentry`  the one error-reporting home (#425): a DSN
-   *                                  there IS the switch, and it outranks a
-   *                                  legacy `client.sentry` blob (#485 part 3),
-   *                                  which still reports until a brand migrates
-   *
-   * `cloud.config` needs no bridge: _resolveFirebaseConfig() reads the
-   * canonical home first already.
    * @param {object} configuration - the resolved subset a surface baked.
    * @returns {object} the same facts in this contract's shape.
    */
@@ -524,19 +487,10 @@ class Omega {
     $html.dataset.device = this.utilities.getDevice();
   }
 
-  // Resolve the desktop renderer's analytics bridge — the ONE seam that turns
-  // this client into a forwarder instead of a sender
-  // ([#411](https://github.com/Omega-JS-Stack/omega/issues/411)).
-  //
-  // INJECTED by the host, never sniffed off a global: @omega.js/desktop's
-  // renderer passes its preload's analytics surface as `config.analyticsBridge`
-  // when it boots this client. A page that merely happens to carry a
-  // `window.desktop` can never bridge a brand's analytics into a void, and web
-  // and the extension inject nothing, so they keep every path they have today.
-  //
-  // An injected value with no `event()` is a broken host, not a runtime
-  // condition — it raises rather than quietly falling back to a sender the
-  // desktop app must not have.
+  // The desktop renderer's analytics bridge, which turns this client into a
+  // forwarder. INJECTED by the host, never sniffed off a global: a page that
+  // happens to carry a `window.desktop` would lose its brand's events. One with
+  // no `event()` is a broken host, so it raises.
   _resolveAnalyticsBridge() {
     const bridge = this.config?.analyticsBridge;
 
@@ -551,12 +505,10 @@ class Omega {
     return bridge;
   }
 
-  // Resolve the Firebase web SDK config blob. `cloud.config` first (canonical
-  // omega.json5 role shape — desktop passes its resolved config through), then nested
-  // `firebase.app.config` (the web/extension bridge contract shape).
-  // A blob only counts when at least one value is non-empty — framework config merges
-  // can inject all-empty-string blobs into Firebase-less sites,
-  // and those must resolve to null (no init, no URL derivation).
+  // The Firebase web SDK config blob: `cloud.config` (omega.json5's home) first,
+  // then the nested `firebase.app.config`. A blob counts only when a value is
+  // non-empty: a config merge can hand a Firebase-less site all empty strings,
+  // which must resolve to null (no init, no URL derivation).
   _resolveFirebaseConfig() {
     const hasValues = (blob) => !!blob
       && typeof blob === 'object'
@@ -641,14 +593,10 @@ class Omega {
       }
     });
 
-    // The moments of doubt ([#798](https://github.com/Omega-JS-Stack/omega/issues/798)).
-    // Firebase asks the Auth server about the persisted session on page load
-    // and at the hourly refresh and never again, so a revoked, disabled or
-    // deleted account (or a dev backend whose emulator restarted) keeps this
-    // tab signed in until a reload. The tab coming back into view and the
-    // network coming back are the two free moments to re-ask; the third is a
-    // 401 (wired as the request layer's onUnauthorized dep). No timer: a
-    // periodic ping would be a request per open tab for nothing.
+    // Firebase checks the saved session only at page load and the hourly refresh,
+    // so a revoked account would keep this tab signed in until a reload. Re-ask
+    // when the tab or the network comes back; a 401 is the third moment
+    // (onUnauthorized). No timer: it would cost a request per open tab.
     if (!this._sessionProbeMomentsWired) {
       this._sessionProbeMomentsWired = true;
 
@@ -684,12 +632,9 @@ class Omega {
     return loadOnce(this, '_messagingLoad', loadMessaging);
   }
 
-  // The environment surface (#817): ONE implementation, shared with every other
-  // OMEGA target, reading ONE input. In this runtime that input is
-  // `this.config.environment`, the build fact the page's OMEGA_BUILD_JSON
-  // carries; a config without it throws by name rather than quietly reading as
-  // "not development". The three checks DERIVE from getEnvironment(), so they
-  // can never disagree with it, and isProduction() is a real positive check.
+  // The environment surface, the one implementation every OMEGA target shares. Its
+  // input here is `this.config.environment`, the fact the build baked; a config
+  // without it throws by name.
   getEnvironment() {
     return getEnvironment.call(this);
   }
@@ -706,15 +651,10 @@ class Omega {
     return isTesting.call(this);
   }
 
-  // Whether this page talks to a LOCAL stack: the emulators, and the API on the
-  // hosting or https port. Development always (a dev build always carries the
-  // resolved map, and a key nobody resolved throws by name). A testing run only
-  // when it was HANDED a dev port map: the desktop boot lane and the extension's
-  // emulator run bake one, and their renderers answer the running word (#925),
-  // while a testing page with no map (a unit lane, a static build under a
-  // driver) has no local stack to reach and stays live, as it always did.
-  // Production never. The `environment` argument lets the url getters honor
-  // the word a caller passed ahead of the running one.
+  // Whether this page talks to a LOCAL stack. Development always, production
+  // never, and testing only when it was HANDED a dev port map: a testing page
+  // with none (a unit lane, a static build under a driver) has no local stack to
+  // reach and stays live. `environment` outranks the running word.
   _localStack(environment) {
     const env = environment || this.getEnvironment();
 
@@ -724,16 +664,10 @@ class Omega {
     return Object.keys(this._providedDevPorts()).length > 0;
   }
 
-  // The dev port map a page was GIVEN (N7), and the only one there is (#834):
-  // two channels, and the BAKED CHROME WINS: `config.dev.ports` is written by
-  // `omega dev` at render time, so it is the live map of the stack this page
-  // was served by. `window.__OMEGA_DEV_PORTS__` is a driver-injected fallback
-  // for pages whose chrome carries nothing — a statically built site the
-  // devkit e2e harness serves, say — and it must not be able to OVERRIDE the
-  // real channel, or a green suite proves only the side channel
-  // ([#300](https://github.com/Omega-JS-Stack/omega/issues/300)). Presence of
-  // a key means a RESOLVED fact about a live stack; absence used to mean
-  // "assume the classics", and now means the build is broken.
+  // The dev port map a page was GIVEN. `config.dev.ports`, baked by `omega dev`,
+  // WINS over `window.__OMEGA_DEV_PORTS__`, a test driver's fallback for a page
+  // that carries none: an override there would make a green suite prove only the
+  // side channel. A missing key is a broken build, never a classic port.
   _providedDevPorts() {
     return {
       ...(typeof window !== 'undefined' && window.__OMEGA_DEV_PORTS__ || {}),
@@ -752,13 +686,9 @@ class Omega {
     return requiredPort(this._providedDevPorts(), name, DEV_FACT_WRITER);
   }
 
-  // Where the dev WEBSITE answers — the one shared answer for every surface
-  // that links to it in dev (#262). A resolved fact when the stack published
-  // one: `omega dev` puts its origin in the same `dev` map as the ports, and
-  // web reads it from the page chrome while desktop/extension read it from
-  // their build-time bake of that same map. Protocol is part of the fact —
-  // the dev server fronts its public port with the mkcert proxy by default,
-  // so a port alone would still be a guess about the scheme.
+  // Where the dev WEBSITE answers, for every surface that links to it in dev. An
+  // origin, not a port: the dev server fronts its public port with an https
+  // proxy by default, so a port alone would leave the scheme a guess.
   getDevWebsiteOrigin() {
     const provided = this.config.dev?.origin;
 
@@ -772,15 +702,10 @@ class Omega {
     return provided;
   }
 
-  // Where the auth emulator answers FROM THE BROWSER'S POINT OF VIEW (#156).
-  // A surface whose dev server proxies the emulator under its own origin says
-  // so with `dev.authEmulatorProxy` — and then the emulator URL must be that
-  // origin, so the OAuth handler and the SDK's helper iframe are first-party
-  // and the redirect credential survives storage partitioning. Every other
-  // surface (desktop, extension, a page with no proxy) keeps talking straight
-  // to the emulator's own port.
-  // Origin only, never a path: connectAuthEmulator() discards any path on the
-  // URL it is handed, so the proxy has to be mounted at the site root.
+  // Where the auth emulator answers for the BROWSER. With `dev.authEmulatorProxy`
+  // it is the page's own origin, so the OAuth handler is first-party and the
+  // redirect credential survives storage partitioning. Origin only:
+  // connectAuthEmulator() drops any path, so the proxy mounts at the site root.
   _authEmulatorUrl() {
     if (this.config.dev?.authEmulatorProxy && typeof window !== 'undefined' && window.location?.origin) {
       return window.location.origin;
@@ -844,12 +769,10 @@ class Omega {
       const currentUrlObject = new URL(window.location.href);
       const decoded = decodeURIComponent(url);
 
-      // Path-relative values ('/pricing') resolve against the page origin so they
-      // reach the checks below as an absolute URL instead of throwing and falling
-      // back to the policy default. Only a leading '/' counts: anything else must
-      // parse as an absolute URL on its own, so garbage ('not-a-url') still fails.
-      // A protocol-relative value ('//evil.com') resolves to its own host and is
-      // then rejected by the same-host check, exactly like the absolute form.
+      // A path ('/pricing') resolves against the page origin. Anything without a
+      // leading '/' must parse as an absolute URL on its own, so garbage still
+      // fails. A protocol-relative '//evil.com' resolves to its own host, which
+      // the same-host check below rejects.
       const returnUrlObject = decoded.startsWith('/')
         ? new URL(decoded, currentUrlObject.origin)
         : new URL(decoded);
@@ -911,30 +834,6 @@ class Omega {
     }, this.config.refreshNewVersion.config.interval);
   }
 
-
-  // async _loadPolyfillsIfNeeded() {
-  //   // Check if polyfills are needed by testing for ES6 features
-  //   const featuresPass = (
-  //     typeof Symbol !== 'undefined'
-  //   );
-
-  //   // If all features are supported, no polyfills needed
-  //   if (featuresPass) {
-  //     return;
-  //   }
-
-  //   // Load polyfills for older browsers (especially IE)
-  //   try {
-  //     await domUtils.loadScript({
-  //       src: 'https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js?flags=always%2Cgated&features=default%2Ces5%2Ces6%2Ces7%2CPromise.prototype.finally%2C%7Ehtml5-elements%2ClocalStorage%2Cfetch%2CURLSearchParams',
-  //       crossorigin: 'anonymous'
-  //     });
-  //     console.log('Polyfills loaded for older browser');
-  //   } catch (error) {
-  //     console.error('Failed to load polyfills:', error);
-  //     // Continue initialization even if polyfills fail to load
-  //   }
-  // }
 
   async _checkVersion() {
     if (this.isDevelopment()) {

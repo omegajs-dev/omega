@@ -1,39 +1,22 @@
 /**
  * Test: a transition is claimed per order, so concurrent webhooks dispatch it once
  *
- * Transition detection is a DIFF — the user's stored subscription against the
- * unified state the event carries — so it is only correct while one webhook is in
- * flight. Stripe sent `customer.subscription.created` and
- * `invoice.payment_succeeded` one second apart for the same checkout: both runs
- * read `users/{uid}` while it still said `basic` (the first run's write landed 11
- * seconds later), both detected `subscription/new-subscription`, and both
- * dispatched it — two order emails to one customer, two `trial_start` fires.
+ * Detection is a DIFF against the stored subscription, so two events of one checkout can
+ * both detect `new-subscription`. The CLAIM, `payments-orders/{orderId}.transitions.<name>`,
+ * is taken in a transaction and gates the handler, the analytics fire and the marketing
+ * sync, per transition NAME, so the order's later transitions still fire.
  *
- * The fix is a CLAIM on the order, taken in a transaction before the dispatch:
- * `payments-orders/{orderId}.transitions.<name>`. Per order per transition NAME,
- * so the order's own later transitions — a cancellation, a plan change — still
- * fire; only a second run of the SAME transition on the SAME order is suppressed.
- *
- * Plain-node (no emulator, no network), for the reason the atomic-writes and
- * sweep-staleness suites are: the emulator cannot run two triggers for one order
- * interleaved on demand, and this bug only exists in the interleaving. The shared
- * in-memory stand-in models Firestore's real transaction contract — versioned
- * reads, staged writes, and a re-run of the whole block when a read document
- * changed underneath — so the claim is genuinely contended rather than assumed.
- *
- * A claim gates all THREE things the transition drives — the handler, the analytics
- * fire, and the marketing sync — because the live sighting duplicated all three: two
- * order emails, two `trial_start`s (GA4 counted both), two marketing syncs.
- *
- * Each is counted through the runner's own testing-mode seam: `ctx.isTesting()` is
- * true here, so the pipeline logs `… skipped (testing mode)` at exactly the point it
- * would otherwise email a real customer, post a real conversion, or write to a real
- * marketing list. Those lines ARE the three effects, counted.
+ * The real trigger runs over a project of the case's own on the emulator, and the racing
+ * pair is held until both have read the subscriber, then the order the claim is taken on.
+ * Each `… skipped (testing mode)` log line IS one effect that would have gone out, counted.
  */
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const onWrite = loadHandler(require.resolve('../../../../dist/omega/events/firestore/payments-webhooks/on-write.js'));
 const { CLAIM_WINDOW_MS } = require('../../../../dist/omega/events/firestore/payments-webhooks/transitions/index.js');
-const { buildAdmin, CONFIG, subscriptionPayload } = require('../../../lib/_webhook-harness.js');
+const { CONFIG, subscriptionPayload } = require('../../../lib/_webhook-harness.js');
+const { ownFirestore } = require('../../../lib/_own-firestore.js');
+const { ownOmega, ownContext } = require('../../../lib/_own-omega.js');
+const { failWrites, meetAtReads } =require('../../../lib/_firestore-faults.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -97,50 +80,37 @@ function webhookDoc(eventId, eventType, overrides = {}) {
 }
 
 /**
- * Run the real trigger over one or more webhook docs against ONE store — the whole
- * point of this suite, which `runTrigger` cannot serve: it builds a store per call,
- * and two events that never share an order can never contend for its claim.
+ * Run the real trigger over one or more webhook docs at once against ONE project, so they
+ * contend for one claim. `runTrigger` cannot serve here: it opens a project per call.
  *
  * @param {object} options
  * @param {object[]} options.events - The pending webhook docs to process
  * @param {object} options.seed - Extra documents the run starts from
- * @param {boolean} [options.concurrent] - Process them together (the race) or one after the other
- * @param {string|function|null} [options.failPath] - The document path whose write rejects, so a
- *   run can be made to fail AFTER it claimed — the state its own retry has to get past
- * @returns {Promise<{ store: Map, logs: string[], run: function }>} `run` re-enters the trigger
- *   against this same store, which is how a retry of an event is played
+ * @param {function} [options.shouldFail] - The write that fails, to fail a run AFTER it claimed
+ * @returns {Promise<{ store: Map, logs: string[], run: function, own: object }>} `run` re-enters the
+ *   trigger on this same project, which is how a retry is played
  */
-async function runTriggers({ events, seed = {}, concurrent = true, failPath = null }) {
+async function runTriggers({ events, seed = {}, shouldFail = null }) {
   const webhooks = Object.fromEntries(events.map((event) => [`payments-webhooks/${event.id}`, event]));
-  const { admin, store } = buildAdmin({ seed: { ...webhooks, ...seed }, authUids: [UID], failPath: failPath });
+  const own = await ownFirestore({ docs: { ...webhooks, ...seed }, authUids: [UID] });
 
-  const logs = [];
-  const omega = { config: CONFIG, firebase: { admin }, sentry: null };
-  const ctx = {
-    omega,
-    isTesting: () => true,
-    log: (...args) => logs.push(args.join(' ')),
-    warn: (...args) => logs.push(args.join(' ')),
-    error: (...args) => logs.push(args.join(' ')),
-  };
+  if (shouldFail) failWrites(own.admin, shouldFail);
+  // The order is read again by the claim, so the runs meet where one must lose it
+  if (events.length > 1) meetAtReads(own.admin, events.length, [`users/${UID}`, `payments-orders/${ORDER_ID}`]);
+
+  const { ctx, logs } = ownContext(ownOmega({ config: CONFIG, admin: own.admin }));
 
   // The doc the trigger is handed is a point-in-time snapshot, exactly as a real
-  // trigger's `change` is — it stays `pending` even after the run flips the stored doc
+  // trigger's `change` is: it stays `pending` even after the run flips the stored doc
   const run = (event) => onWrite({
     ctx,
     change: { before: { data: () => event }, after: { data: () => event } },
     context: { params: { eventId: event.id } },
   });
 
-  if (concurrent) {
-    await Promise.all(events.map(run));
-  } else {
-    for (const event of events) {
-      await run(event);
-    }
-  }
+  await Promise.all(events.map(run));
 
-  return { store, logs, run };
+  return { store: await own.all(), logs, run, own };
 }
 
 /** How many times the pipeline reached the dispatch point for this transition */
@@ -299,11 +269,11 @@ describe('Payment transitions: one claim per order per transition name gates the
     // is for the webhook doc itself and for a dispute alert.
     const faulty = { writes: true };
 
-    const { store, logs, run } = await runTriggers({
+    const { store, logs, run, own } = await runTriggers({
       events: [webhookDoc(CREATED_EVENT, 'customer.subscription.created')],
       seed: { [`users/${UID}`]: basicUser() },
       // The batch: everything the run writes AFTER it claimed
-      failPath: (path) => faulty.writes && path === `users/${UID}`,
+      shouldFail: (path) => faulty.writes && path === `users/${UID}`,
     });
 
     assert.strictEqual(store.get(`payments-webhooks/${CREATED_EVENT}`).status, 'failed', 'the run failed after it claimed');
@@ -324,8 +294,10 @@ describe('Payment transitions: one claim per order per transition name gates the
     assert.strictEqual(seamCount(retryLogs, 'Payment analytics'), 1, `and tracks once, got: ${retryLogs.join(' | ')}`);
     assert.strictEqual(seamCount(retryLogs, 'Marketing sync'), 1, `and syncs once, got: ${retryLogs.join(' | ')}`);
 
-    assert.strictEqual(store.get(`users/${UID}`).subscription.product.id, 'premium', 'the subscriber ends up on the plan they paid for');
-    assert.strictEqual(store.get(`payments-webhooks/${CREATED_EVENT}`).status, 'completed', 'and the event completes');
-    assert.strictEqual(store.get(`payments-orders/${ORDER_ID}`).transitions['new-subscription'].status, 'done', 'the claim that finished says so: a third run finds it spent, not retakeable');
+    const retried = await own.all();
+
+    assert.strictEqual(retried.get(`users/${UID}`).subscription.product.id, 'premium', 'the subscriber ends up on the plan they paid for');
+    assert.strictEqual(retried.get(`payments-webhooks/${CREATED_EVENT}`).status, 'completed', 'and the event completes');
+    assert.strictEqual(retried.get(`payments-orders/${ORDER_ID}`).transitions['new-subscription'].status, 'done', 'the claim that finished says so: a third run finds it spent, not retakeable');
   });
 });

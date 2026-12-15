@@ -10,7 +10,7 @@ class NpmProjectScriptsTest extends BaseTest {
     // frameworkOwnedScripts is the ONE home of which keys this framework owns
     // and at what value (#689) — the same call ensure-target's scaffold makes,
     // so a check and a verb can never disagree about a target's scripts.
-    const projectScripts = frameworkOwnedScripts(this.self.firebaseProjectPath);
+    const projectScripts = frameworkOwnedScripts(this.self.firebaseProjectPath, { env: this.env });
     const consumerScripts = this.context.package.scripts || {};
 
     for (const [name, command] of Object.entries(projectScripts)) {
@@ -23,7 +23,7 @@ class NpmProjectScriptsTest extends BaseTest {
   }
 
   async fix() {
-    const projectScripts = frameworkOwnedScripts(this.self.firebaseProjectPath);
+    const projectScripts = frameworkOwnedScripts(this.self.firebaseProjectPath, { env: this.env });
 
     // Fresh-read first: npm-driven fixes rewrote the manifest earlier in
     // this run — writing the boot-time snapshot would clobber their installs

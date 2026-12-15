@@ -55,20 +55,17 @@ function subscriptionAfterTrial() {
   return { ...subscriptionInTrial(), expires: { timestampUNIX: NEXT_TERM_UNIX } };
 }
 
-// The STORED subscription once its conversion has been recorded — `trial.outcome`,
-// the one stored conversion signal, stamped by whichever path saw the trial end.
-// No provider payload
-// ever carries it: the unified transforms produce `claimed` + `expires` only, so this
-// shape is a `before`, never an `after`.
+// The STORED subscription once its conversion is recorded in `trial.outcome`. No
+// provider payload ever carries that field: the unified transforms produce only
+// `claimed` + `expires`, so this shape is a `before`, never an `after`.
 function subscriptionConverted() {
   return { ...subscriptionAfterTrial(), trial: { ...subscriptionInTrial().trial, outcome: 'converted' } };
 }
 
-// Chargebee's in-trial payload names no `current_term_end` at all — only
-// `trial_end` and `next_billing_at` (test/fixtures/chargebee/subscription-in-trial.json)
-// — so `expires` folds to the epoch while `trial.expires` is real. Every trial
-// rule has to see THIS shape as a trial, or Chargebee's entire trial funnel is
-// dark on a provider the framework fully supports.
+// Chargebee's in-trial payload (test/fixtures/chargebee/subscription-in-trial.json)
+// names no `current_term_end`, so `expires` folds to the epoch while
+// `trial.expires` is real. Every trial rule has to see THIS shape as a trial, or
+// Chargebee's whole trial funnel goes dark.
 function chargebeeSubscriptionInTrial() {
   return { ...subscriptionInTrial(), expires: { timestampUNIX: 0 } };
 }

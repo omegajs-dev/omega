@@ -1,21 +1,12 @@
 /**
- * Test: Payment Journey — abandoned checkout leaves no account residue
+ * Test: Payment Journey, an abandoned checkout leaves no account residue
  *
- * The most common checkout outcome is that nothing happens: a session is created,
- * the customer closes the tab, and the provider never sends an event because none
- * occurred. Every OTHER payment test drives an event through the pipeline, so the
- * one state nothing covered was the state where the pipeline never runs at all.
+ * The customer closes the tab, so no provider event ever runs the pipeline. Exactly one
+ * thing may be left: the pending intent, which any later reconciliation reads. Nothing
+ * that looks like a purchase may exist: no order, subscription change, name or trial.
  *
- * What it must leave behind is exactly one thing — the pending intent, which is
- * what the abandoned-cart lane and any later reconciliation read. What it must NOT
- * leave behind is anything that looks like a purchase: no order, no subscription
- * change, no product, no name auto-filled off a payment resource, no claimed
- * trial. A customer who considered buying and did not is indistinguishable from
- * one who never opened the page.
- *
- * `simulate: 'abandon'` is the test provider's shape for it — the session comes
- * back and no webhook is fired. Real providers drop `simulate` at their
- * destructuring boundary, the same way they drop `'decline'`.
+ * `simulate: 'abandon'` makes the test provider return the session and fire no webhook;
+ * real providers ignore `simulate`.
  */
 
 const assert = require('node:assert/strict');

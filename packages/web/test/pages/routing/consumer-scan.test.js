@@ -4,10 +4,9 @@
  */
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, writeTree, applyEnv } = require('@omega.js/web/test');
+const { describe, test, mkTmp, writeTree, ownEnv } = require('@omega.js/web/test');
 
 const reads = require('../../../dist/vendor/devkit/reads.js');
-const { setEnvironment } = require('../../../dist/vendor/config/environment.js');
 const { permalinkOf, scanConsumerPages } = require('../../../dist/consumer-scan.js');
 const { createDecisions } = require('../../../dist/decisions.js');
 
@@ -97,12 +96,7 @@ describe('consumer-scan', () => {
 
   test('a permalink-less page claims its file path and suppresses the default at it', (t) => {
     const root = writeTree({ 'pages/pricing.md': '---\nmeta:\n  title: Plans\n---\nour pricing' }, 'omega-scan-');
-    const restoreEnvironment = applyEnv(['OMEGA_ENVIRONMENT']);
-    setEnvironment('development');
-    t.after(() => {
-      reads.closeScope();
-      restoreEnvironment();
-    });
+    t.after(() => reads.closeScope());
 
     assert.deepStrictEqual(scanConsumerPages(root).map((page) => ({ file: path.relative(root, page.file), url: page.url })), [
       { file: path.join('pages', 'pricing.md'), url: '/pricing' },
@@ -110,7 +104,8 @@ describe('consumer-scan', () => {
 
     reads.openScope({ consumerDir: root });
     const logged = [];
-    const decisions = createDecisions({ consumerDir: root, collectionDirs: [], log: (message) => logged.push(message) });
+    const env = ownEnv({ OMEGA_ENVIRONMENT: 'development' });
+    const decisions = createDecisions({ consumerDir: root, collectionDirs: [], log: (message) => logged.push(message), env });
     decisions.framework([{ label: 'defaults/pages/pricing.md', url: '/pricing' }]);
 
     assert.deepStrictEqual(decisions.suppressedUrls(), ['/pricing'], 'the default pricing page steps aside');

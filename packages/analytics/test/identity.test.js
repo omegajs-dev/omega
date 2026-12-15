@@ -7,11 +7,20 @@
  * here instead of silently matching nobody on a live pixel.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const door = require('@omega.js/devkit/test');
+const { createCasePage } = require('@omega.js/devkit/test/case-page');
+const { skipMissingApp } = require('@omega.js/devkit/test/missing-app');
+const { pageBundle } = require('@omega.js/devkit/test/page-bundle');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const identity = require('../src/identity.js');
+
+const { describe, test } = { ...door, ...skipMissingApp(door) };
+
+const ROOT = path.join(__dirname, '..');
+const IDENTITY = path.join(ROOT, 'src', 'identity.js');
+const casePage = createCasePage({ bundle: pageBundle({ frameworkRoot: ROOT }) });
 
 // sha256('user@example.com')
 const EMAIL_HASH = 'b4c9a289323b21a01c3e940f150eb9b8c542587f1abfd8f0e1cc1ffc5e475514';
@@ -69,27 +78,6 @@ describe('identity', () => {
     assert.strictEqual(await identity.sha256('user@example.com'), EMAIL_HASH);
   });
 
-  test('a BROWSER with no crypto.subtle hashes to null — never a rejection', async () => {
-    const realCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
-    const realProcess = globalThis.process;
-
-    // The bundled-page condition: no secure context AND no node underneath. The
-    // node lane must be chosen by the RUNTIME, never by `typeof require`, which a
-    // bundler rewrites to a shim of its own that is a function and throws when
-    // called — a rejection where the contract promises a quiet null.
-    delete globalThis.crypto;
-    globalThis.process = undefined;
-
-    // Restored in the SAME synchronous block: sha256 runs to its return before
-    // this line, so nothing else ever observes a process-less global.
-    const digest = identity.sha256('user@example.com');
-
-    globalThis.process = realProcess;
-    Object.defineProperty(globalThis, 'crypto', realCrypto);
-
-    assert.strictEqual(await digest, null, 'no digest anywhere identifies nobody, quietly');
-  });
-
   test('the node specifier is never a literal — a browser bundle cannot resolve it', () => {
     const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'identity.js'), 'utf8');
 
@@ -98,4 +86,17 @@ describe('identity', () => {
     assert.match(source, /require\(NODE_CRYPTO\)/, 'the fallback reads its specifier from a variable');
     assert.doesNotMatch(source, /require\(\s*['"](node:)?crypto['"]\s*\)/, 'and never as a literal');
   });
+
+  // A page on plain http: no secure context AND no node underneath. The node lane
+  // must be chosen by the RUNTIME, never by `typeof require`, which a bundler
+  // rewrites to a shim that throws when called: a rejection where the contract
+  // promises a quiet null.
+  for (const [url, held, digest] of [['https://brand.test/', 'object', EMAIL_HASH], ['http://insecure.test/', 'undefined', null]]) {
+    test(`a BROWSER on ${url} hashes to ${digest ? 'the same digest' : 'null, never a rejection, with no crypto.subtle'}`, async () => {
+      const { load, call } = await casePage({ url });
+      await load({ identity: IDENTITY });
+      const seen = await call(async ({ identity: page }, email) => ({ subtle: typeof crypto.subtle, digest: await page.sha256(email) }), 'user@example.com');
+      assert.deepStrictEqual(seen, { subtle: held, digest });
+    });
+  }
 });

@@ -265,10 +265,11 @@ function driveApp({ bin, entry, cwd, env, onLine, label, cases, idleMs = DEFAULT
  * on top of the longest case limit (the app's default for a case that states none),
  * since the app prints nothing while it starts and while its first case runs.
  * @param {Array<{timeout?: number}>} [cases] - The cases the launch runs.
+ * @param {object} [options] - `env`, the environment that names the budget (default: process.env).
  * @returns {number} Milliseconds.
  */
-function idleBudget(cases = []) {
-  const override = Number(process.env.OMEGA_TEST_BOOT_TIMEOUT_MS);
+function idleBudget(cases = [], { env = process.env } = {}) {
+  const override = Number(env.OMEGA_TEST_BOOT_TIMEOUT_MS);
   const base = Number.isFinite(override) && override > 0 ? override : DEFAULT_IDLE_MS;
   return base + Math.max(0, ...cases.map(caseLimit));
 }

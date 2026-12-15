@@ -3,162 +3,131 @@
  * any `fa-*` (or `omega-flag-*`) element JS creates after the build, by
  * fetching that one icon out of the site's own emitted set.
  *
- * The DOM here is the hand-rolled minimum the watcher touches (the same
- * convention the language-switcher suite and @omega.js/client's own
- * icon-renderer suite set: node has no DOM and web pulls in no jsdom), and
- * the transport seam is the real `fetch` global, stubbed per test.
+ * Each case runs the real resolver and `omega.icons` in a page of its own, the
+ * icon files of the site being its routes.
  */
 const assert = require('node:assert/strict');
-const { describe, test, captureConsole } = require('@omega.js/web/test');
+const path = require('node:path');
+const { describe, test, casePage, SPAWN_TIMEOUT } = require('@omega.js/web/test');
+const { WEB } = require('../lib/web-target.js');
 
-const { createIconResolver, ICON_BASE } = require('../../runtime/icons.js');
-const { createIconRenderer } = require('@omega.js/client/modules/icon-renderer.js');
-
-/**
- * The watcher runtime/boot.js starts (`omega.icons.start`): @omega.js/client's
- * renderer bound to this site's transport.
- */
-function createIconWatcher({ development }) {
-  return createIconRenderer({ resolve: createIconResolver({ development }) });
-}
-
-/** The minimum <i> the watcher reads and fills. */
-function makeIcon(className) {
-  const el = {
-    tagName: 'I',
-    className,
-    dataset: {},
-    innerHTML: '',
-    isConnected: true,
-    get classList() {
-      return String(el.className).split(/\s+/).filter(Boolean);
-    },
-    matches(selector) {
-      if (/\[data-omega-fa\]/.test(selector) && el.dataset.omegaFa !== undefined) return true;
-      if (/omega-flag-/.test(selector) && /(^|\s)omega-flag-/.test(el.className)) return true;
-      return /class\*="fa-"/.test(selector) && /(^|\s)fa-/.test(el.className);
-    },
-    querySelector: (selector) => (selector === 'svg' && el.innerHTML.includes('<svg') ? {} : null),
-    querySelectorAll: () => [],
-  };
-  return el;
-}
-
-function makeRoot(children) {
-  return {
-    matches: () => false,
-    querySelectorAll: (selector) => children.filter((child) => child.matches(selector)),
-  };
-}
-
-/** Swap the fetch global for one test and record what was asked for. */
-function withFetch(responder, run) {
-  const original = globalThis.fetch;
-  const urls = [];
-  globalThis.fetch = (url) => {
-    urls.push(url);
-    return Promise.resolve(responder(url));
-  };
-  return Promise.resolve(run(urls)).finally(() => { globalThis.fetch = original; });
-}
-
-const ok = (body) => ({ ok: true, status: 200, text: () => Promise.resolve(body) });
-const notFound = { ok: false, status: 404, text: () => Promise.resolve('') };
-
-const { setTimeout: settle } = require('node:timers/promises');
+const ICONS_ENTRY = path.join(WEB, 'runtime', 'icons.js');
 
 const SVG = '<svg viewBox="0 0 512 512"><path d="M0 0h512v512H0z"/></svg>';
+const ICON = { body: SVG, headers: { 'content-type': 'image/svg+xml' } };
+const NO_ICON = { status: 404 };
+
+/** A page of a site shipping these icon files; `asked()` is the path of each one it fetched, in order. */
+async function iconPage(files, html = '') {
+  const { load, call, requests, page } = await casePage({ html, routes: files });
+  await load({ icons: ICONS_ENTRY });
+
+  return { call, page, asked: () => requests().map((request) => request.path) };
+}
+
+/** Start the watcher as runtime/boot.js does, then build an `<i>` in JS and put it in the page. */
+function addIcon({ icons, omega }, className) {
+  omega.icons.start({ resolve: icons.createIconResolver({ development: false }) }, document);
+
+  const $icon = document.createElement('i');
+  $icon.className = className;
+  document.body.append($icon);
+}
+
+/** What the last icon of the page holds, once its glyph is in. */
+function drawnIcon(t, call) {
+  return t.waitFor(async () => {
+    const icon = await call(() => {
+      const $icon = [...document.querySelectorAll('i')].at(-1);
+      return { key: $icon.dataset.omegaFa ?? null, width: $icon.querySelector('svg')?.getAttribute('width') ?? null };
+    });
+    assert.notStrictEqual(icon.width, null, 'the glyph landed in the element, through the shared root-attribute pass');
+    return icon;
+  }, { timeout: SPAWN_TIMEOUT });
+}
 
 describe('icons-runtime', () => {
-  test('the resolver fetches one icon out of the site\'s own emitted set', () => {
-    return withFetch(() => ok(SVG), async (urls) => {
-      const svg = await createIconResolver({ development: false })('rocket', 'solid');
+  test('the resolver fetches one icon out of the site\'s own emitted set', async () => {
+    const { call, asked } = await iconPage({ '/assets/icons/solid/rocket.svg': ICON });
 
-      assert.deepStrictEqual(urls, [`${ICON_BASE}/solid/rocket.svg`]);
-      assert.strictEqual(svg, SVG);
-    });
+    const svg = await call(({ icons }) => icons.createIconResolver({ development: false })('rocket', 'solid'));
+
+    assert.deepStrictEqual(asked(), ['/assets/icons/solid/rocket.svg']);
+    assert.strictEqual(svg, SVG);
   });
 
-  test('flags ride the same URL shape, one namespace over', () => {
-    return withFetch(() => ok(SVG), async (urls) => {
-      await createIconResolver({ development: false })('us', 'flags');
+  test('flags ride the same URL shape, one namespace over', async () => {
+    const { call, asked } = await iconPage({ '/assets/icons/flags/us.svg': ICON });
 
-      assert.deepStrictEqual(urls, [`${ICON_BASE}/flags/us.svg`]);
-    });
+    await call(({ icons }) => icons.createIconResolver({ development: false })('us', 'flags'));
+
+    assert.deepStrictEqual(asked(), ['/assets/icons/flags/us.svg']);
   });
 
-  test('a missing icon is LOUD in development and silent in production', (t) => {
-    const lines = captureConsole(t, ['error']);
-    return withFetch(() => notFound, async () => {
-      const dev = await createIconResolver({ development: true })('not-a-real-glyph', 'solid');
-      assert.strictEqual(dev, null, 'a miss resolves to nothing: never a wrong-glyph fallback');
-      assert.strictEqual(lines.length, 1, 'exactly one line per miss');
-      assert.match(lines[0], /\[@omega\.js\/web:icons\]/, 'the one log tag');
-      assert.match(lines[0], /solid\/not-a-real-glyph/, 'the console names the icon');
-
-      lines.length = 0;
-      const prod = await createIconResolver({ development: false })('not-a-real-glyph', 'solid');
-      assert.strictEqual(prod, null);
-      assert.deepStrictEqual(lines, [], 'production skips silently');
+  test('a missing icon is LOUD in development and silent in production', async (t) => {
+    const { call, page } = await iconPage({
+      '/assets/icons/solid/not-a-real-glyph.svg': NO_ICON,
+      '/assets/icons/brands/not-a-real-glyph.svg': NO_ICON,
+      '/assets/icons/solid/nor-this-one.svg': NO_ICON,
+      '/assets/icons/brands/nor-this-one.svg': NO_ICON,
     });
+    // Chrome says a 404 of its own, so only the lines the code wrote count.
+    const lines = [];
+    page.on('console', (message) => {
+      if (message.text().includes('[@omega.js/web:icons]')) lines.push(message.text());
+    });
+    const ask = (name, development) => call(({ icons }, wanted, loud) => icons.createIconResolver({ development: loud })(wanted, 'solid'), name, development);
+
+    // Production first: a line it wrote would be in the list ahead of development's.
+    assert.strictEqual(await ask('nor-this-one', false), null);
+    assert.strictEqual(await ask('not-a-real-glyph', true), null, 'a miss resolves to nothing: never a wrong-glyph fallback');
+
+    await t.waitFor(() => assert.ok(lines.length > 0, 'development says the miss'), { timeout: SPAWN_TIMEOUT });
+    assert.strictEqual(lines.length, 1, 'exactly one line per miss, and none in production');
+    assert.match(lines[0], /solid\/not-a-real-glyph/, 'the console names the icon');
   });
 
-  test('the watcher upgrades an icon JS created after the build', () => {
-    return withFetch(() => ok(SVG), async (urls) => {
-      // Exactly what a page module does: build an <i> in JS and put it in the DOM.
-      const icon = makeIcon('fa-solid fa-bell fa-sm me-1');
+  test('the watcher upgrades an icon JS created after the build', async (t) => {
+    const { call, asked } = await iconPage({ '/assets/icons/solid/bell.svg': ICON });
 
-      createIconWatcher({ development: false }).scan(makeRoot([icon]));
-      await settle();
+    await call(addIcon, 'fa-solid fa-bell fa-sm me-1');
 
-      assert.deepStrictEqual(urls, [`${ICON_BASE}/solid/bell.svg`], 'only the icon actually asked for transfers');
-      assert.strictEqual(icon.dataset.omegaFa, 'solid/bell');
-      assert.match(icon.innerHTML, /<svg/, 'the glyph landed in the element');
-      assert.match(icon.innerHTML, /width="1em"/, '…through the shared root-attribute pass');
-    });
+    assert.deepStrictEqual(await drawnIcon(t, call), { key: 'solid/bell', width: '1em' });
+    assert.deepStrictEqual(asked(), ['/assets/icons/solid/bell.svg'], 'only the icon actually asked for transfers');
   });
 
-  test('the watcher upgrades a JS-created flag too', () => {
-    return withFetch(() => ok(SVG), async (urls) => {
-      const flag = makeIcon('omega-flag omega-flag-us');
+  test('the watcher upgrades a JS-created flag too', async (t) => {
+    const { call, asked } = await iconPage({ '/assets/icons/flags/us.svg': ICON });
 
-      createIconWatcher({ development: false }).scan(makeRoot([flag]));
-      await settle();
+    await call(addIcon, 'omega-flag omega-flag-us');
 
-      assert.deepStrictEqual(urls, [`${ICON_BASE}/flags/us.svg`]);
-      assert.strictEqual(flag.dataset.omegaFa, 'flags/us');
-      assert.match(flag.innerHTML, /<svg/);
-    });
+    assert.strictEqual((await drawnIcon(t, call)).key, 'flags/us');
+    assert.deepStrictEqual(asked(), ['/assets/icons/flags/us.svg']);
   });
 
-  test('a brand mark falls back to brands/, so fa-solid fa-github renders', () => {
-    const responder = (url) => (url.endsWith('/brands/github.svg') ? ok(SVG) : notFound);
+  test('a brand mark falls back to brands/, so fa-solid fa-github renders', async (t) => {
+    const { call, asked } = await iconPage({ '/assets/icons/solid/github.svg': NO_ICON, '/assets/icons/brands/github.svg': ICON });
 
-    return withFetch(responder, async (urls) => {
-      const icon = makeIcon('fa-solid fa-github');
+    await call(addIcon, 'fa-solid fa-github');
 
-      createIconWatcher({ development: false }).scan(makeRoot([icon]));
-      await settle();
-
-      assert.deepStrictEqual(urls, [
-        `${ICON_BASE}/solid/github.svg`,
-        `${ICON_BASE}/brands/github.svg`,
-      ], 'the requested style first, then brands: icon-core\'s candidate order, the same one the build-time pass and desktop use');
-      assert.strictEqual(icon.dataset.omegaFa, 'solid/github');
-      assert.match(icon.innerHTML, /<svg/, 'the mark lands without the author knowing which side of the set it lives on');
-    });
+    assert.strictEqual((await drawnIcon(t, call)).key, 'solid/github', 'the mark lands without the author knowing which side of the set it lives on');
+    assert.deepStrictEqual(asked(), [
+      '/assets/icons/solid/github.svg',
+      '/assets/icons/brands/github.svg',
+    ], 'the requested style first, then brands: icon-core\'s candidate order, the same one the build-time pass and desktop use');
   });
 
-  test('an icon the build already inlined costs zero fetches', () => {
-    return withFetch(() => ok(SVG), async (urls) => {
-      const inlined = makeIcon('fa-solid fa-rocket');
-      inlined.dataset.omegaFa = 'solid/rocket';
-      inlined.innerHTML = SVG;
+  test('an icon the build already inlined costs zero fetches', async (t) => {
+    const { call, asked } = await iconPage(
+      { '/assets/icons/solid/rocket.svg': ICON, '/assets/icons/solid/bell.svg': ICON },
+      `<i class="fa-solid fa-rocket" data-omega-fa="solid/rocket">${SVG}</i>`,
+    );
 
-      createIconWatcher({ development: false }).scan(makeRoot([inlined]));
-      await settle();
+    // The first scan reads the inlined icon before the new one exists, so once
+    // the new one is drawn any fetch for the first would be in the record.
+    await call(addIcon, 'fa-solid fa-bell');
+    await drawnIcon(t, call);
 
-      assert.deepStrictEqual(urls, [], 'the build-time stamp is what makes the runtime free');
-    });
+    assert.deepStrictEqual(asked(), ['/assets/icons/solid/bell.svg'], 'the build-time stamp is what makes the runtime free');
   });
 });

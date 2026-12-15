@@ -12,7 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('node:assert/strict');
-const { describe, test, withEnv } = require('@omega.js/backend/test');
+const { describe, test, ownEnv } = require('@omega.js/backend/test');
 const { stackEnv } = require('../../dist/cli/utils/stack-env.js');
 const { mkcertCaRootPem } = require('../../dist/vendor/devkit/local-https.js');
 
@@ -28,12 +28,13 @@ describe('HTTPS children trust the local certificate', () => {
 
   test('an-emulator-boot-hands-its-child-the-mkcert-root-behind-the-proxy-alone-and-the-shells-own-value-wins', (t) => {
     // The child's env of one boot, whose temp folder goes as the case ends.
-    const bootEnv = (shell, https) => withEnv({ NODE_EXTRA_CA_CERTS: shell, NODE_TLS_REJECT_UNAUTHORIZED: undefined }, () => {
-      const { env, removeTemp } = stackEnv({}, { https, warn: () => {} });
+    const bootEnv = (shell, https) => {
+      const shellEnv = ownEnv({ NODE_EXTRA_CA_CERTS: shell, NODE_TLS_REJECT_UNAUTHORIZED: undefined });
+      const { env, removeTemp } = stackEnv({}, { https, warn: () => {}, env: shellEnv });
       t.after(removeTemp);
       return env;
-    });
-    const root = withEnv({ NODE_EXTRA_CA_CERTS: undefined }, () => mkcertCaRootPem());
+    };
+    const root = mkcertCaRootPem({ env: ownEnv(['NODE_EXTRA_CA_CERTS']) });
 
     // Verification is switched off only on a machine with no root to trust.
     const behindProxy = bootEnv(undefined, true);

@@ -1,25 +1,11 @@
-// Restart Manager install machinery — feed discovery, artifact download, and
-// silent per-platform install. Install ONLY — RM updates ITSELF via @omega.js/desktop's
-// standard autoUpdater once it's running (that's also why Windows uses NSIS:
-// electron-updater can only self-update NSIS installs).
+// Restart Manager install machinery: find the feed, download the artifact, install it
+// silently per platform (docs/desktop/restart-manager.md § Silent install). Install ONLY:
+// RM updates ITSELF, which is why Windows uses NSIS, the only Windows install
+// electron-updater can self-update.
 //
-// The RM app publishes releases through @omega.js/desktop's standard pipeline: versioned
-// artifacts + electron-updater feed files (latest-mac.yml / latest.yml /
-// latest-linux.yml) on `github.com/<owner>/<repo>/releases`. We fetch the feed
-// from the stable `releases/latest/download/<feed>` URL, pick the artifact,
-// download it, and install:
-//
-//   mac    — unzip → <sharedRoot>/app/Restart Manager.app   (no DMG mount, no /Volumes flash)
-//   win    — run the NSIS one-click installer with /S        (fully silent, per-user, no admin,
-//            lands in %LOCALAPPDATA%\Programs\Restart Manager\)
-//   linux  — copy + chmod 755 → app/Restart-Manager.AppImage (no root, no .deb)
-//
-// mac/linux extract into `app.tmp/` first, then swap into `app/` — a torn
-// install is never observable. The advisory install.lock keeps two @omega.js/desktop apps on
-// the same machine from running installers concurrently; RM itself ignores it.
-//
-// Pure helpers (parseFeed, pickArtifact, URL builders) are exported individually
-// for build-layer tests. See docs/desktop/restart-manager.md.
+// mac/linux extract into `app.tmp/` first, then swap into `app/`, so a torn install is
+// never observable. The advisory install.lock keeps two apps on one machine from running
+// installers at the same time.
 
 const path       = require('path');
 const fs         = require('fs');
@@ -92,13 +78,8 @@ function parseFeed(ymlText) {
 }
 
 /**
- * Pick the install artifact for a platform from a parsed feed.
- *   darwin — zip, preferring `-<arch>-mac.zip` → `-universal-mac.zip` →
- *            `-mac-universal.zip` (the #620 name) → `-mac.zip` (the name
- *            @omega.js/desktop packages the auto-update zip under since #867)
- *   win32  — the NSIS setup .exe (run silently with /S; NSIS is what lets RM
- *            self-update via electron-updater on Windows)
- *   linux  — the .AppImage entry
+ * Pick the install artifact for a platform from a parsed feed: the zip on darwin (the
+ * most arch-specific name first), the NSIS setup .exe on win32, the .AppImage on linux.
  *
  * @param {{ version: string, files: Array<{url: string}> }} feed
  * @param {string} platform - process.platform value.

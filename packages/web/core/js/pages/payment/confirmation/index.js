@@ -49,11 +49,10 @@ async function initializeConfirmation() {
     }, { once: true });
   });
 
-  // The redirect is the provider's CLAIM; entitlement is granted by the
-  // webhook, which lands after the browser does — or never (#232). Hold the
-  // page in `processing` until the account itself carries the purchase. A
-  // purchase that opened already answered has no poll to wait on and nothing to
-  // wait for auth for — it rendered its receipt in the update above.
+  // The redirect is the provider's CLAIM; the webhook grants entitlement, and it
+  // lands after the browser does, or never. Hold the page in `processing` until the
+  // account itself carries the purchase. One that opened already answered has
+  // rendered its receipt above.
   if (state.status === 'processing') {
     await new Promise((resolve) => omega.auth.listen({ once: true }, resolve));
 

@@ -14,8 +14,12 @@ const { buildUser, callHandler, recordingResponse } = require('../../../lib/_rou
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../../dist/omega/routes/payments/uncancel/post.js'));
 const assert = require('node:assert/strict');
-const { describe, test, emulator, assertError, withEnv } = require('@omega.js/backend/test');
+const { describe, test, emulator, assertError, applyEnv } = require('@omega.js/backend/test');
 const Context = require('../../../../dist/omega/context.js');
+
+// PayPal unconfigured, so any attempt to reach it would surface as a 500. Empty,
+// not absent: the boot's .env cascade fills an absent name.
+applyEnv({ PAYPAL_CLIENT_SECRET: '' });
 
 const PROVIDERS = ['stripe', 'chargebee', 'paypal', 'test'];
 
@@ -166,10 +170,10 @@ describe('Payment uncancel endpoint: guards + provider capability gate', () => {
     const { omega } = await emulator();
     const user = pendingSubscriber(omega, { uid: '_test-uncancel-paypal', provider: 'paypal', resourceId: 'I-TESTUNCANCEL' });
 
-    // With the PayPal secret stripped (the client id is config, which a route
-    // test never rewrites), ANY attempt to reach PayPal would surface as a 500.
-    // A 400 is proof the route refused BEFORE dispatch, with no network at all.
-    const sent = await withEnv({ PAYPAL_CLIENT_SECRET: undefined }, () => uncancel(omega, user));
+    // This file's process holds no PayPal secret (the client id is config, which a
+    // route test never rewrites), so a 400 is proof the route refused BEFORE
+    // dispatch, with no network at all.
+    const sent = await uncancel(omega, user);
 
     assert.strictEqual(sent.code, 400, `An unsupported operation is a client fault, not an outage, got ${sent.code}: ${JSON.stringify(sent.body)}`);
     assert.match(`${sent.body}`, /billing portal/i, `The refusal should point at the billing portal, got: ${sent.body}`);
@@ -183,10 +187,7 @@ describe('Payment uncancel endpoint: guards + provider capability gate', () => {
     // machine-readable half.
     const user = pendingSubscriber(omega, { uid: '_test-uncancel-paypal-code', provider: 'paypal', resourceId: 'I-TESTUNCANCEL' });
 
-    const { sent, properties } = await withEnv(
-      { PAYPAL_CLIENT_SECRET: undefined },
-      () => uncancelReadingProperties(omega, user),
-    );
+    const { sent, properties } = await uncancelReadingProperties(omega, user);
 
     assert.strictEqual(sent.code, 400, `Expected the capability gate, got ${sent.code}`);
     assert.strictEqual(properties?.additional?.code, 'not-supported-by-provider', `Expected a branchable code on omega-properties, got: ${JSON.stringify(properties?.additional)}`);

@@ -37,10 +37,12 @@ const STOP_NOTE_ENV = 'OMEGA_STOP_NOTE';
 /**
  * Whether the publish step this process runs under was asked to stop: one that builds
  * first asks it before it sends anything.
+ * @param {object} [options]
+ * @param {object} [options.env] - The environment the step was started in (default: process.env).
  * @returns {boolean}
  */
-function askedToStop() {
-  return Boolean(process.env[STOP_NOTE_ENV]) && fs.existsSync(process.env[STOP_NOTE_ENV]);
+function askedToStop({ env = process.env } = {}) {
+  return Boolean(env[STOP_NOTE_ENV]) && fs.existsSync(env[STOP_NOTE_ENV]);
 }
 
 // Whether a program has exited, so its pid may name a stranger: nothing signals it, or its group, from then on.

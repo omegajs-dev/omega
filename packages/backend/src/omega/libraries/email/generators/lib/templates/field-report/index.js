@@ -1,20 +1,10 @@
 /**
- * `field-report` template — wire-service correspondent × Bloomberg terminal.
+ * `field-report` template: each issue reads like a foreign correspondent's filing, an
+ * issue strap and a TLDR terminal block, then a series of "dispatches".
  *
- * Each issue reads like a foreign correspondent's filing: an issue volume
- * strap, a TLDR terminal block under the masthead, then a series of
- * "dispatches" — each with a kicker, headline, byline, dateline, lede,
- * dispatch body, optional terminal-style data callout, and a fixed
- * "— END DISPATCH —" terminator.
+ * The look is constant across brands; only the ink color flexes.
  *
- * Aesthetic anchors (constant across brands, only ink color flexes):
- *   - Ivory paper background (off-white)
- *   - Black/oxblood ink for body text + serif headlines
- *   - Mono kickers and bylines (uppercase, tracked)
- *   - Terminal-style data blocks: black bg, phosphor green on black, red labels
- *   - Right-aligned correspondent's signoff ("— The X Desk")
- *
- * Content schema (template-owned — different from the classic schema):
+ * Content schema (its own, not the classic one):
  *   { tldr, dateline, dispatches: [{ kicker, headline, byline, location,
  *     lede, dispatch, dataPoints?, image_prompt }] }
  */
@@ -259,11 +249,8 @@ function fieldReportDispatch({ dispatch, imagePath, theme, inkColor, brandName, 
     })
     : '';
 
-  // Data callout — always rendered as a FULL-WIDTH terminal strip above the
-  // body (when dataPoints are present). Earlier versions tried to columnify
-  // body + data side-by-side, but at 660px that cramps both. A full-width
-  // strip gives the data more visual punch AND lets body prose use the full
-  // reading column underneath.
+  // Data callout: a FULL-WIDTH terminal strip above the body, never a column beside
+  // it, since at this width side by side cramps both.
   const dataRow = hasData
     ? singleColumnSection({
       background: PAPER,

@@ -23,7 +23,7 @@ everything that depends on a backend.
 | `storage` | The default storage bucket, created and linked. |
 | `functions` | A read-only readiness check on cloudfunctions/cloudbuild/run. |
 | `cloud-messaging` | The FCM API plus a VAPID key pair — the PUBLIC half to `cloud.messaging.vapidKey`, the private half to `VAPID_PRIVATE_KEY` in the brand `.env`. |
-| `sdk-config` | The web SDK config fetched into state and diffed against `cloud.config` in omega.json5, written back key by key. |
+| `sdk-config` | The live web SDK config, diffed against `cloud.config` in omega.json5, written back key by key. |
 
 ## Config
 

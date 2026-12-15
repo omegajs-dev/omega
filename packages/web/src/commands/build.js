@@ -63,25 +63,27 @@ function liveDevPort(root) {
   return (ports && ports.website) || null;
 }
 
-// A caller running the build in process (the test verb) gets its own environment back, success or throw.
+// A caller running the build in process (the test verb) gets its own environment back, success or throw:
+// the name is set on the `env` the verb was given, then put back there.
 module.exports = async function (options) {
-  const found = process.env[ENVIRONMENT_VAR];
+  options = options || {};
+  const { env = process.env } = options;
+  const found = env[ENVIRONMENT_VAR];
   try {
-    return await build(options);
+    return await build({ ...options, env });
   } finally {
-    if (found === undefined) delete process.env[ENVIRONMENT_VAR];
-    else process.env[ENVIRONMENT_VAR] = found;
+    if (found === undefined) delete env[ENVIRONMENT_VAR];
+    else env[ENVIRONMENT_VAR] = found;
   }
 };
 
 async function build(options) {
-  options = options || {};
+  const { env } = options;
 
-  // The verb names the environment for the whole process
-  // ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)): a build bakes
-  // a PRODUCTION artifact, so every read below (the config overlay, the build
+  // The verb names the environment for its whole run: a build bakes a
+  // PRODUCTION artifact, so every read below (the config overlay, the build
   // meta, the collision gate) answers production without asking the machine.
-  setEnvironment('production');
+  setEnvironment('production', { env });
 
   const paths = consumerPaths();
 
@@ -98,18 +100,18 @@ async function build(options) {
   // build INSIDE its own logs/test.log tee and passes logFile: false — a second
   // attach would detach that tee and the rest of the run would go uncaptured.
   if (options.logFile !== false) {
-    attachLogFile(path.join(paths.root, 'logs', 'build.log'));
+    attachLogFile(path.join(paths.root, 'logs', 'build.log'), { env });
   }
 
   // The local half of the retired `omega setup` (#675) — idempotent, offline,
   // and quiet on a converged target.
-  ensureTarget({ projectDir: paths.root, log: (line) => logger.log(line), warn: (line) => logger.warn(line) });
+  ensureTarget({ projectDir: paths.root, env, log: (line) => logger.log(line), warn: (line) => logger.warn(line) });
 
   // `omega build` IS the production build (the license check below says so
   // too), so the config it loads is the PRODUCTION one: the environment overlay
   // that composes is named by the lane, never by the machine the build runs on
   // ([#856](https://github.com/Omega-JS-Stack/omega/issues/856)).
-  const siteData = loadSiteData(paths.root, { environment: 'production' });
+  const siteData = loadSiteData(paths.root, { environment: 'production', env });
   const brandRoot = findBrandRoot(paths.root);
 
   const emptyCatalog = catalogWarning(siteData.payment);
@@ -117,13 +119,10 @@ async function build(options) {
     logger.warn(emptyCatalog);
   }
 
-  // The license check ([#320](https://github.com/Omega-JS-Stack/omega/issues/320)),
-  // once per build: `omega build` IS the production build — on a runner for a
-  // deploy, or here for a local one — so this is where the verdict is asked
-  // for and where the artifact records it. A keyless brand and a demo-*
-  // project short-circuit offline; a key that cannot be answered for THROWS,
-  // which is what gates a deploy on a bad key.
-  const license = await resolveLicenseStamp({ config: siteData, production: true });
+  // The license check, once per production build: the artifact records the
+  // verdict. A keyless brand and a demo-* project short-circuit offline; a key
+  // that cannot be answered for THROWS, which gates a deploy on a bad key.
+  const license = await resolveLicenseStamp({ config: siteData, production: true, env });
   logger.log(`License: ${license.status} (attribution ${license.attribution}, payments ${license.payments})`);
 
   // The target's own package.json: the version is the client's release tag
@@ -136,6 +135,7 @@ async function build(options) {
     siteData,
     outDir: paths.out,
     clientEntry: resolveClientEntry(),
+    env,
     environment: 'production',
     license,
     version: projectPackage?.version,
@@ -182,22 +182,22 @@ async function build(options) {
   }
 
   // Self-host Firebase's /__/auth/* helper files so authDomain can be the
-  // brand host on static hosting (translation excludes __/auth by design).
-  // The fetch writes through to the brand's machine-owned cache (never
-  // committed, same home as the imagemin cache) so an offline build serves
-  // the last good copy instead of failing after emitting every page (#548).
+  // brand host on static hosting. The fetch writes through to the brand's
+  // uncommitted cache, so an offline build serves the last good copy instead of
+  // failing after emitting every page.
   await fetchFirebaseAuthHelpers({
     siteData,
     outDir: paths.out,
     logger,
     cacheDir: path.join(brandRoot || paths.root, '.omega', 'cache', 'firebase-auth'),
+    env,
   });
 
   // Post-build translation: warm strings from the committed cache, cold ones
   // live through the provider. --cached-only, or a CI runner, ships cold pages
   // untranslated and unadvertised instead (the warning lists them), at their
   // language path so no language link ever dangles.
-  const cachedOnly = isCachedOnly(options.cachedOnly, process.env);
+  const cachedOnly = isCachedOnly(options.cachedOnly, env);
   if (cachedOnly) {
     logger.log(`${options.cachedOnly ? '--cached-only' : 'CI runner'}: cold pages will ship untranslated, not be translated`);
   }
@@ -207,8 +207,9 @@ async function build(options) {
     outDir: paths.out,
     config: siteData,
     logger,
-    only: process.env.OMEGA_TRANSLATE_ONLY,
+    only: env.OMEGA_TRANSLATE_ONLY,
     cachedOnly,
+    env,
   });
 
   if (!translation.skipped) {

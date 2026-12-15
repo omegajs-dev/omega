@@ -1,35 +1,8 @@
-// App state — first-launch / launch-count / crash-sentinel / startup-context flags.
+// App state: first-launch / launch-count / crash-sentinel / startup-context flags,
+// on `omega.appState`. The storage shape and the API: docs/desktop/app-state.md.
 //
-// Storage shape (under storage key `appState`):
-//   {
-//     installedAt:    1700000000000,    // first time the app booted (ms epoch)
-//     launchCount:    42,
-//     lastLaunchAt:   1700000000000,    // previous launch timestamp (set BEFORE this launch increments)
-//     lastQuitAt:     1700000000000,    // last graceful quit; null/missing if previous launch crashed
-//     version:        '1.2.3',          // version of THIS launch
-//     previousVersion: '1.2.2',         // version before this launch, if it changed
-//     sentinel:       true,             // set on launch, cleared on graceful quit; survival = crash
-//   }
-//
-// Public API on `omega.appState`:
-//   isFirstLaunch()        — true only for the very first boot of the app on this machine
-//   getLaunchCount()       — total successful launches (including this one)
-//   getInstalledAt()       — Date of first launch
-//   getLastLaunchAt()      — Date of the previous launch, or null
-//   getLastQuitAt()        — Date of the last graceful quit, or null if it crashed
-//   recoveredFromCrash()   — true if the previous launch did not exit cleanly
-//   getVersion()           — package.json version of this launch
-//   getPreviousVersion()   — version before this launch (if it changed), else null
-//   wasUpgraded()          — true if version differs from previousVersion
-//   launchedAtLogin()      — true if OS launched the app via openAtLogin (mac/win)
-//   launchedFromDeepLink() — set later by lib/deep-link if argv had a deep-link payload
-//
-// Side effects on initialize():
-//   - increments launchCount
-//   - migrates lastLaunchAt → previous launch timestamp
-//   - records previousVersion if version changed
-//   - writes the crash sentinel
-//   - registers app-quit listeners that clear the sentinel + write lastQuitAt
+// The sentinel is written at launch and cleared on a graceful quit, so one that
+// survived into the next launch means a crash.
 
 const LoggerLite = require('./logger-lite.js');
 

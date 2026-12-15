@@ -6,13 +6,16 @@
  *     consent records, the request IP, or the attribution the payload carries.
  *   - `signup(): Writing user record` logs the uid and the record's top-level key names:
  *     buildUserRecord() keeps the doc's `api` keys, so the whole record would log a private key.
- * Pure: keyNames has no I/O, and the `Starting` line is written before the route touches
- * Firestore, so the call may reject at that seam and the assertions read the captured ctx output.
+ * keyNames is pure; the route runs on a real instance over a project of the case's own on the
+ * emulator, and the assertions read every line its ctx wrote.
  */
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const post = loadHandler(require.resolve('../../../../dist/omega/routes/user/signup/post.js'));
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { ownFirestore } = require('../../../lib/_own-firestore.js');
+const { ownOmega, ownContext } = require('../../../lib/_own-omega.js');
+const { recordingResponse } = require('../../../lib/_route-harness.js');
 
 const { keyNames } = require('../../../../dist/omega/routes/user/signup/record-fields.js');
 
@@ -38,23 +41,19 @@ const SETTINGS = {
 };
 
 async function captureStartingLine() {
-  const captured = [];
-  const record = (...args) => captured.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' '));
-
-  // No Firestore here — the route rejects at the first poll, long after the line under
-  // test was written. The assertions are on the log, not the result.
-  const ctx = {
-    omega: { firebase: { admin: {} } },
-    log: record,
-    warn: record,
-    error: record,
-    respond: () => null,
-  };
+  // The account has signed up already, so the route answers right after the line under test
+  const { admin } = await ownFirestore({ docs: { [`users/${SETTINGS.uid}`]: USER_RECORD } });
+  const omega = ownOmega({ admin });
+  const res = recordingResponse();
+  const { ctx, logs } = ownContext(omega, { req: { method: 'POST', headers: {}, query: {}, body: {} }, res });
   const user = { authenticated: true, auth: { uid: SETTINGS.uid, email: 'recipient@test.dev' }, roles: {} };
 
-  await post({ ctx, omega: ctx.omega, user, data: SETTINGS }).catch(() => {});
+  await post({ ctx, omega, user, data: SETTINGS });
 
-  return captured.find((line) => line.includes('signup(): Starting'));
+  assert.strictEqual(res.sent.code, 400, 'the route read the account');
+  assert.match(res.sent.body, /^Signup has already been processed/);
+
+  return logs.find((line) => line.includes('signup(): Starting'));
 }
 
 describe('routes/user/signup/post log privacy', () => {

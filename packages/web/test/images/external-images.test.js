@@ -1,16 +1,11 @@
 /**
- * External-image guard: a theme never hotlinks a picture. Classy's
- * default about/pricing pages (and the about sections behind them) shipped
- * `images.unsplash.com` URLs, so a consumer's live site pulled its own
- * default imagery off a third-party CDN — the same violation the exit
- * popup's `i.pravatar.cc` faces were fixed for. Default imagery SHIPS with
+ * External-image guard: a theme never hotlinks a picture, or a consumer's live
+ * site pulls its default imagery off a third-party CDN. Default imagery SHIPS with
  * the framework (core/images/*, bridged to /assets/images/core) or the page
  * carries none at all.
  *
- * Scope is the theme layer plus the defaults layer, where the default
- * pages, section defaults, and the sample posts/team members live. Prose
- * elsewhere may still name the hosts (the admin editor's URL input
- * placeholder, cachebreak's external-URL unit fixture) — those load nothing.
+ * Scope is the theme layer plus the defaults layer. Prose elsewhere may still name
+ * the hosts (an input placeholder, a unit fixture): those load nothing.
  */
 const fs = require('node:fs');
 const path = require('node:path');

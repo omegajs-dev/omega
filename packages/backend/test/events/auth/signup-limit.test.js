@@ -11,7 +11,10 @@ const { resolveSignupLimit } = require('../../../dist/omega/events/auth/utils.js
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const beforeCreate = loadHandler(require.resolve('../../../dist/omega/events/auth/before-create.js'));
 const assert = require('node:assert/strict');
-const { describe, test, emulator, mkTmp } = require('@omega.js/backend/test');
+const { describe, test, mkTmp } = require('@omega.js/backend/test');
+const { ownFirestore } = require('../../lib/_own-firestore.js');
+const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
+const { failWrites } = require('../../lib/_firestore-faults.js');
 
 /**
  * A brand on disk with a backend target, its own file holding `targetsBackend`,
@@ -37,48 +40,27 @@ function loadBrand(targetsBackend) {
   }
 }
 
-// A signup event driven straight through the REAL before-create, with ONE seam:
-// what the usage counter does when the gate calls it. That is the whole subject
-// — whether a failure that is not a rate limit is still SOLD as one.
-class HttpsError extends Error {
-  constructor(code, message) {
-    super(message);
-    this.name = 'HttpsError';
-    this.code = code;
-  }
-}
+const LIMIT = 2;
 
-function runBeforeCreate(consume) {
-  const lines = [];
-  const record = (...args) => lines.push(args.join(' '));
+/**
+ * A backend capping signups at LIMIT, over a project of the case's own on the emulator.
+ * `signUp()` is one signup from the one address, through the real before-create and its
+ * real counter, and answers what it threw, if anything.
+ */
+async function ownBackend() {
+  const { admin } = await ownFirestore();
+  const omega = ownOmega({ admin, config: { auth: { signup: { maxPerIpPerDay: LIMIT } } } });
 
-  const counter = {
-    configure: () => counter,
-    forKey: () => counter,
-    consume: consume,
+  return {
+    admin,
+    HttpsError: omega.firebase.functions.auth.HttpsError,
+    signUp: () => beforeCreate({
+      ctx: ownContext(omega).ctx,
+      omega,
+      user: { uid: 'user-647', email: 'someone@example.com' },
+      context: { ipAddress: '203.0.113.7' },
+    }).catch((e) => e),
   };
-
-  const omega = { config: { auth: { signup: { maxPerIpPerDay: 2 } } }, firebase: { functions: { auth: { HttpsError } } } };
-
-  const ctx = {
-    usage: counter,
-    log: record,
-    debug: record,
-    warn: record,
-    error: record,
-    report: (e, options) => {
-      const error = e instanceof Error ? e : new Error(e);
-      error.code = (options || {}).code || 500;
-      return error;
-    },
-  };
-
-  return beforeCreate({
-    ctx,
-    omega,
-    user: { uid: 'user-647', email: 'someone@example.com' },
-    context: { ipAddress: '203.0.113.7' },
-  });
 }
 
 describe('resolveSignupLimit(): per-IP daily signup cap from config', () => {
@@ -106,21 +88,26 @@ describe('resolveSignupLimit(): per-IP daily signup cap from config', () => {
   // as "too many signups from this IP" is a diagnosis nobody can act on, and
   // one that quietly tells a legitimate user to wait a day.
   test('a failure that is not a rate limit is never sold as one', async () => {
-    const { ctx } = await emulator();
-    const boom = Object.assign(new Error('Firestore unavailable'), { code: 500 });
+    const { admin, HttpsError, signUp } = await ownBackend();
+    failWrites(admin, (docPath) => docPath.startsWith('usage/'));
 
-    const thrown = await runBeforeCreate(async () => { throw boom; }).catch((e) => e);
+    const thrown = await signUp();
 
-    assert.strictEqual(thrown, boom, 'the original error propagates untouched');
-    assert.strictEqual(thrown.name, 'Error', 'not converted into an auth HttpsError');
+    assert.match(thrown.message, /^Firestore write to usage\/203\.0\.113\.7 failed/, 'the original error propagates');
+    assert.strictEqual(thrown.code, 500);
+    assert.strictEqual(thrown instanceof HttpsError, false, 'not converted into an auth HttpsError');
   });
 
-  test('a real 429 still blocks the signup as resource-exhausted', async () => {
-    const refusal = Object.assign(new Error('You have used all 2 of your signups'), { code: 429 });
+  test('the signup past the cap is blocked as resource-exhausted', async () => {
+    const { HttpsError, signUp } = await ownBackend();
 
-    const thrown = await runBeforeCreate(async () => { throw refusal; }).catch((e) => e);
+    for (let n = 1; n <= LIMIT; n++) {
+      assert.strictEqual(await signUp(), undefined, `signup ${n} of ${LIMIT} goes through`);
+    }
 
-    assert.strictEqual(thrown.name, 'HttpsError', 'a rate limit is the one thing this catch is for');
+    const thrown = await signUp();
+
+    assert.strictEqual(thrown instanceof HttpsError, true, 'a rate limit is the one thing this catch is for');
     assert.strictEqual(thrown.code, 'resource-exhausted');
   });
 });

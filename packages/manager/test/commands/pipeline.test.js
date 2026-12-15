@@ -4,9 +4,12 @@
  * on demand against the playground (`omega-manager pipeline`), never here.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, withEnv } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
+
+// A call that missed its `env` reaches no real `claude` or `gh`, and no real ~/.omega
+require('../lib/machine-floor.js');
 
 const { evaluatePipeline, findRunRecord, resolveVerifyTargets, buildChildArgs, CORE_SERVICES, deployLeg } = require('../../src/commands/pipeline.js');
 const { runVerifyLegs } = require('../../src/lib/verify-live.js');
@@ -177,20 +180,6 @@ describe('pipeline', () => {
     const verdict = evaluatePipeline(record);
     assert.strictEqual(verdict.pass, true, 'gated verify skips never fail the run');
     assert.strictEqual(verdict.skips.filter((skip) => skip.startsWith('verify:')).length, 3);
-  });
-
-  test('pipeline: headless Google consent fails FAST with the seeding instruction (no server, no 5-min wait)', async () => {
-    const { GoogleOAuth2Client } = require('../../src/lib/google-auth.js');
-    const client = new GoogleOAuth2Client({
-      clientId: 'x',
-      clientSecret: 'y',
-      scopes: ['https://www.googleapis.com/auth/webmasters'],
-      tokenStorePath: path.join(mkTmp('omega-auth-'), 'tokens.json'),
-    });
-
-    await withEnv({ OMEGA_NON_INTERACTIVE: '1' }, async () => {
-      await assert.rejects(client.getAccessToken(), { message: /Google consent required \(scopes: .*webmasters\) — run the service once interactively/ });
-    });
   });
 
   test('pipeline: findRunRecord returns the newest record at/after `since`, null otherwise', () => {

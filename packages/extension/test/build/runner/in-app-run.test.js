@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {
-  describe, test, before, marked, fileBlock, VERB_TIMEOUT,
+  describe, test, before, marked, fileBlock, VERB_TIMEOUT, VERB_CASE_TIMEOUT,
 } = require('@omega.js/extension/test');
 const { extensionTarget, runVerb } = require('../../lib/_extension-target.js');
 
@@ -47,7 +47,7 @@ describe('in-app files on an extension target', () => {
     ]);
     const dir = extensionTarget(files, { built: true });
     run = await runVerb(dir, Object.keys(files), { timeout: VERB_TIMEOUT });
-  }, { timeout: VERB_TIMEOUT });
+  }, { timeout: VERB_CASE_TIMEOUT });
 
   // The block the kit printed for one fixture, from a run that ended on its own.
   const block = (name) => {

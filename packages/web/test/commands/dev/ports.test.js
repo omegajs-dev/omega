@@ -11,7 +11,7 @@ const net = require('node:net');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {
-  describe, test, mkTmp, withEnv,
+  describe, test, mkTmp, ownEnv,
 } = require('@omega.js/web/test');
 
 const { resolveWebsitePort, websiteWantedPort, devPortsOption, devWebsiteOrigin } = require('../../../dist/commands/dev.js');
@@ -95,22 +95,24 @@ function devServer(name, outDir, port, dev) {
 describe('dev-ports', () => {
   // ---- resolveWebsitePort
 
-  test('free wanted port resolves unbumped (env-derived wanted)', () => withEnv({ OMEGA_WEBSITE_PORT: '42800' }, async () => {
-    const { port, bumped } = await resolveWebsitePort(mkTmp('dev-ports-bare-'), null);
+  test('free wanted port resolves unbumped (env-derived wanted)', async () => {
+    const env = ownEnv({ OMEGA_WEBSITE_PORT: '42800' });
+    const { port, bumped } = await resolveWebsitePort(mkTmp('dev-ports-bare-'), null, { env });
     assert.strictEqual(port, 42800);
     assert.strictEqual(bumped, false);
-  }));
+  });
 
-  test('taken wanted port bumps +1', () => withEnv({ OMEGA_WEBSITE_PORT: '42810' }, async () => {
+  test('taken wanted port bumps +1', async () => {
+    const env = ownEnv({ OMEGA_WEBSITE_PORT: '42810' });
     const squatter = await occupy(42810);
     try {
-      const { port, bumped } = await resolveWebsitePort(mkTmp('dev-ports-bare-'), null);
+      const { port, bumped } = await resolveWebsitePort(mkTmp('dev-ports-bare-'), null, { env });
       assert.strictEqual(port, 42811);
       assert.strictEqual(bumped, true);
     } finally {
       squatter.close();
     }
-  }));
+  });
 
   test('--port pins: free uses it verbatim, busy is a hard error', async () => {
     const bare = mkTmp('dev-ports-bare-');
@@ -157,9 +159,7 @@ describe('dev-ports', () => {
     assert.strictEqual(websiteWantedPort(admin), 4001, 'admin offsets by its position among the web targets');
 
     // Env-derived base carries the offset too
-    withEnv({ OMEGA_WEBSITE_PORT: '42840' }, () => {
-      assert.strictEqual(websiteWantedPort(admin), 42841);
-    });
+    assert.strictEqual(websiteWantedPort(admin, { env: ownEnv({ OMEGA_WEBSITE_PORT: '42840' }) }), 42841);
   });
 
   test('websiteWantedPort: a one-web-target brand and config-less dirs stay on the classic base', () => {

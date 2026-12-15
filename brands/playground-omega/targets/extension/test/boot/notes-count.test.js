@@ -1,10 +1,8 @@
 /**
- * Boot-layer test: the packaged background answers notes:count.
- *
- * test/build/notes-background.test.js proves the handlers; this proves they
- * survived the bundle and are registered in the real service worker. A fresh
- * test profile has no session, so the answer is the signed-out one and no API
- * call is made.
+ * Boot-layer test: the packaged background answers notes:count asked from the popup,
+ * with nothing of the worker's answered by the test (notes-background.test.js beside
+ * this holds every command). A fresh test profile has no session, so the answer is
+ * the signed-out one and no API call is made.
  */
 
 const assert = require('node:assert/strict');

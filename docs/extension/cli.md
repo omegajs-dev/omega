@@ -41,11 +41,13 @@ The argv parse (devkit's `parseArgv`) reads `--foo bar` and `--foo=bar` into `op
 
 ```js
 // src/commands/test.js
-module.exports = async function (options) {
-  // `--scope`, `--filter`, `--lane` and the paths, by the one reader every verb uses; extension declares no lane
-  const { scope, paths, filter, refused } = readTestArgs(options, selfTest ? 'package' : 'target', [], { pool: POOL });
+module.exports = async function ({ env = process.env, ...options }) {
+  // `--scope`, `--filter` and the paths, by devkit's one opening of a test run; null once it printed a refusal
+  const asked = openTestRun(options, { root: cwd, logger, place: selfTest ? 'package' : 'target', pool: POOL, extendedLines: EXTENDED_MODE_LINES, env });
+  if (asked === null) return exitFlushed(1);
+  const { scope, paths, filter } = asked;
   // ...
-  exitFlushed(await runScopes({ scope, own: selfTest, targetRoot, frameworkRoot: PACKAGE_ROOT, paths, filter, pool: POOL, log, prepare }));
+  exitFlushed(await runScopes({ scope, own: selfTest, targetRoot, frameworkRoot: PACKAGE_ROOT, paths, filter, pool: POOL, env, log, prepare }));
 };
 ```
 

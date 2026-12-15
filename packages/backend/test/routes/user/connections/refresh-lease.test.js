@@ -6,26 +6,26 @@
  * never touches the provider, answering the stored token or a 409 naming the
  * stalled refresh; both answer `{ success: true, token }`.
  *
- * Offline: the seam is the route's `admin` handle, an in-memory store that
- * merges a `set(..., { merge: true })` as Firestore does (`FieldValue.delete()`
- * removes the key) and answers a transaction from the same documents.
+ * The lease is taken on the emulator, in a lane of the case's own
+ * (_connections-lane.js). A case only picks the instant another instance's
+ * write lands under a waiting loser (_firestore-faults.js).
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
-const { FieldValue } = require('firebase-admin/firestore');
 
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const postRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/post.js'));
 const {
   acquireRefreshLease,
   clearRefreshLease,
-  awaitRefreshedToken,
   INSTANCE_ID,
   LEASE_TTL_SECONDS,
 } = require('../../../../dist/omega/routes/user/connections/_lease.js');
 const { REFRESH_TIMEOUT_MS } = require('../../../../dist/omega/routes/user/connections/_grant.js');
 const assert = require('node:assert/strict');
-const { describe, test, after, applyEnv, mkTmp, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
+const { describe, test, after, applyEnv, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
+const { connectionsLane, laneRequest } = require('../../../lib/_connections-lane.js');
+const { aroundReads, meetAtReads } = require('../../../lib/_firestore-faults.js');
 
 const PROVIDER_ID = 'lease-fixture-783';
 const PROVIDER_ENV_KEY = 'LEASE_FIXTURE_783';
@@ -34,12 +34,8 @@ const USER_UID = 'user-783';
 // The one linked account: the record is keyed by the identity the fixture answers
 const IDENTITY_ID = 'fixture-user';
 
-// The one sentinel a merge removes a field with: `FieldValue.delete()` is a
-// singleton, so the store below compares it by identity.
-const DELETE = FieldValue.delete();
-
-// The credentials the lane resolves for the fixture provider, put back after the file.
-const restoreEnv = applyEnv({
+// The credentials the lane resolves for the fixture provider.
+applyEnv({
   [`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_ID`]: 'client-id-783',
   [`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_SECRET`]: 'client-secret-783',
 });
@@ -110,102 +106,31 @@ function heldLease(ageSeconds, instance) {
   };
 }
 
-/** Firestore's merge, as much of it as a connection record needs. */
-function mergeInto(target, payload) {
-  for (const [key, value] of Object.entries(payload)) {
-    if (value === DELETE) {
-      delete target[key];
-      continue;
-    }
+// The document every case is about
+const USER_PATH = `users/${USER_UID}`;
 
-    if (value && typeof value === 'object' && !Array.isArray(value)) {
-      // Copied, never merged in place: a stored document is not the object the
-      // case handed in, and a lease note taken over must not rewrite the
-      // fixture's own copy of the note it replaced
-      const existing = target[key] && typeof target[key] === 'object' && !Array.isArray(target[key]) ? { ...target[key] } : {};
-
-      target[key] = mergeInto(existing, value);
-      continue;
-    }
-
-    target[key] = value;
-  }
-
-  return target;
+/** What the lease helpers take, over one stored record. */
+function leaseOn(own) {
+  return { admin: own.admin, uid: USER_UID, provider: PROVIDER_ID, id: IDENTITY_ID };
 }
 
-/**
- * The Firestore stand-in: documents in memory, writes APPLIED (so the next read
- * sees the lease the transaction just took), and a `runTransaction` reading and
- * writing the same store. `onRead` is the hook a case moves the record under a
- * waiting loser with.
- */
-function leaseFirestore(docs, onRead) {
-  const writes = [];
-  const reads = [];
-
-  const snapshot = (docPath) => ({ exists: !!docs[docPath], data: () => docs[docPath] });
-
-  const read = async (docPath) => {
-    reads.push(docPath);
-
-    if (onRead) {
-      await onRead(reads.length, docs);
-    }
-
-    return snapshot(docPath);
-  };
-
-  const write = (verb, docPath, payload) => {
-    writes.push({ verb, path: docPath, payload });
-    docs[docPath] = mergeInto(docs[docPath] || {}, payload);
-  };
-
-  const firestore = {
-    doc: (docPath) => ({
-      path: docPath,
-      get: () => read(docPath),
-      set: async (payload) => write('set', docPath, payload),
-      update: async (payload) => write('update', docPath, payload),
-    }),
-    runTransaction: (fn) => fn({
-      get: (ref) => read(ref.path),
-      set: (ref, payload) => write('transaction.set', ref.path, payload),
-    }),
-  };
-
-  return { admin: { firestore: () => firestore }, docs, writes, reads };
+/** The lane, wired to the fixture provider, over the caller's stored `user` when there is one. */
+function lane({ user, provider = providerSource() } = {}) {
+  return connectionsLane({ providers: { [PROVIDER_ID]: provider }, docs: user ? { [USER_PATH]: user } : {} });
 }
 
-/** The lane, wired: a brand provider dir, the store above, and a ctx. */
-function lane({ docs, provider, onRead } = {}) {
-  const cwd = mkTmp('omega-connections-783-');
+/** Land another instance's write to the record the instant before its second read: the loser's first poll. */
+function writeUnderTheLoser(admin, record) {
+  let reads = 0;
 
-  jetpack.write(path.join(cwd, 'connections', `${PROVIDER_ID}.js`), provider || providerSource());
-
-  const store = leaseFirestore(docs || {}, onRead);
-
-  const omega = {
-    cwd,
-    firebase: { admin: store.admin },
-    project: { websiteUrl: 'https://brand.test' },
-    config: {},
-  };
-
-  const responses = [];
-
-  const ctx = {
-    omega,
-    metadata: () => ({}),
-    log() {},
-    respond: (message, options) => {
-      responses.push({ message, options: options || {} });
-      return { message, options: options || {} };
+  aroundReads(admin, {
+    before: async () => {
+      reads += 1;
+      if (reads === 2) {
+        await admin.firestore().doc(USER_PATH).set({ connections: { [PROVIDER_ID]: { [IDENTITY_ID]: record } } }, { merge: true });
+      }
     },
-    meta: { startTime: { timestamp: 'now', timestampUNIX: Math.floor(Date.now() / 1000) } },
-  };
-
-  return { ...store, ctx, omega, responses };
+  });
 }
 
 /** The caller's own record IS what the self path reads (it only goes to Firestore for another uid). */
@@ -218,19 +143,13 @@ function userWithConnection(extra) {
   };
 }
 
-/** The last thing the route answered. */
-function answered(responses) {
-  return responses[responses.length - 1] || {};
-}
-
-/** The connection record as it stands in the store. */
-function recordIn(docs) {
-  return docs[`users/${USER_UID}`]?.connections?.[PROVIDER_ID]?.[IDENTITY_ID] || {};
+/** The connection record as it stands in Firestore. */
+async function recordIn(own) {
+  return (await own.read(USER_PATH))?.connections?.[PROVIDER_ID]?.[IDENTITY_ID] || {};
 }
 
 describe('Connections refresh: the cross-instance lease', () => {
   after(() => {
-    restoreEnv();
     delete global[CALL_STATE];
   });
 
@@ -250,98 +169,73 @@ describe('Connections refresh: the cross-instance lease', () => {
   });
 
   test('a-record-with-no-lease-is-won-and-the-note-is-written', async () => {
-    const { admin, docs, writes } = leaseFirestore({
-      [`users/${USER_UID}`]: storedRecord({ updated: { timestamp: 'then', timestampUNIX: 1700000000 } }),
-    });
-
-    const lease = await acquireRefreshLease({ admin, uid: USER_UID, provider: PROVIDER_ID, id: IDENTITY_ID });
+    const own = await lane({ user: storedRecord({ updated: { timestamp: 'then', timestampUNIX: 1700000000 } }) });
+    const lease = await acquireRefreshLease(leaseOn(own));
 
     assert.strictEqual(lease.won, true, 'nobody holds the record, so this caller refreshes');
     assert.strictEqual(lease.updatedUNIX, 1700000000, 'and it carries the updated stamp seen at entry, for a loser to watch');
     assert.strictEqual(lease.token.refresh_token, 'refresh-783', 'plus the stored token AS THE TRANSACTION SAW IT: the one the winner spends');
 
-    assert.strictEqual(writes.length, 1, 'one write, and it is the transaction\'s');
-    assert.strictEqual(writes[0].verb, 'transaction.set', 'taken IN the transaction: two instances reading the same absent lease cannot both write one');
-    assert.strictEqual(writes[0].path, `users/${USER_UID}`, 'on the user document');
+    assert.deepStrictEqual(await own.changed(), [USER_PATH], 'the one document written is the user\'s');
 
-    const note = recordIn(docs).refreshing;
+    const note = (await recordIn(own)).refreshing;
 
     assert.ok(note, 'the note is on the record');
     assert.strictEqual(note.instance, INSTANCE_ID, 'naming this process');
     assert.strictEqual(note.instance, lease.lease.instance, 'the same id the caller was handed');
     assert.strictEqual(typeof note.timestampUNIX, 'number', 'with the seconds stamp the expiry is measured on');
     assert.strictEqual(Math.floor(new Date(note.timestamp).getTime() / 1000), note.timestampUNIX, 'and the ISO twin every stamp in this codebase carries, of the same instant');
-    assert.strictEqual(recordIn(docs).token.access_token, 'access-old', 'and nothing else on the record moved');
+    assert.strictEqual((await recordIn(own)).token.access_token, 'access-old', 'and nothing else on the record moved');
+  });
+
+  test('two-instances-reading-the-same-absent-lease-never-both-win-it', async () => {
+    const own = await lane({ user: storedRecord() });
+
+    meetAtReads(own.admin, 2, [USER_PATH]);
+
+    const leases = await Promise.all([acquireRefreshLease(leaseOn(own)), acquireRefreshLease(leaseOn(own))]);
+
+    assert.deepStrictEqual(leases.map((lease) => lease.won).sort(), [false, true], 'the read and the note are one transaction, so the second to commit reads the first one\'s note');
   });
 
   test('a-lease-older-than-the-expiry-is-taken-over', async () => {
     const stale = heldLease(LEASE_TTL_SECONDS + 5);
-
-    const { admin, docs } = leaseFirestore({
-      [`users/${USER_UID}`]: storedRecord({ refreshing: stale }),
-    });
-
-    const lease = await acquireRefreshLease({ admin, uid: USER_UID, provider: PROVIDER_ID, id: IDENTITY_ID });
+    const own = await lane({ user: storedRecord({ refreshing: stale }) });
+    const lease = await acquireRefreshLease(leaseOn(own));
+    const { refreshing } = await recordIn(own);
 
     assert.strictEqual(lease.won, true, `a lease older than ${LEASE_TTL_SECONDS}s is stale: the instance holding it died, and the record cannot stay locked forever`);
-    assert.strictEqual(recordIn(docs).refreshing.instance, INSTANCE_ID, 'and the note is now this process\'s');
-    assert.notStrictEqual(recordIn(docs).refreshing.timestampUNIX, stale.timestampUNIX, 'stamped now, so the next caller measures against THIS refresh');
+    assert.strictEqual(refreshing.instance, INSTANCE_ID, 'and the note is now this process\'s');
+    assert.notStrictEqual(refreshing.timestampUNIX, stale.timestampUNIX, 'stamped now, so the next caller measures against THIS refresh');
   });
 
   test('a-fresh-lease-is-lost-and-nothing-is-written', async () => {
     const held = heldLease(5);
-
-    const { admin, docs, writes } = leaseFirestore({
-      [`users/${USER_UID}`]: storedRecord({ refreshing: held, updated: { timestamp: 'then', timestampUNIX: 1700000000 } }),
-    });
-
-    const lease = await acquireRefreshLease({ admin, uid: USER_UID, provider: PROVIDER_ID, id: IDENTITY_ID });
+    const own = await lane({ user: storedRecord({ refreshing: held, updated: { timestamp: 'then', timestampUNIX: 1700000000 } }) });
+    const lease = await acquireRefreshLease(leaseOn(own));
 
     assert.strictEqual(lease.won, false, 'another instance is spending the refresh token right now');
     assert.strictEqual(lease.lease.instance, held.instance, 'and the loser is told which one');
     assert.strictEqual(lease.updatedUNIX, 1700000000, 'plus the stamp to watch for movement past');
-    assert.strictEqual(writes.length, 0, 'a loser writes nothing: not even its own note');
-    assert.strictEqual(recordIn(docs).refreshing.instance, held.instance, "the holder's note is untouched");
+    assert.deepStrictEqual(await own.changed(), [], "a loser writes nothing: not even its own note, so the holder's is untouched");
   });
 
   test('clearing-the-lease-removes-the-note-and-nothing-else', async () => {
-    const { admin, docs } = leaseFirestore({
-      [`users/${USER_UID}`]: storedRecord({ refreshing: heldLease(1, INSTANCE_ID) }),
-    });
+    const own = await lane({ user: storedRecord({ refreshing: heldLease(1, INSTANCE_ID) }) });
 
-    await clearRefreshLease({ admin, uid: USER_UID, provider: PROVIDER_ID, id: IDENTITY_ID });
+    await clearRefreshLease(leaseOn(own));
 
-    assert.strictEqual('refreshing' in recordIn(docs), false, 'the note is gone, so the next caller wins immediately');
-    assert.strictEqual(recordIn(docs).token.refresh_token, 'refresh-783', 'and the token it was taken over is still stored');
-    assert.strictEqual(recordIn(docs).type, 'oauth2', 'as is the kind of connection this is');
+    // With the note gone the next caller wins immediately, over the token it was taken on
+    assert.deepStrictEqual(await own.read(USER_PATH), storedRecord(), 'the note is gone, and nothing else is');
   });
 
-  test('a-waiting-loser-gives-up-when-the-refresh-never-settles', async () => {
-    const { admin, reads } = leaseFirestore({
-      [`users/${USER_UID}`]: storedRecord({ refreshing: heldLease(1), updated: { timestamp: 'then', timestampUNIX: 1700000000 } }),
-    });
-
-    // The window is the contract (500ms polls, 10s); the case drives a short
-    // one so the give-up path costs the suite milliseconds, not ten seconds
-    const waited = await awaitRefreshedToken({
-      admin,
-      uid: USER_UID,
-      provider: PROVIDER_ID,
-      id: IDENTITY_ID,
-      since: 1700000000,
-      pollMs: 10,
-      timeoutMs: 50,
-    });
-
-    assert.strictEqual(waited.outcome, 'timeout', 'the lease never cleared and the stamp never moved, so the wait gives up');
-    assert.strictEqual(waited.token, null, 'with no token to answer');
-    assert.strictEqual(reads.length > 1, true, `and it re-read the record rather than deciding once: ${reads.length} reads`);
-  });
-
-  test('the-winner-stores-the-token-clears-the-lease-and-answers-it', async () => {
+  test('the-winner-stores-the-token-clears-the-lease-and-answers-it', async (t) => {
     resetRefreshCalls();
 
-    const { ctx, docs, writes, responses } = lane({ docs: { [`users/${USER_UID}`]: storedRecord() } });
+    const own = await lane({ user: storedRecord() });
+    const { ctx } = own;
+    // Counted as they pass through to Firestore: a plain `set`, beside the transaction's own
+    const set = t.mock.method(own.admin.firestore.DocumentReference.prototype, 'set');
 
     await postRoute({
       ctx,
@@ -349,7 +243,7 @@ describe('Connections refresh: the cross-instance lease', () => {
       data: { provider: PROVIDER_ID, action: 'refresh' },
     });
 
-    const response = answered(responses);
+    const response = own.answered();
 
     assert.strictEqual(response.options.code, undefined, `the refresh succeeded: ${JSON.stringify(response.message)}`);
     assert.strictEqual(response.message.success, true, 'reporting success');
@@ -357,17 +251,12 @@ describe('Connections refresh: the cross-instance lease', () => {
     assert.strictEqual(response.message.token.refresh_token, 'rotated-783', 'the rotated refresh token included');
     assert.strictEqual(refreshCalls(), 1, 'the provider ran once');
 
-    const record = recordIn(docs);
+    const record = await recordIn(own);
 
     assert.strictEqual(record.token.access_token, 'refreshed-783', 'the stored token is the new one');
     assert.strictEqual(record.updated.timestampUNIX, ctx.meta.startTime.timestampUNIX, 'stamped with the request');
     assert.strictEqual('refreshing' in record, false, 'and the lease is gone');
-
-    const storeWrite = writes.find((entry) => entry.verb === 'set');
-
-    assert.ok(storeWrite, 'the token landed in a plain merge write');
-    assert.strictEqual(storeWrite.payload.connections[PROVIDER_ID][IDENTITY_ID].refreshing, DELETE, 'which removes the lease in the SAME write: the record is never one write away from consistent');
-    assert.strictEqual(writes.filter((entry) => entry.verb === 'set').length, 1, 'and there is no second write to clear it');
+    assert.deepStrictEqual(set.mock.calls.map((call) => call.this.path), [USER_PATH], 'by ONE write after the lease, so the token and the release land together: the record is never one write away from consistent');
   });
 
   // The pre-lease read can be one rotation old: it happens before the
@@ -383,17 +272,17 @@ describe('Connections refresh: the cross-instance lease', () => {
 
     rotated.connections[PROVIDER_ID][IDENTITY_ID].token = { access_token: 'access-newer', refresh_token: 'rotated-elsewhere-783' };
 
-    const { ctx, docs, responses } = lane({ docs: { [`users/${USER_UID}`]: rotated } });
+    const own = await lane({ user: rotated });
 
     await postRoute({
-      ctx,
+      ctx: own.ctx,
       user: userWithConnection(),
       data: { provider: PROVIDER_ID, action: 'refresh' },
     });
 
-    assert.strictEqual(answered(responses).options.code, undefined, 'the refresh succeeded');
+    assert.strictEqual(own.answered().options.code, undefined, 'the refresh succeeded');
     assert.deepStrictEqual(refreshTokensSpent(), ['rotated-elsewhere-783'], "the provider was handed the record's CURRENT refresh token, never the pre-lease one");
-    assert.strictEqual(recordIn(docs).token.access_token, 'refreshed-783', 'and the new token landed');
+    assert.strictEqual((await recordIn(own)).token.access_token, 'refreshed-783', 'and the new token landed');
   });
 
   // The record was disconnected between the pre-lease read and the
@@ -403,47 +292,41 @@ describe('Connections refresh: the cross-instance lease', () => {
   test('a-record-that-vanished-under-the-lease-is-the-same-400', async () => {
     resetRefreshCalls();
 
-    const { ctx, docs, responses } = lane({ docs: {} });
+    const own = await lane();
 
     await postRoute({
-      ctx,
+      ctx: own.ctx,
       user: userWithConnection(),
       data: { provider: PROVIDER_ID, action: 'refresh' },
     });
 
-    const response = answered(responses);
+    const response = own.answered();
 
     assert.strictEqual(response.options.code, 400, `the same 400 the pre-lease check answers: ${response.message}`);
     assert.strictEqual(response.message, 'No refresh token found', 'with the same message');
     assert.strictEqual(refreshCalls(), 0, 'the provider was never called');
-    assert.strictEqual('refreshing' in recordIn(docs), false, 'and the lease it took on the way in is gone');
+    assert.deepStrictEqual(await own.changed(), [], 'and no lease was planted on a record that is gone');
   });
 
-  test('a-winner-whose-provider-fails-still-clears-the-lease', async () => {
+  test('a-winner-whose-provider-fails-still-clears-the-lease', async (t) => {
     resetRefreshCalls();
 
-    const { ctx, docs, writes, responses } = lane({
-      docs: { [`users/${USER_UID}`]: storedRecord() },
-      provider: providerSource({ fail: true }),
-    });
+    const own = await lane({ user: storedRecord(), provider: providerSource({ fail: true }) });
+    const leased = t.mock.method(own.admin.firestore.Transaction.prototype, 'set');
 
     await postRoute({
-      ctx,
+      ctx: own.ctx,
       user: userWithConnection(),
       data: { provider: PROVIDER_ID, action: 'refresh' },
     });
 
-    const response = answered(responses);
+    const response = own.answered();
 
     assert.strictEqual(response.options.code, 500, `the provider failure is still reported: ${response.message}`);
     assert.match(response.message, /Token refresh failed/, 'with its own message');
-
-    const record = recordIn(docs);
-
-    assert.strictEqual(writes.some((entry) => entry.verb === 'transaction.set'), true, 'the lease WAS taken: this caller ran the provider');
-    assert.strictEqual('refreshing' in record, false, 'and it is gone, so a crash never wedges the record for the whole expiry');
-    assert.strictEqual(writes.some((entry) => entry.verb === 'set'), true, 'the clear is its own write on the failure path (the success path folds it into the token write)');
-    assert.strictEqual(record.token.access_token, 'access-old', 'the stored token is untouched: there was no new one');
+    assert.strictEqual(leased.mock.callCount(), 1, 'the lease WAS taken');
+    assert.strictEqual(refreshCalls(), 1, 'and this caller ran the provider');
+    assert.deepStrictEqual(await own.read(USER_PATH), storedRecord(), 'the lease is gone, so a crash never wedges the record for the whole expiry, and the stored token is untouched: there was no new one');
   });
 
   test('a-loser-answers-the-stored-token-once-the-record-moves', async () => {
@@ -453,32 +336,25 @@ describe('Connections refresh: the cross-instance lease', () => {
     const since = Math.floor(Date.now() / 1000) - 60;
 
     // The winner is another INSTANCE: it holds the lease, and its write
-    // lands under this caller while it waits (read 2 moves the stamp, and
-    // the note stays: a loser settles on either).
-    const { ctx, writes, responses } = lane({
-      docs: {
-        [`users/${USER_UID}`]: storedRecord({ refreshing: held, updated: { timestamp: 'then', timestampUNIX: since } }),
-      },
-      onRead: (count, docs) => {
-        if (count === 2) {
-          docs[`users/${USER_UID}`].connections[PROVIDER_ID][IDENTITY_ID].token = { access_token: 'refreshed-elsewhere-783', refresh_token: 'rotated-783' };
-          docs[`users/${USER_UID}`].connections[PROVIDER_ID][IDENTITY_ID].updated = { timestamp: 'now', timestampUNIX: since + 30 };
-        }
-      },
-    });
+    // lands under this caller while it waits (it moves the stamp, and the
+    // note stays: a loser settles on either).
+    const own = await lane({ user: storedRecord({ refreshing: held, updated: { timestamp: 'then', timestampUNIX: since } }) });
+    const won = { token: { access_token: 'refreshed-elsewhere-783', refresh_token: 'rotated-783' }, updated: { timestamp: 'now', timestampUNIX: since + 30 } };
+
+    writeUnderTheLoser(own.admin, won);
 
     await postRoute({
-      ctx,
+      ctx: own.ctx,
       user: userWithConnection(),
       data: { provider: PROVIDER_ID, action: 'refresh' },
     });
 
-    const response = answered(responses);
+    const response = own.answered();
 
     assert.strictEqual(response.options.code, undefined, `the loser answers success, not an error: ${JSON.stringify(response.message)}`);
     assert.strictEqual(response.message.token.access_token, 'refreshed-elsewhere-783', "and the token is the WINNER's, read back from the record");
     assert.strictEqual(refreshCalls(), 0, 'the loser never touched the provider: the refresh token is one-time and the winner is spending it');
-    assert.strictEqual(writes.length, 0, 'and it wrote nothing at all');
+    assert.deepStrictEqual(await own.read(USER_PATH), storedRecord({ refreshing: held, ...won }), "and it wrote nothing at all: the record is as the winner left it");
   });
 
   // The winner's own provider call failed, so it cleared the note without
@@ -490,65 +366,33 @@ describe('Connections refresh: the cross-instance lease', () => {
 
     const since = Math.floor(Date.now() / 1000) - 60;
 
-    const { ctx, writes, responses } = lane({
-      docs: {
-        [`users/${USER_UID}`]: storedRecord({ refreshing: heldLease(1), updated: { timestamp: 'then', timestampUNIX: since } }),
-      },
-      onRead: (count, docs) => {
-        // The winner's failure path: the note goes, the stamp does not move
-        if (count === 2) {
-          delete docs[`users/${USER_UID}`].connections[PROVIDER_ID][IDENTITY_ID].refreshing;
-        }
-      },
-    });
+    const updated = { timestamp: 'then', timestampUNIX: since };
+    const own = await lane({ user: storedRecord({ refreshing: heldLease(1), updated }) });
+
+    // The winner's failure path: the note goes, the stamp does not move
+    writeUnderTheLoser(own.admin, { refreshing: own.admin.firestore.FieldValue.delete() });
 
     await postRoute({
-      ctx,
+      ctx: own.ctx,
       user: userWithConnection(),
       data: { provider: PROVIDER_ID, action: 'refresh' },
     });
 
-    const response = answered(responses);
+    const response = own.answered();
 
     assert.strictEqual(response.options.code, 409, `an abandoned refresh is a conflict, not a token: ${response.message}`);
     assert.strictEqual(response.message, `The refresh of ${PROVIDER_ID} started by another instance did not complete. Try again.`, 'and the message says the refresh never completed, not that it stalled');
     assert.strictEqual(refreshCalls(), 0, 'this caller still never touched the provider');
-    assert.strictEqual(writes.length, 0, 'and wrote nothing: a retry wins the lease outright');
+    assert.deepStrictEqual(await own.read(USER_PATH), storedRecord({ updated }), 'and wrote nothing: a retry wins the lease outright');
   });
 
   test('a-winner-and-a-loser-at-once-spend-the-refresh-token-once', async (t) => {
     resetRefreshCalls();
 
-    const docs = { [`users/${USER_UID}`]: storedRecord() };
-    const cwd = mkTmp('omega-connections-783-pair-');
-
-    jetpack.write(path.join(cwd, 'connections', `${PROVIDER_ID}.js`), providerSource({ delayMs: 300 }));
-
-    // ONE store, two callers: the shape two Cloud Functions instances have
-    const store = leaseFirestore(docs);
-
-    const callers = [0, 1].map(() => {
-      const responses = [];
-
-      return {
-        responses,
-        ctx: {
-          omega: {
-            cwd,
-            firebase: { admin: store.admin },
-            project: { websiteUrl: 'https://brand.test' },
-            config: {},
-          },
-          metadata: () => ({}),
-          log() {},
-          respond: (message, options) => {
-            responses.push({ message, options: options || {} });
-            return { message, options: options || {} };
-          },
-          meta: { startTime: { timestamp: 'now', timestampUNIX: Math.floor(Date.now() / 1000) } },
-        },
-      };
-    });
+    // ONE Firestore, two callers: the shape two Cloud Functions instances have
+    const own = await lane({ user: storedRecord(), provider: providerSource({ delayMs: 300 }) });
+    const callers = [own, laneRequest(own.omega)];
+    const leased = t.mock.method(own.admin.firestore.Transaction.prototype, 'set');
 
     const call = (caller) => postRoute({
       ctx: caller.ctx,
@@ -567,7 +411,7 @@ describe('Connections refresh: the cross-instance lease', () => {
 
     assert.strictEqual(refreshCalls(), 1, 'the provider was called ONCE across the pair: the whole point: a rotating refresh token spent twice leaves a dead token stored');
 
-    const answers = callers.map((caller) => answered(caller.responses));
+    const answers = callers.map((caller) => caller.answered());
 
     for (const answer of answers) {
       assert.strictEqual(answer.options.code, undefined, `both callers get a token, not an error: ${JSON.stringify(answer.message)}`);
@@ -575,8 +419,8 @@ describe('Connections refresh: the cross-instance lease', () => {
       assert.strictEqual(answer.message.token.access_token, 'refreshed-783', 'and both answer the same stored token');
     }
 
-    assert.strictEqual('refreshing' in recordIn(docs), false, 'the lease is gone when the pair is done');
-    assert.strictEqual(store.writes.filter((entry) => entry.verb === 'transaction.set').length, 1, 'only one caller ever wrote a lease note');
+    assert.strictEqual('refreshing' in await recordIn(own), false, 'the lease is gone when the pair is done');
+    assert.strictEqual(leased.mock.callCount(), 1, 'only one caller ever wrote a lease note');
   });
 
   // The one case that costs its own SLA: the loser polls the real 500ms for
@@ -586,24 +430,25 @@ describe('Connections refresh: the cross-instance lease', () => {
 
     const held = heldLease(1);
 
-    const { ctx, writes, responses } = lane({
-      docs: {
-        [`users/${USER_UID}`]: storedRecord({ refreshing: held, updated: { timestamp: 'then', timestampUNIX: 1700000000 } }),
-      },
-    });
+    const own = await lane({ user: storedRecord({ refreshing: held, updated: { timestamp: 'then', timestampUNIX: 1700000000 } }) });
+    let reads = 0;
+
+    aroundReads(own.admin, { before: async () => { reads += 1; } });
 
     await postRoute({
-      ctx,
+      ctx: own.ctx,
       user: userWithConnection(),
       data: { provider: PROVIDER_ID, action: 'refresh' },
     });
 
-    const response = answered(responses);
+    const response = own.answered();
 
+    // The lease's own read, then the wait's
+    assert.ok(reads > 2, `the loser re-read the record rather than deciding once: ${reads} reads`);
     assert.strictEqual(response.options.code, 409, `a refresh that never settles is a conflict, not a success: ${response.message}`);
     assert.match(response.message, new RegExp(held.instance), `and the message names the stalled refresh: ${response.message}`);
     assert.match(response.message, new RegExp(PROVIDER_ID), 'and the provider it is stuck on');
     assert.strictEqual(refreshCalls(), 0, 'the provider was never called');
-    assert.strictEqual(writes.length, 0, 'and nothing was written: no token, no lease, no stamp');
+    assert.deepStrictEqual(await own.changed(), [], 'and nothing was written: no token, no lease, no stamp');
   });
 });

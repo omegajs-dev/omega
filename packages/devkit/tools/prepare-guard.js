@@ -1,50 +1,11 @@
-// The monorepo checkout is READ-ONLY to consumer installs (#350).
-//
-// npm runs a `file:`-linked dependency's `prepare` script INSIDE the linked
-// checkout, so `omega i local`, `omega dev --local` and any PLAIN `npm install`
-// in a linked brand rebuild a monorepo package in place: dist purged and
-// re-copied, network caches refetched (backend's prepare refetches
-// disposable-domains.json), all of it while sibling processes are mid-require on
-// that dist and none of it visible in `git status`. That is the interference
-// #281 closed for build verbs, through the one door a CLI guard cannot see —
-// npm invokes prepare, devkit never gets a say.
-//
-// It IS every dist-building package's prepare script, which runs the gate and
-// then prepare-package itself:
-//   "prepare": "node -e \"require('../devkit/tools/prepare-guard').run()\""
-// A skipped gate never loads prepare-package and exits 0, so the consumer's
-// install completes normally (dist freshness stays the monorepo watch's job,
-// #281).
-//
-// It fires ONLY for a TREE-TOUCHING npm command whose root lies outside the
-// monorepo that contains the package. Five commands re-run a file:-linked
-// dependency's prepare (verified against npm 11.12.1, which reports each in
-// npm_command): `install`, `ci`, `update`, `rebuild`, `dedupe`. Everything else
-// builds: `pack`, `publish` (never a tree command, so the published tarball
-// always carries a freshly built dist — docs/shared/publishing.md) and a manual
-// `npm run prepare` (run-script). Every monorepo workflow behaves exactly as
-// before, because the ROOT is what decides: the root `npm install`, workspace
-// installs (`-w packages/web`), a package-local install, and an install from an
-// in-repo app all name a root inside the monorepo.
-//
-// The gate KEEPS ITSELF WIRED. prepare-package owns `scripts.prepare`: every
-// full prepare rewrites the manifest with its own canonical one-liner, which
-// would drop the gate on the monorepo's next build and hand the door back. So
-// `rewire()` runs as the FIRST prepare-package `after` hook of every package
-// (the manifest write is the last thing prepare-package does before its hooks,
-// in the `prepare` AND `prepare:watch` lanes), ahead of the vendor hook that
-// can fail, and puts the gate back. Idempotent: it writes only when the
-// manifest holds prepare-package's canonical string, byte-for-byte in
-// prepare-package's own formatting, so a settled package.json never churns.
-//
-// And the restore is not left to hook ordering: `run()` calls the same
-// `ensureGuarded()` on both paths out, so the `prepare` lane ends gated whether
-// the build succeeded, a hook exited nonzero (the vendor hook did, twice, which
-// is how #870 was found) or prepare-package itself threw. A build that ended
-// UNGATED anyway exits nonzero on its own account: npm buffers the warning away
-// from a plain install, so the exit code is the only signal a lane can read. The freshness heal
-// (devkit `src/local.js`) calls `ensureGuarded()` on the package it prepared for
-// the one case a finally cannot reach: a prepare killed outright.
+// The monorepo checkout is READ-ONLY to consumer installs. npm runs a `file:`-linked
+// dependency's `prepare` INSIDE the linked checkout, so an install in a linked brand
+// would purge and rebuild a monorepo dist while other processes are requiring it.
+// This gate IS every dist-building package's prepare script: it skips, exit 0, when the
+// install's ROOT lies outside the monorepo or the checkout has no install of its own.
+// prepare-package rewrites `scripts.prepare` to its own ungated line on every build,
+// so `rewire()` is every package's FIRST `after` hook and `run()` checks again on both
+// paths out. See docs/shared/local-dev.md.
 
 const fs = require('fs');
 const path = require('path');
@@ -63,12 +24,9 @@ const INSTALL_COMMANDS = new Set(['install', 'ci', 'update', 'rebuild', 'dedupe'
 // The two sides of the wiring: what prepare-package writes, and the gated form
 // it must be restored to.
 const UNGUARDED_PREPARE = 'node -e "require(\'prepare-package\')()"';
-// The gate is required by a RELATIVE path, never through node_modules: npm runs
-// a file:-linked package's prepare during reify, which can land before the
-// checkout that owns that package has been installed at all, so at that moment
-// the checkout holds no node_modules/@omega.js/devkit link to resolve through.
-// Every dist-building package lives at <root>/packages/<name>, so ../devkit/tools
-// is one hop away.
+// The gate is required by a RELATIVE path, never through node_modules: npm can run a
+// file:-linked package's prepare before the checkout that owns it has been installed,
+// when no node_modules/@omega.js/devkit link exists to resolve through.
 const GUARDED_PREPARE = 'node -e "require(\'../devkit/tools/prepare-guard\').run()"';
 
 /**
@@ -127,13 +85,10 @@ function prepareDecision(options) {
     return { skip: false, reason: 'not-install', monorepoRoot };
   }
 
-  // A checkout that has installed nothing has nothing to build with: a brand's
-  // install reifies its file: links, and so this prepare, while the checkout
-  // those links point at is still uninstalled. The root's node_modules is the
-  // marker: it exists from the first moment the monorepo's own install reaches
-  // a workspace prepare (npm's hidden lockfile does not, it lands after), and
-  // it is absent until then. Skipping here leaves the dist to the install that
-  // owns that checkout, which builds every one of them.
+  // A checkout that has installed nothing has nothing to build with: its own install
+  // builds every dist. The root's node_modules is the marker: it is there by the time
+  // the monorepo's own install reaches a workspace prepare (npm's hidden lockfile is
+  // not, it lands after).
   if (!fs.existsSync(path.join(monorepoRoot, 'node_modules'))) {
     return { skip: true, reason: 'monorepo-uninstalled', monorepoRoot };
   }
@@ -257,19 +212,14 @@ function ensureGuarded(options) {
 }
 
 /**
- * The prepare script itself: the gate, then prepare-package, then the gate
- * again WHATEVER happened in between. prepare-package rewrites
- * `scripts.prepare` to its own unguarded one-liner BEFORE its `after` hooks
- * run, so a hook that fails (the vendor hook does, on a reference it cannot
- * resolve) left the manifest unguarded with the rewire hook never reached
- * ([#870](https://github.com/Omega-JS-Stack/omega/issues/870)). The failure
- * stays loud: the rejection is returned, so the script still exits nonzero, and
- * a build that ended UNGATED rejects too (C4) rather than exiting green on a
- * warning nobody sees.
+ * The prepare script itself: the gate, then prepare-package, then the gate again
+ * WHATEVER happened in between, since a hook that fails can leave the manifest
+ * unguarded with the rewire hook never reached.
  * @param {object} [options]
  * @param {string} [options.packageDir] - The package being prepared (default cwd).
  * @param {object} [options.env] - Environment to read (default process.env).
  * @returns {Promise<boolean>} Whether the build ran (false when the gate skipped it).
+ * @throws {Error} The build's own failure, or the warning when it ended UNGATED.
  */
 function run(options) {
   const { packageDir = process.cwd(), env = process.env } = options || {};

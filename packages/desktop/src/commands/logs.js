@@ -1,19 +1,7 @@
-// `npx omega logs [runtime|dev|build|test]` — show / tail / locate one of the
-// project's log files.
-//
-// The optional positional names the surface (default `runtime`) and resolves to
-// <projectRoot>/logs/<surface>.log — the same four files documented in
-// docs/desktop/logging.md. Every flag below works on whichever surface was named.
-//
-// `runtime` resolves to <projectRoot>/logs/runtime.log, the file the runtime
-// logger writes in dev.
-//
-// Flags:
-//   (default)        Print the resolved path, then `tail -50` of the file.
-//   --tail / -f      Follow mode — keep printing as the file grows. Ctrl+C to stop.
-//   --path / -p      Just print the resolved path. Useful for piping to your own tools.
-//   --open           Open the log file in the OS default editor.
-//   --lines=<N>      How many lines for the default (non-follow) read. Defaults to 50.
+// `npx omega logs [runtime|dev|build|test]`: show, tail or locate one of the
+// project's log files, <projectRoot>/logs/<surface>.log (default `runtime`).
+// The surfaces and the flags (--tail, --path, --open, --lines=<N>):
+// docs/desktop/logging.md.
 
 const path    = require('path');
 const fs      = require('fs');
@@ -108,14 +96,9 @@ function openInDefaultEditor(filePath) {
   }
 }
 
-// `tail -f` semantics, implemented in pure Node so it works on Windows where there's
-// no `tail` binary. Strategy:
-//   1. Print everything in the file already (so user has full context).
-//   2. Watch the file for size changes; on each change, read from the previous size
-//      to the new size and print the delta.
-//   3. Handle truncation (file rotation) by resetting the offset to 0.
-//
-// Returns a Promise that resolves when the user Ctrl+Cs (or the watcher errors).
+// `tail -f` semantics in pure Node, because Windows has no `tail` binary. It
+// prints the whole file first, then each delta; a truncated file resets the
+// offset to 0. Resolves when the user Ctrl+Cs.
 function tailFollow(logPath) {
   return new Promise((resolve) => {
     let lastSize = 0;

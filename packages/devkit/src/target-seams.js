@@ -1,10 +1,6 @@
 /**
  * The per-target shape differences on the ONE secrets transport
- * ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)).
- *
- * `publishTargetSecrets` is the same call for every target; what differs is
- * three small things, and they live here rather than in four framework bind
- * files that each had to remember the contract:
+ * (`publishTargetSecrets`):
  *
  *   resolveValue   applied to each collected value before it travels
  *   deriveValues   applied to the COMPOSED map before anything reads it, so a
@@ -12,10 +8,7 @@
  *                  could NOT value names its own fix line)
  *   extraSecrets   already-valued keys with no `.env` home at all
  *
- * devkit never requires a framework package, so nothing here imports desktop or
- * backend: the desktop derivation is devkit's own signing-env module (the same
- * one the desktop env load calls), and the backend credential is devkit's own
- * service-account lookup.
+ * Nothing here imports desktop or backend: devkit never requires a framework.
  */
 const path = require('node:path');
 const fs = require('node:fs');
@@ -37,10 +30,9 @@ const CERTIFICATES_WALK = 'omega manage --service certificates';
  * Desktop's value seam: base64 for a value that names an existing file, the
  * value itself otherwise.
  *
- * The derived signing paths are ABSOLUTE (they point into the signing tree,
- * which lives outside the target), so an absolute value is resolved as given.
- * A RELATIVE one still resolves under the target root then the brand root,
- * because an operator may still type `CSC_LINK=config/certs/mine.p12` by hand.
+ * The derived signing paths are ABSOLUTE and resolve as given. A RELATIVE one
+ * resolves under the target root then the brand root, because an operator may type
+ * `CSC_LINK=config/certs/mine.p12` by hand.
  *
  * @param {object} options
  * @param {string} options.targetDir - The target root.
@@ -78,15 +70,16 @@ function fileContentsBase64(value, { targetDir, brandRoot }) {
  *
  * @param {object} options
  * @param {string} options.targetDir - The target root.
+ * @param {object} [options.env] - The environment the tree is resolved in (default: process.env).
  * @returns {function} `(values) => { derived, fixes }`
  */
-function signingValueDeriver({ targetDir }) {
+function signingValueDeriver({ targetDir, env = process.env }) {
   return (values) => {
-    const { derived, problems } = deriveSigningEnv({ env: values, targetDir });
+    const { derived, problems } = deriveSigningEnv({ env, values, targetDir });
     const problemFor = new Map(problems.map(({ key, reason }) => [key, reason]));
 
     const fixes = {};
-    for (const { key, paths } of signingPathCandidates({ env: values, targetDir })) {
+    for (const { key, paths } of signingPathCandidates({ env, values, targetDir })) {
       if (values[key]) continue;
 
       fixes[key] = problemFor.has(key)
@@ -117,9 +110,9 @@ function serviceAccountSecret(targetDir) {
 // Target type to its seams. A type with no entry has none, which is web and the
 // extension: plain string secrets, nothing to reshape.
 const SEAMS = {
-  desktop: ({ targetDir }) => ({
+  desktop: ({ targetDir, env }) => ({
     resolveValue: fileValueResolver({ targetDir }),
-    deriveValues: signingValueDeriver({ targetDir }),
+    deriveValues: signingValueDeriver({ targetDir, env }),
   }),
   backend: ({ targetDir }) => ({
     extraSecrets: serviceAccountSecret(targetDir),
@@ -132,11 +125,12 @@ const SEAMS = {
  * @param {object} input
  * @param {string} input.target - Target type ('desktop', 'backend', 'web', 'extension').
  * @param {string} input.targetDir - The target root.
+ * @param {object} [input.env] - The environment a derivation runs in (default: process.env).
  * @returns {{ resolveValue?: function, deriveValues?: function, extraSecrets?: object }}
  */
-function targetSeams({ target, targetDir }) {
+function targetSeams({ target, targetDir, env = process.env }) {
   const build = SEAMS[target];
-  return build ? build({ targetDir }) : {};
+  return build ? build({ targetDir, env }) : {};
 }
 
 module.exports = { targetSeams, fileValueResolver, signingValueDeriver, serviceAccountSecret, SERVICE_ACCOUNT_KEY };

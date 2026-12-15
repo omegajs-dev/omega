@@ -52,11 +52,14 @@ describe('Context shape + report() + one-door error semantics', () => {
   test('the-request-services-are-built-once-on-first-read', async () => {
     const ctx = new Context(omega());
 
-    assert.strictEqual(ctx.usage, ctx.usage, 'one counter per context');
-    assert.strictEqual(ctx.analytics, ctx.analytics, 'one analytics per context');
-    assert.strictEqual(ctx.email, ctx.email, 'one email door per context');
-    assert.strictEqual(ctx.ai, ctx.ai, 'one AI surface per context');
-    assert.strictEqual(ctx.usage.ctx, ctx, 'a request service is bound to its context');
+    // Compared as booleans: each service holds the ctx, and a failed compare of it prints the env its instance runs on
+    for (const name of ['usage', 'analytics', 'email', 'ai']) {
+      const first = ctx[name];
+
+      assert.strictEqual(ctx[name] === first, true, `one ctx.${name} per context`);
+    }
+
+    assert.strictEqual(ctx.usage.ctx === ctx, true, 'a request service is bound to its context');
   });
 
   test('authenticate-settles-once-per-request', async () => {

@@ -1,20 +1,21 @@
 /**
- * Shared mini-fixture builder for web integration tests — runs Eleventy over
+ * Shared mini-fixture builder for web integration tests: runs Eleventy over
  * test/fixtures/mini-site with injected site data and indexes rendered pages
- * by URL. Callers pass a `name` so each test file gets its own output +
- * layout-farm directories (node --test runs files concurrently).
+ * by URL. Every build writes into a fresh temp folder of its own, its `name` in
+ * the folder's, so builds in two files or two runs never meet.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
+const { applyEnv, mkTmp, ownEnv } = require('@omega.js/web/test');
+
 // Determinism pin: anchor sample-content rolling dates to the corpus epoch
-// so generated dates ≡ authored dates — fixture builds and golden snapshots
+// so generated dates ≡ authored dates, and fixture builds and golden snapshots
 // stay stable across days. Tests that PROVE rolling pass an explicit
 // sampleAnchor option (it outranks the env pin).
-process.env.OMEGA_SAMPLE_ANCHOR = process.env.OMEGA_SAMPLE_ANCHOR || '2026-07-18';
+applyEnv({ OMEGA_SAMPLE_ANCHOR: process.env.OMEGA_SAMPLE_ANCHOR || '2026-07-18' });
 
-const { setEnvironment } = require('../../dist/vendor/config/environment.js');
 const { configureOmega } = require('../../dist/index.js');
 
 const { WEB } = require('./web-target.js');
@@ -27,21 +28,18 @@ const BARE = path.join(WEB, 'test', 'fixtures', 'bare-site');
  * @param {string} inputDir - fixture dir (Eleventy input / consumerDir)
  * @param {object} siteData - resolved-config-shaped site data
  * @param {object} [overrides] - configureOmega option overrides
- * @param {string} [name] - namespace for this caller's .omega output dirs
+ * @param {string} [name] - the caller's name, in its output folder's
+ * @param {string} [outDir] - the output folder, a fresh one by default
  * @returns {Promise<Array<object>>} Eleventy's toJSON results
  */
-async function buildResults(inputDir, siteData, overrides = {}, name = 'site-build') {
-  // The lane NAMES the environment:
-  // `omega build`
-  // names production and `omega dev` names development, and the engine reads
-  // that ONE input instead of a loose `options.environment` of its own. This
-  // harness is the lane for a fixture build, so it names one here. A fixture
-  // that says nothing is a DEVELOPMENT build, which is what they have always
-  // been; a case that names its own passes it through `overrides` as before.
-  setEnvironment(overrides.environment || 'development');
+async function buildResults(inputDir, siteData, overrides = {}, name = 'site-build', outDir = mkTmp(`omega-${name}-`)) {
+  // Each build gets an env of its own naming its environment, as `omega build` and
+  // `omega dev` name theirs: DEVELOPMENT unless a case says otherwise through
+  // `overrides.environment`.
+  const env = ownEnv({ OMEGA_ENVIRONMENT: overrides.environment || 'development' });
 
   const Eleventy = require('@11ty/eleventy').default;
-  const elev = new Eleventy(inputDir, path.join(WEB, '.omega', `${name}-out`), {
+  const elev = new Eleventy(inputDir, outDir, {
     quietMode: true,
     configPath: false,
     config: (eleventyConfig) => {
@@ -49,7 +47,6 @@ async function buildResults(inputDir, siteData, overrides = {}, name = 'site-bui
       return configureOmega(eleventyConfig, {
         consumerDir: inputDir,
         siteData,
-        farmDir: path.join(WEB, '.omega', `${name}-farm`),
         assetManifest: {
           js: {
             main: '/assets/js/main-TEST.js',
@@ -65,6 +62,7 @@ async function buildResults(inputDir, siteData, overrides = {}, name = 'site-bui
           fontPreloads: ['/assets/fonts/preload-TEST.woff2'],
         },
         ...overrides,
+        env,
       });
     },
   });
@@ -77,12 +75,12 @@ async function buildResults(inputDir, siteData, overrides = {}, name = 'site-bui
  * @param {string} inputDir - fixture dir (Eleventy input / consumerDir)
  * @param {object} siteData - resolved-config-shaped site data
  * @param {object} [overrides] - configureOmega option overrides
- * @param {string} [name] - namespace for this caller's .omega output dirs
+ * @param {string} [name] - the caller's name, in its output folder's
  * @returns {Promise<Map<string, string>>} url → rendered content
  */
 async function buildSite(inputDir, siteData, overrides = {}, name = 'site-build') {
-  const outDir = path.join(WEB, '.omega', `${name}-out`);
-  const results = await buildResults(inputDir, siteData, overrides, name);
+  const outDir = mkTmp(`omega-${name}-`);
+  const results = await buildResults(inputDir, siteData, overrides, name, outDir);
   // Only the pages that SHIP. A framework page the consumer took over, or a
   // sample the brand's own content replaced, is registered and gated at render
   // time: it writes no file, which Eleventy reports as `url: false`, and a
@@ -102,7 +100,7 @@ async function buildSite(inputDir, siteData, overrides = {}, name = 'site-build'
  * Build the mini fixture with a given siteData and index results by URL.
  * @param {object} siteData - resolved-config-shaped site data
  * @param {object} [overrides] - configureOmega option overrides
- * @param {string} [name] - namespace for this caller's .omega output dirs
+ * @param {string} [name] - the caller's name, in its output folder's
  * @returns {Promise<Map<string, string>>} url → rendered content
  */
 function buildWith(siteData, overrides = {}, name = 'mini-build') {

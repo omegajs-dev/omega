@@ -1,35 +1,14 @@
 /**
- * The TRACKING consent record — one home for "what may this page load, and
- * count?" ([#383](https://github.com/Omega-JS-Stack/omega/issues/383)).
- *
- * Shape, under `trackingConsent` in `omega.storage`:
- *
+ * The TRACKING consent record (docs/shared/analytics.md, Consent), stored as
  *   { analytics: bool, marketing: bool, region: 'opt-in'|'opt-out',
  *     timestamp: ISO string, version: 1 }
  *
- * The key is `trackingConsent`, not `consent`, and every export says TRACKING
- * out loud, because storage already has a `consent`: the signup form's LEGAL
- * consent (`libs/auth/forms.js` captureSignupConsent → `{ legal, marketing }`,
- * which the backend signup route interprets). Two different questions with two
- * different shapes — sharing one key would have read a tracking answer as a
- * revoked terms agreement.
+ * NEVER store it under `consent`: that key is the signup form's LEGAL record, and
+ * a tracking answer there would read as a revoked terms agreement.
  *
- * Two categories, because that is what a visitor can meaningfully answer:
- * `analytics` (GA4) and `marketing` (Meta, TikTok). Necessary is not a category
- * here — nothing about it is optional, so there is nothing to store.
- *
- * A stored record of the CURRENT version wins on every load. Anything else — no
- * record, or a record written under an older version — is no decision at all,
- * and the region default applies until the visitor makes one:
- *   - opt-out region: both categories granted, banner shown anyway (informational)
- *   - opt-in region: nothing granted; the gates stay closed until Accept/Save
- *
- * Bumping TRACKING_CONSENT_VERSION re-prompts everyone, which is what a change
- * to what the categories COVER requires. Renaming a provider inside a category
- * does not.
- *
- * The read API is deliberately tiny because it has callers beyond the banner:
- * the loader gates on it, and the checkout/signup payloads read it.
+ * A record of any other version is no decision, so the region default applies:
+ * both granted when opt-out, nothing when opt-in. Bump TRACKING_CONSENT_VERSION
+ * only when what a category COVERS changes, since it re-prompts everyone.
  */
 import omega from '@omega.js/web/runtime';
 

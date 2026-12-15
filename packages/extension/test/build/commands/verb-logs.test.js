@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('node:assert/strict');
-const { describe, test, steps, verbEnv, startTestVerb, VERB_TIMEOUT } = require('@omega.js/extension/test');
+const { describe, test, steps, verbEnv, startTestVerb, timedOutOutput, VERB_TIMEOUT, VERB_CASE_TIMEOUT } = require('@omega.js/extension/test');
 const { runTestVerbUnderOuterTee } = require('../../../dist/vendor/devkit/test/run-verb-under-tee.js');
 const { extensionTarget, CLI_RUN } = require('../../lib/_extension-target.js');
 
@@ -16,7 +16,7 @@ const PREFIX = 'extension-test-verb-';
 const MARKER_CASE = 'verb-log marker';
 
 describe('verb logs: a target run tees to logs/test.log', () => {
-  test('the runner\'s case line lands in logs/test.log, colored on the terminal and ANSI-free in the file', { timeout: VERB_TIMEOUT }, async () => {
+  test('the runner\'s case line lands in logs/test.log, colored on the terminal and ANSI-free in the file', { timeout: VERB_CASE_TIMEOUT }, async () => {
     const dir = extensionTarget({
       'test/build/marker.test.js': `const { test } = require('@omega.js/extension/test');\n\ntest(${JSON.stringify(MARKER_CASE)}, () => {});\n`,
     });
@@ -27,7 +27,7 @@ describe('verb logs: a target run tees to logs/test.log', () => {
     const logPath = path.join(dir, 'logs', 'test.log');
     const file = fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8') : null;
 
-    assert.strictEqual(timedOut, false, terminal);
+    assert.strictEqual(timedOut, false, timedOutOutput('omega test', VERB_TIMEOUT, terminal));
     assert.strictEqual(status, 0, terminal);
     assert.notStrictEqual(file, null, `no logs/test.log after the run: ${terminal}`);
     assert.ok(file.split('\n').some((line) => line.trim() === `✓ ${MARKER_CASE}`), `expected the case line in ${JSON.stringify(file)}`);

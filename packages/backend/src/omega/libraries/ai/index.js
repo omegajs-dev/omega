@@ -43,18 +43,14 @@ function AI(ctx, key) {
 
 /**
  * Make an AI request. Dispatches to the configured provider.
- *
  * @param {object} options
- * @param {'openai'|'anthropic'} [options.provider='openai']
- * @param {string} [options.model]
- * @param {string} [options.apiKey] - override provider-specific key
- * @param {Array<{role,content}>} [options.messages]
+ * @param {string} [options.provider='openai'] - openai | anthropic | claude-code | test
+ * @param {string} [options.model] - `options.apiKey` overrides the provider's own key
+ * @param {Array<{role,content}>} [options.messages] - the whole conversation, never beside a prompt
  * @param {object|Array} [options.prompt] - { path|content, settings } or [{ role, path|content, settings }, ...]
  * @param {object} [options.message] - { path|content, settings }
- * @param {'json'|'text'} [options.response]
- * @param {object} [options.schema] - JSON schema for structured output
- * @param {number} [options.maxTokens]
- * @param {number} [options.temperature]
+ * @param {'json'|'text'} [options.response] - `options.schema` is its JSON schema
+ * @param {number} [options.maxTokens] - sits beside `options.temperature`; `options.env` is the `test` provider's alone
  * @returns {Promise<{content, output, tokens, raw}>}
  */
 AI.prototype.request = async function (options) {
@@ -64,7 +60,7 @@ AI.prototype.request = async function (options) {
   // Normalize unified options shape into what each provider expects.
   // Callers can pass either `messages: [{ role, content }]` (standard SDK style)
   // or @omega.js/backend's legacy `prompt.content` / `message.content`.
-  const normalized = normalizeOptions(options || {});
+  const normalized = normalizeOptions(optionsFor(provider, options));
 
   const client = self._getProvider(provider, normalized.apiKey);
   const result = await client.request(normalized);
@@ -80,28 +76,21 @@ AI.prototype.request = async function (options) {
 };
 
 /**
- * Generate an image. Dispatches to the provider's image() method.
- *
- * Currently only OpenAI (gpt-image-2) implements image generation.
- *
- *   const ai = ctx.ai;
- *   const { buffer } = await ai.image({ prompt: 'a flat vector rocket', size: '1024x1024' });
- *
+ * Generate an image through the provider's image() method.
  * @param {object} options
  * @param {string}  options.prompt        - Image description (required)
- * @param {'openai'} [options.provider='openai']
- * @param {string} [options.model]        - default gpt-image-2
+ * @param {'openai'} [options.provider='openai'] - the only provider with image()
+ * @param {string} [options.model]        - default gpt-image-2; `options.apiKey` overrides the key
  * @param {string} [options.size]         - 1024x1024 | 1536x1024 | 1024x1536 | auto
  * @param {string} [options.quality]      - low | medium | high | auto
  * @param {string} [options.background]   - transparent | opaque | auto
  * @param {number} [options.n]            - how many images (default 1)
- * @param {string} [options.apiKey]
  * @returns {Promise<{buffer, b64, mime, revisedPrompt, model, size, quality, raw}>}
  */
 AI.prototype.image = async function (options) {
   const self = this;
-  const opts = options || {};
-  const provider = opts.provider || DEFAULT_PROVIDER;
+  const provider = (options || {}).provider || DEFAULT_PROVIDER;
+  const opts = optionsFor(provider, options);
 
   const client = self._getProvider(provider, opts.apiKey);
 
@@ -129,23 +118,27 @@ AI.prototype._getProvider = function (provider, apiKey) {
 };
 
 /**
+ * The options a provider is handed. `env` is the `test` provider's alone: a real
+ * provider never reads it, and one that logs its options would print every secret.
+ */
+function optionsFor(provider, options) {
+  const handed = { ...options };
+
+  if (provider !== 'test') {
+    delete handed.env;
+  }
+
+  return handed;
+}
+
+/**
  * Translate a unified options object into the ONE internal shape every provider
- * format reads.
+ * format reads: `messages[]`, OR a prompt plus a message.
  *
- * Accepts:
- *   - messages: [{ role: 'system'|'user'|'assistant', content: string }]
- *   - OR prompt (object or multi-role array) + message (user)
+ * Every `{ path }` is read and templated at this one point, so neither the
+ * universal rules nor a prompt file can go missing on one provider.
  *
- * Both prompt forms collapse HERE into canonical segments
- * ([{ role, content }, ...] with the universal rules as the leading system
- * segment) and the message collapses into resolved `message.content`. Every
- * `{ path }` is read and templated at this one point, so the openai, anthropic
- * and claude-code formatters all receive the same already-resolved text and
- * neither the rules nor a prompt file can go missing on one of them.
- *
- * Ambiguous input is an error, never a silent winner: `path` and `content` on
- * the same input throw, and a prompt combined with a messages[] conversation
- * throws.
+ * Ambiguous input throws, never a silent winner (docs/backend/ai-library.md).
  */
 function normalizeOptions(opts) {
   const out = { ...opts };

@@ -14,6 +14,7 @@ const { ListToolsRequestSchema, CallToolRequestSchema } = require('@modelcontext
 const builtinTools = require('./tools.js');
 const BEMClient = require('./client.js');
 const Context = require('../omega/context.js');
+const { instanceEnv } = require('../omega/libraries/env.js');
 const { handleAuthorize, handleToken, handleRegister } = require('./oauth.js');
 const { callTool } = require('./call-tool.js');
 const { resolveAuthInfo, filterToolsByRole, loadConsumerTools, buildToolMap, sendJson } = require('./utils.js');
@@ -119,7 +120,7 @@ async function handleMcpProtocol(req, res, options) {
 
   // Classify the token: the BEMClient below sends the admin key as its own
   // header and any other token as the caller's Bearer
-  const authInfo = resolveAuthInfo(token);
+  const authInfo = resolveAuthInfo(token, { env: instanceEnv(omega) });
 
   // ONE caller resolution, the Context's. The admin key is authenticate()'s
   // own lane; any other token is its Bearer lane (the API-key lookup), called
@@ -170,7 +171,7 @@ async function handleMcpProtocol(req, res, options) {
   // Create MCP server
   const server = new Server(
     {
-      name: '@omega.js/backend',
+      name: PACKAGE_JSON.name,
       version: PACKAGE_JSON.version,
     },
     {

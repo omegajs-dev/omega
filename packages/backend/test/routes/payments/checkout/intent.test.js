@@ -16,10 +16,10 @@ const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, assertError, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 const { stagedOmegaWith } = require('../../../lib/_staged-omega.js');
 
-// Why a stand-in: the third stub exception of docs/backend/test-framework.md, a
-// write order no real input can force. The webhook pipeline must write the intent
-// between two of the route's own writes, so the stand-in holds the route's intent
-// write (the one seam) on a real instance; nothing else is faked.
+// Why a stand-in: no input makes the webhook pipeline write the intent between two
+// of the route's own writes, and that instant is what the race case is about. So the
+// route's intent write alone is held, on a real instance, until the pipeline has
+// written; nothing else is faked.
 
 /**
  * A stand-in that answers every key off the real object, functions bound to it,
@@ -111,13 +111,12 @@ function autoWebhookSettled(t, firestore, sessionId) {
  * A real Omega of the case's own that sells `product` with no price on it, so
  * the test provider throws once the route has written the intent. The catalog
  * is the only change to the run's staged project.
- * @param {object} t - The case
  * @param {object} config - The run's config (`projectDir` read)
  * @param {object} product - The one-time product to strip of its price
  * @returns {object} The instance
  */
-function unpricedOmega(t, config, product) {
-  return stagedOmegaWith(t, config, (staged) => {
+function unpricedOmega(config, product) {
+  return stagedOmegaWith(config, (staged) => {
     staged.payment.products = staged.payment.products.map((p) => (p.id === product.id ? { ...p, prices: {} } : p));
   });
 }
@@ -617,7 +616,7 @@ describe('Payment intent creation', () => {
     const before = await intentIdsOf(admin, uid);
 
     const sent = await callHandler({
-      omega: unpricedOmega(t, config, product),
+      omega: unpricedOmega(config, product),
       handler: intentHandler,
       functionName: 'payments-intent',
       user: buildUser(userDoc),
@@ -644,7 +643,7 @@ describe('Payment intent creation', () => {
     };
 
     const sent = await callHandler({
-      omega: afterIntentWrites(unpricedOmega(t, config, product), pipelineWrite),
+      omega: afterIntentWrites(unpricedOmega(config, product), pipelineWrite),
       handler: intentHandler,
       functionName: 'payments-intent',
       user: buildUser(userDoc),

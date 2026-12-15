@@ -11,7 +11,6 @@
  */
 
 // Libraries
-const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -20,6 +19,7 @@ const { resolveCompany, companySection, COMPANY_RESOLVED_FILE } = require('@omeg
 const { gitAuthEnv, scrubToken, scrubbedFailure } = require('./git-auth.js');
 const { composedWorkflowOwner } = require('./ci-workflows.js');
 const { formatJson } = require('./write-json.js');
+const { makeTempDir } = require('./temp-dir.js');
 
 // Constants
 const API_BASE = 'https://api.github.com';
@@ -61,7 +61,7 @@ function shortSha(sha) {
  * @param {object} [options.refWait] - `{ attempts, delayMs }`, bounding the re-root's wait (tests).
  * @param {Function} [options.execFn] - The command runner (tests).
  * @param {Function} [options.fetchFn] - Injectable fetch, for the re-root (tests).
- * @param {string} [options.indexFile] - The temporary index to build in.
+ * @param {object} [options.env] - The environment git runs in and the company layer resolves by (default: process.env).
  * @returns {Promise<string>} The pushed commit sha.
  */
 async function pushSnapshot(options) {
@@ -75,7 +75,7 @@ async function pushSnapshot(options) {
     execFn = execCommand,
     fetchFn = fetch,
     refWait = {},
-    indexFile = path.join(os.tmpdir(), `omega-snapshot-index-${process.pid}`),
+    env = process.env,
   } = options;
 
   for (const key of ['brandRoot', 'owner', 'repo', 'ref', 'token']) {
@@ -84,17 +84,20 @@ async function pushSnapshot(options) {
     }
   }
 
-  const git = (...args) => execFn('git', args, { cwd: brandRoot, env: { ...process.env, GIT_INDEX_FILE: indexFile } });
+  // The folder the temporary index and git's lock beside it live in.
+  const scratch = makeTempDir('omega-snapshot-');
+  const git = (...args) => execFn('git', args, { cwd: brandRoot, env: { ...env, GIT_INDEX_FILE: scratch.path('index') } });
   // The network calls run on the real index: a fetch can start git's auto
   // maintenance, which must never see the temporary one.
-  const remote = (...args) => execFn('git', args, { cwd: brandRoot, env: { ...process.env, ...gitAuthEnv(token) } });
+  const remote = (...args) => execFn('git', args, { cwd: brandRoot, env: { ...env, ...gitAuthEnv(token) } });
   const url = `https://github.com/${owner}/${repo}.git`;
 
-  // Resolved HERE, received THERE (#677): generated before the tree is staged,
-  // removed the moment the push is done.
-  const companyLayer = writeCompanyLayer(brandRoot);
-
+  let companyLayer = null;
   try {
+    // Resolved HERE, received THERE: generated before the tree is staged, removed
+    // the moment the push is done.
+    companyLayer = writeCompanyLayer(brandRoot, { env });
+
     const toplevel = git('rev-parse', '--show-toplevel').trim();
     // Index paths are always repo-root relative, so the prefix is what turns
     // the enclosing repo's tree into the brand's own.
@@ -138,7 +141,7 @@ async function pushSnapshot(options) {
     return sha;
   } finally {
     if (companyLayer) jetpack.remove(companyLayer);
-    jetpack.remove(indexFile);
+    scratch.remove();
   }
 }
 
@@ -190,11 +193,9 @@ async function rerootDeployRef(options) {
 }
 
 /**
- * Fetch the deploy ref's tip from the mirror by ref name, so the root the
- * re-root just left and its objects exist locally for the snapshot to chain
- * on: FETCH_HEAD only, no local ref and no branch. A mirror with no such ref
- * has nothing to fetch.
- *
+ * Fetch the deploy ref's tip from the mirror, so the root the re-root just left
+ * exists locally for the snapshot to chain on: FETCH_HEAD only, no local ref. A
+ * mirror with no such ref has nothing to fetch.
  * @param {object} options - Options.
  * @param {Function} options.remote - The bound git runner carrying the auth env.
  * @param {string} options.url - The mirror's url.
@@ -223,17 +224,18 @@ function remoteTip({ remote, url, owner, repo, ref, token }) {
 
 /**
  * Generate the resolved company layer beside the brand config, for a brand that
- * HAS a company somewhere else ([#677](https://github.com/Omega-JS-Stack/omega/issues/677)).
+ * HAS a company somewhere else.
  *
  * A brand with no company, and the company brand itself (`company: { id: 'self' }`,
  * whose `company/` folder is part of its own repo), both resolve off-laptop with
  * no help and get no file.
  *
  * @param {string} brandRoot - The brand folder being snapshotted.
+ * @param {object} options - `env`, as pushSnapshot takes it.
  * @returns {string|null} The generated file, or null when there was nothing to carry.
  */
-function writeCompanyLayer(brandRoot) {
-  const resolved = resolveCompany(brandRoot);
+function writeCompanyLayer(brandRoot, { env }) {
+  const resolved = resolveCompany(brandRoot, undefined, { env });
   const company = companySection(resolved);
   if (!company.id || company.id === 'self') return null;
 
@@ -332,13 +334,9 @@ function gitData({ owner, repo, token, fetchFn = fetch }) {
 }
 
 /**
- * The composed workflow files a brand carries, the ones GitHub has to have on
- * its DEFAULT branch before any dispatch of them resolves
- * ([#915](https://github.com/Omega-JS-Stack/omega/issues/915)).
- *
- * Read from disk, never from git: every verb's scaffold composes these into
- * `<brandRoot>/.github/workflows/` before the delivery runs, so what is on disk
- * IS this run's CI.
+ * The composed workflow files a brand carries, which GitHub has to have on its
+ * DEFAULT branch before any dispatch of them resolves. Read from disk, never from
+ * git: the scaffold composes them before the delivery runs.
  *
  * @param {string} brandRoot - The brand folder being deployed.
  * @returns {Array<{ name: string, path: string, content: string }>} One entry
@@ -359,9 +357,7 @@ function composedWorkflowFiles(brandRoot) {
 }
 
 /**
- * A repo's DEFAULT branch: the ONE read of it, shared by every step that needs
- * the name ([#915](https://github.com/Omega-JS-Stack/omega/issues/915)).
- *
+ * A repo's DEFAULT branch: the ONE read of it, shared by every step that needs it.
  * @param {object} options - Options.
  * @param {string} options.owner - The repo's owner.
  * @param {string} options.repo - The repo's bare name.
@@ -369,8 +365,7 @@ function composedWorkflowFiles(brandRoot) {
  * @param {Function} [options.fetchFn] - Injectable fetch (tests).
  * @returns {Promise<string|null>} The branch name, and null for a repo GitHub
  *   does not have yet (the snapshot push that follows says so loudly enough).
- * @throws {Error} On any answer but 200 or 404: a reachable repo that will not
- *   report its default branch is not something to guess at.
+ * @throws {Error} On any answer but 200 or 404: never a guessed branch.
  */
 async function defaultBranchOf({ owner, repo, token, fetchFn = fetch }) {
   const { call, fail } = gitData({ owner, repo, token, fetchFn });
@@ -387,29 +382,14 @@ async function defaultBranchOf({ owner, repo, token, fetchFn = fetch }) {
 }
 
 /**
- * Push the composed workflow files to the repo's DEFAULT branch, and ONLY them
- * ([#915](https://github.com/Omega-JS-Stack/omega/issues/915)).
- *
- * GitHub registers a workflow from the default branch, so a deploy branch
- * nobody can dispatch is a deploy that cannot run. That is the whole reason
- * this write exists, and it is the only write a deploy ever makes to a default
- * branch (Ian, 2026-09-14: "if all we are pushing to main is the gh workflow
- * files that's fine"). Each file's bytes are compared with what the branch
- * holds; when every one matches, nothing is written at all. A branch file
- * that carries the GENERATED header and is no longer composed (a renamed or
- * dropped target) is RETIRED in the same commit; a hand-written one never is.
- *
- * Through the git DATA api, never a working-tree commit: blobs, a tree on top
- * of the branch's own, a commit whose parent is its head. An EMPTY repo (no
- * head yet) gets a parentless commit and a created ref.
- *
- * @param {object} options - Options.
+ * Push the composed workflow files to the repo's DEFAULT branch, and ONLY them:
+ * GitHub registers a workflow from that branch, and it is the only write a
+ * deploy ever makes there. Only differing files are written. A branch file with
+ * the GENERATED header that this brand does not compose is RETIRED in the same
+ * commit; a hand-written one never is.
+ * @param {object} options - `owner`, `repo` (its bare name), `token`, `fetchFn` (the test seam).
  * @param {string} options.brandRoot - The brand folder whose workflows these are.
- * @param {string} options.owner - The repo's owner.
- * @param {string} options.repo - The repo's bare name.
  * @param {string} options.branch - The repo's default branch.
- * @param {string} options.token - The GitHub token.
- * @param {Function} [options.fetchFn] - Injectable fetch (tests).
  * @param {object} [options.logger] - Logger with `log` (silent when omitted).
  * @returns {Promise<{ pushed: string[], removed: string[], sha: string|null }>} What was written.
  */
@@ -525,36 +505,15 @@ async function pushWorkflowFiles({ brandRoot, owner, repo, branch, token, fetchF
 }
 
 /**
- * Point a repo's DEFAULT branch back at `main` when published output has taken
- * it over ([#872](https://github.com/Omega-JS-Stack/omega/issues/872),
- * [#922](https://github.com/Omega-JS-Stack/omega/issues/922)).
- *
- * GitHub registers a workflow from the DEFAULT branch: the listing the wait
- * polls and the dispatch that follows both read the file from there, and the
- * `ref` only picks which checkout the run uses. A brand whose first web deploy
- * created `gh-pages` on an empty repo has GitHub pointing at the published
- * site, where `pushWorkflowFiles` would compose the workflows only for the next
- * web deploy's force-push to wipe them. Built output is never the default
- * branch (the same rule the manager's repo ensure applies), and a deploy is
- * often what CREATES that state, so the fix belongs here too.
- *
- * It runs from the LANE's first step, where the default branch is read, before
- * a single workflow file is written, and on the name that read returned: never
- * a second read (the one-read rule from
- * [#915](https://github.com/Omega-JS-Stack/omega/issues/915)). Once per repo,
- * because after the flip the default IS `main`, and a dry run never reaches it.
- *
- * @param {object} options - Options.
- * @param {string} options.owner - The repo's owner.
- * @param {string} options.repo - The repo's bare name.
+ * Point a repo's DEFAULT branch back at `main` when published output has taken it
+ * over: a first web deploy that creates `gh-pages` on an empty repo leaves it the
+ * default, and the next web deploy's force-push would wipe the workflows composed
+ * there. Run it before any workflow file is written.
+ * @param {object} options - `owner`, `repo` (its bare name), `token`, `fetchFn` (the test seam).
  * @param {string|null} options.current - The default branch already read.
- * @param {string} options.token - The GitHub token.
- * @param {Function} [options.fetchFn] - Injectable fetch (tests).
  * @param {object} [options.logger] - Logger with `log` (silent when omitted).
- * @returns {Promise<string|null>} The branch the rest of the lane uses:
- *   `current` untouched, and `main` once a gh-pages default has been healed.
- * @throws {Error} When the heal fails: composing onto gh-pages is the broken
- *   outcome it exists to prevent, so the deploy never continues past it.
+ * @returns {Promise<string|null>} The branch the rest of the lane uses: `current`, or `main` once healed.
+ * @throws {Error} When the heal fails: the deploy never goes on to compose onto gh-pages.
  */
 async function healDefaultBranch({ owner, repo, current, token, fetchFn = fetch, logger }) {
   if (current !== 'gh-pages') {
@@ -602,23 +561,16 @@ async function healDefaultBranch({ owner, repo, current, token, fetchFn = fetch,
 }
 
 /**
- * Wait for GitHub to REGISTER a workflow on the repo the snapshot just reached.
- *
- * GitHub takes a few seconds to index a workflow it has just received, and a
- * dispatch before that answers `404: workflow not found`. So the push is
- * followed by a bounded wait rather than by a hand-run second attempt.
- *
- * @param {object} options - Options.
- * @param {string} options.owner - The repo's owner.
- * @param {string} options.repo - The repo's bare name.
+ * Wait for GitHub to REGISTER a workflow on the repo the snapshot just reached: it
+ * takes a few seconds to index one, and a dispatch before that answers a 404.
+ * @param {object} options - `owner`, `repo` (its bare name), `token`, `fetchFn` (the test seam).
  * @param {string} options.workflow - The workflow file name.
  * @param {string} options.ref - The ref the snapshot went to (for the failure).
- * @param {string} options.token - The GitHub token.
- * @param {Function} [options.fetchFn] - Injectable fetch (tests).
  * @param {number} [options.attempts] - The poll budget.
  * @param {number} [options.delayMs] - The wait between polls.
  * @param {object} [options.logger] - Logger with `log` (silent when omitted).
  * @returns {Promise<void>} Resolves once GitHub answers for the workflow.
+ * @throws {Error} When the budget runs out.
  */
 async function waitForWorkflow(options) {
   const {
@@ -651,23 +603,11 @@ async function waitForWorkflow(options) {
 }
 
 /**
- * Wait for a ref to RESOLVE to the sha this run just pushed
- * ([#902](https://github.com/Omega-JS-Stack/omega/issues/902)).
- *
- * A push returns as soon as GitHub accepts it, but GitHub resolves the
- * branch on its own side: a dispatch sent in the same second can still resolve
- * `main` to the PREVIOUS commit, and the run then builds a tree this deploy
- * never pushed, green, with nothing in its log saying so. So the push is
- * followed by a bounded wait on the ref itself, exactly as the workflow
- * listing is waited for above.
- *
- * @param {object} options - Options.
- * @param {string} options.owner - The repo's owner.
- * @param {string} options.repo - The repo's bare name.
+ * Wait for a ref to RESOLVE to the sha this run just pushed: a dispatch sent right
+ * after a push can still resolve to the PREVIOUS commit and build it, green.
+ * @param {object} options - `owner`, `repo` (its bare name), `token`, `fetchFn` (the test seam).
  * @param {string} options.ref - The branch the snapshot went to.
  * @param {string} options.sha - The sha the push returned.
- * @param {string} options.token - The GitHub token.
- * @param {Function} [options.fetchFn] - Injectable fetch (tests).
  * @param {number} [options.attempts] - The poll budget.
  * @param {number} [options.delayMs] - The wait between polls.
  * @param {object} [options.logger] - Logger with `log` (silent when omitted).

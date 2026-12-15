@@ -1,22 +1,23 @@
-// Unit tests for src/test/browser.js — where a lane's puppeteer comes from,
+// Unit tests for src/test/browser.js: where a lane's puppeteer comes from,
 // and what it is launched with.
 //
 // The resolution runs for REAL against staged trees (a brand root declaring
 // @omega.js/manager, a fixture puppeteer in its node_modules), because the
-// whole point of the module is which directory node resolves from. Only the
-// launch itself is answered by the fixture package — starting real Chrome
-// proves puppeteer, not this.
+// whole point of the module is which directory node resolves from. The launch
+// cases start a real headless Chrome, and skip where none is installed.
 
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
-const { launchBrowser, resolvePuppeteer, chromeMissing, puppeteerRoot, LAUNCH_ARGS } = require('../../../src/test/browser.js');
+const { resolvePackageDir } = require('../../../src/local.js');
+const { launchBrowser, closeChrome, resolvePuppeteer, chromeMissing, puppeteerRoot, LAUNCH_ARGS } = require('../../../src/test/browser.js');
 
 /**
- * A brand root: package.json declaring @omega.js/manager, an optional fixture
- * puppeteer in its node_modules, and a target dir a lane could run from.
+ * A brand root: package.json declaring @omega.js/manager, a target dir a lane
+ * could run from, and in its node_modules a fixture puppeteer ('installed'),
+ * this repo's own ('real') or none ('absent').
  */
 function stageBrand({ manager = true, puppeteer = 'installed', chrome = 'present' } = {}) {
   const root = path.join(mkTmp('devkit-browser-'), 'brand');
@@ -31,13 +32,23 @@ function stageBrand({ manager = true, puppeteer = 'installed', chrome = 'present
     const chromePath = chrome === 'present' ? process.execPath : path.join(root, 'no-such-chrome');
     jetpack.write(path.join(root, 'node_modules', 'puppeteer', 'package.json'), JSON.stringify({ name: 'puppeteer', version: '24.0.0', main: 'index.js' }));
     jetpack.write(path.join(root, 'node_modules', 'puppeteer', 'index.js'),
-      `module.exports = {\n`
-      + `  executablePath: () => ${JSON.stringify(chromePath)},\n`
-      + `  launch: async (options) => ({ launched: options }),\n`
-      + `};\n`);
+      `module.exports = { executablePath: () => ${JSON.stringify(chromePath)}, launch() {} };\n`);
+  }
+  if (puppeteer === 'real') {
+    jetpack.symlink(resolvePackageDir('puppeteer', __dirname), path.join(root, 'node_modules', 'puppeteer'));
   }
 
   return root;
+}
+
+/**
+ * A Chrome launchBrowser started, closed with the case.
+ * @returns {Promise<{page: object, args: string[]}>} A page in it, and the arguments its process was started with
+ */
+async function launched(t, options) {
+  const browser = await launchBrowser(options);
+  t.after(() => closeChrome(browser));
+  return { page: await browser.newPage(), args: browser.process().spawnargs };
 }
 
 describe('browser', () => {
@@ -116,36 +127,38 @@ describe('browser', () => {
   });
 
   // ---- launchBrowser
-  test('launchBrowser runs headless with the lane args, resolved from the brand root', async () => {
-    const root = stageBrand();
-    const browser = await launchBrowser({ from: path.join(root, 'test', 'e2e') });
+  describe('launchBrowser', { skip: chromeMissing(__dirname) }, () => {
+    test('runs headless with the lane args, resolved from the brand root', async (t) => {
+      // A scratch brand has no install above it, so the Chrome that starts is the brand's own puppeteer's
+      const { page, args } = await launched(t, { from: path.join(stageBrand({ puppeteer: 'real' }), 'test', 'e2e') });
 
-    assert.strictEqual(browser.launched.headless, true);
-    assert.deepStrictEqual(browser.launched.args, LAUNCH_ARGS);
-    assert.strictEqual(browser.launched.protocolTimeout, 0, 'puppeteer ends no command of its own, so a case ends at its own limit');
-  });
-
-  test('extra args append to the lane args, and other launch options pass through', async () => {
-    const root = stageBrand();
-    const browser = await launchBrowser({
-      from: root,
-      args: ['--host-resolver-rules=MAP * ~NOTFOUND'],
-      devtools: true,
-      headless: 'shell',
+      assert.ok(args.includes('--headless=new'), args.join(' '));
+      assert.deepStrictEqual(LAUNCH_ARGS.filter((arg) => !args.includes(arg)), [], args.join(' '));
+      const session = await page.createCDPSession();
+      assert.strictEqual(session.connection().timeout, 0, 'puppeteer ends no command of its own, so a case ends at its own limit');
     });
 
-    assert.deepStrictEqual(browser.launched.args, [...LAUNCH_ARGS, '--host-resolver-rules=MAP * ~NOTFOUND']);
-    assert.strictEqual(browser.launched.devtools, true);
-    assert.strictEqual(browser.launched.headless, 'shell', 'an explicit headless mode wins over the default');
-  });
+    test('extra args append to the lane args, and other launch options pass through', async (t) => {
+      const root = stageBrand({ puppeteer: 'real' });
+      const extra = '--host-resolver-rules=MAP * ~NOTFOUND';
+      const { page, args } = await launched(t, {
+        from: root,
+        args: [extra],
+        headless: 'shell',
+        // puppeteer looks for a Chrome of its own for this mode, so the case names the one installed
+        executablePath: resolvePuppeteer(root).executablePath(),
+        defaultViewport: { width: 321, height: 200 },
+      });
 
-  test('an injected puppeteer skips resolution entirely (the lane owns its own driver)', async () => {
-    const calls = [];
-    const fake = { launch: async (options) => { calls.push(options); return { fake: true }; } };
+      assert.deepStrictEqual(args.filter((arg) => arg.startsWith('--headless')), ['--headless'], 'an explicit headless mode wins over the default');
+      assert.deepStrictEqual(args.slice(args.indexOf(extra) - LAUNCH_ARGS.length, args.indexOf(extra)), LAUNCH_ARGS, args.join(' '));
+      assert.strictEqual(await page.evaluate(() => window.innerWidth), 321);
+    });
 
-    const browser = await launchBrowser({ from: '/nowhere-at-all', puppeteer: fake });
+    test('a puppeteer handed in skips resolution entirely (the lane owns its own driver)', async (t) => {
+      const { args } = await launched(t, { from: '/nowhere-at-all', puppeteer: resolvePuppeteer(__dirname) });
 
-    assert.deepStrictEqual(browser, { fake: true });
-    assert.deepStrictEqual(calls[0].args, LAUNCH_ARGS);
+      assert.deepStrictEqual(LAUNCH_ARGS.filter((arg) => !args.includes(arg)), [], args.join(' '));
+    });
   });
 });

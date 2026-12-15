@@ -225,11 +225,9 @@ const deepLink = {
     return params;
   },
 
-  // Called by main.js once omega.initialize() completes — every LIB a handler
-  // touches (auth's Firebase, the windows registry, tray) is up from here
-  // on. (Consumer-created windows may still be pending — consumers create them
-  // in initialize().then(); app/show on a not-yet-created window warns + drops,
-  // same as always.) Any dispatch that arrived earlier drains now.
+  // Called by main.js once every LIB a handler touches is up; any dispatch that arrived
+  // earlier drains now. Consumer windows may still be pending (they are created in
+  // initialize().then()), and app/show on a missing window warns and drops.
   markOmegaReady() {
     deepLink._omegaReady = true;
     const queued = deepLink._bootQueue.slice();
@@ -252,13 +250,9 @@ const deepLink = {
 
     logger.log(`dispatch — source=${source} scheme=${parsed.scheme} route=${parsed.route}`);
 
-    // Concrete (non-wildcard) handlers first, in registration order. Consumer concrete handlers
-    // are appended in registration order; built-in handlers were registered first by @omega.js/desktop, so
-    // they run last among concrete handlers — meaning a consumer concrete handler runs BEFORE
-    // @omega.js/desktop's built-in for the same route. To shadow a built-in entirely, the consumer sets
-    // ctx.handled = true.
-    //
-    // We split into concrete + wildcard so wildcards never run if any concrete handler matched.
+    // Split so a wildcard never runs when a concrete handler matched. A consumer's concrete
+    // handler runs BEFORE the built-in of the same route, and shadows it entirely by
+    // setting ctx.handled = true.
     const concrete = deepLink._handlers.filter((h) => h.pattern !== '*');
     const wild     = deepLink._handlers.filter((h) => h.pattern === '*');
 

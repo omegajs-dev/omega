@@ -15,6 +15,7 @@ const PayPal = require('../../../dist/omega/libraries/payment/providers/paypal.j
 const FIXTURE_CAPTURE_REFUNDED = require('../../fixtures/paypal/capture-refunded.json');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
 
 const REFUND_ID = FIXTURE_CAPTURE_REFUNDED.id;
 const V2_ENDPOINT = `/v2/payments/refunds/${REFUND_ID}`;
@@ -129,20 +130,20 @@ describe('PayPal getRefundDetails() reads the refund PayPal answered for', () =>
   });
 
   test('an-event-naming-no-refund-reports-no-amount', async () => {
-    const warnings = [];
+    const { ctx, calls: written } = ownContext(ownOmega());
     const calls = [];
 
     const details = await withPayPalRequest(requestReturning({}, calls), () => {
       return PayPal.getRefundDetails(SALE_RESOURCE, {
         eventType: 'PAYMENT.SALE.REFUNDED',
         raw: { id: 'WH-refund', resource: {} },
-        ctx: { warn: (m) => warnings.push(m) },
+        ctx,
       });
     });
 
     assert.strictEqual(calls.length, 0, 'There is nothing to ask PayPal about');
     assert.strictEqual(details.amount, null, 'The refund is recorded with no amount rather than with the payload\'s');
-    assert.strictEqual(warnings.length, 1, 'And the gap is said out loud');
+    assert.deepStrictEqual(written.map(({ level }) => level), ['warn'], 'And the gap is said out loud');
   });
 
   test('a-failed-refund-lookup-throws-rather-than-answering-with-the-payload', async () => {

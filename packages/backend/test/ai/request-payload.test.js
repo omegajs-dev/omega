@@ -1,19 +1,13 @@
 /**
  * Test: AI request payload shape (libraries/ai/providers/openai.js)
  *
- * Verifies the transformation from the @omega.js/backend-facing `ai.request()` options
- * (specifically `options.prompt` in either legacy object form or array form)
- * into the eventual OpenAI HTTP payload (the `input: [...]` array), including
- * the `normalizeOptions()` hop `ai.request()` makes before the provider sees
- * the options.
+ * `options.prompt`, in its object form or its array form, becomes OpenAI's
+ * `input: [...]` array, through the `normalizeOptions()` hop `ai.request()` makes first.
  *
- * The same prompt forms must reach the two Claude providers (anthropic,
- * claude-code) through their shared `anthropic-format.buildMessages`, so the
- * Claude side of each form is asserted here too.
+ * The same prompt forms must reach the two Claude providers (anthropic, claude-code)
+ * through their shared `anthropic-format.buildMessages`, so that side is asserted too.
  *
- * These tests exercise the pure helpers `normalizeOptions`, `normalizePrompt`,
- * `loadContent`, `formatHistory` and `buildMessages` directly — no network, no
- * ctx required.
+ * Pure helpers called directly: no network, no ctx.
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');

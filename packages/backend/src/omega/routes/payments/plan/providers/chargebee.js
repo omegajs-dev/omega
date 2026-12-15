@@ -9,6 +9,8 @@
  * sends subscription_changed, which the existing pipeline processes into the
  * plan-changed transition.
  */
+const { instanceEnv } = require('../../../../libraries/env.js');
+
 module.exports = {
   /**
    * Switch a Chargebee subscription to another plan
@@ -22,7 +24,7 @@ module.exports = {
    */
   async switchPlan({ resourceId, uid, product, frequency, ctx }) {
     const ChargebeeLib = require('../../../../libraries/payment/providers/chargebee.js');
-    ChargebeeLib.init();
+    const env = instanceEnv(ctx.omega);
 
     const chargebeeItemId = product.chargebee?.itemId;
 
@@ -33,20 +35,16 @@ module.exports = {
     // Deterministic item price ID: {itemId}-{frequency} — the checkout's own convention
     const itemPriceId = `${chargebeeItemId}-${frequency}`;
 
-    // A switch never grants, resets, or extends a trial ([#237]): a subscription
-    // still IN its trial keeps the end date it already had, restated on the
-    // update so the new item price cannot reopen or close the trial.
-    //
-    // The date comes from the LIVE subscription, never from our own user doc —
-    // exactly like the Stripe branch reads the item it is replacing. A user doc
-    // that lags the provider would otherwise make this route MOVE the trial it
-    // is meant to preserve, or restate an end date Chargebee has already passed
-    // (a 400). A trial that is over is left alone (encodeFormData drops the null).
-    const current = await ChargebeeLib.request(`/subscriptions/${resourceId}`);
+    // A subscription still IN its trial keeps its end date, restated so the new item
+    // price cannot reopen or close the trial. The date comes from the LIVE subscription:
+    // our user doc can lag, and would MOVE the trial or name a passed date (a 400).
+    // A trial that is over is left alone (encodeFormData drops the null).
+    const current = await ChargebeeLib.request(`/subscriptions/${resourceId}`, { env });
     const live = current.subscription || current;
     const trialEnd = live.status === 'in_trial' ? (live.trial_end || null) : null;
 
     await ChargebeeLib.request(`/subscriptions/${resourceId}/update_for_items`, {
+      env,
       method: 'POST',
       body: {
         subscription_items: {

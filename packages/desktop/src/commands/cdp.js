@@ -19,8 +19,7 @@ const USAGE = [
 ].join('\n');
 
 module.exports = async function (options) {
-  options = options || {};
-  options._ = options._ || [];
+  options = { ...options, _: options?._ || [], env: options?.env || process.env };
 
   const sub = options._[1];
   if (!sub || !SUBCOMMANDS.includes(sub)) {
@@ -30,7 +29,7 @@ module.exports = async function (options) {
 
   // --port overrides OMEGA_CDP_PORT for this invocation (client.js reads the env).
   if (options.port) {
-    process.env.OMEGA_CDP_PORT = String(options.port);
+    options.env.OMEGA_CDP_PORT = String(options.port);
   }
 
   const handler = require(path.join(__dirname, 'cdp', `${sub}.js`));

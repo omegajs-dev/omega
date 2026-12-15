@@ -7,9 +7,9 @@
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {
-  describe, test, before, withEnv, writeTree, fileBlock, VERB_TIMEOUT,
+  describe, test, before, ownEnv, writeTree, fileBlock, VERB_TIMEOUT, VERB_CASE_TIMEOUT,
 } = require('@omega.js/extension/test');
-const { bootFacts } = require('../../../../dist/test/runners/boot.js');
+const { bootFacts } = require('../../../../dist/test/runners/boot-app.js');
 const { extensionTarget, runVerb } = require('../../../lib/_extension-target.js');
 
 const JSON5_MANIFEST = `{
@@ -21,7 +21,7 @@ const JSON5_MANIFEST = `{
 const STRICT_MANIFEST = JSON.stringify({ manifest_version: 3, name: 'Staged', version: '1.0.0' }, null, 2);
 
 // Each case sees only the boot dirs it staged, never a run's own.
-const CLEARED = { OMEGA_TEST_BOOT_PROJECT: undefined, OMEGA_TEST_BOOT_DIR: undefined };
+const NO_BOOT = ownEnv(['OMEGA_TEST_BOOT_PROJECT', 'OMEGA_TEST_BOOT_DIR']);
 
 const VIEW_SUITE = `const { inApp } = require('@omega.js/extension/test');
 
@@ -46,7 +46,7 @@ test.only('node-side only case', async () => {
 describe('the built extension a run finds', () => {
   test('a JSON5 dist/ is passed over: the run skips, naming it and npm run build', () => {
     const dir = writeTree({ 'dist/manifest.json': JSON5_MANIFEST }, 'extension-boot-discovery-');
-    const { boot } = withEnv(CLEARED, () => bootFacts(dir));
+    const { boot } = bootFacts(dir, { env: NO_BOOT });
 
     assert.strictEqual(boot.dir, undefined);
     assert.ok(boot.skip.includes('npm run build'), boot.skip);
@@ -57,21 +57,19 @@ describe('the built extension a run finds', () => {
     const both = writeTree({ 'packaged/chrome/raw/manifest.json': STRICT_MANIFEST, 'dist/manifest.json': JSON5_MANIFEST }, 'extension-boot-discovery-');
     const distOnly = writeTree({ 'dist/manifest.json': STRICT_MANIFEST }, 'extension-boot-discovery-');
 
-    withEnv(CLEARED, () => {
-      assert.strictEqual(bootFacts(both).boot.dir, path.join(both, 'packaged', 'chrome', 'raw'));
-      assert.strictEqual(bootFacts(distOnly).boot.dir, path.join(distOnly, 'dist'));
-    });
+    assert.strictEqual(bootFacts(both, { env: NO_BOOT }).boot.dir, path.join(both, 'packaged', 'chrome', 'raw'));
+    assert.strictEqual(bootFacts(distOnly, { env: NO_BOOT }).boot.dir, path.join(distOnly, 'dist'));
   });
 
   test('the built extension names the project it belongs to', () => {
     const dir = writeTree({ 'packaged/chrome/raw/manifest.json': STRICT_MANIFEST }, 'extension-boot-discovery-');
 
-    assert.strictEqual(withEnv(CLEARED, () => bootFacts(dir)).boot.projectRoot, dir);
+    assert.strictEqual(bootFacts(dir, { env: NO_BOOT }).boot.projectRoot, dir);
   });
 
   test('an OMEGA_TEST_BOOT_DIR at a broken manifest is an error naming the file, never a dir walked past', () => {
     const dir = writeTree({ 'dist/manifest.json': JSON5_MANIFEST }, 'extension-boot-discovery-');
-    const { boot } = withEnv({ ...CLEARED, OMEGA_TEST_BOOT_DIR: path.join(dir, 'dist') }, () => bootFacts(dir));
+    const { boot } = bootFacts(dir, { env: { ...NO_BOOT, OMEGA_TEST_BOOT_DIR: path.join(dir, 'dist') } });
 
     assert.ok(boot.error.includes(path.join(dir, 'dist', 'manifest.json')), boot.error);
   });
@@ -88,7 +86,7 @@ describe('boot files on an unbuilt target', () => {
       'test/boot/only.test.js': ONLY_SUITE,
     });
     run = await runVerb(dir, ['test/boot/view.test.js', 'test/boot/node.test.js', 'test/boot/only.test.js'], { timeout: VERB_TIMEOUT });
-  }, { timeout: VERB_TIMEOUT });
+  }, { timeout: VERB_CASE_TIMEOUT });
 
   test('a boot file naming a view skips every case, naming npm run build', () => {
     const lines = fileBlock(run.output, 'test/boot/view.test.js').split('\n');

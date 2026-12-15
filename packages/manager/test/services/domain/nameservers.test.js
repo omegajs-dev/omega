@@ -6,7 +6,7 @@
  * IP-whitelist walkthrough, and the dry-run guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, withEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, ownEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
 
 const { stripVTControlCharacters } = require('node:util');
 const JSON5 = require('json5');
@@ -19,7 +19,7 @@ const { waitForOutput, DOWN_ARROW } = require('@omega.js/devkit/test/prompt-stre
 const { makeBrandRoot, readConfigSource } = require('../../lib/config-fixture.js');
 
 // Tests must never see real credentials from the shell environment
-after(applyEnv({ CLOUDFLARE_TOKEN: undefined, NAMECHEAP_USERNAME: undefined, NAMECHEAP_API_KEY: undefined }));
+applyEnv({ CLOUDFLARE_TOKEN: undefined, NAMECHEAP_USERNAME: undefined, NAMECHEAP_API_KEY: undefined });
 
 const DOMAIN = 'fixture-brand.test';
 // Cloudflare returns these unsorted — handlers must sort before comparing
@@ -122,10 +122,8 @@ const REGISTRAR_ASK_CONFIG = `{
 }
 `;
 
-/** Run fn with the registrar's credentials in the env, so the ask is the only gate. */
-function withRegistrarCredentials(fn) {
-  return withEnv({ CLOUDFLARE_TOKEN: 'fixture-cf-token', NAMECHEAP_USERNAME: 'fixture-user', NAMECHEAP_API_KEY: 'fixture-key' }, fn);
-}
+/** The registrar's credentials, so the ask is the only gate. */
+const REGISTRAR_CREDENTIALS = { CLOUDFLARE_TOKEN: 'fixture-cf-token', NAMECHEAP_USERNAME: 'fixture-user', NAMECHEAP_API_KEY: 'fixture-key' };
 
 describe('domain', () => {
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
@@ -146,13 +144,13 @@ describe('domain', () => {
     const tty = openTtyPrompt();
 
     try {
-      const result = await withRegistrarCredentials(async () => {
-        const run = runService(brandConfig({ provider: null }), { cloudflare: fakeCloudflare(zone), namecheap, brandRoot });
-        await tty.answer('Set up now?', '\r'); // Yes
-        // The select lists the registry's registrars; typing jumps to the match
-        await tty.answer('namecheap', 'namecheap\r');
-        return run;
+      const run = runService(brandConfig({ provider: null }), {
+        cloudflare: fakeCloudflare(zone), namecheap, brandRoot, options: { env: ownEnv(REGISTRAR_CREDENTIALS) },
       });
+      await tty.answer('Set up now?', '\r'); // Yes
+      // The select lists the registry's registrars; typing jumps to the match
+      await tty.answer('namecheap', 'namecheap\r');
+      const result = await run;
 
       assert.deepStrictEqual(JSON5.parse(readConfigSource(brandRoot)).domain.providers, { namecheap: {} });
       assert.strictEqual(result.status, 'success', 'the walk went on with the registrar it just landed');

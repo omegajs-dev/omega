@@ -12,16 +12,11 @@ const { isSitePath } = require('@omega.js/client/modules/site-path.js');
 const { loadProvider } = require('./_providers.js');
 
 /**
- * The 400 an action that does NOT take `uid` answers when one is passed
- * ([#782](https://github.com/Omega-JS-Stack/omega/issues/782)).
+ * The 400 an action that does NOT take `uid` answers when one is passed.
  *
- * `authorize` and `tokenize` are the connecting user's OWN legs — the
- * authorization URL is opened by their browser and the code comes back from it —
- * so an admin cannot run them for somebody else. A caller still passing `uid`
- * was written against the argument they used to take, and ignoring it silently
- * would answer for the WRONG user; it fails loudly here instead, naming the
- * argument. A plain read of another user's stored record is the admin firestore
- * route (`GET /admin/firestore?path=users/<uid>`).
+ * `authorize` and `tokenize` run in the connecting user's OWN browser, so an admin
+ * cannot run them for somebody else. Ignoring the `uid` silently would answer for the
+ * WRONG user.
  *
  * @param {object} data - The resolved route input
  * @returns {object|null} The error, or null when no uid was passed
@@ -125,18 +120,12 @@ function isAccount(entry) {
  * Build context object with common connection data
  * Used by GET, POST, DELETE handlers
  *
- * `honorUid` is the per-action flag ([#782](https://github.com/Omega-JS-Stack/omega/issues/782)):
- * true for the actions a trusted server may run at the provider on a user's
- * behalf (`status`, `refresh`, `delete`), false for the ones that need the
- * connecting user's own browser (`authorize`, `tokenize`) — those answer
- * droppedUidError() rather than acting on anybody.
- *
  * @param {object} options
  * @param {object} options.ctx - The route context
  * @param {object} options.user - The authenticated caller
- * @param {object} options.settings - The resolved route settings
- * @param {boolean} [options.requireProvider] - Load the provider named in `settings`
- * @param {boolean} [options.honorUid] - Whether an admin's `uid` acts on that user
+ * @param {object} options.data - The resolved route input
+ * @param {boolean} [options.requireProvider] - Load the provider named in `data`
+ * @param {boolean} [options.honorUid] - Whether an admin's `uid` acts on that user; false answers droppedUidError()
  * @returns {Promise<object>} The route context, or `{ error }`
  */
 async function buildContext({ ctx, user, data, requireProvider = true, honorUid = false }) {

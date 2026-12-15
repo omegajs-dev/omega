@@ -1,30 +1,14 @@
 /**
  * POST /marketing/webhook/forward?provider=sendgrid|beehiiv&key=<OMEGA_WEBHOOK_KEY>
  *
- * Parent-only forwarder. SendGrid and Beehiiv send webhooks to this single URL
- * on the parent @omega.js/backend. The parent reads its `brands` collection and re-POSTs the
- * raw body to every child's /marketing/webhook?provider=X. Each child then
- * processes the event against its own Firestore and providers.
+ * Parent-only forwarder: SendGrid and Beehiiv post to this one URL, and the raw body
+ * goes on to every brand's own /marketing/webhook (docs/backend/consent.md § Parent forwarder).
  *
- * Gating:
- *   - Only enabled on the webhook ROOT: a brand that names no company, or names
- *     itself as one (`company: { id: 'self' }`, #677). A brand belonging to a
- *     company (the typical setup for child backends) returns 404.
- *   - Same OMEGA_WEBHOOK_KEY is shared across all brands, so the
- *     parent forwards the key it received (already validated) when calling
- *     each child.
- *
- * Self-inclusion:
- *   - The parent's own brand IS included in the fan-out. The parent @omega.js/backend has
- *     its own user base (e.g. itwcreativeworks.com users) and needs the same
- *     consent updates as any other brand. Self-fan-out goes via HTTP like
- *     every other child — no special inline path.
- *
- * Failure isolation:
- *   - Each child POST is awaited via Promise.allSettled so one slow/down child
- *     doesn't block the others. Failures are logged but the overall request
- *     still returns 200 so the provider doesn't retry the parent indefinitely.
- *     Children themselves track idempotency, so provider retries are safe.
+ * - Enabled only on the webhook ROOT: a brand that names no company, or names itself
+ *   as one (`company: { id: 'self' }`). Every other brand answers 404.
+ * - The parent's own brand IS in the fan-out, over HTTP like any child: it has users too.
+ * - A failed child is logged and the answer is still 200, so the provider never
+ *   retries the parent forever.
  */
 import fetch from 'wonderful-fetch';
 import safeCompare from '../../../../helpers/safe-compare.js';

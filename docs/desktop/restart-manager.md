@@ -16,7 +16,7 @@ Both sides import the same file — contract constants are never copied between 
 
 ### The shared root
 
-Neutral ground, deliberately NOT any app's userData (@omega.js/desktop's dev/test userData suffixing never moves it): `resolveSharedRoot(appDataPath, env)` → `env.OMEGA_RM_ROOT || <appData>/restart-manager/`.
+Neutral ground, deliberately NOT any app's userData (@omega.js/desktop's dev/test userData suffixing never moves it): `resolveSharedRoot(appDataPath, { env })` → `env.OMEGA_RM_ROOT || <appData>/restart-manager/`.
 
 ```
 <appData>/restart-manager/

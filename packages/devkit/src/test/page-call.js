@@ -13,19 +13,20 @@ const PAGE_HOLD = '__omegaCallPageHold';
 
 /**
  * The page function callPage evaluates: `fn` spliced in as a literal (an
- * extension page refuses every runtime compile), its promise kept under `key`
- * in the Map at `globalThis[hold]`.
+ * extension page refuses every runtime compile), outside the scope that runs it,
+ * so it sees none of these names; its promise is kept under `key` in the Map at
+ * `globalThis[hold]`.
  *
  * @param {Function} fn - The caller's page function
  * @returns {Function} `(hold, key, ...args)`, answering the held promise itself
  */
 function holdingCall(fn) {
-  return new Function(`return (hold, key, ...args) => {
+  return new Function(`return (...__omegaCall) => ((run, [hold, key, ...args]) => {
   const held = globalThis[hold] || (globalThis[hold] = new Map());
-  const promise = Promise.resolve((${fn})(...args));
+  const promise = Promise.resolve(run(...args));
   held.set(key, promise);
   return promise;
-};`)();
+})((${fn}), __omegaCall);`)();
 }
 
 // A navigation since the call took the whole hold with the old document.
@@ -42,17 +43,13 @@ const releaseCall = (hold, key) => { globalThis[hold]?.delete(key); };
  */
 async function callPage(page, fn, ...args) {
   const key = crypto.randomUUID();
-  let answer;
   try {
-    answer = await page.evaluate(holdingCall(fn), PAGE_HOLD, key, ...args);
-  } catch (error) {
-    // The page's own error is the answer: a release failing beside it (the page
-    // went away) would only hide it.
+    return await page.evaluate(holdingCall(fn), PAGE_HOLD, key, ...args);
+  } finally {
+    // The answer, or the page's own error, is the caller's: a release that fails
+    // since the page went away changes neither.
     await page.evaluate(releaseCall, PAGE_HOLD, key).catch(() => {});
-    throw error;
   }
-  await page.evaluate(releaseCall, PAGE_HOLD, key);
-  return answer;
 }
 
 /**

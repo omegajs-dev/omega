@@ -1,17 +1,11 @@
 /**
- * The derived output NAMES every assets operation owns — the one home of the
- * naming conventions, read by the writers that produce the files, by the
- * `--reset-assets` cache clear (lib/reset.js), and by the reconcile that
- * deletes what the current sources no longer derive (lib/reconcile.js).
+ * The derived output NAMES every assets operation owns, relative to
+ * `.omega/assets/`: the writers, the cache reset (lib/reset.js) and the
+ * reconcile (lib/reconcile.js) all read them here.
  *
  * It has to be ONE list: a name a writer produces but the reconcile does not
- * derive would be deleted on every walk and regenerated on the next one, so
- * the two views of "what belongs under .omega/assets/" can never be allowed
- * to drift apart.
- *
- * Everything here is relative to `.omega/assets/`; the shapes come from
- * assets-config.js, so a new rule/template/platform is covered without a
- * second registry to update.
+ * derive would be deleted on every walk and regenerated on the next. The shapes
+ * come from assets-config.js, so a new rule, template or platform is covered.
  */
 const { join } = require('node:path');
 const { isInside } = require('@omega.js/devkit/typed-path');

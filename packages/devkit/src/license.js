@@ -1,22 +1,13 @@
 /**
- * resolveLicenseVerdict — the deploy-time license check
- * ([#320](https://github.com/Omega-JS-Stack/omega/issues/320)).
+ * resolveLicenseVerdict: the deploy-time license check. A license (an omegajs.dev
+ * subscription, keyed by that account's API key) enables the payment system and
+ * removes the omega attribution. The omega brand's own backend decides it.
  *
- * A published OMEGA install needs a license to enable the payment system and
- * remove the omega attribution. A license is a subscription bought on
- * omegajs.dev and the KEY is that account's API key — opaque, one per account,
- * unlimited brands for now. The verdict is decided SERVER-side: the key plus
- * the brand id go to the omega brand's own backend and the resolved
- * subscription on the answer decides. No offline signing, no local shape check.
+ * Each target's deploy asks once and bakes the answer into that artifact; runtime
+ * never phones home, so a cancelled key holds until the next deploy.
  *
- * This module is the "get the verdict" half only. Each target's deploy asks
- * once and bakes the answer into that artifact; runtime never phones home, so
- * a cancelled key holds until the next deploy (accepted, spec call 3).
- *
- * Honesty system, deliberately (spec call 6): plain readable code, no
- * obfuscation and no artifact signing. The legal backing is the package license
- * (Elastic License 2.0), whose terms forbid circumventing license-key
- * functionality and removing notices.
+ * Honesty system, deliberately: no obfuscation and no artifact signing. The legal
+ * backing is the package license (Elastic License 2.0).
  */
 
 const { isDemoProject } = require('@omega.js/config');
@@ -136,8 +127,7 @@ const KEYLESS_STAMP = Object.freeze(licenseStamp(keyless('no license check ran')
 /**
  * The stamp a build bakes: a PRODUCTION build asks the license server once (a
  * key that cannot be answered for throws, gating the deploy); everything else
- * is keyless by definition and never phones home — spec call 5's "no check
- * fires outside deploy" half, with ONE home for all three baking targets.
+ * is keyless by definition and never phones home.
  *
  * @param {object} input
  * @param {object} input.config - The resolved omega.json5.

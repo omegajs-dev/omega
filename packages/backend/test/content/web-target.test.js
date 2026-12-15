@@ -2,15 +2,12 @@
  * Test: `resolveWebTarget()`, the one-or-many rule the CMS routes address a
  * website by.
  *
- * A brand's website lives at `targets/<name>/` and ONE backend serves every
- * website the brand runs, so "which site is this post for?" has to be
- * answerable before any path is composed. The rule: optional when the brand
- * runs exactly one web target, REQUIRED when it runs several, and a missing or
- * unknown name fails loudly with the declared list rather than guessing.
+ * ONE backend serves every website the brand runs. The name is optional when the
+ * brand has exactly one web target, REQUIRED when it has several, and a missing or
+ * unknown name fails with the declared list rather than guessing.
  *
- * The configs are real ones, written to disk and read back through the backend
- * loader, so the target map the helper reads is the map a deployed backend
- * reads.
+ * The configs are written to disk and read back through the backend loader, so the
+ * target map is the one a deployed backend reads.
  */
 const { resolveWebTarget, cmsContext } = require('../../dist/omega/helpers/web-target.js');
 const { brandConfig } = require('../lib/_cms-target-harness.js');

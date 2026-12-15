@@ -77,16 +77,16 @@ describe('Defaults scaffold: devkit engine + real @omega.js/backend file map', (
   });
 
   test('unit-suites-scaffold-where-the-runner-discovers-them-and-the-trap-is-framework-code', async () => {
-    // The unit suites are runner case files under test/unit/, which the
-    // runner discovers like any other suite. The connect trap is the
-    // runner's own guard, so no helper and no preload script ships.
+    // The unit suites ship under test/unit/, where the kit's runner finds them
+    // like any other suite. The framework's own `emulator()` arms the connect
+    // trap, so no helper and no preload script ships.
     const tmp = makeTmp();
     scaffoldDefaults({ outputDir: tmp, logger: quiet });
 
     for (const suite of ['registration', 'rules-posture', 'socket-free']) {
       const file = path.join(tmp, 'test', 'unit', `${suite}.test.js`);
       assert.strictEqual(jetpack.exists(file), 'file', `${suite} skeleton missing`);
-      assert.strictEqual(/node:test/.test(jetpack.read(file)), false, `${suite} is a runner case file, not a node:test one`);
+      assert.strictEqual(/node:test/.test(jetpack.read(file)), false, `${suite} takes its cases from @omega.js/backend/test, never from node:test`);
     }
     for (const retired of ['_unit', '_helpers', 'helpers']) {
       assert.strictEqual(jetpack.exists(path.join(tmp, 'test', retired)), false, `test/${retired}/ is no longer scaffolded`);

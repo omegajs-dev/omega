@@ -1,34 +1,16 @@
-// The box's half of "a self-hosted signer refuses any job that is not a trusted
-// dispatch" ([#875](https://github.com/Omega-JS-Stack/omega/issues/875)): the
-// three files `omega runner install` writes beside the runner, so the guard the
-// listener runs before every job is CONFIGURATION on the box rather than a list
-// baked into the shared desktop template.
+// The job guard's three files in the runner home: the hook (a copy of
+// src/runner/job-started.js), allowed-repos.txt and allowed-actors.txt
+// (docs/desktop/runner.md § The job guard).
 //
-// A runner is registered to ONE owner and serves only that owner's repos, so
-// the guard is per box, configured by the box owner (Ian 2026-09-10). The files:
-//
-//   <runner home>\job-started.js        the hook itself, a copy of src/runner/job-started.js
-//   <runner home>\allowed-repos.txt     one `owner/name` (or `owner/*`) per line
-//   <runner home>\allowed-actors.txt    one GitHub login per line
-//
-// and the path of the first one is delivered to each registered runner through
-// its own `<runner dir>\.env` as `ACTIONS_RUNNER_HOOK_JOB_STARTED`, the same
-// file the private HOME travels in
-// ([#807](https://github.com/Omega-JS-Stack/omega/issues/807)).
-//
-// Where the lists COME from at setup: the orgs this box registered against
-// (`<org>/*`, which is exactly the scope a registration already has) and the
-// `GH_TOKEN` user's own login. Narrowing `<org>/*` to individual repos, or
-// adding a second account, is an edit of the file, which is why an org already
+// The lists are the box owner's CONFIGURATION. They start as `<org>/*` per registered org
+// and the `GH_TOKEN` user's login, and the owner narrows them by hand, so an org already
 // answered for, by a wildcard or by any repo line, is never appended again.
 const path    = require('path');
 const jetpack = require('fs-jetpack');
 
-// The hook owns the names of its own list files and the way it READS them, so
-// the writer imports both rather than restating either: what this appends is
-// what the hook sees, by construction. Requiring the hook here runs nothing
-// (its work sits behind `require.main === module`), and the hook file itself
-// stays builtins-only for the runner home it is copied into.
+// The hook owns its list files' names and the way it READS them, and this imports both, so
+// what is appended here is what the hook sees. Requiring it runs nothing: its work sits
+// behind `require.main === module`.
 const { readList, REPOS_FILE, ACTORS_FILE } = require('../runner/job-started.js');
 
 const HOOK_FILE = 'job-started.js';
@@ -92,11 +74,8 @@ function appendMissing(file, header, wanted, answered) {
 }
 
 /**
- * Lay the guard down beside the runner, idempotently.
- *
- * The hook script is COPIED from this package on every run, so a box picks up a
- * framework update the next time it installs or starts; the allow lists are the
- * operator's and are only ever appended to.
+ * Lay the guard down beside the runner, idempotently. The hook is COPIED on every run, so a
+ * framework update reaches the box; the allow lists are only ever appended to.
  *
  * @param {string} home - The runner home.
  * @param {object} [options]

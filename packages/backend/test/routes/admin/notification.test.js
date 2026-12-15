@@ -4,8 +4,11 @@
  * Requires admin authentication
  */
 const { TEST_DATA } = require('../../../dist/test/test-accounts.js');
+const notification = require('../../../dist/omega/libraries/notification.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
+
+const CAPTURE_SKIP = process.env.TEST_EXTENDED_MODE ? 'TEST_EXTENDED_MODE sends for real' : false;
 
 describe('Admin send notification (FCM)', () => {
   // Test 1: Admin can call send-notification with no subscribers
@@ -24,7 +27,7 @@ describe('Admin send notification (FCM)', () => {
     assert.notStrictEqual(response.data.deleted, undefined, 'Response should have deleted count');
   });
 
-  // Test 2: Notification with owner filter
+  // Test 2: An owner with no token
   test('with-owner-filter', async () => {
     const http = (await emulator()).http.as('admin');
     const response = await http.post('omega/admin/notification', {
@@ -39,7 +42,8 @@ describe('Admin send notification (FCM)', () => {
     });
 
     assertSuccess(response, 'Send notification with filters should succeed');
-    assert.notStrictEqual(response.data.sent, undefined, 'Response should have sent count');
+    assert.strictEqual(response.data.captured, 0, 'No token matches, so none is captured');
+    assert.strictEqual(response.data.sent, 0, 'and none is sent');
   });
 
   // Test 3: Notification with tags filter
@@ -88,8 +92,10 @@ describe('Admin send notification (FCM)', () => {
     assertSuccess(response, 'Send notification with defaults should succeed');
   });
 
-  // Test 6: Send to real FCM token (requires TEST_FCM_TOKEN env var)
-  test('send-to-real-token', { skip: !process.env.TEST_FCM_TOKEN ? 'TEST_FCM_TOKEN env var not set' : false }, async () => {
+  // Test 6: Send to real FCM token (a plain run captures it, so only --extended reaches the device)
+  test('send-to-real-token', { skip: !process.env.TEST_EXTENDED_MODE || !process.env.TEST_FCM_TOKEN
+    ? 'needs TEST_EXTENDED_MODE and a TEST_FCM_TOKEN env var'
+    : false }, async () => {
     const { config } = await emulator();
     const http = (await emulator()).http.as('admin');
     const response = await http.post('omega/admin/notification', {
@@ -104,26 +110,108 @@ describe('Admin send notification (FCM)', () => {
     });
 
     assertSuccess(response, 'Send notification to real token should succeed');
-    assert.notStrictEqual(response.data.sent, undefined, 'Response should have sent count');
+    assert.strictEqual(response.data.sent, 1, 'The device got it');
+    assert.strictEqual(response.data.captured, 0, 'and nothing was captured');
   });
 
-  // Test 7: Send to fake token (API succeeds, FCM fails silently)
-  test('fake-token-api-succeeds', async () => {
+  // Test 7: The emulator captures a single token in place of sending to it
+  test('one-token-is-captured', { skip: CAPTURE_SKIP }, async () => {
     const http = (await emulator()).http.as('admin');
     const response = await http.post('omega/admin/notification', {
       notification: {
-        title: 'Fake Token Test',
-        body: 'Testing with invalid token',
+        title: 'Captured Notification',
+        body: 'Testing the capture',
       },
       filters: {
-        token: 'fake-invalid-token-for-testing',
+        token: 'notification-capture-one-token',
       },
     });
 
-    assertSuccess(response, 'Send notification to fake token should succeed API-wise');
+    assertSuccess(response, 'Send notification to one token should succeed');
+    assert.strictEqual(response.data.captured, 1, 'The token is counted as captured');
+    assert.strictEqual(response.data.sent, 0, 'and nothing was sent');
   });
 
-  // Test 8: Unauthenticated request fails
+  // Test 8: The owner filter decides what is captured, and no record is deleted as a bad token
+  test('stored-tokens-are-captured-by-owner', { skip: CAPTURE_SKIP }, async () => {
+    const { firestore, http } = await emulator();
+    const owner = 'notification-capture-owner';
+    const tokens = {
+      'notification-capture-a': owner,
+      'notification-capture-b': owner,
+      'notification-capture-other': `${owner}-other`,
+    };
+
+    for (const [token, tokenOwner] of Object.entries(tokens)) {
+      await firestore.set(`notifications/${token}`, { token, owner: tokenOwner, tags: [] });
+    }
+
+    const response = await http.as('admin').post('omega/admin/notification', {
+      notification: {
+        title: 'Captured Notification',
+        body: 'Testing the capture by owner',
+      },
+      filters: { owner },
+    });
+
+    assertSuccess(response, 'Send notification to an owner should succeed');
+    assert.strictEqual(response.data.captured, 2, 'Only that owner\'s tokens are captured');
+    assert.strictEqual(response.data.sent, 0, 'and nothing was sent');
+
+    for (const token of Object.keys(tokens)) {
+      assert.ok(await firestore.exists(`notifications/${token}`), `${token} keeps its record`);
+    }
+  });
+
+  // Test 9: The capture stands before Google's client, never after it. A spy, not a stub:
+  // a call still goes through, and the connect trap refuses it.
+  test('a-capture-never-calls-google', { skip: CAPTURE_SKIP }, async (t) => {
+    const { omega, ctx } = await emulator();
+    const sendEach = t.mock.method(omega.firebase.admin.messaging(), 'sendEach');
+
+    await notification.send(ctx, {
+      title: 'Captured Notification',
+      body: 'Testing that Google is never called',
+      clickAction: 'https://example.com/test',
+      filters: { token: 'notification-capture-one-token' },
+    });
+
+    assert.strictEqual(sendEach.mock.callCount(), 0, 'Google is never called');
+  });
+
+  // Test 10: A token Google refuses is deleted. The ctx is real but for isTesting(), so the send is
+  // reached; the stand-in replaces it because Google alone can refuse a token, and nothing may reach it.
+  test('a-token-google-refuses-loses-its-record', async (t) => {
+    const { omega, ctx, firestore } = await emulator();
+    const deliveringCtx = Object.create(ctx, { isTesting: { value: () => false } });
+    const owner = 'notification-refused-owner';
+    const [good, refused] = ['notification-refused-good', 'notification-refused-bad'];
+
+    for (const token of [good, refused]) {
+      await firestore.set(`notifications/${token}`, { token, owner, tags: [] });
+    }
+
+    t.mock.method(omega.firebase.admin.messaging(), 'sendEach', async (messages) => ({
+      successCount: 1,
+      failureCount: 1,
+      responses: messages.map(({ token }) => (token === refused
+        ? { success: false, error: { code: 'messaging/registration-token-not-registered' } }
+        : { success: true, messageId: 'sent' })),
+    }));
+
+    const result = await notification.send(deliveringCtx, {
+      title: 'Refused Notification',
+      body: 'Testing that a refused token is deleted',
+      clickAction: 'https://example.com/test',
+      filters: { owner },
+    });
+
+    assert.strictEqual(await firestore.exists(`notifications/${refused}`), false, 'The refused token is gone');
+    assert.strictEqual(await firestore.exists(`notifications/${good}`), true, 'and the other keeps its record');
+    assert.deepStrictEqual([result.sent, result.deleted, result.captured], [1, 1, 0], 'The answer counts one of each');
+  });
+
+  // Test 11: Unauthenticated request fails
   test('unauthenticated-rejected', async () => {
     const { http } = await emulator();
     const response = await http.post('omega/admin/notification', {
@@ -136,7 +224,7 @@ describe('Admin send notification (FCM)', () => {
     assertError(response, 401, 'Send notification should fail without authentication');
   });
 
-  // Test 9: Non-admin user fails
+  // Test 12: Non-admin user fails
   test('non-admin-rejected', async () => {
     const http = (await emulator()).http.as('basic');
     const response = await http.post('omega/admin/notification', {

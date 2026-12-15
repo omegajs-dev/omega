@@ -1,15 +1,9 @@
 // Generate dist/electron-builder.yml entirely from @omega.js/desktop defaults + the consumer's
-// config/omega.json5. The consumer NEVER ships an electron-builder.yml.
+// config/omega.json5. The consumer NEVER ships an electron-builder.yml: a fork of our
+// defaults would miss every packaging change made here.
 //
-// Why:
-//   - Single source of truth: consumer config (omega.json5) drives everything.
-//   - Stops consumers from drifting into electron-builder-config-fork-of-our-defaults hell.
-//   - Lets @omega.js/desktop evolve packaging defaults centrally (e.g. switch from NSIS to MSIX someday)
-//     without per-consumer migrations.
-//
-// Consumer overrides:
-//   `electronBuilder` block (under targets.desktop in omega.json5) gets shallow-merged
-//   onto our defaults for genuine special cases. Most apps will never set this.
+// The override for a genuine special case is the `electronBuilder` block under
+// targets.desktop in omega.json5, deep-merged onto the defaults.
 
 const path    = require('path');
 const jetpack = require('fs-jetpack');
@@ -49,11 +43,10 @@ module.exports = function buildConfig(done) {
     // Build the full config object from @omega.js/desktop defaults + consumer overrides.
     let builderConfig = baseConfig(config, { entitlementsPath, icons, distRoot, projectRoot });
 
-    // Pin the exact electron version for electron-builder. It refuses semver
-    // ranges and resolves node_modules only from the project dir — in a brand
-    // monorepo electron hoists to the workspace root, so the lookup fails
-    // (the cp142 rehearsal catch). The framework resolves the INSTALLED
-    // electron from its own module context instead.
+    // Pin the exact electron version: electron-builder refuses semver ranges and
+    // looks in the project dir's node_modules only, and in a brand monorepo
+    // electron hoists to the workspace root. So the INSTALLED one is resolved
+    // from the framework's own module context.
     try {
       builderConfig.electronVersion = require('electron/package.json').version;
       logger.log(`electronVersion → ${builderConfig.electronVersion} (resolved from the installed electron)`);
@@ -61,14 +54,10 @@ module.exports = function buildConfig(done) {
       logger.log('electronVersion not injected (electron unresolved) — electron-builder falls back to its own detection');
     }
 
-    // Mode-dependent injections. LSUIElement=true in Info.plist → on macOS the
-    // app launches with no dock icon, no Cmd+Tab presence, completely invisible.
-    // Tray/notifications/networking still work; every window-surface path calls
-    // app.dock.show() (window-manager._ensureDockVisible), so the dock icon
-    // appears the moment a window actually shows. Baked for `hidden` mode AND
-    // for openAtLogin.mode='hidden' — without the plist key, a login launch
-    // flashes the dock before applyEarly()'s dock.hide() can run (the bounce
-    // is a native animation that starts before any JS executes).
+    // LSUIElement=true launches the app with no dock icon and no Cmd+Tab entry;
+    // the icon appears when a window shows (window-manager._ensureDockVisible).
+    // Without the plist key a hidden login launch flashes the dock: the bounce
+    // starts before any JS, so dock.hide() is too late.
     if (shouldInjectLSUIElement(config)) {
       builderConfig.mac = builderConfig.mac || {};
       builderConfig.mac.extendInfo = builderConfig.mac.extendInfo || {};
@@ -127,9 +116,7 @@ function platformBlock(declaration) {
   return declaration && typeof declaration === 'object' ? declaration : {};
 }
 
-// Generic-category → per-platform mapping. Consumer sets `app.category` to one of these
-// keys; @omega.js/desktop emits the corresponding mac UTI string and Linux freedesktop category.
-//
+// `app.category` is one of these keys; each maps to the mac UTI and the Linux freedesktop category.
 // macOS: https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/LaunchServicesKeys.html#//apple_ref/doc/uid/TP40009250-SW8
 // Linux: https://specifications.freedesktop.org/menu-spec/latest/apa.html
 const CATEGORY_MAP = {
@@ -168,15 +155,9 @@ function defaultCopyright(config) {
   return parent ? `© {YEAR} ${brand} by ${parent}` : `© {YEAR}, ${brand}`;
 }
 
-// @omega.js/desktop's canonical electron-builder config. Driven by the consumer's omega.json5
-// where it makes sense (appId, productName, copyright, category, languages, platform archs,
-// installer flags); everything else (target list, file globs, signing) is @omega.js/desktop's opinionated
-// default.
-//
-// Optional `extras` argument carries resolved icon paths + entitlements path from the
-// build-config task. When called from tests with no extras, the bare config is returned
-// (paths are left as project-relative defaults that may not exist on disk — fine for
-// test assertions).
+// @omega.js/desktop's canonical electron-builder config. `extras` carries the
+// resolved icon paths + entitlements path from the build-config task; without it
+// the paths are project-relative defaults that may not exist on disk.
 function baseConfig(config, extras = {}) {
   // Seed `app` + `brand` so callers (including tests passing bare {}) can deref without
   // optional-chaining at every site. Matches build.getConfig()'s own seeding.
@@ -195,11 +176,9 @@ function baseConfig(config, extras = {}) {
   const languages  = Array.isArray(config.app.languages) ? config.app.languages : ['en'];
   const darkModeSupport = config.app.darkModeSupport !== false;  // default true
 
-  // What this brand SHIPS, from the ONE declaration (#867):
-  // `platforms.<mac|windows|linux>.formats.<dmg|nsis|deb|appimage|snap>`, where
-  // presence is the switch and every format defaults ON. @omega.js/config's
-  // format table is the vocabulary; the electron-builder spelling of each
-  // format is translated at ONE point below (BUILDER_TARGETS).
+  // What this brand SHIPS: `platforms.<mac|windows|linux>.formats.<format>`,
+  // where presence is the switch and every format defaults ON. BUILDER_TARGETS
+  // is the one place a format becomes electron-builder's spelling of it.
   const shipped = enabledFormats(config, 'desktop');
   const ships = (platform, format) => shipped.some((entry) => entry.platform === platform && entry.format === format);
   const formatOptions = (platform, format) => shipped.find((entry) => entry.platform === platform && entry.format === format)?.options || {};
@@ -245,22 +224,16 @@ function baseConfig(config, extras = {}) {
     return abs;
   };
 
-  // Artifact filenames come from @omega.js/config's platforms.js: the ONE
-  // naming rule (#620), shared with the website's direct-download URLs
-  // (`site.targets.desktop.downloads`). They carry no version, which is what
-  // makes `/releases/latest/download/<asset>` a link that never changes, and
-  // they sanitize the productName (electron-builder's `${productName}` keeps
-  // spaces, which become dots in NSIS output).
+  // Artifact filenames follow @omega.js/config's rule, shared with the website's
+  // download URLs. No version in them, so `/releases/latest/download/<asset>` is
+  // a link that never changes; and the productName is sanitized, because
+  // electron-builder keeps its spaces and NSIS output turns them into dots.
   const safeProductName = sanitizeProductName(productName);
 
-  // The two METADATA facts the .deb target requires, both from the BRAND
-  // ([#872](https://github.com/Omega-JS-Stack/omega/issues/872)). electron-builder
-  // reads the homepage off the app's package.json, never off its own config, and
-  // `extraMetadata` is the block it merges into that manifest at build time; the
-  // maintainer is `linux.maintainer`, else the manifest's `author` name + email.
-  // Missing, they fail the deb build LATE, after the AppImage has already
-  // published, which is what run 34584322778 did. Absent values are left OUT
-  // here (never an empty string) and named by assertLinuxPackageMetadata below.
+  // The two facts the .deb target requires. electron-builder reads the homepage
+  // off the app's package.json, never its own config, so it goes in through
+  // `extraMetadata`. Missing, they fail the deb LATE, after the AppImage has
+  // published: assertLinuxPackageMetadata below names an absent one first.
   const homepage = trimmed(config.brand.url);
   const supportEmail = trimmed(config.brand.contact?.email);
   const maintainer = supportEmail ? `${config.brand.name || productName} <${supportEmail}>` : '';
@@ -308,11 +281,10 @@ function baseConfig(config, extras = {}) {
       // the file content differs between the x64 and arm64 builds.
       '!logs/**',
       '!**/logs/**',
-      // Scratch and state dirs are never app content (#866): the boot runner stages
-      // .omega/test-app with symlinks into the target, and the packager followed
-      // them (dangling after a folder rename). src/ stays: the runtime reads
-      // src/integrations/* from the app root. Root-anchored on purpose: these dirs
-      // exist only at the target root (logs/ above also appears inside node_modules).
+      // Scratch and state dirs are never app content: the boot runner's
+      // .omega/test-app holds symlinks the packager would follow. Root-anchored,
+      // because these exist only at the target root. src/ stays IN: the runtime
+      // reads src/integrations/* from the app root.
       '!.omega/**',
       '!.claude/**',
       '!.temp/**',
@@ -335,13 +307,10 @@ function baseConfig(config, extras = {}) {
       hardenedRuntime:    true,
       gatekeeperAssess:   false,
       notarize: false,   // notarization runs via afterSign hook
-      // mac.artifactName is the FALLBACK for mac targets with no name of their
-      // own, which is the auto-update .zip: it carries no format segment
-      // because it is not a format anyone declares or links (the feed names
-      // it). The .dmg has its own name below, the one the site links. No
-      // ${arch}: with arch=universal there is one artifact per target, and a
-      // non-universal mac arch is refused outright (assertArchRules) because
-      // nothing appends the arch back.
+      // The FALLBACK for mac targets with no name of their own, which is the
+      // auto-update .zip (the feed names it, nobody links it). No ${arch}:
+      // nothing appends one back, so assertArchRules refuses a non-universal
+      // mac build.
       artifactName: `${safeProductName}-mac.\${ext}`,
     },
 
@@ -444,18 +413,10 @@ function baseConfig(config, extras = {}) {
 }
 
 /**
- * The arch rules the versionless artifact names impose
- * ([#620](https://github.com/Omega-JS-Stack/omega/issues/620)).
- *
- * A name with no `${arch}` token gets no arch back: electron-builder's
- * macro expander only REPLACES the token where it appears, and the
- * `getArchSuffix()` a suffix could come from is staging-dir and NSIS-internal.
- * So two linux archs write over one deb name, and a non-universal mac build
- * ships under a name that says `universal`. Windows is exempt — NSIS merges
- * every arch into ONE installer, which is why its multi-arch default is safe.
- *
- * A build/publish run refuses; anything else warns and keeps going, because the
- * collision only lands when a build actually publishes those files.
+ * The arch rules the arch-less artifact names impose: two linux archs write over
+ * one deb name, and a non-universal mac build ships under a name that says
+ * `universal`. Windows is exempt: NSIS merges every arch into ONE installer.
+ * A build/publish run refuses, any other mode warns.
  *
  * @param {object} arch - The resolved per-platform arch lists (`{ mac, linux }`).
  * @param {object} [options]
@@ -499,10 +460,8 @@ function assertArchRules(arch, options) {
  *   and `env` (default: process.env).
  * @throws {Error} naming each format and its keys.
  */
-function assertStoreLogins(config, options) {
-  options = options || {};
-  const platform = desktopPlatform(options.platform);
-  const env = options.env || process.env;
+function assertStoreLogins(config, { platform: hostPlatform, env = process.env } = {}) {
+  const platform = desktopPlatform(hostPlatform);
 
   const unset = enabledFormats(config, 'desktop').filter((entry) => entry.platform === platform
     && FORMATS.desktop[entry.platform][entry.format].kind === 'store'
@@ -517,14 +476,10 @@ function assertStoreLogins(config, options) {
     + `Run \`${PUBLISHING_WALK}\` (it asks for the key and writes the brand .env), or set the format to \`false\`.`);
 }
 
-// The electron-builder `publish` block: the brand's ONE public releases repo,
-// resolved by @omega.js/config's releasesRepo (`<brand.id>-releases` under the
-// brand's owner, #883: never a typed name). Config-only on purpose:
-// this address is baked into app-update.yml and polled by every installed copy
-// forever, and a brand-monorepo app's git remote is the repo it is NESTED in
-// (the playground inside the framework monorepo), which would bake a feed that
-// 404s. `releases.enabled: false` publishes nowhere, and an unaddressable repo
-// emits no block at all rather than half an address.
+// The electron-builder `publish` block. Config-only on purpose: the address is
+// baked into the app and polled by every installed copy forever, and a git
+// remote can name the repo the target is NESTED in, a feed that 404s. An
+// unaddressable repo emits no block at all, never half an address.
 function publishConfig(config) {
   if (config?.releases?.enabled === false) {
     return null;
@@ -538,13 +493,10 @@ function publishConfig(config) {
   return { provider: 'github', owner: releases.owner, repo: releases.name, releaseType: 'release' };
 }
 
-// The electron-builder hooks that notarize ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)):
-// `afterSign` for the .app, and `artifactBuildCompleted` for each .dmg. The
-// ticket stapled to the app INSIDE an image is not stapled to the image, and a
-// user's Mac assesses the image first. The DMG hook is PER ARTIFACT because
-// electron-builder awaits it before it emits the `artifactCreated` its
-// publisher uploads on; `afterAllArtifactBuild` fires after every upload is
-// queued, so a proof there ships an unstapled image (run 34738410986).
+// `afterSign` notarizes the .app, `artifactBuildCompleted` each .dmg: a user's
+// Mac assesses the image first, and the app's ticket is not stapled to it. Never
+// `afterAllArtifactBuild`: it fires after every upload is queued, so a proof
+// there ships an unstapled image.
 function notarizeHooks() {
   return {
     afterSign: require.resolve('@omega.js/desktop/hooks/notarize'),

@@ -55,21 +55,22 @@ function scaffoldPackageJson(projectDir, result) {
 }
 
 /**
- * Make the target whole — idempotent, offline, and quiet when there is
+ * Make the target whole: idempotent, offline, and quiet when there is
  * nothing to do.
  *
  * @param {object} [options]
  * @param {string} [options.projectDir] - The target root (default: cwd).
- * @param {function} [options.log] - Line logger (silent by default).
- * @param {function} [options.warn] - Warning logger (silent by default).
+ * @param {function} [options.log] - Line logger (silent by default), as `warn` is for warnings.
+ * @param {object} [options.env] - The environment the scaffold composes in (default: process.env).
  * @returns {{ written: string[], merged: string[], changed: string[] }}
- *   Target-relative paths per outcome — empty on a no-op run.
+ *   Target-relative paths per outcome, empty on a no-op run.
  */
 function ensureTarget(options) {
   options = options || {};
   const projectDir = options.projectDir || process.cwd();
   const log = options.log || (() => {});
   const warn = options.warn || (() => {});
+  const { env = process.env } = options;
   const result = { written: [], merged: [], changed: [] };
 
   // The framework's own tree is not a consumer target. Running the framework's
@@ -93,6 +94,7 @@ function ensureTarget(options) {
   // ---- Scaffold defaults (copy-if-missing + marker merges)
   const scaffolded = scaffoldDefaults({
     outputDir: projectDir,
+    env,
     logger: { log: () => {}, warn, error: warn },
   });
   result.written.push(...scaffolded.written);

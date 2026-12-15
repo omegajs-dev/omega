@@ -7,8 +7,9 @@
 const CLOUDFLARE_API_BASE = 'https://api.cloudflare.com/client/v4';
 
 class CloudflareAPI {
-  constructor(apiToken = null) {
-    this.apiToken = apiToken || process.env.CLOUDFLARE_TOKEN;
+  constructor(options = {}) {
+    const { env = process.env } = options;
+    this.apiToken = options.apiToken || env.CLOUDFLARE_TOKEN;
 
     if (!this.apiToken) {
       throw new Error('Cloudflare API token not configured. Set CLOUDFLARE_TOKEN in the brand .env');

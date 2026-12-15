@@ -42,11 +42,11 @@ function swapPlugin(brandRoot) {
  * Make the local copy this machine's default. A failing `claude` is the
  * machine's, never the link's, so it warns and the verb goes on.
  * @param {string} monorepoRoot - The checkout the brand is linked to
- * @param {Function} [execFn] - The runner (execFileSync by default)
+ * @param {object} options - The verb's options: `execFn`, the runner (execFileSync by default), and `env`
  */
-function switchMachine(monorepoRoot, execFn) {
+function switchMachine(monorepoRoot, { execFn, env }) {
   try {
-    const machine = ensureLocalDefault({ execFn, monorepoRoot });
+    const machine = ensureLocalDefault({ execFn, env, monorepoRoot });
     if (machine.warning) {
       logger.warn(`Could not register the local omega plugin with Claude Code: ${machine.warning}`);
     }
@@ -61,6 +61,7 @@ function switchMachine(monorepoRoot, execFn) {
 }
 
 module.exports = async (options = {}) => {
+  const { env } = options;
   const brandRoot = resolveBrandRoot(process.cwd());
   if (!brandRoot) {
     console.error(chalk.red('✗ Not inside a brand monorepo (no config/omega.json5 up the tree): run `omega i local` or `omega i live` at the brand root.'));
@@ -73,21 +74,21 @@ module.exports = async (options = {}) => {
   const plan = dryRun ? ' (dry run: nothing is written or installed)' : '';
 
   if (LOCAL_KINDS.includes(kind)) {
-    const monorepoRoot = local.resolveMonorepoRoot();
+    const monorepoRoot = local.resolveMonorepoRoot({ env });
     logger.log(`Linking every @omega.js package in ${brandRoot} from ${monorepoRoot}${plan}...`);
-    const actions = await local.linkLocalPackages({ dir: brandRoot, monorepoRoot, logger, dryRun });
+    const actions = await local.linkLocalPackages({ dir: brandRoot, monorepoRoot, logger, dryRun, env });
     const linked = actions.filter((action) => action.action === 'link').length;
     logger.log(linked > 0 ? `${dryRun ? 'Would link' : 'Linked'} ${linked} package(s).` : 'Already linked: nothing to do.');
     if (!dryRun) {
       swapPlugin(brandRoot);
-      switchMachine(monorepoRoot, options.execFn);
+      switchMachine(monorepoRoot, options);
     }
     return;
   }
 
   if (LIVE_KINDS.includes(kind)) {
     logger.log(`Restoring registry specs across ${brandRoot}${plan}...`);
-    const actions = await local.restoreRegistrySpecs({ dir: brandRoot, logger, dryRun });
+    const actions = await local.restoreRegistrySpecs({ dir: brandRoot, logger, dryRun, env });
     const flipped = actions.filter((action) => action.action === 'flip').length;
     logger.log(flipped > 0 ? `${dryRun ? 'Would restore' : 'Restored'} ${flipped} spec(s) to registry versions.` : 'Already on registry specs: nothing to flip.');
     if (!dryRun) {

@@ -16,7 +16,22 @@ The directory is a convention: what a file runs in is decided by the call it mak
 
 `npx omega test` builds the app into `.omega/test-app/` (never your `dist/`) when the run selects a `test/boot/` suite. `test/_init.js`, an ES module whose default export is a factory (`export default ({ projectRoot }) => ({ setup })`), runs its `setup()` once before the runner starts, for a fixture a suite needs.
 
-A path narrows the run, from the target root: `npx omega test test/build/config.test.js` runs that file alone, `npx omega test test/boot` that folder. `--filter=<text>` runs only the cases whose name holds the text. `--scope=framework` runs @omega.js/desktop's own suites against this target, `--scope=all` yours, then the framework's.
+## The flags
+
+Each is optional, and a value follows its flag after `=`. A flag no target takes is refused by name, and nothing runs.
+
+| Flag | What it does |
+|---|---|
+| `[paths]` | Runs only these suite files, folders or quoted globs, each read from the folder you type it in: `npx omega test test/build/config.test.js` runs that file alone, `npx omega test test/boot` that folder |
+| `--scope=brand` | This target's own `test/`: the default when you type no path |
+| `--scope=framework` | @omega.js/desktop's own suites, against this target |
+| `--scope=all` | Both: yours, then the framework's |
+| `--filter=<text>` | Only the cases whose name holds the text |
+| `--pool=1` | The only width desktop takes, and the default: each in-app file holds the app |
+| `--extended` | Sets `TEST_EXTENDED_MODE=true` for the run: a case gated on it calls REAL external services instead of skipping ([below](#coverage)) |
+| `--target=<names>` | At the brand root only: the targets to run, a comma list of names |
+
+Desktop has no `--lane`.
 
 ## Cases that run inside the app
 
@@ -30,8 +45,7 @@ A flow that launches the app twice from Node uses `secondLaunch({ afterLine, env
 
 Every feature ships with tests at every layer it has a surface in: logic (`build`/`main`), UI (`renderer`), end-to-end (`boot`). Skip a layer only when the feature genuinely has no surface there; "the logic test covers it" does not excuse the UI test.
 
-Tests that hit REAL external services (Firebase, analytics, update feeds) are skipped by default. Gate them on `process.env.TEST_EXTENDED_MODE` (`if (process.env.TEST_EXTENDED_MODE !== 'true') return t.skip('extended mode off');`) and run them with `npx omega test --extended` (or `TEST_EXTENDED_MODE=true`). `TEST_EXTENDED_MODE` is the shared, unprefixed name across every OMEGA framework (@omega.js/backend, @omega.js/extension, @omega.js/web, @omega.js/desktop). Never mock the external service: skip it in-source.
-
+A normal run never calls a real external service (Firebase, analytics, update feeds): the case gives its answer, or skips. `--extended` calls the real one (Allowed stand-ins, under [See also](#see-also)). Gate the cases that call the real one on `process.env.TEST_EXTENDED_MODE` (`if (process.env.TEST_EXTENDED_MODE !== 'true') return t.skip('extended mode off');`) and run them with `npx omega test --extended` (or `TEST_EXTENDED_MODE=true`). `TEST_EXTENDED_MODE` is the shared, unprefixed name across every OMEGA framework (@omega.js/backend, @omega.js/extension, @omega.js/web, @omega.js/desktop).
 ## Quick example
 
 A suite registers its cases with `describe` and `test` from the framework's test door, `@omega.js/desktop/test`, and checks with Node's own `node:assert/strict`:
@@ -64,13 +78,15 @@ describe('storage', () => {
 });
 ```
 
-The door also hands a Node case the kit's helpers (`mkTmp`, `withEnv`, ...); a Node case cleans up through `t.after(fn)`, waits through `t.waitFor` and skips through `t.skip(reason)`.
+The door also hands a Node case the kit's helpers (`mkTmp`, `ownEnv`, ...); a Node case cleans up through `t.after(fn)`, waits through `t.waitFor` and skips through `t.skip(reason)`. `ownEnv(vars)` is a copy of `process.env` with `vars` applied, to hand to code that takes an `env`.
 
 Name every file `<concern>.test.js`: the suffix is how the runner finds it, so a helper or fixture under `test/` that does not end in `.test.js`, or sits under a `_`-prefixed name, never runs.
 
 ## See also
 
 `node_modules/@omega.js/manager/docs/desktop/test-framework.md`: full reference for the desktop test run (the layers, the harness, the boot build, the flags).
+
+`node_modules/@omega.js/manager/docs/shared/testing.md`: what a test may replace (Allowed stand-ins).
 
 <!-- ========== Custom Values ========== -->
 ## This project's suites

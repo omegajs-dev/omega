@@ -1,17 +1,11 @@
 /**
- * Newsletter service (Beehiiv provider) — the brand's newsletter publication: access verified (or
- * auto-matched by name), @omega.js/backend's custom fields provisioned, @omega.js/backend's segments
- * ensured (Beehiiv has no segment-create API — missing ones get readable
- * instructions, and interactive runs offer to create them by driving the
- * dashboard UI through the OMEGA Companion extension), and the
- * publication webhook pointed at the parent @omega.js/backend's forwarder.
+ * Newsletter service (Beehiiv provider): the brand's publication, its custom
+ * fields and segments, and its webhook, pointed at the parent backend.
  *
- * Publications are created manually in the dashboard (no API) — the service
- * prints the exact values to copy when none matches.
- *
- * Auth: BEEHIIV_API_KEY in the brand .env; the webhook operation
- * additionally needs OMEGA_WEBHOOK_KEY, which the setup MINTS through the
- * shared contract (it is OMEGA's own key, #635). No API key → clean skip.
+ * Beehiiv has no API to create a publication or a segment. A missing publication
+ * prints the values to copy, and a missing segment its conditions; a terminal run
+ * offers to create segments by driving the dashboard (lib/segment-automation.js).
+ * See docs/manager/newsletter.md.
  */
 const { chosenProvider, emailProviderForRole } = require('@omega.js/config');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
@@ -55,7 +49,7 @@ module.exports.run = createServiceRunner({
 
     // Tests inject a fake client via context.beehiivApi
     return {
-      beehiivApi: context.beehiivApi || new BeehiivAPI(),
+      beehiivApi: context.beehiivApi || new BeehiivAPI({ env: context.options?.env }),
       domain,
     };
   },

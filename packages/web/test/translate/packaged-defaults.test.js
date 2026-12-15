@@ -1,14 +1,10 @@
 /**
- * The default-page translations PACKAGED with @omega.js/web. The
- * framework's own auth/account/payment/portal chrome is the same copy on every
- * brand, so it is translated ONCE in the framework and read back here: those
- * routes stay out of provider calls and still get their /{lang}/ copies.
+ * The default-page translations PACKAGED with @omega.js/web: those routes stay out
+ * of provider calls and still get their /{lang}/ copies.
  *
- * The unit half proves the brand sentinel (one packaged entry serves every
- * brand) and the lookup; the integration half drives the REAL translateSite
- * over a handcrafted dist with a fixture packaged cache, and pins the two
- * quiet behaviours — a miss stays in the source language, a route or language
- * the package carries nothing for produces no copy at all, so hreflang and the
+ * The integration half drives the REAL translateSite over a handcrafted dist and
+ * pins the two quiet behaviors: a miss stays in the source language, and a route or
+ * language the package carries nothing for gets no copy at all, so hreflang and the
  * sitemap keep telling the truth.
  */
 const fs = require('node:fs');

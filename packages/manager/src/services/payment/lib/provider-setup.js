@@ -1,18 +1,11 @@
 /**
- * Interactive payment-provider credential entry — one provider's instance of
- * the shared setup contract (#608): the same Provide / Skip / Disable gate
- * every service opens with (lib/config-flow.js confirmSetup, the ONE home of
- * that wording), then the provider dashboard and its keys. Public halves
- * (publishable key, client id, site) land in omega.json5 via the
- * comment-preserving writeback — a provider with no public half declares none
- * (coinbase, whose API key is the whole credential) — and the SECRET half rides
- * the shared helper
- * (lib/service-input.js), which persists it to the brand .env and exports it
- * so the current run proceeds immediately. Disable writes
- * `payment.providers.<name>: false` so the run stops asking — permanently.
+ * Interactive payment-provider credential entry: the shared Yes / Skip / Disable
+ * gate, then the provider's keys. Public halves (publishable key, client id,
+ * site) land in omega.json5, the secret half in the brand .env and the run's env,
+ * so the current run goes on with them.
  *
- * Non-interactive or dry-run sessions return false without prompting — the
- * provider stays unconfigured and its operations print their dim note.
+ * A headless or dry run returns false without prompting, and the provider stays
+ * unconfigured.
  */
 const chalk = require('chalk').default;
 const { input } = require('@omega.js/devkit/prompt');
@@ -66,12 +59,9 @@ const PROVIDERS = {
       },
     ],
   },
-  // The one provider with NO public half ([#642](https://github.com/Omega-JS-Stack/omega/issues/642)):
-  // the Coinbase Commerce API key is the entire credential, so `fields` is empty
-  // and nothing is written to omega.json5 — the gate and the secret ask are the
-  // whole flow. Its Disable therefore lands on `enabled`, the switch the schema
-  // declares and the checkout reads, rather than on the provider block the
-  // siblings turn off.
+  // The one provider with NO public half: the API key is the entire credential,
+  // so `fields` is empty. Its Disable lands on `enabled`, the switch the checkout
+  // reads, not on the provider block the siblings turn off.
   coinbase: {
     label: 'Coinbase Commerce',
     url: 'https://commerce.coinbase.com/settings/security',
@@ -84,7 +74,7 @@ const PROVIDERS = {
 
 /**
  * Run the credential-entry flow for one provider. Returns true when
- * credentials were landed (config + .env + process.env), false otherwise.
+ * credentials were landed (config + .env + the run's env), false otherwise.
  *
  * @param {Object} context - Service context (brandConfig, brandRoot, options)
  * @param {string} name - 'stripe' | 'paypal' | 'chargebee' | 'coinbase'
@@ -115,14 +105,14 @@ async function providerSetupFlow(context, name) {
   // secret ask below (Enter-gated, the house rule) — one page, both keys.
   const configEdits = {};
   for (const field of provider.fields) {
-    const value = (await input({ message: field.message, validate: field.validate })).trim();
+    const value = (await input({ message: field.message, validate: field.validate, env: context.options?.env })).trim();
     configEdits[field.configPath] = value;
     setAtPath(context.brandConfig, field.configPath, value);
   }
   writeBrandConfig(context, configEdits);
 
   // The secret half through the shared helper — the gate already ran, so it
-  // goes straight to the guided paste, the brand .env, and process.env
+  // goes straight to the guided paste, the brand .env, and the run's env
   const gate = await requestServiceInput(context, serviceInputSpec('payment', {
     names: [provider.secret],
     label: provider.label,

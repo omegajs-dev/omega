@@ -32,14 +32,15 @@ function isCachedOnly(flag, env) {
  *   strings is key → source, namespace the cache file ('pages/about', 'messages'),
  *   cachedOnly the caller's `--cached-only` (a CI runner is cache-only regardless),
  *   settings the resolved translation settings, rootDir the target's `translations/`;
- *   optional send (provider override), brand and extraRules ride to the engine
+ *   optional env (the CI check's and the provider's, default process.env), send
+ *   (provider override), and brand and extraRules, which ride to the engine
  * @returns {Promise<{ translated: object, cold: string[], fresh: string[], usage: object }>}
  *   translated has every key; cold names the keys left in the source language,
  *   fresh the keys the provider translated on this call
  */
 async function translateCached(options) {
-  const { strings, language, namespace, settings, rootDir, brand, extraRules } = options;
-  const cachedOnly = isCachedOnly(options.cachedOnly, process.env);
+  const { strings, language, namespace, settings, rootDir, brand, extraRules, env = process.env } = options;
+  const cachedOnly = isCachedOnly(options.cachedOnly, env);
   const cache = loadCache(rootDir, language, namespace);
   const keys = Object.keys(strings);
   const translated = {};
@@ -63,7 +64,7 @@ async function translateCached(options) {
   let usage = { input: 0, output: 0 };
 
   if (misses.length) {
-    const send = options.send || resolveProvider({ provider: settings.provider, model: settings.model }).send;
+    const send = options.send || resolveProvider({ provider: settings.provider, model: settings.model, env }).send;
     const outcome = await translateStrings({
       strings: misses.map((key) => strings[key]),
       language,

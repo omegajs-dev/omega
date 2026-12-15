@@ -1,36 +1,12 @@
 /**
- * Manager registry — SERVICE_ORDER, per-service OPERATIONS (from operations.js), and the manager
- * defaults layer. This is omega-manager's config.js reborn for the brand-
- * monorepo world: the brand's config/omega.json5 is the single home of every
- * provisioned fact (no .brands/ mirror), secrets live in the brand .env, and
- * per-run transients in .omega/runs/{ts}.json.
+ * Manager registry: SERVICE_ORDER, per-service OPERATIONS (from operations.js),
+ * each service's setup gate, and the manager defaults layer.
  *
- * omega-manager's full provisioning order is ported — every service in
- *
- *   github → cloudflare → domain → firebase → recaptcha → analytics →
- *   search-console → adsense → sendgrid → beehiiv → payment → slapform →
- *   chatsy → replyify → server → assets → certificates → seo → disperse →
- *   update → account → migrations → bookmark → testing
- *
- * now runs here, plus the workspace service (brand structure/config
- * health) the monorepo world added. disperse is registered with NO operations
- * (#891): the config dispersal dissolved into the omega.json5 hierarchy, the
- * .env composition into the delivery step every verb runs (#678), and the
- * signing artifacts are read in place from the signing tree. bookmark +
- * the beehiiv segment automation talk to the OMEGA Companion extension,
- * which is the OMEGA brand's own extension target now and no longer a tree
- * inside this package (#927). Onboarding is the
- * `onboard` wizard; a company is a LAYER a brand names, never a mode (#677).
- *
- * Provider-named services renamed to their config ROLE key (cp134, Ian:
- * "rename services so they match the config key"): firebase→cloud,
- * sendgrid→campaigns, beehiiv→newsletter, sentry→monitoring; the last eight
- * followed in #418: github→repo, cloudflare→edge, recaptcha→captcha,
- * search-console→search, adsense→advertising, slapform→forms, chatsy→chat,
- * replyify→email. Provider STRINGS and provider KEYS in config
- * (cloud.provider: 'firebase', edge.providers.cloudflare,
- * inbound.chat.providers.chatsy, …) are unchanged — the service is the role,
- * the provider is a value.
+ * A service is named for its config ROLE key (`campaigns`, `captcha`); the
+ * provider is a value inside it, never a service name. Every provisioned fact
+ * lives in the brand's config/omega.json5, secrets in the brand .env, and a
+ * run's own record in .omega/runs/. What each service reconciles:
+ * docs/manager/index.md § The services.
  */
 
 const { schemaDefaults, deepMerge, envSchemaEntry, ENV_SCHEMA, generatedEnvKeys, SHIP_SERVICE } = require('@omega.js/config');
@@ -58,34 +34,20 @@ const MANAGER_DEFAULTS = {
     },
   },
 
-  // Cloud settings — ONE home (#23): the provisioning fields the manager owns
-  // sit beside `cloud.provider`/`cloud.config` (the target config @omega.js/config
-  // declares), including the platform-level org + billing account the project
-  // ensures consume. Auth: GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET in the
-  // brand .env. projectId has no default and lives ONLY at cloud.config.projectId
-  // — interactive runs offer the project selection/creation flow and land it
-  // there; non-interactive runs skip until it's set. Company values
-  // omega-manager hardcoded (googlegroup support email, the company org and
-  // billing account) are config now — they land in company/brand config.
+  // The provisioning fields, beside the `cloud.provider` and `cloud.config` the
+  // schema declares. projectId has no default and lives ONLY at
+  // cloud.config.projectId: a terminal run offers to pick or create a project
+  // and lands it there, a headless one skips until it is set.
   cloud: {
     supportEmail: null,   // OAuth consent screen support email (defaults to the AUTHORIZING user's email — Google rejects any address the caller doesn't own; set only for an owned Google Group)
     organizationId: null, // GCloud org ID — tri-state (#33): null = ask at project create, false = no org (standalone), value = create inside it (proper default permissions)
     billingAccount: null, // 'billingAccounts/XXXXXX-XXXXXX-XXXXXX' — tri-state: null = ask, false = stay on Spark, value = auto-upgrade to Blaze
   },
 
-  // Analytics providers. Google auth: GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET
-  // in the brand .env (analytics.edit scope, tokens cached separately from
-  // firebase's). propertyId is required config — interactive runs offer the
-  // account + property selection/creation flow and land both ids here
-  // (comment-preserving writeback). Meta/TikTok pixel IDs are public config
-  // too — the service CREATES the pixel on the platform's accountId and lands
-  // its id here (#417); Meta needs neither filled in, since an interactive run
-  // pastes the token in and discovers the ad account from it (a provider set
-  // to `false` opts out of all of it). Their access tokens live in the brand
-  // .env (META_ACCESS_TOKEN / TIKTOK_ACCESS_TOKEN — the names @omega.js/backend
-  // reads, and the credentials the creates authenticate with). Per-target
-  // GA4 measurement ids land under targets.{target}.analytics.providers
-  // .google.id — one stream per surface, so one id per surface.
+  // Public ids the service lands itself: a terminal run picks or creates the GA
+  // property, and the pixels are created on their `accountId`. A provider set to
+  // `false` opts out. A GA4 measurement id is per target, at
+  // targets.{target}.analytics.providers.google.id (docs/manager/analytics.md).
   analytics: {
     providers: {
       google: {
@@ -142,33 +104,17 @@ const MANAGER_DEFAULTS = {
     },
   },
 
-  // Search Console (submitSitemap + sitemapPaths: schema defaults) needs no
-  // manager-owned data. The domain property (sc-domain:) covers every
-  // subdomain; DNS TXT verification writes through Cloudflare. Auth: the same
-  // GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET as firebase/analytics (own token
-  // cache — webmasters + siteverification scopes). omega-manager also carried
-  // a `subdomains: []` key here that nothing ever read — dropped.
+  // Search Console has no entry: its defaults are the schema's, and it needs no
+  // manager-owned data (docs/manager/search.md).
 
-  // AdSense: deliberately NO defaults entry (wave-5 F10). The service gates on
-  // the PRESENCE of `advertising.providers.adsense` in the merged
-  // config — seeding it here would defeat that gate (defaults merge under
-  // every brand), and the account-selection flow would land a shared account
-  // into brands that never opted in. A brand (or the company layer) authors
-  // the provider entry — even empty — to opt in; `client` (ca-pub-…) comes
-  // from config or the interactive selection flow.
+  // AdSense: deliberately NO defaults entry. The service gates on the PRESENCE
+  // of `advertising.providers.adsense`, and defaults merge under every brand, so
+  // an entry here would opt them all in. A brand or its company authors the
+  // provider entry, even empty, to opt in.
 
-  // Marketing — TWO roles, one providers block each (#425). campaigns = email
-  // marketing (the campaigns service); newsletter = the newsletter (the
-  // newsletter service). The vendor is a KEY under `providers`; `enabled`
-  // stays role-level, and so does `newsletter.content` (it configures
-  // @omega.js/backend's generator, not Beehiiv). listId/publicationId are
-  // resolved by the services and written back under their provider
-  // (comment-preserving writeback), with a state mirror as the resolution
-  // cache. Auth: SENDGRID_API_KEY / BEEHIIV_API_KEY in the brand .env
-  // (+ OMEGA_WEBHOOK_KEY for the webhook operations).
-  // omega-manager also carried a newsletter.content generator blob here —
-  // it's @omega.js/backend newsletter-generator data, not service config; it rides the
-  // config-hierarchy dispersal story.
+  // Two roles, one providers block each, the vendor a KEY under `providers`.
+  // The campaigns and newsletter services resolve listId and publicationId and
+  // write them back here.
   marketing: {
     campaigns: {
       providers: {
@@ -186,16 +132,9 @@ const MANAGER_DEFAULTS = {
     },
   },
 
-  // Payment providers + products. Public halves live here (publishableKey,
-  // clientId, site); secrets come from the brand .env (STRIPE_SECRET_KEY,
-  // PAYPAL_CLIENT_SECRET, CHARGEBEE_API_KEY). Interactive runs offer the
-  // key-collection flow when an enabled provider is missing credentials
-  // (public keys land here, secrets in the .env). Set a provider to
-  // `false` to disable it — the flow's Disable answer writes that.
-  // Product IDs are written back here by the services (state keeps a mirror).
-  // omega-manager's DEFAULTS also carried the company's Stripe organizationId
-  // (dashboard deep-links use the account ID from state now) and hardcoded
-  // the company CDN for product images (brand.images.brandmark now).
+  // Payment providers + products. The public halves live here, the secrets in the
+  // brand .env. A provider set to `false` is off: the setup ask's Disable writes
+  // that. The service writes the product ids back here (docs/manager/payment.md).
   payment: {
     providers: {
       stripe: {
@@ -236,13 +175,9 @@ const MANAGER_DEFAULTS = {
     products: [], // [{ id, name, type: 'subscription'|'one-time', prices: { monthly, annually, once }, trial: { days }, ... }]
   },
 
-  // Slapform contact form (slapform.com) — Slapform-operator integration:
-  // needs SLAPFORM_SERVICE_ACCOUNT in the brand .env (path to the Slapform
-  // Firebase project's service-account JSON). formId comes from the Slapform
-  // dashboard (interactive runs offer the paste-back flow and land it
-  // here); plan = the tier granted to the form-owner account (Slapform's
-  // top tier by default — omega-manager resolved it from the slapform brand's
-  // own config in `.brands/`, a company-mode read).
+  // Slapform contact form, for a Slapform operator only: it needs
+  // SLAPFORM_SERVICE_ACCOUNT in the brand .env. formId comes from the Slapform
+  // dashboard; a terminal run asks for it and lands it here (docs/manager/forms.md).
   forms: {
     providers: {
       slapform: {
@@ -254,19 +189,10 @@ const MANAGER_DEFAULTS = {
   // Inbound conversations — one home per CHANNEL, provider-discriminated
   // inside it (#23).
   inbound: {
-    // Chat: Chatsy support chat (chatsy.ai) — Chatsy-operator integration:
-    // needs CHATSY_SERVICE_ACCOUNT in the brand .env (path to the Chatsy
-    // Firebase project's service-account JSON). agentId comes from the Chatsy
-    // dashboard (interactive runs offer the paste-back flow and land it here);
-    // plan = the tier granted to the agent-owner account (Chatsy's top tier by
-    // default — omega-manager resolved it from the chatsy brand's own config in
-    // `.brands/`, a company-mode read). updateAgentInfo: false = the agent is
-    // shared and managed by another brand. sponsorshipsUrl fills the baseline
-    // knowledge's sponsorship line (omega-manager hardcoded the company page;
-    // null → {website}/contact). The agent image comes from
-    // brand.images.brandmark (omega-manager hardcoded the company CDN).
-    // `settings` is the widget presentation block @omega.js/client passes to
-    // the Chatsy SDK — same home as the provisioning fields, no second copy.
+    // Chatsy support chat, for a Chatsy operator only (CHATSY_SERVICE_ACCOUNT in
+    // the brand .env). agentId is pasted from the dashboard; sponsorshipsUrl
+    // fills the baseline knowledge's sponsorship line, null meaning
+    // {website}/contact (docs/manager/chat.md).
     chat: {
       providers: {
         chatsy: {
@@ -276,18 +202,10 @@ const MANAGER_DEFAULTS = {
       },
     },
 
-    // Email: Replyify customer-service email agent (replyify.app) —
-    // Replyify-operator integration: needs REPLYIFY_SERVICE_ACCOUNT in the
-    // brand .env (path to the Replyify Firebase project's service-account
-    // JSON). agentId comes from the Replyify dashboard (interactive runs offer
-    // the paste-back flow and land it here); plan = the tier granted to the
-    // agent-owner account (Replyify's top tier by default — omega-manager
-    // resolved it from the replyify brand's own config in `.brands/`, a
-    // company-mode read). updateAgentInfo: false = the agent is shared and
-    // managed by another brand. discount renders the baseline's discount
-    // section only when set ({ code, label } — omega-manager hardcoded the
-    // company's code for every brand); the company sponsorship block left the
-    // packaged baseline entirely — that prose belongs in config/replyify.md.
+    // Replyify email agent, for a Replyify operator only (REPLYIFY_SERVICE_ACCOUNT
+    // in the brand .env). agentId is pasted from the dashboard; discount
+    // ({ code, label }) renders the baseline's discount section only when set.
+    // Brand prose belongs in config/replyify.md (docs/manager/email.md).
     email: {
       providers: {
         replyify: {
@@ -298,36 +216,24 @@ const MANAGER_DEFAULTS = {
     },
   },
 
-  // Company-server brand registry — publishes the brand's registry entry
-  // (brand identity, github, sponsorships) to the company server's Firestore
-  // at brands/{brand.id}, where the parent backend reads it (webhook fan-out,
-  // cross-brand features). Needs SERVER_SERVICE_ACCOUNT in the brand .env
-  // (path to the company server's Firebase service-account JSON — omega-
-  // manager hardcoded the company project and read company-instance secrets).
-  // Its switch (`server.enabled`, on by default) is a schema default.
+  // Company-server brand registry: no entry, since its switch (`server.enabled`,
+  // on by default) is a schema default. It needs SERVER_SERVICE_ACCOUNT in the
+  // brand .env (docs/manager/server.md).
 
-  // Parent-project brand directory (#246) — pushes this brand's own entry
-  // into the PARENT project's brands collection, so whatever the parent runs
-  // on top of it (ITW's guest-post sponsorship marketplace is the first) reads
-  // a current directory. Its opt-in switch (`directory.enabled`, off by
-  // default because the entry is world-readable by design) is a schema
-  // default; the service also needs `company: { id }` to name the relationship
-  // (#677) and DIRECTORY_SERVICE_ACCOUNT in the brand .env.
+  // Parent-project brand directory: no entry either. Its switch
+  // (`directory.enabled`) is a schema default, off because the entry is
+  // world-readable. It also needs `company: { id }` and
+  // DIRECTORY_SERVICE_ACCOUNT in the brand .env (docs/manager/directory.md).
 
   // Derived visual collateral, made locally and mtime-diffed from the brand's logo sources
   // (assets/logo/*.svg → .omega/assets/): wordmark/combomark from brand.font, logo variants +
   // PNG ladders, app icons, social icons; no brandmark → the AI flow when MrLogo credentials
   // are in the brand .env. Its switch (`assets.enabled`, on by default) is a schema default.
 
-  // Apple signing certificates, bundle IDs, and provisioning profiles for
-  // brands with desktop/mobile targets, reconciled via the App Store
-  // Connect API. Credentials live in the brand .env (APPLE_API_ISSUER,
-  // APPLE_API_KEY_ID, APPLE_TEAM_ID) plus an AuthKey_*.p8 placed in
-  // .omega/certificates/apple/. bundleIdPrefix MUST be set by the brand
-  // (reverse-DNS of the company/brand domain, e.g. 'com.mycompany' — the
-  // onboard wizard derives + seeds it) — omega-manager hardcoded the
-  // company prefix and kept one shared cert set in its company-instance
-  // .output/_shared/; the port keeps everything brand-local.
+  // Apple signing for brands with desktop/mobile targets. The credentials are
+  // the brand .env's APPLE_* keys plus an AuthKey_*.p8 in
+  // .omega/certificates/apple/. bundleIdPrefix MUST be set: the reverse-DNS of
+  // the brand domain, like 'com.mycompany' (docs/manager/certificates.md).
   certificates: {
     providers: {
       apple: {
@@ -362,12 +268,9 @@ const MANAGER_DEFAULTS = {
   // ACCOUNT_PASSWORD_SEED in the brand .env. The switch (`account.enabled`)
   // and the admin list (`account.admins`) are schema defaults.
 
-  // Classic reCAPTCHA — the brand's OWN keys (de-ITW: never a company-shared
-  // key): the public SITE key is `siteKey` right here (#893) and the secret is
-  // RECAPTCHA_SECRET_KEY in the brand .env (missing either → the service asks
-  // interactively, else skips). `project` =
-  // the brand's GCP project hosting the key, used only for the console
-  // deep-link in guidance (omega-manager hardcoded the company project here).
+  // Classic reCAPTCHA, the brand's OWN keys, never a company-shared one: the
+  // public `siteKey` sits here and RECAPTCHA_SECRET_KEY in the brand .env.
+  // `project` is the GCP project hosting the key, used only for the console link.
   captcha: {
     providers: {
       recaptcha: {
@@ -418,14 +321,10 @@ const SERVICE_ORDER = [
   'testing',         // health checks after everything else ran
 ];
 
-// The BOOT lane (#228) — what the dev legs consume every boot: local
-// redistribution only (file work, no network, no rebuilds), so `omega dev`
-// starts in about a second instead of waiting on the cloud services.
-// NOT in this list = manage lane by construction: a new service can never
-// slow the boot by default, and promoting one is a deliberate edit here.
-// It is the DELIVERY lane too (#678): brand-root `omega deploy` runs this
-// same list before it fans out, so a publish never ships inputs a manage run
-// happened to be current on. One constant, two triggers.
+// The BOOT lane: local file work only, no network and no rebuilds, so `omega dev`
+// starts in about a second. A service not listed here runs in the manage lane
+// alone. A brand-root `omega deploy` runs this same list before it fans out, so
+// a publish never ships stale brand inputs.
 const BOOT_SERVICES = [
   'workspace',       // brand structure + config health — a broken brand must not serve
   'assets',          // derived logo/icon variants the targets read from their own dirs
@@ -680,10 +579,8 @@ function describeServiceInputs(service, inputs, { strict = true } = {}) {
 }
 
 /**
- * Build the setup-contract spec for a service: what
- * lib/service-input.js asks for. No call site re-spells an env name, a mint
- * URL, or an opt-out path.
- *
+ * Build the setup-contract spec for a service: what lib/service-input.js asks
+ * for. No call site re-spells an env name, a mint URL, or an opt-out path.
  * @param {string} service - Service name (a REQUIRES key).
  * @param {object} [options] - `names` narrows to those inputs (a per-provider
  *   ask), `label` and `disablePath` override the gate's (the narrowed input's

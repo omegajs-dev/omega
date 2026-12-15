@@ -1,22 +1,11 @@
 /**
- * Advertising service — verifies the brand's domain is added to the
- * configured AdSense account and reports its approval state.
+ * Advertising service: proves the brand's domain is in the configured AdSense
+ * account and reports its approval state.
  *
- * The Management API v2 is read-only (sites can't be added or configured
- * programmatically), so this service proves presence + state and deep-links
- * the console for the manual half; interactive runs open the add-site page
- * and poll until the site appears. Never mutates AdSense — dry-run is
- * identical to a normal run.
- *
- * Config home: `advertising.providers.adsense` (the provider-neutral
- * advertising section — never a brand-named top-level key). `client`
- * (ca-pub-…) is required config; the API accountId is the same id without
- * the `ca-` prefix. omega-manager defaulted the account to the company's
- * shared one (company-level config supplies that now). Interactive runs
- * offer the account selection flow when it's missing (create-new opens the
- * AdSense signup) and land it in omega.json5.
- * Auth: GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET in the brand .env
- * (adsense.readonly scope, own token cache).
+ * The Management API v2 is read-only, so it never mutates AdSense: the manual
+ * half is a console link, and a terminal run polls until the site appears.
+ * `client` (ca-pub-…) is the API accountId with a `ca-` prefix
+ * (docs/manager/advertising.md).
  */
 const { defaultAddressReason } = require('@omega.js/config');
 const { REQUIRES, serviceInputSpec } = require('../../config.js');
@@ -53,14 +42,16 @@ module.exports.run = createServiceRunner({
     if (!context.adsenseApi) {
       gate = await requestServiceInput(context, serviceInputSpec('advertising'));
     }
+    const { env = process.env } = context.options || {};
     const haveCreds = Boolean(
       context.adsenseApi
-      || (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
+      || (env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
     );
 
     // Tests inject a fake client via context.adsenseApi
     const makeApi = () => context.adsenseApi || new GoogleAdsenseAPI({
       tokenStorePath: googleTokenStorePath(context.brandRoot),
+      env,
     });
 
     // Missing client id → offer the interactive selection flow (lands in

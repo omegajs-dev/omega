@@ -1,25 +1,13 @@
 /**
- * The GitHub repo boundary, ONE home
- * ([#883](https://github.com/Omega-JS-Stack/omega/issues/883)).
- *
- * Three lanes used to talk to GitHub their own way: the manager's repo service
- * (a gh-CLI wrapper), @omega.js/desktop's release precheck (an Octokit client
- * with its own `ensureRepo`), and the extension's publish workflow (a `gh
- * release` shell step inside a YAML template). Same four questions, three
- * answers, three places to fix a bug. This module is the answer: every repo a
- * brand owns is created, reconciled and served from here.
+ * The GitHub repo boundary, ONE home: every repo a brand owns is created,
+ * reconciled and served from here.
  *
  * Transport: the `gh` CLI through execFile with an ARGV ARRAY, never a shell
- * string, so a brand-config value (a description, a homepage, a domain) can
- * never inject a command. `gh` is already required by the manager and ships on
- * every GitHub runner. Auth is the ambient `gh auth` session or a
- * GH_TOKEN/GITHUB_TOKEN in the env, which gh honors on its own: nothing here
- * reads, logs or passes a token.
+ * string, so a brand-config value can never inject a command. Auth is gh's own
+ * (its session, or GH_TOKEN/GITHUB_TOKEN): nothing here reads or logs a token.
  *
- * Every ensure is IDEMPOTENT and returns the same shape,
- * `{ created, changed, planned }`, where `planned` is the human-readable list
- * of what the call does (or WOULD do under `dryRun`), so a dry run prints the
- * plan and a real run reports the same lines.
+ * Every ensure is IDEMPOTENT and answers `{ created, changed, planned }`, where
+ * `planned` lists in words what the call does, or WOULD do under `dryRun`.
  */
 
 const { execFileSync } = require('node:child_process');
@@ -45,42 +33,43 @@ const GH_STATE_ERRORS = {
  * @param {string[]} args - The argv after `gh` (e.g. ['api', 'repos/o/r']).
  * @param {object} [options]
  * @param {function} [options.execFn] - Injectable `(file, args, opts) => stdout` (tests).
+ * @param {string} [options.input] - The text sent on stdin, such as a JSON body for `--input -` (default: none).
  * @param {number} [options.timeout] - Milliseconds before the call is given up on (default: none).
+ * @param {object} [options.env] - The environment `gh` runs in and is found on (default: process.env).
  * @returns {string} Trimmed stdout ('' when gh printed nothing).
- * @throws {Error} When gh exits non-zero or times out, carrying its stderr (`.stderr`: its first line, '' when gh printed none).
+ * @throws {Error} When gh exits non-zero or times out, carrying its stderr (`.stderr`: every line, trimmed, '' when gh printed none).
  */
 function gh(args, options = {}) {
+  const { env = process.env, input, timeout } = options;
   const execFn = options.execFn || execFileSync;
 
   try {
-    return String(execFn('gh', args, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: options.timeout })).trim();
+    return String(execFn('gh', args, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], input, timeout, env })).trim();
   } catch (error) {
-    const stderr = (error.stderr && error.stderr.toString()) || error.message;
-    const firstLine = String(error.stderr || '').trim().split('\n', 1)[0];
-    throw Object.assign(new Error(`gh ${args.join(' ')} failed: ${stderr.trim()}`), { stderr: firstLine });
+    const stderr = String(error.stderr || '').trim();
+    throw Object.assign(new Error(`gh ${args.join(' ')} failed: ${stderr || error.message.trim()}`), { stderr });
   }
 }
 
 /**
- * Probe gh once: the state, plus gh's own stderr line when `gh api user`
+ * Probe gh once: the state, plus the first line of gh's stderr when `gh api user`
  * failed (a rate limit or a network error reads there, not as a sign-in).
  *
- * @param {object} [options]
- * @param {function} [options.execFn] - Injectable `(file, args, opts) => stdout` (tests).
+ * @param {object} [options] - `execFn` and `env`, see gh().
  * @returns {{ state: 'ready'|'missing'|'signed-out', detail: string }}
  */
 function probeGh(options = {}) {
-  const { execFn } = options;
+  const { execFn, env } = options;
   try {
-    gh(['--version'], { execFn });
+    gh(['--version'], { execFn, env });
   } catch {
     return { state: 'missing', detail: '' };
   }
 
   try {
-    gh(['api', 'user'], { execFn });
+    gh(['api', 'user'], { execFn, env });
   } catch (error) {
-    return { state: 'signed-out', detail: error.stderr };
+    return { state: 'signed-out', detail: error.stderr.split('\n', 1)[0] };
   }
 
   return { state: 'ready', detail: '' };
@@ -91,8 +80,7 @@ function probeGh(options = {}) {
  * real call (`gh api user`), never by `gh auth status`, which refuses a
  * GH_TOKEN every API call accepts.
  *
- * @param {object} [options]
- * @param {function} [options.execFn] - Injectable `(file, args, opts) => stdout` (tests).
+ * @param {object} [options] - `execFn` and `env`, see gh().
  * @returns {'ready'|'missing'|'signed-out'}
  */
 function ghState(options = {}) {
@@ -103,8 +91,7 @@ function ghState(options = {}) {
  * Assert a usable gh before the first call, so a run names the fix up front
  * instead of failing four calls deep.
  *
- * @param {object} [options]
- * @param {function} [options.execFn] - Injectable `(file, args, opts) => stdout` (tests).
+ * @param {object} [options] - `execFn` and `env`, see gh().
  * @param {{ state: string, detail: string }} [options.probe] - A probeGh() answer already read, so gh is not probed again.
  * @throws {Error} The install line when gh is missing, the sign-in line (plus `: <gh's stderr>` when it printed one) when it is signed out.
  */
@@ -127,13 +114,25 @@ function ghJson(args, options = {}) {
 }
 
 /**
- * A missing resource, told from a real failure: gh prints the status line, so a
- * 404 is the answer "it does not exist" and anything else is a problem to raise.
- * @param {Error} error - The error gh() threw.
+ * The HTTP status GitHub answered a failed `gh` call with, which gh prints on
+ * stderr. Never read it off the message, which holds the endpoint: a repo may be
+ * named 404.
+ * @param {Error} error - What a gh call threw.
+ * @returns {number|null} The status, or null when stderr names none (a body that is not JSON, no network).
+ */
+function httpStatus(error) {
+  const status = /\bHTTP (\d{3})\b/i.exec(error.stderr || '');
+  return status ? Number(status[1]) : null;
+}
+
+/**
+ * A missing resource, told from a real failure: a 404 is the answer "it does not
+ * exist" and anything else is a problem to raise.
+ * @param {Error} error - What a gh call threw.
  * @returns {boolean}
  */
 function isNotFound(error) {
-  return /404|Not Found/i.test(error.message);
+  return httpStatus(error) === 404;
 }
 
 /**
@@ -154,27 +153,14 @@ function getRepo(owner, name, options = {}) {
 
 /**
  * Create a repo when it is missing, else reconcile the two facts a brand
- * declares about it: its visibility and its homepage. The description is a
- * create-time value (nothing derives it after the fact).
- *
- * @param {object} repo - The repo to ensure.
- * @param {string} repo.owner - Org or user.
- * @param {string} repo.name - Repo name.
+ * declares about it: its visibility and its homepage.
+ * @param {object} repo - `owner` (org or user), `name`, `description` (set at create only), `homepage`.
  * @param {boolean} [repo.private] - Visibility (default private).
- * @param {string} [repo.description] - Set when the repo is created.
- * @param {string} [repo.homepage] - The repo's url field, reconciled on drift.
- * @param {string} [repo.reason] - Why this visibility, stated on the create line
- *   the plan prints. The CALLER owns the why (a website repo is public because
- *   the org is on the free plan, which only the manage walk knows), so it hands
- *   the words in rather than reformatting a line it matched by string.
- * @param {boolean} [repo.autoInit] - Create with a first commit. A repo that
- *   must carry a commit before anything can publish to it (the releases repo:
- *   a release needs a tag, and a tag needs a commit) asks for it; a repo whose
- *   history is pushed from a machine never does, since an initial commit it did
- *   not make is a push it has to fight.
- * @param {object} [options]
+ * @param {string} [repo.reason] - Why this visibility, stated on the create line the plan prints.
+ * @param {boolean} [repo.autoInit] - Create with a first commit: a releases repo needs one (a tag needs
+ *   a commit); a repo whose history is pushed from a machine must not, or that push has to fight it.
+ * @param {object} [options] - `execFn` and `env`, see gh().
  * @param {boolean} [options.dryRun] - Build the plan and touch nothing.
- * @param {function} [options.execFn] - Injectable exec (tests).
  * @returns {{ created: boolean, changed: boolean, planned: string[] }}
  */
 function ensureRepo(repo, options = {}) {
@@ -253,22 +239,13 @@ function branchExists(owner, name, branch, options = {}) {
 
 /**
  * Point GitHub Pages at the deploy branch and, when the target has one, at its
- * custom domain. Idempotent: a repo already serving that branch at that domain
- * is left alone.
- *
- * Pages cannot be configured before the branch exists, and the branch is what
- * the FIRST deploy pushes, so a fresh website repo reports `pending` instead of
- * failing: the next walk after the first deploy finishes the job.
- *
- * @param {object} pages - What to serve.
- * @param {string} pages.owner - Org or user.
- * @param {string} pages.name - Repo name.
+ * custom domain. The branch only exists once the FIRST deploy pushed it, so a
+ * fresh website repo reports `pending` and the next walk finishes the job.
+ * @param {object} pages - The repo to serve: `owner` (org or user) and `name`.
  * @param {string} [pages.branch] - Source branch (default gh-pages).
  * @param {string} [pages.cname] - Custom domain (the host the target is served at).
- * @param {object} [options]
+ * @param {object} [options] - `logger` (`{ log }`, default console), and `execFn` and `env`, see gh().
  * @param {boolean} [options.dryRun] - Build the plan and touch nothing.
- * @param {function} [options.execFn] - Injectable exec (tests).
- * @param {object} [options.logger] - `{ log }` (default: console).
  * @returns {{ created: boolean, changed: boolean, planned: string[], pending?: boolean }}
  */
 function ensurePages(pages, options = {}) {
@@ -341,6 +318,9 @@ function ownerPlan(owner, options = {}) {
 
 module.exports = {
   gh,
+  ghJson,
+  httpStatus,
+  isNotFound,
   ghState,
   probeGh,
   assertGhReady,

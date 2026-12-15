@@ -51,47 +51,39 @@ describe('brand scss: brand.color drives $primary and the runtime accent ramp', 
   test('brand.color writes the partial and paints the compiled bundle', step(async () => {
     const dir = stageConsumer('#ff0066');
 
-    try {
-      await runSassIn(dir);
+    await runSassIn(dir);
 
-      const partial = fs.readFileSync(path.join(dir, 'dist', 'assets', 'css', '_brand.scss'), 'utf8');
-      assert.strictEqual(partial.includes('$primary: #ff0066;'), true);
+    const partial = fs.readFileSync(path.join(dir, 'dist', 'assets', 'css', '_brand.scss'), 'utf8');
+    assert.strictEqual(partial.includes('$primary: #ff0066;'), true);
 
-      const css = readBundle(dir);
+    const css = readBundle(dir);
 
-      // Bootstrap's primary compiled from the same hex...
-      assert.strictEqual(css.includes('--bs-primary: #ff0066'), true);
+    // Bootstrap's primary compiled from the same hex...
+    assert.strictEqual(css.includes('--bs-primary: #ff0066'), true);
 
-      // ...and the runtime ramp, AFTER the token sheet's placeholder so it
-      // wins the cascade (a used module's css emits at its load position,
-      // which is why the scaffold includes the mixin instead).
-      assert.strictEqual(css.includes('--omega-accent: #ff0066'), true);
-      assert.strictEqual(css.includes('--omega-accent-hover: #db0058'), true);
-      assert.strictEqual(css.lastIndexOf('--omega-accent: #ff0066') > css.lastIndexOf('--omega-accent: #2563eb'), true);
+    // ...and the runtime ramp, AFTER the token sheet's placeholder so it
+    // wins the cascade (a used module's css emits at its load position,
+    // which is why the scaffold includes the mixin instead).
+    assert.strictEqual(css.includes('--omega-accent: #ff0066'), true);
+    assert.strictEqual(css.includes('--omega-accent-hover: #db0058'), true);
+    assert.strictEqual(css.lastIndexOf('--omega-accent: #ff0066') > css.lastIndexOf('--omega-accent: #2563eb'), true);
 
-      // The dark variant rides the same stamps as the token sheet.
-      // (the minifier drops the space after the colon in the query)
-      assert.strictEqual(/@media \(prefers-color-scheme: ?dark\)[\s\S]*?--omega-accent: #ff3385/.test(css), true);
-      assert.strictEqual(/\[data-bs-theme=["']?dark["']?\][\s\S]*?--omega-accent: #ff3385/.test(css), true);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+    // The dark variant rides the same stamps as the token sheet.
+    // (the minifier drops the space after the colon in the query)
+    assert.strictEqual(/@media \(prefers-color-scheme: ?dark\)[\s\S]*?--omega-accent: #ff3385/.test(css), true);
+    assert.strictEqual(/\[data-bs-theme=["']?dark["']?\][\s\S]*?--omega-accent: #ff3385/.test(css), true);
   }));
 
   test('no brand.color compiles on the framework default', step(async () => {
     const dir = stageConsumer(null);
 
-    try {
-      await runSassIn(dir);
+    await runSassIn(dir);
 
-      const partial = fs.readFileSync(path.join(dir, 'dist', 'assets', 'css', '_brand.scss'), 'utf8');
-      assert.strictEqual(partial.includes('$primary: #2563eb;'), true);
+    const partial = fs.readFileSync(path.join(dir, 'dist', 'assets', 'css', '_brand.scss'), 'utf8');
+    assert.strictEqual(partial.includes('$primary: #2563eb;'), true);
 
-      const css = readBundle(dir);
-      assert.strictEqual(css.includes('--bs-primary: #2563eb'), true);
-      assert.strictEqual(css.includes('--omega-accent: #2563eb'), true);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+    const css = readBundle(dir);
+    assert.strictEqual(css.includes('--bs-primary: #2563eb'), true);
+    assert.strictEqual(css.includes('--omega-accent: #2563eb'), true);
   }));
 });

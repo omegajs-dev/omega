@@ -7,7 +7,7 @@
  * server opened.
  */
 const assert = require('node:assert/strict');
-const { describe, test, withEnv, freePort } = require('@omega.js/devkit/test');
+const { describe, test, ownEnv, freePort } = require('@omega.js/devkit/test');
 const WebSocket = require('ws');
 
 const { run } = require('../../src/services/bookmark/index.js');
@@ -141,31 +141,30 @@ describe('bookmark', () => {
 
     const tty = openTtyPrompt();
     try {
-      await withEnv({ OMEGA_EXTENSION_PORT: String(port) }, async () => {
-        const running = runService({ brandConfig: config, targets: [] });
+      const env = ownEnv({ OMEGA_EXTENSION_PORT: String(port) });
+      const running = runService({ brandConfig: config, targets: [], options: { env } });
 
-        // The "extension": connect, receive the sync message, ack it
-        const received = await new Promise((resolve, reject) => {
-          const tryConnect = () => {
-            const ws = new WebSocket(`ws://127.0.0.1:${port}`);
-            ws.on('error', () => setTimeout(tryConnect, 25)); // server not up yet
-            ws.on('message', (data) => {
-              ws.send(JSON.stringify({ success: true }));
-              resolve(JSON.parse(data.toString()));
-            });
-          };
-          tryConnect();
-          setTimeout(() => reject(new Error('sync message never arrived')), 3000);
-        });
-
-        assert.strictEqual(received.type, 'OMEGA_BOOKMARK_SYNC');
-        assert.deepStrictEqual(received.brand, { id: 'fixture', name: 'Fixture Brand', url: 'https://fixture.example' });
-        assert.deepStrictEqual(Object.keys(received.links), ['Search', 'GitHub', 'Live']);
-
-        const result = await running;
-        assert.strictEqual(result.status, 'success');
-        assert.strictEqual(result.output.sync.synced, true);
+      // The "extension": connect, receive the sync message, ack it
+      const received = await new Promise((resolve, reject) => {
+        const tryConnect = () => {
+          const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+          ws.on('error', () => setTimeout(tryConnect, 25)); // server not up yet
+          ws.on('message', (data) => {
+            ws.send(JSON.stringify({ success: true }));
+            resolve(JSON.parse(data.toString()));
+          });
+        };
+        tryConnect();
+        setTimeout(() => reject(new Error('sync message never arrived')), 3000);
       });
+
+      assert.strictEqual(received.type, 'OMEGA_BOOKMARK_SYNC');
+      assert.deepStrictEqual(received.brand, { id: 'fixture', name: 'Fixture Brand', url: 'https://fixture.example' });
+      assert.deepStrictEqual(Object.keys(received.links), ['Search', 'GitHub', 'Live']);
+
+      const result = await running;
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual(result.output.sync.synced, true);
     } finally {
       tty.close();
     }
@@ -176,25 +175,24 @@ describe('bookmark', () => {
 
     const tty = openTtyPrompt();
     try {
-      await withEnv({ OMEGA_EXTENSION_PORT: String(port) }, async () => {
-        const running = runService({ brandConfig: { brand: { id: 'x', name: 'X' } } });
+      const env = ownEnv({ OMEGA_EXTENSION_PORT: String(port) });
+      const running = runService({ brandConfig: { brand: { id: 'x', name: 'X' } }, options: { env } });
 
-        await new Promise((resolve) => {
-          const tryConnect = () => {
-            const ws = new WebSocket(`ws://127.0.0.1:${port}`);
-            ws.on('error', () => setTimeout(tryConnect, 25));
-            ws.on('message', () => {
-              ws.send(JSON.stringify({ success: false, error: 'bookmarks API unavailable' }));
-              resolve();
-            });
-          };
-          tryConnect();
-        });
-
-        const result = await running;
-        assert.strictEqual(result.status, 'warned');
-        assert.strictEqual(result.output.sync.reason, 'bookmarks API unavailable');
+      await new Promise((resolve) => {
+        const tryConnect = () => {
+          const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+          ws.on('error', () => setTimeout(tryConnect, 25));
+          ws.on('message', () => {
+            ws.send(JSON.stringify({ success: false, error: 'bookmarks API unavailable' }));
+            resolve();
+          });
+        };
+        tryConnect();
       });
+
+      const result = await running;
+      assert.strictEqual(result.status, 'warned');
+      assert.strictEqual(result.output.sync.reason, 'bookmarks API unavailable');
     } finally {
       tty.close();
     }
@@ -205,7 +203,8 @@ describe('bookmark', () => {
 
     const tty = openTtyPrompt();
     try {
-      const result = await withEnv({ OMEGA_EXTENSION_PORT: String(port), OMEGA_EXTENSION_TIMEOUT: '150' }, () => runService({ brandConfig: { brand: { id: 'x', name: 'X' } } }));
+      const env = ownEnv({ OMEGA_EXTENSION_PORT: String(port), OMEGA_EXTENSION_TIMEOUT: '150' });
+      const result = await runService({ brandConfig: { brand: { id: 'x', name: 'X' } }, options: { env } });
 
       assert.strictEqual(result.status, 'warned');
       assert.strictEqual(result.output.sync.reason, 'extension not connected');

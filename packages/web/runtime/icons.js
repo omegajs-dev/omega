@@ -1,22 +1,13 @@
 /**
- * Runtime icon upgrading — the browser half of the ONE icon system
- * ([#619](https://github.com/Omega-JS-Stack/omega/issues/619)).
+ * Runtime icon upgrading, the browser half of the ONE icon system
+ * (docs/shared/icons.md). The build inlines every icon the RENDERED page names;
+ * this covers an `<i>` a page module builds later, or a class JS changes. Web
+ * supplies only the transport: the site's OWN emitted set, one file per icon
+ * asked for.
  *
- * The build inlines every icon the RENDERED page names (src/inline-icons.js),
- * so a static page pays nothing here. This is what covers the rest: an `<i>`
- * a page module builds after the fact, or an icon whose classes JS changes
- * mid-flight. The instance's `omega.icons` is the shared watcher (one
- * MutationObserver, insertions AND class changes, the same one desktop and
- * extension pages run); web supplies only the transport, the site's OWN
- * emitted icon set, one file per icon actually asked for. runtime/boot.js
- * starts it: `omega.icons.start({ resolve: createIconResolver(…) }, document)`.
- *
- * Zero cost until requested: no icon transfers until an element that needs it
- * appears, and each one transfers once per page.
- *
- * Part of the boot runtime rather than the `__main_assets__` layer: it runs on
- * EVERY page, main bundle or not, and its imports must resolve identically in
- * the monorepo and in a published install — hence the relative paths.
+ * Part of the boot runtime, not the `__main_assets__` layer: its imports must
+ * resolve the same in the monorepo and in a published install, hence the relative
+ * paths.
  */
 import { ICONS_DIR, candidateRelPaths } from '@omega.js/client/modules/icon-core.js';
 import { siteUrl } from '../core/js/libs/path-prefix.js';
@@ -30,16 +21,10 @@ const logger = createLogger('icons');
 export const ICON_BASE = `/assets/${ICONS_DIR}`;
 
 /**
- * The web transport: one icon, from this site's own origin.
- *
- * Candidates are icon-core's — the requested style, then `brands/` — the same
- * order the build-time inlining pass and desktop's icon server walk, so
- * `<i class="fa-solid fa-github">` renders here exactly as it does there
- * (docs/shared/icons.md § Styles).
- *
- * A miss is LOUD in development — a console error naming the icon, because a
- * silently empty box is how a typo survives to production — and silent in
- * production, where a missing icon must never be worse than a missing icon.
+ * The web transport: one icon, from this site's own origin, in icon-core's
+ * candidate order (the requested style, then `brands/`). A miss is LOUD in
+ * development, because a silently empty box is how a typo reaches production, and
+ * silent in production.
  *
  * @param {object} [options]
  * @param {boolean} [options.development] - whether to report misses

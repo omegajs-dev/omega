@@ -35,11 +35,8 @@ const templating = {
   buildPageVars(pageName, extras, omega) {
     omega = omega || templating._omega;
     const cfg = (omega && omega.config) || (omega && typeof omega.getConfig === 'function' ? omega.getConfig() : {}) || {};
-    // Pull version from the consumer's package.json at build time. This baked-in
-    // string is used by templates that want to display the running version in the
-    // UI (e.g. "v1.0.5" in a footer). At runtime it always matches the version
-    // that was packaged + signed + uploaded, since both come from the same
-    // package.json read.
+    // The version baked in for a template to display (e.g. "v1.0.5" in a footer). It always
+    // matches the packaged one: both come from the consumer's package.json at build time.
     const pkg = (omega && typeof omega.getPackage === 'function' ? omega.getPackage('project') : null) || {};
     const appBlock = { ...(cfg.app || {}) };
     if (pkg.version && !appBlock.version) appBlock.version = pkg.version;

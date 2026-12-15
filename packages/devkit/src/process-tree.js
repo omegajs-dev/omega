@@ -53,11 +53,12 @@ function parseProcessRow(line) {
  * read a signal cut short is made again.
  * @param {string[]} args - The ps arguments.
  * @param {string} what - What is being read, named by the error.
- * @param {object} [env] - The env ps prints under.
+ * @param {object} [options]
+ * @param {object} [options.env] - The environment ps runs in and is found on (default: process.env).
  * @returns {string} The raw ps output.
  * @throws {Error} When ps could not be run or failed, with its reason and node's own error as the cause.
  */
-function runPs(args, what, env = process.env) {
+function runPs(args, what, { env = process.env } = {}) {
   const deadline = Date.now() + PROCESS_READ_TIMEOUT_MS;
   for (;;) {
     try {
@@ -80,11 +81,12 @@ function runPs(args, what, env = process.env) {
 
 /**
  * One `ps -A` snapshot of the whole machine, as ps printed it.
+ * @param {object} [options] - `env`, as runPs takes it.
  * @returns {string} The raw ps output, '' on Windows.
  * @throws {Error} As runPs.
  */
-function readProcessTableText() {
-  return process.platform === 'win32' ? '' : runPs(['-A', '-o', PROCESS_FIELDS], 'the process table');
+function readProcessTableText(options) {
+  return process.platform === 'win32' ? '' : runPs(['-A', '-o', PROCESS_FIELDS], 'the process table', options);
 }
 
 /**
@@ -92,15 +94,15 @@ function readProcessTableText() {
  * @param {string} fields - The ps fields.
  * @param {number|string} pid - The pid to read.
  * @param {string} what - What is being read, named by the error.
- * @param {object} [env] - The env ps prints under.
+ * @param {object} [options] - `env`, as runPs takes it.
  * @returns {string|null} Null when ps says it is gone (exit 1 with nothing printed), and on Windows.
  * @throws {Error} As runPs.
  */
-function readOnePs(fields, pid, what, env) {
+function readOnePs(fields, pid, what, options) {
   if (process.platform === 'win32') return null;
 
   try {
-    return runPs(['-o', fields, '-p', String(pid)], what, env);
+    return runPs(['-o', fields, '-p', String(pid)], what, options);
   } catch (error) {
     const { status, stdout, stderr } = error.cause;
     if (status === 1 && `${stdout}${stderr}`.trim() === '') return null;
@@ -111,12 +113,13 @@ function readOnePs(fields, pid, what, env) {
 /**
  * One process right now.
  * @param {number|string} pid - The pid to read.
+ * @param {object} [options] - `env`, as runPs takes it.
  * @returns {{pid: number, ppid: number, uid: number, command: string}|null} Null when ps says it is
  *   gone (exit 1 with nothing printed), and on Windows.
  * @throws {Error} As runPs, and for a read that answered no row: neither says the process is gone.
  */
-function readProcessRow(pid) {
-  const text = readOnePs(PROCESS_FIELDS, pid, `process ${pid}`);
+function readProcessRow(pid, options) {
+  const text = readOnePs(PROCESS_FIELDS, pid, `process ${pid}`, options);
   if (text === null) return null;
   const row = parseProcessRow(text.trimEnd());
   if (row === null) throw new Error(`process ${pid} could not be read: ps printed no row`);
@@ -126,12 +129,13 @@ function readProcessRow(pid) {
 /**
  * The process group of every process, in one read: one `ps` per process holds a signal back for
  * as long as they all take.
+ * @param {object} [options] - `env`, as runPs takes it.
  * @returns {Map<number, number>} Each pid's group; empty on Windows.
  * @throws {Error} As runPs.
  */
-function readProcessGroups() {
+function readProcessGroups(options) {
   if (process.platform === 'win32') return new Map();
-  return new Map(runPs(['-A', '-o', 'pid=,pgid='], 'the process groups').trim().split('\n').map((line) => line.trim().split(/\s+/).map(Number)));
+  return new Map(runPs(['-A', '-o', 'pid=,pgid='], 'the process groups', options).trim().split('\n').map((line) => line.trim().split(/\s+/).map(Number)));
 }
 
 /**
@@ -139,14 +143,15 @@ function readProcessGroups() {
  * the same number was handed to. The text compares only with another answer of
  * this function on the same machine, whatever the two readers' zone and language.
  * @param {number|string} pid - The pid to read.
+ * @param {object} [options] - `env`, as runPs takes it, its zone and language aside.
  * @returns {string|null} Null when it is gone, and on Windows, as readProcessRow, and for a process
  *   that ended and whose parent has not collected it: nothing of it runs.
  * @throws {Error} As readProcessRow.
  */
-function readProcessStart(pid) {
+function readProcessStart(pid, { env = process.env } = {}) {
   if (process.platform === 'linux') return readLinuxStart(pid);
 
-  const text = readOnePs('state=,lstart=', pid, `the start of process ${pid}`, { ...process.env, LC_ALL: 'C', TZ: 'UTC' });
+  const text = readOnePs('state=,lstart=', pid, `the start of process ${pid}`, { env: { ...env, LC_ALL: 'C', TZ: 'UTC' } });
   if (text === null) return null;
   const [, state, start] = /^\s*(\S+)\s+(\S.*\S)\s*$/.exec(text) || [];
   if (start === undefined) throw new Error(`the start of process ${pid} could not be read: ps printed no time`);
@@ -169,11 +174,12 @@ function readLinuxStart(pid) {
 
 /**
  * One snapshot of the whole machine, as rows.
+ * @param {object} [options] - `env`, as runPs takes it.
  * @returns {Array<{pid: number, ppid: number, uid: number, command: string}>} No rows on Windows.
  * @throws {Error} As readProcessTableText.
  */
-function readProcessTable() {
-  return parseProcessTable(readProcessTableText());
+function readProcessTable(options) {
+  return parseProcessTable(readProcessTableText(options));
 }
 
 /**

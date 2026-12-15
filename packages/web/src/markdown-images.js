@@ -1,26 +1,12 @@
 /**
- * markdown-images.js — markdown images render as OPTIMIZED image markup.
- *
- * Port of jekyll-uj-powertools lib/hooks/markdown-images.rb: `![alt](src)` in
- * a markdown body renders through the SAME builder the omega_image tag uses
- * (template-kit's buildImageHtml), so hand-written prose gets the responsive
- * <picture> + lazy placeholder every templated image gets — one image-markup
- * SSOT, never a parallel hand-built <img>. Sizes/loading come from the
- * builder's own defaults (the full 320/640/1024 source ladder, webp first),
- * which is exactly what an omega_image call with no options produces.
- *
- * The Ruby did it as a pre_render regex pass that rewrote the source into
- * legacy image-tag calls, and needed a SECOND, earlier pass for the linked form
- * `[![alt](src)](href)` because kramdown promoted the inner image to a block
- * and dropped the wrapping link. markdown-it hands us the image TOKEN instead,
- * already nested inside the link's tokens, so one renderer rule covers both
- * forms and no regex ever touches the author's source.
+ * markdown-images.js: `![alt](src)` in a markdown body renders through the SAME
+ * builder the omega_image tag uses (template-kit's buildImageHtml), never a
+ * parallel hand-built <img>. One renderer rule on markdown-it's image TOKEN also
+ * covers the linked form `[![alt](src)](href)`.
  *
  * `@post/<file>` resolves against the rendering post's image directory
- * (/assets/images/blog/post-<post.id>/<file> — the same convention
- * template-kit's omega_post `image` property builds). OFF a post it FAILS the
- * build: the Ruby only warned, which shipped a literal `@post/…` src to
- * production, and a broken hero is not something a log line catches.
+ * (/assets/images/blog/post-<post.id>/<file>). OFF a post it FAILS the build,
+ * because a warning would ship a literal `@post/…` src to production.
  */
 const { buildImageHtml, buildExternalImage } = require('@omega.js/template-kit/tags/media');
 

@@ -1,13 +1,11 @@
 /**
  * User: the OMEGA account as one class, the same on the backend and in the browser.
  *
- * The own enumerable fields are the resolved stored document: every schema
- * branch, in schema order, plus the brand's own top-level keys as stored. So
- * `user.auth.uid` and `user.subscription.status` read as they always have,
- * `user.notes` reads a brand's key, and `toJSON()` is the one stored shape a Firestore
- * write or an API response carries. Everything derived lives on the prototype
- * as getters, computed on every read, so it never reaches the stored shape and
- * never goes stale when code mutates `user.subscription` in place.
+ * The own enumerable fields are the resolved stored document: every schema branch, in
+ * schema order, plus the brand's own top-level keys. `toJSON()` is the one stored shape
+ * a Firestore write or an API response carries. Everything derived is a prototype
+ * getter, computed on every read, so it never reaches the stored shape and never goes
+ * stale when code mutates `user.subscription` in place.
  *
  * `new User()` is the signed-out user: `authenticated` false, `plan` basic.
  */
@@ -23,12 +21,10 @@ class User {
   // the Node backend assigns { uuid, randomId, apiKey } once at boot; the browser never does, so those fields resolve to null.
   static generators = {};
 
-  // The schema's own EMPTY discount node, which is what a CLEARED discount is
-  // ([#333](https://github.com/Omega-JS-Stack/omega/issues/333)). The webhook
-  // pipeline clears the node with a MERGE write, so every field has to be named or
-  // half of the old claim survives it. Read off the resolver rather than spelled
-  // out again: the node's shape keeps its one home in the schema, and a field
-  // added there is cleared without anyone remembering a second list.
+  // The schema's own EMPTY discount node, which is what a CLEARED discount is. The webhook
+  // pipeline clears the node with a MERGE write, so every field has to be named or half
+  // of the old claim survives it. Read off the resolver, so a field added to the schema
+  // is cleared too.
   static EMPTY_DISCOUNT = resolveAccount({}).subscription.discount;
 
   /**

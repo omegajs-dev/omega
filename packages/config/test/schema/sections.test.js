@@ -34,13 +34,10 @@ describe('schema', () => {
     assert.ok(!paths.some((path) => /^advertising\..*-/.test(path)), 'no kebab-case key survives under advertising');
   });
 
-  // adsense is case 1 of the gating doctrine (docs/shared/config.md):
-  // a DATA-bearing feature switches on its data's presence, one polarity and
-  // one switch. `client` set = the manager manages the account, the site
-  // renders units, ads.txt carries the record; `client` absent = all of it off.
-  // The split gates that once lived beside it (`units`, `enabled`) are deleted:
-  // a second switch is how a config says "managed but ad-free" to one half of
-  // the stack and "serve ads" to the other.
+  // adsense is case 1 of the gating doctrine (docs/shared/config.md § Feature gating
+  // polarity): a DATA-bearing feature switches on its data's presence. A second switch
+  // beside `client` (`units`, `enabled`) is how a config says "managed but ad-free" to one
+  // half of the stack and "serve ads" to the other.
   test('advertising: adsense is pure client-presence — no second switch', () => {
     const { SHARED_SCHEMA } = require('../../src/schema.js');
     const { validateConfig } = require('../../src/validate.js');
@@ -67,12 +64,10 @@ describe('schema', () => {
     assert.deepStrictEqual(validateConfig({ ...base, advertising: { providers: { adsense: { client: 'ca-pub-1' } } } }).errors, [], 'the one expressible ON state is a client id');
   });
 
-  // the crypto provider is back as a real one, so its config switch owes
-  // the schema a rule like every other. Coinbase Commerce's ONLY credential is a
-  // secret (COINBASE_COMMERCE_API_KEY), and a secret can never live in config, so
-  // there is no case-1 datum to gate on: the switch is an explicit `enabled`,
-  // default OFF. Default OFF because an accidental ON puts a Crypto button on the
-  // checkout that no key can complete.
+  // Coinbase Commerce's ONLY credential is a secret (COINBASE_COMMERCE_API_KEY), which can
+  // never live in config, so there is no data to gate on: the switch is an explicit
+  // `enabled`. Default OFF because an accidental ON puts a Crypto button on the checkout
+  // that no key can complete.
   test('payment: coinbase is an explicit enabled switch, default OFF', () => {
     const { SHARED_SCHEMA } = require('../../src/schema.js');
     const { validateConfig } = require('../../src/validate.js');
@@ -394,11 +389,8 @@ describe('schema', () => {
         .some((e) => e.includes('config.marketing.campaigns.providers.sendgrid.groups.orders has wrong type')), 'a stringified id is caught — SendGrid answers ids as numbers');
   });
 
-  // three @omega.js/client keys that WORK (they reach the client payload
-  // and change behaviour: no auth policy, no exit popup, no service worker) and
-  // the schema never declared, so every validate run told a brand that turned
-  // one off it might be a typo. The client blob stays un-enumerated by design;
-  // these three are declared because a brand AUTHORS them.
+  // The client blob stays un-enumerated by design; these three @omega.js/client keys are
+  // declared because a brand AUTHORS them.
   test('the client keys a brand authors are declared', () => {
     const { SHARED_SCHEMA } = require('../../src/schema.js');
     const { validateConfig } = require('../../src/validate.js');

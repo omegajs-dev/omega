@@ -6,9 +6,8 @@
  * the charge back by the id the payload names. A lookup that misses is refused,
  * never filled in from the envelope.
  *
- * Plain-node control-flow test (no emulator, no network): the Stripe SDK is the ONE
- * thing stubbed, and the real trigger module runs against the shared in-memory
- * Firestore stand-in (_webhook-harness.js).
+ * The real trigger runs on the emulator (_webhook-harness.js): the Stripe SDK is the ONE
+ * thing stubbed.
  */
 const { runTrigger, subscriptionPayload } = require('../../../lib/_webhook-harness.js');
 const Stripe = require('../../../../dist/omega/libraries/payment/providers/stripe.js');

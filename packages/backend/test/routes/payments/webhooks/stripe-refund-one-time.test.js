@@ -1,16 +1,12 @@
 /**
- * Test: POST /payments/webhook — a ONE-TIME refund reaches the pipeline.
+ * Test: POST /payments/webhook, a ONE-TIME refund reaches the pipeline.
  *
- * `charge.refunded` for a charge that belongs to no subscription and no invoice
- * is the refund of a one-time purchase. The parser answered that shape with
- * `category: null`, and the route drops an uncategorized event at the door — so
- * the refund of a one-time purchase never entered the pipeline at all: no
- * transition, no order update, nothing said to the customer.
+ * `charge.refunded` for a charge that belongs to no subscription and no invoice is the
+ * refund of a one-time purchase. It must get a category: the route drops an
+ * uncategorized event at the door, with nothing said to the customer.
  *
- * The proof runs at both ends of the door: the parser's own mapping, and the
- * route landing the pipeline doc. The two subscription shapes are asserted
- * alongside, because the branch that categorizes a one-time refund sits directly
- * under them and must leave them exactly as they were.
+ * The two subscription shapes are asserted alongside, because the branch that
+ * categorizes a one-time refund sits directly under them.
  */
 const { callHandler } = require('../../../lib/_route-harness.js');
 

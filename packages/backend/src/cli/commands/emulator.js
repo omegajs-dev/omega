@@ -18,7 +18,7 @@ const { EMULATED_SERVICES } = require('../utils/emulator-hosts.js');
 const { stackEnv } = require('../utils/stack-env.js');
 const { endStack } = require('../utils/stack-processes.js');
 const emulatorOrphans = require('./emulator-orphans');
-const { addressInUsePort, portLostInCrash, bootPastLostPort, tagLostPort } = require('./emulator-lost-port');
+const { addressInUsePort, crashReader, bootPastLostPort, tagLostPort } = require('./emulator-lost-port');
 const { writeJson } = require('@omega.js/devkit/write-json');
 const { readPortHolders } = require('@omega.js/devkit/port-holders');
 const { signalExitCode, hearStop } = require('@omega.js/devkit/stop-signals');
@@ -36,11 +36,9 @@ const EMULATOR_FLAGS = `--only ${['functions', 'hosting', ...EMULATED_SERVICES].
 // ownership proof ([#274](https://github.com/Omega-JS-Stack/omega/issues/274)).
 const PID_RECORD_FILE = 'emulator-pids.json';
 
-// How long a recorded pid stays evidence. The record is rewritten at boot and
-// again at shutdown, so a live run's is always seconds old; anything older
-// belongs to a run that died without teardown. Pids get RECYCLED, and a
-// recorded pid is a kill order the sweep acts on without further proof — past
-// this bound the number is no longer known to name the process it named.
+// How long a recorded pid stays evidence. A recorded pid is a kill order the
+// sweep acts on without further proof, and the OS hands pids out again: past
+// this bound the number may name somebody else's process.
 const PID_RECORD_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 
 // A command line that belongs to emulator machinery. Deliberately broad: it
@@ -78,10 +76,8 @@ function commandProjectId(command) {
 }
 
 // How long a boot may take before the run declares it dead and shuts the
-// partial stack down. The default absorbs a slow port sweep — lsof stalling on
-// a network mount takes a real boot past the old 60s cap, which failed every
-// self-booting lane on such a machine
-// ([#332](https://github.com/Omega-JS-Stack/omega/issues/332)).
+// partial stack down. High enough for a slow port sweep: lsof stalling on a
+// network mount takes a real boot past 60 seconds.
 const DEFAULT_READY_TIMEOUT_MS = 180000;
 
 /**
@@ -126,11 +122,12 @@ async function heldPorts(ports, isFree = isPortFree) {
  * does with a port whose holder it cannot identify: report it, leave it running. So a
  * failed read can only ever spare a process, never take one.
  * @param {number} port - A port something is known to hold.
+ * @param {object} [options] - `env`, as readPortHolders takes it.
  * @returns {number[]} The listening pids, or [] when the read fails.
  */
-function listListeningPids(port) {
+function listListeningPids(port, options) {
   try {
-    return readPortHolders(port);
+    return readPortHolders(port, options);
   } catch (error) {
     return [];
   }
@@ -220,22 +217,12 @@ async function assertPlannedPortsFree(planned, isFree = isPortFree) {
 }
 
 /**
- * Can this process be PROVEN to be an emulator process of THIS project?
- *
- * The sweep used to signal whatever was listening on its ports, which
- * terminated another project's live emulator sharing the hub/storage ports
- * ([#274](https://github.com/Omega-JS-Stack/omega/issues/274)). Occupying a
- * port is not ownership; only these two proofs are:
- *
- *   1. The pid record this run wrote when it spawned the stack. Primary,
- *      because the java emulators name no project on their own — and they
- *      reparent to PID 1 when orphaned, so the record made while they were
- *      still attached is the only surviving link.
- *   2. A command line that is emulator machinery AND names this project id
- *      (the firestore emulator's `--project_id`), which covers a leftover from
- *      an earlier run of the same project that no live record mentions.
- *
- * Anything else is somebody else's process and is left running.
+ * Can this process be PROVEN to be an emulator process of THIS project? Holding
+ * a port is not ownership: another project's live emulator may share the hub and
+ * storage ports. Two proofs count, and anything else is left running: the pid
+ * record this run wrote while the stack was attached (a java emulator names no
+ * project reliably), or a command line that is emulator machinery AND names this
+ * project id, which covers a leftover no live record mentions.
  * @param {object} candidate - { pid, command } as read from ps.
  * @param {object} [ownership] - { pids: number[], projectId: string|null }.
  * @returns {boolean}
@@ -263,20 +250,11 @@ function isOwnedEmulatorProcess(candidate, ownership) {
 }
 
 /**
- * Should the STOP path signal this recorded process?
- *
- * The stop path has no port to narrow by — it walks the record itself — so the
- * recorded pid alone would be the whole proof, and pids get RECYCLED. The live
- * command line is the second half: a recorded number that now names something
- * that is not emulator machinery is a stranger the OS handed our pid to, and
- * it is left running ([#274](https://github.com/Omega-JS-Stack/omega/issues/274)).
- *
- * Recycling inside the SAME machinery is the harder half: a recorded number
- * that now runs the neighbouring brand's firestore jar reads as ours on the pid
- * alone. A jar that names a project id names it truthfully, so when this run
- * knows its own project id and the live command line disagrees, the number is
- * recycled and the process is left running. A jar that names none (the pubsub
- * emulator) is decided by the record, as before.
+ * Should the STOP path signal this recorded process? The OS hands pids out
+ * again, so the live command line must agree: one that is not emulator
+ * machinery, or that names another project (a neighbour brand's firestore jar),
+ * is a stranger on our old number and is left running. A jar that names no
+ * project (the pubsub emulator) is decided by the record alone.
  * @param {{pid: number|string, command: string}} candidate - One ps row.
  * @param {{pids: number[], projectId: string|null}} ownership - This run's record.
  * @returns {boolean}
@@ -298,21 +276,11 @@ function isStoppableEmulatorProcess(candidate, ownership) {
 }
 
 /**
- * Should the STALE-RECORD reap signal this recorded process?
- *
- * The stop path's bar first (isStoppableEmulatorProcess): emulator machinery
- * that does not name a different project. That bar decides a jar naming NO
- * project — the pubsub emulator — on record membership alone, and a record is a
- * list of NUMBERS: a recycled number now running the NEIGHBOUR brand's pubsub
- * jar reads exactly like our own leftover
- * ([#730](https://github.com/Omega-JS-Stack/omega/issues/730)).
- *
- * So the live PARENT is the second proof, and it is only ever asked of a record
- * whose root is already proven dead. A dead run's survivors are reparented (PID
- * 1, where every orphan lands) or still hang off another member of that same
- * dead run — the firebase parent that outlived the `sh` root, say. A number
- * handed to somebody else's LIVE stack has a live parent that this record has
- * never heard of, and it is left running.
+ * Should the STALE-RECORD reap signal this recorded process? The stop path's bar
+ * first, then the live PARENT: a recycled number running a neighbour's pubsub
+ * jar names no project and reads like our own leftover. A dead run's survivors
+ * hang off PID 1 or another member of that run; a live stack's parent is one
+ * this record never heard of. Ask it only once the record's root is proven dead.
  * @param {{pid: number|string, ppid: number|string, command: string}} candidate - One ps row.
  * @param {{pids: number[], projectId: string|null, rootPid: number|null}} ownership - The PREVIOUS record.
  * @returns {boolean}
@@ -332,16 +300,10 @@ function isReapableRecordedProcess(candidate, ownership) {
 }
 
 /**
- * The ownership a pid record still supports, given its age.
- *
- * The pids are only evidence while they are known to name the processes they
- * named at spawn: the record is never deleted, so a run days later reads the
- * last one, and by then the OS may have handed those numbers to anything. The
- * project id is not pid-based — a command line naming this project proves
- * itself at any age — so it survives an expiry.
- *
- * The ports ride with the pids: they are the map the recorded run bound, and
- * they are only ever read to settle ports those very pids just released.
+ * The ownership a pid record still supports, given its age. The record is never
+ * deleted, so a run days later reads the last one, its numbers handed on by then:
+ * the pids expire, and the ports with them, read only to settle what those pids
+ * released. The project id survives: a command line proves it at any age.
  * @param {object|null} record - The parsed pid-record file.
  * @param {number} [now] - Epoch ms to age against (defaults to Date.now()).
  * @returns {{pids: number[], projectId: string|null, rootPid: number|null, ports: object}}
@@ -365,17 +327,18 @@ function ownershipFromRecord(record, now) {
  * own process group and they reparent to PID 1 once orphaned, so neither the
  * group nor the parent link survives the moment the sweep needs it.
  * @param {number} rootPid - The spawned child's pid.
+ * @param {object} [options] - `env`, as readProcessTable takes it.
  * @returns {number[]} rootPid plus every descendant, deduped.
  */
-function collectDescendantPids(rootPid) {
-  return [rootPid, ...descendantsOf(readProcessTable(), rootPid)];
+function collectDescendantPids(rootPid, options) {
+  return [rootPid, ...descendantsOf(readProcessTable(options), rootPid)];
 }
 
 class EmulatorCommand extends BaseCommand {
   async execute() {
     // Custom-server mode exports no Cloud Functions to emulate (#584)
-    if (refuseWhenCustom(this.main.firebaseProjectPath, 'emulator')) return 1;
-    if (refuseWhenToolsMissing(this.main.firebaseProjectPath, 'emulator', ['java', 'firebase'])) return 1;
+    if (refuseWhenCustom(this.main.firebaseProjectPath, 'emulator', { env: this.env })) return 1;
+    if (refuseWhenToolsMissing(this.main.firebaseProjectPath, 'emulator', ['java', 'firebase'], { env: this.env })) return 1;
 
     // The emulator IS the backend's dev leg under brand-root `omega dev`, so it
     // shares the dev-log lane with `omega serve` (they never run together — same
@@ -385,19 +348,13 @@ class EmulatorCommand extends BaseCommand {
     this.log(chalk.cyan('\n  Starting Firebase emulator (keep-alive mode)...\n'));
     this.log(chalk.gray('  Emulator will stay running until you press Ctrl+C\n'));
 
-    // Boot-time: seed the shared state file with whatever this emulator was
-    // started with. Two flows are supported:
-    //   - Recommended: start emulator without the flag, set TEST_EXTENDED_MODE
-    //     on `npx omega test` instead. The test command writes the file; the
-    //     emulator's function workers watch it and flip live.
-    //   - Also supported: start emulator with TEST_EXTENDED_MODE=true. We
-    //     write the file here as a boot default. Useful for inspecting the
-    //     emulator before any tests fire. Note: the next `npx omega test`
-    //     overwrites the file regardless of how the emulator booted.
-    writeTestMode(this.main.firebaseProjectPath, captureSyncedEnv(process.env));
+    // The boot default of the test-mode file the function workers watch. Only a
+    // default: the next `npx omega test` overwrites it with its own mode, however
+    // this emulator was started.
+    writeTestMode(this.main.firebaseProjectPath, captureSyncedEnv({ env: this.env }));
 
     // Show the standard warning if the emulator boots in extended mode.
-    if (process.env.TEST_EXTENDED_MODE) {
+    if (this.env.TEST_EXTENDED_MODE) {
       this.log(chalk.yellow.bold(`\n  ${EXTENDED_MODE_WARNING[0]}`));
       EXTENDED_MODE_WARNING.slice(1).forEach((line) => this.log(chalk.yellow(`  ${line}`)));
       this.log(chalk.gray(`  (Tip: you can also flip mode per-run by setting TEST_EXTENDED_MODE on \`npx omega test\`.)`));
@@ -408,11 +365,9 @@ class EmulatorCommand extends BaseCommand {
     const stop = hearStop();
     const watcher = new WatchCommand(this.main).startBackground({ stop });
 
-    // The watcher hangs off THIS process, not off the emulator child, so the pid
-    // record's descendant walk from the emulator's root pid cannot see it — name
-    // it for the record explicitly, or a run that dies without teardown leaves a
-    // nodemon no later stop path can even name
-    // ([#629](https://github.com/Omega-JS-Stack/omega/issues/629)).
+    // The watcher hangs off THIS process, so the pid record's walk from the
+    // emulator child cannot see it. Named here for the record, or a run that dies
+    // without teardown leaves a nodemon no later stop path can name.
     this.backgroundWatcherPid = watcher ? watcher.child.pid : null;
 
     // Keep-alive: the emulator child IS the foreground process from the user's
@@ -505,17 +460,15 @@ class EmulatorCommand extends BaseCommand {
 
       // Load project config (same pattern as test-stack.js loadProjectConfig)
       const { hasOmegaConfig, loadConfig, loadEnv, resolvedBrandHost } = require('@omega.js/config');
-      loadEnv(functionsDir);
+      loadEnv(functionsDir, { env: this.env });
 
       let config = {};
       let domain = '';
       if (hasOmegaConfig(functionsDir)) {
-        config = loadConfig(functionsDir, 'backend').config;
-        // A persona lives on the brand's HOST — the one derivation, shared with
-        // the dev palette that signs in as one
-        // ([#708](https://github.com/Omega-JS-Stack/omega/issues/708)). The
-        // brand's contact address is a support inbox — often on the apex while
-        // the site is a subdomain of it — so it shapes no persona identity.
+        config = loadConfig(functionsDir, 'backend', { env: this.env }).config;
+        // The brand's HOST, the one derivation the dev palette signs in with too.
+        // Never the contact address: it is often on the apex while the site is a
+        // subdomain of it.
         domain = resolvedBrandHost(config);
       }
 
@@ -564,12 +517,9 @@ class EmulatorCommand extends BaseCommand {
   async startEmulators(options) {
     const projectDir = this.main.firebaseProjectPath;
 
-    // dist/ is staged output (src/dist pillar): stage fresh (including
-    // dist/public/ for hosting), then keep it fresh — the emulator watches
-    // dist/ natively, so a re-stage IS the hot reload. The watcher belongs to
-    // the boot ATTEMPT below, which dies with the emulator child it feeds.
-    // The local lane's pin (#586): a boot nobody named an environment for is
-    // `development`, so the composed dist/.env can never follow the shell.
+    // The emulator watches dist/ natively, so a re-stage IS the hot reload; the
+    // stage watcher belongs to the boot ATTEMPT below. Pinned to `development`
+    // unless named, so the composed dist/.env never follows the shell.
     const environment = options?.environment || 'development';
     await this.ensureStaged({ environment });
 
@@ -579,18 +529,14 @@ class EmulatorCommand extends BaseCommand {
     // bump (busy pin = hard error).
     const wanted = loadEmulatorPorts(projectDir);
 
-    // HTTPS (the classic https://localhost:5002 contract, shared with `omega
-    // serve` + web's `omega dev` via @omega.js/devkit/local-https): the PUBLIC
-    // hosting port speaks TLS through the mkcert proxy; hosting itself moves
-    // to an internal plain-http port. No mkcert → plain http on the classic
-    // port, same fallback as serve.
+    // HTTPS, as `omega serve` and web's `omega dev` do it: the PUBLIC hosting port
+    // speaks TLS through the mkcert proxy and hosting moves to an internal
+    // plain-http port. No mkcert means plain http on the public port.
     let httpsCerts = null;
     if (options?.https) {
       const { ensureLocalHttpsCerts, mkcertInstallHint } = require('@omega.js/devkit/local-https');
-      httpsCerts = await ensureLocalHttpsCerts({
-        certsDir: path.join(this.getTempPath(), 'certs'),
-        log: (line) => this.log(chalk.gray(`  ${line}`)),
-      });
+      const log = (line) => this.log(chalk.gray(`  ${line}`));
+      httpsCerts = await ensureLocalHttpsCerts({ certsDir: path.join(this.getTempPath(), 'certs'), log, env: this.env });
 
       if (httpsCerts) {
         wanted.https = wanted.hosting;
@@ -601,17 +547,10 @@ class EmulatorCommand extends BaseCommand {
       }
     }
 
-    // Crash leftovers first, MACHINE-WIDE: a run that died without teardown
-    // leaves java emulator grandchildren and functions workers squatting
-    // FOREVER, and the port-driven reaper that used to stand here could only
-    // ever see the ports THIS run wants and only what it could prove was this
-    // project's. A hub on a bumped port, a legacy install's workers, another
-    // brand's leftovers: all invisible, all still holding memory and ports. An
-    // ORPHAN of the emulator family is nobody's, so it goes whatever project it
-    // names ([#781](https://github.com/Omega-JS-Stack/omega/issues/781)). The
-    // strict command-shape match is what survives of
-    // [#293](https://github.com/Omega-JS-Stack/omega/issues/293): live stacks,
-    // reload watchers and other users' processes are never candidates.
+    // Crash leftovers first, MACHINE-WIDE: an ORPHAN of the emulator family is
+    // nobody's, so it goes whatever project it names and whatever port it holds.
+    // Live stacks, reload watchers and other users' processes are never
+    // candidates (emulator-orphans.js).
     await this.reapMachineOrphans();
 
     // Then the leftovers no ORPHAN test can reach: a dead run's members that
@@ -648,11 +587,9 @@ class EmulatorCommand extends BaseCommand {
    * @returns {Promise<{ child: ChildProcess, shutdown: () => Promise<number[]>, emulatorPorts: object, bumped: string[], exitPromise: Promise<object> }>}
    */
   async bootEmulatorStack({ projectDir, environment, wanted, httpsCerts, taken, stop }) {
-    // The stamp for THIS attempt, and the newest one owns the shared artifacts.
-    // A first attempt's child can close LATE: after shutdown's SIGTERM/SIGKILL
-    // races gave up on it, and after the retry published its own map. Both
-    // attempts stamp the same process.pid, so the pid cannot tell them apart
-    // ([#778](https://github.com/Omega-JS-Stack/omega/issues/778)).
+    // The newest attempt owns the shared artifacts. A first attempt's child can
+    // close LATE, after the retry published its own map, and both carry the same
+    // process.pid, so only this stamp tells them apart.
     const attempt = this.activeAttempt = (this.activeAttempt || 0) + 1;
     const stageWatch = this.startStageWatch({ environment });
 
@@ -665,11 +602,9 @@ class EmulatorCommand extends BaseCommand {
       claimed: new Set(taken),
     });
 
-    // Preflight: the allocator has relocated around every busy port it owns,
-    // so anything still held is a port this run cannot move off. Report it now,
-    // by name, instead of spawning a stack that never comes up and burning the
-    // whole ready timeout first
-    // ([#332](https://github.com/Omega-JS-Stack/omega/issues/332)).
+    // The allocator has relocated around every busy port it owns, so one still
+    // held is a port this run cannot move off. Named now, instead of a stack that
+    // never comes up and burns the whole ready timeout.
     try {
       await this.preflightEmulatorPorts(projectDir, emulatorPorts);
     } catch (error) {
@@ -701,11 +636,11 @@ class EmulatorCommand extends BaseCommand {
       }
     }
 
-    // Publish the resolved map: env for our own children (functions workers
-    // inherit through the firebase spawn; URL getters read OMEGA_*_PORT) and
-    // the ports file for sibling processes of this brand (`omega test`
+    // Publish the resolved map: the command's env for its own children (functions
+    // workers inherit through the firebase spawn; URL getters read OMEGA_*_PORT)
+    // and the ports file for sibling processes of this brand (`omega test`
     // against a running emulator, `omega dev`, the e2e harness).
-    Object.assign(process.env, portsToEnv(emulatorPorts));
+    Object.assign(this.env, portsToEnv(emulatorPorts));
     writePortsFile(projectDir, emulatorPorts);
 
     // Start the TLS terminator now — requests 502 until hosting is up, then
@@ -735,15 +670,15 @@ class EmulatorCommand extends BaseCommand {
     });
 
     // Write pre-emulator info to log file
-    if (process.env.TEST_EXTENDED_MODE) {
+    if (this.env.TEST_EXTENDED_MODE) {
       EXTENDED_MODE_WARNING.forEach((line) => childLog.write(`${line}\n`));
       childLog.write('\n');
     }
 
     this.log(chalk.gray(`  Logs saving to: ${logPath}`));
 
-    const { env, removeTemp } = stackEnv(emulatorPorts, { https: Boolean(httpsCerts), warn: (line) => this.logWarning(`  ${line}`) });
-    const lostInCrash = portLostInCrash(projectDir);
+    const { env, removeTemp } = stackEnv(emulatorPorts, { https: Boolean(httpsCerts), warn: (line) => this.logWarning(`  ${line}`), env: this.env });
+    const readCrash = crashReader(projectDir, emulatorPorts);
 
     // Through the host's own shell, so its PATH resolves `firebase` the way the interactive shell does.
     // A group of its own is what shutdown() signals whole (sh, firebase and its direct children), and a
@@ -757,13 +692,9 @@ class EmulatorCommand extends BaseCommand {
       endWith: () => shutdown(),
     });
 
-    // Wire readiness detection into the stdout/stderr handlers.
-    //
-    // We watch for firebase-tools' explicit "All emulators ready!" line — that's the
-    // signal that function discovery + load is complete and the runtime can serve HTTP.
-    // Port-listening alone isn't enough: firebase-tools binds the functions socket
-    // ~5-10s before user functions are actually loadable, so HTTP requests fail with
-    // ECONNREFUSED / "fetch failed" if we proceed when only the port is open.
+    // Readiness is firebase-tools' own "All emulators ready!" line, never a
+    // listening port: it binds the functions socket seconds before the functions
+    // are loadable, and a request in that window fails.
     let readyResolve;
     let readyReject;
     const readyPromise = new Promise((resolve, reject) => {
@@ -774,11 +705,9 @@ class EmulatorCommand extends BaseCommand {
     let ready = false;
     const READY_MARKER = /All emulators ready/i;
 
-    // The other end a boot can come to: firebase-tools failing to bind a port
-    // the allocator handed it, because something took it in between (#778).
-    // Read here rather than left to the ready timeout, so the retry starts in
-    // the second the child gave up instead of three minutes later, and TAGGED,
-    // so the caller retries this failure and no other.
+    // The other end of a boot: something took a port between the allocator's probe
+    // and the bind. Read here, so the retry need not wait out the ready timeout,
+    // and TAGGED, so the caller retries this failure and no other.
     let inUsePort = null;
     const noteAddressInUse = (text) => {
       if (ready || inUsePort) return;
@@ -818,24 +747,17 @@ class EmulatorCommand extends BaseCommand {
 
     child.on('close', (code, signal) => {
       childLog.close();
-      // The TLS proxy lives in THIS process — release the public port with
-      // the stack (and drop any keep-alive sockets holding it open). Never
-      // gated on the attempt: this handle is the attempt's OWN server, it can
-      // reach no other attempt's proxy, and a retry that found this port still
-      // held simply allocated around it. Skipping the close would strand the
-      // port for the life of the CLI process (#778).
+      // The TLS proxy lives in THIS process, so it releases the public port with
+      // the stack. Never gated on the attempt: the handle is the attempt's OWN
+      // server, and a skipped close strands the port for the CLI's whole life.
       if (httpsProxy) {
         httpsProxy.close();
         httpsProxy.closeAllConnections?.();
       }
-      // Retract the published port map (clean shutdown). The resolved
-      // firebase config is per-run scratch — remove it too.
-      //
-      // Both are shared BY NAME (one of each per project), and a retried boot
-      // has already replaced both by the time a late first attempt closes:
-      // retracting them here would unpublish the stack that is actually up and
-      // delete the config it is running on. Only the attempt still in charge
-      // cleans up (#778).
+      // Only the attempt still in charge retracts the port map and the resolved
+      // config: there is one of each per project, and a retried boot has replaced
+      // both by the time a late first attempt closes. Retracting them then would
+      // unpublish the stack that is up.
       if (this.activeAttempt === attempt) {
         clearPortsFile(projectDir);
         try { fs.unlinkSync(path.join(projectDir, 'firebase.resolved.json')); } catch (e) { /* not a bumped run */ }
@@ -870,11 +792,9 @@ class EmulatorCommand extends BaseCommand {
     };
 
     const takeStackDown = async () => {
-      // 0. Re-record the pid set while the tree is still attached. The boot
-      // snapshot misses anything spawned since (function runtime workers come
-      // and go), and once the parent is gone the descendants reparent to PID 1
-      // — this is the last moment ownership is readable
-      // ([#274](https://github.com/Omega-JS-Stack/omega/issues/274)).
+      // 0. Re-record the pid set, the last moment ownership is readable: the boot
+      // snapshot misses every worker spawned since, and once the parent is gone
+      // the descendants reparent to PID 1.
       try {
         this.writeEmulatorPidRecord(child.pid, this.loadProjectId(projectDir), emulatorPorts);
       } catch (error) { this.logWarning(`Could not re-record emulator pids (${error.message}): the boot record stands, so a process started since may be left running`); }
@@ -893,7 +813,7 @@ class EmulatorCommand extends BaseCommand {
       // 2. The jars the group signal cannot reach. One whose firebase died before this teardown is in no
       // record, its parent being gone, so the stack's own temp folder in its environment is the proof.
       try {
-        const left = await endStack(env.TMPDIR);
+        const left = await endStack(env.TMPDIR, { env: this.env });
         if (left > 0) this.log(chalk.gray(`  Stopped ${left} process${left > 1 ? 'es' : ''} its firebase left behind.`));
       } catch (error) { this.logWarning(`  What firebase left behind is taken by its pid record alone: ${error.message}`); }
 
@@ -906,33 +826,22 @@ class EmulatorCommand extends BaseCommand {
     const shutdown = () => (shutdownRun ??= takeStackDown());
     this.spawned = { shutdown, exitPromise };
 
-    // Race the readiness marker against a timeout. A boot that never comes
-    // up has still spawned: the shell, firebase, and any jar it got as far as.
-    // Throwing straight out of here left them running and handed the caller no
-    // handle to stop them, so a failed boot takes the same stop path a normal
-    // one does before it propagates
-    // ([#304](https://github.com/Omega-JS-Stack/omega/issues/304)). The
-    // timeout is env-tunable and defaults high enough to absorb a slow port
-    // sweep ([#332](https://github.com/Omega-JS-Stack/omega/issues/332)).
-    const readyTimeoutMs = resolveReadyTimeout(process.env.OMEGA_EMULATOR_READY_TIMEOUT);
+    // A boot that never comes up has still spawned the shell, firebase and maybe
+    // a jar, and the caller has no handle on them yet. So a failed boot takes the
+    // normal stop path before its error propagates.
+    const readyTimeoutMs = resolveReadyTimeout(this.env.OMEGA_EMULATOR_READY_TIMEOUT);
     try {
       if (!await settlesWithin(readyPromise, readyTimeoutMs)) {
         throw new Error(`Emulator did not print "All emulators ready" within ${readyTimeoutMs}ms`);
       }
     } catch (error) {
-      const held = await shutdown();
-      // Below 128 no signal ended it. Its debug log names a port firebase-tools picked and lost; a java emulator
-      // that cannot bind names none, so a port a stranger holds now this stack is down is the one it lost.
-      const lost = error.exitCode > 0 && error.exitCode < 128 ? lostInCrash() ?? held[0] : undefined;
-      throw lost ? tagLostPort(error, emulatorPorts, lost) : error;
+      // Read once the stack is down: its logs are whole, and a port still held is a stranger's.
+      throw readCrash(error, await shutdown());
     }
 
-    // The stack is UP and every java emulator exists — record the pids now, so
-    // the post-shutdown sweep can prove which orphans are its own instead of
-    // signaling whatever holds a port
-    // ([#274](https://github.com/Omega-JS-Stack/omega/issues/274)). Non-fatal:
-    // without a record the sweep falls back to command-line proof and spares
-    // anything it cannot place.
+    // Every java emulator exists now, so record the pids: the sweep after a
+    // shutdown proves its own orphans by them. Non-fatal: without a record it
+    // falls back to command-line proof and spares anything it cannot place.
     try {
       this.writeEmulatorPidRecord(child.pid, this.loadProjectId(projectDir), emulatorPorts);
     } catch (error) {
@@ -957,7 +866,7 @@ class EmulatorCommand extends BaseCommand {
     await this.withStack({ stop }, async () => {
       ({ code } = await spawnShell(command, {
         cwd: this.main.firebaseProjectPath,
-        env: { ...process.env, FORCE_COLOR: '1' },
+        env: { ...this.env, FORCE_COLOR: '1' },
         stdio: 'inherit',
         stop,
       }).closed);
@@ -970,13 +879,9 @@ class EmulatorCommand extends BaseCommand {
 
   /**
    * Sweep the ports this boot is about to bind and fail fast when one is held.
-   *
-   * The set is read from the firebase config, never hard-coded: the resolved
-   * map covers everything the allocator owns, and the config's own `emulators`
-   * block covers anything it does not (an eventarc or tasks port a brand
-   * declared), which is the half that cannot bump. A lenient read matches
-   * loadPortPins(): an unreadable config means no extra ports, never a boot
-   * failure on its own.
+   * The config's own `emulators` block adds what the allocator does not own (an
+   * eventarc or tasks port a brand declared), the half that cannot bump. An
+   * unreadable config means no extra ports, never a boot failure on its own.
    * @param {string} projectDir - The firebase project directory.
    * @param {object} emulatorPorts - This run's resolved port map.
    * @param {Function} [isFree] - Port probe (injectable).
@@ -995,8 +900,8 @@ class EmulatorCommand extends BaseCommand {
     return planned;
   }
 
-  /** The sweeps' one-process read (emulator-orphans.js), in this command's voice. */
-  sweepReader(readProcess = readProcessRow) {
+  /** The sweeps' one-process read (emulator-orphans.js), in this command's environment and voice. */
+  sweepReader(readProcess = (pid) => readProcessRow(pid, { env: this.env })) {
     return emulatorOrphans.sweepReader(readProcess, (message) => this.logWarning(`  ${message}`));
   }
 
@@ -1011,7 +916,7 @@ class EmulatorCommand extends BaseCommand {
    * @param {Function} [seams.readCommand] - The `ps` read (injectable).
    * @returns {Array<{pid: number, command: string}>} The command '' for a holder that is gone or could not be read.
    */
-  describePortHolders(port, { listPids = listListeningPids, readCommand = (pid) => this.sweepReader()(pid)?.command || '' } = {}) {
+  describePortHolders(port, { listPids = (held) => listListeningPids(held, { env: this.env }), readCommand = (pid) => this.sweepReader()(pid)?.command || '' } = {}) {
     return listPids(port).map((pid) => ({ pid: Number(pid), command: readCommand(pid) }));
   }
 
@@ -1026,7 +931,7 @@ class EmulatorCommand extends BaseCommand {
       if (!hasOmegaConfig(functionsDir)) {
         return {};
       }
-      const config = loadConfig(functionsDir, 'backend').config;
+      const config = loadConfig(functionsDir, 'backend', { env: this.env }).config;
       return config.ports && typeof config.ports === 'object' ? config.ports : {};
     } catch (error) {
       return {};
@@ -1045,7 +950,7 @@ class EmulatorCommand extends BaseCommand {
       if (!hasOmegaConfig(functionsDir)) {
         return null;
       }
-      return loadConfig(functionsDir, 'backend').config.cloud?.config?.projectId || null;
+      return loadConfig(functionsDir, 'backend', { env: this.env }).config.cloud?.config?.projectId || null;
     } catch (error) {
       return null;
     }
@@ -1062,17 +967,10 @@ class EmulatorCommand extends BaseCommand {
   }
 
   /**
-   * Record the stack's pids while it is UP, so the post-shutdown sweep can
-   * prove which orphans are its own
-   * ([#274](https://github.com/Omega-JS-Stack/omega/issues/274)).
-   *
-   * The emulator child's descendants cover firebase-tools' own tree — the java
-   * emulators and every functions runtime worker it forks. The background
-   * watcher is the one member that hangs off the CLI process instead, so it is
-   * named separately ([#629](https://github.com/Omega-JS-Stack/omega/issues/629)).
-   * The resolved port map rides along: it is what the NEXT boot's stale reap
-   * waits on after it takes these pids down, since a pid it killed names no
-   * port of its own ([#730](https://github.com/Omega-JS-Stack/omega/issues/730)).
+   * Record the stack's pids while it is UP, so a later sweep can prove which
+   * orphans are its own: the emulator child's descendants, plus the background
+   * watcher, which hangs off the CLI process instead. The port map rides along
+   * for the NEXT boot's stale reap, since a pid it kills names no port.
    * @param {number} rootPid - The spawned child's pid.
    * @param {string|null} projectId - The project this stack serves.
    * @param {object} [ports] - This run's resolved port map.
@@ -1089,8 +987,8 @@ class EmulatorCommand extends BaseCommand {
     // (EMULATOR_COMMAND, /emulator|firebase/i) only catches it because watch.js bakes
     // the `emulator.log.reset` sentinel PATH into nodemon's --exec argv. Rename that
     // sentinel and the watcher stops matching — spared by every stop path, immortal.
-    const watcher = this.backgroundWatcherPid ? collectDescendantPids(this.backgroundWatcherPid) : [];
-    const pids = [...new Set([...previous, ...collectDescendantPids(rootPid), ...watcher])];
+    const watcher = this.backgroundWatcherPid ? collectDescendantPids(this.backgroundWatcherPid, { env: this.env }) : [];
+    const pids = [...new Set([...previous, ...collectDescendantPids(rootPid, { env: this.env }), ...watcher])];
 
     writeJson(this.getTempPath(PID_RECORD_FILE), {
       pids: pids,
@@ -1104,34 +1002,14 @@ class EmulatorCommand extends BaseCommand {
   }
 
   /**
-   * Terminate the stack this run RECORDED, then prove its ports came back.
-   *
-   * The group signal in shutdown() reaches `sh`/firebase and its direct
-   * children only: firebase-tools starts each java emulator in its OWN process
-   * group, so the jars never see it, and they reparent to PID 1 the moment
-   * their parent goes. A stop that escalates to SIGKILL (a firestore emulator
-   * that does not finish its graceful stop inside the grace window) therefore
-   * leaves the jars running, and the next brand's boot bumps around a squatter
-   * that answers on the classic ports forever
-   * ([#304](https://github.com/Omega-JS-Stack/omega/issues/304)). The pid
-   * record written while the tree was still attached is the only surviving
-   * link to them, so the stop path signals what it names, BY PID.
-   *
-   * Ownership stays proven per process — a recorded number whose live command
-   * line is not emulator machinery is a recycled pid, never our jar — and the
-   * port check only REPORTS: nothing is signaled for occupying a port
-   * ([#274](https://github.com/Omega-JS-Stack/omega/issues/274)).
-   *
-   * The owned-orphan sweep runs BEFORE that check, because it can still free a
-   * port: a jar the record never named (spawned after the last snapshot, then
-   * reparented to PID 1) is the sweep's case, not the record's. Verifying
-   * first spent the whole release window on a port the next step was about to
-   * clear, then reported it as somebody else's.
-   *
+   * Terminate the stack this run RECORDED, then prove its ports came back. Each
+   * java emulator has its OWN process group, so shutdown()'s group signal misses
+   * it and the pid record is the link left. The owned-orphan sweep runs BEFORE
+   * the port check, since it can still free a port; the check only REPORTS, and
+   * nothing is signaled for holding one.
    * @param {object} emulatorPorts - This run's resolved port map.
    * @param {object} [options]
-   * @param {boolean} [options.sweepShared] - Look at the shared hub/storage
-   *   ports too (a defaults run owns them; a bumped run does not).
+   * @param {boolean} [options.sweepShared] - The shared hub/storage ports too (a bumped run does not own them).
    * @returns {Promise<number[]>} The ports still held, none of them by a process this run could prove its own.
    */
   async terminateRecordedEmulatorProcesses(emulatorPorts, { sweepShared = true } = {}) {
@@ -1169,28 +1047,17 @@ class EmulatorCommand extends BaseCommand {
   }
 
   /**
-   * Terminate processes still listening on THIS RUN's emulator ports after
-   * shutdown. Firebase-tools spawns Java emulators (Firestore, Database,
-   * PubSub) that often survive SIGTERM/SIGKILL of the firebase node process.
-   * This sweep runs AFTER the main child exits, so anything still on these
-   * ports is orphaned.
-   *
-   * Ownership is PROVEN per process, never inferred from the port: the sweep
-   * used to signal whatever was listening and took down another project's live
-   * emulator on the shared hub/storage ports
-   * ([#274](https://github.com/Omega-JS-Stack/omega/issues/274)). A port only
-   * decides where to LOOK; isOwnedEmulatorProcess() decides what to signal.
-   *
-   * N7: the sweep takes the RESOLVED port map — no map → no sweep. The shared
-   * hub (4400) + storage (9199) ports are looked at only on a defaults run
-   * (`sweepShared`); on a bumped run they belong to the incumbent.
-   * @param {object} emulatorPorts - This run's resolved port map.
+   * Terminate what still listens on THIS RUN's ports once the main child is gone:
+   * java emulators often survive it. A port only decides where to LOOK, and
+   * isOwnedEmulatorProcess() decides what to signal, since another project's live
+   * emulator may hold the shared hub/storage ports.
+   * @param {object} emulatorPorts - This run's resolved port map; none, no sweep.
    * @param {object} [options]
-   * @param {boolean} [options.sweepShared] - Include the shared hub/storage ports.
+   * @param {boolean} [options.sweepShared] - The shared hub/storage ports too; a bumped run passes false.
    * @param {Function} [options.isFree] - Port probe (injectable).
    * @param {Function} [options.listPids] - Port to pid lookup (injectable).
    */
-  async terminateOrphanedEmulatorProcesses(emulatorPorts, { sweepShared = true, isFree = isPortFree, listPids = listListeningPids } = {}) {
+  async terminateOrphanedEmulatorProcesses(emulatorPorts, { sweepShared = true, isFree = isPortFree, listPids = (port) => listListeningPids(port, { env: this.env }) } = {}) {
     if (!emulatorPorts) {
       return;
     }
@@ -1251,11 +1118,8 @@ class EmulatorCommand extends BaseCommand {
    * @param {object} [seams] - The sweep's seams (tests state a process table here).
    */
   async reapMachineOrphans(seams) {
-    await emulatorOrphans.reapMachineOrphans({
-      graceMs: STOP_GRACE_MS,
-      log: (message) => this.log(chalk.gray(`  ${message}`)),
-      ...seams,
-    });
+    const log = (message) => this.log(chalk.gray(`  ${message}`));
+    await emulatorOrphans.reapMachineOrphans({ graceMs: STOP_GRACE_MS, log, env: this.env, ...seams });
   }
 
   /**
@@ -1266,18 +1130,16 @@ class EmulatorCommand extends BaseCommand {
    * (isReapableRecordedProcess), asked again before the force, since the OS hands numbers out again.
    * @param {{pids: number[], projectId: string|null, rootPid: number|null, ports: object}} ownership - The PREVIOUS record.
    * @param {object} [seams]
-   * @param {Function} [seams.readProcess] - The one-process read (injectable).
+   * @param {Function} [seams.readProcess] - The one-process read (injectable), sweepReader's own unless given.
    * @param {Function} [seams.kill] - The signal (injectable).
    * @param {Function} [seams.isFree] - Port probe for the settle wait (injectable).
    */
-  async reapStaleRecordedProcesses(ownership, { readProcess = readProcessRow, kill = process.kill, isFree = isPortFree } = {}) {
+  async reapStaleRecordedProcesses(ownership, { readProcess, kill = process.kill, isFree = isPortFree } = {}) {
     const rootPid = Number(ownership?.rootPid);
 
-    // Staleness is proved BY the root, so a record that names no usable one
-    // proves nothing — and an unprovable root is not a kill order. Read the
-    // other way ("no root answering"), a record written without a rootPid over
-    // a LIVE stack of this same project reads as pure leftovers and the reap
-    // takes the running firebase parent with it.
+    // Staleness is proved BY the root, so a record that names no usable one is no
+    // kill order: read as "no root answering", it would take down a LIVE stack of
+    // this same project.
     if (!Number.isInteger(rootPid) || rootPid <= 1) {
       return;
     }
@@ -1344,14 +1206,10 @@ class EmulatorCommand extends BaseCommand {
         this.logWarning(`Pid${lingering.length > 1 ? 's' : ''} ${lingering.join(', ')} outlived SIGKILL; the port check below is the last word on ${lingering.length > 1 ? 'them' : 'it'}`);
       }
 
-      // Same race the port-driven reaper answers above: a SIGKILLed JVM holds
-      // its listener for a moment after the process is gone, and the allocator
-      // probes these very ports a few lines later. A reap here is BY PID, so
-      // nothing says which port each one held — the record's own map is the
-      // set, and the worst case is the release window spent on a port a live
-      // neighbour took over, which the log names before the allocator bumps
-      // around it. `https` is not in it: that port belonged to the dead run's
-      // in-process TLS proxy, never to a jar this reap could take.
+      // A SIGKILLed JVM holds its listener for a moment, and the allocator probes
+      // these ports next. A pid does not say which port it held, so the record's
+      // whole map is waited on, but for `https`: the dead run's in-process TLS
+      // proxy held that one, never a jar.
       const { https: _httpsPort, ...settleable } = ownership?.ports || {};
 
       if (Object.keys(settleable).length === 0) {

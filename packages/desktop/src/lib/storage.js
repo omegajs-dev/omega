@@ -1,24 +1,6 @@
-// Storage — unified KV store for main + renderer.
-//
-// Main-side (sync, direct disk-backed via electron-store):
-//   omega.storage.get(key, default)
-//   omega.storage.set(key, value)
-//   omega.storage.delete(key)
-//   omega.storage.has(key)
-//   omega.storage.clear()
-//   omega.storage.onChange(key, fn)  // returns unsubscribe fn
-//
-// Renderer-side (async, proxied through preload contextBridge → IPC → main):
-//   window.desktop.storage.get(key, default)   → Promise
-//   window.desktop.storage.set(key, value)     → Promise
-//   etc.
-//
-// Key paths support dot-notation (e.g. 'window.main.bounds') natively via electron-store.
-//
-// Storage file lives at:
-//   macOS:   ~/Library/Application Support/<productName>/config.json
-//   Windows: %APPDATA%/<productName>/config.json
-//   Linux:   ~/.config/<productName>/config.json
+// Storage: unified KV store, sync in main (electron-store), async in a renderer (over IPC
+// to main). Keys take dot-notation ('window.main.bounds') natively. The API and where the
+// file lives: docs/desktop/storage.md.
 
 const LoggerLite = require('./logger-lite.js');
 const ipc = require('./ipc.js');

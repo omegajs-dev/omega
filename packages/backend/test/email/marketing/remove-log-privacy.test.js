@@ -6,15 +6,20 @@
  * stays at `log` is the verdict per provider; the address and the payloads sit
  * at `debug`. One case set per method, driven down each one's happy path.
  *
- * Plain-node (no emulator, no network): the provider modules are swapped in
- * place for the call and restored after, so an ambient API key can never reach
- * a real provider.
+ * add() looks its address up on the emulator. The provider modules are swapped
+ * in place for the call and restored after, so an ambient API key can never
+ * reach a real provider.
  */
 const Marketing = require('../../../dist/omega/libraries/email/marketing/index.js');
 const sendgridProvider = require('../../../dist/omega/libraries/email/providers/sendgrid.js');
 const beehiivProvider = require('../../../dist/omega/libraries/email/providers/beehiiv.js');
 const assert = require('node:assert/strict');
-const { describe, test, withEnv } = require('@omega.js/backend/test');
+const { describe, test, applyEnv } = require('@omega.js/backend/test');
+const { ownFirestore } = require('../../lib/_own-firestore.js');
+const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
+
+// Both providers on: a role is off while its key is unset.
+applyEnv({ SENDGRID_API_KEY: 'sg-test-710', BEEHIIV_API_KEY: 'bh-test-710' });
 
 const EMAIL = 'contact.person@omegajs-test.dev';
 
@@ -36,46 +41,30 @@ const REFUSED_EMAIL = '_test.refused-contact@omegajs-test.dev';
 const CORPORATE_EMAIL = 'contact.person@instagram.com';
 const REVOKED = { consent: { marketing: { status: 'revoked' } } };
 
-// The log seam: every level the library writes to, recorded verbatim, and every
-// line in the order it was written.
-function createRecorder(admin) {
-  const calls = { log: [], debug: [], warn: [], error: [], order: [] };
-  const record = (level) => (...args) => {
-    calls[level].push(args);
-    calls.order.push({ level: level, line: render(args) });
-  };
+/**
+ * A real ctx on the extended lane, the one where a testing run reaches the providers (each
+ * swapped below). `written()` is every line so far, by level, its arguments as the library
+ * passed them, and `order` the same lines as they came.
+ */
+function ownRequest(admin) {
+  const { ctx, calls } = ownContext(ownOmega({ admin, config: { marketing: {} }, env: { TEST_EXTENDED_MODE: '1' } }));
+  const at = (level) => calls.filter((call) => call.level === level).map(({ args }) => args);
 
   return {
-    calls: calls,
-    ctx: {
-      omega: { firebase: { admin: admin || null }, config: {} },
-      isTesting: () => false,
-      log: record('log'),
-      debug: record('debug'),
-      warn: record('warn'),
-      error: record('error'),
-    },
+    ctx,
+    written: () => ({ log: at('log'), debug: at('debug'), warn: at('warn'), error: at('error'), order: calls }),
   };
 }
 
 /**
- * The one Firestore read add() makes: its consent gate looks the address up, and
- * an empty result (no `userDoc`) is the "pure newsletter contact" path.
+ * The admin of a project of the case's own on the emulator, for the one Firestore
+ * read add() makes: its consent gate looks the address up, and finding nobody (no
+ * `userDoc`) is the "pure newsletter contact" path.
  */
-function userAdmin(userDoc = null) {
-  return {
-    firestore: () => ({
-      collection: () => ({
-        where: () => ({
-          limit: () => ({
-            get: async () => (userDoc
-              ? { empty: false, docs: [{ id: 'uid-710', data: () => userDoc }] }
-              : { empty: true, docs: [] }),
-          }),
-        }),
-      }),
-    }),
-  };
+async function userAdmin(userDoc = null) {
+  const { admin } = await ownFirestore({ docs: userDoc ? { [`users/${userDoc.auth.uid}`]: userDoc } : {} });
+
+  return admin;
 }
 
 // A call as one string, the way it lands in Cloud Logging.
@@ -84,8 +73,8 @@ function render(args) {
 }
 
 /**
- * Run `fn` with both providers enabled and the named provider functions swapped
- * for the call, always restoring the modules and the env keys afterwards.
+ * Run `fn` with the named provider functions swapped for the call, always
+ * restoring the modules afterwards.
  *
  * @param {Array<[object, string, Function]>} stubs - [module, function name, stand-in]
  * @param {Function} fn - The call to make while they are in place.
@@ -96,36 +85,36 @@ async function withProviders(stubs, fn) {
   stubs.forEach(([module, name, impl]) => { module[name] = impl; });
 
   try {
-    return await withEnv({ SENDGRID_API_KEY: 'sg-test-710', BEEHIIV_API_KEY: 'bh-test-710' }, fn);
+    return await fn();
   } finally {
     stubs.forEach(([module, name], index) => { module[name] = originals[index]; });
   }
 }
 
 async function runRemove() {
-  const { calls, ctx } = createRecorder();
+  const { ctx, written } = ownRequest();
 
   await withProviders([
     [sendgridProvider, 'removeContact', async () => SENDGRID_RESULT],
     [beehiivProvider, 'removeContact', async () => BEEHIIV_RESULT],
   ], () => new Marketing(ctx).remove(EMAIL));
 
-  return calls;
+  return written();
 }
 
 async function runAdd() {
-  const { calls, ctx } = createRecorder(userAdmin());
+  const { ctx, written } = ownRequest(await userAdmin());
 
   await withProviders([
     [sendgridProvider, 'addContact', async () => SENDGRID_RESULT],
     [beehiivProvider, 'addContact', async () => BEEHIIV_RESULT],
   ], () => new Marketing(ctx).add({ email: EMAIL, firstName: 'Contact', lastName: 'Person' }));
 
-  return calls;
+  return written();
 }
 
 async function runSync() {
-  const { calls, ctx } = createRecorder();
+  const { ctx, written } = ownRequest();
 
   // buildFields() is stubbed alongside the writes: the real ones read a
   // module-level omega config, and SendGrid's fetches the account's
@@ -137,18 +126,18 @@ async function runSync() {
     [beehiivProvider, 'addContact', async () => BEEHIIV_RESULT],
   ], () => new Marketing(ctx).sync(USER_DOC));
 
-  return calls;
+  return written();
 }
 
 /**
  * Drive one skip path with every provider write recorded, so a skip that still
  * reaches a provider shows in `reached`.
  *
- * @param {object|null} admin - The Firestore stand-in add()'s gate reads, or null.
+ * @param {object|null} admin - The admin add()'s gate reads through, or null.
  * @param {Function} call - (marketing) => the add() or sync() call to make.
  */
 async function runSkip(admin, call) {
-  const { calls, ctx } = createRecorder(admin);
+  const { ctx, written } = ownRequest(admin);
   const reached = [];
   const write = (name, result) => async () => { reached.push(name); return result; };
 
@@ -159,7 +148,7 @@ async function runSkip(admin, call) {
     [beehiivProvider, 'addContact', write('beehiiv', BEEHIIV_RESULT)],
   ], () => call(new Marketing(ctx)));
 
-  return { calls, reached };
+  return { calls: written(), reached };
 }
 
 // Each skip of add() and sync(): consent revoked, and an address validation refuses.
@@ -167,19 +156,19 @@ const SKIPS = [
   {
     name: 'add-consent-revoked',
     email: EMAIL,
-    run: () => runSkip(userAdmin({ ...USER_DOC, ...REVOKED }), (marketing) => marketing.add({ email: EMAIL })),
+    run: async () => runSkip(await userAdmin({ ...USER_DOC, ...REVOKED }), (marketing) => marketing.add({ email: EMAIL })),
   },
   {
     name: 'add-validation-failed',
     email: REFUSED_EMAIL,
     check: 'localPart: Matches junk pattern',
-    run: () => runSkip(userAdmin(), (marketing) => marketing.add({ email: REFUSED_EMAIL })),
+    run: async () => runSkip(await userAdmin(), (marketing) => marketing.add({ email: REFUSED_EMAIL })),
   },
   {
     name: 'add-validation-failed-on-the-domain',
     email: CORPORATE_EMAIL,
     check: 'corporate: Corporate/social-media domain',
-    run: () => runSkip(userAdmin(), (marketing) => marketing.add({ email: CORPORATE_EMAIL })),
+    run: async () => runSkip(await userAdmin(), (marketing) => marketing.add({ email: CORPORATE_EMAIL })),
   },
   {
     name: 'sync-consent-revoked',

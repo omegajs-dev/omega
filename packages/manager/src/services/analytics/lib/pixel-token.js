@@ -1,23 +1,12 @@
 /**
- * Shared pixel-token machinery for the meta-pixel/tiktok-pixel operations —
- * ONE acquisition flow, used by both halves of the pair: the CREATE path
- * needs the token before it can provision (lib/pixel-provision.js) and the
- * CHECK path needs it before the frontend can send conversions.
+ * Shared pixel-token machinery: ONE acquisition flow for both halves of the
+ * pair, the CREATE path (lib/pixel-provision.js) and the CHECK path here.
  *
- * The pixel ID is public config (`analytics.providers.{provider}.id` — it
- * ships in the frontend); the conversions/events access token is a secret
- * and lives in the brand .env under the exact name @omega.js/backend reads.
- * There's no practical validation API for either token, so this is a
- * presence check plus an ask — and the ask is the SHARED setup contract
- * (#608, lib/service-input.js): provide (the Enter-gated open of the exact
- * page that mints one, then a masked paste saved to the brand .env), skip
- * this run, or disable the provider for good (`analytics.providers.
- * {provider}: false`). Non-interactive runs never prompt and keep the warned
- * guidance. The backend's stage step composes the saved token out of the
- * brand .env into its dist/.env.
- *
- * A provider whose token is MINTED rather than pasted names its own acquire
- * on the spec (TikTok's portal exchange, #448) — the outcomes are identical.
+ * The pixel ID is public config, since it ships in the frontend; the access
+ * token is a secret in the brand .env, under the exact name @omega.js/backend
+ * reads. Neither token has a practical validation API, so this is a presence
+ * check plus the shared setup ask (lib/service-input.js), or the spec's own
+ * `acquire` when the token is minted rather than pasted.
  */
 const chalk = require('chalk').default;
 
@@ -34,10 +23,11 @@ const { requestServiceInput } = require('../../../lib/service-input.js');
  * @param {Object} spec - A pixel spec ({ key, label, envVar, acquire?, instructions? })
  * @param {Object} [options] - { gate: false } when the caller already ran the
  *   Provide / Skip / Disable gate for this provider.
- * @returns {Promise<boolean>} - Whether the token is now in process.env
+ * @returns {Promise<boolean>} - Whether the token is now in the run's env
  */
 async function acquirePixelToken(context, spec, options = {}) {
-  if (process.env[spec.envVar]) {
+  const { env = process.env } = context.options || {};
+  if (env[spec.envVar]) {
     return true;
   }
 
@@ -63,7 +53,8 @@ async function acquirePixelToken(context, spec, options = {}) {
  * @returns {Object} - Handler return ({ output } / warned)
  */
 async function ensurePixelToken(context, spec) {
-  const { brandConfig } = context;
+  const { brandConfig, options = {} } = context;
+  const { env = process.env } = options;
   const pixelId = brandConfig.analytics?.providers?.[spec.key]?.id;
 
   if (!pixelId) {
@@ -73,7 +64,7 @@ async function ensurePixelToken(context, spec) {
 
   console.log(`      ${chalk.green('✓')} ${spec.idLabel}: ${chalk.cyan(pixelId)}`);
 
-  const alreadySet = Boolean(process.env[spec.envVar]);
+  const alreadySet = Boolean(env[spec.envVar]);
   if (!await acquirePixelToken(context, spec)) {
     return { status: 'warned', reason: `no ${spec.envVar} — the access token is not configured`, output: { [spec.key]: { pixelId, tokenConfigured: false } } };
   }

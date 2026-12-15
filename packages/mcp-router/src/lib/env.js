@@ -1,22 +1,14 @@
 /**
  * Secrets and placeholders.
  *
- * `${NAME}` placeholders in an upstream's command/args/env resolve from the
- * overlay `.env` first, then process.env — so tokens never live in a tracked
- * config.json. `${NAME:-default}` takes the same lookups and falls back to the
- * literal default when they all miss, which is what lets a bundled upstream
- * carry an optional port without an `sh -c` wrapper around its command. Other
- * shell forms (`${VAR:+...}`) are not ours and pass through untouched. A
- * session env override is checked ahead of both lookups, so a per-session port
- * reaches the placeholder that names it.
+ * `${NAME}` in an upstream's command/args/env resolves from the session env override,
+ * then the overlay `.env`, then the environment, so tokens never live in a tracked
+ * config.json. `${NAME:-default}` takes the literal default when they all miss; other
+ * shell forms (`${VAR:+...}`) pass through untouched.
  *
- * One reserved name: `${MCP_ROUTER_ROOT}` always resolves to this package's
- * root directory (checked BEFORE .env and process.env), which is how a
- * bundled upstream points at a launcher script it ships with.
- *
- * Spawn shapes also get their bare `node`/`npm`/`npx` command resolved to an
- * absolute path here, so a child comes up on machines where those names are
- * not on the router's own PATH.
+ * `${MCP_ROUTER_ROOT}` is reserved: it is this package's root, ahead of every lookup. A
+ * bare `node`/`npm`/`npx` command becomes an absolute path, so a child comes up where
+ * those names are not on the router's own PATH.
  */
 
 const fs = require('node:fs');
@@ -31,16 +23,18 @@ const RESOLVABLE_BINS = new Set(['node', 'npm', 'npx']);
 
 /**
  * Read the overlay .env into a plain object. Node's own `util.parseEnv` does
- * the parsing — quoting, escapes inside double quotes, `export` prefixes and
- * trailing comments are all its business, never ours (Ian 2026-08-21).
+ * the parsing: quoting, escapes inside double quotes, `export` prefixes and
+ * trailing comments are all its business, never ours.
  *
  * @param {string} [file] - Path to read; defaults to the resolved env file
- * @returns {object} NAME → value (missing file is not an error — process.env may still answer)
+ * @param {object} [options]
+ * @param {object} [options.env] - The environment that names that file (default: process.env)
+ * @returns {object} NAME → value (a missing file is not an error: the environment may still answer)
  */
-function loadEnvFile(file) {
+function loadEnvFile(file, { env } = {}) {
   let raw;
   try {
-    raw = fs.readFileSync(file || envFile(), 'utf8');
+    raw = fs.readFileSync(file || envFile({ env }), 'utf8');
   } catch {
     return {};
   }
@@ -53,17 +47,19 @@ function loadEnvFile(file) {
  * @param {string} str - The raw command/arg/env value
  * @param {object} secrets - Values from the overlay .env
  * @param {object} [overrides] - Session env override; beats both ambient sources
+ * @param {object} [options]
+ * @param {object} [options.env] - The environment asked after the secrets (default: process.env)
  * @returns {string} The resolved string; a placeholder with no value and no default stays literal
  */
-function interpolate(str, secrets, overrides = {}) {
+function interpolate(str, secrets, overrides = {}, { env = process.env } = {}) {
   return String(str).replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g, (whole, name, fallback) => {
     if (RESERVED[name] !== undefined) return RESERVED[name];
     if (overrides[name] !== undefined) return overrides[name];
     if (secrets[name] !== undefined) return secrets[name];
-    if (process.env[name] !== undefined) return process.env[name];
+    if (env[name] !== undefined) return env[name];
     // A default IS a value — nothing is missing, so nothing is warned about.
     if (fallback !== undefined) return fallback;
-    log('warn', `No value for placeholder ${whole} (expected in ${envFile()} or the environment); leaving literal`);
+    log('warn', `No value for placeholder ${whole} (expected in ${envFile({ env })} or the environment); leaving literal`);
     return whole;
   });
 }
@@ -93,25 +89,23 @@ function resolveBin(cmd) {
 
 /**
  * Resolve an upstream's spawn shape. Re-reads .env on every call so a rotated
- * token is picked up without a router restart (spawns are rare, the read is
- * trivial).
+ * token is picked up without a router restart.
  *
- * A session env override (`router__enable_upstream {env}`) feeds the same
- * placeholder resolution, ahead of .env and process.env: the override is what
- * the caller asked THIS child to run with, so a `${OMEGA_CDP_PORT:-9222}` in
- * the spawn shape has to see it — the values are baked here now, not expanded
- * later by a child shell.
+ * A session env override (`router__enable_upstream {env}`) has to be passed in:
+ * the values are baked here, never expanded later by a child shell.
  *
  * @param {object} upstream - A registry entry (`command`, `args`, `env`)
  * @param {object} [overrideEnv] - Session env override for placeholder resolution
+ * @param {object} [options] - `env`, which names the .env file and is asked after it (default: process.env)
  * @returns {{command: string, args: string[], env: object}} Interpolated spawn shape
  */
-function resolveSpawn(upstream, overrideEnv = {}) {
-  const secrets = loadEnvFile();
+function resolveSpawn(upstream, overrideEnv = {}, { env } = {}) {
+  const secrets = loadEnvFile(undefined, { env });
+  const fill = (value) => interpolate(value, secrets, overrideEnv, { env });
   return {
-    command: resolveBin(interpolate(upstream.command, secrets, overrideEnv)),
-    args: (upstream.args || []).map((arg) => interpolate(arg, secrets, overrideEnv)),
-    env: Object.fromEntries(Object.entries(upstream.env || {}).map(([key, value]) => [key, interpolate(value, secrets, overrideEnv)])),
+    command: resolveBin(fill(upstream.command)),
+    args: (upstream.args || []).map(fill),
+    env: Object.fromEntries(Object.entries(upstream.env || {}).map(([key, value]) => [key, fill(value)])),
   };
 }
 

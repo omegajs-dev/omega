@@ -71,8 +71,11 @@ function install() {
   return globalThis[MARKER];
 }
 
-/** Install the trap on a plain run: an extended or lane run exists to reach real services. */
-function installForPlainRun(env = process.env) {
+/**
+ * Install the trap on a plain run: an extended or lane run exists to reach real services.
+ * `env` is the env object the run's mode is read from (default `process.env`).
+ */
+function installForPlainRun({ env = process.env } = {}) {
   if (!env.TEST_EXTENDED_MODE && !env[LANE_ENV]) install();
 }
 

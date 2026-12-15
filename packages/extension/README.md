@@ -61,7 +61,7 @@ npx omega test --filter=storage  # only the cases whose name holds the text
 npx omega test --extended        # also run extended suites against REAL external services (Firebase, etc.)
 ```
 
-Tests run against the **real** harness: a real MV3 service worker, a real Chromium tab, the real packaged extension. **Never mock** (`chrome`, `omega`, contexts are all real); only pure, I/O-free functions are called directly. Real external APIs are gated behind **extended mode**: `--extended` or the shared, unprefixed `TEST_EXTENDED_MODE=true` env var (skipped in-source otherwise, never mocked).
+Tests run against the **real** harness: a real MV3 service worker, a real Chromium tab, the real packaged extension. **Never mock** (`chrome`, `omega`, contexts are all real); only pure, I/O-free functions are called directly. A normal run never calls a real external service: the case gives its answer, or skips. `--extended` (or the shared, unprefixed `TEST_EXTENDED_MODE=true` env var) calls the real one ([Allowed stand-ins](../../docs/shared/testing.md#allowed-stand-ins)).
 
 All CLI output also lands in `logs/` (ANSI-stripped, truncated each run) — `test.log` from `npx omega test`, `dev.log` from `npm start`, `build.log` from `npm run build`. Details: [docs/extension/logging.md](../../docs/extension/logging.md).
 
@@ -121,15 +121,15 @@ Upload the `.zip` files under `packaged/<browser>/` to each browser's extension 
 OMEGA_IS_PUBLISH=true npm run build
 ```
 
-Each store's own listing ID is public, so it lives in `config/omega.json5`
-beside that listing's url:
+- Each store's own listing ID is public, so it lives in `config/omega.json5` beside that listing's url.
+- Chrome also needs your publisher ID, which is public too: find it under Publisher > Settings in the [Developer Dashboard](https://chrome.google.com/webstore/devconsole).
 
 ```json5
 targets: {
   extension: {
     type: 'extension',
     listings: {
-      chrome:  { id: '...' },
+      chrome:  { id: '...', publisher: '...' },
       firefox: { id: 'extension@yourbrand.com' },
       edge:    { id: '...' },
     },

@@ -1,36 +1,11 @@
-// The signing box's OWN configuration: `<runner home>\.env`.
+// The signing box's OWN configuration, `<runner home>\.env` (docs/desktop/runner.md
+// § Environment variables). The runner is a MACHINE, not a brand, so no brand's `.env` ever
+// holds the box's PIN.
 //
-// The Windows signing runner is a MACHINE, not a brand: the EV token, its PIN,
-// the signtool path, the GitHub token that registers the runner and the orgs it
-// serves all belong to the box. They live in one file beside the install —
-// `%LOCALAPPDATA%\omega-runner\.env` — which `omega runner` and `omega
-// sign-windows` read from whatever directory they run in: this monorepo, a
-// consumer brand, a bare `npm i -g @omega.js/desktop`. No brand's `.env` ever
-// holds the box's PIN ([#337](https://github.com/Omega-JS-Stack/omega/issues/337)).
-//
-// Precedence: a value the shell already carries, or a CI job delivers, WINS over
-// the file (an empty delivered value counts as absent, the same rule
-// sanitize-signing-env applies). The file survives `runner uninstall`: it is
-// configuration, not install state.
-//
-// A required key that is still missing is asked for — in an interactive
-// terminal, through the one prompt wrapper every OMEGA package uses — and the
-// answer is written back to the file. Off a TTY, or when the answer is empty,
-// the command REFUSES, naming the file and the keys: a runner never boots half
-// configured.
-//
-// `install` and `config` run the SAME walk: every key of both scopes, in
-// schema order, each question DEFAULTING to the current value — the file's,
-// else what the shell or CI delivered, else the key's suggestion. A shell
-// value never skips a question (that is how Ian's box registered against an
-// exported org list it was never shown, 2026-09-04). A secret never echoes:
-// an empty answer keeps what is saved.
-//
-// The orgs are the one answer nobody types from memory, so they are PICKED:
-// a checkbox of every org the token administers, ticked to what this box
-// already answered — the saved list, else the orgs it registered, else
-// NOTHING. A token that administers 35 orgs must never register 35 runners
-// on one Enter.
+// A value the shell or a CI job delivers WINS over the file, and an empty one counts as
+// absent. A required key still missing is asked for in a terminal; off a TTY the command
+// REFUSES, so a runner never boots half configured. In the `install` and `config` walk a
+// shell value never skips its question: the operator must see what the box will use.
 
 const fs   = require('fs');
 const os   = require('os');
@@ -43,14 +18,23 @@ const { isInside } = require('@omega.js/devkit/typed-path');
 
 // Runner files live under %LOCALAPPDATA%\omega-runner — a per-user path that
 // doesn't need admin to read/write. Set OMEGA_RUNNER_HOME to override.
-function defaultRunnerHome(platform, env) {
-  platform = platform || process.platform;
-  env      = env || process.env;
-  if (platform === 'win32') {
+function defaultRunnerHome({ env = process.env } = {}) {
+  if (process.platform === 'win32') {
     const localAppData = env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
     return path.join(localAppData, 'omega-runner');
   }
   return path.join(process.cwd(), '.gh-runners');
+}
+
+// The home an env NAMES. The process's own comes second, so a hand-built env that names
+// none keeps a test run in its scratch, never skipping past it to the box's real home.
+function namedRunnerHome({ env }) {
+  return env.OMEGA_RUNNER_HOME || process.env.OMEGA_RUNNER_HOME || null;
+}
+
+// The ONE answer to which home a box command acts on: the named one, else the default.
+function resolveRunnerHome({ env = process.env } = {}) {
+  return namedRunnerHome({ env }) || defaultRunnerHome({ env });
 }
 
 function runnerEnvFile(home) {
@@ -109,7 +93,7 @@ const RUNNER_ENV_SCHEMA = [
     scope:    'signing',
     prompt:   'Full path to signtool.exe',
     comment:  'Full path to signtool.exe (Windows SDK / VS Build Tools).',
-    suggest:  () => detectSigntool(),
+    suggest:  ({ env }) => detectSigntool({ env }),
   },
   {
     key:      'WIN_TIMESTAMP_URL',
@@ -159,8 +143,7 @@ function sameRunnerOrgs(a, b) {
 
 // The newest signtool.exe the Windows SDK installed, or null. Only a SUGGESTION
 // for the prompt — the file names the one the box uses.
-function detectSigntool(env) {
-  env = env || process.env;
+function detectSigntool({ env = process.env } = {}) {
   if (process.platform !== 'win32') return null;
   const root = path.join(env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Windows Kits', '10', 'bin');
   let versions;
@@ -188,8 +171,8 @@ function detectSigntool(env) {
 // does not already carry a value for, and only non-empty values from the file.
 // Returns what happened, so callers can say which file was read and what it set.
 function loadRunnerEnv(options) {
-  const { home, env = process.env, platform } = options || {};
-  const root = home || env.OMEGA_RUNNER_HOME || defaultRunnerHome(platform, env);
+  const { home, env = process.env } = options || {};
+  const root = home || resolveRunnerHome({ env });
   const file = runnerEnvFile(root);
 
   let raw;
@@ -236,12 +219,9 @@ function isTestRun() {
   return isTesting();
 }
 
-// A home a test is allowed to act on: a `.temp` directory (the desktop suites'
-// per-run scratch) or one under the OS temp dir (`mkdtemp`, what most cases use).
-// Neither can ever be `%LOCALAPPDATA%\omega-runner`.
-//
-// A path rule, not a home rule: `assertTestSafeRunnerHome` asks it about the
-// Startup folder too, and the same two shapes are the safe answer there.
+// A path a test may act on: one under a `.temp` directory or under the OS temp dir, neither
+// of which can ever be the box's real home. `assertTestSafeRunnerHome` asks it about the
+// Startup folder too.
 function isScratchRunnerHome(home) {
   const resolved = path.resolve(String(home || ''));
   if (resolved.split(path.sep).includes('.temp')) return true;
@@ -256,10 +236,9 @@ function isTestSafeRunnerHome(home) {
   return !isTestRun() || isScratchRunnerHome(home);
 }
 
-// The runner home a box log sits in: the override, else the Windows default; none off Windows.
-function boxRunnerHome(env, platform) {
-  if (env.OMEGA_RUNNER_HOME) return env.OMEGA_RUNNER_HOME;
-  return platform === 'win32' ? defaultRunnerHome(platform, env) : null;
+// The runner home a box log sits in: resolveRunnerHome's, but none off Windows unless one is named.
+function boxRunnerHome({ env }) {
+  return process.platform === 'win32' ? resolveRunnerHome({ env }) : namedRunnerHome({ env });
 }
 
 // realpath so /var/folders/… and its /private/var/… twin (macOS) compare equal;
@@ -326,18 +305,10 @@ function writeRunnerEnvValues(home, values, command) {
   return file;
 }
 
-// ─── the runner's private HOME (#807) ───────────────────────────────────────────
-//
-// `actions/checkout` copies `path.join(process.env.HOME || os.homedir(),
-// '.gitconfig')` into the temporary HOME it runs git under, with `@actions/io`,
-// which recreates a SYMLINK source as a Windows JUNCTION. A junction to a FILE
-// is invalid, so on a box whose `~/.gitconfig` is a symlink (dotfiles, and it
-// must stay one) the copied file is unreadable and every git call in the job
-// dies on "unknown error occurred while reading the configuration files".
-//
-// HOME wins in that lookup, so the runner is given a home of its OWN, inside
-// RUNNER_HOME, holding a real `.gitconfig`. Nothing outside RUNNER_HOME is
-// touched and the user's dotfiles symlink is left exactly as it is.
+// ─── the runner's private HOME ──────────────────────────────────────────────────
+// `actions/checkout` copies `$HOME\.gitconfig`, and recreates a SYMLINK source as a Windows
+// junction, invalid for a file: every git call in the job then dies on "unknown error
+// occurred while reading the configuration files". So the runner's HOME holds a real one.
 function runnerPrivateHome(home) {
   return path.join(home, 'home');
 }
@@ -370,16 +341,10 @@ function ensureRunnerPrivateHome(home, options) {
   return { home: root, file, written: false };
 }
 
-// The runner's OWN environment file, `<runner dir>\.env`: the file GitHub
-// documents for proxy settings, one `KEY=value` per line, which the listener
-// reads at startup and applies to every job it runs. One write therefore
-// reaches the detached spawn and the Startup shortcut alike.
-//
-// The value is written BARE, not in the double-quoted form the box's own `.env`
-// uses: the listener takes the rest of the line verbatim, so quotes would end
-// up inside the value. An existing `KEY=` line is rewritten in place and every
-// other line survives, in the endings the file already uses (LF for a new one),
-// so running it twice is running it once.
+// The runner's OWN environment file, `<runner dir>\.env`, which the listener reads at startup
+// and applies to every job. The value is written BARE, unlike the box's own `.env`: the
+// listener takes the rest of the line verbatim, so quotes would end up inside the value. An
+// existing `KEY=` line is rewritten in place and every other line survives.
 function ensureRunnerDirEnv(runnerDir, values) {
   const file = path.join(runnerDir, ENV_FILE);
 
@@ -392,11 +357,9 @@ function ensureRunnerDirEnv(runnerDir, values) {
 
   const newline = raw.includes('\r\n') ? '\r\n' : '\n';
   const seen = new Set();
-  // The file's REAL lines. An empty file has none at all (splitting one yields
-  // a single empty string, which would push the first key onto a second line),
-  // and a written file ends with a newline, whose trailing empty element an
-  // append would land below: a blank line before the new key, one more on
-  // every rewrite. The terminator is put back by the write below.
+  // The file's REAL lines: splitting leaves an empty last element (and one for an empty
+  // file), and a key appended below it would gain a blank line on every rewrite. The write
+  // below puts the terminator back.
   const lines = raw === '' ? [] : raw.split(/\r?\n/);
   if (lines[lines.length - 1] === '') lines.pop();
 
@@ -416,8 +379,7 @@ function ensureRunnerDirEnv(runnerDir, values) {
 }
 
 // Which of the box's keys currently carry a value — names only, never values.
-function runnerEnvReport(env) {
-  env = env || process.env;
+function runnerEnvReport({ env = process.env } = {}) {
   return RUNNER_ENV_SCHEMA.map(({ key, required, scope }) => ({ key, required, scope, set: !isBlank(env[key]) }));
 }
 
@@ -431,17 +393,10 @@ function missingKeysError(keys, file, isTTY) {
   );
 }
 
-// Make sure every required key of `scopes` has a value, asking for the missing
-// ones in an interactive terminal and writing the answers to the file. Throws
-// — naming the file and the keys — when any is still missing afterwards, so no
-// caller ever runs half configured.
-//
-// This is the step for the commands that only need the box to WORK — `start`,
-// `register-org`, `sign-windows`. The commands that CONFIGURE it (`install`,
-// `config`) run reconfigureRunnerEnv below, which asks for everything.
-//
-// `prompt` and `interactive` are injected by the tests; the real ones are the
-// devkit prompt wrapper (input / password) and its TTY check.
+// Make sure every required key of `scopes` has a value: the missing ones are asked for in a
+// terminal and written to the file, and it throws naming the file and the keys when any is
+// still missing. For the commands that only need the box to WORK; `install` and `config` ask
+// for everything (reconfigureRunnerEnv). `prompt` and `interactive` are test seams.
 async function ensureRunnerConfig(options) {
   const {
     home,
@@ -452,7 +407,7 @@ async function ensureRunnerConfig(options) {
     prompt,
     command,
   } = options || {};
-  const root = home || env.OMEGA_RUNNER_HOME || defaultRunnerHome(undefined, env);
+  const root = home || resolveRunnerHome({ env });
   const file = runnerEnvFile(root);
 
   if (ensureRunnerEnvFile(root, command) && logger) {
@@ -464,7 +419,7 @@ async function ensureRunnerConfig(options) {
   const missing = () => wanted.filter((e) => e.required && isBlank(env[e.key]));
 
   const prompts = prompt || require('@omega.js/devkit/prompt');
-  const isTTY   = interactive === undefined ? prompts.isInteractive() : interactive;
+  const isTTY   = interactive === undefined ? prompts.isInteractive({ env }) : interactive;
   const asked   = [];
 
   if (isTTY && missing().length > 0) {
@@ -472,12 +427,12 @@ async function ensureRunnerConfig(options) {
     const answers = {};
     for (const entry of wanted) {
       if (!entry.required || !isBlank(env[entry.key])) continue;
-      const suggestion = entry.suggest ? entry.suggest() : undefined;
-      const message    = `${entry.key} — ${entry.prompt}:`;
+      const suggestion = entry.suggest ? entry.suggest({ env }) : undefined;
+      const message    = `${entry.key} - ${entry.prompt}:`;
       const validate   = (v) => (isBlank(v) ? `${entry.key} is required` : true);
       const answer = entry.secret
-        ? await prompts.password({ message, mask: '*', validate })
-        : await prompts.input({ message, default: suggestion || undefined, validate });
+        ? await prompts.password({ message, mask: '*', validate, env })
+        : await prompts.input({ message, default: suggestion || undefined, validate, env });
       const value = String(answer || '').trim();
       if (isBlank(value)) continue;
       answers[entry.key] = value;
@@ -493,16 +448,12 @@ async function ensureRunnerConfig(options) {
   return { file, asked };
 }
 
-// The orgs question itself: a checkbox of every org the token administers,
-// ticked to what this box already answered — the saved list, else the orgs it
-// registered, else nothing. Nothing ticked by default is the point: a token
-// that administers 35 orgs would otherwise register 35 runners on one Enter.
-// Zero chosen is still refused — a runner registered against no org signs
-// nothing. A token that administers nothing gets one warn line and no
-// question. Returns `{ admin, chosen }` — the walk the caller can reuse, and
-// the picked orgs (null when nothing was asked).
+// The orgs question: a checkbox of every org the token administers, ticked to what this box
+// already answered and else NOTHING, or a token with 35 orgs registers 35 runners on one
+// Enter. Zero chosen is refused. Returns `{ admin, chosen }`: every org listed, for the
+// caller to reuse, and the picked ones (null when nothing was asked).
 async function askRunnerOrgs(options) {
-  const { current = [], prompts, logger, discoverOrgs } = options || {};
+  const { current = [], prompts, logger, discoverOrgs, env } = options || {};
   // Asking without a way to LIST them is a wiring bug, never a runtime case:
   // the octokit call lives in runner.js, so every asking caller passes it in.
   if (typeof discoverOrgs !== 'function') {
@@ -525,7 +476,8 @@ async function askRunnerOrgs(options) {
   }
 
   const chosen = await prompts.checkbox({
-    message: 'OMEGA_RUNNER_ORGS — which orgs does this box sign for? (space toggles, Enter confirms)',
+    env,
+    message: 'OMEGA_RUNNER_ORGS - which orgs does this box sign for? (space toggles, Enter confirms)',
     // Alphabetical, case-insensitively: GitHub returns membership order, which
     // is no order at all when scanning 35 names for the three you want.
     choices: [...admin]
@@ -538,19 +490,10 @@ async function askRunnerOrgs(options) {
   return { admin, chosen };
 }
 
-// The walk `install` and `config` share: the whole file, asked. Every key of
-// both scopes in schema order, each question defaulting to the CURRENT value —
-// the file's, else what the shell or CI delivered, else the key's suggestion —
-// then the orgs checkbox. An empty answer KEEPS that current value (which is
-// how a saved secret survives a walk it never echoes, and how a shell-only
-// value gets written into the file); every key the walk ends with a value for
-// is written, kept or typed, and it is written before the orgs question, which
-// can refuse.
-//
-// Off a TTY nothing can be asked: `config` exists only to ask, so it says so
-// (`requireTerminal`); install's walk falls back to the same required-key
-// check every other command makes, so a CI box that carries its values in the
-// shell still installs.
+// The walk `install` and `config` share: every key asked, defaulting to the file's value,
+// else the shell's, else the suggestion; then the orgs. An empty answer KEEPS the current
+// value, which is how a saved secret survives a walk that never echoes it. Off a TTY
+// `config` refuses (`requireTerminal`) and `install` only checks the required keys.
 async function reconfigureRunnerEnv(options) {
   const {
     home,
@@ -563,7 +506,7 @@ async function reconfigureRunnerEnv(options) {
     requireTerminal = false,
     command,
   } = options || {};
-  const root = home || env.OMEGA_RUNNER_HOME || defaultRunnerHome(undefined, env);
+  const root = home || resolveRunnerHome({ env });
   const file = runnerEnvFile(root);
 
   if (ensureRunnerEnvFile(root, command) && logger) {
@@ -573,7 +516,7 @@ async function reconfigureRunnerEnv(options) {
   const saved = readRunnerEnvValues(root);
 
   const prompts = prompt || require('@omega.js/devkit/prompt');
-  const isTTY   = interactive === undefined ? prompts.isInteractive() : interactive;
+  const isTTY   = interactive === undefined ? prompts.isInteractive({ env }) : interactive;
 
   if (!isTTY) {
     if (requireTerminal) {
@@ -601,8 +544,8 @@ async function reconfigureRunnerEnv(options) {
     const current  = currentOf(entry);
     const validate = (v) => (current || !entry.required || !isBlank(v) ? true : `${entry.key} is required`);
     const answer   = entry.secret
-      ? await prompts.password({ message: `${entry.key} — ${entry.prompt}${current ? ' (Enter keeps the current value)' : ''}:`, mask: '*', validate })
-      : await prompts.input({ message: `${entry.key} — ${entry.prompt}:`, default: current || (entry.suggest ? entry.suggest() || undefined : undefined), validate });
+      ? await prompts.password({ message: `${entry.key} - ${entry.prompt}${current ? ' (Enter keeps the current value)' : ''}:`, mask: '*', validate, env })
+      : await prompts.input({ message: `${entry.key} - ${entry.prompt}:`, default: current || (entry.suggest ? entry.suggest({ env }) || undefined : undefined), validate, env });
     let value = String(answer || '').trim();
 
     // Enter KEEPS the current value — which is the answer, so it takes the same
@@ -620,13 +563,9 @@ async function reconfigureRunnerEnv(options) {
     answers[entry.key] = value;
   }
 
-  // Save EVERY answer, the kept ones included, BEFORE anything that can refuse —
-  // the required-key check right below, and the orgs question after it (nothing
-  // ticked, a token that cannot list, a Ctrl-C). A refusal must never cost the
-  // operator the keys they just typed. Writing the kept values too is what
-  // brings a file the pre-quoting code wrote up to the rule: the writer
-  // serializes `KEY="value"` and is idempotent, so a walk of Enters rewrites
-  // every line quoted without changing one value.
+  // Save EVERY answer BEFORE anything that can refuse (the required-key check below, the orgs
+  // question after it): a refusal must never cost the operator the keys they just typed. The
+  // kept values are written too, so an unquoted line in an older file comes out quoted.
   if (Object.keys(answers).length > 0) writeRunnerEnvValues(root, answers, command);
   if (empty.length > 0) throw missingKeysError(empty, file, true);
 
@@ -636,6 +575,7 @@ async function reconfigureRunnerEnv(options) {
     prompts,
     logger,
     discoverOrgs,
+    env,
   });
   if (chosen) {
     const value = chosen.join(',');
@@ -651,6 +591,7 @@ async function reconfigureRunnerEnv(options) {
 
 module.exports = {
   defaultRunnerHome,
+  resolveRunnerHome,
   runnerEnvFile,
   runnerLogFile,
   isTestRun,

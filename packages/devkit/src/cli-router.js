@@ -1,21 +1,10 @@
-// createCliRouter(config) — the shared OMEGA framework CLI dispatcher.
-//
-// Every framework bin parses argv (src/argv.js) and hands the result to a Main class
-// whose process() resolves a command name and runs commands/<name>.js from the
-// framework's dist; this is the single implementation. @omega.js/backend's CLI is a different
-// design (colon-style utility commands dispatching stateful command classes)
-// and does not use this.
-//
-// Resolution order:
-//   1. Positional command (`mgr build`) — matched against command names and
-//      their aliases; unknown names pass through as-is (missing file = error).
-//   2. Flag-style alias (`mgr --build`, `mgr -b`) — first alias-table hit wins.
-//   3. The default command (OMEGA convention: help — `setup` is retired,
-//      #675, and every verb runs its own local scaffold).
-//
-// dotenv loading and any process-env fixups (e.g. desktop's ELECTRON_RUN_AS_NODE
-// strip) stay in the framework's cli.js/bin — they're framework concerns, not
-// dispatch.
+// createCliRouter(config): the shared OMEGA framework CLI dispatcher, which runs
+// commands/<name>.js from the framework's dist. @omega.js/backend's CLI is a
+// different design and does not use this.
+// Resolution order: the help flags, a positional command or alias, a flag-style
+// alias (first table hit wins), then the default command.
+// dotenv loading and process-env fixups (desktop's ELECTRON_RUN_AS_NODE strip)
+// stay in the framework's cli.js or bin.
 
 const path = require('path');
 const jetpack = require('fs-jetpack');
@@ -45,11 +34,9 @@ function createCliRouter(config) {
 
   // Resolve command name from positional args or flag-style aliases
   function resolveCommand(options) {
-    // `--help`/`-h` route to the built-in help FIRST — before positionals, so
-    // `omega deploy --help` prints help instead of RUNNING deploy, and never
-    // the default command (the old fallthrough ran setup/manage on a help
-    // request). No parse may claim `--help` for itself: the flag has to reach
-    // the router.
+    // `--help`/`-h` route to help BEFORE positionals, so `omega deploy --help`
+    // prints help instead of RUNNING deploy. No parse may claim `--help` for
+    // itself: the flag has to reach the router.
     if (options.help || options.h) {
       return 'help';
     }

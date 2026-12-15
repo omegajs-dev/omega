@@ -32,11 +32,10 @@ export const state = {
 // Build the complete bindings state from minimal state
 // Returns a fresh object every time -- no mutation of shared references
 export function buildBindingsState() {
-  // Only the cadences checkout SELLS renew (#282). A one-time buy arrives as
-  // `frequency=once`, which reading `!!state.frequency` called a subscription:
-  // every one-time receipt got the subscription sentence with its cycle slots
-  // empty, because `once` is not a cadence and the map below has no row for it.
-  // The same list decides what verify.js can poll the account for (#232).
+  // Only the cadences checkout SELLS renew. Never read `!!state.frequency`: a
+  // one-time buy arrives as `frequency=once`, so it would get the subscription
+  // sentence with its cycle slots empty. The same list decides what verify.js can
+  // poll the account for.
   const isSubscription = FREQUENCIES.includes(state.frequency);
   const isOneTime = state.frequency === ONE_TIME_FREQUENCY;
 

@@ -8,7 +8,7 @@ require('../../../../dist/vendor/devkit/test/temp-home.js');
 const path = require('path');
 const fs   = require('fs');
 const assert = require('node:assert/strict');
-const { describe, test, steps, mkTmp, captureConsole, assertStubsLoaded } = require('@omega.js/extension/test');
+const { describe, test, steps, ownEnv, mkTmp, captureConsole, assertStubsLoaded } = require('@omega.js/extension/test');
 
 const deployPath = path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands', 'deploy.js');
 
@@ -22,7 +22,7 @@ const brandVersion = require('../../../../dist/vendor/devkit/brand-version.js');
 const ensureTargetLib = require('../../../../dist/commands/lib/ensure-target.js');
 const deployPrecheckLib = require('../../../../dist/commands/lib/deploy-precheck.js');
 const attachLogFile = require('../../../../dist/vendor/devkit/attach-log-file.js');
-const { withoutCI } = require('../../../../dist/vendor/devkit/test/without-ci.js');
+const { CI_FLAGS } = require('../../../../dist/vendor/devkit/ci.js');
 
 /**
  * Swap exports for stubs, run, and swap them back. The verb DESTRUCTURES its
@@ -77,7 +77,8 @@ function dispatched(args) {
 }
 
 // A brand monorepo with one extension target: config/omega.json5 at the root,
-// the target under targets/, which is what the config walk looks for.
+// the target under targets/, which is what the config walk looks for. Answers
+// the target's folder.
 function stageBrand(config) {
   const brandRoot = mkTmp('extension-brand-');
   const targetDir = path.join(brandRoot, 'targets', 'extension');
@@ -87,7 +88,7 @@ function stageBrand(config) {
   // A target is a package: the gulp tasks the verb loads read this one's
   // manifest as they load.
   fs.writeFileSync(path.join(targetDir, 'package.json'), JSON.stringify({ name: 'acme-extension', version: '0.0.0', private: true }));
-  return { brandRoot, targetDir };
+  return targetDir;
 }
 
 /**
@@ -133,7 +134,7 @@ describe('deploy: the CI dispatch address comes from config', () => {
   const step = steps();
 
   test('the dispatch gets the helper\'s address: the CONFIG\'s repo and the COMPOSED workflow', step(async () => {
-    const { brandRoot, targetDir } = stageBrand({
+    const targetDir = stageBrand({
       brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' },
       repo: { provider: 'github', owner: 'Acme-Org' },
       targets: { extension: { type: 'extension' } },
@@ -147,22 +148,18 @@ describe('deploy: the CI dispatch address comes from config', () => {
       follower: { followRun: async () => ({ run: {}, conclusion: 'success' }) },
     });
 
-    try {
-      await inTarget(targetDir, () => withStubs(stubs, (deploy) => deploy({})));
+    await inTarget(targetDir, () => withStubs(stubs, (deploy) => deploy({})));
 
-      // The one devkit helper answers both halves: the repo is the derived
-      // `<brand.id>-omega` default (the config declares an owner and no repo of
-      // its own), and the workflow is the per-target name the brand root's
-      // scaffold composed.
-      assert.strictEqual(sent.length, 1);
-      assert.deepStrictEqual({ owner: sent[0].owner, repo: sent[0].repo, workflow: sent[0].workflow }, { owner: 'Acme-Org', repo: 'acme-omega', workflow: 'extension-publish.yml' });
-    } finally {
-      fs.rmSync(brandRoot, { recursive: true, force: true });
-    }
+    // The one devkit helper answers both halves: the repo is the derived
+    // `<brand.id>-omega` default (the config declares an owner and no repo of
+    // its own), and the workflow is the per-target name the brand root's
+    // scaffold composed.
+    assert.strictEqual(sent.length, 1);
+    assert.deepStrictEqual({ owner: sent[0].owner, repo: sent[0].repo, workflow: sent[0].workflow }, { owner: 'Acme-Org', repo: 'acme-omega', workflow: 'extension-publish.yml' });
   }));
 
   test('dispatch address: a config that names no repo REFUSES instead of dispatching somewhere', step(async () => {
-    const { brandRoot, targetDir } = stageBrand({
+    const targetDir = stageBrand({
       brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' },
       targets: { extension: { type: 'extension' } },
     });
@@ -175,23 +172,19 @@ describe('deploy: the CI dispatch address comes from config', () => {
       follower: { followRun: async () => ({ run: {}, conclusion: 'success' }) },
     });
 
-    try {
-      let thrown = null;
-      await inTarget(targetDir, () => withStubs(stubs, (deploy) => deploy({})))
-        .catch((error) => { thrown = error; });
+    let thrown = null;
+    await inTarget(targetDir, () => withStubs(stubs, (deploy) => deploy({})))
+      .catch((error) => { thrown = error; });
 
-      assert.match(thrown && thrown.message, /brand repo to dispatch on/);
-      assert.strictEqual(sent.length, 0);
-    } finally {
-      fs.rmSync(brandRoot, { recursive: true, force: true });
-    }
+    assert.match(thrown && thrown.message, /brand repo to dispatch on/);
+    assert.strictEqual(sent.length, 0);
   }));
 
   // The brand root pushes the snapshot ONCE and hands every target of the run
   // the sha, so this verb dispatches against it and pushes nothing. The flag
   // is the root's word to the verb, never typed.
   test('--snapshot=<sha> reaches the executor as the run\'s snapshot', step(async (t) => {
-    const { brandRoot, targetDir } = stageBrand({
+    const targetDir = stageBrand({
       brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' },
       repo: { provider: 'github', owner: 'Acme-Org' },
       targets: { extension: { type: 'extension' } },
@@ -212,28 +205,24 @@ describe('deploy: the CI dispatch address comes from config', () => {
     });
     const lines = captureConsole(t, ['log']);
 
-    try {
-      await inTarget(targetDir, () => withStubs(stubs, (deploy) => deploy({ snapshot: 'abc1234567890' })));
+    await inTarget(targetDir, () => withStubs(stubs, (deploy) => deploy({ snapshot: 'abc1234567890' })));
 
-      assert.strictEqual(sent.length, 1);
-      assert.strictEqual(sent[0].snapshot, 'abc1234567890');
+    assert.strictEqual(sent.length, 1);
+    assert.strictEqual(sent[0].snapshot, 'abc1234567890');
 
-      // And the sha the executor answers with is what the run is BOTH
-      // labelled with and held to: the dispatch line names it, and
-      // the follower refuses a run whose head is anything else.
-      const said = lines.join('\n');
-      assert.ok(said.includes('Dispatched extension-publish.yml (snapshot lane, ref omega-deploy @ abc1234)'), `expected ${JSON.stringify(said)} to include ${JSON.stringify('Dispatched extension-publish.yml (snapshot lane, ref omega-deploy @ abc1234)')}`);
-      assert.strictEqual(followed.length, 1);
-      assert.strictEqual(followed[0].headSha, 'abc1234567890');
-    } finally {
-      fs.rmSync(brandRoot, { recursive: true, force: true });
-    }
+    // And the sha the executor answers with is what the run is BOTH
+    // labelled with and held to: the dispatch line names it, and
+    // the follower refuses a run whose head is anything else.
+    const said = lines.join('\n');
+    assert.ok(said.includes('Dispatched extension-publish.yml (snapshot lane, ref omega-deploy @ abc1234)'), `expected ${JSON.stringify(said)} to include ${JSON.stringify('Dispatched extension-publish.yml (snapshot lane, ref omega-deploy @ abc1234)')}`);
+    assert.strictEqual(followed.length, 1);
+    assert.strictEqual(followed[0].headSha, 'abc1234567890');
   }));
 
   // The dispatch is not the verb's answer: the verb follows the run, so a run
   // that goes red minutes later fails the deploy.
   test('a dispatched deploy FOLLOWS its run, and a red run fails the verb', step(async () => {
-    const { brandRoot, targetDir } = stageBrand({
+    const targetDir = stageBrand({
       brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' },
       repo: { provider: 'github', owner: 'Acme-Org' },
       targets: { extension: { type: 'extension' } },
@@ -247,28 +236,24 @@ describe('deploy: the CI dispatch address comes from config', () => {
     };
     const stubs = stubsFor({ dispatch: async (args) => dispatched(args), follower });
 
-    try {
-      // The tee declines under a runner; this case reads logs/deploy.log on every machine.
-      await inTarget(targetDir, () => withStubs(stubs, (deploy) => withoutCI(() => deploy({}))));
+    // The tee declines under a runner; this case reads logs/deploy.log on every machine.
+    await inTarget(targetDir, () => withStubs(stubs, (deploy) => deploy({ env: ownEnv(CI_FLAGS) })));
 
-      assert.strictEqual(followed.length, 1);
-      assert.strictEqual(followed[0].owner, 'Acme-Org');
-      assert.strictEqual(followed[0].repo, 'acme-omega');
-      // The COMPOSED name, the one the dispatch itself named.
-      assert.strictEqual(followed[0].workflow, 'extension-publish.yml');
-      assert.strictEqual(followed[0].token, 'tok');
-      assert.strictEqual(followed[0].since instanceof Date, true);
-      // And the whole verb went to the target's own deploy log.
-      assert.strictEqual(fs.existsSync(path.join(targetDir, 'logs', 'deploy.log')), true);
+    assert.strictEqual(followed.length, 1);
+    assert.strictEqual(followed[0].owner, 'Acme-Org');
+    assert.strictEqual(followed[0].repo, 'acme-omega');
+    // The COMPOSED name, the one the dispatch itself named.
+    assert.strictEqual(followed[0].workflow, 'extension-publish.yml');
+    assert.strictEqual(followed[0].token, 'tok');
+    assert.strictEqual(followed[0].since instanceof Date, true);
+    // And the whole verb went to the target's own deploy log.
+    assert.strictEqual(fs.existsSync(path.join(targetDir, 'logs', 'deploy.log')), true);
 
-      // A follower that throws is the verb throwing: the CLI exits 1.
-      let thrown = null;
-      follower.followRun = async () => { throw new Error('extension-publish.yml concluded failure: https://github.com/x'); };
-      await inTarget(targetDir, () => withStubs(stubs, (deploy) => deploy({})))
-        .catch((error) => { thrown = error; });
-      assert.strictEqual(thrown && thrown.message.includes('concluded failure'), true);
-    } finally {
-      fs.rmSync(brandRoot, { recursive: true, force: true });
-    }
+    // A follower that throws is the verb throwing: the CLI exits 1.
+    let thrown = null;
+    follower.followRun = async () => { throw new Error('extension-publish.yml concluded failure: https://github.com/x'); };
+    await inTarget(targetDir, () => withStubs(stubs, (deploy) => deploy({})))
+      .catch((error) => { thrown = error; });
+    assert.strictEqual(thrown && thrown.message.includes('concluded failure'), true);
   }));
 });

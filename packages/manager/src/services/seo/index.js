@@ -12,7 +12,7 @@
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 
 const { createServiceRunner } = require('../../lib/service-runner.js');
-const ghApi = require('./lib/gh-api.js');
+const { createSeoApi } = require('./lib/gh-api.js');
 const { ghGate } = require('../../lib/gh-gate.js');
 
 module.exports.run = createServiceRunner({
@@ -32,7 +32,7 @@ module.exports.run = createServiceRunner({
     if (!seoApi) {
       const skip = ghGate(context);
       if (skip) return skip;
-      seoApi = ghApi;
+      seoApi = createSeoApi({ env: context.options?.env });
     }
 
     return { seoApi, seoContent: seo.github.content };

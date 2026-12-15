@@ -1,28 +1,11 @@
 /**
- * Custom targets (#603) — the ONE home for a target the framework does not
- * own: a Render API, a worker, a script. It is declared like any other target
- * (`targets.<name>: { type: 'custom' }`), and everything it can DO comes from
- * its own package.json scripts:
+ * Custom targets: what a target the framework does not own IS, its names and
+ * the scripts it declares. Everything it can DO is one of those scripts: no
+ * script, no verb, and nothing is inferred. The run itself has one home for
+ * every target type, `framework-bin.js`'s `resolveTargetRun`.
  *
- *   start · build · test · deploy · clean
- *
- * The manager runs each verb through `npm run <verb>` when the script is
- * there and SKIPS IT LOUDLY when it is not — a verb that quietly did nothing
- * is indistinguishable from one that worked. Nothing is inferred, defaulted,
- * or synthesized: no script, no verb. This module holds only what a custom
- * target IS (its names, its dirs, the scripts it declares); the run itself has
- * one home for every target type, `framework-bin.js`'s `resolveTargetRun`.
- *
- * What a custom target does NOT get is every framework service op — there is
- * no framework to reconcile. Discovery leaves `entry.target` null, so the
- * `filter((entry) => entry.target)` every service already applies skips them
- * by construction; the ONE deliberate exception reads `entry.custom`: the
- * workspace service recognizes the dir (agent docs, settings, the structure
- * check) instead of warning it unmapped. Nothing is composed into its own .env
- * file (#678); it INHERITS the brand keys instead — manage.js loads the env
- * chain into process.env before it spawns anything, so a custom target started
- * by `omega dev`/`omega deploy` has them. A standalone run inside the target
- * dir does not: there is no @omega.js/config in there to walk the cascade.
+ * The contract, and how it inherits the brand's env keys:
+ * docs/manager/index.md § Custom targets.
  */
 const path = require('node:path');
 const jetpack = require('fs-jetpack');

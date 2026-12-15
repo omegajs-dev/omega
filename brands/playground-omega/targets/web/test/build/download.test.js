@@ -3,8 +3,7 @@
  * installer this brand releases, each from the derived releases repo
  * (`<brand.id>-releases`) under its versionless asset name.
  *
- * Reads dist/, which `omega test` builds before it runs this suite (or run
- * `omega build` first when calling node --test directly).
+ * Reads dist/, which `omega test` builds before it runs this suite.
  *
  * Run (from this target): npx omega test test/build/download.test.js
  */

@@ -7,14 +7,13 @@
  * `fa-brands fa-github` renders the mark it names and a bare name renders as the
  * bare class it is, with no `fa-solid` wrapper anywhere in the chrome.
  */
-const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 const jetpack = require('fs-jetpack');
 
 const { buildSite, miniData, MINI } = require('../lib/build.js');
-const { WEB } = require('../lib/web-target.js');
+const { ownSite } = require('../lib/own-site.js');
 
 /** A link carrying a brand mark, and one carrying a bare icon name. */
 const BRAND_LINK = { label: 'GitHub', href: 'https://github.com/minico', icon: 'fa-brands fa-github' };
@@ -27,15 +26,10 @@ const BARE_TOPBAR = { label: 'Bare topbar action', href: '/bare-topbar', icon: '
 
 /**
  * Build the mini site with chrome data that authors both link shapes.
- * @param {import('node:test').TestContext} t - the test context (owns the cleanup)
  * @returns {Promise<Map<string, string>>} url → rendered content
  */
-async function buildChrome(t) {
-  // The fixture copy lives UNDER cwd, the farm gotcha engine.js documents.
-  const root = path.join(WEB, '.omega', `chrome-link-icons-site-${process.pid}`);
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-
-  jetpack.copy(MINI, root, { overwrite: true });
+async function buildChrome() {
+  const root = ownSite(MINI);
   jetpack.write(
     path.join(root, '_includes', 'frontend', 'sections', 'nav.json'),
     JSON.stringify({ logo: { href: '/' }, links: [BRAND_LINK, BARE_LINK], actions: [{ type: 'account' }] }),
@@ -109,8 +103,8 @@ function rail(app) {
 }
 
 describe('chrome-link-icons', () => {
-  test('the nav emits a link icon exactly as authored', async (t) => {
-    const home = (await buildChrome(t)).get('/');
+  test('the nav emits a link icon exactly as authored', async () => {
+    const home = (await buildChrome()).get('/');
     const opens = home.indexOf('<header class="omega-nav"');
     assert.notStrictEqual(opens, -1, 'the marketing nav rendered');
     const nav = home.slice(opens, home.indexOf('</header>', opens));
@@ -121,8 +115,8 @@ describe('chrome-link-icons', () => {
     assert.ok(!nav.includes('fa-solid fa-bolt'), 'the fa-solid wrapper is gone from the nav');
   });
 
-  test('the app sidebar emits a link icon exactly as authored', async (t) => {
-    const sidebar = rail((await buildChrome(t)).get('/app'));
+  test('the app sidebar emits a link icon exactly as authored', async () => {
+    const sidebar = rail((await buildChrome()).get('/app'));
 
     assert.ok(sidebar.includes('fa-brands fa-github'), 'the authored brand classes reach the rail');
     assert.ok(!sidebar.includes('fa-solid fa-github'), 'nothing re-wraps them as solid');
@@ -130,8 +124,8 @@ describe('chrome-link-icons', () => {
     assert.ok(!sidebar.includes('fa-solid fa-bolt'), 'the fa-solid wrapper is gone from the rail');
   });
 
-  test('the app topbar emits an action icon exactly as authored', async (t) => {
-    const app = (await buildChrome(t)).get('/app');
+  test('the app topbar emits an action icon exactly as authored', async () => {
+    const app = (await buildChrome()).get('/app');
     const opens = app.indexOf('<header class="omega-shell__topbar">');
     assert.notStrictEqual(opens, -1, 'the app topbar rendered');
     const topbar = app.slice(opens, app.indexOf('</header>', opens));
@@ -142,8 +136,8 @@ describe('chrome-link-icons', () => {
     assert.ok(!topbar.includes('fa-solid fa-gear'), 'the fa-solid wrapper is gone from the topbar');
   });
 
-  test('the account dropdown emits an item icon exactly as authored', async (t) => {
-    const home = (await buildChrome(t)).get('/');
+  test('the account dropdown emits an item icon exactly as authored', async () => {
+    const home = (await buildChrome()).get('/');
 
     // The account items wear `fa-md me-3`, which no other region on the page uses.
     assert.match(home, /<i class="fa-brands fa-github fa-md me-3"/, 'the authored brand classes reach the account menu');
@@ -151,16 +145,16 @@ describe('chrome-link-icons', () => {
     assert.ok(!home.includes('fa-solid fa-wrench'), 'the fa-solid wrapper is gone from the account menu');
   });
 
-  test('the account section header emits its icon exactly as authored', async (t) => {
-    const proof = (await buildChrome(t)).get('/section-header-proof');
+  test('the account section header emits its icon exactly as authored', async () => {
+    const proof = (await buildChrome()).get('/section-header-proof');
 
     assert.match(proof, /<i class="fa-brands fa-github fa-sm"/, 'the authored brand classes reach the section header');
     assert.match(proof, /<i class="screwdriver fa-sm"/, 'a bare name lands as the bare class it is');
     assert.ok(!proof.includes('fa-solid fa-screwdriver'), 'the fa-solid wrapper is gone from the section header');
   });
 
-  test('the page header emits its title and action icons exactly as authored', async (t) => {
-    const app = (await buildChrome(t)).get('/app');
+  test('the page header emits its title and action icons exactly as authored', async () => {
+    const app = (await buildChrome()).get('/app');
     const opens = app.indexOf('<div class="page-header');
     assert.notStrictEqual(opens, -1, 'the in-card page header rendered');
     const header = app.slice(opens, app.indexOf('<div class="page-content', opens));

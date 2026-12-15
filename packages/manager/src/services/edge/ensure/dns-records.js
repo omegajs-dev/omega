@@ -1,16 +1,11 @@
 /**
- * Ensure DNS records match `edge.providers.cloudflare.dns` plus the platform record set
- * (GitHub Pages, www, email-provider MX/SPF, DMARC; BIMI only when
- * configured — see lib/dns-records-helpers.js).
+ * Ensure DNS records match `edge.providers.cloudflare.dns` plus the platform
+ * record set (lib/dns-records-helpers.js).
  *
- * Subdomain projects only touch records belonging to the subdomain (apex
- * records are owned by the parent brand).
- *
- * The whole SendGrid set is not config at all — this handler asks SendGrid
- * before it diffs: `GET /v3/whitelabel/domains` for the `u<id>.<whitelabel>`
- * host the domain-auth records are built from ([#692]), and
- * `GET /v3/whitelabel/links` for whether `emailurl.<domain>` may be proxied
- * yet ([#646]).
+ * A subdomain project touches only its own records: the apex ones are the parent
+ * brand's. The SendGrid set is not config at all but read live from SendGrid
+ * before the diff, as is whether `emailurl.<domain>` may be proxied yet
+ * (docs/manager/edge.md).
  */
 const chalk = require('chalk').default;
 const { pollWithSpinner } = require('@omega.js/devkit/flows');
@@ -36,7 +31,8 @@ module.exports = async function ensureDnsRecords(context) {
 
   // === DIFF ===
   // Tests inject a fake client via context.sendgridApi
-  const sendgridApi = context.sendgridApi || (process.env.SENDGRID_API_KEY ? new SendGridAPI() : null);
+  const { env = process.env } = options;
+  const sendgridApi = context.sendgridApi || (env.SENDGRID_API_KEY ? new SendGridAPI({ env }) : null);
   const sendgrid = await resolveDomainAuth(context, sendgridApi);
   const { valid: linkBrandingValid, pending: linkBrandingPending } = await resolveLinkBranding(context, sendgridApi, sendgrid);
   const diff = diffRecords({ records, brandConfig, domain, isSubdomainProject, sendgrid, linkBrandingValid });
@@ -143,23 +139,10 @@ module.exports = async function ensureDnsRecords(context) {
 };
 
 /**
- * The `u<id>.<whitelabel>` host every SendGrid domain-auth record is built
- * from, read LIVE off the account.
- *
- * These are SendGrid's OWN observed facts about the domain, not choices a
- * brand makes, so they are referenced at the source instead of copied into
- * config — a `dns.sendgrid` block drifts the moment the account
- * re-authenticates the domain, and nothing ever wrote it back
- * ([#692](https://github.com/Omega-JS-Stack/omega/issues/692)).
- * `GET /v3/whitelabel/domains` answers with the authentication's own record
- * set, whose `mail_cname` points at exactly the host the record builder
- * rebuilds (`u<id>.<whitelabel>.sendgrid.net`).
- *
- * Every no-answer SKIPS the SendGrid records and says why: no key, no
- * authentication for this domain (the campaigns service creates it), an
- * unreachable API, or a host shape this parser does not know. A subdomain
- * project has no SendGrid records to build at all — the apex record set
- * belongs to the parent brand — so it never asks.
+ * The `u<id>.<whitelabel>` host every SendGrid domain-auth record is built from,
+ * read LIVE: a copy in config drifts the moment the account re-authenticates the
+ * domain. Every no-answer SKIPS the SendGrid records and says why, and a
+ * subdomain project has none to build, so it never asks.
  *
  * @param {object} context - The service context
  * @param {object|null} api - The SendGrid client (null without an API key)
@@ -200,36 +183,14 @@ async function resolveDomainAuth({ domain, isSubdomainProject }, api) {
 /**
  * Has SendGrid VALIDATED the branded link host for this brand's domain?
  *
- * SendGrid validates `emailurl.<domain>` by resolving it as a CNAME to
- * sendgrid.net, and a Cloudflare-proxied record answers with the edge's own
- * addresses instead — so proxying it BEFORE validation locks the branding out
- * of ever validating, and every emailed link stays broken. This is the read
- * that keeps the flip in order: grey-cloud until `GET /v3/whitelabel/links`
- * reports `valid: true` for the host
- * ([#646](https://github.com/Omega-JS-Stack/omega/issues/646)).
- *
- * An interactive run WAITS for that answer rather than leaving the flip to a
- * later walk ([#662](https://github.com/Omega-JS-Stack/omega/issues/662)):
- * `pollWithSpinner` re-asks SendGrid until the branding validates and the
- * diff below proxies the CNAME in this same walk. Skipping the wait (or a
- * non-interactive run) keeps the record grey and the rerun message.
- *
- * An unreachable SendGrid answers NO: the unproxied record is the safe half of
- * the pair (a plain-HTTP hop, which is where every brand already is), while a
- * wrong YES is unrecoverable without a hand edit. No API key never reaches
- * here — the domain-auth read skipped the whole set first.
- *
- * NO ENTRY is the one NO that is not pending: the campaigns service creates
- * the branding later in this same walk
- * ([#693](https://github.com/Omega-JS-Stack/omega/issues/693)), so waiting on
- * it here would never end. That case says so and moves on.
+ * An unreachable SendGrid answers NO: an unproxied record is safe, while proxying
+ * BEFORE validation locks the branding out of ever validating. NO ENTRY is never
+ * waited on: the campaigns service creates it later in this same walk.
  *
  * @param {object} context - The service context
  * @param {object|null} api - The SendGrid client (null without an API key)
- * @param {object|null} sendgrid - The live domain-auth values, when there are
- *   SendGrid records to gate at all
- * @returns {Promise<{ valid: boolean, pending: boolean }>} - `pending` is a
- *   live branding that did not validate: the warned reason's condition.
+ * @param {object|null} sendgrid - The live domain-auth values, null with no records to gate
+ * @returns {Promise<{ valid: boolean, pending: boolean }>} - `pending`: a live branding not valid yet
  */
 async function resolveLinkBranding(context, api, sendgrid) {
   const { domain, options = {} } = context;
@@ -245,11 +206,9 @@ async function resolveLinkBranding(context, api, sendgrid) {
 
   const branding = await readBrandedLink(api, host, true);
 
-  // Nothing to WAIT for HERE: the account has no link branding for this host
-  // yet, and the campaigns service creates it LATER IN THIS SAME WALK
-  // ([#693](https://github.com/Omega-JS-Stack/omega/issues/693)) — waiting on
-  // it before that would never end. The record still lands (grey), which is
-  // exactly the state SendGrid validates against.
+  // Nothing to WAIT for HERE: the campaigns service creates the branding LATER
+  // IN THIS SAME WALK, so a wait would never end. The record still lands grey,
+  // the state SendGrid validates against.
   if (branding === null) {
     console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(`CNAME ${host}`)} stays unproxied — SendGrid has no link branding for that host yet. The campaigns service creates and validates it later in this run (when campaigns is enabled for this brand), then flips ${chalk.cyan(`CNAME ${host}`)} to proxied.`);
     return { valid: false, pending: false };
@@ -266,6 +225,7 @@ async function resolveLinkBranding(context, api, sendgrid) {
       intervalMs: 10000,
       message: `Waiting for SendGrid to validate ${host}`,
       indent: '      ',
+      env: options.env,
     });
     valid = result.success;
   }
@@ -278,12 +238,9 @@ async function resolveLinkBranding(context, api, sendgrid) {
 }
 
 /**
- * One read of SendGrid's branded-link list: this host's entry.
- *
- * The caller needs all three answers apart, because only ONE of them is worth
- * waiting on: an entry that exists and is not valid yet is minutes away, while
- * a missing entry arrives from the campaigns service later in the walk, not
- * from any wait here.
+ * One read of SendGrid's branded-link list: this host's entry. The caller needs
+ * the three answers apart, since only an entry that is not valid yet is worth
+ * waiting on.
  *
  * @param {object} api - The SendGrid client
  * @param {string} host - The branded link host (`emailurl.<domain>`)

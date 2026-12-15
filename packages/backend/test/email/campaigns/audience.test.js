@@ -11,8 +11,10 @@
  * _campaign-harness.js, so what is asserted is what each provider was sent.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/backend/test');
-const { brandConfig, fakeProviderApi, withProviderApi, campaignCtx } = require('../../lib/_campaign-harness.js');
+const { describe, test, applyEnv } = require('@omega.js/backend/test');
+const { brandConfig, fakeProviderApi, PROVIDER_KEYS, withProviderApi, campaignCtx } = require('../../lib/_campaign-harness.js');
+
+applyEnv(PROVIDER_KEYS);
 
 // The account's segments as SendGrid lists them, each with a one-line query.
 const SENDGRID_SEGMENTS = {
@@ -35,15 +37,15 @@ function campaign(extra) {
 
 /** Send once; answer the throw, or the per-role result. */
 async function attempt(api, settings, config = brandConfig()) {
-  return withProviderApi(api, async (load) => {
-    const ctx = campaignCtx(load, { config });
+  return withProviderApi(api, async () => {
+    const { ctx } = campaignCtx({ config });
 
     try {
       return { result: await ctx.email.sendCampaign(settings) };
     } catch (error) {
       return { thrown: error };
     }
-  }, config);
+  });
 }
 
 /**

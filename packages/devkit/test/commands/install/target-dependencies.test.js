@@ -1,9 +1,10 @@
 /**
- * Unit tests for src/target-dependencies.js — the shared peer-dependency and
+ * Unit tests for src/target-dependencies.js: the shared peer-dependency and
  * framework-freshness checks every framework's ensure-target / deploy-precheck
  * rides.
  *
- * The installer is injected, so nothing here touches npm or the network.
+ * The installer is the framework's own argument and records here, so no npm
+ * install runs; the freshness check reads a real registry on a loopback port.
  */
 
 const assert = require('node:assert/strict');
@@ -12,6 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { readProject, ensurePeerDependencies, updateManager } = require('../../../src/target-dependencies');
+const { startRegistry } = require('@omega.js/devkit/test/loopback-registry');
 
 function tmpTarget(manifest) {
   const dir = mkTmp('devkit-target-deps-');
@@ -109,9 +111,10 @@ describe('target-dependencies', () => {
     fs.mkdirSync(path.join(framework, 'node_modules', '@omega.js', 'desktop'), { recursive: true });
     fs.writeFileSync(path.join(framework, 'node_modules', '@omega.js', 'desktop', 'package.json'), JSON.stringify({ name: '@omega.js/desktop', version: '1.0.0' }));
     const update = installer();
-    t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({ name: '@omega.js/desktop', version: '1.1.0' }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    const registry = await startRegistry({ '@omega.js/desktop': { latest: '1.1.0', versions: ['1.0.0', '1.1.0'] } });
+    t.after(() => registry.close());
 
-    await updateManager({ projectDir: framework, package: { name: '@omega.js/desktop' }, log: () => {}, error: () => {}, safeInstall: update.safeInstall });
+    await updateManager({ projectDir: framework, package: { name: '@omega.js/desktop' }, log: () => {}, error: () => {}, safeInstall: update.safeInstall, env: registry.env });
 
     assert.strictEqual(update.calls.length, 1, 'a minor framework release installs');
     assert.ok(words(update.calls[0]).includes('@omega.js/desktop@1.1.0'));

@@ -1,32 +1,10 @@
-// Theme — system-aware dynamic appearance (light / dark / follow-the-OS).
+// Theme: system-aware appearance (light / dark / follow-the-OS), in full in
+// docs/desktop/themes.md.
 //
-// Main-side API:
-//   omega.theme.get()        → 'system' | 'light' | 'dark'   (the SOURCE — what's chosen)
-//   omega.theme.resolved()   → 'light' | 'dark'              (what's actually showing)
-//   omega.theme.set(source)  → apply + persist a new source
-//   omega.theme.onChange(fn) → fn({ source, resolved }) on every effective change; returns unsubscribe
-//
-// Renderer-side (preload contextBridge):
-//   window.desktop.theme.get()      → Promise<{ source, resolved }>
-//   window.desktop.theme.set(s)     → Promise<{ source, resolved }>
-//   window.desktop.theme.onChange(fn) — matchMedia-powered (see below); returns unsubscribe
-//
-// How it works: everything rides on Electron's `nativeTheme.themeSource`, which accepts
-// exactly the same three values. Setting it (a) drives `shouldUseDarkColors`, (b) flips
-// `prefers-color-scheme` in EVERY renderer of the app — BrowserWindows AND
-// WebContentsViews — firing their matchMedia listeners, and (c) makes native UI (menus,
-// dialogs) follow. Renderers therefore SELF-RESOLVE via matchMedia instead of depending
-// on `ipc.broadcast` (which only reaches BrowserWindows — embedded WebContentsViews
-// would never hear it). The `desktop:theme:changed` broadcast below is a main-side courtesy
-// for windows that want the source+resolved pair pushed; it is not the sync mechanism.
-//
-// Source resolution at boot: storage override (the user's runtime choice) → config
-// `theme.appearance` (the app's default) → 'system'. Invalid values fall through.
-//
-// The `<html data-bs-theme>` attribute is applied/maintained by the preload's theme
-// applier on every framework-templated page (see src/preload.js) — pages that don't carry the
-// attribute (e.g. external sites loaded in an embedding consumer's web views) are left
-// untouched.
+// Everything rides on Electron's `nativeTheme.themeSource`, which flips
+// `prefers-color-scheme` in EVERY renderer. So renderers SELF-RESOLVE via matchMedia; the
+// `desktop:theme:changed` broadcast below is a courtesy, not the sync, because it reaches
+// BrowserWindows only and an embedded WebContentsView never hears it.
 
 const LoggerLite = require('./logger-lite.js');
 const ipc = require('./ipc.js');

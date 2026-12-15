@@ -3,7 +3,7 @@
  * published `omega` and the local `omega-local`, one plugin folder), the plugin
  * manifest they point at, the shape of every skill the plugin ships, and its MCP declaration.
  * Each hook has its own agent-plugins-<hook>.test.js beside this one.
- * Run: node --test scripts/agent-plugins.test.js
+ * Run: npm test -- scripts/agent-plugins.test.js
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');

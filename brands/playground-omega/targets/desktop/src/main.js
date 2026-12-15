@@ -12,60 +12,30 @@ omega.initialize()
   .then(() => {
     const { logger, ipc, storage, windows, tray, menu, contextMenu, deepLink, autoUpdater, auth, appState, sentry, startup } = omega;
 
-    // ─────────────────────────────────────────────────────────────────────────────
-    // 0. The notes feature: ipc.handle('notes:count'), ipc.on('notes:report'),
-    //    auth.listen (a sign-out clears the count), the <brand.id>://notes deep
-    //    link. Wired before the window exists, so its renderer finds every channel.
-    // ─────────────────────────────────────────────────────────────────────────────
+    // ─── 0. The notes feature ────────────────────────────────────────────────────
+    // Its ipc channels, its auth listener (a sign-out clears the count) and the
+    // <brand.id>://notes deep link. Wired before the window exists, so its renderer
+    // finds every channel.
     notes.initialize(omega);
 
-    // ─────────────────────────────────────────────────────────────────────────────
-    // 1. Create the main window
-    // ─────────────────────────────────────────────────────────────────────────────
-    // Always create `main` — @omega.js/desktop uses its presence in the registry to surface UI when
-    // the user double-clicks the dock icon (macOS) or relaunches the app (win/linux).
-    // In hidden launches (agent / menubar apps with `startup.mode = 'hidden'`, or auto-
-    // launch at login), pass `show: false` so the window is registered but invisible:
-    // tray icon shows immediately, dock icon + window appear when something explicitly
-    // calls `windows.show('main')` (or the user double-clicks the running app).
+    // ─── 1. Create the main window ───────────────────────────────────────────────
+    // Always create `main`: @omega.js/desktop surfaces UI through it when the user
+    // double-clicks the dock icon or relaunches the app. In a hidden launch, `show: false`
+    // registers it invisible until something calls `windows.show('main')`.
     windows.create('main', { show: !startup.isLaunchHidden() });
 
     // Hidden launches surface UI on demand. Example: a tray click that shows the window:
     //
     //   tray.update('open', { click: () => windows.show('main') });
 
-    // ─── Window create() options (all optional; defaults shown) ───────────────────
-    // windows.create('main', {
-    //   view:            'main',     // src/views/<view>/index.html (defaults to name)
-    //   width:           1024,       // initial width
-    //   height:          720,        // initial height
-    //   minWidth:        400,
-    //   minHeight:       300,
-    //   x:               undefined,  // initial x position (undefined = OS centers)
-    //   y:               undefined,  // initial y position
-    //   show:            true,       // auto-show on ready-to-show
-    //   title:           'My App',   // defaults to app.productName
-    //   backgroundColor: '#ffffff',  // pre-load bg color
-    //   hideOnClose:     true,       // X-button hides instead of closes (default for 'main')
-    //   persistBounds:   true,       // remember position+size across launches
-    //   skipTaskbar:     false,      // suppress taskbar/dock entry for THIS window
-    //   titleBar:        'inset',    // 'inset' (mac/win native overlay) or 'native'
-    //   titleBarOverlay: {           // Windows-only: native overlay color/size
-    //     color:       '#ffffff',
-    //     symbolColor: '#000000',
-    //     height:      36,
-    //   },
-    // });
+    // Every create() option and its default:
+    // node_modules/@omega.js/manager/docs/desktop/windows.md
 
-    // Secondary windows — built-in defaults (800x600, hideOnClose:false) are good
-    // enough for most cases. Examples:
-    //
+    // Secondary windows: the defaults are 800x600 and hideOnClose:false.
     //   windows.create('settings');                                  // baked defaults
     //   windows.create('about', { width: 480, height: 360 });        // override at call site
 
-    // ─────────────────────────────────────────────────────────────────────────────
-    // 2. Wire up your custom logic
-    // ─────────────────────────────────────────────────────────────────────────────
+    // ─── 2. Wire up your custom logic ────────────────────────────────────────────
 
     // Deep links: handle custom routes from <brand-id>://your-route URLs.
     //   deepLink.on('settings/open', () => windows.create('settings'));

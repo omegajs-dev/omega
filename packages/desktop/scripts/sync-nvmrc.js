@@ -1,19 +1,9 @@
-// scripts/sync-nvmrc.js — auto-sync the project's .nvmrc to match the Node version that the
-// installed electron version bundles. Runs as `postinstall`.
+// scripts/sync-nvmrc.js: keeps the project's .nvmrc on the Node version the
+// installed electron bundles. Runs as `postinstall`, for @omega.js/desktop
+// itself and for any consumer that wires it in.
 //
-// Works for both @omega.js/desktop itself AND any consumer that wires this script into their postinstall.
-// Resolves the project root via:
-//   1. INIT_CWD (npm sets this to the directory `npm install` was invoked from) — present when
-//      this is the consumer's postinstall.
-//   2. Falls back to walking up from this script (catches @omega.js/desktop's own postinstall path).
-//
-// Why: when electron is bumped (peer dep change, fresh install, etc.), the project's .nvmrc
-// stays in sync with no manual step. Same logic as `npx omega setup`'s ensureNvmrc().
-//
-// Failure modes are silent (postinstall must never break `npm i`):
-//   - no electron in node_modules → skip
-//   - releases.electronjs.org unreachable → skip
-//   - any error → warn, exit 0
+// A failure never fails the install: postinstall must not break `npm i`, so no
+// electron or no network skips, and any other error warns and exits 0.
 
 const fs   = require('fs');
 const path = require('path');

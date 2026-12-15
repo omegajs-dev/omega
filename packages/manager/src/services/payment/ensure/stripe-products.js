@@ -1,15 +1,10 @@
 /**
  * Ensure Stripe products and prices exist for all paid products.
  *
- * Product resolution: config productId → state (stripeProducts map) →
- * metadata match against the account's products (self-heal when state is
- * lost — every product we create carries { brandId, productId } metadata) →
- * create. Created/matched IDs are written back into omega.json5
- * (payment.products[id=…].stripe.productId — comment-preserving) and
- * mirrored in state. Prices are managed by interval + amount — matching
- * active prices are kept, stale ones archived (Stripe can't delete prices),
- * missing ones created. omega-manager's version had no dry-run guard and no
- * archived-product skip here; both are standard now.
+ * A product resolves by its config productId, else by the { brandId, productId }
+ * metadata every product we create carries, else it is created, and its id is
+ * written back into omega.json5. Prices match by interval + amount; a stale one is
+ * archived, since Stripe can't delete a price.
  */
 const chalk = require('chalk').default;
 const { paidProducts, productDisplayName, productImage } = require('../lib/payment-utils.js');

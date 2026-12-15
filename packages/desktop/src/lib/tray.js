@@ -331,11 +331,9 @@ const tray = {
     tray._tooltip = null;
   },
 
-  // Disable the tray entirely. Idempotent. Safe to call before OR after initialize:
-  //   - Pre-init: marks the lib as disabled, initialize() short-circuits.
-  //   - Post-init: tears down the live Tray + clears items.
-  // No way to re-enable after disable(): call omega.tray.define() if you want a fresh
-  // tray, then it'll re-render on next refresh.
+  // Disable the tray entirely. Idempotent, and safe before initialize (which then
+  // short-circuits) or after it (the live Tray is torn down). There is no enable(): a
+  // fresh tray needs omega.tray.define().
   disable() {
     tray._disabled = true;
     tray._definitionFn = null;

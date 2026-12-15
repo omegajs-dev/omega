@@ -5,12 +5,12 @@
  * onboarding with flags and no terminal; a read never changes a file.
  */
 const assert = require('node:assert/strict');
-const { describe, test, withEnv, applyEnv, runOk } = require('@omega.js/devkit/test');
+const { describe, test, ownEnv, runOk } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
 // Before the source loads: no real npm install, dev stack or GitHub call
-const { folder, quietly, pluginInstalled } = require('../lib/onboard-seams.js');
+const { folder, quietly } = require('../lib/onboard-seams.js');
 require('@omega.js/devkit/test/temp-home');
 
 const { ENV_SCHEMA, loadConfig } = require('@omega.js/config');
@@ -20,8 +20,6 @@ const { toolProbe } = require('../lib/tool-probe.js');
 const { stageTemplate } = require('../lib/brand-template.js');
 const { snapshot } = require('../lib/tree-snapshot.js');
 const { install } = require('../lib/brand-install.js');
-
-pluginInstalled();
 
 /** brandState with every machine tool present unless `options` hands in its own probe. */
 const brandState = (cwd, options = {}) => readBrandState(cwd, { execFn: toolProbe(), ...options });
@@ -83,12 +81,12 @@ function withSentry(root) {
 }
 
 /**
- * Read the brand with an empty .env and no schema key in process.env, so
+ * Read the brand with an empty .env and an env holding no schema key, so
  * nothing from the machine or an earlier test fills a gap.
  */
 function stateWithEmptyEnv(root) {
   fs.writeFileSync(path.join(root, '.env'), '');
-  return withEnv(ENV_SCHEMA.filter(({ name }) => name).map(({ name }) => name), () => brandState(root));
+  return brandState(root, { env: ownEnv(ENV_SCHEMA.filter(({ name }) => name).map(({ name }) => name)) });
 }
 
 /** The keys of the env rows whose `optional` is exactly `optional`. */
@@ -272,12 +270,10 @@ describe('brand-state', () => {
 
   // ─── The missing keys ────────────────────────────────────────────────────────
   test('a brand with reCAPTCHA on and an empty env lists RECAPTCHA_SECRET_KEY; a brand with no backend lists no backend-only key', async (t) => {
-    t.after(applyEnv(['RECAPTCHA_SECRET_KEY']));
-
-    const withBackend = await brandState(await completeBrand(t, 'web,backend'));
+    const withBackend = await brandState(await completeBrand(t, 'web,backend'), { env: ownEnv(['RECAPTCHA_SECRET_KEY']) });
     assert.ok(JSON.stringify(withBackend.missing).includes('"RECAPTCHA_SECRET_KEY"'), `the missing keys name it: ${JSON.stringify(withBackend.missing)}`);
 
-    const webOnly = JSON.stringify((await brandState(await completeBrand(t, 'web'))).missing);
+    const webOnly = JSON.stringify((await brandState(await completeBrand(t, 'web'), { env: ownEnv(['RECAPTCHA_SECRET_KEY']) })).missing);
     assert.deepStrictEqual(BACKEND_ONLY_KEYS.filter((key) => webOnly.includes(`"${key}"`)), [], webOnly);
     assert.doesNotMatch(webOnly, /"CONNECTIONS_/);
   });

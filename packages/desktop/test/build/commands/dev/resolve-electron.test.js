@@ -4,11 +4,9 @@
 // resolve from the app.
 
 const path    = require('path');
-const fs      = require('fs');
-const os      = require('os');
 const jetpack = require('fs-jetpack');
 const assert = require('node:assert/strict');
-const { describe, test, steps } = require('@omega.js/desktop/test');
+const { describe, test, steps, mkTmp } = require('@omega.js/desktop/test');
 
 const servePath = path.join(__dirname, '..', '..', '..', '..', 'dist', 'gulp', 'tasks', 'serve.js');
 
@@ -16,7 +14,7 @@ const SENTINEL = '/staged/electron/binary';
 
 // Brand root with a hoisted electron; the target underneath carries none of its own.
 function stageHoistedBrand() {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-serve-'));
+  const tmp = mkTmp('desktop-serve-');
   const pkg = path.join(tmp, 'node_modules', 'electron');
 
   jetpack.write(path.join(pkg, 'package.json'), JSON.stringify({ name: 'electron', version: '0.0.0', main: 'index.js' }));

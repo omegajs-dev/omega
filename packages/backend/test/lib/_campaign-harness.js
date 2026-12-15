@@ -1,22 +1,22 @@
 /**
- * The campaign send path, run for real against a fake SendGrid and Beehiiv API.
+ * The campaign send path, run for real on a real instance, against a fake of the
+ * clouds it calls: SendGrid, Beehiiv, the parent's newsletter sources and GitHub.
  *
- * The providers capture `wonderful-fetch` at module load, so the email library
- * and the crons are loaded FRESH behind a `stubModule` stand-in, and every cache entry is
- * put back afterwards, so a later case in the file sees the real modules. The fake answers only
- * the endpoints a send reaches and throws on anything else, so no call can
- * leave the machine. `_`-prefixed: a helper, never a suite.
+ * The fake stands at `globalThis.fetch`, which every provider's request and Octokit
+ * reach per call. It answers only the endpoints a send reaches and throws on anything
+ * else, so no call can leave the machine. The two that speak over no fetch, the AI and
+ * the report's mail, are replaced on the ctx. `_`-prefixed: a helper, never a suite.
  */
-const path = require('node:path');
-
-const DIST = path.join(__dirname, '..', '..', 'dist');
-const FRESH_DIRS = [
-  path.join(DIST, 'omega', 'libraries', 'email') + path.sep,
-  path.join(DIST, 'omega', 'events', 'cron') + path.sep,
-];
-const FETCH_PATH = require.resolve('wonderful-fetch');
-const omega = require('../../dist/omega/index.js');
-const { withEnv, stubModule } = require('@omega.js/backend/test');
+const sharp = require('sharp');
+// The process's ONE instance: a provider reads the brand's config off it, so it is the one booted here
+const instance = require('../../dist/omega/index.js');
+const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
+const campaignCron = loadHandler(require.resolve('../../dist/omega/events/cron/frequent/marketing-campaigns.js'));
+const { SENDERS, senderFrom } = require('../../dist/omega/libraries/email/constants.js');
+const { PROVIDER_MODULES } = require('../../dist/omega/libraries/email/providers/index.js');
+const { recurringCampaigns } = require('../../dist/omega/libraries/email/recurring-campaigns.js');
+const { ownOmega, ownContext } = require('./_own-omega.js');
+const { githubDouble } = require('./_cms-target-harness.js');
 
 const BRAND = {
   id: 'acme',
@@ -29,81 +29,21 @@ const BRAND = {
 const GROUPS = { orders: 1, hello: 2, account: 3, marketing: 4, security: 5, newsletter: 6, internal: 7 };
 const PUBLICATION_ID = 'pub_acme';
 
+// One page of a publication's subscriptions
+const SUBSCRIPTIONS = /api\.beehiiv\.com\/v2\/publications\/[^/]+\/subscriptions\?/;
+
 /** The brand config every case starts from: both roles on, each provider configured. */
 function brandConfig() {
   return {
     brand: structuredClone(BRAND),
+    // Its own parent, as a brand naming no company resolves
+    company: { id: null, name: BRAND.name, url: BRAND.url, images: {} },
     marketing: {
       campaigns: { enabled: true, providers: { sendgrid: { listId: 'lst_acme', groups: { ...GROUPS } } } },
-      newsletter: { enabled: true, providers: { beehiiv: { publicationId: PUBLICATION_ID } }, content: { template: 'clean', categories: ['platforms'] } },
+      newsletter: { enabled: true, providers: { beehiiv: { publicationId: PUBLICATION_ID } }, content: { template: 'clean', categories: ['platforms'], tone: 'direct' } },
       prune: { enabled: true },
     },
   };
-}
-
-/**
- * In-memory Firestore: `docs` maps a doc path to its data, seeded from `seed`,
- * and every write is also recorded in order. Queries match a collection's
- * direct children on top-level `==` / `<=` filters, and a transaction runs on
- * the same map. A user lookup by email finds nobody unless seeded.
- */
-function memoryAdmin(seed = {}) {
-  const docs = new Map(Object.entries(structuredClone(seed)));
-  const writes = [];
-  let autoId = 0;
-
-  const write = (docPath, data, merge) => {
-    docs.set(docPath, { ...(merge ? docs.get(docPath) || {} : {}), ...data });
-    writes.push({ path: docPath, data });
-  };
-
-  const docRef = (docPath) => ({
-    id: docPath.split('/').pop(),
-    path: docPath,
-    set: async (data, options) => write(docPath, data, options?.merge),
-    update: async (data) => write(docPath, data, true),
-    get: async () => ({ id: docPath.split('/').pop(), exists: docs.has(docPath), data: () => structuredClone(docs.get(docPath)) }),
-  });
-
-  const matches = (data, { field, op, value }) => {
-    const actual = field.split('.').reduce((current, key) => current?.[key], data);
-    return op === '<=' ? actual <= value : actual === value;
-  };
-
-  const query = (name, filters, cap) => ({
-    where: (field, op, value) => query(name, [...filters, { field, op, value }], cap),
-    orderBy: () => query(name, filters, cap),
-    limit: (n) => query(name, filters, n),
-    get: async () => {
-      const found = [...docs.keys()]
-        .filter((docPath) => docPath.startsWith(`${name}/`) && !docPath.slice(name.length + 1).includes('/'))
-        .filter((docPath) => filters.every((filter) => matches(docs.get(docPath), filter)))
-        .slice(0, cap ?? Infinity)
-        .map((docPath) => ({ id: docPath.split('/').pop(), data: () => structuredClone(docs.get(docPath)), ref: docRef(docPath) }));
-
-      return { empty: found.length === 0, size: found.length, docs: found };
-    },
-  });
-
-  const firestore = {
-    doc: docRef,
-    collection: (name) => ({
-      ...query(name, []),
-      doc: (id) => docRef(`${name}/${id || `auto_${++autoId}`}`),
-      add: async (data) => {
-        const id = `auto_${++autoId}`;
-        write(`${name}/${id}`, data);
-        return { id };
-      },
-    }),
-    runTransaction: async (fn) => fn({
-      get: (ref) => ref.get(),
-      set: (ref, data, options) => { write(ref.path, data, options?.merge); },
-      update: (ref, data) => { write(ref.path, data, true); },
-    }),
-  };
-
-  return { admin: { firestore: () => firestore }, docs, writes };
 }
 
 /**
@@ -111,7 +51,6 @@ function memoryAdmin(seed = {}) {
  * domain, built by the backend's own `senderFrom`.
  */
 function rowSenders() {
-  const { SENDERS, senderFrom } = require('../../dist/omega/libraries/email/constants.js');
   const domain = BRAND.contact.email.split('@')[1];
 
   return Object.keys(SENDERS).map((key, index) => ({
@@ -123,37 +62,45 @@ function rowSenders() {
 
 /** The recurring newsletter campaign, `{ id, doc, enforced }`, from the email library's one definition. */
 function recurringNewsletter() {
-  const { recurringCampaigns } = require('../../dist/omega/libraries/email/recurring-campaigns.js');
-
   return recurringCampaigns().find((campaign) => campaign.id === '_recurring-newsletter');
 }
 
+// The one source the parent has for a newsletter, as its server answers it.
+const PARENT_SOURCE = {
+  id: 'src_1',
+  title: 'Platforms tighten identity checks',
+  subject: 'Platforms tighten identity checks',
+  url: 'https://news.test/identity',
+  content: 'Three platforms now verify business identity.',
+  ai: { headline: 'Platforms tighten identity checks', summary: 'Three platforms now verify business identity.', takeaways: ['Document attribution'] },
+};
+
+const PARENT_SOURCES = /^https:\/\/api\.acme\.test\/newsletter-sources\?/;
+
 /**
- * A fake of the two provider APIs. `sendgridSegments` is the account's
+ * A fake of the clouds a campaign reaches. `sendgridSegments` is the account's
  * segment list, `{ key: { id, query } }` (a null query is a segment with no
  * query_dsl); `beehiivSegments` is the publication's, `{ key: id }`. A null
- * list is a listing outage: the call fails with no code, as a 503 does.
- * `verifiedSenders` is the account's sender list, the row-built one unless given.
+ * list is a listing outage, a 503. `verifiedSenders` is the account's sender list,
+ * the row-built one unless given. `subscriptionPage(n)` answers the nth page of the
+ * publication's subscriptions. Each listing of the parent's sources has a new url, so
+ * a newsletter run twice has one to write from both times.
  */
-function fakeProviderApi({ sendgridSegments = {}, beehiivSegments = {}, verifiedSenders = rowSenders() } = {}) {
+function fakeProviderApi({
+  sendgridSegments = {},
+  beehiivSegments = {},
+  verifiedSenders = rowSenders(),
+  subscriptionPage = () => { throw new Error('fake provider API: this publication lists no subscriptions'); },
+} = {}) {
   const calls = [];
+  const github = githubDouble();
   let nextId = 0;
 
   const sendgridById = Object.fromEntries(Object.entries(sendgridSegments || {}).map(([name, segment]) => [segment.id, { name, ...segment }]));
 
-  const notFound = (url) => {
-    const error = new Error(`404 Not Found: ${url}`);
-    error.status = 404;
-    return error;
-  };
-
-  const listing = (list, url, answer) => {
-    if (!list) {
-      throw new Error(`503 Service Unavailable: ${url}`);
-    }
-
-    return answer(Object.entries(list));
-  };
+  const listing = (list, url, answer) => (list
+    ? answer(Object.entries(list))
+    : new Response(`503 Service Unavailable: ${url}`, { status: 503 }));
 
   const routes = [
     ['GET', /api\.sendgrid\.com\/v3\/marketing\/segments\/2\.0$/, (url) => listing(sendgridSegments, url, (entries) => ({
@@ -163,7 +110,7 @@ function fakeProviderApi({ sendgridSegments = {}, beehiivSegments = {}, verified
       const segment = sendgridById[match[1]];
 
       if (!segment) {
-        throw notFound(url);
+        return new Response(`404 Not Found: ${url}`, { status: 404 });
       }
 
       return { id: segment.id, name: segment.name, ...(segment.query ? { query_dsl: segment.query } : {}) };
@@ -176,14 +123,22 @@ function fakeProviderApi({ sendgridSegments = {}, beehiivSegments = {}, verified
     ['GET', /api\.beehiiv\.com\/v2\/publications\/[^/]+\/segments/, (url) => listing(beehiivSegments, url, (entries) => ({
       data: entries.map(([name, id]) => ({ id, name })),
     }))],
+    ['GET', SUBSCRIPTIONS, () => subscriptionPage(to('GET', SUBSCRIPTIONS).length)],
     ['POST', /api\.beehiiv\.com\/v2\/publications\/[^/]+\/posts$/, () => ({ data: { id: `post_${++nextId}` } })],
+    ['GET', PARENT_SOURCES, () => ({ sources: [{ ...PARENT_SOURCE, url: `${PARENT_SOURCE.url}?listing=${++nextId}` }] })],
   ];
 
-  const fetch = async (url, options = {}) => {
-    const method = String(options.method || 'GET').toUpperCase();
-    const body = typeof options.body === 'string' ? JSON.parse(options.body) : options.body;
+  const fetch = async (address, init = {}) => {
+    const target = new URL(address);
 
-    const call = { method, url, body };
+    if (target.hostname === 'api.github.com') return github.fetch(address, init);
+
+    // wonderful-fetch's own cache breaker
+    target.searchParams.delete('cb');
+
+    const url = target.toString();
+    const method = String(init.method || 'GET').toUpperCase();
+    const call = { method, url, body: init.body ? JSON.parse(init.body) : undefined };
 
     calls.push(call);
 
@@ -191,8 +146,12 @@ function fakeProviderApi({ sendgridSegments = {}, beehiivSegments = {}, verified
       const match = method === routeMethod && url.match(pattern);
 
       if (match) {
-        call.response = answer(url, match);
-        return call.response;
+        const answered = answer(url, match);
+
+        if (answered instanceof Response) return answered;
+
+        call.response = answered;
+        return Response.json(answered);
       }
     }
 
@@ -210,103 +169,96 @@ function fakeProviderApi({ sendgridSegments = {}, beehiivSegments = {}, verified
     ],
     singleSends: () => to('POST', /api\.sendgrid\.com\/v3\/marketing\/singlesends$/),
     tempSegments: () => to('POST', /api\.sendgrid\.com\/v3\/marketing\/segments\/2\.0$/),
+    subscriptionListings: () => to('GET', SUBSCRIPTIONS),
     beehiivPosts: () => to('POST', /api\.beehiiv\.com\/v2\/publications\/[^/]+\/posts$/),
   };
 }
 
-const freshEntry = (key) => FRESH_DIRS.some((dir) => key.startsWith(dir));
-
+// The keys a send needs. A suite that sends puts them in its process once, at its top.
 const PROVIDER_KEYS = {
   SENDGRID_API_KEY: 'sg-test-key',
   BEEHIIV_API_KEY: 'bh-test-key',
   UNSUBSCRIBE_HMAC_KEY: 'test-hmac-key',
+  GH_TOKEN: 'gh-test-token',
 };
 
-/**
- * Run `fn(load, api)` with the fake API behind `wonderful-fetch` and both
- * provider keys set. `load(relative)` requires a module under dist/omega
- * fresh, so it and everything it pulls from the email library see the fake.
- * `config` is the brand config the providers read off the Omega instance.
- */
-function withProviderApi(api, fn, config = brandConfig()) {
-  return withEnv(PROVIDER_KEYS, async () => {
-    const savedFresh = Object.keys(require.cache).filter(freshEntry).map((key) => [key, require.cache[key]]);
-    const savedConfig = omega.config;
+/** A provider's module as a new process loads it: none of the account's ids it keeps for life looked up yet. */
+function freshProvider(id) {
+  const file = require.resolve(`../../dist/omega/libraries/email/providers/${id}.js`);
+  const loaded = require.cache[file];
 
-    savedFresh.forEach(([key]) => { delete require.cache[key]; });
-    const unstubFetch = stubModule(FETCH_PATH, api.fetch);
-    omega.config = config;
+  delete require.cache[file];
 
-    const load = (relative) => require(path.join(DIST, 'omega', relative));
-
-    try {
-      return await fn(load, api);
-    } finally {
-      Object.keys(require.cache).filter(freshEntry).forEach((key) => { delete require.cache[key]; });
-      savedFresh.forEach(([key, entry]) => { require.cache[key] = entry; });
-      unstubFetch();
-      omega.config = savedConfig;
-    }
-  });
+  try {
+    return require(file);
+  } finally {
+    require.cache[file] = loaded;
+  }
 }
 
 /**
- * The ctx a send runs on: the brand config, an in-memory store, and every log
- * level recorded. `email.sendCampaign` is the real Marketing library loaded by
- * `load`, the door a cron reaches it through. `config` replaces the brand config.
+ * Run `fn()` with the fake standing at the network, in a suite whose process holds
+ * PROVIDER_KEYS. The providers are fresh for the call, since each fake is another account.
  */
-function campaignCtx(load, { admin = memoryAdmin().admin, config = brandConfig(), ...extra } = {}) {
-  const Marketing = load('libraries/email/marketing/index.js');
-  const logs = [];
-  const record = (...args) => logs.push(args.map((arg) => (typeof arg === 'string' ? arg : JSON.stringify(arg))).join(' '));
-  const ctx = {
-    omega: { config, project: { websiteUrl: BRAND.url }, firebase: { admin }, isProduction: () => false },
-    isTesting: () => false,
-    log: record,
-    debug: () => {},
-    warn: record,
-    error: record,
-    logs,
-    ...extra,
-  };
+async function withProviderApi(api, fn) {
+  const realFetch = globalThis.fetch;
+  const realProviders = { ...PROVIDER_MODULES };
 
-  ctx.email = { ...(extra.email || {}), sendCampaign: (settings) => new Marketing(ctx).sendCampaign(settings) };
+  globalThis.fetch = api.fetch;
+  Object.keys(PROVIDER_MODULES).forEach((id) => { PROVIDER_MODULES[id] = freshProvider(id); });
 
-  return ctx;
+  try {
+    return await fn();
+  } finally {
+    globalThis.fetch = realFetch;
+    Object.assign(PROVIDER_MODULES, realProviders);
+  }
+}
+
+// A run whose sends go out: neither a testing one, which captures them, nor production
+const SENDING = { OMEGA_ENVIRONMENT: 'development', GCLOUD_PROJECT: undefined };
+
+/**
+ * The real ctx a send runs on: the process's instance booted on the brand config and the
+ * case's own `admin` (_own-firestore.js; a send alone reads none).
+ * @param {object} [options]
+ * @param {object} [options.admin] - The case's own firebase-admin
+ * @param {object} [options.config] - Replaces the brand config
+ * @param {object} [options.env] - Vars on the instance's own env (default: a run whose sends go out)
+ * @param {function(object): Promise<object>} [options.mail] - Answers the transactional mail, SendGrid's own client
+ * @returns {{ ctx: object, calls: object[], logs: string[] }} ownContext's three
+ */
+function campaignCtx({ admin, config = brandConfig(), env = SENDING, mail } = {}) {
+  const context = ownContext(ownOmega({ instance, admin, config, env }));
+
+  if (mail) context.ctx.email.send = mail;
+
+  return context;
 }
 
 const NEWSLETTER_FIXTURE = require('../fixtures/email/clean.json');
 
-// One source the newsletter is written from, in the resolver's shape.
-const NEWSLETTER_SOURCES = [{
-  type: 'feed',
-  id: 'src_1',
-  title: 'Platforms tighten identity checks',
-  subject: 'Platforms tighten identity checks',
-  url: 'https://news.test/identity',
-  content: 'Three platforms now verify business identity.',
-  ai: { headline: 'Platforms tighten identity checks', summary: 'Three platforms now verify business identity.', takeaways: ['Document attribution'] },
-  trackingData: {},
-}];
-
-/** The paid AI: a fit score for each source, then the clean fixture's structure. */
-async function newsletterAi(request) {
-  if ((request.schema?.required || []).includes('scores')) {
-    return { content: { scores: NEWSLETTER_SOURCES.map(({ id }) => ({ id, fit: 9, reason: 'on brand' })) } };
-  }
-
-  return { content: structuredClone(NEWSLETTER_FIXTURE) };
+/** Stand in for the paid AI on `ctx`: a fit score for the source, the clean fixture's structure, and a png for each image. */
+function standInAi(ctx) {
+  ctx.ai.request = async (request) => ({
+    content: (request.schema?.required || []).includes('scores')
+      ? { scores: [{ id: PARENT_SOURCE.id, fit: 9, reason: 'on brand' }] }
+      : structuredClone(NEWSLETTER_FIXTURE),
+  });
+  ctx.ai.image = async () => ({ png: await sharp({ create: { width: 1, height: 1, channels: 3, background: '#ffffff' } }).png().toBuffer() });
 }
 
-/** The GitHub asset upload, answered with URLs; call before loading the generator. */
-function stubAssetUpload(load) {
-  load('libraries/email/generators/lib/image-host.js').uploadAssets = async () => ({
-    urls: [],
-    paths: [],
-    htmlUrl: 'https://assets.test/newsletter.html',
-    previewUrl: 'https://assets.test/preview',
-    folderUrl: 'https://assets.test/folder',
-    commitSha: 'abc1234',
+/**
+ * Run `fn(pass, logs)`, where `pass()` is one run of the real frequent campaigns
+ * cron on a campaignCtx of `options`, the AI alone stood in for.
+ */
+function withCampaignCron(api, options, fn) {
+  return withProviderApi(api, () => {
+    const { ctx, logs } = campaignCtx(options);
+
+    standInAi(ctx);
+
+    return fn(() => campaignCron({ ctx, omega: ctx.omega }), logs);
   });
 }
 
@@ -354,16 +306,15 @@ function visibleText(html) {
 module.exports = {
   BRAND,
   brandConfig,
-  memoryAdmin,
   rowSenders,
   recurringNewsletter,
   fakeProviderApi,
+  PROVIDER_KEYS,
   withProviderApi,
   campaignCtx,
   NEWSLETTER_FIXTURE,
-  NEWSLETTER_SOURCES,
-  newsletterAi,
-  stubAssetUpload,
+  standInAi,
+  withCampaignCron,
   onPruneDay,
   visibleText,
 };

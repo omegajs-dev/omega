@@ -1,29 +1,13 @@
 /**
  * Starting a child on a host whose shell you do not know.
  *
- * Two shapes, because the CLI has two kinds of child, and ONE rule underneath
- * both: the binary is never named by an absolute path we resolved ourselves —
- * the host's own resolver finds it.
+ * spawnShell takes a command LINE, spawnOnPath a bare NAME plus an argv; the host's
+ * own resolver finds the binary, never an absolute path we worked out.
  *
- *   spawnShell(command)        a command LINE the caller composed
- *                              (`firebase emulators:start --only …`)
- *   spawnOnPath(name, args)    a bare command NAME plus an argv
- *                              (`nodemon`, ['--watch', dir])
- *
- * The platform-specific part is the shell, and it is what this module owns:
- *   - Unix: `sh -c <command>` for a line; a bare name spawns directly, since
- *     execvp already searches PATH and skipping the shell keeps the returned
- *     child the REAL process (callers pipe its stdout and kill it by pid).
- *   - Windows: `cmd.exe /c …` for both. There is no `sh`, and an npm-installed
- *     bin is a `.cmd` shim that Node's CreateProcess cannot execute directly —
- *     only a shell can, and only the shell applies PATHEXT to a bare name.
- *
- * Explicit `cmd.exe /c` rather than `shell: true`: an ARRAY of args under
- * `shell: true` trips Node 24's DEP0190 deprecation warning, and the explicit
- * form is the supported warning-free path. Node quotes each argv entry it hands
- * to CreateProcess, so a path with spaces survives with nothing to escape here.
- * Same call shape as `@omega.js/desktop`'s `omega runner`, which hit the trap
- * first (`packages/desktop/src/commands/runner.js` ~313).
+ * On Unix a bare name spawns with no shell, which keeps the returned child the REAL
+ * process: callers pipe its stdout and kill it by pid. On Windows both go through
+ * `cmd.exe /c`, since only a shell can run npm's `.cmd` shims. Never `shell: true`:
+ * with an array of args it trips Node's DEP0190 warning.
  */
 const { startProgram } = require('@omega.js/devkit/start-program');
 

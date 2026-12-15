@@ -1,38 +1,13 @@
 /**
- * Pricing view-model composer — `payment.products` (omega.json5) is the ONLY
- * source for pricing pages (C2). The engine derives `site.pricing` from the
- * catalog and every theme renders that; consumer page frontmatter can still
- * override presentation per-page through the resolved cascade (frontmatter is
- * the consumer surface, never the framework's). No catalog → null → themes
- * render an honest empty state instead of fictional plans.
+ * Pricing view-model composer: `payment.products` is the ONLY source for pricing
+ * pages. No catalog → null, so a theme renders an honest empty state, never
+ * fictional plans. The top-level `features` catalog decides row order and copy; a
+ * product names only its VALUE (-1 is Unlimited, `false` or absent is not included).
  *
- * A feature is DEFINED once, in the config's top-level `features` catalog
- * (name, icon, definition, and a `usage` block on the metered ones), and each
- * product names only its VALUE
- * ([#647](https://github.com/Omega-JS-Stack/omega/issues/647)). So this
- * composer reads BOTH halves: the catalog decides row order and copy, the
- * product decides what its tier promises. There is nothing left to backfill —
- * a definition cannot disagree with itself when it exists in one place.
- *
- * Product presentation fields (optional, alongside the backend-shaped
- * id/name/type/prices/trial):
- *   tagline    - short line under the plan name
- *   popular    - highlight badge on the plan card
- *   enterprise - the "talk to us" tier: leaves BOTH card lanes (plans and
- *                one-time, whatever its type) and renders as its own
- *                full-width row (no enterprise product in the catalog → no
- *                row, never invented)
- *   url        - CTA href (defaults to /signup for free plans; /contact for
- *                the enterprise tier; paid plans without a url get a
- *                checkout button instead)
- *   features   - the values map { <catalog id>: value }: a number on a counted
- *                feature (-1 renders as Unlimited), true/a string on a perk,
- *                and `false` (or absent) means the tier does not include it
- *   hidden     - presentation-only exclusion (#348): the product is still
- *                created on every provider and purchasable by id (QA tiers,
- *                grandfathered plans), but the composer drops it before any
- *                lane reads the catalog — no card, no comparison row, no vote
- *                on the page's universal numbers
+ * Optional presentation fields on a product: `tagline`, `popular`, `url` (the CTA),
+ * `enterprise` (the "talk to us" tier: its own row, in neither card lane), and
+ * `hidden`, which drops it from every pricing lane while every provider still
+ * creates it and checkout still sells it by id.
  */
 
 const Logger = require('@omega.js/devkit/logger');
@@ -64,12 +39,10 @@ function normalizeValue(value) {
 function composeFeatures(product, catalog) {
   const values = (product && product.features) || {};
 
-  // The pre-#647 display LIST is a shape this composer stopped understanding
-  // the day the catalog became the one home of a feature's copy — every key
-  // lookup below misses, so an unmigrated brand would get cards with no
-  // bullets and an empty comparison matrix. Say so instead (the config
-  // validator refuses the same shape earlier; this is the backstop for the
-  // readers that reach the composer without it).
+  // On the old display LIST every key lookup below misses, so an unmigrated brand
+  // would get cards with no bullets and an empty comparison matrix. The config
+  // validator refuses the shape earlier; this is the backstop for readers that
+  // reach the composer without it.
   if (Array.isArray(values)) {
     throw new Error(
       `payment.products "${(product && product.id) || 'unnamed'}" carries the old features LIST: `
@@ -286,13 +259,10 @@ function composePricing(payment, features) {
     }
   }
 
-  // The catalog's trial, as ONE number the page can speak (#273). The copy it
-  // feeds is UNIVERSAL ("every paid plan starts with a N-day free trial"), so
-  // the number only exists when every paid plan agrees on it: a catalog whose
-  // paid plans carry different trials (or one without a trial at all) speaks
-  // no universal number → 0, and trial copy renders nowhere, exactly like a
-  // catalog with no trial. Free plans carry nothing to disagree with, and the
-  // per-plan `plan.trialDays` still states each plan's own truth.
+  // The catalog's trial, as ONE number the page can speak. The copy it feeds is
+  // UNIVERSAL ("every paid plan starts with a N-day free trial"), so it exists
+  // only when every paid plan agrees; otherwise 0, and that copy renders nowhere.
+  // `plan.trialDays` still states each plan's own truth.
   const paidPlans = plans.filter((plan) => !plan.free);
   const trialDays = paidPlans.length > 0 && paidPlans.every((plan) => plan.trialDays === paidPlans[0].trialDays)
     ? paidPlans[0].trialDays

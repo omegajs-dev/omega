@@ -22,11 +22,10 @@ const { setAtPath } = require('./defaults.js');
 
 const logger = new Logger('company');
 
-// The company TREE inside the parent brand's repo, and the file an off-laptop
-// run reads the resolved layer from: GENERATED beside the brand config by the
-// deploy snapshot, which is the only place a brand-wide generated file can sit
-// and still ride a mirror (git cannot re-include a path under an excluded
-// directory, and every brand ignores `.omega/` whole).
+// The company TREE inside the parent brand's repo, and the file an off-laptop run reads
+// the resolved layer from. The deploy snapshot GENERATES it beside the brand config and
+// not under `.omega/`: every brand ignores that folder whole, and git cannot re-include a
+// path under an excluded directory, so it would never ride a mirror.
 const COMPANY_DIR = 'company';
 const COMPANY_RESOLVED_FILE = path.join('config', 'company-resolved.json5');
 
@@ -62,18 +61,22 @@ let warnedUnreadable = false;
 /**
  * The machine home OMEGA keeps its per-machine state in. `OMEGA_HOME` moves it
  * (the test lanes point it at a temp dir so a fixture never writes a real line).
+ * @param {object} [options]
+ * @param {object} [options.env] - Env object (defaults to process.env).
  * @returns {string} Absolute path.
  */
-function omegaHome() {
-  return process.env.OMEGA_HOME || path.join(os.homedir(), '.omega');
+function omegaHome({ env = process.env } = {}) {
+  return env.OMEGA_HOME || path.join(os.homedir(), '.omega');
 }
 
 /**
  * The machine registry file.
+ * @param {object} [options]
+ * @param {object} [options.env] - Env object (defaults to process.env).
  * @returns {string} Absolute path to `<home>/brands.json`.
  */
-function registryFile() {
-  return path.join(omegaHome(), REGISTRY_FILE);
+function registryFile({ env = process.env } = {}) {
+  return path.join(omegaHome({ env }), REGISTRY_FILE);
 }
 
 /**
@@ -102,10 +105,12 @@ function readBrandConfig(root) {
 
 /**
  * The whole machine registry.
+ * @param {object} [options]
+ * @param {object} [options.env] - Env object (defaults to process.env).
  * @returns {Object<string, { root: string, name: string, url: string, updatedAt: string }>}
  */
-function readRegistry() {
-  return readJson(registryFile()) || {};
+function readRegistry({ env = process.env } = {}) {
+  return readJson(registryFile({ env })) || {};
 }
 
 /**
@@ -120,37 +125,21 @@ function liveRoot(line) {
 }
 
 /**
- * Record (or refresh) ONE brand's line in the machine registry, which is what
- * every `loadConfig()` does for the brand it just loaded: the map of where the
- * brands are on this machine maintains itself.
- *
- * IDEMPOTENT: a line whose root, name and url already match is left untouched
- * (`updatedAt` is not churn). It NEVER throws: a read-only home, a racing
- * writer, or a machine with no home directory at all is a registry that misses,
- * which is inheritance-off, never a failed load.
- *
- * A write also PRUNES the lines whose root is gone: the file is a map of what
- * is on this machine, so a brand that was deleted or moved (and re-recorded
- * under its new root) leaves nothing behind to resolve into. A line whose root
- * is on disk is never pruned (`liveRoot`, the reader's own test).
- *
- * A registry file that is THERE but will not parse is never rewritten: writing
- * over it would keep one line and drop every other brand. The write itself is
- * a rename of a finished temp file, so a racing reader never sees half a file.
- * Every write logs its caller and the kept and pruned ids at debug level.
- *
- * @param {object} entry - The brand's own facts.
- * @param {string} entry.id - `brand.id` (the key).
- * @param {string} entry.root - The brand root on this machine.
- * @param {string} [entry.name] - `brand.name`.
- * @param {string} [entry.url] - `brand.url`.
+ * Record (or refresh) ONE brand's line in the machine registry, and PRUNE the lines whose
+ * root is gone. It NEVER throws: a registry that misses is inheritance-off, never a
+ * failed load. A file that is THERE but will not parse is never rewritten, because that
+ * would drop every other brand, and the rename keeps a racing reader off half a file.
+ * @param {object} entry - The brand's own facts: `id` (`brand.id`, the key), `root` (its
+ *   root on this machine), `name` and `url` (`brand.name`, `brand.url`).
+ * @param {object} [options]
+ * @param {object} [options.env] - Env object (defaults to process.env).
  * @returns {boolean} True when a line was written.
  */
-function recordBrand({ id, root, name, url }) {
+function recordBrand({ id, root, name, url }, { env = process.env } = {}) {
   if (!id || !root) return false;
 
   try {
-    const file = registryFile();
+    const file = registryFile({ env });
     const registry = fs.existsSync(file) ? readJson(file) : {};
 
     if (!registry) {
@@ -177,7 +166,7 @@ function recordBrand({ id, root, name, url }) {
     writeJson(temp, live);
     fs.renameSync(temp, file);
 
-    logger.debug(`Registry write by ${process.argv[1] || process.argv0} (pid ${process.pid}): kept [${Object.keys(live).join(', ')}], pruned [${pruned.join(', ')}]`);
+    new Logger('company', { env }).debug(`Registry write by ${process.argv[1] || process.argv0} (pid ${process.pid}): kept [${Object.keys(live).join(', ')}], pruned [${pruned.join(', ')}]`);
     return true;
   } catch {
     return false;
@@ -254,9 +243,10 @@ function carried(source) {
  * @param {string} parentRoot - The parent's brand root on this machine.
  * @param {string|null} root - The child's brand root.
  * @param {string} id - The company id, for the warning.
+ * @param {object} options - `env`, the env object the child's own load reads.
  * @returns {object|null} The parent's resolved config, or null.
  */
-function loadParent(parentRoot, root, id) {
+function loadParent(parentRoot, root, id, { env }) {
   if (loading.has(parentRoot)) return null;
 
   // lazy require: load.js depends on this module (resolveCompany)
@@ -267,7 +257,7 @@ function loadParent(parentRoot, root, id) {
     // A registry line's root is a brand root by construction, so its own file
     // is judged even before it holds a targets/ tree.
     assertNoTypedCompany(path.join(parentRoot, 'config', 'omega.json5'), readBrandConfig(parentRoot));
-    return loadConfig(parentRoot, undefined, { environment: 'production', record: false }).config;
+    return loadConfig(parentRoot, undefined, { environment: 'production', record: false, env }).config;
   } catch (error) {
     if (firstWarning(`load:${id}`)) {
       logger.warn(`Company ${id} at ${parentRoot} does not load (${error.message}): its brands-file name and url stand in.`);
@@ -344,15 +334,15 @@ function answer({ id = null, name = null, url = null, images = {}, source = null
  * The company a brand belongs to, filled from its typed `company.id`.
  *
  * @param {string} brandRoot - The brand (or standalone-project) root.
- * @param {object} [brandConfig] - The brand's authored config, when the caller
- *   already has it (loadConfig does); read from the brand root otherwise.
+ * @param {object} [brandConfig] - The brand's authored config (default: read from the brand root).
+ * @param {object} [options] - `env`: the env object that names the machine home (default `process.env`).
  * @returns {{ id: string|null, name: string|null, url: string|null, images: object, credit: boolean, cloud: { config: object }, webhooks: boolean, root: string|null, dir: string|null, file: Function, config: object|null, configFile: string|null }}
  *   `root` is the parent brand's root ON THIS MACHINE (null = inheritance off),
  *   `file(relPath)` that path inside the parent's `company/` when it exists,
  *   `cloud` (each of PARENT_SECTIONS) the parent's own, or the brand's own when
  *   it is its own parent or has none.
  */
-function resolveCompany(brandRoot, brandConfig) {
+function resolveCompany(brandRoot, brandConfig, { env = process.env } = {}) {
   const root = brandRoot ? path.resolve(brandRoot) : null;
   const config = brandConfig || readBrandConfig(root) || {};
   const brand = config.brand || {};
@@ -374,13 +364,13 @@ function resolveCompany(brandRoot, brandConfig) {
     return reply({ id: SELF, name: brand.name, url: brand.url, images: wordmarkOf(brand), source: config, root });
   }
 
-  const line = readRegistry()[id];
+  const line = readRegistry({ env })[id];
   const parentRoot = liveRoot(line);
 
   // The parent's facts come from its whole load; a load that cannot answer
   // leaves the brands-file line's name and url, and the tree still inherits.
   if (parentRoot) {
-    const parent = loadParent(parentRoot, root, id) || {};
+    const parent = loadParent(parentRoot, root, id, { env }) || {};
     const parentBrand = parent.brand || {};
 
     return reply({
@@ -409,11 +399,10 @@ function resolveCompany(brandRoot, brandConfig) {
     });
   }
 
-  // A config that already CARRIES the facts: composeTargetConfig freezes the
-  // resolved company into a target's upload (the deployed backend has no
-  // registry, no company tree and no brand walk-up above it), so what the
-  // dispatching machine resolved is the answer here. A human never authors
-  // these keys: the loader refuses them in a brand file.
+  // A config that already CARRIES the facts: composeTargetConfig freezes the resolved
+  // company into a target's upload, because the deployed backend has no registry, no
+  // company tree and no brand walk-up above it. A human never authors these keys: the
+  // loader refuses them in a brand file.
   const frozen = config.company || {};
   if (frozen.name || frozen.url || frozen.images) {
     return reply({ id, name: frozen.name, url: frozen.url, images: frozen.images || {}, source: frozen });

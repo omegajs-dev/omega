@@ -5,32 +5,34 @@
  * an unloadable brand config (secret-shaped keys).
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after, mkTmp, withEnv, applyEnv, captureConsole, escapeRegex, stubModule } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv, applyEnv, changedEnvNames, captureConsole, escapeRegex, stubModule } = require('@omega.js/devkit/test');
+const { replaceEnv } = require('@omega.js/devkit/test/replace-env');
 const fs = require('node:fs');
 const path = require('node:path');
+const { parseEnv } = require('node:util');
 
-const { recordBrand } = require('@omega.js/config');
+const { generatedEnvKeys, recordBrand } = require('@omega.js/config');
 
 // The machine registry is per-machine state: this file's fixtures write into a
 // temp home, never the developer's ~/.omega.
-require('@omega.js/devkit/test/temp-home');
+require('../../lib/machine-floor.js');
 
 const { resolveBrandRoot, loadBrand, discoverTargets } = require('../../../src/lib/brand.js');
 const { runManage } = require('../../../src/manage.js');
 const { CONSENT_REQUIRED } = require('../../../src/lib/google-auth.js');
 const { SERVICE_ORDER, BOOT_SERVICES } = require('../../../src/config.js');
-const { createMachine } = require('../../lib/fake-claude.js');
+const { installedMachine } = require('../../lib/fake-claude.js');
+const { liveSite } = require('../../lib/live-site.js');
 const { toolProbe } = require('../../lib/tool-probe.js');
 const { CREDENTIAL_NAMES } = require('../../lib/credential-names.js');
 
+// Fixture brands must never reach a real Cloudflare/Namecheap/Google account
+// via shell-exported credentials: those services must skip in every e2e run
+applyEnv(CREDENTIAL_NAMES);
+
 // The workspace op reaches for `claude`. File-wide that is a fake machine that
 // already has the plugin, so no walk below spawns the real one or touches ~/.claude.
-const MANAGER_VERSION = require('../../../package.json').version;
-let restoreClaude;
-
-// Fixture brands must never reach a real Cloudflare/Namecheap/Google account
-// via shell-exported credentials — those services must skip in every e2e run
-after(applyEnv(CREDENTIAL_NAMES));
+replaceEnv(installedMachine().claudeOnPath());
 
 // ─── Fixture staging ─────────────────────────────────────────────────────────
 
@@ -99,22 +101,12 @@ function stageLegacyBrand() {
 
 // ─── End-to-end manage ───────────────────────────────────────────────────────
 
-// Testing's live checks read fetch/retryDelayMs from runManage options — a
-// canned 200 keeps the full loop network-free (the fixture URL never resolves)
-const FAKE_FETCH_200 = { fetch: async () => ({ status: 200, json: async () => ({}) }), retryDelayMs: 0 };
+// The fixture brand's live addresses, all up: the walk ends in testing's live checks
+const LIVE = { 'https://fixture-brand.test': 200, 'https://api.fixture-brand.test/omega/health': { status: 200, body: {} } };
 
 // ─── Lanes ────────────────────────────────────────────────────────────
 
 describe('manage', () => {
-  before(() => {
-    restoreClaude = createMachine({
-      marketplaces: { omega: { source: 'github', repo: 'Omega-JS-Stack/omega' } },
-      installed: { 'omega@omega': MANAGER_VERSION },
-      published: MANAGER_VERSION,
-    }).activate();
-  });
-  after(() => restoreClaude());
-
   // ─── Brand root resolution ───────────────────────────────────────────────────
   test('resolveBrandRoot: from the root, from inside a target, from a nested dir', () => {
     const root = stageBrand();
@@ -236,33 +228,46 @@ describe('manage', () => {
     assert.deepStrictEqual(loadBrand(root).targets.map((entry) => entry.name), ['web']);
   });
 
-  // the manage walk judges every key on the RESOLVED cascade (it mints a
-  // missing one into the brand .env), so a value that lives only in an
-  // environment overlay has to be visible to it. Without the overlay in the
-  // chain, `.env.production` would read as absent and the mint lane would write
-  // a second value over the top of it.
-  //
-  // The overlay it reads is PINNED to production: manage reconciles real
-  // infrastructure with production credentials, so the shell's incidental
-  // environment never decides which key the walk judges.
-  test('runManage: the env chain reads the brand .env.production overlay, whatever the shell says', async () => {
+  // A key living only in an overlay must be visible to the walk, or the mint lane
+  // would write a second value over it. The overlay is PINNED to production:
+  // manage reconciles real infrastructure, so the shell's own environment never
+  // decides which key is judged.
+  test('runManage: the env chain reads the brand .env.production overlay, whatever the shell says', async (t) => {
     const root = stageBrand();
 
     fs.writeFileSync(path.join(root, '.env'), 'FIXTURE_OVERLAY_KEY="from-the-base"\n');
     fs.writeFileSync(path.join(root, '.env.development'), 'FIXTURE_OVERLAY_KEY="from-the-development-overlay"\n');
     fs.writeFileSync(path.join(root, '.env.production'), 'FIXTURE_OVERLAY_KEY="from-the-production-overlay"\n');
 
-    await withEnv({ FIXTURE_OVERLAY_KEY: undefined, OMEGA_ENVIRONMENT: undefined, ENVIRONMENT: 'development' }, async () => {
-      await runManage(root, { ...FAKE_FETCH_200 });
+    const env = ownEnv({ FIXTURE_OVERLAY_KEY: undefined, OMEGA_ENVIRONMENT: undefined, ENVIRONMENT: 'development' });
+    await runManage(root, { fetch: await liveSite(t, LIVE), env });
 
-      assert.strictEqual(process.env.FIXTURE_OVERLAY_KEY, 'from-the-production-overlay', 'the manage lane pins production: a development shell never swaps the overlay');
-    });
+    assert.strictEqual(env.FIXTURE_OVERLAY_KEY, 'from-the-production-overlay', 'the manage lane pins production: a development shell never swaps the overlay');
   });
 
-  test('runManage: full loop — workspace, update (build), testing all pass; run output + gitignore written', async () => {
+  test('runManage: a key the workspace service mints is in env for the later update service and in the brand .env, never in process.env', async (t) => {
+    const root = stageBrand();
+    const web = path.join(root, 'targets', 'web');
+    // The update service runs this build on the walk's env
+    fs.appendFileSync(path.join(web, 'build.js'), "fs.writeFileSync(path.join(__dirname, 'dist', 'key.txt'), process.env.OMEGA_WEBHOOK_KEY || '');\n");
+    const env = ownEnv(Object.keys(generatedEnvKeys()));
+    const before = { ...process.env };
+
+    const report = await runManage(root, { fetch: await liveSite(t, LIVE), env });
+
+    assert.strictEqual(report.hasErrors, false);
+    const written = parseEnv(fs.readFileSync(path.join(root, '.env'), 'utf8')).OMEGA_WEBHOOK_KEY;
+    assert.ok(written, 'the brand .env holds the minted key');
+    assert.ok(env.OMEGA_WEBHOOK_KEY === written, 'the env handed in holds it');
+    assert.ok(fs.readFileSync(path.join(web, 'dist', 'key.txt'), 'utf8') === written, 'the later service read it');
+    assert.ok(!('OMEGA_WEBHOOK_KEY' in process.env), 'process.env has no such name');
+    assert.deepStrictEqual(changedEnvNames(before), []);
+  });
+
+  test('runManage: full loop — workspace, update (build), testing all pass; run output + gitignore written', async (t) => {
     const root = stageBrand();
 
-    const report = await runManage(root, { ...FAKE_FETCH_200 });
+    const report = await runManage(root, { fetch: await liveSite(t, LIVE) });
 
     assert.strictEqual(report.hasErrors, false);
     assert.strictEqual(report.results.workspace.status, 'success');
@@ -364,11 +369,11 @@ describe('manage', () => {
     assert.ok(gitignore.includes('.omega/'));
   });
 
-  test('runManage: rerun is idempotent — same statuses, single gitignore entry', async () => {
+  test('runManage: rerun is idempotent — same statuses, single gitignore entry', async (t) => {
     const root = stageBrand();
 
-    await runManage(root, { ...FAKE_FETCH_200 });
-    const second = await runManage(root, { ...FAKE_FETCH_200 });
+    await runManage(root, { fetch: await liveSite(t, LIVE) });
+    const second = await runManage(root, { fetch: await liveSite(t, LIVE) });
 
     assert.strictEqual(second.hasErrors, false);
     assert.strictEqual(second.results.workspace.status, 'success');
@@ -392,7 +397,7 @@ describe('manage', () => {
     assert.strictEqual(typeof run.services[0].durationMs, 'number');
   });
 
-  test('runManage: a service run() that hits a consent gate warns — the walk continues, the report stays clean', async () => {
+  test('runManage: a service run() that hits a consent gate warns — the walk continues, the report stays clean', async (t) => {
     const root = stageBrand();
 
     // A dead Google grant surfaces as the coded throw from inside the service,
@@ -407,7 +412,7 @@ describe('manage', () => {
 
     let report;
     try {
-      report = await runManage(root, { ...FAKE_FETCH_200 });
+      report = await runManage(root, { fetch: await liveSite(t, LIVE) });
     } finally {
       unstubService();
     }
@@ -518,7 +523,7 @@ describe('manage', () => {
     fs.writeFileSync(path.join(root, 'targets', 'backend', 'package.json'), JSON.stringify({ name: 'fixture-backend', private: true }));
 
     const lines = captureConsole(t, ['log', 'warn', 'error']);
-    const report = await runManage(root, { ...FAKE_FETCH_200, execFn });
+    const report = await runManage(root, { fetch: await liveSite(t, LIVE), execFn });
     const output = lines.join('\n');
 
     assert.strictEqual(output.split(line).length - 1, 1, `the line prints once: ${output}`);

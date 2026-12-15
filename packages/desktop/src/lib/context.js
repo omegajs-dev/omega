@@ -1,23 +1,9 @@
-// Runtime context — what we know about the user's machine + their network +
-// the current session. Modeled after @omega.js/backend's `assistant.request.{geolocation,client}`
-// shape so @omega.js/desktop apps + sister projects (@omega.js/backend, @omega.js/client) all reference the
-// same property paths when reading user info.
+// Runtime context: the user's machine, network and session, in the property paths
+// @omega.js/backend uses for a request. The shape: docs/desktop/context.md.
 //
-// Populated asynchronously during omega.initialize():
-//
-//   omega.context.geolocation = { ip, country, region, city }      // ipify-fetched
-//   omega.context.client      = { userAgent, locale, platform, arch, mobile }
-//   omega.context.session     = { id, startTime, deviceId }        // desktop-specific
-//   omega.context.app         = { version, environment, isPackaged }
-//
-// Geolocation is fetched from https://api.ipify.org (IP only) and persisted to
-// storage so a subsequent boot offline still reports the last-known IP. The
-// `country/region/city` fields stay null until we add a richer geolocation
-// fetcher (left as a future enhancement so we don't add a brittle dep here).
-//
-// Session is one-shot per launch; deviceId is persistent across launches via
-// `os.networkInterfaces()` (first non-internal MAC) with a generated-UUID
-// fallback persisted to storage on first launch.
+// Geolocation is the IP only (country/region/city stay null), persisted so an offline
+// boot still reports the last-known one. The session is per launch; the deviceId
+// outlives launches.
 
 const os         = require('os');
 const crypto     = require('crypto');
@@ -88,14 +74,9 @@ const context = {
     logger.log(`context initialized — session=${context.session.id} deviceId=${context.session.deviceId} platform=${context.client.platform}`);
   },
 
-  // Resolve a stable per-machine UUID — the shared walk, with this target's
-  // storage and seed handed in. Order:
-  //   1. Storage (already persisted from a prior boot — wins so we're stable across
-  //      NIC swaps / VPN changes that would shuffle MAC-derived IDs).
-  //   2. First non-internal MAC from os.networkInterfaces() (stable on a stable
-  //      rig) — the SEED injected below, so a reinstalled app resolves the same
-  //      id it had before its storage was wiped.
-  //   3. A generated UUID (the shared derivation's floor), persisted for next boot.
+  // A stable per-machine UUID. Storage wins, so a NIC swap or a VPN never changes it;
+  // then the MAC seed, so a reinstalled app gets the id it had before its storage was
+  // wiped; then a generated UUID, persisted.
   async _resolveDeviceId() {
     const omega = context._omega;
 

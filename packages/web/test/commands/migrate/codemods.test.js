@@ -13,15 +13,12 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, mkTmp, ownEnv } = require('@omega.js/web/test');
 const JSON5 = require('json5');
 const sass = require('sass');
 const { Liquid } = require('liquidjs');
 const { registerLiquid } = require('../../../dist/vendor/template-kit/index.js');
-// The lane NAMES the environment: the engine reads that ONE input instead of a
-// loose `options.environment`, and a fixture build with no verb above it is a
-// development build.
-const { loadConfig, setEnvironment } = require('../../../dist/vendor/config/index.js');
+const { loadConfig } = require('../../../dist/vendor/config/index.js');
 const { applyRules, applyJsRules, applyJsonRules, runCodemod } = require('../../../dist/migrate/codemod.js');
 const { convertConfig, serializeOmega } = require('../../../dist/migrate/config-convert.js');
 const { lintText } = require('../../../dist/migrate/lint.js');
@@ -29,7 +26,7 @@ const { runMigration } = require('../../../dist/migrate/index.js');
 const { LEGACY_JEKYLL, LEGACY_UJM, stageLegacyConsumer } = require('../../lib/migrate-fixtures.js');
 const { configureOmega } = require('../../../dist/index.js');
 
-const { WEB, CORE_DIR, THEMES_DIR } = require('../../lib/web-target.js');
+const { CORE_DIR, THEMES_DIR } = require('../../lib/web-target.js');
 
 // ---------------------------------------------------------------------------
 // Semantic proofs: rewrites render correctly through the REAL adapter
@@ -1789,8 +1786,7 @@ describe('migrate', () => {
       analytics: { providers: { google: { id: 'G-COMPOSE1' } } },
     };
 
-    const OUT = path.join(WEB, '.omega', 'migrate-test-out');
-    setEnvironment('development');
+    const OUT = mkTmp('omega-migrate-composition-');
     const Eleventy = require('@11ty/eleventy').default;
     const elev = new Eleventy(MINI, OUT, {
       quietMode: true,
@@ -1798,6 +1794,7 @@ describe('migrate', () => {
       config: (eleventyConfig) => {
         eleventyConfig.setUseTemplateCache(false);
         return configureOmega(eleventyConfig, {
+          env: ownEnv({ OMEGA_ENVIRONMENT: 'development' }),
           consumerDir: MINI,
           siteData,
           assetManifest: { js: { main: '/assets/js/main-TEST.js', pages: {} }, css: { main: '/assets/css/main-TEST.css', pages: {}, layouts: {} } },

@@ -10,9 +10,10 @@ const chalk = require('chalk').default;
 
 const { serviceInputSpec } = require('../../../config.js');
 
-module.exports = () => {
+module.exports = (context) => {
+  const { env = process.env } = context.options || {};
   const configured = serviceInputSpec('ai').inputs
-    .filter((input) => process.env[input.name])
+    .filter((input) => env[input.name])
     .map((input) => input.name);
 
   console.log(`      ${chalk.green('✓')} Configured: ${chalk.cyan(configured.join(', '))}`);

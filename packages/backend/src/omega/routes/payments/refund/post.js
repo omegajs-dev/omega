@@ -5,20 +5,14 @@ import { OUTSIDE_WINDOW_MESSAGE, isWithinRefundWindow, oneTimeRefundRefusal } fr
 
 /**
  * POST /payments/refund
- * Refunds a purchase. Two subjects, one endpoint:
+ * Refunds a purchase (docs/backend/payment-system.md § Refunds). Two subjects:
  *
- * - No `orderId` — the authenticated user's SUBSCRIPTION. Refunds the latest
- *   payment and cancels immediately; requires the subscription to be cancelled or
+ * - No `orderId`: the authenticated user's SUBSCRIPTION, which has to be cancelled or
  *   pending cancellation first.
- * - With `orderId` — a ONE-TIME purchase, named by its payments-orders doc. A
- *   one-time purchase never touches the user doc, so the order IS the subject
- *   ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+ * - With `orderId`: a ONE-TIME purchase. It never touches the user doc, so its
+ *   payments-orders doc IS the subject.
  *
- * Delegates to the provider (e.g., Stripe) to issue the refund. The resulting
- * webhook triggers the Firestore pipeline, which fires the matching transition
- * handler (subscription-cancelled / purchase-refunded).
- * Stores the refund reason/feedback on payments-orders/{orderId}.requests.refund.
- * Requires authentication.
+ * The provider issues the refund, and its webhook drives the pipeline.
  */
 export default async ({ ctx, user, data }) => {
   // Require authentication

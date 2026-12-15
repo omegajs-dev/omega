@@ -1,28 +1,12 @@
 /**
- * Per-target health checks, grouped by target — omega-manager's target-checks
- * for brand monorepos. Local checks always run; live checks (homepage, API
- * health, npm latest, GitHub Actions) are skipped in dry-run with a "would"
- * line, so a dry run never touches the network.
+ * Health checks grouped by target, then the repo-level ones once, since Actions
+ * belong to a repo and not to a target. What each target gets:
+ * docs/manager/testing.md.
  *
- * Checks by target:
- *   web      → package.json, dist/index.html, installed framework vs npm
- *              latest, homepage fetch, then the live favicon and brandmark
- *              for a brand with logo sources
- *   backend  → package.json, firebase.json, staged dist/ (build output),
- *              installed framework vs npm latest, API health + deployed
- *              version (skipped for shared Firebase projects)
- *   (all)    → package.json, framework version when declared
- *
- * Repo-level (once): working tree clean, latest GitHub Actions run (only
- * with `repo.owner` configured).
- *
- * The output shape matches omega-manager's testing service so RunSummary's
- * drill-down works unchanged. Data problems roll up honestly: any failed
- * check → error, any warning → warned.
- *
- * Not checked: a build.json (@omega.js/web has no build manifest); a stash (nothing
- * stashes in the update service); GitHub Actions per target (Actions are
- * repo-level: one repo per brand, not one per target).
+ * Local checks always run. A live one (homepage, API health, npm latest, GitHub
+ * Actions) prints a "would" line in a dry run, so a dry run never touches the
+ * network. Any failed check makes the service an error, any warning warned. The
+ * output shape is the one RunSummary's drill-down reads.
  */
 const chalk = require('chalk').default;
 
@@ -41,16 +25,15 @@ const {
 module.exports = async (context) => {
   const { brandId, brandRoot, brandConfig, targets, options } = context;
 
-  // Tests inject fetch/exec/retryDelayMs via options (they ride runManage
-  // options so full-loop tests stay network-free); production uses the reals
+  // Tests hand in `fetch` (the live addresses, answered on this machine) and
+  // `exec` (npm and gh reach the network) through runManage's options
   const ctx = {
     brandId,
     brandRoot,
     brandConfig,
     dryRun: options?.dryRun || false,
     fetchImpl: options?.fetch || globalThis.fetch,
-    exec: options?.exec || defaultExec,
-    retryDelayMs: options?.retryDelayMs ?? 1000,
+    exec: options?.exec || ((command, execOptions) => defaultExec(command, { env: options?.env, ...execOptions })),
     versionCache: {},
   };
 

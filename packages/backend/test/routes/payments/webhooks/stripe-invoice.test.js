@@ -1,21 +1,13 @@
 /**
- * Test: POST /payments/webhook — Stripe renewals reach the pipeline.
+ * Test: POST /payments/webhook, Stripe renewals reach the pipeline.
  *
- * A subscription renewal produces NO state transition — active → active, same
- * product — so the invoice event is the only signal that money moved. Stripe's
- * webhook provider listed `invoice.payment_failed` but not
- * `invoice.payment_succeeded`, so every renewal was dropped at the door as an
- * unsupported event type and Stripe recurring revenue never reached analytics
- * (whose `isPaymentEvent()` had been expecting that exact string all along).
+ * A renewal produces NO state transition (active → active, same product), so
+ * `invoice.payment_succeeded` is the only signal that money moved: dropped at the door,
+ * recurring revenue never reaches analytics.
  *
- * The proof runs at both ends of the door: the parser's own mapping of a real
- * invoice payload, and the route accepting the delivery and landing the pipeline
- * doc it is supposed to land.
- *
- * `invoice.paid` stays OUT by design — Stripe fires it for the same paid invoice
- * and the analytics resolver has no per-invoice dedup, so ingesting both would
- * report a renewal's revenue twice. That exclusion is asserted here so it cannot
- * be added back by accident.
+ * `invoice.paid` stays OUT by design: Stripe fires it for the same paid invoice and the
+ * analytics resolver has no per-invoice dedup, so ingesting both would report a
+ * renewal's revenue twice.
  */
 const { callHandler } = require('../../../lib/_route-harness.js');
 

@@ -8,7 +8,7 @@ const path = require('node:path');
 const { mkTmp, captureConsole } = require('@omega.js/devkit/test');
 
 // The machine registry is per-machine state: every staged brand records into a temp home.
-require('@omega.js/devkit/test/temp-home');
+require('./machine-floor.js');
 
 const migrateCommand = require('../../src/commands/migrate.js');
 

@@ -1,17 +1,12 @@
 /**
  * The manager's readers of the brand secrets folder resolve the devkit paths.
  *
- * `SERVICE_ACCOUNT_REL` and `GOOGLE_OAUTH_REL` live in
- * @omega.js/devkit/service-account, and every manager module that touches
- * those two files imports them. These cases prove it where it is observable:
- * the migrations service reads the key from the path the constant names, and
- * the legacy OAuth conversion writes its output there. Devkit's own
- * service-account.test.js holds the rest of the class shut by reading every
- * package's source.
+ * Proved where it is observable: the path the migrations service reads and the
+ * one the legacy OAuth conversion writes. Devkit's own service-account.test.js
+ * holds the rest of the class shut by reading every package's source.
  *
  * Offline by construction: both brands are temp dirs and no client is ever
- * built (the key is deliberately unreadable, which is what proves it was the
- * file the service opened).
+ * built, since the key is unreadable on purpose.
  */
 const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');

@@ -6,21 +6,17 @@ const wonderfulVersion = require('wonderful-version');
 const powertools = require('node-powertools');
 const { getLatestVersion } = require('@omega.js/devkit/npm-registry');
 const { resolvePackageRealDir, isLocalCheckout, isMonorepoRoot } = require('@omega.js/devkit/local');
+const { PACKAGE_JSON } = require('../../../utils/package-root.js');
 
-const PKG = '@omega.js/backend';
+const PKG = PACKAGE_JSON.name;
 
 /**
- * The @omega.js/backend this target RESOLVES vs the npm latest.
- *
- * Resolution answers the question, never the manifest: the node_modules
- * walk-up from the target finds the copy Node would load, so workspace
- * hoisting and file: links both count, and a stale manifest pin says nothing
- * (docs/shared/local-dev.md). A copy that is a checkout inside a monorepo
- * passes whatever the manifest pins: it IS the working tree. A registry copy
- * passes at or above latest; a major gap passes with a red line (majors are
- * installed by hand). Behind latest, or not resolved at all, is a WARN naming
- * `npx omega update`: the one updater (docs/shared/updates.md). This check
- * never installs and never exits, so the run it sits in continues.
+ * The @omega.js/backend this target RESOLVES vs the npm latest, never what its
+ * manifest pins: hoisting and file: links both count (docs/shared/local-dev.md).
+ * A checkout inside a monorepo passes, being the working tree. A registry copy
+ * passes at or above latest, and a major gap passes with a red line, since majors
+ * are installed by hand. Behind latest, or unresolved, is a WARN naming `npx omega
+ * update` (docs/shared/updates.md): this check never installs and never exits.
  */
 class OmegaBackendTest extends BaseTest {
   getName() {
@@ -64,7 +60,7 @@ class OmegaBackendTest extends BaseTest {
   }
 
   async getPkgVersion(packageName) {
-    return (await getLatestVersion(packageName)) || '0.0.0';
+    return (await getLatestVersion(packageName, { env: this.env })) || '0.0.0';
   }
 }
 

@@ -1,29 +1,12 @@
 /**
- * Local HTTPS for dev servers (mkcert) — the shared mechanism behind
- * `omega serve` / `omega emulator` (backend) and `omega dev` (web):
- * the PUBLIC port speaks TLS through a forwarding proxy while the real
- * server sits on an internal plain-http port.
+ * Local HTTPS for dev servers (mkcert), behind `omega serve` / `omega emulator`
+ * (backend) and `omega dev` (web): the PUBLIC port speaks TLS through a forwarding
+ * proxy while the real server sits on an internal plain-http port.
  *
- * - ensureLocalHttpsCerts({ certsDir, log }) → { key, cert } | null
- *   Reuses mkcert certificates from certsDir when they're usable; stale
- *   ones (expired, or issued by a DIFFERENT machine's mkcert CA — e.g. a
- *   .temp copied over from another Mac) are wiped and regenerated against
- *   THIS machine's trusted CA. No mkcert installed → null, and callers
- *   fall back to plain http.
- *
- * - startLocalHttpsProxy({ port, targetPort, certs, log }) → net.Server
- *   TLS terminator forwarding every request to localhost:targetPort with
- *   x-forwarded-proto/host set. WebSocket upgrades tunnel as raw sockets
- *   (dev-server live-reload keeps working through the proxy). The public
- *   port is polyglot: the first byte decides TLS vs plain http, and plain
- *   http gets a 307 redirect to https on the same host — anyone typing
- *   http://localhost:<port> lands in the right place instead of a browser
- *   connection error.
- *
- * - mkcertCaRootPem() → '<mkcert -CAROOT>/rootCA.pem' | null
- *   The root certificate a spawned Node process TRUSTS through
- *   NODE_EXTRA_CA_CERTS, so a child calling the public https port verifies it
- *   instead of bypassing verification (#795). Memoised per process.
+ * Certificates are reused from certsDir only when usable: expired ones, or ones a
+ * DIFFERENT machine's mkcert CA issued (a `.temp` copied from another Mac), are
+ * wiped and regenerated. No mkcert installed answers null, and callers fall back
+ * to plain http.
  */
 const fs = require('fs');
 const path = require('path');
@@ -38,17 +21,10 @@ const { commandOnPath } = require('./command-path.js');
 const NOOP = () => {};
 
 /**
- * The install line to print when mkcert is absent, for THIS host.
- *
- * mkcert ships through a different manager on every platform — its README
- * (https://github.com/FiloSottile/mkcert#installation) names Homebrew on
- * macOS, Chocolatey or Scoop on Windows, and on Linux certutil from apt plus
- * mkcert itself from the release binary or Linuxbrew. One home for the string,
- * since `omega serve`, `omega emulator`, web's `omega dev` and the generator
- * below all print it.
- *
- * Every line OPENS with something pasteable — an alternative belongs in a
- * sentence after it, never spliced into the command a reader will copy.
+ * The install line to print when mkcert is absent, for THIS host, as its README
+ * gives it (https://github.com/FiloSottile/mkcert#installation). Every line OPENS
+ * with something pasteable: an alternative belongs in a sentence after it, never
+ * spliced into the command a reader will copy.
  *
  * @param {string} [platform] - Host platform (test seam)
  * @returns {string} The command to run, then any alternative
@@ -65,37 +41,35 @@ function mkcertInstallHint(platform = process.platform) {
   return 'sudo apt install libnss3-tools, then install mkcert itself from https://github.com/FiloSottile/mkcert/releases (or Linuxbrew) and run mkcert -install.';
 }
 
-// One CAROOT lookup per process — mkcert's root does not move under a running
-// stack, and three call sites ask for it. Keyed by the exec that answered, so a
-// test seam never inherits (or poisons) the real host's answer.
-const caRootPemCache = new Map();
+// One CAROOT lookup per environment: mkcert's root does not move under a running
+// stack, and three call sites ask for it. Keyed by the env and the exec that
+// answered, so a test's never inherits (or poisons) the real host's answer.
+const caRootPemCache = new WeakMap();
 
 /**
- * The absolute path to THIS machine's mkcert root CA certificate.
- *
- * A Node child reads no system trust store, so a process calling the public
- * https port (the proxy above) fails the certificate. Handing it this path as
- * NODE_EXTRA_CA_CERTS makes it VERIFY the local certificate — the reason it is
- * not NODE_TLS_REJECT_UNAUTHORIZED=0, which disables verification wholesale and
- * makes Node print a warning (#795).
- *
- * The `mkcert -CAROOT` call IS the on-PATH probe: mkcert missing means the
- * shell exits nonzero, which is the null answer.
+ * The absolute path to THIS machine's mkcert root CA certificate. A Node child reads
+ * no system trust store, so one calling the public https port gets this path as
+ * NODE_EXTRA_CA_CERTS and VERIFIES the local certificate, never
+ * NODE_TLS_REJECT_UNAUTHORIZED=0, which disables verification wholesale. The
+ * `mkcert -CAROOT` call IS the on-PATH probe: a nonzero exit is the null answer.
  *
  * @param {object} [options]
  * @param {function} [options.exec] - execSync (test seam)
+ * @param {object} [options.env] - The environment mkcert runs in and is found on (default: process.env)
  * @returns {string|null} The rootCA.pem path, or null when mkcert or its root is absent
  */
-function mkcertCaRootPem({ exec = execSync } = {}) {
-  if (caRootPemCache.has(exec)) {
-    return caRootPemCache.get(exec);
+function mkcertCaRootPem({ exec = execSync, env = process.env } = {}) {
+  if (!caRootPemCache.has(env)) caRootPemCache.set(env, new Map());
+  const answers = caRootPemCache.get(env);
+  if (answers.has(exec)) {
+    return answers.get(exec);
   }
 
   let pem = null;
   try {
     // A host without mkcert answers with a nonzero exit, the expected null, so
     // the child's stderr stays quiet (no "command not found" in the dev banner).
-    const caRoot = String(exec('mkcert -CAROOT', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).trim();
+    const caRoot = String(exec('mkcert -CAROOT', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env })).trim();
     const candidate = caRoot ? path.join(caRoot, 'rootCA.pem') : null;
     pem = candidate && fs.existsSync(candidate) ? candidate : null;
   } catch (e) {
@@ -103,7 +77,7 @@ function mkcertCaRootPem({ exec = execSync } = {}) {
     pem = null;
   }
 
-  caRootPemCache.set(exec, pem);
+  answers.set(exec, pem);
   return pem;
 }
 
@@ -112,16 +86,17 @@ function mkcertCaRootPem({ exec = execSync } = {}) {
  * @param {object} options
  * @param {string} options.certsDir - Where the localhost*.pem pair lives
  * @param {function} [options.log] - Line logger
+ * @param {object} [options.env] - The environment mkcert runs in and is found on (default: process.env)
  * @returns {Promise<{ key: string, cert: string } | null>} Cert file paths, or null when unobtainable
  */
-async function ensureLocalHttpsCerts({ certsDir, log = NOOP }) {
+async function ensureLocalHttpsCerts({ certsDir, log = NOOP, env = process.env }) {
   jetpack.dir(certsDir);
 
   // Check if mkcert certificates already exist
   const existing = findCertPair(certsDir);
 
   if (existing) {
-    const problem = checkCertProblem(existing.cert);
+    const problem = checkCertProblem(existing.cert, { env });
 
     if (!problem) {
       log(`Using existing mkcert certificates from ${path.basename(path.dirname(certsDir))}/${path.basename(certsDir)}/`);
@@ -135,7 +110,7 @@ async function ensureLocalHttpsCerts({ certsDir, log = NOOP }) {
     jetpack.dir(certsDir);
   }
 
-  return generateMkcertCerts(certsDir, log);
+  return generateMkcertCerts(certsDir, log, { env });
 }
 
 /**
@@ -155,9 +130,10 @@ function findCertPair(certsDir) {
  * Returns a reason string when the existing cert must be regenerated, or null
  * when it's usable: unexpired AND signed by this machine's trusted mkcert root CA.
  * @param {string} certFile
+ * @param {object} [options] - `env`, as mkcertCaRootPem takes it
  * @returns {string | null}
  */
-function checkCertProblem(certFile) {
+function checkCertProblem(certFile, { env } = {}) {
   const { X509Certificate } = require('crypto');
 
   let cert;
@@ -174,7 +150,7 @@ function checkCertProblem(certFile) {
   // Verify the signature chains to the CURRENT mkcert root CA. If mkcert (or
   // its root) isn't available we can't verify — keep the existing certs rather
   // than breaking the no-mkcert fallback path.
-  const caPem = mkcertCaRootPem();
+  const caPem = mkcertCaRootPem({ env });
   if (!caPem) {
     return null;
   }
@@ -198,16 +174,17 @@ function checkCertProblem(certFile) {
  * loopbacks, and the machine's LAN IPv4s so phones on the same network work).
  * @param {string} certsDir
  * @param {function} log
+ * @param {object} [options] - `env`, as mkcertCaRootPem takes it
  * @returns {{ key: string, cert: string } | null}
  */
-function generateMkcertCerts(certsDir, log = NOOP) {
-  if (!commandOnPath('mkcert')) {
+function generateMkcertCerts(certsDir, log = NOOP, { env = process.env } = {}) {
+  if (!commandOnPath('mkcert', { env })) {
     log(`mkcert not found. Install with: ${mkcertInstallHint()}`);
     return null;
   }
 
   try {
-    execSync('mkcert -install', { stdio: 'pipe' });
+    execSync('mkcert -install', { stdio: 'pipe', env });
   } catch (e) {
     // CA may already be installed
   }
@@ -227,7 +204,7 @@ function generateMkcertCerts(certsDir, log = NOOP) {
   }
 
   try {
-    execSync(`mkcert ${hosts.join(' ')}`, { cwd: certsDir, stdio: 'pipe' });
+    execSync(`mkcert ${hosts.join(' ')}`, { cwd: certsDir, stdio: 'pipe', env });
 
     const pair = findCertPair(certsDir);
     if (pair) {
@@ -243,10 +220,9 @@ function generateMkcertCerts(certsDir, log = NOOP) {
 
 /**
  * Start the TLS-terminating forwarder: https://localhost:port →
- * http://localhost:targetPort. Handles plain requests AND WebSocket
- * upgrades (raw tunnel), so dev-server live-reload sockets survive.
- * The listener is a polyglot front: TLS handshakes (first byte 0x16) go to
- * the TLS server, plain http gets a 307 to https on the same host.
+ * http://localhost:targetPort, WebSocket upgrades included (dev live-reload).
+ * One port answers both: the first byte tells a TLS handshake from plain http,
+ * which gets a 307 to https on the same host.
  * @param {object} options
  * @param {number} options.port - Public TLS port
  * @param {number} options.targetPort - Internal plain-http port

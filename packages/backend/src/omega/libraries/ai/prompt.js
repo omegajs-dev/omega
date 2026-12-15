@@ -15,14 +15,9 @@ const powertools = require('node-powertools');
 // OpenAI Model Spec authority hierarchy (system > developer > user > ctx).
 const VALID_PROMPT_ROLES = new Set(['system', 'developer', 'user', 'assistant']);
 
-// Normalize the `options.prompt` input into a canonical array of segments:
-//   [{ role, path, content, settings }, ...]
-//
-// Accepts:
-//   - undefined/null/empty → []
-//   - object: { path|content, settings } → wrapped as a single 'system' segment
-//   - array: [{ role, path|content, settings }, ...] → role defaults to 'system'
-//     if omitted; invalid roles throw.
+// Normalize the `options.prompt` input (one object, or an array of segments) into
+// [{ role, path, content, settings }, ...]. Nothing given is []; an omitted role
+// is 'system'; an invalid role throws.
 function normalizePrompt(input) {
   const segments = Array.isArray(input)
     ? input

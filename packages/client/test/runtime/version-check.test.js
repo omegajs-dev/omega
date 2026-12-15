@@ -1,71 +1,51 @@
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
-require('../lib/setup.js');
-const { getOmega, TEST_CONFIG, setPathPrefix, createOmega, clearStorage, disposeOmega } = require('../lib/helpers.js');
+const { describe, test, clientPage, PAGE_CONFIG, SPAWN_TIMEOUT } = require('../lib/door.js');
 
-const beforeEachHook = clearStorage;
-
-// Minimal fetch stand-in: the transport boundary is the only seam, and the
-// poll's manifest is the one thing it asks for. Records every request URL, for
-// the length of case <t>.
-function fetchStub(t) {
-  const calls = [];
-
-  t.mock.method(globalThis, 'fetch', async (url) => {
-    calls.push(url);
-
-    return {
-      ok: true,
-      status: 200,
-      // A build older than this page's own — the poll reads it and stays put,
-      // so nothing here reaches the reload branch.
-      json: async () => ({ timestamp: Date.now() - (1000 * 60 * 60 * 24) }),
-    };
-  });
-
-  return calls;
-}
+// A manifest older than the page's own build: the poll reads it and stays put.
+const OLDER = { json: { timestamp: Date.now() - (1000 * 60 * 60 * 24) } };
 
 describe('version-check', () => {
-  before(() => createOmega());
-  after(() => disposeOmega());
-
   // the refresh-new-version poll fetches the build manifest the web build
   // emits, which is served from the site's mount. Root-relative, it 404s forever
   // on a site served under a URL path.
-  {
-    let restorePrefix;
-
-    const afterEachHook = () => {
-      restorePrefix?.();
-      restorePrefix = null;
-    };
-
-    test('Version check under a URL-path mount > should poll the mounted manifest under a path prefix', async (t) => {
-      await beforeEachHook();
-      t.after(afterEachHook);
-      restorePrefix = setPathPrefix('/workkit');
-      const calls = fetchStub(t);
-
-      const omega = getOmega();
-      await omega.initialize({ ...TEST_CONFIG });
-      await omega._checkVersion();
-
-      assert.strictEqual(calls.length, 1);
-      assert.match(calls[0], /^\/workkit\/build\.json\?cb=\d+$/);
+  test('Version check under a URL-path mount > should poll the mounted manifest under a path prefix', async () => {
+    const { call, requests } = await clientPage({
+      html: '<html data-omega-path-prefix="/workkit">',
+      routes: { '/workkit/build.json': OLDER },
+      config: PAGE_CONFIG,
     });
+    await call(({ omega }) => omega._checkVersion());
 
-    test('Version check under a URL-path mount > should leave the unprefixed poll byte-identical', async (t) => {
-      await beforeEachHook();
-      t.after(afterEachHook);
-      const calls = fetchStub(t);
+    assert.strictEqual(requests().length, 1);
+    assert.match(requests()[0].url, /^https:\/\/brand\.test\/workkit\/build\.json\?cb=\d+$/);
+  });
 
-      const omega = getOmega();
-      await omega.initialize({ ...TEST_CONFIG });
-      await omega._checkVersion();
+  test('Version check under a URL-path mount > should leave the unprefixed poll byte-identical', async () => {
+    const { call, requests } = await clientPage({ routes: { '/build.json': OLDER }, config: PAGE_CONFIG });
+    await call(({ omega }) => omega._checkVersion());
 
-      assert.strictEqual(calls.length, 1);
-      assert.match(calls[0], /^\/build\.json\?cb=\d+$/);
+    assert.strictEqual(requests().length, 1);
+    assert.match(requests()[0].url, /^https:\/\/brand\.test\/build\.json\?cb=\d+$/);
+  });
+
+  test('Version check > should read /build.json only: the retired npm-build shape carries no timestamp', async (t) => {
+    const newer = { timestamp: new Date(Date.now() + 86400000).toISOString() };
+    let manifest = { 'npm-build': newer };
+    const { call, requests } = await clientPage({
+      routes: { '/build.json': () => ({ json: manifest }) },
+      config: { ...PAGE_CONFIG, environment: 'production', buildTime: '2020-01-01T00:00:00.000Z' },
     });
-  }
+    const reloads = () => requests('GET https://brand.test/').length;
+
+    await call(({ omega }) => omega._checkVersion());
+    assert.strictEqual(requests('/build.json').length, 1, 'exactly one path is probed');
+    assert.strictEqual(requests().length, 1, 'and nothing else is asked for');
+    assert.strictEqual(reloads(), 0, 'the retired key never reloads the page');
+
+    // The current shape: a newer timestamp reloads, so the call must not wait
+    // in a document that is about to go.
+    manifest = newer;
+    await call(({ omega }) => { omega._checkVersion(); });
+    await t.waitFor(() => assert.strictEqual(reloads(), 1, 'a newer build.json timestamp reloads'), { timeout: SPAWN_TIMEOUT });
+  });
 });

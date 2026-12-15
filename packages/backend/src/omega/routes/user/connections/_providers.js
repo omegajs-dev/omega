@@ -17,11 +17,8 @@ const env = require('../../../libraries/env.js');
 
 const PROVIDERS_DIR = path.join(__dirname, 'providers');
 
-// A brand's own providers, staged with the rest of its src/
-// ([#771](https://github.com/Omega-JS-Stack/omega/issues/771)): the same
-// `${omega.cwd}/<dir>/<name>.js` convention `src/routes/` and the event
-// handlers already use, and it is searched FIRST — a brand may replace a
-// packaged provider by shipping a file with its name.
+// A brand's own providers, staged with the rest of its src/. Searched FIRST: a brand may
+// replace a packaged provider by shipping a file with its name.
 const BRAND_PROVIDERS_DIR = 'connections';
 
 /**
@@ -45,18 +42,9 @@ function providerDirs(omega) {
 
 /**
  * A provider module that cannot run its grant is a PROGRAMMER error, not a
- * caller's typo: it throws here, naming the file and the field, instead of
- * failing at the redirect or the token exchange with the provider's own
- * opaque message ([#771](https://github.com/Omega-JS-Stack/omega/issues/771)).
- *
- * The three requirements are the three things the lane cannot invent
- * ([#793](https://github.com/Omega-JS-Stack/omega/issues/793)): where the user
- * is sent, how the code becomes a token, and who the token belongs to. Every
- * other step has a default.
- *
- * The message names the FILE, never the path it was found at: the request that
- * tripped it belongs to a signed-in user, and where a brand's code is deployed
- * is not theirs to read. The file name is what a developer needs anyway.
+ * caller's typo, so it throws. The message names the FILE, never its path: the request
+ * that trips it is a signed-in user's, and where a brand's code is deployed is not
+ * theirs to read.
  *
  * @param {*} provider - The required module
  * @param {string} filePath - The file it came from
@@ -229,19 +217,9 @@ function connectionLimitError(providerName, omega, records, identityId) {
 }
 
 /**
- * The ONE line a provider's identity step may log
- * ([#641](https://github.com/Omega-JS-Stack/omega/issues/641)).
- *
- * Every provider used to hand `ctx.log` the token exchange RESPONSE, which
- * carries the access token, the refresh token and (Google) the id token — so a
- * brand's Cloud Logging held live third-party credentials for the whole
- * retention window, readable by anyone with a log-viewer role. The decoded
- * profile and the provider's identity response went the same way, and those are
- * the user's PII.
- *
- * What a log needs is WHICH provider, WHOSE account, and whether the exchange
- * came back with a token. Nothing on this line is a credential or a person, and
- * one home for the format keeps the providers from drifting apart.
+ * The ONE line a provider's identity step may log. Never log the token response or the
+ * identity: they hold live third-party credentials and the user's PII, and anyone with a
+ * log-viewer role reads Cloud Logging.
  *
  * @param {object} ctx - The route context (the log sink)
  * @param {object} options

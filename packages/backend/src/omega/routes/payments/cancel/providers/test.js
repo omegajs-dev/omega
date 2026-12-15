@@ -25,10 +25,9 @@ module.exports = {
     const periodEnd = now + (30 * 86400);
 
     // Look up the Stripe product ID for the plan so resolveProduct() can match.
-    // The order doc is the first source; when there is no order (a seeded paid persona, or
-    // any state where the order is missing) the subscription's own product is the fallback —
-    // without it the plan carries product=null and the pipeline downgrades the user to Basic
-    // mid-cancel instead of scheduling the cancellation.
+    // With no order (a seeded paid persona) the subscription's own product is the fallback:
+    // a plan carrying product=null makes the pipeline downgrade the user to Basic mid-cancel
+    // instead of scheduling the cancellation.
     const orderId = subscription?.payment?.orderId;
     let productId = null;
 
@@ -96,11 +95,9 @@ module.exports = {
         resourceId: resourceId,
       },
       error: null,
-      // The SAME keys the webhook route writes ([../../webhook/post.js]) — the
-      // pipeline's staleness clock reads `metadata.created.timestampUNIX`, so a
-      // synthetic doc spelling it `received` handed the clock nothing and rode a
-      // now-fallback that made every test-processor event look freshly arrived
-      // ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+      // The SAME keys the webhook route writes (../../webhook/post.js): the pipeline's
+      // staleness clock reads `metadata.created.timestampUNIX`, and a doc without it
+      // always looks freshly arrived
       metadata: {
         created: {
           timestamp: nowTs,

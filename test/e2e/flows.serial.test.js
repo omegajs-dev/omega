@@ -11,7 +11,7 @@
  * A CI run, OMEGA_SKIP_E2E=1 (e2eSkipReason) or no puppeteer Chrome skips it.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
+const { describe, test, before, after, applyEnv, ownEnv, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
 const path = require('path');
 const fs = require('fs');
 const { createRequire } = require('module');
@@ -20,8 +20,11 @@ const { CLASSIC_PORTS, resolvePorts, composeTargetConfig, loadEnv } = require('@
 const { startChild, stopChild } = require('@omega.js/devkit/test/boot-child');
 const { holdClassicPorts, releasePorts, CLASSIC_HOLD_PORTS } = require('@omega.js/devkit/test/port-hold');
 const { launchBrowser, closeChrome, resolvePuppeteer } = require('@omega.js/devkit/test/browser');
-const { DEV_READY_MARKER, e2eSkipReason, E2E_CASE_TIMEOUT } = require('@omega.js/devkit/test/e2e-harness');
-const { startPlaygroundEmulator, stopPlaygroundEmulator, assertNoLivePlayground, playgroundProjectId, PLAYGROUND_BACKEND } = require('./_emulator');
+const { requestTrap, pageRequest, SENTRY_INGEST_HOST } = require('@omega.js/devkit/test/request-trap');
+const { DEV_READY_MARKER, DEV_READY_TIMEOUT, e2eSkipReason, E2E_CASE_TIMEOUT } = require('@omega.js/devkit/test/e2e-harness');
+const {
+  startPlaygroundEmulator, stopPlaygroundEmulator, assertNoLivePlayground, playgroundProjectId, PLAYGROUND_BACKEND, EMULATOR_CASE_TIMEOUT,
+} = require('./_emulator');
 const { waitForSignOutAtDoubt } = require('../../scripts/flows-session-doubt');
 const { personaEmail, fetchRosterPersona } = require('../../scripts/roster-persona');
 
@@ -31,9 +34,6 @@ const PLAYGROUND_WEBSITE = path.join(ROOT, 'brands', 'playground-omega', 'target
 const OMEGA_BIN = path.join(ROOT, 'node_modules', '.bin', 'omega');
 const LOG_DIR = path.join(ROOT, '.temp', 'flows-e2e');
 const SHOT_DIR = path.join(LOG_DIR, 'screenshots');
-
-const EMULATOR_READY_TIMEOUT = 300000;
-const DEV_READY_TIMEOUT = 300000;
 
 // What every case reads and writes, the flow's shared run: filled by the suite's `before`.
 const state = {};
@@ -91,12 +91,9 @@ const AUTH_FLOW_HOSTS = new Set([
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// A Sentry ingest host (`o1.ingest.sentry.io`, `o1.ingest.us.sentry.io`). A page
-// of this lane is no production page, so the monitoring gate keeps it from asking one.
-const SENTRY_INGEST_HOST = /(^|\.)ingest\.([a-z]+\.)?sentry\.io$/;
-// The label of each page that asked one anyway, blocked or not: never the url,
-// which carries the DSN's key
-const sentryRequests = [];
+// Each page's request trap, `{ label, trap }`. The last case reads them for a request to
+// a Sentry ingest host, and names its page by the label: never the url, which carries the DSN's key.
+const traps = [];
 
 // -- Browser helpers --------------------------------------------------------
 
@@ -117,22 +114,10 @@ async function newPage(browser, label, consoleLog) {
   // (AUTH_FLOW_HOSTS). A provider lane that cannot load its ad script is a
   // provider lane that cannot fill, which is exactly the vert state this lane
   // asserts on.
+  const trap = requestTrap({ passes: (host) => LOCAL_HOSTS.has(host) || AUTH_FLOW_HOSTS.has(host) });
+  traps.push({ label, trap });
   await page.setRequestInterception(true);
-  page.on('request', (request) => {
-    let host = null;
-    try {
-      host = new URL(request.url()).hostname;
-    } catch (e) {
-      return request.continue();
-    }
-    if (SENTRY_INGEST_HOST.test(host)) {
-      sentryRequests.push(label);
-    }
-    if (!host || LOCAL_HOSTS.has(host) || AUTH_FLOW_HOSTS.has(host)) {
-      return request.continue();
-    }
-    return request.abort();
-  });
+  page.on('request', (request) => trap.answer(pageRequest(request)));
   page.on('console', (message) => consoleLog.push(`[${label}][${message.type()}] ${message.text()}`));
   page.on('pageerror', (error) => consoleLog.push(`[${label}][pageerror] ${error.message}`));
   // A failing request is the usual root cause behind a stalled flow: the
@@ -527,12 +512,12 @@ async function setUp() {
 
   await assertNoLivePlayground();
 
-  // The children carry the environment as it is now; only then does this
-  // process gain the brand's secrets the billing journeys need (loadEnv
-  // mutates this process's env, and the children resolve their own cascade).
-  state.childEnv = { ...process.env };
-  loadEnv(PLAYGROUND_BACKEND);
-  state.webhookKey = process.env.OMEGA_WEBHOOK_KEY;
+  // The children resolve their own cascade, so the brand's secrets are read into
+  // an env neither they nor this process carry, for the one key the journeys post with.
+  state.childEnv = ownEnv();
+  const brandEnv = ownEnv();
+  loadEnv(PLAYGROUND_BACKEND, { env: brandEnv });
+  state.webhookKey = brandEnv.OMEGA_WEBHOOK_KEY;
   if (!state.webhookKey) {
     throw new Error('OMEGA_WEBHOOK_KEY is missing from the playground backend\'s .env cascade: the billing journeys cannot post their webhooks');
   }
@@ -567,21 +552,22 @@ function flowCases() {
       const { ports } = await resolvePorts({ wanted: { website: CLASSIC_PORTS.website } });
       state.sitePort = ports.website;
       state.childEnv.OMEGA_WEBSITE_PORT = String(state.sitePort);
-      assert.notStrictEqual(state.sitePort, CLASSIC_PORTS.website, 'the lane must never take the classic website port');
+      assert.ok(!state.hold.held.includes(state.sitePort), 'the website steps past a held port');
       console.log(`    held ${state.hold.held.length}/${CLASSIC_HOLD_PORTS.length}${state.hold.busy.length ? ` (busy, left alone: ${state.hold.busy.join(', ')})` : ''}; website :${state.sitePort}`);
     }),
 
     bootCase('the playground emulator boots + personas seed', async () => {
-      const { child, ports } = await startPlaygroundEmulator({ logDir: LOG_DIR, env: state.childEnv, timeout: EMULATOR_READY_TIMEOUT });
+      const { child, ports } = await startPlaygroundEmulator({ logDir: LOG_DIR, env: state.childEnv });
       state.emulator = child;
-      assert.notStrictEqual(ports.auth, CLASSIC_PORTS.auth, 'the emulator must not take the classic auth port');
+      // A port left busy at the hold can come free when its owner stops, and is then ours to take.
+      assert.ok(!state.hold.held.includes(ports.auth), 'the emulator steps past a held port');
       // Hosting rewrites /omega/** at the api function: the origin the billing
       // journeys post their provider webhooks to.
       state.apiUrl = `http://127.0.0.1:${ports.hosting}`;
       state.firestorePort = ports.firestore;
       state.authPort = ports.auth;
       console.log(`    auth :${ports.auth}, hosting :${ports.hosting}, functions :${ports.functions}`);
-    }, EMULATOR_READY_TIMEOUT + 60000),
+    }, EMULATOR_CASE_TIMEOUT),
 
     bootCase('the website serves through the REAL `omega dev` (auth proxy live)', async () => {
       state.dev = startChild({
@@ -596,7 +582,7 @@ function flowCases() {
       });
       state.siteUrl = await state.dev.ready;
       console.log(`    ${state.siteUrl}`);
-    }, DEV_READY_TIMEOUT + 60000),
+    }, DEV_READY_TIMEOUT + SPAWN_TIMEOUT),
 
     // ---- Area 1: auth ---------------------------------------------------
 
@@ -953,7 +939,7 @@ function flowCases() {
       // and the hourly refresh. Nothing here reloads: the tab stays exactly where
       // the case above left it, signed in on the account page. The admin SDK points
       // at THIS run's auth emulator (the billing journeys' host-side lane).
-      process.env.FIREBASE_AUTH_EMULATOR_HOST = `127.0.0.1:${state.authPort}`;
+      applyEnv({ FIREBASE_AUTH_EMULATOR_HOST: `127.0.0.1:${state.authPort}` });
       const admin = adminApp();
 
       // The session dies on the SERVER while the browser holds a valid-looking
@@ -981,7 +967,7 @@ function flowCases() {
 
       // The admin SDK, pointed at the emulator. Setting the host here only
       // affects THIS process.
-      process.env.FIRESTORE_EMULATOR_HOST = `127.0.0.1:${state.firestorePort}`;
+      applyEnv({ FIRESTORE_EMULATOR_HOST: `127.0.0.1:${state.firestorePort}` });
       const admin = adminApp();
       const projectId = admin.app().options.projectId;
 
@@ -1210,8 +1196,8 @@ function flowCases() {
     }),
 
     flowCase('the whole run: no page asked a Sentry ingest host', async () => {
-      const pages = [...new Set(sentryRequests)].join(', ');
-      assert.strictEqual(sentryRequests.length, 0, `a page outside production must never start Sentry (${sentryRequests.length} requests, from: ${pages})`);
+      const asked = traps.filter(({ trap }) => trap.requests().some(({ url }) => SENTRY_INGEST_HOST.test(new URL(url).hostname)));
+      assert.deepStrictEqual(asked.map(({ label }) => label), [], 'a page outside production must never start Sentry');
     }),
   ];
 }

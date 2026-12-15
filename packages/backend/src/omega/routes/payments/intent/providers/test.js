@@ -15,11 +15,8 @@ const ORDER_WAIT_INTERVAL = 500;
  */
 module.exports = {
   /**
-   * Create a test payment intent
-   * Generates Stripe-shaped data and auto-fires a webhook to trigger the full pipeline
-   *
-   * @param {object} options
-   * @param {string} options.uid - User's UID
+   * Create a test payment intent and auto-fire its webhook, so the full pipeline runs
+   * @param {object} options - Also the user's `uid`, our `orderId` and the request's `ctx`
    * @param {object} options.product - Full product object from config
    * @param {string} options.productId - Product ID from config
    * @param {string} options.frequency - 'monthly', 'annually', 'weekly', or 'daily' (subscriptions only)
@@ -27,8 +24,6 @@ module.exports = {
    * @param {object} options.discount - Validated discount from discount-codes.validate(), or null
    * @param {string} options.simulate - Checkout outcome to simulate ('decline' | 'abandon'), or null for success
    * @param {string} options.confirmationUrl - Success redirect URL
-   * @param {string} options.cancelUrl - Cancel redirect URL
-   * @param {object} options.ctx - Assistant instance
    * @returns {object} { id, url, raw }
    */
   async createIntent({ uid, orderId, product, productId, frequency, trial, discount, simulate, confirmationUrl, ctx }) {
@@ -39,11 +34,8 @@ module.exports = {
 
     const productType = product.type || 'subscription';
     const declined = simulate === 'decline';
-    // An ABANDONED checkout is the absence of an event, not a different one: the
-    // session is created, the customer closes the tab, and the provider has
-    // nothing to report. So the session comes back exactly as it always does and
-    // no webhook is fired — the state under test is what that leaves behind
-    // ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+    // An ABANDONED checkout is the absence of an event, not a different one: the session
+    // comes back as it always does and no webhook is fired
     const abandoned = simulate === 'abandon';
 
     if (productType === 'subscription') {
@@ -107,11 +99,9 @@ async function createSubscriptionIntent({ uid, orderId, product, frequency, tria
     subscription.current_period_end = subscription.trial_end;
   }
 
-  // What the coupon leaves on the first invoice — Stripe reports that reduced
-  // amount back on its own events, so the fabricated ones carry it too. The route
-  // owns the confirmation URL's amount; this is the PAYLOAD's
-  // ([#239](https://github.com/Omega-JS-Stack/omega/issues/239)). The renewal keeps
-  // the full config price — a 'once' coupon only touches the first charge.
+  // What the coupon leaves on the first invoice: Stripe reports that reduced amount on
+  // its own events, so the fabricated ones carry it too. The confirmation URL's amount
+  // is the route's job. The renewal keeps the full config price.
   const firstCharge = discountCodes.applyToAmount(product.prices?.[frequency] || 0, discount);
 
   if (discount) {

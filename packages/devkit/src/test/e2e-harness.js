@@ -20,20 +20,19 @@ const { launchBrowser, closeChrome } = require('./browser.js');
 const { targetOfType } = require('./target-of-type.js');
 const { callPage } = require('./page-call.js');
 
-// Covers emulator boot AND persona seeding (~55 accounts) — the ready marker
-// fires after both.
+// The one home of the end-to-end limits. An emulator boot covers persona seeding
+// too (~55 accounts): the ready marker fires after both.
 const EMULATOR_READY_TIMEOUT = 300000;
 const DEV_READY_TIMEOUT = 300000;
+// One framework build (a gulp build) in an end-to-end file.
+const E2E_BUILD_TIMEOUT = 300000;
 // One end-to-end case's ceiling: a case may wait out a whole stack boot.
 const E2E_CASE_TIMEOUT = 300000;
 
-// The emulator marker is the CLI's post-seed line, NOT firebase-tools' "All
-// emulators ready": persona seeding runs BETWEEN the two and STARTS with a
-// full Firestore wipe + auth bulk-clear, so proceeding on the firebase line
-// races the first browser step into that wipe window. The text lives in
-// @omega.js/backend's emulator command (cli/commands/emulator.js) — change in
-// lockstep. The dev marker carries the ORIGIN as its capture group, protocol
-// included, because `omega dev` serves mkcert HTTPS by default.
+// The emulator marker is the CLI's post-seed line, NOT firebase-tools' "All emulators
+// ready": seeding runs BETWEEN the two and STARTS with a full wipe. The text lives in
+// @omega.js/backend's cli/commands/emulator.js: change in lockstep. The dev marker
+// captures the ORIGIN, protocol included: `omega dev` serves mkcert HTTPS by default.
 const EMULATOR_READY_MARKER = /Emulator ready\. Press Ctrl\+C/i;
 const DEV_READY_MARKER = /Dev server: (https?:\/\/localhost:\d+)/;
 
@@ -117,10 +116,8 @@ function resolveLocalBin(name, fromDir) {
 /**
  * The website target's own framework, or a loud refusal.
  *
- * A dev server is the FRAMEWORK's, so the target must declare one. A target
- * that declares none has nothing to boot, and saying so by name beats
- * dispatching `dev` to whatever CLI the node_modules climb happens to find
- * (a brand root's manager, which would boot this whole stack a second time).
+ * Without the refusal, `dev` would dispatch to whatever CLI the node_modules climb
+ * finds: a brand root's manager, which would boot this whole stack a second time.
  *
  * @param {string} websiteDir - The website target directory
  * @param {string} [brandRoot] - Root the target is reported relative to
@@ -298,4 +295,18 @@ class E2eHarness {
   }
 }
 
-module.exports = { E2eHarness, callPage, bootLeg, discoverTargets, resolveLocalBin, resolveDevTarget, e2eSkipReason, E2E_CASE_TIMEOUT, EMULATOR_READY_MARKER, DEV_READY_MARKER };
+module.exports = {
+  E2eHarness,
+  callPage,
+  bootLeg,
+  discoverTargets,
+  resolveLocalBin,
+  resolveDevTarget,
+  e2eSkipReason,
+  E2E_CASE_TIMEOUT,
+  E2E_BUILD_TIMEOUT,
+  EMULATOR_READY_TIMEOUT,
+  DEV_READY_TIMEOUT,
+  EMULATOR_READY_MARKER,
+  DEV_READY_MARKER,
+};

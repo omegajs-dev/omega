@@ -1,6 +1,4 @@
-// Tests for src/lib/config-flow.js — the config-landing interactive flows
-// (omega-manager's schema-prompter engine reshaped onto the comment-
-// preserving writeback).
+// Tests for src/lib/config-flow.js, the config-landing interactive flows.
 //
 // Interactive paths drive REAL inquirer prompts through the fake-TTY
 // harness; the browser opener is stubbed via devkit's setBrowserOpener seam

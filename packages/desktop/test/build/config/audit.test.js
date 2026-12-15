@@ -8,15 +8,8 @@ const path    = require('path');
 const fs      = require('fs');
 const jetpack = require('fs-jetpack');
 const assert = require('node:assert/strict');
-const { describe, test, steps, mkTmp, withEnv, captureConsole } = require('@omega.js/desktop/test');
-
-const auditPath = path.join(__dirname, '..', '..', '..', 'dist', 'gulp', 'tasks', 'audit.js');
-
-function freshAudit() {
-  // Clear require cache so each test gets a clean module (it loads the build module at require time).
-  delete require.cache[require.resolve(auditPath)];
-  return require(auditPath);
-}
+const { describe, test, steps, mkTmp, ownEnv, captureConsole } = require('@omega.js/desktop/test');
+const { inProject, endOf } = require('../../lib/_in-project.js');
 
 function stageConsumer(overrides = {}, desktopOverrides = {}) {
   const tmp = mkTmp('desktop-audit-');
@@ -38,32 +31,19 @@ function stageConsumer(overrides = {}, desktopOverrides = {}) {
   return tmp;
 }
 
-function runAudit(cwd, env = {}) {
-  return new Promise((resolve) => {
-    // The process has one cwd and the audit reads it with no root in its place: borrow it, hand it back.
-    const origCwd = process.cwd();
-    // Build/publish env off: minimal scaffolds carry no icons or cert files, and a
-    // publish-mode case passes env explicitly. OMEGA_ENVIRONMENT is named, never
-    // blanked: every lane sets it, an audit run is a dev-lane read, and src/build.js
-    // writes it at load from whichever lane flags were set when it was required.
-    const baseEnv = { OMEGA_ENVIRONMENT: 'development', OMEGA_BUILD_MODE: '', OMEGA_IS_PUBLISH: '', OMEGA_IS_SERVER: '' };
-    withEnv({ ...baseEnv, ...env }, () => {
-      process.chdir(cwd);
-      try {
-        const audit = freshAudit();
-        audit((err) => resolve(err || null));
-      } finally {
-        process.chdir(origCwd);
-      }
-    });
-  });
+function runAudit(cwd, vars = {}) {
+  // Build/publish env off: minimal scaffolds carry no icons or cert files, and a
+  // publish-mode case passes its own. OMEGA_ENVIRONMENT is named, never blanked:
+  // every lane sets it, and an audit run is a dev-lane read.
+  const lane = { OMEGA_ENVIRONMENT: 'development', OMEGA_BUILD_MODE: '', OMEGA_IS_PUBLISH: '', OMEGA_IS_SERVER: '' };
+  return inProject(cwd, endOf, 'gulp/tasks/audit.js', { env: ownEnv({ ...lane, ...vars }) });
 }
 
 // The audit REPORTS through the logger, so a case that reads the report reads
 // the console the logger writes to (warnings on `warn`, the ok line on `log`).
-async function runAuditCapturing(t, cwd, env = {}) {
+async function runAuditCapturing(t, cwd) {
   const lines = captureConsole(t, ['log', 'warn']);
-  const err = await runAudit(cwd, env);
+  const err = await runAudit(cwd);
   return { err, output: lines.join('\n') };
 }
 
@@ -72,72 +52,48 @@ describe('gulp/audit: config + filesystem validation', () => {
 
   test('passes on a minimal valid scaffold', step(async () => {
     const tmp = stageConsumer();
-    try {
-      const err = await runAudit(tmp);
-      assert.strictEqual(err, null);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    const err = await runAudit(tmp);
+    assert.strictEqual(err, null);
   }));
 
   // The schema is strict: a key nothing declares is what a typo (or a
   // legacy shape) looks like, and it fails the build naming the fix.
   test('an undeclared key fails the audit, naming omega migrate', step(async () => {
     const tmp = stageConsumer({ brand: { id: 'testapp', name: 'TestApp' } }, { notAKey: true });
-    try {
-      const err = await runAudit(tmp);
-      assert.notStrictEqual(err, undefined);
-      assert.match(err.message, /config\.notAKey is not a key the schema declares/);
-      assert.match(err.message, /npx omega migrate/);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    const err = await runAudit(tmp);
+    assert.notStrictEqual(err, undefined);
+    assert.match(err.message, /config\.notAKey is not a key the schema declares/);
+    assert.match(err.message, /npx omega migrate/);
   }));
 
   // The resolved config carries the company the loader fills and the
   // environment the build attaches: neither is the brand's key.
   test('a clean config passes with the loader-filled and build-attached keys on it', step(async (t) => {
     const tmp = stageConsumer({ brand: { id: 'testapp', name: 'TestApp' } }, { electronBuilder: { mac: { hardenedRuntime: true } } });
-    try {
-      const { err, output } = await runAuditCapturing(t, tmp);
-      assert.strictEqual(err, null);
-      assert.match(output, /audit ok \(0 warnings\)/);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    const { err, output } = await runAuditCapturing(t, tmp);
+    assert.strictEqual(err, null);
+    assert.match(output, /audit ok \(0 warnings\)/);
   }));
 
   test('fails when brand.id is missing', step(async () => {
     const tmp = stageConsumer({ brand: {} });
-    try {
-      const err = await runAudit(tmp);
-      assert.notStrictEqual(err, undefined);
-      assert.match(err.message, /brand\.id is required/);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    const err = await runAudit(tmp);
+    assert.notStrictEqual(err, undefined);
+    assert.match(err.message, /brand\.id is required/);
   }));
 
   test('fails when brand.name is missing', step(async () => {
     // brand.name is now required (it drives the productName default).
     const tmp = stageConsumer({ brand: { id: 'x' } });
-    try {
-      const err = await runAudit(tmp);
-      assert.notStrictEqual(err, undefined);
-      assert.match(err.message, /brand\.name is required/);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    const err = await runAudit(tmp);
+    assert.notStrictEqual(err, undefined);
+    assert.match(err.message, /brand\.name is required/);
   }));
 
   test('passes when only brand.id + brand.name set (appId/productName auto-derive)', step(async () => {
     const tmp = stageConsumer({ brand: { id: 'x', name: 'X' } });
-    try {
-      const err = await runAudit(tmp);
-      assert.strictEqual(err, null);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    const err = await runAudit(tmp);
+    assert.strictEqual(err, null);
   }));
 
   test('publish mode: a bare `releases: {}` passes, since the repo derives as `<brand.id>-releases`', step(async () => {
@@ -146,12 +102,8 @@ describe('gulp/audit: config + filesystem validation', () => {
       { releases: {} },
     );
     jetpack.write(path.join(tmp, 'icon.png'), 'stub');
-    try {
-      const err = await runAudit(tmp, { OMEGA_BUILD_MODE: 'true', OMEGA_IS_PUBLISH: 'true' });
-      assert.strictEqual(err, null);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    const err = await runAudit(tmp, { OMEGA_BUILD_MODE: 'true', OMEGA_IS_PUBLISH: 'true' });
+    assert.strictEqual(err, null);
   }));
 
   test('publish mode: an UNADDRESSABLE releases repo fails, naming the default', step(async () => {
@@ -159,27 +111,19 @@ describe('gulp/audit: config + filesystem validation', () => {
     // which is the only way the gate fires now.
     const tmp = stageConsumer({ brand: { name: 'Acme', images: { icon: 'icon.png' } } }, { releases: {} });
     jetpack.write(path.join(tmp, 'icon.png'), 'stub');
-    try {
-      const err = await runAudit(tmp, { OMEGA_BUILD_MODE: 'true', OMEGA_IS_PUBLISH: 'true' });
-      assert.notStrictEqual(err, undefined);
-      assert.match(err.message, /releases repo is unaddressable/);
-      assert.match(err.message, /<brand\.id>-releases/);
-      assert.ok(err.message.includes('Set repo.owner and brand.id in config/omega.json5: the releases repo is <brand.id>-releases under that owner.'), `expected ${JSON.stringify(err.message)} to include ${JSON.stringify('Set repo.owner and brand.id in config/omega.json5: the releases repo is <brand.id>-releases under that owner.')}`);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    const err = await runAudit(tmp, { OMEGA_BUILD_MODE: 'true', OMEGA_IS_PUBLISH: 'true' });
+    assert.notStrictEqual(err, undefined);
+    assert.match(err.message, /releases repo is unaddressable/);
+    assert.match(err.message, /<brand\.id>-releases/);
+    assert.ok(err.message.includes('Set repo.owner and brand.id in config/omega.json5: the releases repo is <brand.id>-releases under that owner.'), `expected ${JSON.stringify(err.message)} to include ${JSON.stringify('Set repo.owner and brand.id in config/omega.json5: the releases repo is <brand.id>-releases under that owner.')}`);
   }));
 
   test('fails when src/main.js is missing', step(async () => {
     const tmp = stageConsumer();
     fs.unlinkSync(path.join(tmp, 'src', 'main.js'));
-    try {
-      const err = await runAudit(tmp);
-      assert.notStrictEqual(err, undefined);
-      assert.match(err.message, /src\/main\.js not found/);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    const err = await runAudit(tmp);
+    assert.notStrictEqual(err, undefined);
+    assert.match(err.message, /src\/main\.js not found/);
   }));
 
   test('fails when brand.images.icon points to a missing file (build mode)', step(async () => {
@@ -187,13 +131,9 @@ describe('gulp/audit: config + filesystem validation', () => {
       brand: { id: 'testapp', images: { icon: 'src/assets/icons/missing.png' } },
       app:   { appId: 'com.test.app', productName: 'TestApp' },
     });
-    try {
-      const err = await runAudit(tmp, { OMEGA_BUILD_MODE: 'true' });
-      assert.notStrictEqual(err, undefined);
-      assert.match(err.message, /icon.*not found/);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    const err = await runAudit(tmp, { OMEGA_BUILD_MODE: 'true' });
+    assert.notStrictEqual(err, undefined);
+    assert.match(err.message, /icon.*not found/);
   }));
 
   test('passes when icon is missing in dev mode (icon is packaging-only)', step(async () => {
@@ -201,12 +141,8 @@ describe('gulp/audit: config + filesystem validation', () => {
       brand: { id: 'testapp', name: 'TestApp', images: { icon: 'src/assets/icons/missing.png' } },
       app:   { appId: 'com.test.app', productName: 'TestApp' },
     });
-    try {
-      const err = await runAudit(tmp);
-      assert.strictEqual(err, null);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    const err = await runAudit(tmp);
+    assert.strictEqual(err, null);
   }));
 
   test('fails on invalid startup.mode', step(async () => {
@@ -214,13 +150,9 @@ describe('gulp/audit: config + filesystem validation', () => {
       { brand: { id: 'testapp' }, app: { appId: 'com.test.app', productName: 'TestApp' } },
       { startup: { mode: 'invisible' } },
     );
-    try {
-      const err = await runAudit(tmp);
-      assert.notStrictEqual(err, undefined);
-      assert.match(err.message, /startup\.mode "invisible" is not allowed/);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    const err = await runAudit(tmp);
+    assert.notStrictEqual(err, undefined);
+    assert.match(err.message, /startup\.mode "invisible" is not allowed/);
   }));
 
   test('fails on invalid Windows signing strategy', step(async () => {
@@ -228,13 +160,9 @@ describe('gulp/audit: config + filesystem validation', () => {
       { brand: { id: 'testapp', name: 'TestApp' }, app: { appId: 'com.test.app', productName: 'TestApp' } },
       { platforms: { windows: { signing: { strategy: 'banana' } } } },
     );
-    try {
-      const err = await runAudit(tmp);
-      assert.notStrictEqual(err, undefined);
-      assert.match(err.message, /platforms\.windows\.signing\.strategy "banana" is not allowed/);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    const err = await runAudit(tmp);
+    assert.notStrictEqual(err, undefined);
+    assert.match(err.message, /platforms\.windows\.signing\.strategy "banana" is not allowed/);
   }));
 
   test('fails on brand.id that is not a valid URL scheme', step(async () => {
@@ -242,13 +170,9 @@ describe('gulp/audit: config + filesystem validation', () => {
     const tmp = stageConsumer({
       brand: { id: 'My App!', name: 'X' },
     });
-    try {
-      const err = await runAudit(tmp);
-      assert.notStrictEqual(err, undefined);
-      assert.match(err.message, /brand\.id.*does not match.*deep-link scheme/);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    const err = await runAudit(tmp);
+    assert.notStrictEqual(err, undefined);
+    assert.match(err.message, /brand\.id.*does not match.*deep-link scheme/);
   }));
 
   test('collects multiple errors into one numbered list', step(async () => {
@@ -258,15 +182,11 @@ describe('gulp/audit: config + filesystem validation', () => {
       { brand: {}, app: {} },
       { startup: { mode: 'invisible' } },
     );
-    try {
-      const err = await runAudit(tmp);
-      assert.notStrictEqual(err, undefined);
-      // brand.id, brand.name, startup.mode = 3 numbered lines.
-      assert.match(err.message, /1\. /);
-      assert.match(err.message, /2\. /);
-      assert.match(err.message, /3\. /);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    const err = await runAudit(tmp);
+    assert.notStrictEqual(err, undefined);
+    // brand.id, brand.name, startup.mode = 3 numbered lines.
+    assert.match(err.message, /1\. /);
+    assert.match(err.message, /2\. /);
+    assert.match(err.message, /3\. /);
   }));
 });

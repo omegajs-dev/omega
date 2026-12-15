@@ -6,7 +6,6 @@
 
 require('../../../dist/vendor/devkit/test/temp-home.js');
 const path = require('path');
-const fs = require('fs');
 const jetpack = require('fs-jetpack');
 
 const SRC = path.join(__dirname, '..', '..', '..', 'dist');
@@ -15,8 +14,10 @@ const { ensureTarget } = require(path.join(SRC, 'commands', 'lib', 'ensure-targe
 const { deployPrecheck } = require(path.join(SRC, 'commands', 'lib', 'deploy-precheck.js'));
 const cli = require(path.join(SRC, 'cli.js'));
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/extension/test');
+const { describe, test, mkTmp, ownEnv, withOrigin } = require('@omega.js/extension/test');
+const { CI_FLAGS } = require('../../../dist/vendor/devkit/ci.js');
 const { ENV_FILE } = require('../../../dist/vendor/devkit/env-file.js');
+const { recordTools, NO_RECORDED_TOOLS } = require('../../../dist/vendor/devkit/test/recorded-tools.js');
 
 const package = build.getPackage('main');
 
@@ -46,39 +47,76 @@ function stageBrand(config) {
   jetpack.write(path.join(root, 'config', 'omega.json5'), config);
   jetpack.write(path.join(target, 'package.json'), consumerManifest());
 
-  return { root, target, configPath: path.join(root, 'config', 'omega.json5') };
+  return { target, configPath: path.join(root, 'config', 'omega.json5') };
+}
+
+// The line the framework check prints, whatever the registry answered.
+const FRESHNESS = `Checking if ${package.name} is up to date`;
+
+/**
+ * A satisfied target with two store keys to publish, checked out from its brand's own
+ * repo, and the env of a laptop with no registry to reach, whose `gh` is the stand-in.
+ * @param {object} [answers] - What that `gh` answers, as `recordTools` takes it
+ * @returns {{projectDir: string, env: object, ran: function(): string[], logger: object, lines: string[]}}
+ *   `ran`, each `gh` call so far, and `lines`, all that `logger` was told
+ */
+function deployable(answers = {}) {
+  const { env: { PATH }, ran } = recordTools({ gh: answers });
+  const { target: projectDir, configPath } = stageBrand(`{
+    brand: { id: 'staged-brand', name: 'Staged', url: 'https://staged.example.com' },
+    repo: { provider: 'github', owner: 'acme' },
+    targets: { extension: { type: 'extension' } },
+  }`);
+  const root = path.dirname(path.dirname(configPath));
+  const at = (name) => path.join(root, name);
+  jetpack.write(at('package.json'), '{ "name": "staged-brand", "private": true }');
+  jetpack.write(at(ENV_FILE), 'CHROME_CLIENT_ID="chrome-id"\nCHROME_CLIENT_SECRET="chrome-fixture"\n');
+  withOrigin(root, 'git@github.com:acme/staged-brand-omega.git');
+
+  const lines = [];
+  const note = (line) => lines.push(line);
+  return {
+    projectDir,
+    env: {
+      ...ownEnv(CI_FLAGS),
+      HOME: at('home'),
+      OMEGA_HOME: at('home/.omega'),
+      PATH,
+      // A port fetch itself refuses, so nothing is ever asked
+      npm_config_registry: 'http://127.0.0.1:1/',
+    },
+    ran,
+    logger: { log: note, warn: note, error: note },
+    lines,
+  };
 }
 
 describe('ensure-target: the local half every verb runs', () => {
   test('writes on a fresh target, no-op on the rerun', async () => {
     const tmp = stageConsumer();
 
-    try {
-      const first = await ensureTarget({ projectDir: tmp });
+    const first = await ensureTarget({ projectDir: tmp });
 
-      assert.strictEqual(first.written.length > 0, true);
-      assert.strictEqual(first.changed.some((line) => line.startsWith('package.json')), true);
-      // No `.env` scaffolds: a target .env is a human-only override; keys live
-      // in the brand root .env.
-      assert.strictEqual(jetpack.exists(path.join(tmp, ENV_FILE)), false);
+    assert.strictEqual(first.written.length > 0, true);
+    assert.strictEqual(first.changed.some((line) => line.startsWith('package.json')), true);
+    // No `.env` scaffolds: a target .env is a human-only override; keys live
+    // in the brand root .env.
+    assert.strictEqual(jetpack.exists(path.join(tmp, ENV_FILE)), false);
 
-      const manifest = jetpack.read(path.join(tmp, 'package.json'), 'json');
-      assert.strictEqual(manifest.private, true);
-      // There is no `omega setup`, so no synced script calls it
-      assert.strictEqual(JSON.stringify(manifest.scripts).includes('omega setup'), false);
+    const manifest = jetpack.read(path.join(tmp, 'package.json'), 'json');
+    assert.strictEqual(manifest.private, true);
+    // There is no `omega setup`, so no synced script calls it
+    assert.strictEqual(JSON.stringify(manifest.scripts).includes('omega setup'), false);
 
-      // Pass two syncs one file: the firefox id pin reads the config the fresh
-      // scaffold just wrote (copied verbatim, then re-emitted in the
-      // defaults-merge's normalized form). Both converge on pass three.
-      const second = await ensureTarget({ projectDir: tmp });
-      assert.deepStrictEqual(second.written, []);
-      assert.deepStrictEqual(second.changed, ['config/omega.json5']);
+    // Pass two syncs one file: the firefox id pin reads the config the fresh
+    // scaffold just wrote (copied verbatim, then re-emitted in the
+    // defaults-merge's normalized form). Both converge on pass three.
+    const second = await ensureTarget({ projectDir: tmp });
+    assert.deepStrictEqual(second.written, []);
+    assert.deepStrictEqual(second.changed, ['config/omega.json5']);
 
-      const third = await ensureTarget({ projectDir: tmp });
-      assert.deepStrictEqual(third, { written: [], merged: [], changed: [] });
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    const third = await ensureTarget({ projectDir: tmp });
+    assert.deepStrictEqual(third, { written: [], merged: [], changed: [] });
   });
 
   test('refuses a workspace root, loudly, without writing a single file', async () => {
@@ -92,25 +130,21 @@ describe('ensure-target: the local half every verb runs', () => {
     jetpack.write(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
     const before = jetpack.read(manifestPath);
 
+    let refusal = null;
     try {
-      let refusal = null;
-      try {
-        await ensureTarget({ projectDir: tmp });
-      } catch (e) {
-        refusal = e;
-      }
-
-      assert.ok(refusal);
-      assert.match(refusal.message, /refusing to scaffold into/);
-      assert.match(refusal.message, /declares "workspaces"/);
-      assert.strictEqual(refusal.message.includes(tmp), true);
-
-      // Nothing scaffolded, and the manifest is byte-identical.
-      assert.deepStrictEqual(jetpack.list(tmp), ['package.json']);
-      assert.strictEqual(jetpack.read(manifestPath), before);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
+      await ensureTarget({ projectDir: tmp });
+    } catch (e) {
+      refusal = e;
     }
+
+    assert.ok(refusal);
+    assert.match(refusal.message, /refusing to scaffold into/);
+    assert.match(refusal.message, /declares "workspaces"/);
+    assert.strictEqual(refusal.message.includes(tmp), true);
+
+    // Nothing scaffolded, and the manifest is byte-identical.
+    assert.deepStrictEqual(jetpack.list(tmp), ['package.json']);
+    assert.strictEqual(jetpack.read(manifestPath), before);
   });
 
   test('pins the DERIVED firefox add-on id into the brand config, once', async () => {
@@ -118,60 +152,73 @@ describe('ensure-target: the local half every verb runs', () => {
     // packaged manifest carries. So the local scaffold writes the derived
     // value into the brand config before anything packages or publishes,
     // and the runner (a throwaway checkout of the mirror) never writes.
-    const { root, target, configPath } = stageBrand(`{\n  brand: { id: 'staged-brand', name: 'Staged', url: 'https://staged.example.com' },\n  targets: { extension: { type: 'extension' } },\n}\n`);
+    const { target, configPath } = stageBrand(`{\n  brand: { id: 'staged-brand', name: 'Staged', url: 'https://staged.example.com' },\n  targets: { extension: { type: 'extension' } },\n}\n`);
 
-    try {
-      const lines = [];
-      const first = await ensureTarget({ projectDir: target, log: (line) => lines.push(line) });
+    const lines = [];
+    const first = await ensureTarget({ projectDir: target, log: (line) => lines.push(line) });
 
-      const written = jetpack.read(configPath);
-      assert.ok(written.includes('listings'), `expected ${JSON.stringify(written)} to include ${JSON.stringify('listings')}`);
-      assert.ok(written.includes('extension@staged.example.com'), `expected ${JSON.stringify(written)} to include ${JSON.stringify('extension@staged.example.com')}`);
-      // The brand's own file is EDITED, never rewritten: every other key survives
-      assert.ok(written.includes("name: 'Staged'"), `expected ${JSON.stringify(written)} to include ${JSON.stringify("name: 'Staged'")}`);
+    const written = jetpack.read(configPath);
+    assert.ok(written.includes('listings'), `expected ${JSON.stringify(written)} to include ${JSON.stringify('listings')}`);
+    assert.ok(written.includes('extension@staged.example.com'), `expected ${JSON.stringify(written)} to include ${JSON.stringify('extension@staged.example.com')}`);
+    // The brand's own file is EDITED, never rewritten: every other key survives
+    assert.ok(written.includes("name: 'Staged'"), `expected ${JSON.stringify(written)} to include ${JSON.stringify("name: 'Staged'")}`);
 
-      assert.strictEqual(first.changed.some((line) => line.includes('config/omega.json5')), true);
-      assert.strictEqual(lines.some((line) => line.includes('Pinned targets.extension.listings.firefox.id = extension@staged.example.com')), true);
+    assert.strictEqual(first.changed.some((line) => line.includes('config/omega.json5')), true);
+    assert.strictEqual(lines.some((line) => line.includes('Pinned targets.extension.listings.firefox.id = extension@staged.example.com')), true);
 
-      // The rerun reads its own pin and changes nothing at all.
-      const rerunLines = [];
-      const second = await ensureTarget({ projectDir: target, log: (line) => rerunLines.push(line) });
+    // The rerun reads its own pin and changes nothing at all.
+    const rerunLines = [];
+    const second = await ensureTarget({ projectDir: target, log: (line) => rerunLines.push(line) });
 
-      assert.strictEqual(jetpack.read(configPath), written);
-      assert.strictEqual(second.changed.some((line) => line.includes('config/omega.json5')), false);
-      assert.strictEqual(rerunLines.some((line) => line.includes('Pinned')), false);
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    assert.strictEqual(jetpack.read(configPath), written);
+    assert.strictEqual(second.changed.some((line) => line.includes('config/omega.json5')), false);
+    assert.strictEqual(rerunLines.some((line) => line.includes('Pinned')), false);
   });
 
   test('a DECLARED firefox listing id is left alone, byte for byte', async () => {
     const source = `{\n  brand: { id: 'staged-brand', name: 'Staged', url: 'https://staged.example.com' },\n  targets: { extension: { type: 'extension', listings: { firefox: { id: 'addon@declared.example.com' } } } },\n}\n`;
-    const { root, target, configPath } = stageBrand(source);
+    const { target, configPath } = stageBrand(source);
 
-    try {
-      const lines = [];
-      await ensureTarget({ projectDir: target, log: (line) => lines.push(line) });
+    const lines = [];
+    await ensureTarget({ projectDir: target, log: (line) => lines.push(line) });
 
-      assert.strictEqual(jetpack.read(configPath), source);
-      assert.strictEqual(lines.some((line) => line.includes('Pinned')), false);
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    assert.strictEqual(jetpack.read(configPath), source);
+    assert.strictEqual(lines.some((line) => line.includes('Pinned')), false);
   });
 
-  test('deploy precheck: --no-secrets skips every step, bare deploy runs it', async () => {
-    const quiet = { log() {}, warn() {}, error() {} };
-    const ran = [];
-    const steps = [{ name: 'framework-freshness', run: () => { ran.push('framework-freshness'); } }];
+  test('deploy precheck: --no-secrets runs no step, a bare deploy checks the framework, then publishes the secrets', { skip: NO_RECORDED_TOOLS }, async () => {
+    const { projectDir, env, ran, logger, lines } = deployable();
 
-    const skipped = await deployPrecheck({ projectDir: '/tmp/x', options: { secrets: false }, logger: quiet, steps });
+    const skipped = await deployPrecheck({ projectDir, options: { secrets: false }, logger, env });
     assert.deepStrictEqual(skipped, { skipped: 'opt-out' });
-    assert.deepStrictEqual(ran, []);
+    assert.deepStrictEqual(ran(), []);
+    assert.strictEqual(lines.some((line) => line.includes(FRESHNESS)), false);
 
-    const result = await deployPrecheck({ projectDir: '/tmp/x', options: {}, logger: quiet, steps });
-    assert.deepStrictEqual(ran, ['framework-freshness']);
-    assert.deepStrictEqual(result.ran, ran);
+    const result = await deployPrecheck({ projectDir, options: {}, logger, env });
+    assert.deepStrictEqual(result, { ran: ['framework-freshness', 'push-secrets'] });
+    assert.strictEqual(lines.some((line) => line.includes(FRESHNESS)), true);
+    assert.deepStrictEqual(ran(), [
+      'gh api user',
+      'gh secret set CHROME_CLIENT_ID --repo acme/staged-brand-omega',
+      'gh secret set CHROME_CLIENT_SECRET --repo acme/staged-brand-omega',
+    ]);
+  });
+
+  // The dispatched publish reads what push-secrets sends, so that step alone is FATAL.
+  test('deploy precheck: a failed framework check only warns, a signed-out gh stops the deploy', { skip: NO_RECORDED_TOOLS }, async () => {
+    const { projectDir, env, ran, logger, lines } = deployable({ 'api user': { status: 1 } });
+    // A manifest that names no framework has no version to check
+    jetpack.write(path.join(projectDir, 'package.json'), '{ "name": "staged-app" }');
+
+    await assert.rejects(deployPrecheck({ projectDir, options: {}, logger, env }), { message: /^push-secrets failed during the deploy precheck: GitHub CLI is not authenticated/ });
+    assert.strictEqual(lines.some((line) => line.startsWith('framework-freshness failed during the deploy precheck (non-fatal)')), true);
+    assert.deepStrictEqual(ran(), ['gh api user']);
+  });
+
+  test('deploy precheck: one refused secret stops the deploy, naming the key and gh\'s reason', { skip: NO_RECORDED_TOOLS }, async () => {
+    const { projectDir, env, logger } = deployable({ 'secret set CHROME_CLIENT_ID': { status: 1, stderr: 'HTTP 403: no access' } });
+
+    await assert.rejects(deployPrecheck({ projectDir, options: {}, logger, env }), { message: 'push-secrets failed during the deploy precheck: CHROME_CLIENT_ID: HTTP 403: no access' });
   });
 
   test('cli: no `setup` command, a bare invocation resolves to help, and no `migrate` command', () => {

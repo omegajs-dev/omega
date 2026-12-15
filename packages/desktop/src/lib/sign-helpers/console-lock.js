@@ -1,10 +1,6 @@
-// Is the box's console session locked? The Token Logon dialog the SafeNet
-// driver raises renders on the interactive desktop, and the auto-unlock helper
-// types the PIN into whatever holds keyboard focus there. Behind a lock screen
-// the dialog still exists (the window poll enumerates it) but every keystroke
-// lands on the lock screen, so signtool waits for a PIN that never arrives
-// ([#864](https://github.com/Omega-JS-Stack/omega/issues/864): a Windows Update
-// restart auto-signed the box in and locked it, and the sign job hung six hours).
+// Is the box's console session locked? Behind a lock screen the Token Logon dialog still
+// exists, but every keystroke lands on the lock screen, so signtool waits for a PIN that
+// never arrives (docs/desktop/runner.md § A locked console).
 //
 // Windows shows the lock screen through LogonUI.exe, which exits on unlock, so
 // its presence in the process list IS the locked state.
@@ -23,7 +19,7 @@ function isConsoleLocked(tasklistOutput) {
 async function assertConsoleUnlocked(options) {
   options = options || {};
   const platform = options.platform || process.platform;
-  const exec     = options.exec || ((cmd) => execute(cmd, { log: false }));
+  const exec     = options.exec || ((cmd) => execute(cmd, { log: false, config: { env: options.env } }));
   if (platform !== 'win32') return;
 
   if (isConsoleLocked(await exec(TASKLIST_CMD))) {

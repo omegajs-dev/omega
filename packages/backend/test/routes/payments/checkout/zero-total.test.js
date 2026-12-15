@@ -17,6 +17,7 @@ const discountCodes = require('../../../../dist/omega/libraries/payment/discount
 const registry = require('../../../../dist/omega/libraries/payment/providers/index.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { ownOmega, ownContext } = require('../../../lib/_own-omega.js');
 
 const UID = '_test-zero-total-buyer';
 const ORDER_ID = '_test-order-zero-total';
@@ -69,12 +70,7 @@ const CHARGE_RESPONSE = {
   },
 };
 
-/** A logger the provider can talk to, with no omega behind it */
-function testCtx() {
-  const lines = [];
-
-  return { lines, log: (line) => lines.push(line), warn: (line) => lines.push(line), error: (line) => lines.push(line) };
-}
+const { ctx } = ownContext(ownOmega());
 
 /** Run fn with both libraries' HTTP call replaced by a recorder, restored afterwards */
 async function withProviderCalls(fn) {
@@ -124,7 +120,7 @@ function checkout(provider, { product, frequency, trial, discount }) {
     discount: discount === undefined ? discountCodes.validate(AMOUNT_CODE) : discount,
     confirmationUrl: CONFIRMATION_URL,
     cancelUrl: CANCEL_URL,
-    ctx: testCtx(),
+    ctx,
   }));
 }
 

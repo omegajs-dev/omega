@@ -13,7 +13,7 @@
 - **Key Properties**: `user` (the current `User`, never null), `state` (the newest landed `{ user, denied }`, or null before the first), `settled` (resolves when the first state lands)
 - **Key Methods**: `listen(options, callback)`, `reload()`, `signInWithEmailAndPassword()`, `signInWithCustomToken()`, `signOut()`, `getIdToken()`, `probeSession()`
 - **Bindings**: Updates `auth` and `usage` context on auth settle
-- **`probeSession()`** ([#798](https://github.com/Omega-JS-Stack/omega/issues/798)): the forced token refresh the client runs at a moment of doubt (tab visible, network back, a 401). Resolves `'signed-out' | 'alive' | 'gone' | 'unknown'`; a non-network `auth/*` error signs the user out, a network error keeps them, and probes coalesce to one in flight. Full contract: [docs/client/index.md](index.md)
+- **`probeSession()`** ([#798](https://github.com/Omega-JS-Stack/omega/issues/798)): the forced token refresh the client runs at a moment of doubt (tab visible, network back, a 401). Resolves `'signed-out' | 'alive' | 'gone' | 'unknown'`; only a verdict on the session (expired or revoked, disabled, deleted) signs the user out, every other error keeps them, and probes coalesce to one in flight. Full contract: [docs/client/index.md](index.md)
 - **Listener state**: `callback({ user, denied })`. `user` builds from the empty schema shape when the doc is not written yet (a NORMAL pending state); `denied` is true only when Firestore rules refused the read, the one REAL failure; web signs out on it
 - **Usage Resolution**: `_resolveUsage(user)` merges `user.usage` (Firestore) with the EFFECTIVE limits of `user.plan` to produce the `usage` bindings key. Both halves are config (the `features` catalog says what a feature is and whether it is counted, the product's `features` map says what the tier promises), and the arithmetic is `@omega.js/account`'s, the same module @omega.js/backend's gate reads ([#647](https://github.com/Omega-JS-Stack/omega/issues/647)). Per feature: `{ monthly, daily, total, limit, left, override, day: { limit, used, left } }`, with a per-user `usage.overrides.<feature>` winning over the plan's number
 
@@ -160,7 +160,8 @@ const { user } = omega.auth;
 
 ## DOM (`dom.js`)
 
-- **Exports**: `loadScript(options)`, `ready()`, `whenSettled(fn, options)`, `replaceChildren(el, ...nodes)`
+- **Exports**: `pageDocument()`, `loadScript(options)`, `ready()`, `whenSettled(fn, options)`, `replaceChildren(el, ...nodes)`
+- **`pageDocument()`**: the global `document`, or null where there is none (a worker, Node). The ONE home of that default
 - **`replaceChildren(el, ...nodes)`**: the ONE way browser code swaps an element's children. It calls the native `replaceChildren` where the browser has it, else clears `innerHTML` and appends, because the native method is newer than the browser floor ([devkit](../devkit/index.md)'s `NEWER_BROWSER_APIS`). Every other site calls this helper (motion's marquee, verts' promo, web's dev palette and the verts test page)
 - **`whenSettled(fn, { timeout, fallbackDelay, doc })`**: the ONE scheduler for work kept out of the first-paint window (the motion dotfield, the Sentry SDK). Once `doc` is complete (no `doc` counts as complete), or at the window's `load`, or after a 10 s ceiling when `load` never fires, it asks `requestIdleCallback` with `timeout`; where that is missing it runs `fn` after `fallbackDelay` ms, or at once when none is given
 - **loadScript Options**: src, async, defer, crossorigin, integrity, timeout, retries
@@ -196,7 +197,8 @@ Untrusted text as safe markup — an escape-first mini renderer for API answers 
 
 ## Verts (`verts.js`) — adblock-safe ad engine
 
-- **Class**: `Verts` (+ `VertUnit` per mounted house unit)
+- **Class**: `Verts` (+ `VertUnit` per mounted house unit, `PromoUnit` per mounted promo)
+- **The page**: `new Verts(omega)`, `new VertUnit(omega, $el, options)` and `new PromoUnit(omega, $el, options, emit)` take no document: each reads the instance's own, `omega.doc`
 - **Key Methods**: `render($el, options)` (the full ladder), `renderHouse($el, options)` (fallback lane directly — the desktop/extension lane), `mount($el, options?)` (lazy IntersectionObserver arm from `data-omega-vert*` attributes, idempotent), `bind(root?)` (auto-mount every `[data-omega-vert]`), `resolveSource(source?)`
 - **The ladder** (docs/web/ads-system.md, monorepo): AdSense when `advertising.providers.adsense.client` is configured and the type is a provider type — script-load failure of `adsbygoogle.js` IS the adblock detector (no bait divs, no poll); fill awaited via a MutationObserver on `data-ad-status` + timeout; `unfilled`/timeout/blocked → the `advertising.fallback` lane (`'inhouse'`) → no-fill collapse (`display: none` + `omega-vert:no-fill`)
 - **House lane**: sandboxed iframe → `<source>/omega/verts/serve` (`parent`, `tags`, `vertId`, `height`, `theme`, cache-buster); origin-validated postMessage vocabulary `omega-vert:set-dimensions` / `omega-vert:click`; HOST-owned lifecycle — rotation timer (`rotateInterval`, off by default), staleness recovery (`visibilitychange`/`online` → reload when stale), fill timer

@@ -17,7 +17,10 @@ const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.j
 const handler = loadHandler(require.resolve('../../../../dist/omega/routes/payments/cancel/post.js'));
 const isAlreadyGone = require('../../../../dist/omega/libraries/payment/provider-errors.js');
 const assert = require('node:assert/strict');
-const { describe, test, emulator, withEnv } = require('@omega.js/backend/test');
+const { describe, test, emulator, applyEnv } = require('@omega.js/backend/test');
+
+// Stripe unconfigured. Empty, not absent: the boot's .env cascade fills an absent name.
+applyEnv({ STRIPE_SECRET_KEY: '' });
 
 // A subscriber on a real provider, old enough to clear the age guard.
 function subscriber(omega, { uid, status, provider }) {
@@ -39,16 +42,16 @@ function subscriber(omega, { uid, status, provider }) {
   });
 }
 
-// Cancel with Stripe unconfigured — StripeLib.init() throws, the transient failure
+// Cancel with Stripe unconfigured: StripeLib.init() throws, the transient failure
 // closest to a real outage that can be produced offline.
 function cancelWithoutStripeKey(omega, user) {
-  return withEnv({ STRIPE_SECRET_KEY: undefined }, () => callHandler({
+  return callHandler({
     omega,
     handler,
     functionName: 'payments-cancel',
     user,
     data: { confirmed: true, skipGuards: false, reason: null, feedback: null },
-  }));
+  });
 }
 
 describe('Payment cancel endpoint: provider error classification', () => {

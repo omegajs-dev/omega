@@ -24,13 +24,12 @@
   <form class="newsletter-form" novalidate data-form-state="initializing" onsubmit="return false">
     <div class="d-flex gap-2 align-items-start">
       <div class="flex-grow-1">
-        <label for="newsletter-email" class="visually-hidden">Email address</label>
         <input
           type="email"
           class="form-control"
           placeholder="{{ args.form.placeholder }}"
+          aria-label="Email address"
           name="email"
-          id="newsletter-email"
           required
           autocomplete="email"
         >

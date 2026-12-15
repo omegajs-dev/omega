@@ -16,6 +16,7 @@ module.exports = async function (options) {
     throw new Error('Usage: npx omega cdp shot <target-match> <out.png>');
   }
 
-  await client.screenshot(String(matcher), String(outPath));
-  console.log(`saved ${shownPath(String(outPath))}`);
+  const { env } = options;
+  await client.screenshot(String(matcher), String(outPath), { env });
+  console.log(`saved ${shownPath(String(outPath), { env })}`);
 };

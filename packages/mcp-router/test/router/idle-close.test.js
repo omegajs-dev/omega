@@ -6,7 +6,7 @@
  * holds a browser-shaped upstream with it, and the NEXT call answers from a new
  * pid. A call IN FLIGHT survives a sweep that runs under it (the counter, not
  * the clock, protects it), and a call landing WHILE a close runs is served by a
- * fresh child. The limit is shrunk through its env seam (MCP_ROUTER_IDLE_MS),
+ * fresh child. The limit is shrunk through the user's setting (MCP_ROUTER_IDLE_MS),
  * which drags the sweep cadence down with it; the shipped default is untouched.
  */
 
@@ -19,7 +19,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
 
-const { writeOverlay } = require('../lib/helpers.js');
+const { writeOverlay, routerEnv } = require('../lib/helpers.js');
 
 const SLEEP_SERVER = path.join(__dirname, '..', 'fixtures', 'sleep-server.js');
 const STUBBORN_SERVER = path.join(__dirname, '..', 'fixtures', 'stubborn-server.js');
@@ -78,11 +78,7 @@ describe('idle-close', () => {
     await client.connect(new StdioClientTransport({
       command: process.execPath,
       args: [ROUTER],
-      env: {
-        ...process.env,
-        MCP_ROUTER_SERVERS_DIR: overlayDir,
-        MCP_ROUTER_IDLE_MS: String(IDLE_MS),
-      },
+      env: routerEnv(overlayDir, { MCP_ROUTER_IDLE_MS: String(IDLE_MS) }),
       stderr: 'ignore',
     }));
   });

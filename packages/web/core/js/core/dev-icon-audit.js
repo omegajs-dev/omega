@@ -39,10 +39,8 @@ export default function devIconAudit() {
   setTimeout(scan, 2500);
 
   /* @dev-only:start */
-  // Re-scan on demand from the palette (#342), so the audit is a thing you can
-  // FIND rather than only a console line that scrolled past. The rescan clears
-  // the once-per-slug memory: after fixing an icon you want to hear about the
-  // ones still missing, and after new markup lands you want the full picture.
+  // Re-scan on demand from the palette. It clears the once-per-slug memory, so
+  // after a fix you hear about every icon still missing.
   registerDevSection('icons', {
     title: 'Icons',
     buildNode: (doc) => {

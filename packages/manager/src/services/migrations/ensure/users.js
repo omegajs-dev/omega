@@ -236,22 +236,10 @@ module.exports = async function ensureUsers(context) {
         };
       },
 
-      // Fix 4: oauth2 → connections, each record stamped with its KIND
-      // ([#788](https://github.com/Omega-JS-Stack/omega/issues/788)), and every
-      // record carrying the `identity.id` the connections route matches on
-      // ([#793](https://github.com/Omega-JS-Stack/omega/issues/793)). The
-      // product concept is a CONNECTION and a connection will not always be an
-      // OAuth grant, so the field carries the product word and every record
-      // says which kind it is. The original is deleted in the same write (the
-      // standing ruling on moved fields). Both keys present keeps `connections`
-      // (written by current code, so newer) and drops the leftover, the same
-      // rule `payment-provider` follows.
-      //
-      // The BACKFILL runs over an existing `connections` map too, not only over
-      // what this run moves: the rename shipped before the id did, so a document
-      // moved by the #788 code has no `oauth2` left to trigger anything and
-      // would never gain one. A document that needs neither the move nor the
-      // backfill writes nothing at all.
+      // Fix 4: oauth2 → connections, each record stamped with its KIND and given
+      // the `identity.id` the connections route matches on. With both keys
+      // present `connections` wins, as the newer. The id BACKFILL covers an
+      // existing `connections` map too: a doc moved earlier never gained one.
       (data) => {
         const hasLegacy = data.oauth2 !== undefined;
         const existing = (data.connections && typeof data.connections === 'object') ? data.connections : {};
@@ -456,11 +444,9 @@ module.exports = async function ensureUsers(context) {
         };
       },
 
-      // Fix 9: Backfill auth.uid and auth.email from Firebase Auth when missing.
-      // Some users end up in Firestore without the signup trigger ever running
-      // (trigger silently dropped at create time, or the doc was incrementally
-      // built by middleware writes only). Firebase Auth is the canonical source —
-      // use the cached user record from Fix 0 to backfill.
+      // Fix 9: Backfill auth.uid and auth.email when missing, from Fix 0's cached
+      // Firebase Auth record. A user can reach Firestore without the signup
+      // trigger ever running: it was dropped, or middleware alone built the doc.
       (data, doc) => {
         const uid = data.auth?.uid || doc.id;
         const userRecord = authCache.get(uid);

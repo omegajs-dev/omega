@@ -5,15 +5,14 @@
 // tree-wide link, and the brand lockfile inside an outer workspace). Offline by
 // construction: file: specs, and a registry stub on an ephemeral 127.0.0.1 port.
 
-const { describe, test, mkTmp, writeLinkedTree, runOk, withEnv } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, writeLinkedTree, runOk, ownEnv } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const { spawnSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
-const http = require('node:http');
-const crypto = require('node:crypto');
+const { startRegistry } = require('@omega.js/devkit/test/loopback-registry');
 const local = require('../../../src/local');
 const { assertBrandLockfile } = require('../../../src/brand-version');
 const { regenerateLockfile } = require('../../../src/lockfile');
@@ -99,12 +98,12 @@ function makeNestedBrand(dependencies) {
 }
 
 /**
- * A one-package npm registry on an ephemeral 127.0.0.1 port, serving
- * `@omega.js/client@0.1.0` packed from a real directory, and pointing npm at it
- * for the duration of `fn` (an isolated cache, so nothing leaks either way).
+ * The loopback registry holding `@omega.js/client@0.1.0` packed from a real
+ * directory, up while `fn` runs. The `env` it hands `fn` points npm at it, on a
+ * cache of its own.
  *
  * @param {string} scratch - Where the package and the cache live.
- * @param {function} fn - async ({ url, requests }) => void
+ * @param {function} fn - async ({ url, requests, env }) => void
  */
 async function withRegistry(scratch, fn) {
   const source = path.join(scratch, 'registry-src');
@@ -112,38 +111,13 @@ async function withRegistry(scratch, fn) {
   fs.writeFileSync(path.join(source, 'package.json'), JSON.stringify({ name: '@omega.js/client', version: '0.1.0' }));
   runOk('npm', ['pack', '--pack-destination', scratch], { cwd: source });
   const tarball = fs.readFileSync(path.join(scratch, 'omega.js-client-0.1.0.tgz'));
-  const integrity = `sha512-${crypto.createHash('sha512').update(tarball).digest('base64')}`;
 
-  const requests = [];
-  const server = http.createServer((req, res) => {
-    requests.push(req.url);
-    const url = `http://127.0.0.1:${server.address().port}`;
-    if (req.url.endsWith('.tgz')) {
-      res.writeHead(200, { 'content-type': 'application/octet-stream' });
-      return res.end(tarball);
-    }
-    if (decodeURIComponent(req.url) === '/@omega.js/client') {
-      res.writeHead(200, { 'content-type': 'application/json' });
-      return res.end(JSON.stringify({
-        name: '@omega.js/client',
-        'dist-tags': { latest: '0.1.0' },
-        versions: { '0.1.0': { name: '@omega.js/client', version: '0.1.0', dist: { tarball: `${url}/client-0.1.0.tgz`, integrity } } },
-      }));
-    }
-    res.writeHead(404, { 'content-type': 'application/json' });
-    return res.end('{}');
-  });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-
-  const url = `http://127.0.0.1:${server.address().port}`;
-  const env = { npm_config_registry: `${url}/`, npm_config_cache: path.join(scratch, 'npm-cache'), npm_config_update_notifier: 'false' };
-  await withEnv(env, async () => {
-    try {
-      await fn({ url, requests });
-    } finally {
-      await new Promise((resolve) => server.close(resolve));
-    }
-  });
+  const { url, requests, env, close } = await startRegistry({ '@omega.js/client': { latest: '0.1.0', versions: ['0.1.0'], tarball } });
+  try {
+    await fn({ url, requests, env: { ...env, npm_config_cache: path.join(scratch, 'npm-cache'), npm_config_update_notifier: 'false' } });
+  } finally {
+    await close();
+  }
 }
 
 /** The lock the local era left behind: @omega.js/client a LINK into a checkout. */
@@ -195,21 +169,16 @@ describe('local', () => {
   });
 
   test('resolveMonorepoRoot self-locates the repo these tests run inside', () => {
-    withEnv({ OMEGA_MONOREPO: undefined }, () => {
-      assert.strictEqual(local.resolveMonorepoRoot(), MONOREPO_ROOT);
-    });
+    assert.strictEqual(local.resolveMonorepoRoot({ env: ownEnv(['OMEGA_MONOREPO']) }), MONOREPO_ROOT);
   });
 
   test('resolveMonorepoRoot honors OMEGA_MONOREPO override', () => {
-    withEnv({ OMEGA_MONOREPO: FAKE_MONOREPO }, () => {
-      assert.strictEqual(local.resolveMonorepoRoot(), path.resolve(FAKE_MONOREPO));
-    });
+    assert.strictEqual(local.resolveMonorepoRoot({ env: ownEnv({ OMEGA_MONOREPO: FAKE_MONOREPO }) }), path.resolve(FAKE_MONOREPO));
   });
 
   test('resolveMonorepoRoot throws on an invalid OMEGA_MONOREPO', () => {
-    withEnv({ OMEGA_MONOREPO: path.join(FIXTURES, 'brand') }, () => {
-      assert.throws(() => local.resolveMonorepoRoot(), { message: /OMEGA_MONOREPO/ });
-    });
+    const env = ownEnv({ OMEGA_MONOREPO: path.join(FIXTURES, 'brand') });
+    assert.throws(() => local.resolveMonorepoRoot({ env }), { message: /OMEGA_MONOREPO/ });
   });
 
   // ---- packageDir
@@ -696,8 +665,8 @@ describe('local', () => {
   test('restoreRegistrySpecs regenerates the BRAND\'s lockfile, dropping the stale link npm would otherwise keep', async () => {
     const { scratch, brand, targetA } = makeLinkedBrand();
 
-    await withRegistry(scratch, async ({ url }) => {
-      const actions = await local.restoreRegistrySpecs({ dir: targetA });
+    await withRegistry(scratch, async ({ url, env }) => {
+      const actions = await local.restoreRegistrySpecs({ dir: targetA, env });
       assert.deepStrictEqual(actions.map(({ name, spec, action }) => ({ name, spec, action })), [
         { name: '@omega.js/client', spec: '0.1.0', action: 'flip' },
       ]);
@@ -706,7 +675,7 @@ describe('local', () => {
       const entry = lock.packages['node_modules/@omega.js/client'];
       assert.strictEqual(entry.link, undefined, 'no link left');
       assert.strictEqual(entry.version, '0.1.0');
-      assert.strictEqual(entry.resolved, `${url}/client-0.1.0.tgz`, 'resolved from the registry');
+      assert.strictEqual(entry.resolved, `${url}/@omega.js/client/-/0.1.0.tgz`, 'resolved from the registry');
       assert.strictEqual(lock.packages['../../linked-client'], undefined, 'the link target entry is gone too');
       assert.doesNotThrow(() => assertBrandLockfile({ root: brand }), 'the deploy gate accepts it');
     });
@@ -718,8 +687,8 @@ describe('local', () => {
     const { scratch, outer, brand, targetA } = makeLinkedBrand();
     fs.rmSync(path.join(outer, 'package.json'));
 
-    await withRegistry(scratch, async () => {
-      await local.restoreRegistrySpecs({ dir: targetA });
+    await withRegistry(scratch, async ({ env }) => {
+      await local.restoreRegistrySpecs({ dir: targetA, env });
 
       const installed = path.join(brand, 'node_modules/@omega.js/client');
       assert.strictEqual(fs.lstatSync(installed).isSymbolicLink(), false, `${installed} is still a link`);
@@ -733,16 +702,16 @@ describe('local', () => {
     const { scratch, outer, brand, targetA, linked } = makeLinkedBrand();
     fs.rmSync(path.join(outer, 'package.json'));
 
-    await withRegistry(scratch, async () => {
-      await local.restoreRegistrySpecs({ dir: targetA });
+    await withRegistry(scratch, async ({ env }) => {
+      await local.restoreRegistrySpecs({ dir: targetA, env });
 
       const installed = path.join(brand, 'node_modules/@omega.js/client');
       fs.rmSync(installed, { recursive: true });
       fs.symlinkSync(linked, installed);
 
-      await assert.rejects(local.restoreRegistrySpecs({ dir: targetA }), { message: `omega i live left ${installed} linked into ${linked}` });
+      await assert.rejects(local.restoreRegistrySpecs({ dir: targetA, env }), { message: `omega i live left ${installed} linked into ${linked}` });
       // A plan writes nothing, so it verifies nothing
-      await local.restoreRegistrySpecs({ dir: targetA, dryRun: true });
+      await local.restoreRegistrySpecs({ dir: targetA, dryRun: true, env });
     });
   });
 
@@ -756,17 +725,17 @@ describe('local', () => {
     fs.writeFileSync(path.join(linked, 'package.json'), JSON.stringify({ name: '@omega.js/client', version: '0.1.0' }));
     writeStaleLinkLock(brand, '../../linked-client');
 
-    await withRegistry(scratch, async ({ url, requests }) => {
-      const actions = await local.restoreRegistrySpecs({ dir: targetA });
+    await withRegistry(scratch, async ({ url, requests, env }) => {
+      const actions = await local.restoreRegistrySpecs({ dir: targetA, env });
       assert.deepStrictEqual(actions.map(({ action }) => action), ['skip']);
       const lock = JSON.parse(fs.readFileSync(path.join(brand, 'package-lock.json'), 'utf8'));
-      assert.strictEqual(lock.packages['node_modules/@omega.js/client'].resolved, `${url}/client-0.1.0.tgz`);
+      assert.strictEqual(lock.packages['node_modules/@omega.js/client'].resolved, `${url}/@omega.js/client/-/0.1.0.tgz`);
       assert.doesNotThrow(() => assertBrandLockfile({ root: brand }));
 
       // A rerun on the healed lock asks npm nothing at all
       requests.length = 0;
       const before = fs.readFileSync(path.join(brand, 'package-lock.json'), 'utf8');
-      await local.restoreRegistrySpecs({ dir: targetA });
+      await local.restoreRegistrySpecs({ dir: targetA, env });
       assert.deepStrictEqual(requests, [], 'no registry call on an agreeing lock');
       assert.strictEqual(fs.readFileSync(path.join(brand, 'package-lock.json'), 'utf8'), before);
     });
@@ -795,13 +764,13 @@ describe('local', () => {
       },
     }, null, 2));
 
-    await withRegistry(scratch, async ({ url }) => {
+    await withRegistry(scratch, async ({ url, env }) => {
       const lines = [];
-      await regenerateLockfile({ root: brand, log: (line) => lines.push(line) });
+      await regenerateLockfile({ root: brand, env, log: (line) => lines.push(line) });
 
       const lock = JSON.parse(fs.readFileSync(path.join(brand, 'package-lock.json'), 'utf8'));
       assert.strictEqual(lock.packages['node_modules/@omega.js/client'].link, undefined, 'no link re-created');
-      assert.strictEqual(lock.packages['node_modules/@omega.js/client'].resolved, `${url}/client-0.1.0.tgz`);
+      assert.strictEqual(lock.packages['node_modules/@omega.js/client'].resolved, `${url}/@omega.js/client/-/0.1.0.tgz`);
       assert.strictEqual(lock.packages['targets/website'], undefined, 'the stale workspace entry is gone');
       assert.strictEqual(lock.packages['targets/website/node_modules/left-pad'], undefined, 'and everything under it');
       assert.strictEqual(lock.packages['node_modules/old-website'], undefined, 'and the link that pointed at it');

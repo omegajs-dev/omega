@@ -132,13 +132,15 @@ describe('preludes', () => {
     assert.deepStrictEqual(calls.map((c) => c.name), ['first', 'second', 'third']);
   });
 
-  test('every prelude gets the same context: the verb, the brand root, the target dir, the config', () => {
+  test('every prelude gets the same context: the verb, the brand root, the target dir, the config, the env object the caller passed', () => {
     const calls = [];
     const config = { brand: { id: 'acme' } };
+    const env = { OMEGA_ENVIRONMENT: 'testing' };
 
-    runPreludes({ verb: 'build', brandRoot: '/brands/acme', targetDir: '/brands/acme/targets/web', config, preludes: [spy('probe', 'all', calls)] });
+    runPreludes({ verb: 'build', brandRoot: '/brands/acme', targetDir: '/brands/acme/targets/web', config, env, preludes: [spy('probe', 'all', calls)] });
 
-    assert.deepStrictEqual(calls[0].context, { verb: 'build', brandRoot: '/brands/acme', targetDir: '/brands/acme/targets/web', config });
+    assert.deepStrictEqual(calls[0].context, { verb: 'build', brandRoot: '/brands/acme', targetDir: '/brands/acme/targets/web', config, env });
+    assert.ok(calls[0].context.env === env, 'the very object, so a key a prelude writes reaches the verb');
   });
 
   test('the brand root defaults to the one resolved from the target dir', () => {

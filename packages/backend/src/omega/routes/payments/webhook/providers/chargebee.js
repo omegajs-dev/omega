@@ -82,10 +82,8 @@ module.exports = {
     let resourceType = null;
     let resourceId = null;
     let uid = null;
-    // THIS charge's own id — Chargebee's invoice id, which rides the renewal and
-    // refund payloads. The resourceId is the subscription, constant for its whole
-    // life, so it can never key a single charge
-    // ([#656](https://github.com/Omega-JS-Stack/omega/issues/656)). A one-time
+    // THIS charge's own id, Chargebee's invoice id. The resourceId is the subscription,
+    // constant for its whole life, so it can never key a single charge. A one-time
     // purchase has exactly one charge and the order names it.
     let chargeId = null;
 
@@ -94,24 +92,16 @@ module.exports = {
       category = 'subscription';
       resourceType = 'subscription';
       resourceId = subscription?.id || null;
-      // The RENEWAL's invoice, and only that one. `subscription_created` carries
-      // an invoice too — the checkout's first one (test/fixtures/chargebee/
-      // webhook-subscription-created.json) — but that charge is reported under
-      // the ORDER id, the one id the confirmation page can compute as well
-      // ([#656](https://github.com/Omega-JS-Stack/omega/issues/656)). Naming it
-      // here would have this hand the pipeline a charge id for an event whose
-      // transaction is keyed on the order.
+      // The RENEWAL's invoice, and only that one. `subscription_created` carries the
+      // checkout's first invoice too, but that charge is reported under the ORDER id,
+      // the one id the confirmation page can compute as well.
       chargeId = eventType === 'subscription_renewed' ? (invoice?.id || null) : null;
       uid = extractUid(subscription, customer);
 
     } else if (eventType === 'payment_succeeded') {
-      // The paid signal. Note this routes the OPPOSITE way from payment_failed
-      // below on the subscription branch: there, the state diff (active →
-      // suspended) is what names the failure, so the doc has work to do. Here a
-      // renewal's charge is already carried by `subscription_renewed` — the event
-      // the analytics resolver reads as Chargebee's payment — so storing this one
-      // too would book that revenue TWICE, the same double-count Stripe's provider
-      // header documents for `invoice.paid` beside `invoice.payment_succeeded`.
+      // The paid signal, skipped for a subscription: `subscription_renewed` is the event
+      // the analytics resolver reads as Chargebee's payment, so storing this one too
+      // would book a renewal's revenue TWICE
       if (subscription) {
         category = null;
       } else {

@@ -1,19 +1,11 @@
 /**
- * DNS records helpers — pure logic for building the desired record set,
- * diffing against existing records, normalizing TXT content (SPF/DMARC), and
- * inferring canonical comments. Ported from omega-manager with the company-
- * specific hardcodes moved to config:
+ * DNS records helpers: pure logic for building the desired record set, diffing it
+ * against the existing records, normalizing TXT content (SPF/DMARC), and
+ * inferring canonical comments.
  *
- *   dns.spfIncludes    — SPF include list (manager default: google + sendgrid)
- *   dns.dmarcReports   — { rua: [...], ruf: [...] } report addresses (no default)
- *   dns.bimiLogo       — BIMI logo URL (no default; record only emitted when set)
- *   dns.records        — custom records (verification TXTs like Ahrefs go here)
- *
- * One block in the dns object is NOT config: `sendgrid` — { id, whitelabel },
- * plus `linkBrandingValid` — is what the ensure handler read off SendGrid
- * live and folded in, so the builder below stays pure
- * ([#692](https://github.com/Omega-JS-Stack/omega/issues/692),
- * [#646](https://github.com/Omega-JS-Stack/omega/issues/646)).
+ * One block in the dns object is NOT config: `sendgrid` ({ id, whitelabel,
+ * linkBrandingValid }) is what the ensure handler read live off SendGrid and
+ * folded in, so the builder stays pure. The config keys: docs/manager/edge.md.
  */
 const chalk = require('chalk').default;
 const { DOMAIN_PROVIDERS, resolveEmailProvider } = require('../../domain/lib/providers.js');
@@ -114,24 +106,10 @@ function buildRequiredRecords(domain, dnsConfig, isSubdomainProject = false, ema
     const sgHost = `u${sendgrid.id}.${sendgrid.whitelabel}.sendgrid.net`;
     addDefault({ type: 'CNAME', name: `emailauth.${domain}`, content: sgHost, proxied: false, comment: 'SendGrid email authentication' });
     addDefault({ type: 'CNAME', name: `${sendgrid.id}.${domain}`, content: 'sendgrid.net', proxied: false, comment: 'SendGrid URL branding' });
-    // PROXIED, alone among the SendGrid records — but only ONCE SENDGRID SAYS
-    // THE BRANDED LINK IS VALID
-    // ([#646](https://github.com/Omega-JS-Stack/omega/issues/646)). SendGrid
-    // rewrites every link in a transactional email through this host, and it
-    // serves NO certificate of its own: `https://emailurl.<domain>` fails
-    // certificate validation on every legacy brand checked (2026-08-27), so a
-    // click could only ever land on `http://` first and the browser warned the
-    // recipient that the site is insecure. Cloudflare's proxy terminates TLS at
-    // the edge with the zone's own certificate and forwards to sendgrid.net, so
-    // the hop is HTTPS end to end.
-    //
-    // ORDER MATTERS on a NEW domain: SendGrid validates link branding by looking
-    // this record up as a CNAME to sendgrid.net, and a proxied record answers
-    // with Cloudflare's addresses instead — so flipping the proxy on before
-    // validation locks the branding out of ever validating. `linkBrandingValid`
-    // is the live answer the ensure handler reads off SendGrid's
-    // `GET /v3/whitelabel/links`: grey-cloud until that says `valid: true`, and
-    // the rerun converges once it does (docs/shared/breaking-changes.md).
+    // PROXIED, alone among the SendGrid records, as SendGrid serves NO certificate
+    // for this host and every emailed link goes through it. But only ONCE
+    // SendGrid says the branded link is valid: a proxied record never validates
+    // (docs/manager/edge.md).
     addDefault({ type: 'CNAME', name: `emailurl.${domain}`, content: 'sendgrid.net', proxied: sendgrid.linkBrandingValid === true, comment: 'SendGrid URL tracking' });
     addDefault({ type: 'CNAME', name: `s1._domainkey.${domain}`, content: `s1.domainkey.${sgHost}`, proxied: false, comment: 'Sendgrid DKIM key' });
     addDefault({ type: 'CNAME', name: `s2._domainkey.${domain}`, content: `s2.domainkey.${sgHost}`, proxied: false, comment: 'Sendgrid DKIM key' });
@@ -348,11 +326,9 @@ function reorderDMARC(record, content, brandConfig) {
 // TXT IDENTITY
 // =============================================================================
 
-// Multiple TXT records live at one name, so "does this required TXT exist"
-// can't be name+type alone (the apex SPF would match a verification token and
-// never be created). Policy records match by kind — content drift is the
-// update pass's job (enforceSPF/reorderDMARC); everything else matches by
-// exact content.
+// Several TXT records live at one name, so name+type alone would match the apex
+// SPF to a verification token and never create it. Policy records match by kind
+// (their drift is enforceSPF's and reorderDMARC's job), the rest by content.
 function txtKind(content = '') {
   const stripped = content.replace(/^"|"$/g, '');
   const lower = stripped.toLowerCase();
@@ -373,14 +349,9 @@ function diffRecords({ records, brandConfig, domain, isSubdomainProject, sendgri
     return null;
   }
 
-  // SendGrid's OWN facts ride in beside the config, never copied into it: the
-  // domain-auth values `{ id, whitelabel }` the ensure handler read off
-  // `GET /v3/whitelabel/domains` ([#692]) plus its word on the branded link
-  // ([#646]), as one block the record builder reads and stays pure.
-  //
-  // The key is REPLACED, never merged: a `sendgrid` block left behind in any
-  // config layer must never build the records the live read just declined to
-  // — that silent fallback is the whole bug #692 closes.
+  // SendGrid's live facts ride in beside the config. The key is REPLACED, never
+  // merged: a `sendgrid` block left behind in a config layer must never build
+  // the records the live read just declined to.
   if (dnsConfig) {
     dnsConfig = { ...dnsConfig, sendgrid: sendgrid ? { ...sendgrid, linkBrandingValid } : undefined };
   }

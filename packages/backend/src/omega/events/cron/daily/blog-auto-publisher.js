@@ -1,23 +1,10 @@
 /**
- * Blog Auto Publisher — daily cron job.
+ * Blog auto publisher, a daily cron job: writes and publishes posts through an
+ * article engine (default: Ghostii), one pass per `config.blog.content[]` entry. The
+ * source types and their fallback order: docs/backend/ghostii.md.
  *
- * Generates and publishes blog posts using a provider-based article engine
- * (default: Ghostii). Iterates `config.blog.content[]` entries, each defining
- * a source pool (generic topics, URLs, text prompts, RSS/Atom feeds, or parent
- * server sources) and per-entry overrides for the provider API params.
- *
- * Source types:
- *   '$brand'            — generic brand-topic generation
- *   '$feed:<url>'       — RSS/Atom/JSON feed: pick one unprocessed article per run
- *   '$parent'           — fetch sources from parent server's source pool (without claiming)
- *   'https://...'       — fetch URL content as prompt seed
- *   '<text>'            — use directly as prompt seed
- *
- * Source picking, fallback hierarchy, Firestore dedup, and tracking live in
- * the shared source-resolver library — the SAME resolution the newsletter
- * generator uses. Per article, ONE random source is picked from the pool;
- * failures follow the type hierarchy ($feed → other feeds → $parent; $parent
- * → other parent items; NOTHING falls back to $brand).
+ * Source picking, dedup and tracking live in the shared source-resolver library, the
+ * SAME resolution the newsletter generator uses.
  */
 import powertools from 'node-powertools';
 import moment from 'moment';
@@ -29,6 +16,7 @@ import {
   trackContentSource,
   getRecentTitles,
 } from '../../../libraries/content/source-resolver.js';
+import { isCapturing } from '../../../libraries/capture-gate.js';
 
 let postId;
 
@@ -37,7 +25,7 @@ export default async ({ ctx, omega, context }) => {
   // cron entry gates itself like every other external call. Ungated, a normal
   // test run harvests real feeds from the consumer's blog config, delaying the
   // serial omega_cronDaily sequence past the usage suite's reset-usage timeout.
-  if (ctx.isTesting() && !process.env.TEST_EXTENDED_MODE) {
+  if (isCapturing(ctx)) {
     ctx.log('Blog auto-publisher skipped (test mode without TEST_EXTENDED_MODE)');
     return;
   }

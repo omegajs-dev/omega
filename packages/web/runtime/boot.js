@@ -1,23 +1,13 @@
 /**
- * Browser boot runtime — the module every generated bundle imports.
+ * Browser boot runtime: the module every generated bundle imports.
  *
- * All bundles (main + one per page) come out of ONE esbuild call with
- * splitting enabled, so this module, and the web runtime instance it pulls in
- * (runtime/omega.js), lands in a shared chunk and evaluates exactly once per
- * page, no matter how many bundles the page loads. That is the load-bearing
- * property: it is what makes `import omega from '@omega.js/web/runtime'`
- * inside any page module resolve to the SAME initialized instance the main
- * bundle booted.
+ * All bundles come out of ONE esbuild call with splitting enabled, so this module
+ * and the instance it pulls in (runtime/omega.js) evaluate exactly once per page.
+ * That is load-bearing: it is what makes `import omega from '@omega.js/web/runtime'`
+ * in any page module the SAME instance the main bundle booted.
  *
- * Handshake:
- *   1. main bundle  → bootMain(globalModule):
- *      omega.initialize(window.OMEGA_BUILD_JSON.config) → dev lib (development
- *      only) → globalModule({ omega, options }).
- *   2. page bundle  → bootPage(pageModule): awaits the main boot, then
- *      pageModule({ omega, options }). Both scripts are `type="module"`
- *      (deferred, document order), so bootMain always registers first.
- *   3. layout bundle → bootLayout(namespace): the same handshake for a layout
- *      module, whose default export is optional (#742).
+ * bootMain initializes it; bootPage and bootLayout wait for that. The scripts are
+ * `type="module"` (deferred, document order), so bootMain always registers first.
  */
 import omega from './omega.js';
 import { createIconResolver } from './icons.js';

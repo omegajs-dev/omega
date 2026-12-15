@@ -1,15 +1,10 @@
 /**
- * The client runtime's error reporting — a HOST of `@omega.js/monitoring`,
- * never a second copy of its policy (#380).
+ * The client runtime's error reporting: a HOST of `@omega.js/monitoring`, never a
+ * second copy of its policy (docs/shared/monitoring.md).
  *
- * What lives here is what only the client can know: when to load the SDK, which
- * release tag this page is (`brand.id@version`), where the signed-in user
- * comes from (the auth storage keys), and the public surface every consumer
- * calls — `omega.sentry.captureException(err)`.
- *
- * Everything else — the send gate, the @omega.js-bundle filter, the PII scrub,
- * the integrations — is the package's, shared with the backend and the desktop
- * main process so no surface can drift.
+ * What lives here is what only the client can know: when to load the SDK, this
+ * page's release tag (`brand.id@version`), where the signed-in user comes from,
+ * and the public surface, `omega.sentry.captureException(err)`.
  */
 
 import monitoring from '@omega.js/monitoring/browser';

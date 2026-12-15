@@ -1,17 +1,12 @@
 #!/usr/bin/env bash
-# omega:gate mark — the ONE sanctioned way for an agent with NO Skill tool (the
-# worker class writes its files through Bash) to record that it read the guide
-# a skill routes to. It writes exactly the marker the hook's PostToolUse half
-# writes, through the same lib, so the two lanes cannot drift.
-# The main chat never needs this: invoking the skill records itself.
-# Writing a marker by hand, or running this before reading the guide, is a
-# process breach — the gate is a reading contract, not a lock to pick.
+# omega:gate mark: the ONE sanctioned way for an agent with NO Skill tool to
+# record that it read the guide a skill routes to. Writing a marker by hand, or
+# running this before reading the guide, is a process breach: the gate is a
+# reading contract, not a lock to pick.
 #
 # Usage: mark.sh <skill> [--session <id>]
-#   The session id is --session when given (explicit beats ambient), else
-#   $CLAUDE_SESSION_ID, else $CLAUDE_CODE_SESSION_ID. The skill takes either
-#   spelling the Skill event takes (omega:web or bare web). Prints the marker
-#   path it wrote.
+#   The skill is omega:web or bare web. With no --session, the session id is
+#   $CLAUDE_SESSION_ID, else $CLAUDE_CODE_SESSION_ID. Prints the marker path.
 
 set -euo pipefail
 

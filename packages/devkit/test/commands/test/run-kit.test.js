@@ -60,12 +60,12 @@ test(${JSON.stringify(name)}, () => {
 /**
  * The `node -e` script that calls runScopes on the brand scope of `root`, its answer as that node's exit code.
  * @param {string} root - The target, its suites under `test/`
- * @param {object} [options] - What the verb hands runScopes besides the scope and its roots
+ * @param {object} [options] - What the verb hands runScopes besides the scope and its roots; `env` is vars over that node's own env, and left off it hands none
  * @param {string} [prepare] - The source of the verb's prepare
  * @returns {string}
  */
-const runScopesCall = (root, options = {}, prepare = 'undefined') => `require(${JSON.stringify(RUN_KIT)}).runScopes({
-  scope: 'brand', targetRoot: ${JSON.stringify(root)}, frameworkRoot: ${JSON.stringify(root)}, log: (line) => console.log(line), ...${JSON.stringify(options)}, prepare: ${prepare},
+const runScopesCall = (root, { env, ...options } = {}, prepare = 'undefined') => `require(${JSON.stringify(RUN_KIT)}).runScopes({
+  scope: 'brand', targetRoot: ${JSON.stringify(root)}, frameworkRoot: ${JSON.stringify(root)}, log: (line) => console.log(line), ...${JSON.stringify(options)}, prepare: ${prepare},${env ? ` env: { ...process.env, ...${JSON.stringify(env)} },` : ''}
 }).then((code) => { process.exitCode = code; });`;
 
 /**

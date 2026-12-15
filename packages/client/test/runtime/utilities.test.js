@@ -1,319 +1,236 @@
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
-require('../lib/setup.js');
-const { getOmega, TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('../lib/helpers.js');
+const { describe, test, clientPage, PAGE_CONFIG } = require('../lib/door.js');
 
-const beforeEachHook = clearStorage;
+// What one page answers for each input of a table, by the row's name.
+async function answersOf(method, rows) {
+  const { call } = await clientPage({ config: PAGE_CONFIG });
+  return call(({ omega }, name, table) => (
+    Object.fromEntries(Object.entries(table).map(([row, [input]]) => [row, omega.utilities[name](input)]))
+  ), method, rows);
+}
+
+const expectedOf = (rows) => Object.fromEntries(Object.entries(rows).map(([row, [, expected]]) => [row, expected]));
+
+// Copy <text> in a page of its own, <sinceClick> after the visitor's last click: the text of each
+// copy event of the legacy lane, the textareas left behind, and the error the promise rejected
+// with. Chrome refuses the legacy lane once a click is more than 5 seconds old.
+async function copied(text, { sinceClick = 0, ...options }) {
+  const { call, clock } = await clientPage({ ...options, config: PAGE_CONFIG });
+  await clock.pause();
+  const ended = call(async ({ omega }, input, wait) => {
+    const legacy = [];
+    document.addEventListener('copy', () => legacy.push(document.activeElement.value));
+    if (wait) await new Promise((resolve) => { setTimeout(resolve, wait); });
+    const error = await omega.utilities.clipboardCopy(input).then(() => null, ({ message }) => message);
+    return { legacy, left: document.querySelectorAll('textarea').length, error };
+  }, text, sinceClick);
+  await clock.advance(sinceClick + 1000);
+  // Chrome's own refusal of the modern lane can land once the paused clock has stopped again.
+  let seen = null;
+  ended.then((answer) => { seen = answer; }, () => {});
+  while (!seen) await Promise.race([ended, clock.advance(100)]);
+  return seen;
+}
 
 describe('utilities', () => {
-  before(() => createOmega());
-  after(() => disposeOmega());
-
-  {
-    let beforeHookRun;
-    const beforeHook = () => (beforeHookRun ||= Promise.resolve().then(() => (async () => {
-      await getOmega().initialize(TEST_CONFIG);
-    })()));
-
-    test('Utilities Module > escapeHTML > should escape HTML strings', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      const u = getOmega().utilities;
-      assert.strictEqual(u.escapeHTML('<script>alert("xss")</script>'), '&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;');
-    });
-
-    test('Utilities Module > escapeHTML > should escape objects recursively', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      const u = getOmega().utilities;
+  test('Utilities Module > escapeHTML > should escape HTML strings, objects and arrays, recursively', async () => {
+    const { call } = await clientPage({ config: PAGE_CONFIG });
+    const seen = await call(({ omega }) => {
+      const { escapeHTML } = omega.utilities;
       const input = {
         name: '<b>John</b>',
         email: 'john@example.com',
         nested: { bio: '<img src=x onerror=alert(1)>', count: 42, active: true },
       };
-      const escaped = u.escapeHTML(input);
-
-      assert.strictEqual(escaped.name, '&lt;b&gt;John&lt;/b&gt;');
-      assert.strictEqual(escaped.email, 'john@example.com');
-      assert.strictEqual(escaped.nested.bio, '&lt;img src=x onerror=alert(1)&gt;');
-      assert.strictEqual(escaped.nested.count, 42);
-      assert.strictEqual(escaped.nested.active, true);
-
-      // Original is not mutated
-      assert.strictEqual(input.name, '<b>John</b>');
+      return {
+        string: escapeHTML('<script>alert("xss")</script>'),
+        object: escapeHTML(input),
+        original: input.name,
+        array: escapeHTML(['<b>bold</b>', 'safe', 123]),
+      };
     });
 
-    test('Utilities Module > escapeHTML > should escape arrays', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      const escaped = getOmega().utilities.escapeHTML(['<b>bold</b>', 'safe', 123]);
-      assert.strictEqual(escaped[0], '&lt;b&gt;bold&lt;/b&gt;');
-      assert.strictEqual(escaped[1], 'safe');
-      assert.strictEqual(escaped[2], 123);
+    assert.strictEqual(seen.string, '&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;');
+    assert.deepStrictEqual(seen.object, {
+      name: '&lt;b&gt;John&lt;/b&gt;',
+      email: 'john@example.com',
+      nested: { bio: '&lt;img src=x onerror=alert(1)&gt;', count: 42, active: true },
+    });
+    assert.strictEqual(seen.original, '<b>John</b>', 'the original is not mutated');
+    assert.deepStrictEqual(seen.array, ['&lt;b&gt;bold&lt;/b&gt;', 'safe', 123]);
+  });
+
+  test('Utilities Module > escapeHTML > should pass through null, undefined, numbers, and booleans', async () => {
+    const { call } = await clientPage({ config: PAGE_CONFIG });
+    const same = await call(({ omega }) => [null, undefined, 42, true].map((value) => omega.utilities.escapeHTML(value) === value));
+    assert.deepStrictEqual(same, [true, true, true, true]);
+  });
+
+  // Methods are arrow class fields: `this` is permanently bound to the instance, so
+  // destructuring, aliasing, or passing as a callback must all work.
+  test('Utilities Module > should work when a method is detached from the utilities instance', async () => {
+    const { call } = await clientPage({ config: PAGE_CONFIG });
+    const seen = await call(({ omega }) => {
+      const { escapeHTML, renderMarkdown } = omega.utilities;
+      const escape = omega.utilities.escapeHTML;
+      return {
+        destructured: escapeHTML('<b>x</b>'),
+        aliased: escape('<b>x</b>'),
+        callback: ['<a>', '<b>'].map(omega.utilities.escapeHTML),
+        markdown: renderMarkdown('**bold**'),
+      };
+    });
+    assert.deepStrictEqual(seen, {
+      destructured: '&lt;b&gt;x&lt;/b&gt;',
+      aliased: '&lt;b&gt;x&lt;/b&gt;',
+      callback: ['&lt;a&gt;', '&lt;b&gt;'],
+      markdown: '<p><strong>bold</strong></p>',
+    });
+  });
+
+  test('Utilities Module > Detection methods > should answer for the browser it runs in, and take a runtime override', async () => {
+    const { call } = await clientPage({ config: PAGE_CONFIG });
+    const detect = () => call(({ omega }) => {
+      const { getPlatform, getBrowser, getRuntime, isMobile, getDevice } = omega.utilities;
+      return { platform: getPlatform(), browser: getBrowser(), runtime: getRuntime(), mobile: isMobile(), device: getDevice(), width: window.innerWidth };
     });
 
-    test('Utilities Module > escapeHTML > should pass through null, undefined, numbers, and booleans', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      const u = getOmega().utilities;
-      assert.strictEqual(u.escapeHTML(null), null);
-      assert.strictEqual(u.escapeHTML(undefined), undefined);
-      assert.strictEqual(u.escapeHTML(42), 42);
-      assert.strictEqual(u.escapeHTML(true), true);
-    });
+    const { platform, width, ...seen } = await detect();
+    assert.strictEqual(platform, { darwin: 'mac', win32: 'windows', linux: 'linux' }[process.platform]);
+    assert.strictEqual(width, 800, 'puppeteer\'s own window, a tablet by the breakpoints');
+    assert.deepStrictEqual(seen, { browser: 'chrome', runtime: 'web', mobile: false, device: 'tablet' });
 
-    test('Utilities Module > escapeHTML > should work when detached from the utilities instance', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      // Methods are arrow class fields — `this` is permanently bound to the instance,
-      // so destructuring, aliasing, or passing as a callback must all work.
-      const utilities = getOmega().utilities;
+    await call(async ({ omega }, config) => { await omega.initialize(config); }, { ...PAGE_CONFIG, runtime: 'electron' });
+    assert.strictEqual((await detect()).runtime, 'electron');
+  });
 
-      // Destructured
-      const { escapeHTML } = utilities;
-      assert.strictEqual(escapeHTML('<b>x</b>'), '&lt;b&gt;x&lt;/b&gt;');
+  test('Utilities Module > Detection methods > getDevice should tell mobile, tablet and desktop by the window\'s width', async () => {
+    const { call, page } = await clientPage({ config: PAGE_CONFIG });
+    const devices = [];
+    for (const width of [767, 768, 1199, 1200]) {
+      await page.setViewport({ width, height: 800 });
+      devices.push(await call(({ omega }) => omega.utilities.getDevice()));
+    }
+    assert.deepStrictEqual(devices, ['mobile', 'tablet', 'tablet', 'desktop']);
+  });
 
-      // Aliased via property access
-      const escape = utilities.escapeHTML;
-      assert.strictEqual(escape('<b>x</b>'), '&lt;b&gt;x&lt;/b&gt;');
+  test('Utilities Module > sanitizeURL > should keep an http(s) URL and reject every other scheme', async () => {
+    const rows = {
+      https: ['https://example.com/a', 'https://example.com/a'],
+      script: ['javascript:alert(1)', ''],
+      data: ['data:text/html;base64,AAAA', ''],
+    };
+    assert.deepStrictEqual(await answersOf('sanitizeURL', rows), expectedOf(rows));
+  });
 
-      // Passed as a callback
-      const result = ['<a>', '<b>'].map(utilities.escapeHTML);
-      assert.strictEqual(result[0], '&lt;a&gt;');
-      assert.strictEqual(result[1], '&lt;b&gt;');
-    });
+  test('Utilities Module > renderMarkdown > should render nothing for an empty body, so the caller can say what that means', async () => {
+    const { call } = await clientPage({ config: PAGE_CONFIG });
+    assert.deepStrictEqual(await call(({ omega }) => ['', '   \n\n', null, undefined].map(omega.utilities.renderMarkdown)), ['', '', '', '']);
+  });
 
-    test('Utilities Module > Detection methods > getPlatform should return a string', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      assert.strictEqual(typeof getOmega().utilities.getPlatform(), 'string');
-    });
+  test('Utilities Module > renderMarkdown > should render markup in the source as text, whatever the grammar around it', async () => {
+    const rows = {
+      'a tag in a paragraph and in a list': [
+        '<script>alert(1)</script>\n\n- <img src=x onerror=alert(1)>',
+        '<p>&lt;script&gt;alert(1)&lt;/script&gt;</p><ul><li>&lt;img src=x onerror=alert(1)&gt;</li></ul>',
+      ],
+      'the quotes an attribute injection would need': [
+        'see [say "hi"](https://ok.com/a"b)',
+        '<p>see <a href="https://ok.com/a&quot;b" target="_blank" rel="noopener">say &quot;hi&quot;</a></p>',
+      ],
+      'a single quote': [`it's <b>fine</b>`, '<p>it&#039;s &lt;b&gt;fine&lt;/b&gt;</p>'],
+    };
+    assert.deepStrictEqual(await answersOf('renderMarkdown', rows), expectedOf(rows));
+  });
 
-    test('Utilities Module > Detection methods > getBrowser should return string or null', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      const browser = getOmega().utilities.getBrowser();
-      assert.ok(browser === null || typeof browser === 'string');
-    });
-
-    test('Utilities Module > Detection methods > getRuntime should return web by default', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      assert.strictEqual(getOmega().utilities.getRuntime(), 'web');
-    });
-
-    test('Utilities Module > Detection methods > getRuntime should use config override', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      const omega = getOmega();
-      await omega.initialize({ ...TEST_CONFIG, runtime: 'electron' });
-      assert.strictEqual(omega.utilities.getRuntime(), 'electron');
-      await omega.initialize(TEST_CONFIG);
-    });
-
-    test('Utilities Module > Detection methods > isMobile should return a boolean', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      assert.strictEqual(typeof getOmega().utilities.isMobile(), 'boolean');
-    });
-
-    test('Utilities Module > Detection methods > getDevice should return mobile, tablet, or desktop', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      const device = getOmega().utilities.getDevice();
-      assert.ok(['mobile', 'tablet', 'desktop'].includes(device));
-    });
-
-    test('Utilities Module > sanitizeURL > should keep an http(s) URL and reject every other scheme', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      const u = getOmega().utilities;
-      assert.strictEqual(u.sanitizeURL('https://example.com/a'), 'https://example.com/a');
-      assert.strictEqual(u.sanitizeURL('javascript:alert(1)'), '');
-      assert.strictEqual(u.sanitizeURL('data:text/html;base64,AAAA'), '');
-    });
-
-    test('Utilities Module > renderMarkdown > should render nothing for an empty body, so the caller can say what that means', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      const u = getOmega().utilities;
-      assert.strictEqual(u.renderMarkdown(''), '');
-      assert.strictEqual(u.renderMarkdown('   \n\n'), '');
-      assert.strictEqual(u.renderMarkdown(null), '');
-      assert.strictEqual(u.renderMarkdown(undefined), '');
-    });
-
-    test('Utilities Module > renderMarkdown > should render markup in the source as text, whatever the grammar around it', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      assert.strictEqual(getOmega().utilities.renderMarkdown('<script>alert(1)</script>\n\n- <img src=x onerror=alert(1)>'), '<p>&lt;script&gt;alert(1)&lt;/script&gt;</p><ul><li>&lt;img src=x onerror=alert(1)&gt;</li></ul>');
-    });
-
-    test('Utilities Module > renderMarkdown > should escape the quotes an attribute injection would need', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      assert.strictEqual(getOmega().utilities.renderMarkdown('see [say "hi"](https://ok.com/a"b)'), '<p>see <a href="https://ok.com/a&quot;b" target="_blank" rel="noopener">say &quot;hi&quot;</a></p>');
-      assert.strictEqual(getOmega().utilities.renderMarkdown(`it's <b>fine</b>`), '<p>it&#039;s &lt;b&gt;fine&lt;/b&gt;</p>');
-    });
-
-    test('Utilities Module > renderMarkdown > should render the small grammar the renderer claims', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      assert.strictEqual(getOmega().utilities.renderMarkdown('## Spec\n\nOne **bold** and `code`.\n\n- first\n- second\n\n1. step'), '<h5 class="h6 mt-3 mb-2">Spec</h5>'
+  test('Utilities Module > renderMarkdown > should render the small grammar the renderer claims', async () => {
+    const rows = {
+      'headings, emphasis, code and lists': [
+        '## Spec\n\nOne **bold** and `code`.\n\n- first\n- second\n\n1. step',
+        '<h5 class="h6 mt-3 mb-2">Spec</h5>'
           + '<p>One <strong>bold</strong> and <code>code</code>.</p>'
           + '<ul><li>first</li><li>second</li></ul>'
-          + '<ol><li>step</li></ol>');
+          + '<ol><li>step</li></ol>',
+      ],
+      // Headings start below the host page's own title, and floor at h6
+      'a first heading': ['# Title', '<h4 class="h6 mt-3 mb-2">Title</h4>'],
+      'a deep heading': ['#### Deep', '<h6 class="h6 mt-3 mb-2">Deep</h6>'],
+      'the deepest heading': ['###### Deepest', '<h6 class="h6 mt-3 mb-2">Deepest</h6>'],
+      italics: ['an *italic* word', '<p>an <em>italic</em> word</p>'],
+      'the lines of one paragraph': ['line one\nline two', '<p>line one<br>line two</p>'],
+      'a fenced block, literal, emphasis and all': [
+        '```\nrm -rf *not*bold*\n<b>x</b>\n```',
+        '<pre class="p-2 rounded"><code>rm -rf *not*bold*\n&lt;b&gt;x&lt;/b&gt;</code></pre>',
+      ],
+      'an unterminated fence, its content kept': ['```\nhalf a block', '<pre class="p-2 rounded"><code>half a block</code></pre>'],
+    };
+    assert.deepStrictEqual(await answersOf('renderMarkdown', rows), expectedOf(rows));
+  });
+
+  test('Utilities Module > renderMarkdown > should link only the schemes a browser may follow', async () => {
+    const rows = {
+      https: ['see [the spec](https://example.com/a)', '<p>see <a href="https://example.com/a" target="_blank" rel="noopener">the spec</a></p>'],
+      script: ['see [click](javascript:alert(1))', '<p>see [click](javascript:alert(1))</p>'],
+      data: ['see [x](data:text/html;base64,AAAA)', '<p>see [x](data:text/html;base64,AAAA)</p>'],
+      relative: ['see [x](/relative/path)', '<p>see [x](/relative/path)</p>'],
+      'an href holding asterisks, untouched by the emphasis pass': [
+        'see [x](https://ok.com/*a*b*)',
+        '<p>see <a href="https://ok.com/*a*b*" target="_blank" rel="noopener">x</a></p>',
+      ],
+    };
+    assert.deepStrictEqual(await answersOf('renderMarkdown', rows), expectedOf(rows));
+  });
+
+  test('Utilities Module > getContext > should return client and geolocation objects', async () => {
+    const { call } = await clientPage({ url: 'https://brand.test/pricing?plan=a', config: PAGE_CONFIG });
+    const context = await call(({ omega }) => omega.utilities.getContext());
+    assert.strictEqual(context.client.url, 'https://brand.test/pricing?plan=a');
+    assert.strictEqual(context.client.mobile, false);
+    assert.strictEqual(context.client.device, 'tablet');
+    assert.deepStrictEqual(Object.keys(context.geolocation), ['ip', 'country', 'region', 'city', 'latitude', 'longitude']);
+  });
+
+  // The whole contract is FAILURE: every caller shows a confirmation off this
+  // promise, so a refused clipboard that resolves tells the visitor their key is
+  // in the buffer when it is not.
+  test('Utilities Module > clipboardCopy > should resolve when the modern clipboard API takes the text', async () => {
+    const { call } = await clientPage({ permissions: ['clipboard-read', 'clipboard-sanitized-write'], config: PAGE_CONFIG });
+    const pasted = await call(async ({ omega }) => {
+      await omega.utilities.clipboardCopy('modern lane');
+      return navigator.clipboard.readText();
     });
+    assert.strictEqual(pasted, 'modern lane');
+  });
 
-    test('Utilities Module > renderMarkdown > should start headings below the host page title and floor them at h6', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      const u = getOmega().utilities;
-      assert.strictEqual(u.renderMarkdown('# Title'), '<h4 class="h6 mt-3 mb-2">Title</h4>');
-      assert.strictEqual(u.renderMarkdown('#### Deep'), '<h6 class="h6 mt-3 mb-2">Deep</h6>');
-      assert.strictEqual(u.renderMarkdown('###### Deepest'), '<h6 class="h6 mt-3 mb-2">Deepest</h6>');
+  test('Utilities Module > clipboardCopy > should fall back to execCommand when writeText rejects', async () => {
+    // A denied permission is not a failure yet.
+    assert.deepStrictEqual(await copied('fallback lane', { permissions: [] }), { legacy: ['fallback lane'], left: 0, error: null });
+  });
+
+  test('Utilities Module > clipboardCopy > should reject when execCommand reports failure', async () => {
+    // `execCommand` says no with a FALSE RETURN, never a throw: the unchecked return is
+    // what made every refusal look like a success. Plain http has no clipboard API.
+    const url = 'http://insecure.test/';
+    assert.deepStrictEqual(await copied('taken', { url }), { legacy: ['taken'], left: 0, error: null });
+    assert.deepStrictEqual(await copied('refused', { url, sinceClick: 10000 }), { legacy: [], left: 0, error: 'Failed to copy to clipboard' });
+  });
+
+  test('Utilities Module > clipboardCopy > should reject when both lanes fail', async () => {
+    assert.deepStrictEqual(await copied('refused', { permissions: [], sinceClick: 10000 }), { legacy: [], left: 0, error: 'Failed to copy to clipboard' });
+  });
+
+  test('Utilities Module > showNotification > should show the text, never its markup, and take it away at its timeout', async () => {
+    const { call, clock } = await clientPage({ config: PAGE_CONFIG });
+    const shown = () => call(() => Array.from(document.querySelectorAll('.alert'), ({ className, textContent }) => [className.split(' ')[1], textContent]));
+
+    await clock.pause();
+    await call(({ omega }) => {
+      omega.utilities.showNotification('<b>Saved</b>', { type: 'success' });
+      omega.utilities.showNotification(new Error('It broke'), { timeout: 0 });
     });
+    assert.deepStrictEqual(await shown(), [['alert-success', '<b>Saved</b>'], ['alert-danger', 'It broke']]);
 
-    test('Utilities Module > renderMarkdown > should render italics and join the lines of one paragraph', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      const u = getOmega().utilities;
-      assert.strictEqual(u.renderMarkdown('an *italic* word'), '<p>an <em>italic</em> word</p>');
-      assert.strictEqual(u.renderMarkdown('line one\nline two'), '<p>line one<br>line two</p>');
-    });
-
-    test('Utilities Module > renderMarkdown > should treat a fenced block as literal, emphasis and all', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      assert.strictEqual(getOmega().utilities.renderMarkdown('```\nrm -rf *not*bold*\n<b>x</b>\n```'), '<pre class="p-2 rounded"><code>rm -rf *not*bold*\n&lt;b&gt;x&lt;/b&gt;</code></pre>');
-    });
-
-    test('Utilities Module > renderMarkdown > should keep the content of an unterminated fence instead of dropping it', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      assert.strictEqual(getOmega().utilities.renderMarkdown('```\nhalf a block'), '<pre class="p-2 rounded"><code>half a block</code></pre>');
-    });
-
-    test('Utilities Module > renderMarkdown > should link only the schemes a browser may follow', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      const u = getOmega().utilities;
-      assert.strictEqual(u.renderMarkdown('see [the spec](https://example.com/a)'), '<p>see <a href="https://example.com/a" target="_blank" rel="noopener">the spec</a></p>');
-      assert.strictEqual(u.renderMarkdown('see [click](javascript:alert(1))'), '<p>see [click](javascript:alert(1))</p>');
-      assert.strictEqual(u.renderMarkdown('see [x](data:text/html;base64,AAAA)'), '<p>see [x](data:text/html;base64,AAAA)</p>');
-      assert.strictEqual(u.renderMarkdown('see [x](/relative/path)'), '<p>see [x](/relative/path)</p>');
-    });
-
-    test('Utilities Module > renderMarkdown > should carry an href holding asterisks through the emphasis pass untouched', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      assert.strictEqual(getOmega().utilities.renderMarkdown('see [x](https://ok.com/*a*b*)'), '<p>see <a href="https://ok.com/*a*b*" target="_blank" rel="noopener">x</a></p>');
-    });
-
-    test('Utilities Module > renderMarkdown > should work when detached from the utilities instance', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      const { renderMarkdown } = getOmega().utilities;
-      assert.strictEqual(renderMarkdown('**bold**'), '<p><strong>bold</strong></p>');
-    });
-
-    test('Utilities Module > getContext > should return client and geolocation objects', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      const context = getOmega().utilities.getContext();
-      assert.ok(context.client);
-      assert.ok(context.geolocation);
-      assert.strictEqual(typeof context.client.mobile, 'boolean');
-      assert.strictEqual(typeof context.client.device, 'string');
-      assert.strictEqual(typeof context.client.url, 'string');
-    });
-
-    test('Utilities Module > should have clipboardCopy method', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      assert.strictEqual(typeof getOmega().utilities.clipboardCopy, 'function');
-    });
-
-    {
-        // The whole contract is FAILURE:
-        // every caller shows a confirmation off this promise, so a refused clipboard
-        // that resolves tells the visitor their key is in the buffer when it is not.
-        // The two browser seams are swapped per test and put back.
-        const realClipboard = navigator.clipboard;
-        const realCreateElement = document.createElement;
-
-        const afterEachHook = () => {
-          navigator.clipboard = realClipboard;
-        };
-
-        // The textareas the fallback lane mints, in order, for the length of case <t>.
-        function captureElements(t) {
-          const created = [];
-
-          t.mock.method(document, 'createElement', (tag) => {
-            const element = realCreateElement(tag);
-            created.push(element);
-            return element;
-          });
-
-          return created;
-        }
-
-        test('Utilities Module > clipboardCopy > should resolve when the modern clipboard API takes the text', async (t) => {
-          await beforeHook();
-          await beforeEachHook();
-          t.after(afterEachHook);
-          const written = [];
-          navigator.clipboard = { writeText: async (text) => { written.push(text); } };
-
-          await getOmega().utilities.clipboardCopy('modern lane');
-
-          assert.deepStrictEqual(written, ['modern lane']);
-        });
-
-        test('Utilities Module > clipboardCopy > should fall back to execCommand when writeText rejects', async (t) => {
-          await beforeHook();
-          await beforeEachHook();
-          t.after(afterEachHook);
-          // A denied permission or a blurred document — not a failure yet.
-          navigator.clipboard = { writeText: async () => { throw new Error('denied'); } };
-          t.mock.method(document, 'execCommand', () => true);
-
-          const created = captureElements(t);
-
-          await getOmega().utilities.clipboardCopy('fallback lane');
-
-          assert.strictEqual(created.length, 1, 'the fallback minted its textarea');
-          assert.strictEqual(created[0].value, 'fallback lane', 'the text reached the fallback');
-        });
-
-        test('Utilities Module > clipboardCopy > should reject when execCommand reports failure', async (t) => {
-          await beforeHook();
-          await beforeEachHook();
-          t.after(afterEachHook);
-          // `execCommand` says no with a FALSE RETURN, never a throw — the unchecked
-          // return is what made every refusal look like a success.
-          navigator.clipboard = undefined;
-          t.mock.method(document, 'execCommand', () => false);
-
-          await assert.rejects((() => getOmega().utilities.clipboardCopy('refused'))(), { message: /Failed to copy to clipboard/ });
-        });
-
-        test('Utilities Module > clipboardCopy > should reject when both lanes fail', async (t) => {
-          await beforeHook();
-          await beforeEachHook();
-          t.after(afterEachHook);
-          navigator.clipboard = { writeText: async () => { throw new Error('denied'); } };
-          t.mock.method(document, 'execCommand', () => { throw new Error('not allowed'); });
-
-          await assert.rejects((() => getOmega().utilities.clipboardCopy('refused'))());
-        });
-    }
-
-    test('Utilities Module > should have showNotification method', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      assert.strictEqual(typeof getOmega().utilities.showNotification, 'function');
-    });
-  }
+    await clock.advance(6000);
+    assert.deepStrictEqual(await shown(), [['alert-danger', 'It broke']], 'a timeout of 0 stays');
+  });
 });

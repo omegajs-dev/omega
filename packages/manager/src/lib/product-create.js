@@ -1,32 +1,12 @@
 /**
- * Create-on-missing for the ITW product services — forms (Slapform contact
- * form), chat (Chatsy agent), email (Replyify agent). When a brand configures no
- * asset id, the OPERATOR service account mints a brand-OWNED asset instead
- * of the brand borrowing another brand's (2b, Ian 2026-07-13: "this shit
- * was supposed to create new accounts for the brand"):
+ * Create-on-missing for the product services: forms (Slapform), chat (Chatsy),
+ * email (Replyify). The OPERATOR service account mints a brand-OWNED asset, so a
+ * brand never borrows another brand's: the brand's own user on the product, then
+ * the asset doc, shaped from a template doc and owned by that user.
  *
- *   1. Product USER — the brand's own account on the product, minted via
- *      the product project's Identity Toolkit (email = brand contact
- *      email; password through the account service's owner channels:
- *      env pin → owner hook → derived seed). The users/{uid} doc writes
- *      the CANONICAL @omega.js/account shape (the golden master the
- *      products run) with real generated credentials — including
- *      api.privateKey, the user API key the products accept.
- *   2. The ASSET doc — shape-templated from an existing doc (the config's
- *      template id — typically the company's own richest example), with
- *      `owner` pointed at the new user. The service's normal ensures then
- *      converge every managed field (name, settings, knowledge, plan) in
- *      the SAME run, so the mint stays minimal and the convergence logic
- *      stays in one place.
- *
- * Auth tiers (Ian's call): operator SA = full create/manage (this lib) ·
- * user API key = recognized, manage via the product APIs lands when those
- * routes are verified · no credentials = the interactive dashboard
- * paste-back every service already ships.
- *
- * Idempotent by construction: the minted id writes back into omega.json5
- * (comment-preserving), so a rerun takes the normal converge path; an
- * existing product user is reused by email lookup.
+ * The mint stays minimal: the service's normal ensures converge every managed
+ * field in the SAME run. The caller writes the id back into omega.json5, so a
+ * rerun takes the converge path, and an existing user is reused by email.
  */
 const { randomBytes, randomUUID } = require('node:crypto');
 const chalk = require('chalk').default;
@@ -101,8 +81,7 @@ async function ensureProductUser(spec) {
 
 /**
  * Mint a brand-owned product asset from a template doc.
- *
- * @param {object} spec
+ * @param {object} spec - Besides the fields below: `dryRun`, and `log`, the line logger
  * @param {object} spec.db - FirestoreREST on the product project (operator SA)
  * @param {object} spec.authAdmin - auth-admin client on the same SA
  * @param {string} spec.collection - 'forms' | 'chats' | 'agents' (the product's collection)
@@ -110,8 +89,6 @@ async function ensureProductUser(spec) {
  * @param {object} spec.overrides - fields the mint sets outright (beyond owner)
  * @param {string} spec.email - brand product-account email
  * @param {function} spec.resolvePassword - createPasswordResolver instance
- * @param {boolean} spec.dryRun
- * @param {function} spec.log - line logger (indented by the caller)
  * @returns {Promise<{ id: string, ownerUid: string }|null>} null on dry-run
  */
 async function createProductAsset(spec) {

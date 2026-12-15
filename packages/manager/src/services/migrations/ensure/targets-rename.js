@@ -1,30 +1,13 @@
 /**
- * Targets-rename migration ([#443](https://github.com/Omega-JS-Stack/omega/issues/443))
- * — the on-disk half of one vocabulary. Config has always called them
- * `targets`, so a brand monorepo's surfaces live in `targets/` too, and
- * nothing dual-reads the old name: discovery, scaffolding and the disperse
- * model all speak `targets/` outright.
+ * Targets-rename migration: a brand's old `apps/` folder becomes `targets/`, run
+ * ONCE by hand. Discovery fails loud on the old shape and points here. Run
+ * `npm install` at the brand root afterwards, so npm re-links the targets.
  *
- * A brand that still carries `apps/` is fixed ONCE, by hand, with this
- * migration — never healed inside every run (Ian, 2026-08-21: no standing
- * backwards-compat machinery). Discovery fails loud on the old shape and
- * points here:
- *   npx omega manage --migration=targets-rename            # prints the plan, moves nothing
- *   npx omega manage --migration=targets-rename --execute  # performs it
- * …then `npm install` at the brand root, so npm re-links `node_modules/<target>`
- * at the new path.
+ * The root manifest's workspaces glob travels with the folder, or the targets
+ * resolve nowhere; a folder already renamed by hand gets its glob healed.
  *
- * The root manifest travels with the folder: npm workspaces name the glob, so
- * a renamed folder under an `apps/*` workspaces entry is a brand whose targets
- * resolve nowhere. A hand-renamed folder whose manifest still lags is the
- * same job, half done — the glob is healed on its own.
- *
- * Idempotent: a brand already on `targets/` is a clean no-op. Ambiguous is
- * FATAL — a brand carrying BOTH folders is a half-done migration, and merging
- * them is a guess about which copy is real.
- *
- * Unlike its Firestore siblings this migration touches only the brand's own
- * files, so it runs without a service account (`local: true`).
+ * A brand carrying BOTH folders is FATAL: merging them is a guess about which
+ * copy is real.
  */
 const { join } = require('node:path');
 const chalk = require('chalk').default;

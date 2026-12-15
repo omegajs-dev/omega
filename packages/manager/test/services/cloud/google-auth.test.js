@@ -1,16 +1,20 @@
 /**
- * Google auth tests — the ONE-consent model: union scope list, shared
+ * Google auth tests, the ONE-consent model: union scope list, shared
  * scope-aware token store (a cached token missing any requested scope
- * re-consents instead of 403ing), and the headless fail-fast (also covered
- * from the pipeline side in test/commands/pipeline.test.js).
+ * re-consents instead of 403ing), and the headless fail-fast.
  */
-const { describe, test, mkTmp, withEnv } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv, applyEnv } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 
+const promptModule = require('@omega.js/devkit/prompt');
+
 const { GoogleOAuth2Client, GOOGLE_SCOPES, googleTokenStorePath, startAuthUrlReprint, CONSENT_REQUIRED } = require('../../../src/lib/google-auth.js');
+
+// The process never says headless, so only a client's own env can
+applyEnv(['OMEGA_NON_INTERACTIVE']);
 
 function tmpStore(tokens) {
   const dir = mkTmp('omega-google-auth-');
@@ -21,13 +25,19 @@ function tmpStore(tokens) {
   return storePath;
 }
 
-function client(storePath) {
+function client(storePath, { env = process.env } = {}) {
   return new GoogleOAuth2Client({
     clientId: 'x',
     clientSecret: 'y',
     scopes: GOOGLE_SCOPES,
     tokenStorePath: storePath,
+    env,
   });
+}
+
+/** A client on a headless run's env, so a consent it needs is an error. */
+function headlessClient(storePath) {
+  return client(storePath, { env: ownEnv({ OMEGA_NON_INTERACTIVE: '1' }) });
 }
 
 // ═══ One consent session per run + the stable-line reprint (the live
@@ -108,7 +118,7 @@ describe('google-auth', () => {
 
     // Headless, so the re-consent surfaces as the fail-fast error, proving
     // the cached-but-underscoped token was NOT accepted
-    await withEnv({ OMEGA_NON_INTERACTIVE: '1' }, () => assert.rejects(client(storePath).getAccessToken(), { message: /Google consent required/ }));
+    await assert.rejects(headlessClient(storePath).getAccessToken(), { message: /Google consent required/ });
   });
 
   test('google-auth: a subset grant re-consents too', async () => {
@@ -119,7 +129,7 @@ describe('google-auth', () => {
       scopes: ['https://www.googleapis.com/auth/firebase'],
     });
 
-    await withEnv({ OMEGA_NON_INTERACTIVE: '1' }, () => assert.rejects(client(storePath).getAccessToken(), { message: /Google consent required/ }));
+    await assert.rejects(headlessClient(storePath).getAccessToken(), { message: /Google consent required/ });
   });
 
   test('google-auth: the headless consent throw is CODED — a pending human gate, not a failure', async () => {
@@ -131,11 +141,26 @@ describe('google-auth', () => {
       expiry: Date.now() + 3_600_000,
     });
 
-    await withEnv({ OMEGA_NON_INTERACTIVE: '1' }, () => assert.rejects(client(storePath).getAccessToken(), (error) => {
+    await assert.rejects(headlessClient(storePath).getAccessToken(), (error) => {
       assert.strictEqual(error.code, CONSENT_REQUIRED, 'the walk classes it by code, never by message sniffing');
-      assert.match(error.message, /Google consent required/);
+      assert.ok(error.message.startsWith(`Google consent required (scopes: ${GOOGLE_SCOPES.join(', ')})`), error.message);
+      assert.match(error.message, /run the service once interactively/);
       return true;
-    }));
+    });
+  });
+
+  test('google-auth: the client\'s own env says headless, so no consent opens though stdout is a terminal', async (t) => {
+    // Only the process has a stdout, and `t.mock.property` refuses a property a piped one lacks
+    const { isTTY } = process.stdout;
+    process.stdout.isTTY = true;
+    t.after(() => { process.stdout.isTTY = isTTY; });
+    // A flow that did open ends on its own callback, never in a browser
+    t.mock.method(promptModule, 'openInBrowser', (url) => {
+      fetch(`${new URL(url).searchParams.get('redirect_uri')}?error=a_consent_flow_opened`).catch(() => {});
+      return true;
+    });
+
+    await assert.rejects(headlessClient(tmpStore(null)).getAccessToken(), { code: CONSENT_REQUIRED });
   });
 
   test('google-auth: saveTokens records the granted scopes', () => {

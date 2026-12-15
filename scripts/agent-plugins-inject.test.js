@@ -1,7 +1,7 @@
 /**
  * The inject hook: a project's framework dependencies, and a brand's declared
  * targets, ask the session for the matching omega skills.
- * Run: node --test scripts/agent-plugins-inject.test.js
+ * Run: npm test -- scripts/agent-plugins-inject.test.js
  */
 const assert = require('node:assert/strict');
 const { describe, test, escapeRegex } = require('@omega.js/devkit/test');

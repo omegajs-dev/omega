@@ -93,38 +93,34 @@ describe('CLI', () => {
     const { spawnSync } = require('child_process');
 
     const projectDir = mkTmp('omega-cli-env-');
-    try {
-      fs.writeFileSync(path.join(projectDir, ENV_FILE), 'GH_TOKEN="ghp_from_the_project"\n');
-      const script = path.join(projectDir, 'boot.js');
-      fs.writeFileSync(script, [
-        `require(${JSON.stringify(path.join(root, 'dist', 'cli.js'))});`,
-        'process.stdout.write(String(process.env.GH_TOKEN || \'(unset)\'));',
-      ].join('\n'));
+    fs.writeFileSync(path.join(projectDir, ENV_FILE), 'GH_TOKEN="ghp_from_the_project"\n');
+    const script = path.join(projectDir, 'boot.js');
+    fs.writeFileSync(script, [
+      `require(${JSON.stringify(path.join(root, 'dist', 'cli.js'))});`,
+      'process.stdout.write(String(process.env.GH_TOKEN || \'(unset)\'));',
+    ].join('\n'));
 
-      // The child gets no token to find, and no real box home to read one
-      // from: `runner`/`sign-windows` read `<runner home>/.env` at require
-      // time, and this case must never touch the signing box's own file.
-      const env = { ...process.env, OMEGA_RUNNER_HOME: path.join(projectDir, '.runner-home') };
-      delete env.GH_TOKEN;
-      const boot = (...argv) => spawnSync(process.execPath, [script, ...argv], { cwd: projectDir, env, encoding: 'utf8' });
+    // The child gets no token to find, and no real box home to read one
+    // from: `runner`/`sign-windows` read `<runner home>/.env` at require
+    // time, and this case must never touch the signing box's own file.
+    const env = { ...process.env, OMEGA_RUNNER_HOME: path.join(projectDir, '.runner-home') };
+    delete env.GH_TOKEN;
+    const boot = (...argv) => spawnSync(process.execPath, [script, ...argv], { cwd: projectDir, env, encoding: 'utf8' });
 
-      const built = boot('build');
-      assert.strictEqual(built.status, 0);
-      assert.strictEqual(built.stdout, 'ghp_from_the_project');
+    const built = boot('build');
+    assert.strictEqual(built.status, 0);
+    assert.strictEqual(built.stdout, 'ghp_from_the_project');
 
-      // Both spellings the alias table takes: the bare verb and its `--` flag.
-      for (const argv of [
-        ['runner', 'status'], ['sign-windows', '--smoke'],
-        ['--runner'], ['--runner', 'status'], ['--sign-windows', '--smoke'],
-      ]) {
-        const boxed = boot(...argv);
-        assert.strictEqual(boxed.status, 0);
-        if (boxed.stdout !== '(unset)') {
-          throw new Error(`\`omega ${argv.join(' ')}\` applied the project .env (GH_TOKEN=${boxed.stdout}): the box reads only the shell and its own file.`);
-        }
+    // Both spellings the alias table takes: the bare verb and its `--` flag.
+    for (const argv of [
+      ['runner', 'status'], ['sign-windows', '--smoke'],
+      ['--runner'], ['--runner', 'status'], ['--sign-windows', '--smoke'],
+    ]) {
+      const boxed = boot(...argv);
+      assert.strictEqual(boxed.status, 0);
+      if (boxed.stdout !== '(unset)') {
+        throw new Error(`\`omega ${argv.join(' ')}\` applied the project .env (GH_TOKEN=${boxed.stdout}): the box reads only the shell and its own file.`);
       }
-    } finally {
-      fs.rmSync(projectDir, { recursive: true, force: true });
     }
   });
 

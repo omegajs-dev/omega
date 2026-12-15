@@ -1,9 +1,9 @@
 /**
- * tee-log.js tests — the monorepo-surface log tee: where a label's file lands,
+ * tee-log.js tests: the monorepo-surface log tee: where a label's file lands,
  * that BOTH sinks get the output, and that a new run truncates the old file.
  * This is also the unit-level pin for watch-all.js's teeing, which shares the
  * helper and cannot be exercised without stopping the live watcher.
- * Run: node --test scripts/tee-log.test.js
+ * Run: npm test -- scripts/tee-log.test.js
  */
 const assert = require('node:assert/strict');
 const { describe, test, run } = require('@omega.js/devkit/test');

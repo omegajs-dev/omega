@@ -1,15 +1,10 @@
 /**
- * Ensure the TikTok Pixel EXISTS (created on `analytics.providers.tiktok
- * .accountId` — the advertiser account — when config has no id yet) and is
- * configured with an Events API access token (TIKTOK_ACCESS_TOKEN in the
- * brand .env — the name @omega.js/backend reads, and the same token the
- * Business API create authenticates with).
+ * Ensure the TikTok Pixel EXISTS on `analytics.providers.tiktok.accountId` (the
+ * advertiser account) and has an Events API access token, TIKTOK_ACCESS_TOKEN,
+ * the one token both the create and @omega.js/backend use.
  *
- * SCAFFOLD (#417, Ian 2026-08-21): the wiring is complete and the token is
- * the gate, but TikTok's side is not provisioned — no brand carries the key,
- * so the create path has never run against the live API and this pass always
- * ends at the warned where-to-get guidance. lib/tiktok-api.js carries the
- * call shapes it will use on the first real run.
+ * SCAFFOLD: no brand carries the token yet, so the create path has never run
+ * against the live API. lib/tiktok-api.js holds the call shapes.
  */
 const { ensurePixelToken } = require('../lib/pixel-token.js');
 const { provisionPixel } = require('../lib/pixel-provision.js');

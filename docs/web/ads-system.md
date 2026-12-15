@@ -19,9 +19,9 @@ created: 2026-07-20
 
 ## What it kills by design
 
-1. **The vert.js parked-build problem**: the legacy client was a standalone IIFE that could not share the page's runtime instance without a second copy of it. The new client is an **`ads/unit` SECTION**: its `section.js` rides the §7 main-bundle lane (DOM-presence init) and receives the page's one `omega` instance like every other section. `core/js/modules/vert.js` and the `adunits/*` includes die.
+1. **The vert.js parked-build problem**: the legacy client was a standalone IIFE that could not share the page's runtime instance without a second copy of it. The new client is a **`verts/unit` SECTION**: its `section.js` rides the §7 main-bundle lane (DOM-presence init) and receives the page's one `omega` instance like every other section. `core/js/modules/vert.js` and the `adunits/*` includes die.
 2. **The self-refresh "chrome-error" bug**: rotation lived INSIDE the cross-origin iframe (a sleep/offline refresh strands `chrome-error://` with no JS left to recover). New rule: **the HOST owns all lifecycle** — rotation timer, staleness recovery (`visibilitychange`/`online` → reload iframe if stale), fill monitoring. The iframe only renders and reports.
-3. **Raw hardcoded consumer iframes** (the Tabblar antipattern): every surface gets the same first-class unit — web via the section, desktop/extension via the shared client's ads module bound to a `data-omega-ad` element (mirrored-implementation rule).
+3. **Raw hardcoded consumer iframes** (the Tabblar antipattern): every surface gets the same first-class unit — web via the section, desktop/extension via the shared client's verts module bound to a `data-omega-vert` element (mirrored-implementation rule).
 4. Cargo-cult remnants: the dead `popupads.js` "detector" stub, duplicated AdSense in-feed layout keys (one JS-side table), allow-all Firebase rules.
 
 ## Config (omega.json5 — provider-discriminated, D12 shape)
@@ -50,23 +50,23 @@ advertising: {
 
 ## House inventory — a backend module (modern replacement for the Jekyll-file verts)
 
-- **Firestore collection `ads`**: `{ enabled, title, description, button, link, image, footer, weight, targeting: { sites: [], categories: [], keywords: [] }, whitelist: [], blacklist: [], metadata }` — the legacy frontmatter shape, DB-backed + targeting. Public-read via routes only (no direct Firestore reads from foreign origins).
+- **Firestore collection `verts`**: `{ enabled, title, description, button, link, image, footer, weight, targeting: { sites: [], categories: [], keywords: [] }, whitelist: [], blacklist: [], metadata }` — the legacy frontmatter shape, DB-backed + targeting. Public-read via routes only (no direct Firestore reads from foreign origins).
 - **Selection scoring**: eligibility (enabled + white/blacklist + never-advertise-self) → contextual match score (ad `targeting` tags vs the request's `tags` — brand-configured + page context) → weighted random among the top scorers (`weight`, default 1). No tags anywhere = pure weighted shuffle (legacy behavior).
-- **Inventory cache**: the serve route holds the ads collection in function memory (TTL ~5 min) — runtime serving at ~zero Firestore read cost per impression (Ian's ruling: runtime read is correct; this makes it cheap).
-- **Routes** (built-in, `/omega/ads/*`):
-  - `GET /omega/ads/serve?parent=<host>&…` — selection (filter enabled + white/blacklist + never-advertise-self, weighted shuffle) → the rendered unit page (self-contained HTML: card layout, dimension reporting, click postMessage). Serves from the backend's hosting surface, so 'self' needs only the backend target.
+- **Inventory cache**: the serve route holds the `verts` collection in function memory (TTL ~5 min) — runtime serving at ~zero Firestore read cost per impression (Ian's ruling: runtime read is correct; this makes it cheap).
+- **Routes** (built-in, `/omega/verts/*`):
+  - `GET /omega/verts/serve?parent=<host>&…`: selection (filter enabled + white/blacklist + never-advertise-self, weighted shuffle) → the rendered unit page (self-contained HTML: card layout, dimension reporting, click postMessage). Serves from the backend's hosting surface, so 'self' needs only the backend target.
 - **One unit document, one renderer**: every vert unit document comes from `@omega.js/client`'s `modules/vert-document.js` — the serve route maps a stored vert onto it (the backend holds no template of its own; the CJS route pulls the ESM module in by dynamic import), and the client's terminal promo lane calls the same function with the house promo data. The look is one media row: thumbnail left, title with a clamped muted description, a hairline, then a muted label ('Sponsored', or the vert's own footer) on the left and the accent CTA button on the right. The card is content-sized — its natural height IS the card height, and the slot preset stays a ceiling the host clamps to, never a floor the card stretches into. A short or narrow slot tightens the row (smaller thumbnail, no description) on a spacing budget that keeps the compact card under the leaderboard ceiling — the shortest preset, the one a taller card would be cropped by; a skyscraper-shaped slot stacks. Colours are literal pairs per theme inside the document; the accent pair is an option, defaulting to neutral ink for served verts and passing the omega indigo for the promo. Every field from vert data is escaped; the single trusted-markup slot (the thumbnail) takes framework constants only. The document declares `color-scheme` (both modes when it follows the OS, the pinned one when a theme is passed) so the canvas the browser falls back to whenever it rasterizes the frame without the root's transparency — first paint, a re-raster on scroll or zoom — matches the card instead of defaulting to light-mode white, which is what showed as white corner notches around the card's radius and a sliver under its bottom edge. The card owns ALL the chrome (background, border, radius) and the host is invisible — the `.omega-vert-unit` element and any theme sheet carry no surface, no radius and no clipping, so the visible box IS the card. Sizing follows from the same rule: the document reports its CARD box (never `documentElement`, which can never measure shorter than the frame it fills), and the host shrinks the frame to it.
-  - `GET /omega/ads/redirect?id&url` — fail-closed allowlist validation (known ad links only) → UTM'd redirect. View/click events tracked server-side (Analytics lane) — no gtag dependency inside the frame.
+  - `GET /omega/verts/redirect?id&parent&brand`: fail-closed, only to the link stored on that vert → UTM'd redirect. View/click events tracked server-side (Analytics lane) — no gtag dependency inside the frame.
   - Admin CRUD rides the standard admin routes + an **admin dashboard card** (list/create/edit/toggle, image via the assets lane).
 - **Company mode**: the SAME module on the parent company's backend IS the ad network (promo-server successor). Sub-brands point `source: 'company'` at it. A parent can scope inventory per sub-brand via the white/blacklists.
 
-## Client unit — the `ads/unit` section (+ mirrored surfaces)
+## Client unit — the `verts/unit` section (+ mirrored surfaces)
 
-- `{% section "ads/unit" %}` with args: `type` (`display`/`in-article`/`in-feed`/`multiplex`/`house`), `size` preset (banner/leaderboard/rectangle/…), optional `ad_id` pin. Neutral json5 defaults; markup is context-free per §sections doctrine.
+- `{% section "verts/unit" %}` with args: `type` (`display`/`in-article`/`in-feed`/`multiplex`/`house`), `size` preset (banner/leaderboard/rectangle/…), optional `vert_id` pin. Neutral json5 defaults; markup is context-free per §sections doctrine.
 - `section.js` (§7 presence-init, `(el, { omega })`):
   1. Lazy: IntersectionObserver arms the unit near viewport.
   2. Provider lane (FULL REWRITE — Ian: don't trust the legacy mechanics): adblock detection first (script-load failure of `adsbygoogle.js` IS the detector — no bait divs, no separate library); blocked → straight to fallback. Otherwise build the `<ins>` and await fill via a `data-ad-status` attribute observer (MutationObserver + timeout, not a 100ms poll) — `filled` → done; `unfilled`/timeout → fallback lane (if configured).
-  3. Fallback lane: sandboxed iframe → resolved inhouse source's `/omega/ads/serve`; origin-validated postMessage (set-dimensions/click); HOST-side rotation + staleness recovery.
+  3. Fallback lane: sandboxed iframe → resolved inhouse source's `/omega/verts/serve`; origin-validated postMessage (set-dimensions/click); HOST-side rotation + staleness recovery.
   4. Paying users: unit hides on `auth.user.active` via the standard bindings.
 - Desktop/extension: no AdSense (policy/no-web-context). The client base class ships the same fallback-lane logic as its `omega.verts` module, binding `data-omega-vert` elements straight to the house/company inventory. Web section uses the same module under the hood (one implementation, three surfaces).
 - `ads.txt`: web build emits it from `providers.adsense.client` when present (closes the parity-gap item) — the same presence that renders the units, because the file is the declaration that this domain sells inventory through that account.
@@ -91,16 +91,16 @@ advertising: {
 ## Sequencing (proposed)
 
 1. Backend module (collection + serve/redirect routes + tests) — provable offline via emulator.
-2. Client ads module in `@omega.js/client` + the web `ads/unit` section (§7 lanes, goldens, showcase entry).
+2. Client ads module in `@omega.js/client` + the web `verts/unit` section (§7 lanes, goldens, showcase entry).
 3. Admin CRUD card.
-4. Desktop/extension `data-omega-ad` binding.
+4. Desktop/extension `data-omega-vert` binding.
 5. Retire `core/js/modules/vert.js`, `adunits/*` includes, the assets.js skip-guard note; blog `[slug].js` flips to the section. (DONE)
 6. Company-mode proof on the playground (OMEGA Playground serves, a second in-repo brand consumes). (DONE: root `npm test` / test/e2e/verts-company.serial.test.js; The Daily Build carries the standing `source: 'company'` + `company.url` config)
 - AdSense LIVE verification stays gated behind the real publish (Ian 2026-07-14: AdSense console needs the published site).
 
 ## Resolved questions (Ian 2026-07-20)
 
-1. Serve surface: backend routes (`/omega/ads/serve`), runtime reads — ratified (with the in-memory cache).
+1. Serve surface: backend routes (`/omega/verts/serve`), runtime reads — ratified (with the in-memory cache).
 2. Weight: required, default 1, composed with contextual match scoring.
 3. Legacy promo-server: site stays online untouched until the ITW brands migrate to OMEGA; inventory imports into the ITW company module at that migration.
 

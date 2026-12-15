@@ -1,18 +1,7 @@
 /**
- * Notifications collection migration — converges push-subscription docs to
- * the canonical @omega.js/backend + @omega.js/client shape.
- *
- * Fixes:
- * - Renames `uid` field to `owner` and deletes `uid`
- * - Flattens `owner.uid` (object) to `owner` (string)
- * - Moves legacy created/updated → metadata.created/metadata.updated
- * - Moves `url` to `context.client.url` and builds the full context structure
- * - Folds the legacy `attribution.utm` blob into `attribution.first`/`last`
- * - Adds empty `attribution` when missing
- * - Trims whitespace on all string values
- *
- * Validates:
- * - All fields match the expected schema
+ * Notifications collection migration: converges push-subscription docs to the
+ * canonical @omega.js/backend + @omega.js/client shape, then validates each
+ * against the schema below. Every fix is named at its function.
  */
 const { runMigration, FieldValue } = require('../lib/migration-runner.js');
 const { createMetadataFix } = require('../lib/ensure-metadata.js');
@@ -160,13 +149,9 @@ module.exports = async function ensureNotifications(context) {
         return updates;
       },
 
-      // Fix: fold the legacy attribution.utm blob → attribution.first/last.
-      // A subscription copies the client's stored attribution verbatim
-      // (@omega.js/client notifications _saveSubscription), so docs written
-      // before #384 carry the same blob users and payments do. Placed before
-      // the attribution backfill to match every other surface; unlike users
-      // (whose DEFAULT_USER husks make the order load-bearing) the backfill
-      // here only fires when attribution is absent, so the order is inert.
+      // Fix: fold the legacy attribution.utm blob → attribution.first/last. A
+      // subscription copies the client's stored attribution verbatim, so an old
+      // doc carries the same blob users and payments do.
       createAttributionFoldFix(),
 
       // Fix: add empty attribution when missing

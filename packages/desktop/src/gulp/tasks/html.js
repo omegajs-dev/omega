@@ -1,19 +1,10 @@
-// html — read each consumer view at src/views/<name>/index.html, treat it as the BODY of the
-// outer page-template, render with templating vars, write to dist/views/<name>/index.html.
+// html: each src/views/<name>/index.html is the BODY of the page template,
+// rendered to dist/views/<name>/index.html. The body is templated FIRST, then
+// injected into the template's `{{ content }}` slot.
 //
-// Page template is FRAMEWORK-INTERNAL (`<framework>/dist/config/page-template.html`). Consumers don't ship
-// their own — every view goes through the same shell so the inset titlebar / draggable region /
-// css/js wiring stay consistent. If a consumer needs a different template they can fork via
-// `omega.windows` config, but we no longer look at `<consumer>/config/page-template.html`.
-//
-// Body content is itself templated FIRST (so you can use {{ brand.name }} etc. inside the view),
-// then the result is injected into the page template's `{{ content }}` slot.
-//
-// The page name (passed to templating as page.name) is derived from the view's directory:
-//   src/views/main/index.html       -> page.name = 'main'
-//   src/views/settings/index.html   -> page.name = 'settings'
-// This lines up with the `bundle` task's entry naming so /assets/js/components/<page.name>.bundle.js
-// and /assets/css/components/<page.name>.bundle.css resolve correctly.
+// The page template is FRAMEWORK-INTERNAL, never the consumer's: the titlebar and
+// the css/js wiring must be the same in every view. page.name is the view's
+// folder, the name the `bundle` task gives that view's js and css.
 
 const build = require('../../build.js');
 const logger = build.logger('html');

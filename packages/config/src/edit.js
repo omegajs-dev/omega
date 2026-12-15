@@ -1,32 +1,12 @@
 /**
- * Comment-preserving omega.json5 edits — the config-writeback engine.
+ * Comment-preserving omega.json5 edits: the config-writeback engine. The file is
+ * hand-edited, so a write is text surgery on the edited spans and never a re-stringify:
+ * tokenize, build a span tree with absolute offsets, then replace a leaf's value span or
+ * insert a property. Comments and whitespace are never tokenized, so they persist.
  *
- * Services resolve IDs against external APIs (SendGrid list, Beehiiv
- * publication, payment product IDs, the Firebase SDK config) and write them
- * back into config/omega.json5, the file's ONE authoritative home. The file
- * is human-edited JSON5 — comments, blank lines, key order, and quote style
- * all carry meaning — so writeback is surgical text surgery, not a
- * re-stringify: only the edited value spans change; every other byte
- * survives. (omega-manager's serializer re-stringified the whole config and
- * lost comments; this replaces it outright.)
- *
- * Mechanics: tokenize (strings / punctuation / atoms; comments and
- * whitespace are never tokenized, so they persist implicitly) → recursive
- * descent builds a span tree with absolute offsets → each edit either
- * replaces the leaf's value span or inserts a new property (missing
- * intermediate objects are created inside the inserted text). Edits whose
- * value already matches are skipped entirely, so reruns are byte-identical.
- * After every edit the result must JSON5-parse and carry the requested value
- * at the requested path — any miss throws, so callers can never write a
- * corrupted config.
- *
- * Paths are dot-notation; a `name[0]` segment indexes an array by position,
- * and a matcher segment selects an array element by one of its own keys —
- * `payment.products[id=plus].stripe.productId` — so writes self-locate in
- * the file being edited instead of trusting an index computed from a merged
- * config. Array elements are user-authored and never created here. Inserted
- * text uses the house style: unquoted keys, JSON.stringify strings,
- * multi-line objects with trailing commas.
+ * Every edit is verified: the result must parse and hold the value, or the call throws.
+ * Array elements are user-authored and never created here. The path grammar, the house
+ * style and the guarantees: docs/shared/config.md § Writeback.
  */
 
 const fs = require('node:fs');
@@ -565,9 +545,8 @@ function pendingEdits(parsed, edits) {
  * @param {string} source - omega.json5 text.
  * @param {Object<string, *>} edits - Dot-path → value (JSON-serializable).
  * @param {object} [options]
- * @param {Object<string, string>} [options.comments] - Dot-path → guiding
- *   comment, written above the property when the path is INSERTED (#478). A
- *   path that already exists keeps its own documentation.
+ * @param {Object<string, string>} [options.comments] - Dot-path → guiding comment,
+ *   written only when the path is INSERTED: an existing path keeps its own.
  * @returns {string} The edited source.
  */
 function applyConfigEdits(source, edits, { comments = {} } = {}) {
@@ -769,14 +748,9 @@ function applyConfigRemovals(source, paths) {
 }
 
 /**
- * Delete paths from a project's omega.json5 on disk. Resolves the file via
- * the standard locations, skips the write when nothing changes, and reports
- * which paths were actually there. `dryRun` computes everything (including
- * the removal + verification) but never writes.
- *
- * Unlike writeConfigValues this does NOT normalize top-level key order: a
- * deletion is surgical, and re-sorting a hand-authored file around it would
- * bury the one line the caller means to report.
+ * Delete paths from a project's omega.json5 on disk, writing only when something changes
+ * and never on `dryRun`. Unlike writeConfigValues this does NOT normalize top-level key
+ * order: re-sorting a hand-authored file would bury the one line the caller reports.
  *
  * @param {string} projectDir - Project root (brand root in a brand monorepo).
  * @param {string[]} paths - Dot-paths to delete.

@@ -8,16 +8,15 @@
  * fixture (or spawns a verb that does) is the whole contract, and every child
  * it spawns inherits the redirect.
  */
-const path = require('node:path');
-const { takeScratchHome } = require('./scratch-home');
+const { makeTempDir } = require('../temp-dir.js');
 
-const giveBack = takeScratchHome();
-const OMEGA_HOME = process.env.OMEGA_HOME;
-
+const home = makeTempDir('omega-test-home-');
+const OMEGA_HOME = home.path();
 // Claude Code's config folder is machine state too: a verb that checks the
 // omega plugin must never read or change the developer's real one.
-process.env.CLAUDE_CONFIG_DIR = path.join(OMEGA_HOME, 'claude');
+const CLAUDE_CONFIG_DIR = home.path('claude');
+Object.assign(process.env, { OMEGA_HOME, CLAUDE_CONFIG_DIR });
 
-process.on('exit', giveBack);
+process.on('exit', () => home.remove());
 
-module.exports = { OMEGA_HOME };
+module.exports = { OMEGA_HOME, CLAUDE_CONFIG_DIR };

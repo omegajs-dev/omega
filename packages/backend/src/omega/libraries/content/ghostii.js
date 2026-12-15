@@ -1,24 +1,10 @@
 /**
- * Ghostii article engine — shared helpers for AI article generation + publishing.
+ * Ghostii article engine: the ONE home of the Ghostii request shape and the
+ * admin/post payload, shared by the daily blog-auto-publisher cron and the
+ * newsletter's linked article. Both call writeArticle(), then publishArticle().
  *
- * Ghostii (api.ghostii.ai) is UNOPINIONATED about @omega.js/backend. It returns a generic,
- * structured article: a `json` block array ([{ name, content }]) plus `title`,
- * `description`, `headerImageUrl`, `categories`, `keywords`. It is NOT shaped to
- * @omega.js/backend's post format — @omega.js/backend is responsible for transforming Ghostii's output into
- * what its `admin/post` route expects.
- *
- * `blocksToPost()` is that transform: it digests the JSON blocks and pulls out
- * the title (heading-1), the header image (first image block), and the clean
- * body (every remaining block — sections, paragraphs, section images, quotes —
- * joined as markdown, with NO title or header image embedded, since admin/post
- * adds those itself from the separate `title`/`headerImageURL` fields).
- *
- * Two consumers:
- *   - events/cron/daily/blog-auto-publisher.js — standalone daily article job
- *   - libraries/email/generators/newsletter.js — newsletter-driven linked article
- *
- * Both call writeArticle() then publishArticle(). Kept here as the single source
- * of truth for the Ghostii request shape and the admin/post payload.
+ * Ghostii (api.ghostii.ai) answers a generic article, NOT shaped to the post
+ * format; `blocksToPost()` is the transform (docs/backend/ghostii.md).
  */
 const fetch = require('wonderful-fetch');
 const powertools = require('node-powertools');
@@ -33,10 +19,8 @@ const env = require('../env.js');
  * @param {string[]} [args.links] - Optional links to inject into the article body
  * @param {string} [args.sourceContent] - Reference article text for source-based generation
  * @param {object} [args.overrides] - Per-entry overrides for Ghostii API params
- * @returns {Promise<object>} Ghostii's generic article response:
- *   { title, description, body, json, headerImageUrl, images, categories, keywords, links, outline }
- *   where `json` is the structured block array ([{ name, content }]) that
- *   blocksToPost() consumes to build @omega.js/backend's post shape.
+ * @returns {Promise<object>} { title, description, body, json, headerImageUrl, images, categories,
+ *   keywords, links, outline }; `json` is the block array blocksToPost() consumes
  */
 async function writeArticle({ brand, description, links, sourceContent, overrides }) {
   const o = overrides || {};
@@ -88,14 +72,11 @@ async function writeArticle({ brand, description, links, sourceContent, override
 /**
  * Transform Ghostii's generic JSON block array into @omega.js/backend's post shape.
  *
- * Ghostii returns `json: [{ name, content }]` where name ∈ heading-1..6, image,
- * paragraph, blockquote, list. @omega.js/backend's admin/post wants the title + header image as
- * SEPARATE fields and a body that is ONLY the content below them. So we extract:
- *   - title       ← first heading-1 block (markdown `#` stripped)
- *   - headerImageUrl ← first image block's URL
- *   - body        ← every remaining block, joined as markdown
+ * admin/post adds the title and header image itself from SEPARATE fields, so the
+ * first heading-1 and the first image leave the body, which is every block left.
  *
- * @param {Array} json - Ghostii's block array.
+ * @param {Array} json - Ghostii's block array: [{ name, content }], name one of
+ *   heading-1..6, image, paragraph, blockquote, list.
  * @returns {{ title: string, headerImageUrl: string, body: string }}
  */
 function blocksToPost(json) {
@@ -122,15 +103,12 @@ function blocksToPost(json) {
 }
 
 /**
- * Publish a Ghostii article to the brand's website repo via the admin/post route.
- *
+ * Publish a Ghostii article to the brand's website repo via the admin/post route,
+ * which derives the target repo from ITS OWN brand config, so none is sent.
  * @param {object} ctx - @omega.js/backend ctx instance
  * @param {object} args
- * @param {object} args.brand - Public brand config ({ brand: { url, ... } }); the target repo is
- *   never sent — admin/post always derives it from ITS OWN brand config
- * @param {object} args.article - The article from writeArticle(). When it carries a
- *   `json` block array, the post is reconstructed via blocksToPost() (title + header
- *   image extracted, body = content only). Falls back to article.{title,body,headerImageUrl}.
+ * @param {object} args.brand - Public brand config ({ brand: { url, ... } })
+ * @param {object} args.article - The article from writeArticle()
  * @param {number} args.id - Post ID (unix timestamp)
  * @param {string} [args.author] - Author slug (admin/post picks a default if unset)
  * @param {string} [args.postPath='ghostii'] - Sub-folder under _posts/{year}/

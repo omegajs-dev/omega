@@ -1,28 +1,11 @@
 /**
- * Analytics service — reconciles the brand's analytics providers to
- * `analytics: {}` in omega.json5: one GA4 web data stream per enabled target
- * (with enhanced measurement + a Measurement Protocol secret each), the
- * GA property ↔ Firebase project link, and the Meta/TikTok pixels — created
- * on their ad account when config has no id yet (#417), then checked for
- * their access token.
+ * Analytics service: one GA4 stream per enabled target, the GA property ↔
+ * Firebase project link, and the Meta and TikTok pixels.
  *
- * Google auth: GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET in the brand .env
- * (OAuth2; tokens cache to .omega/auth/google-analytics-tokens.json — the
- * analytics.edit scope is separate from the cloud service's tokens).
- * The GA4 property itself is required config (`analytics.providers.google.
- * propertyId`): interactive runs offer the account + property
- * selection/creation flow (lib/property-flow.js) and land the ids in
- * omega.json5. Without a propertyId (non-interactive/skipped)
- * or without Google credentials the two google operations are filtered out.
- *
- * Pixel auth: META_ACCESS_TOKEN / TIKTOK_ACCESS_TOKEN in the brand .env (the
- * names @omega.js/backend reads — one token per platform serves both the
- * create and the conversions sender). A pixel operation runs whenever its
- * provider has an id (token check) or an accountId to create under, and —
- * Meta, whose token names its own ad accounts — whenever the token is in hand
- * or the run can ask for one (lib/pixel-provision.js hasPixelWork). A missing
- * token warns with guidance and never fails; `analytics.providers.{provider}:
- * false` disables the provider and stops every ask.
+ * The two halves gate apart. Without a propertyId or Google credentials the
+ * google operations are filtered out and the pixels still run; a missing pixel
+ * token warns with guidance and never fails. `analytics.providers.{provider}:
+ * false` disables a provider and stops every ask (docs/manager/analytics.md).
  */
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 const { serviceInputSpec } = require('../../config.js');
@@ -62,9 +45,10 @@ module.exports.run = createServiceRunner({
       }));
     }
 
+    const { env = process.env } = context.options || {};
     const haveGoogleAuth = Boolean(
       context.analyticsApi
-      || (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
+      || (env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
     );
 
     // Missing property + creds available → offer the interactive account +
@@ -73,6 +57,7 @@ module.exports.run = createServiceRunner({
     if (!analytics.providers?.google?.propertyId && haveGoogleAuth) {
       const flowApi = context.analyticsApi || new GoogleAnalyticsAPI({
         tokenStorePath: googleTokenStorePath(context.brandRoot),
+        env,
       });
       await resolveGoogleProperty(context, flowApi);
     }
@@ -117,10 +102,11 @@ module.exports.run = createServiceRunner({
       analyticsApi: needsGoogleApi
         ? (context.analyticsApi || new GoogleAnalyticsAPI({
           tokenStorePath: googleTokenStorePath(context.brandRoot),
+          env,
         }))
         : null,
-      metaApi: context.metaApi || (needsPixelApi(metaWork, meta) ? new MetaMarketingAPI() : null),
-      tiktokApi: context.tiktokApi || (needsPixelApi(tiktokWork, tiktok) ? new TikTokBusinessAPI() : null),
+      metaApi: context.metaApi || (needsPixelApi(metaWork, meta) ? new MetaMarketingAPI({ env }) : null),
+      tiktokApi: context.tiktokApi || (needsPixelApi(tiktokWork, tiktok) ? new TikTokBusinessAPI({ env }) : null),
       domain,
       propertyId: google.propertyId || null,
       accountId: google.accountId || null,

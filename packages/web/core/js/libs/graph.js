@@ -4,8 +4,8 @@
 // The tokens are read at DRAW time and nothing listens for a theme flip: a light/dark
 // switch takes effect on the next redraw (docs/shared/theming.md).
 //
-// `drawGraph` is not unit-tested: mermaid renders against a real DOM, which node has
-// none of. test/runtime/graph.test.js pins everything around it.
+// `drawGraph` has no case that draws: test/runtime/graph.test.js pins the options it
+// hands mermaid and everything around it.
 
 // Element ids are authored — a graph is drawn into a slot the page wrote — so
 // the slot never escapes, it REFUSES anything that is not a plain id.

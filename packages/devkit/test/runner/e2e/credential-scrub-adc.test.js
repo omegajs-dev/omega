@@ -44,9 +44,9 @@ function adcFixture() {
 
 /**
  * Run `thunk` with process.env replaced by `env` wholesale, restoring the
- * runner's own env afterwards: the library reads process.env, and a leaked
- * HOME would steer every later test in the run. Not `withEnv`, which sets only
- * the names it is given: the scrubbed env must also lack every name it dropped.
+ * runner's own env afterwards. Google's library reads process.env and takes no env
+ * of a caller's, so no own copy can reach it. Not `withEnv`, which sets only the
+ * names it is given: the scrubbed env must also lack every name it dropped.
  */
 async function withProcessEnv(env, thunk) {
   const saved = { ...process.env };

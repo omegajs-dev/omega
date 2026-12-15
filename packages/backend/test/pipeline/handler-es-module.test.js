@@ -11,6 +11,7 @@
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, writeTree } = require('@omega.js/backend/test');
+const { ownOmega, ownContext } = require('../lib/_own-omega.js');
 
 // The helper and the lazy module a handler reaches: CommonJS, as a helper beside a handler stays
 const SIBLINGS = {
@@ -48,12 +49,20 @@ export default async ({ ctx, omega, user, context }) => {
 };
 `;
 
+/** The two things every handler is handed, on a real instance. */
+function ownPayload() {
+  const omega = ownOmega();
+
+  return { ctx: ownContext(omega).ctx, omega };
+}
+
 describe('An ES module handler loads through require() and its default export runs', () => {
   test('an-es-module-route-loads-through-require-and-runs-with-its-payload', async () => {
     const dir = writeTree({ ...SIBLINGS, 'get.js': ROUTE }, 'omega-backend-handlers-');
     const handler = require(path.join(dir, 'get.js')).default;
 
-    const result = await handler({ ctx: {}, omega: {}, user: { uid: 'uid-route' }, data: { n: 7 }, usage: {}, analytics: {} });
+    const { ctx, omega } = ownPayload();
+    const result = await handler({ ctx, omega, user: { uid: 'uid-route' }, data: { n: 7 }, usage: ctx.usage, analytics: ctx.analytics });
 
     assert.deepStrictEqual(result, {
       uid: 'uid-route',
@@ -68,7 +77,7 @@ describe('An ES module handler loads through require() and its default export ru
     const dir = writeTree({ ...SIBLINGS, 'on-create.js': AUTH_HOOK }, 'omega-backend-handlers-');
     const hook = require(path.join(dir, 'on-create.js')).default;
 
-    const result = await hook({ ctx: {}, omega: {}, user: { uid: 'uid-hook' }, context: { eventType: 'user.create' } });
+    const result = await hook({ ...ownPayload(), user: { uid: 'uid-hook' }, context: { eventType: 'user.create' } });
 
     assert.deepStrictEqual(result, {
       uid: 'uid-hook',

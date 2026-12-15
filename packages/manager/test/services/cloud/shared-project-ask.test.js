@@ -5,7 +5,7 @@
  * Runs against the fully converged project, so the ask is the run's only prompt.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, applyEnv, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, applyEnv, captureConsole } = require('@omega.js/devkit/test');
 const { stripVTControlCharacters } = require('node:util');
 const JSON5 = require('json5');
 
@@ -16,7 +16,7 @@ const {
 } = require('../../lib/cloud-fixture.js');
 
 // Tests must never see real credentials from the shell environment
-after(applyEnv({ GOOGLE_CLIENT_ID: undefined, GOOGLE_CLIENT_SECRET: undefined, CLOUDFLARE_TOKEN: undefined, VAPID_PRIVATE_KEY: 'p'.repeat(43) }));
+applyEnv({ GOOGLE_CLIENT_ID: undefined, GOOGLE_CLIENT_SECRET: undefined, CLOUDFLARE_TOKEN: undefined, VAPID_PRIVATE_KEY: 'p'.repeat(43) });
 
 const UNAUTHORED = `{
   // Fixture Brand: the shared-project answer lands here

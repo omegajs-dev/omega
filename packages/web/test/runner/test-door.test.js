@@ -1,9 +1,9 @@
 /**
- * The test door's Node half: `require(name)` and `loadModule(path, browser)`
- * on `@omega.js/web/test`. A brand's web suite is Node code, so it asks web for
- * a framework dependency (web's own copy answers, the twin of the backend's
- * `omega.require`) and for a bundle of one page module, built with web's own
- * aliases and evaluated over the browser fakes the test passes.
+ * The test door's own words on `@omega.js/web/test`. `require(name)` answers web's
+ * own copy of a framework dependency, the twin of the backend's `omega.require`.
+ * `casePage` and `loadModule(path, browser)` bundle a page module with web's own
+ * aliases: the first runs it in a real page, the second in Node over the objects
+ * it is passed, told apart here by name alone.
  *
  * The page fixtures live in a temp consumer tree, ESM as a brand's
  * `src/assets/js/pages/*.js` are, importing a real core lib through
@@ -15,7 +15,7 @@ const { AsyncLocalStorage } = require('node:async_hooks');
 const { createRequire } = require('node:module');
 const { spawnSync } = require('node:child_process');
 const assert = require('node:assert/strict');
-const { describe, test, before, after, mkTmp } = require('@omega.js/web/test');
+const { describe, test, before, after, mkTmp, PAGE_CONFIG } = require('@omega.js/web/test');
 const devkitDoor = require('../../dist/vendor/devkit/test/index.mjs');
 const door = require('../../dist/test/index.mjs');
 
@@ -86,10 +86,11 @@ describe('web test door: require and loadModule', () => {
     fs.writeFileSync(path.join(pagesDir, 'late-chunk.js'), LATE_CHUNK_SOURCE);
   });
 
-  test("the door passes on every one of devkit's door exports as it is", () => {
-    for (const [name, value] of Object.entries(devkitDoor)) {
-      assert.strictEqual(door[name], value, `${name} reaches a brand suite through @omega.js/web/test`);
-    }
+  test("the door passes on every one of devkit's door exports as it is but the wrapped words, and adds its own", () => {
+    const changed = Object.keys(devkitDoor).filter((name) => door[name] !== devkitDoor[name]).sort();
+    const added = Object.keys(door).filter((name) => !(name in devkitDoor)).sort();
+    assert.deepStrictEqual(changed, ['before', 'beforeEach', 'it', 'test']);
+    assert.deepStrictEqual(added, ['PAGE_CONFIG', 'casePage', 'loadModule', 'require', 'smokeCases']);
   });
 
   test("require('esbuild') answers web's own copy, even for a brand with no esbuild", () => {
@@ -98,13 +99,14 @@ describe('web test door: require and loadModule', () => {
 
     const empty = path.join(root, 'empty');
     fs.mkdirSync(empty);
+    // On stderr: the door hangs the hooks of casePage, so Node's test report has the child's stdout.
     const child = spawnSync(process.execPath, [
       '-e',
-      `process.stdout.write(require(${JSON.stringify(DOOR)}).require('esbuild').version)`,
+      `process.stderr.write(require(${JSON.stringify(DOOR)}).require('esbuild').version)`,
     ], { cwd: empty, encoding: 'utf8' });
 
-    assert.strictEqual(child.status, 0, child.stderr);
-    assert.strictEqual(child.stdout, webRequire('esbuild').version);
+    assert.strictEqual(child.stderr, webRequire('esbuild').version);
+    assert.strictEqual(child.status, 0);
   });
 
   test("require('no-such-package') throws MODULE_NOT_FOUND", () => {
@@ -219,5 +221,21 @@ describe('web test door: require and loadModule', () => {
       assertDirGone(error.message);
       return true;
     });
+  });
+
+  test('casePage runs the module in a real page, over the same aliases and the one real runtime', async () => {
+    const { load, call } = await door.casePage();
+    await load({ page: pagePath });
+    const seen = await call(async ({ page, omega }, config) => {
+      await omega.initialize(config);
+      return {
+        runtime: page.runtime === omega,
+        lib: page.lib('a.png 1x', (url) => `/cdn/${url}`),
+        document: page.seenDocument === document,
+        motion: omega.motion === window.__omegaMotion,
+      };
+    }, PAGE_CONFIG);
+
+    assert.deepStrictEqual(seen, { runtime: true, lib: '/cdn/a.png 1x', document: true, motion: true });
   });
 });

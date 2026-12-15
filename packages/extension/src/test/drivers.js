@@ -14,7 +14,7 @@ const fs = require('fs');
 const { readRunFacts } = require('@omega.js/devkit/test/run-facts');
 const { handedText } = require('@omega.js/devkit/test/handed');
 const { appRun, consoleTo, inChrome, launchHarness, inWorker, inPage } = require('./runners/chromium.js');
-const { launchBuilt } = require('./runners/boot.js');
+const { launchBuilt } = require('./runners/boot-app.js');
 
 const background = {
   helpers: [],

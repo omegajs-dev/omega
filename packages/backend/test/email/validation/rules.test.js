@@ -10,7 +10,7 @@ const dgram = require('node:dgram');
 const dns = require('node:dns');
 const { validate, isDisposable, isCorporate, DEFAULT_CHECKS, ALL_CHECKS } = require('../../../dist/omega/libraries/email/validation.js');
 const assert = require('node:assert/strict');
-const { describe, test, withEnv } = require('@omega.js/backend/test');
+const { describe, test, ownEnv } = require('@omega.js/backend/test');
 
 const HAS_MAILBOX_API_KEY = !!(process.env.NEVERBOUNCE_API_KEY || process.env.ZEROBOUNCE_API_KEY);
 
@@ -448,13 +448,14 @@ describe('Email validation', () => {
     assert.strictEqual(result.checks.mailbox, undefined, 'Mailbox should not run with default checks');
   });
 
-  test('mailbox-skipped-without-api-key', () => withEnv(['NEVERBOUNCE_API_KEY', 'ZEROBOUNCE_API_KEY'], async () => {
-    const result = await validate('rachel.greene@gmail.com', { checks: ALL_CHECKS });
+  test('mailbox-skipped-without-api-key', async () => {
+    const env = ownEnv(['NEVERBOUNCE_API_KEY', 'ZEROBOUNCE_API_KEY']);
+    const result = await validate('rachel.greene@gmail.com', { checks: ALL_CHECKS, env });
 
     assert.strictEqual(result.valid, true, 'Should still be valid');
     assert.notStrictEqual(result.checks.mailbox, undefined, 'Should have mailbox check');
     assert.strictEqual(result.checks.mailbox.skipped, true, 'Should be marked as skipped');
-  }));
+  });
 
   // --- Mailbox verification API checks (require TEST_EXTENDED_MODE + mailbox API key) ---
   test('mailbox-valid-email-passes', { skip: !process.env.TEST_EXTENDED_MODE || !HAS_MAILBOX_API_KEY

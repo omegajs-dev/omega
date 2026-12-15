@@ -11,7 +11,7 @@ require('../../../../dist/vendor/devkit/test/temp-home.js');
 const path = require('path');
 const fs   = require('fs');
 const assert = require('node:assert/strict');
-const { describe, test, steps, mkTmp, withEnv } = require('@omega.js/desktop/test');
+const { describe, test, steps, mkTmp, ownEnv } = require('@omega.js/desktop/test');
 
 const { findRelease } = require('../../../../dist/commands/finalize-release.js');
 
@@ -34,14 +34,14 @@ function stubOctokit() {
 
 // Helper: stage a brand monorepo with one desktop target, so the seed-mode walk
 // (config/omega.json5 at the root, the target under targets/) sees a real brand.
-// Returns { brandRoot, targetDir }.
+// Returns the target's folder.
 function stageBrand(config) {
   const brandRoot = mkTmp('desktop-finalize-');
   const targetDir = path.join(brandRoot, 'targets', 'desktop');
   fs.mkdirSync(path.join(brandRoot, 'config'), { recursive: true });
   fs.mkdirSync(targetDir, { recursive: true });
   fs.writeFileSync(path.join(brandRoot, 'config', 'omega.json5'), JSON.stringify(config));
-  return { brandRoot, targetDir };
+  return targetDir;
 }
 
 describe('finalize-release: the release lookup sees drafts, and same-name assets are replaced', () => {
@@ -73,7 +73,7 @@ describe('finalize-release: the release lookup sees drafts, and same-name assets
 
   test('upload: every colliding asset, installer and feed alike, is deleted BEFORE its re-upload', step(async () => {
     const finalizeRelease = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands', 'finalize-release.js'));
-    const { brandRoot, targetDir } = stageBrand({
+    const targetDir = stageBrand({
       brand: { id: 'acme' },
       repo: { provider: 'github', owner: 'Acme-Org' },
       targets: { desktop: { type: 'desktop', releases: {} } },
@@ -115,10 +115,9 @@ describe('finalize-release: the release lookup sees drafts, and same-name assets
     const cwd = process.cwd();
     process.chdir(targetDir);
     try {
-      await withEnv({ GH_TOKEN: 'ghp_test_fake_token_for_unit_test' }, () => finalizeRelease({ signedDir: 'signed', octokit }));
+      await finalizeRelease({ signedDir: 'signed', octokit, env: ownEnv({ GH_TOKEN: 'ghp_test_fake_token_for_unit_test' }) });
     } finally {
       process.chdir(cwd);
-      fs.rmSync(brandRoot, { recursive: true, force: true });
     }
 
     // The draft was found, so nothing new was created, each colliding asset

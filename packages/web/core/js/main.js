@@ -72,11 +72,9 @@ const MODULES = [
   { name: 'copy', load: () => setupCopy() },
 
   // Dev palette: the yellow DEV pull-tab (persona switcher + quick links).
-  // Development only, and never INSIDE a frame (#555, Ian's ruling
-  // 2026-08-25): the showcase gallery stacks one embedded document per demo
-  // variant, and a pull-tab in every frame is the same noise the cookie banner
-  // and the chat widget already stopped making there. The iframe mark
-  // core/_includes/core/body.html stamps before first paint is all this needs.
+  // Development only, and never INSIDE a frame: the showcase gallery stacks one
+  // embedded document per demo variant. core/_includes/core/body.html stamps the
+  // iframe mark before first paint.
   {
     name: 'dev-palette.js',
     when: ({ omega }) => omega.isDevelopment() && document.documentElement.getAttribute('data-iframed') !== 'true',
@@ -91,12 +89,10 @@ const MODULES = [
     load: () => import('__main_assets__/js/core/dev-icon-audit.js').then(({ default: devIconAudit }) => devIconAudit()),
   },
 
-  // The consent gate is the one DEFAULT-ON module (`client.consent.enabled`,
-  // schema default true): a config that never mentions it still ships the
-  // banner, and only an explicit `false` drops it. Read strict-truthy, any
-  // config assembled outside loadConfig()'s materialization shipped a site
-  // with no consent gate while the schema promised one
-  // ([#551](https://github.com/Omega-JS-Stack/omega/issues/551)).
+  // The consent gate is the one DEFAULT-ON module (`client.consent.enabled`): a
+  // config that never mentions it still ships the banner, and only an explicit
+  // `false` drops it. Never read it strict-truthy, or a config built outside
+  // loadConfig() would ship a site with no consent gate.
   {
     name: 'consent.js',
     when: configured('consent', { defaultOn: true }),

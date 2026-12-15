@@ -9,7 +9,8 @@
  * The gh check before the first call is lib/gh-gate.js.
  */
 const {
-  gh,
+  ghJson,
+  isNotFound,
   getRepo,
   ensureRepo,
   getPages,
@@ -18,35 +19,16 @@ const {
 } = require('@omega.js/devkit/github-repo');
 
 /**
- * A missing resource, told from a real failure (devkit's `gh` carries gh's own
- * status line into the message).
- * @param {Error} error - The error gh() threw.
- * @returns {boolean}
- */
-function isNotFound(error) {
-  return /404|Not Found/i.test(error.message);
-}
-
-/**
- * Read a gh api endpoint as JSON.
- * @param {string} endpoint - The api path after `gh api`.
- * @returns {object|null} The parsed body, or null when gh printed nothing.
- */
-function read(endpoint) {
-  const out = gh(['api', endpoint]);
-  return out ? JSON.parse(out) : null;
-}
-
-/**
  * An account (org or user): the OWNER's type, which is what tells a
  * personal-account brand (no runner groups exist) from an org one (#872).
  * `users/{owner}` answers for both kinds.
  * @param {string} owner - Org or user login.
+ * @param {object} options - `env`, the environment gh runs in.
  * @returns {object|null} The account json, or null when it does not exist.
  */
-function getUser(owner) {
+function getUser(owner, { env }) {
   try {
-    return read(`users/${owner}`);
+    return ghJson(['api', `users/${owner}`], { env });
   } catch (error) {
     if (isNotFound(error)) return null;
     throw error;
@@ -58,10 +40,11 @@ function getUser(owner) {
  * Throws on 403/404 (a token without the admin scope), which the runners
  * ensure step reads as "unreadable", never as a refusal.
  * @param {string} org - GitHub org login.
+ * @param {object} options - `env`, the environment gh runs in.
  * @returns {object|null} The groups payload.
  */
-function getRunnerGroups(org) {
-  return read(`orgs/${org}/actions/runner-groups`);
+function getRunnerGroups(org, { env }) {
+  return ghJson(['api', `orgs/${org}/actions/runner-groups`], { env });
 }
 
 /**
@@ -71,27 +54,30 @@ function getRunnerGroups(org) {
  * Throws on 403/404 like the groups read.
  * @param {string} org - GitHub org login.
  * @param {number} groupId - The runner group's id.
+ * @param {object} options - `env`, the environment gh runs in.
  * @returns {object|null} The repositories payload.
  */
-function getRunnerGroupRepositories(org, groupId) {
-  return read(`orgs/${org}/actions/runner-groups/${groupId}/repositories?per_page=100`);
+function getRunnerGroupRepositories(org, groupId, { env }) {
+  return ghJson(['api', `orgs/${org}/actions/runner-groups/${groupId}/repositories?per_page=100`], { env });
 }
 
 /**
  * The GitHub surface the repo service's steps call, built once the gh gate passed.
  * Tests pass their own object of the same shape through `context.githubApi`.
+ * @param {object} [options]
+ * @param {object} [options.env] - The environment every call's `gh` runs in (default `process.env`).
  * @returns {object} `{ getRepo, ensureRepo, getPages, ensurePages, ownerPlan, getUser, getRunnerGroups, getRunnerGroupRepositories }`.
  */
-function createGitHub() {
+function createGitHub({ env = process.env } = {}) {
   return {
-    getRepo,
-    ensureRepo,
-    getPages,
-    ensurePages,
-    ownerPlan,
-    getUser,
-    getRunnerGroups,
-    getRunnerGroupRepositories,
+    getRepo: (owner, name) => getRepo(owner, name, { env }),
+    ensureRepo: (repo, options) => ensureRepo(repo, { ...options, env }),
+    getPages: (owner, name) => getPages(owner, name, { env }),
+    ensurePages: (pages, options) => ensurePages(pages, { ...options, env }),
+    ownerPlan: (owner) => ownerPlan(owner, { env }),
+    getUser: (owner) => getUser(owner, { env }),
+    getRunnerGroups: (org) => getRunnerGroups(org, { env }),
+    getRunnerGroupRepositories: (org, groupId) => getRunnerGroupRepositories(org, groupId, { env }),
   };
 }
 

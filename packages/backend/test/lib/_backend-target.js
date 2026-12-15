@@ -10,7 +10,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const JSON5 = require('json5');
 const { writeLinkedTree, verbEnv, startTestVerb, runTestVerb } = require('@omega.js/backend/test');
-const { resolvePorts, portsToEnv, CLASSIC_PORTS } = require('@omega.js/backend/config');
+const { resolvePorts } = require('@omega.js/backend/config');
 const { emulatorHostsEnv } = require('../../dist/cli/utils/emulator-hosts.js');
 
 // The backend package, the monorepo it sits in, the fixture project whose brand a target takes, and the verb's CLI file.
@@ -65,6 +65,15 @@ async function freePins() {
 }
 
 /**
+ * A port map as firebase.json's `emulators` declares it.
+ * @param {object} ports - Emulator name to port
+ * @returns {object} Emulator name to `{ port }`
+ */
+function emulatorsOn(ports) {
+  return Object.fromEntries(Object.entries(ports).map(([name, port]) => [name, { port }]));
+}
+
+/**
  * A fresh scratch backend target holding `files`: a firebase one by default,
  * else a custom-server one, which boots no emulator.
  * @param {object} [files] - More `{ relativePath: content }` files of the target
@@ -107,20 +116,6 @@ function childEnv(extra = {}) {
 }
 
 /**
- * Every OMEGA_<NAME>_PORT a boot of `ports` can publish, and each this process already carries, at its value
- * now: `withEnv` over it puts this process's own ports back after an in-process boot.
- * @param {object} [ports] - The project's declared ports, over the classic ones.
- * @returns {object} The vars, an absent one as undefined.
- */
-function portEnvNow(ports = {}) {
-  const keys = new Set([
-    ...Object.keys(portsToEnv({ ...CLASSIC_PORTS, ...ports })),
-    ...Object.keys(process.env).filter((key) => PORT_VAR.test(key)),
-  ]);
-  return Object.fromEntries([...keys].map((key) => [key, process.env[key]]));
-}
-
-/**
  * Start `omega test <args>` in `dir` through startTestVerb, on childEnv's env.
  * @param {string} dir - The target
  * @param {string[]} args - The verb's arguments after `test`
@@ -142,4 +137,4 @@ function runVerb(dir, args, { env = {}, timeout, cli = CLI_RUN }) {
   return runTestVerb(cli, dir, args, { env: childEnv(env), timeout });
 }
 
-module.exports = { backendTarget, freePins, startVerb, runVerb, childEnv, portEnvNow, MARK_SUITE };
+module.exports = { backendTarget, freePins, emulatorsOn,startVerb, runVerb, childEnv, MARK_SUITE };

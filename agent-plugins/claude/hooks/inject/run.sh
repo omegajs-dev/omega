@@ -53,12 +53,10 @@ if [ -f "$fn_manifest" ]; then
   deps=$(printf '%s\n%s' "$deps" "$fn_deps")
 fi
 
-# package → skill lives in the shared table (hooks/lib/omega-skills.sh), the one
-# the gate hook reads too. These rows only say HOW a package matches: every row
-# matches the manifest's OWN name, which is what covers working inside
-# `packages/<pkg>` in the monorepo, and `name` rows match ONLY that way —
-# web, desktop, and extension all depend on the client runtime, so a dependency
-# on it says nothing about what the session works on.
+# package → skill lives in the shared table (hooks/lib/omega-skills.sh). These
+# rows only say HOW a package matches: every row matches the manifest's OWN name,
+# and `name` rows match ONLY that way, since web, desktop and extension all depend
+# on the client runtime and that says nothing about what the session works on.
 skills_lib="$(dirname "${BASH_SOURCE[0]}")/../lib/omega-skills.sh"
 [ -r "$skills_lib" ] || exit 0
 # shellcheck source-path=SCRIPTDIR source=../lib/omega-skills.sh

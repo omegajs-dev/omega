@@ -16,7 +16,8 @@ const { shipKeyRefusal } = require('@omega.js/devkit/ship-plan');
 
 module.exports = (context) => {
   const plan = context.shipping.flatMap((target) => target.formats);
-  const missing = missingEnvKeys(context.brandConfig, process.env, { verb: 'publish' });
+  const { env = process.env } = context.options || {};
+  const missing = missingEnvKeys(context.brandConfig, env, { verb: 'publish' });
 
   if (missing.length > 0) {
     return {

@@ -1,45 +1,14 @@
 /**
- * Dependency-tracked config reads (#200). Devkit-homed (the build-time
- * harmonization ruling, docs/shared/rulings.md): any framework dev loop may
- * adopt it; @omega.js/web is the first consumer. Every config-time filesystem
- * read goes through this helper, and READING IS THE REGISTRATION: each
- * call records the directory it touched into the active capture scope, and
- * `omega dev` watches the recorded union for config resets. No caller ever
- * maintains a watch list, so a capture added later cannot drift out of the
- * watch set — the hand list was the thing that kept forgetting (#139).
+ * Dependency-tracked config reads: READING IS THE REGISTRATION. Each call records
+ * the directory it touched into the active capture scope (one per config build) and
+ * `omega dev` watches the union, so no caller keeps a watch list. With no scope open
+ * the reads record nothing. A MISS still arms: a dir authored mid-session gets its
+ * reset. Outside the consumer dir the REALPATH is recorded, since Eleventy's watcher
+ * ignores the `node_modules/@omega.js/web` symlink a linked brand reads through.
  *
- * The recording rules live HERE, never in the callers:
- *   - DIRECTORY granularity: a file read records its dirname. One dir is one
- *     watch target (the watcher walks it recursively anyway), and per-file
- *     targets would multiply with every page of a real brand.
- *   - A MISS still arms: probing a dir/file that does not exist records the
- *     directory anyway, so a brand that authors src/_includes mid-session gets
- *     its reset without a restart (the unconditional-arm idiom).
- *   - REALPATH outside the consumer dir: a linked brand reaches the framework
- *     through a `node_modules/@omega.js/web` symlink, and Eleventy's watcher
- *     ignores that whole subtree — the resolved path sidesteps it (#134).
- *     Consumer-dir paths are recorded as read; the dev loop derives them from
- *     cwd, which is already resolved.
- *   - CONTAINMENT pruning: every watcher over a recorded dir is recursive, so a
- *     recorded dir with a recorded ancestor is the same target twice. Only the
- *     shallowest survives (a section library alone records one dir per entry
- *     folder — 83 targets on the playground brand, 14 after pruning).
- *
- * Two KINDS of capture (#200):
- *   - `reset` (Lane A, the default): the product is baked into the Eleventy
- *     config, so a change rebuilds the whole config.
- *   - `rescan` (Lane B, `reads.rescan(run)`): the product gates per-page
- *     decisions the render consults LIVE, so a change re-runs just `run` — no
- *     config reset, which is what keeps ordinary page edits on Eleventy's
- *     incremental lane. A dir both lanes read stays `reset`: the config itself
- *     depends on it, and a reset covers the rescan too.
- *
- * Scope lifecycle: `configureOmega` opens ONE scope per config build and
- * closes it on the way out, so every config-time read is inside one. `omega
- * dev` arms `onNextScope` before the engine runs and registers the union when
- * the scope closes (web's src/commands/dev.js). Everywhere else — the boot phase,
- * the asset lane, `omega build` — no scope is open and recording is a no-op:
- * the reads still work, they just record nothing.
+ * A `reset` capture (the default) is baked into the Eleventy config, so a change
+ * rebuilds it. A `rescan` one gates what the render reads LIVE, so a change re-runs
+ * just that scan. A dir both read stays `reset`.
  */
 const fs = require('node:fs');
 const path = require('node:path');

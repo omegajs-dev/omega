@@ -6,9 +6,8 @@
  * UNREACHABLE and retry; instead the event is dead-lettered on the first attempt,
  * with the envelope's actual shape in the log.
  *
- * Plain-node control-flow test (no emulator, no network): the Stripe SDK is the ONE
- * thing stubbed, and the real trigger module runs against the shared in-memory
- * Firestore stand-in (_webhook-harness.js).
+ * The real trigger runs on the emulator (_webhook-harness.js): the Stripe SDK is the ONE
+ * thing stubbed.
  */
 const { runTrigger, subscriptionPayload } = require('../../../lib/_webhook-harness.js');
 const Stripe = require('../../../../dist/omega/libraries/payment/providers/stripe.js');

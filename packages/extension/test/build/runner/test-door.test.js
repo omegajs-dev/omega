@@ -8,13 +8,13 @@ const path = require('node:path');
 const door = require('@omega.js/extension/test');
 const devkit = require('../../../dist/vendor/devkit/test/index.mjs');
 const { RUN_FACTS_ENV, writeRunFacts } = require('../../../dist/vendor/devkit/test/run-facts.js');
-const { FIXTURE_PROJECT } = require('../../../dist/test/runners/boot.js');
+const { FIXTURE_PROJECT } = require('../../../dist/test/runners/boot-app.js');
 
 const { describe, test, mkTmp, fixtureOnly } = door;
 
-// An env object of its own naming a facts file whose run boots <projectRoot>.
+// The options naming a run that boots <projectRoot>: an env of its own, and its facts file.
 function runBooting(projectRoot) {
-  return { [RUN_FACTS_ENV]: writeRunFacts(mkTmp('extension-fixture-only-'), { boot: { projectRoot } }) };
+  return { env: { [RUN_FACTS_ENV]: writeRunFacts(mkTmp('extension-fixture-only-'), { boot: { projectRoot } }) } };
 }
 
 describe('the extension test door', () => {

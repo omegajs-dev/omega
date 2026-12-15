@@ -1,27 +1,12 @@
 /**
- * client-config.js: the ONE browser-safe subset of a resolved config
- * ([#894](https://github.com/Omega-JS-Stack/omega/issues/894)).
+ * client-config.js: the ONE browser-safe subset of a resolved config, which web,
+ * desktop's renderer and the extension all bake as `OMEGA_BUILD_JSON.config`. The
+ * schema's `CLIENT_SECTIONS` says which sections a browser may see, the list below says
+ * which BUILD FACTS ride beside them, and nothing else leaves the build.
  *
- * Three surfaces bake a config into an artifact a browser can read: web's page
- * chrome, desktop's renderer bundle, and every extension bundle. Each one used
- * to decide what may go public on its own, three different ways (desktop
- * shipped the WHOLE resolved config, the extension kept a hand-written allow
- * list, web wired a subset together in its engine and its foot include), so a
- * new public value had to be added in three places and every one of them could
- * be the place it leaked.
- *
- * This is that decision, once. The schema's `CLIENT_SECTIONS` says which
- * sections a browser may see (and how much of each), the list below says which
- * BUILD FACTS ride beside them, and nothing else leaves the build. All three
- * bakes call this and wrap the answer identically:
- *
- *   OMEGA_BUILD_JSON = { config: clientConfig(resolved), package, mode, license, builtAt }
- *
- * Secrets are a loud failure, not a filter: a secret-shaped key inside a
- * section that is about to ship means the resolved config carried one at all,
- * which loadConfig() and validateConfig() already refuse. A value a build is
- * SANCTIONED to bake (`publicAtRest`, docs/shared/config.md) comes from .env
- * and is added by that build after this gate, never carried through it.
+ * A secret-shaped key in a section about to ship THROWS, never filters. A value a build
+ * is SANCTIONED to bake (`publicAtRest`) is added by that build after this gate.
+ * The contract: docs/shared/config.md § The browser subset.
  */
 
 const { CLIENT_SECTIONS } = require('./schema.js');
@@ -30,22 +15,10 @@ const { resolveWinbackOffer } = require('./winback.js');
 const { PAYMENT_PROVIDERS } = require('./payment-providers.js');
 const { ANALYTICS_PROVIDERS } = require('./analytics-providers.js');
 
-// The per-build facts a surface composes ON TOP of the resolved config before
-// baking it. They are not config sections (nothing authors them in
-// omega.json5): each is a fact about the artifact, spelled the same on every
-// surface so one read answers everywhere.
-//
-//   runtime      'web' | 'browser-extension' | 'electron'
-//   environment  the build's verdict ('development' | 'testing' | 'production')
-//   version      the target's own package version, the release tag every error
-//                report carries as `<brand.id>@<version>` (#380)
-//   buildTime    the build stamp (ms)
-//   target       WHICH target this artifact IS, by name (#887)
-//   url          this target's own resolved public url (#588)
-//   dev          the local stack's resolved map: ports + the sibling website's
-//                origin, development builds only (#300/#262). The extension's
-//                live-reload port rides here too (#896), the one home of a
-//                local-stack number.
+// The per-build facts a surface composes ON TOP of the resolved config before baking it.
+// Nothing authors them in omega.json5. `runtime` is 'web' | 'browser-extension' |
+// 'electron', `target` is the target's NAME, and `dev` is the local stack's resolved map
+// (ports, website origin), in development builds only.
 const CLIENT_FACT_KEYS = ['runtime', 'environment', 'version', 'buildTime', 'target', 'url', 'dev'];
 
 /**
@@ -134,12 +107,10 @@ function clientConfig(resolved) {
   // settings, so a brand with no analytics section still reads them.
   client.analytics = { ...client.analytics, capabilities: ANALYTICS_PROVIDERS };
 
-  // Never an alias of the resolved config: what a bake stamps into an artifact
-  // cannot be something a later build step can still mutate. A JSON round trip
-  // and not structuredClone, because JSON is what a bake CAN carry: a page's
-  // resolved config arrives through a template data cascade that hangs
-  // functions and accessors off it, and those drop out here rather than
-  // crashing the build.
+  // Never an alias of the resolved config, which a later build step can still mutate.
+  // A JSON round trip and not structuredClone: a page's config arrives through a template
+  // data cascade that hangs functions and accessors off it, and those drop out here
+  // rather than crashing the build.
   return JSON.parse(JSON.stringify(client));
 }
 

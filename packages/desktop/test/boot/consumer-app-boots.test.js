@@ -166,15 +166,19 @@ describe('fixture consumer app: boots end-to-end (real bundle)', () => {
           return win.webContents.executeJavaScript(`(() => {
               const instance = window.__omegaInstance;
               if (!instance || !instance.shell) return null;
-              return {
-                createShell: typeof window.__omegaCreateShell,
-                isCollapsed: typeof instance.shell.isCollapsed,
-                toggleOpen: typeof instance.shell.toggleOpen,
-                desktopIsBridge: instance.desktop === window.desktop,
-              };
+              // This view carries no shell markup, so a new one off the instance is the inert API.
+              const built = window.__omegaCreateShell(instance);
+              const methods = (shell) => Object.keys(shell).filter((name) => typeof shell[name] === 'function').sort();
+              return { own: methods(instance.shell), built: methods(built), collapsed: built.isCollapsed(), desktopIsBridge: instance.desktop === window.desktop };
             })()`);
         });
-      }, (value) => assert.deepStrictEqual(value, { createShell: 'function', isCollapsed: 'function', toggleOpen: 'function', desktopIsBridge: true }));
+      }, ({ own, built, collapsed, desktopIsBridge }) => {
+        const api = ['isCollapsed', 'isOpen', 'setCollapsed', 'setOpen', 'toggleCollapsed', 'toggleOpen'];
+        assert.deepStrictEqual(own, api);
+        assert.deepStrictEqual(built, api);
+        assert.strictEqual(collapsed, false);
+        assert.strictEqual(desktopIsBridge, true);
+      });
     });
   });
 });

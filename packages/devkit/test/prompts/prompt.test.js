@@ -6,7 +6,7 @@
 // prompt has rendered (and is listening) before keystrokes are written.
 
 const assert = require('node:assert/strict');
-const { describe, test, withEnv } = require('@omega.js/devkit/test');
+const { describe, test, ownEnv } = require('@omega.js/devkit/test');
 const prompt = require('../../src/prompt');
 const { makeStreams, waitForOutput, DOWN_ARROW } = require('../../src/test/prompt-streams');
 
@@ -27,10 +27,17 @@ describe('prompt', () => {
     t.after(afterEachHook);
     prompt.setPromptStreams(makeStreams({ tty: true }));
     assert.strictEqual(prompt.isInteractive(), true, 'TTY baseline');
-    withEnv({ OMEGA_NON_INTERACTIVE: '1' }, () => {
-      assert.strictEqual(prompt.isInteractive(), false);
-    });
-    assert.strictEqual(prompt.isInteractive(), true, 'restored after env cleared');
+    assert.strictEqual(prompt.isInteractive({ env: ownEnv({ OMEGA_NON_INTERACTIVE: '1' }) }), false);
+    assert.strictEqual(prompt.isInteractive(), true, 'a call with no env of its own still reads the process');
+  });
+
+  test('a confirm handed an env with OMEGA_NON_INTERACTIVE=1 answers its default on a TTY and opens no prompt', async (t) => {
+    t.after(afterEachHook);
+    const streams = makeStreams({ tty: true });
+    prompt.setPromptStreams(streams);
+
+    assert.strictEqual(await prompt.confirm({ message: 'Done?', default: false, env: ownEnv({ OMEGA_NON_INTERACTIVE: '1' }) }), false);
+    assert.strictEqual(streams.getRendered().includes('Done?'), false, 'no prompt was rendered');
   });
 
   test('input throws without a TTY', async (t) => {

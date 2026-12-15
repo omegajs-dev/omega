@@ -11,6 +11,9 @@ const { describe, test, mkTmp, captureConsole, stubModule } = require('@omega.js
 const fs = require('node:fs');
 const path = require('node:path');
 
+// A call that missed its `env` reaches no real `claude` or `gh`, and no real ~/.claude
+require('../lib/machine-floor.js');
+
 const { createMachine } = require('../lib/fake-claude.js');
 
 const MONOREPO = path.join(__dirname, '..', '..', '..', '..');
@@ -62,21 +65,17 @@ const PUBLISHED_INSTALLED = {
   installed: { 'omega@omega': '999.0.0' },
 };
 
-/** A fake machine (by default with the published plugin installed), pointed at for one test. */
-function machine(t, seed = PUBLISHED_INSTALLED) {
-  const fake = createMachine(seed);
-  t.after(fake.activate());
-  return fake;
-}
-
-/** Run `omega <args>` through the manager's router from `cwd`, the case <t>'s output captured. */
-async function omega(t, cwd, args) {
+/**
+ * Run `omega <args>` through the manager's router from `cwd` on the fake machine
+ * `fake` (by default one with the published plugin installed), the case <t>'s output captured.
+ */
+async function omega(t, cwd, args, fake = createMachine(PUBLISHED_INSTALLED)) {
   calls.length = 0;
   const cwd0 = process.cwd();
   const lines = captureConsole(t, ['log', 'error']);
   process.chdir(cwd);
   try {
-    const exitCode = await new Main().process(parseArgv(args, { booleans: BOOLEAN_FLAGS }));
+    const exitCode = await new Main().process({ ...parseArgv(args, { booleans: BOOLEAN_FLAGS }), env: fake.claudeOnPath() });
     return { lines: lines.join('\n'), exitCode };
   } finally {
     process.chdir(cwd0);
@@ -98,7 +97,6 @@ function assertLocalDefault(fake) {
 
 describe('install-command', () => {
   test('omega i live at the brand root restores registry specs once, from the brand root', async (t) => {
-    machine(t);
     const root = stageBrand();
     await omega(t, root, ['i', 'live']);
 
@@ -109,7 +107,6 @@ describe('install-command', () => {
   });
 
   test('omega i local at the brand root links the whole tree once, from the brand root', async (t) => {
-    machine(t);
     const root = stageBrand();
     await omega(t, root, ['install', 'local']);
 
@@ -121,21 +118,21 @@ describe('install-command', () => {
 
   for (const [label, seed] of [['a machine with the published copy', PUBLISHED_INSTALLED], ['a machine with no plugin yet', {}]]) {
     test(`omega i local on ${label} makes the local copy the user default: omega-local registered and on, omega@omega off`, async (t) => {
-      const fake = machine(t, seed);
+      const fake = createMachine(seed);
       const root = stageBrand();
-      await omega(t, root, ['i', 'local']);
+      await omega(t, root, ['i', 'local'], fake);
 
       assertLocalDefault(fake);
     });
   }
 
   test('omega i local on a machine whose user settings declare omega from a folder moves omega to GitHub', async (t) => {
-    const fake = machine(t, {
+    const fake = createMachine({
       marketplaces: { omega: { source: 'directory', path: '/Users/someone/omega' } },
       installed: { 'omega@omega': '1.0.0' },
     });
     const root = stageBrand();
-    await omega(t, root, ['i', 'local']);
+    await omega(t, root, ['i', 'local'], fake);
 
     const { records, settings } = fake.state();
     assert.deepStrictEqual([records.omega.source.source, records.omega.source.repo], ['github', 'Omega-JS-Stack/omega']);
@@ -144,38 +141,37 @@ describe('install-command', () => {
   });
 
   test('omega i local then omega i live swaps the brand\'s plugin with no other step', async (t) => {
-    machine(t);
+    const fake = createMachine(PUBLISHED_INSTALLED);
     const root = stageBrand();
     const committed = path.join(root, '.claude', 'settings.json');
     const privateFile = path.join(root, '.claude', 'settings.local.json');
 
-    await omega(t, root, ['i', 'local']);
+    await omega(t, root, ['i', 'local'], fake);
     assert.strictEqual(readJson(committed).enabledPlugins['omega@omega'], true, 'the committed file names the published copy either way');
     const local = readJson(privateFile);
     assert.strictEqual(local.extraKnownMarketplaces['omega-local'].source.path, LOCAL_MANIFEST_PATH);
     assert.deepStrictEqual([local.enabledPlugins['omega@omega-local'], local.enabledPlugins['omega@omega']], [true, false]);
 
-    await omega(t, root, ['i', 'live']);
+    await omega(t, root, ['i', 'live'], fake);
     assert.strictEqual(fs.existsSync(privateFile), false, 'the live brand loads the published copy again');
     assert.strictEqual(readJson(committed).enabledPlugins['omega@omega'], true);
   });
 
   test('--dry-run reaches the flip as its plan-only switch, and writes no settings and changes no machine', async (t) => {
-    const fake = machine(t);
+    const fake = createMachine(PUBLISHED_INSTALLED);
     const root = stageBrand();
-    const { lines } = await omega(t, root, ['i', 'live', '--dry-run']);
+    const { lines } = await omega(t, root, ['i', 'live', '--dry-run'], fake);
 
     assert.strictEqual(calls[0].dryRun, true);
     assert.match(lines, /Would restore 1 spec\(s\)/);
     assert.strictEqual(fs.existsSync(path.join(root, '.claude')), false);
 
-    await omega(t, root, ['i', 'local', '--dry-run']);
+    await omega(t, root, ['i', 'local', '--dry-run'], fake);
     assert.strictEqual(fs.existsSync(path.join(root, '.claude')), false);
     assert.deepStrictEqual(fake.mutations(), []);
   });
 
   test('an unknown kind refuses, naming both spellings, and flips nothing', async (t) => {
-    machine(t);
     const root = stageBrand();
     const { lines, exitCode } = await omega(t, root, ['i', 'lcoal']);
 

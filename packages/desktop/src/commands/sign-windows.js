@@ -17,10 +17,10 @@ const { WINDOWS_SIGNING_STRATEGIES, WINDOWS_CLOUD_PROVIDERS } = require('@omega.
 const build = require('../build.js');
 const logger = build.logger('sign-windows');
 
-// The box's own signing configuration (`<runner home>\.env`: the cert, the PIN,
-// signtool) is read before anything below looks at process.env, so a manual
-// sign, `--smoke` and the e2e suite work from any directory. A CI-delivered
-// value wins over the file (utils/runner-env.js).
+// The box's own signing configuration (`<runner home>\.env`) is read into process.env
+// before anything below looks at it, so a manual sign, `--smoke` and the e2e suite work
+// from any directory; a CI-delivered value wins over the file (utils/runner-env.js). A
+// handed `env` is filled by ensureRunnerConfig below.
 const runnerEnv = require('../utils/runner-env.js');
 runnerEnv.loadRunnerEnv();
 const attachLogFile = require('../utils/attach-log-file.js');
@@ -33,6 +33,7 @@ const signEvents = require('../lib/sign-helpers/sign-events.js');
 
 module.exports = async function (options) {
   options = options || {};
+  const { env = process.env } = options;
 
   // Off Windows a smoke run refuses first: no box setting read or asked for, no box log.
   if (options.smoke && process.platform !== 'win32') {
@@ -43,34 +44,35 @@ module.exports = async function (options) {
   // verb's log file survives this one's detach. `attachInCI` because the file is the
   // BOX's, not the workspace's, and the `windows-sign` job is the run it must keep;
   // `append` because the `runner start` listener that spawned this holds it too.
-  const logTarget = boxLogTarget();
+  const logTarget = boxLogTarget({ env });
   const tee = attachLogFile.createTee();
-  if (logTarget) tee.attach(logTarget, { attachInCI: true, append: true });
+  if (logTarget) tee.attach(logTarget, { env, attachInCI: true, append: true });
 
   const jobStart = Date.now();
   // GITHUB_REPOSITORY is "<owner>/<repo>" inside a GH Actions runner — split for the
   // monitor banner. GITHUB_REPOSITORY_OWNER is the same thing as the owner half but is
   // sometimes the better source on org-vs-user runs. Both are provided automatically by
   // actions/runner; only present when invoked from a workflow job.
-  const repoFull = process.env.GITHUB_REPOSITORY || '';
-  const [ghOwner, ghRepo] = repoFull.includes('/') ? repoFull.split('/') : [process.env.GITHUB_REPOSITORY_OWNER || null, null];
+  const repoFull = env.GITHUB_REPOSITORY || '';
+  const [ghOwner, ghRepo] = repoFull.includes('/') ? repoFull.split('/') : [env.GITHUB_REPOSITORY_OWNER || null, null];
   signEvents.emit('job-start', {
-    options:        Object.fromEntries(Object.entries(options).filter(([k]) => k !== '_')),
-    runner_workspace: process.env.RUNNER_WORKSPACE || null,
-    github_run_id:    process.env.GITHUB_RUN_ID || null,
-    github_workflow:  process.env.GITHUB_WORKFLOW || null,
+    // Never `env`: it holds every secret of the box, and this line lands in a log file
+    options:        Object.fromEntries(Object.entries(options).filter(([k]) => k !== '_' && k !== 'env')),
+    runner_workspace: env.RUNNER_WORKSPACE || null,
+    github_run_id:    env.GITHUB_RUN_ID || null,
+    github_workflow:  env.GITHUB_WORKFLOW || null,
     github_owner:     ghOwner || null,
     github_repo:      ghRepo  || null,
-  });
-  const eventLog = signEvents.writtenLogPath();
+  }, { env });
+  const eventLog = signEvents.writtenLogPath({ env });
   if (eventLog) logger.log(`Signing event log: ${eventLog}`);
 
   try {
-    const result = await runSignCommand(options);
-    signEvents.emit('job-end', { ok: true, duration_ms: Date.now() - jobStart });
+    const result = await runSignCommand({ ...options, env });
+    signEvents.emit('job-end', { ok: true, duration_ms: Date.now() - jobStart }, { env });
     return result;
   } catch (e) {
-    signEvents.emit('job-end', { ok: false, duration_ms: Date.now() - jobStart, error: e?.message || String(e) });
+    signEvents.emit('job-end', { ok: false, duration_ms: Date.now() - jobStart, error: e?.message || String(e) }, { env });
     throw e;
   } finally {
     tee.detach();
@@ -78,17 +80,19 @@ module.exports = async function (options) {
 };
 
 async function runSignCommand(options) {
+  const { env } = options;
+
   // Smoke test mode: create a 1-byte .exe in a temp dir, sign it, verify it, clean up.
   // This is the fastest possible end-to-end check that the EV token, drivers, signtool,
   // and password cache are all working — no @omega.js/desktop build required.
   if (options.smoke) {
-    await runnerEnv.ensureRunnerConfig({ logger, scopes: ['signing'], command: 'sign-windows' });
-    return smokeTest();
+    await runnerEnv.ensureRunnerConfig({ env, logger, scopes: ['signing'], command: 'sign-windows' });
+    return smokeTest({ env });
   }
 
-  const strategy = build.getWindowsSignStrategy();
+  const strategy = build.getWindowsSignStrategy({ env });
 
-  const config   = build.getConfig();
+  const config   = build.getConfig({ env });
   const projectRoot = process.cwd();
 
   // Resolve --in and --out (CLI flags) → directories of unsigned / signed artifacts.
@@ -117,23 +121,23 @@ async function runSignCommand(options) {
   // After the input checks on purpose: a mistyped --target fails before anyone
   // is asked for a PIN.
   if (strategy === 'self-hosted' || strategy === 'local') {
-    await runnerEnv.ensureRunnerConfig({ logger, scopes: ['signing'], command: 'sign-windows' });
+    await runnerEnv.ensureRunnerConfig({ env, logger, scopes: ['signing'], command: 'sign-windows' });
   }
 
   // Verify-only mode: don't sign anything, just run signtool verify against each.
   if (options['verify-only'] || options.verifyOnly) {
-    return verifyOnly(targets);
+    return verifyOnly(targets, { env });
   }
 
   jetpack.dir(outDir);
 
-  logger.log(`Signing ${targets.length} artifact(s): strategy=${strategy}, in=${shownFile(inDir)}, out=${shownFile(outDir)}`);
+  logger.log(`Signing ${targets.length} artifact(s): strategy=${strategy}, in=${shownFile(inDir, { env })}, out=${shownFile(outDir, { env })}`);
 
   if (strategy === 'self-hosted' || strategy === 'local') {
     if (strategy === 'local') {
       logger.warn('strategy=local — this command will run signtool against whatever cert config the local box has. Make sure your EV token is plugged in.');
     }
-    await signWithSigntool(targets, inDir, outDir);
+    await signWithSigntool(targets, inDir, outDir, { env });
     return;
   }
 
@@ -153,21 +157,17 @@ async function runSignCommand(options) {
 
 // The runner log this run may tee to, or null: off Windows (no box home, so no
 // `.gh-runners/` lands in the cwd), and from a TEST run whose home is not a scratch
-// one. `env` and `platform` resolve the HOME only, the test seam; whether this is a
-// test run always comes from process.env, never from an argument.
-function boxLogTarget(env, platform) {
-  env = env || process.env;
-  platform = platform || process.platform;
-
-  const home = runnerEnv.boxRunnerHome(env, platform);
+// one. `env` resolves the HOME only; whether this is a test run always comes from
+// process.env, never from an argument.
+function boxLogTarget({ env = process.env } = {}) {
+  const home = runnerEnv.boxRunnerHome({ env });
   if (!home || !runnerEnv.isTestSafeRunnerHome(home)) return null;
 
   return runnerEnv.runnerLogFile(home);
 }
 
 // signtool path (Windows SDK). Falls back to plain `signtool` on PATH.
-function getSigntoolPath(env) {
-  env = env || process.env;
+function getSigntoolPath({ env = process.env } = {}) {
   if (env.SIGNTOOL_PATH) return env.SIGNTOOL_PATH;
   return 'signtool'; // assume on PATH; SDK installers add it
 }
@@ -184,9 +184,7 @@ function isThumbprint(value) {
 // Every signtool input, resolved from the environment in one place. WIN_EV_TOKEN_PATH
 // is the ONE name for the certificate reference, with no alias: two names for one key
 // means two things to keep straight on a box nobody logs into.
-function resolveSigntoolEnv(env) {
-  env = env || process.env;
-
+function resolveSigntoolEnv({ env = process.env } = {}) {
   const tokenRef = env.WIN_EV_TOKEN_PATH;
   if (!tokenRef) {
     throw new Error('WIN_EV_TOKEN_PATH not set — cannot sign. Set it to the EV cert SHA1 thumbprint (SafeNet/eToken) or a .pfx path.');
@@ -205,7 +203,7 @@ function resolveSigntoolEnv(env) {
     tokenRef,
     password,
     useThumbprint,
-    signtool:     getSigntoolPath(env),
+    signtool:     getSigntoolPath({ env }),
     timestampUrl: env.WIN_TIMESTAMP_URL || 'http://timestamp.sectigo.com',
   };
 }
@@ -273,11 +271,12 @@ async function signWithRetry(cmd, options) {
   options = options || {};
   const {
     file,
+    env,
     attempts    = SIGN_ATTEMPTS,
     delayMs     = SIGN_RETRY_DELAY_MS,
-    exec        = (c) => execWithLimit(c, { limitMs: SIGN_TIME_LIMIT_MS, label: 'signtool' }),
+    exec        = (c) => execWithLimit(c, { limitMs: SIGN_TIME_LIMIT_MS, label: 'signtool', env }),
     sleep       = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    emit        = signEvents.emit,
+    emit        = (event, data) => signEvents.emit(event, data, { env }),
     startUnlock = () => ({ stop: () => {} }),
   } = options;
 
@@ -311,17 +310,15 @@ async function signWithRetry(cmd, options) {
   throw new Error(`signWithRetry exhausted ${attempts} attempts without a verdict`);
 }
 
-// The signing loop. Its shell-outs and its output sit behind one seam (`deps.exec`,
-// `deps.logger`), so the ORDER that makes the proof line true (sign, verify, THEN the
-// line) is provable without a Windows box. Production passes neither; the real
-// end-to-end sign is test/build/signing/windows-e2e.test.js.
-async function signWithSigntool(targets, inDir, outDir, deps) {
-  deps = deps || {};
-  const exec = deps.exec;
-  const runVerify = exec || ((command) => execute(command, { log: false }));
-  const log = deps.logger || logger;
+// The signing loop, its inputs read from `env`. Its shell-outs and its output sit behind
+// two seams (`exec`, `logger`), so the ORDER that makes the proof line true (sign, verify,
+// THEN the line) is provable without a Windows box. Production passes neither seam; the
+// real end-to-end sign is test/build/signing/windows-e2e.test.js.
+async function signWithSigntool(targets, inDir, outDir, { env = process.env, exec, logger: log = logger } = {}) {
+  const runVerify = exec || ((command) => execute(command, { log: false, config: { env } }));
+  const emit = (event, data) => signEvents.emit(event, data, { env });
 
-  const { tokenRef, password, useThumbprint, signtool, timestampUrl } = resolveSigntoolEnv();
+  const { tokenRef, password, useThumbprint, signtool, timestampUrl } = resolveSigntoolEnv({ env });
 
   // Track which signed installers are NSIS-style .exe so we can write latest.yml
   // for them after the signing loop. .msi targets use Windows Installer's own
@@ -331,7 +328,7 @@ async function signWithSigntool(targets, inDir, outDir, deps) {
   // The PIN is typed into the Token Logon dialog on the interactive desktop.
   // Behind a lock screen it never arrives and signtool waits forever, so a
   // locked console is refused before the first call (console-lock.js).
-  if (useThumbprint && password) await assertConsoleUnlocked();
+  if (useThumbprint && password) await assertConsoleUnlocked({ env });
 
   for (const target of targets) {
     const rel = path.relative(inDir, target);
@@ -343,10 +340,10 @@ async function signWithSigntool(targets, inDir, outDir, deps) {
 
     const cmd = buildSignCommand({ signtool, tokenRef, password, timestampUrl, outPath });
 
-    log.log(`Signing ${shownFile(outPath)}${useThumbprint ? ' (thumbprint mode)' : ''}...`);
+    log.log(`Signing ${shownFile(outPath, { env })}${useThumbprint ? ' (thumbprint mode)' : ''}...`);
 
     const fileBytes = (() => { try { return fs.statSync(outPath).size; } catch (_) { return null; } })();
-    signEvents.emit('sign-start', {
+    emit('sign-start', {
       file: path.basename(outPath),
       out_path: outPath,
       bytes: fileBytes,
@@ -360,11 +357,12 @@ async function signWithSigntool(targets, inDir, outDir, deps) {
     try {
       await signWithRetry(cmd, {
         file: path.basename(outPath),
+        env,
         exec,
         startUnlock: () => (useThumbprint ? startAutoUnlock({ password, logger }) : { stop: () => {} }),
       });
     } catch (e) {
-      signEvents.emit('sign-fail', {
+      emit('sign-fail', {
         file: path.basename(outPath),
         duration_ms: Date.now() - fileStart,
         phase: 'signtool',
@@ -378,7 +376,7 @@ async function signWithSigntool(targets, inDir, outDir, deps) {
     try {
       await runVerify(verifyCmd);
     } catch (e) {
-      signEvents.emit('sign-fail', {
+      emit('sign-fail', {
         file: path.basename(outPath),
         duration_ms: Date.now() - fileStart,
         phase: 'verify',
@@ -386,7 +384,7 @@ async function signWithSigntool(targets, inDir, outDir, deps) {
       });
       throw e;
     }
-    signEvents.emit('sign-done', {
+    emit('sign-done', {
       file: path.basename(outPath),
       duration_ms: Date.now() - fileStart,
     });
@@ -417,6 +415,7 @@ async function signWithSigntool(targets, inDir, outDir, deps) {
           outDir,
           version,
           logger,
+          env,
         });
       } catch (e) {
         // Don't fail the whole sign step if yml generation hits something unexpected —
@@ -431,15 +430,15 @@ async function signWithSigntool(targets, inDir, outDir, deps) {
 
 // Verify-only: run signtool verify /pa against each target, report whether it's signed.
 // Doesn't fail if some are unsigned — reports each.
-async function verifyOnly(targets) {
-  const signtool = getSigntoolPath();
+async function verifyOnly(targets, { env = process.env } = {}) {
+  const signtool = getSigntoolPath({ env });
   let signed = 0;
   let unsigned = 0;
   let errored = 0;
 
   for (const t of targets) {
     try {
-      const out = await execute(`"${signtool}" verify /pa /v "${t}"`, { log: false });
+      const out = await execute(`"${signtool}" verify /pa /v "${t}"`, { log: false, config: { env } });
       const trimmed = String(out || '').trim();
       // signtool prints things like "Successfully verified" or details about the chain.
       if (/Successfully verified/i.test(trimmed)) {
@@ -469,9 +468,7 @@ async function verifyOnly(targets) {
 // A real PE/COFF .exe to sign when there is no build to sign: %WINDIR%\System32\where.exe
 // (small, always present, and copying it is fine). One home for that choice, so the smoke
 // test and the Windows-gated end-to-end suite sign the same thing.
-function copySampleExe(destPath, env) {
-  env = env || process.env;
-
+function copySampleExe(destPath, { env = process.env } = {}) {
   const sourceExe = path.join(env.WINDIR || 'C:\\Windows', 'System32', 'where.exe');
   if (!jetpack.exists(sourceExe)) {
     throw new Error(`Could not find a sample .exe to sign at ${sourceExe}. Pass --target <path> instead.`);
@@ -484,17 +481,17 @@ function copySampleExe(destPath, env) {
 // Smoke test: write a 1-byte .exe to %TEMP%, run the full self-hosted signing flow against it.
 // Validates that EV token, SafeNet drivers, signtool, and the password cache are all functional
 // without needing an actual @omega.js/desktop build. Cleans up after itself.
-async function smokeTest() {
-  const { tokenRef, useThumbprint } = resolveSigntoolEnv();
+async function smokeTest({ env }) {
+  const { tokenRef, useThumbprint } = resolveSigntoolEnv({ env });
 
-  const tmp    = makeTempDir('desktop-smoke-');
-  const target = copySampleExe(tmp.path('desktop-smoke-test.exe'));
+  const tmp    = makeTempDir('omega-desktop-smoke-');
+  const target = copySampleExe(tmp.path('desktop-smoke-test.exe'), { env });
 
   logger.log(`Smoke test: signing a temp copy of where.exe at ${target}`);
   logger.log(`Cert ref: ${tokenRef}${useThumbprint ? ' (thumbprint mode — SafeNet handles auth)' : ' (file mode)'}`);
 
   try {
-    await signWithSigntool([target], path.dirname(target), path.dirname(target));
+    await signWithSigntool([target], path.dirname(target), path.dirname(target), { env });
     logger.log(logger.format.green('✓ Smoke test passed — EV token + signtool + password cache all working.'));
   } catch (e) {
     logger.error(`Smoke test FAILED: ${e.message}`);

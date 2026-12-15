@@ -14,11 +14,13 @@ const SITE_VERIFICATION_API_BASE = 'https://www.googleapis.com/siteVerification/
 
 class GoogleSearchConsoleAPI {
   constructor(options = {}) {
+    const { env = process.env } = options;
     this.auth = new GoogleOAuth2Client({
-      clientId: options.clientId || process.env.GOOGLE_CLIENT_ID,
-      clientSecret: options.clientSecret || process.env.GOOGLE_CLIENT_SECRET,
+      clientId: options.clientId || env.GOOGLE_CLIENT_ID,
+      clientSecret: options.clientSecret || env.GOOGLE_CLIENT_SECRET,
       tokenStorePath: options.tokenStorePath,
       scopes: GOOGLE_SCOPES,
+      env,
     });
   }
 

@@ -80,6 +80,7 @@ module.exports = async function ensurePublication(context) {
       },
       intervalMs: 10000,
       indent: '        ',
+      env: context.options?.env,
     });
 
     if (result.success && result.result) {

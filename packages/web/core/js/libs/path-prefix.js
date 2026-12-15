@@ -1,17 +1,11 @@
 /**
- * The browser half of base-path support (#355) — where the runtime builds a
- * same-site URL, it builds it under the path the site is actually mounted at.
+ * The browser half of base-path support: a same-site URL the runtime builds goes
+ * under the path the site is mounted at. The value is a BUILD fact, stamped on
+ * `<html data-omega-path-prefix>` by the pass that mounts every href and src. A
+ * site at the domain root ships no stamp, hence the `/` fallback.
  *
- * The value is a BUILD fact (the publisher's `OMEGA_PATH_PREFIX`, normalized by
- * src/path-prefix.js), stamped on `<html data-omega-path-prefix>` by the
- * build's HTML pass. Read from the DOM rather than baked into the bundle so
- * there is exactly ONE mechanism: the same emit step that mounts every href and
- * src hands the value to the runtime, and a site served at the domain root
- * ships no stamp at all — hence the `/` fallback.
- *
- * Page IDENTITY is a different thing and stays unprefixed: `data-page-path` is
- * the site-relative route, which is what route comparisons (/signin, /pricing)
- * are written against.
+ * Page IDENTITY stays unprefixed: route comparisons (/signin, /pricing) are
+ * written against `data-page-path`, the site-relative route.
  */
 
 /**

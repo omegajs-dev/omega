@@ -1,41 +1,12 @@
 /**
- * ensure-target — the LOCAL, idempotent scaffold every verb runs
- * ([#675](https://github.com/Omega-JS-Stack/omega/issues/675)).
+ * The LOCAL, idempotent scaffold every verb runs, through `ensureStaged()` or
+ * directly. What it writes: docs/backend/index.md § For Consuming Projects. Config
+ * goes first, since the derived artifacts read it.
  *
- * `omega setup` used to own this half and nothing ran it for you, so a target
- * drifted until someone remembered the command per target. It is retired: the
- * "write it if missing" steps live here and `ensureStaged()` calls this first,
- * so build/dev/serve/emulator/test/deploy all heal the tree on the way past.
- *
- * What it guarantees, in this order (config first — the derived artifacts read
- * it):
- *
- *   config/omega.json5      standalone targets only (inside a brand monorepo
- *                           the brand root's `targets.backend` IS the config)
- *   .firebaserc             derived from the resolved config's project id
- *   firebase.json           scaffolded, or migrated onto the src/dist pillar
- *   src/index.js            the AUTHORED Cloud Functions entry
- *   firestore.rules         the brand's rules SOURCE half (the stage compiles it)
- *   database.rules.json     the emulator dies ENOENT without it
- *   package.json engines    the FRAMEWORK's pinned Cloud Functions runtime
- *   package.json scripts    the standard verb scripts, rewritten to their
- *                           defaults (#689 — the framework owns those keys)
- *   src/defaults/**         the defaults tree (copy-if-missing; .gitignore
- *                           live-syncs its Default section)
- *   AGENTS.md               standalone only, through devkit's one builder
- *   peer dependencies       firebase-admin + firebase-functions aligned to the
- *                           framework's peer range through devkit's one
- *                           installer, the step desktop and extension run in
- *                           their own ensure-target
- *   dependency nudge        a WARNING per bare require under src/ the target
- *                           never declared (docs/shared/local-dev.md)
- *
- * Everything here is copy-if-missing or merge-in-place — the one exception is
- * the standard scripts above, which the framework owns outright in every
- * target that isn't a custom server. A run that changes nothing writes nothing
- * and says nothing. The peer step is the one that may reach the network, and
- * only when a peer is out of range; anything else that needs it belongs to the
- * verb that needs it.
+ * Copy-if-missing or merge-in-place, but for the standard package.json scripts,
+ * which the framework owns and rewrites. A run that changes nothing writes nothing
+ * and says nothing. Only the peer step may reach the network, and only when a peer
+ * is out of range.
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
@@ -77,12 +48,14 @@ function hasContent(object) {
  * exists — .firebaserc derives from it, never the reverse.
  *
  * @param {string} projectDir - The target root.
+ * @param {object} [options]
+ * @param {object} [options.env] - The environment the config is resolved in, and the last resort's (default: process.env).
  * @returns {string} The project id.
  */
-function resolveProjectId(projectDir) {
+function resolveProjectId(projectDir, { env = process.env } = {}) {
   if (omegaConfig.hasOmegaConfig(projectDir) || omegaConfig.findBrandRoot(projectDir)) {
     try {
-      const configured = omegaConfig.loadConfig(projectDir, 'backend').config.cloud?.config?.projectId;
+      const configured = omegaConfig.loadConfig(projectDir, 'backend', { env }).config.cloud?.config?.projectId;
       if (configured) {
         return configured;
       }
@@ -103,7 +76,7 @@ function resolveProjectId(projectDir) {
     }
   }
 
-  return process.env.GCLOUD_PROJECT || 'demo-project';
+  return env.GCLOUD_PROJECT || 'demo-project';
 }
 
 /**
@@ -111,20 +84,18 @@ function resolveProjectId(projectDir) {
  *
  * @param {string} projectDir - The target root.
  * @param {{ written: string[], changed: string[] }} result - Collector.
+ * @param {{ env: object }} options - As ensureTarget takes it.
  */
-function scaffoldConfigs(projectDir, result) {
+function scaffoldConfigs(projectDir, result, { env }) {
   // Custom mode has no Functions deploy and no emulator, so the Firebase-only
   // artifacts below are scaffolded away entirely (#614). The list lives with
   // the mode table, next to the verbs the same mode refuses.
-  const custom = isCustomProject(projectDir);
+  const custom = isCustomProject(projectDir, { env });
   const skipsFirebaseFile = (file) => custom && FIREBASE_ONLY_SCAFFOLD.includes(file);
 
-  // Config FIRST (friction #11: config → derived artifacts, so .firebaserc
-  // below can read cloud.config.projectId). Inside a brand monorepo the target
-  // carries NO omega.json5 at all — brand `targets.*` is the per-target home
-  // (cp121c/cp122) and the stage step composes the runtime file. Standalone
-  // consumers (no brand root above) get the full template at the TARGET ROOT —
-  // the same escape hatch every other target uses.
+  // Config FIRST: .firebaserc below reads cloud.config.projectId from it. A target
+  // inside a brand carries NO omega.json5 (the brand's `targets.*` is its home), so
+  // only a standalone target gets the template.
   if (!omegaConfig.hasOmegaConfig(projectDir) && !omegaConfig.findBrandRoot(projectDir)) {
     jetpack.copy(path.join(TEMPLATES_DIR, 'config', 'omega.json5'), path.join(projectDir, 'config', 'omega.json5'));
     result.written.push('config/omega.json5');
@@ -132,7 +103,7 @@ function scaffoldConfigs(projectDir, result) {
 
   // .firebaserc — DERIVED from the resolved config (else service account / env)
   if (!hasContent(loadJSON(path.join(projectDir, '.firebaserc')))) {
-    const projectId = resolveProjectId(projectDir);
+    const projectId = resolveProjectId(projectDir, { env });
     writeJson(path.join(projectDir, '.firebaserc'), { projects: { default: projectId } });
     result.written.push('.firebaserc');
   }
@@ -195,36 +166,17 @@ function scaffoldConfigs(projectDir, result) {
 }
 
 /**
- * Sync the TARGET manifest: the engines pin, the standard verb scripts and the
- * license.
- *
- * engines.node: the stage step carries it into the derived dist/package.json
- * (Cloud Functions runtime detection). Derived from the FRAMEWORK's pinned
- * runtime, never the ambient node: a scaffold must produce the same app under
- * any shell (cp195 journey catch — an ambient-24 run stamped 24 against the
- * v22/* .nvmrc and boot died on the omega.initialize() version mismatch). A
- * consumer-authored value is never overwritten.
- *
- * scripts: the opposite policy, and the same one the three sibling frameworks
- * already run ([#689](https://github.com/Omega-JS-Stack/omega/issues/689)) —
- * every key this framework declares is FRAMEWORK-owned and takes its default
- * on every verb run, so an edited standard script heals instead of drifting
- * (hook points are the customization seam). Keys the framework never declares
- * are the consumer's own and are never touched; a custom-server backend keeps
- * the ones its mode refuses (frameworkOwnedScripts is the one home of that).
- *
- * license: stated once, when the manifest states none
- * ([#884](https://github.com/Omega-JS-Stack/omega/issues/884)), exactly as the
- * three sibling frameworks' ensure-target passes do. UNLICENSED is npm's word
- * for closed-source commercial code; a brand that authored its own keeps it,
- * licensing being the brand's call.
- *
- * Identical content is not a write.
- *
+ * Sync the TARGET manifest; identical content is not a write.
+ * - engines.node: the FRAMEWORK's pinned runtime when none is authored, never the
+ *   ambient node, which would stamp a version the boot then refuses.
+ * - scripts: every key the framework declares is rewritten to its default, any
+ *   other key is the consumer's (frameworkOwnedScripts).
+ * - license: UNLICENSED, npm's word for closed-source code, when none is stated.
  * @param {string} projectDir - The target root.
  * @param {{ written: string[], changed: string[] }} result - Collector.
+ * @param {{ env: object }} options - As ensureTarget takes it.
  */
-function scaffoldPackageJson(projectDir, result) {
+function scaffoldPackageJson(projectDir, result, { env }) {
   const manifestPath = path.join(projectDir, 'package.json');
   const manifest = loadJSON(manifestPath);
   const changes = [];
@@ -241,7 +193,7 @@ function scaffoldPackageJson(projectDir, result) {
     changes.push('license = UNLICENSED');
   }
 
-  const owned = frameworkOwnedScripts(projectDir);
+  const owned = frameworkOwnedScripts(projectDir, { env });
   manifest.scripts = manifest.scripts || {};
   for (const [key, command] of Object.entries(owned)) {
     if (manifest.scripts[key] === command) continue;
@@ -264,9 +216,9 @@ function scaffoldPackageJson(projectDir, result) {
  *
  * @param {string} projectDir - The target root.
  * @param {{ written: string[], merged: string[] }} result - Collector.
- * @param {function} warn - The caller's warning logger (the engine's own).
+ * @param {{ warn: function, env: object }} options - The caller's warning logger (the engine's own), and ensureTarget's `env`.
  */
-function copyDefaults(projectDir, result, warn) {
+function copyDefaults(projectDir, result, { warn, env }) {
   const defaultsDir = path.resolve(__dirname, '../../defaults');
 
   // Optional — older @omega.js/backend versions shipped no defaults tree
@@ -275,6 +227,7 @@ function copyDefaults(projectDir, result, warn) {
   const applied = scaffoldDefaults({
     outputDir: projectDir,
     logger: { log: () => {}, warn, error: warn },
+    env,
   });
 
   result.written.push(...applied.written);
@@ -314,11 +267,12 @@ function isFrameworkTree(projectDir) {
  * @param {string} options.projectDir - The target root.
  * @param {function} [options.log] - Line logger (silent by default).
  * @param {function} [options.warn] - Warning logger (silent by default).
+ * @param {object} [options.env] - The environment the layers are resolved in and npm runs in (default: process.env).
  * @returns {Promise<{ written: string[], merged: string[], changed: string[] }>}
  *   Target-relative paths per outcome, empty on a no-op run.
  */
 async function ensureTarget(options) {
-  const projectDir = options.projectDir;
+  const { projectDir, env = process.env } = options;
   const log = options.log || (() => {});
   const warn = options.warn || (() => {});
   const result = { written: [], merged: [], changed: [] };
@@ -333,12 +287,12 @@ async function ensureTarget(options) {
   // there is an accident (a verb run from the wrong cwd), so it fails LOUD (#699).
   assertScaffoldable(projectDir);
 
-  scaffoldConfigs(projectDir, result);
-  scaffoldPackageJson(projectDir, result);
-  copyDefaults(projectDir, result, warn);
+  scaffoldConfigs(projectDir, result, { env });
+  scaffoldPackageJson(projectDir, result, { env });
+  copyDefaults(projectDir, result, { warn, env });
   cleanupGeneratedArtifacts(projectDir);
 
-  await targetDependencies.ensurePeerDependencies({ projectDir, package: PACKAGE_JSON, log, warn, safeInstall });
+  await targetDependencies.ensurePeerDependencies({ projectDir, package: PACKAGE_JSON, log, warn, safeInstall, env });
 
   // Functions run under plain node, so a framework dependency the target never
   // declared resolves only by hoisting: name both fixes, never fail the verb.
@@ -351,7 +305,7 @@ async function ensureTarget(options) {
   });
 
   for (const [label, files] of [['Created', result.written], ['Merged', result.merged], ['Synced', result.changed]]) {
-    if (files.length > 0) log(`${label} ${files.map((file) => shownPath(file)).join(', ')}`);
+    if (files.length > 0) log(`${label} ${files.map((file) => shownPath(file, { env })).join(', ')}`);
   }
 
   return result;

@@ -1,19 +1,11 @@
 /**
  * Company-tree scaffolding: the file plan `omega company init` writes into
- * `company/`, INSIDE the company brand's own repo
- * ([#677](https://github.com/Omega-JS-Stack/omega/issues/677)).
+ * `company/`, INSIDE the company brand's own repo.
  *
- * The tree is shaped like a brand, because that IS the inheritance rule: a
- * brand-level file the child lacks resolves from the company's `company/` at
- * the same relative path (@omega.js/config's `resolveCompany().file()`). So
- * the plan is the brand plan's shared half: the config layer, the `.env`
- * that loads under every brand's own, the signing tree, the shared PSD
- * templates, and nothing brand-specific.
- *
- * What the parent repo TRACKS of it is the config skeleton, the README and
- * the .gitignore. Everything unshareable stays out of git exactly as it does
- * at the brand root: `.env*` (secrets) and `.omega/` (the signing tree's
- * `.p8`/`.p12`/CSR private keys).
+ * The tree is shaped like a brand, because a file a child brand lacks resolves
+ * from `company/` at the same relative path. Git tracks the config, the README
+ * and the .gitignore; `.env*` (secrets) and `.omega/` (the signing private
+ * keys) never enter it (docs/manager/company.md).
  */
 
 const path = require('node:path');
@@ -25,11 +17,9 @@ const { renderEnvTemplate } = require('./env-order.js');
 // The marked .gitignore the workspace service heals every manage
 const { renderCompanyGitignore } = require('./gitignore.js');
 
-// Directories init guarantees inside the tree, company-dir-relative. The
-// signing tree is the certificates service's layout under
-// .omega/certificates/apple/: created empty so the operator hasan obvious
-// home for the App Store Connect `AuthKey_*.p8` before any run; the templates
-// dir is what the assets service seeds a brand's PSDs from.
+// Directories init guarantees inside the tree, company-dir-relative. The signing
+// tree is created empty so the App Store Connect `AuthKey_*.p8` has an obvious
+// home before any run; the assets service seeds a brand's PSDs from templates.
 const COMPANY_DIRS = [
   '.omega/certificates/apple/certificates',
   '.omega/certificates/apple/csr',

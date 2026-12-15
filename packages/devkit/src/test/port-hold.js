@@ -74,11 +74,9 @@ async function holdClassicPorts(ports = CLASSIC_HOLD_PORTS, { bind = holdAddress
       if (result.status === 'busy') occupied = true;
     }
 
-    // A port nobody else owns binds on every address this host HAS; a single
-    // busy one means a live listener is there — leave it alone, the allocator
-    // bumps around it. "Alone" means CLOSING the partial binds too:
-    // SO_REUSEADDR lets a more-specific socket win, so keeping a 127.0.0.1
-    // bind next to someone else's live listener would steal their localhost
+    // A single busy address means a live listener is there: leave the port alone,
+    // which means CLOSING the partial binds too. SO_REUSEADDR lets a more-specific
+    // socket win, so a kept 127.0.0.1 bind would steal that listener's localhost
     // traffic for the run.
     if (!occupied && bound.length > 0) {
       held.push(port);

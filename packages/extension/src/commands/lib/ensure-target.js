@@ -1,16 +1,10 @@
 /**
- * ensure-target: the LOCAL, idempotent scaffold every verb runs. The gulp
- * `defaults` task calls it first (so `npm start` and every gulp build heal the
- * tree); `omega test` and `omega deploy` call it themselves. In order: the
- * package.json verb scripts and npm-private latch (pure manifest edits, before
- * anything can throw), the derived AMO add-on id pinned into the brand config
- * when it declares none, a node-version WARNING, peer dependencies (a satisfied
- * target installs nothing), the defaults tree (the gulp task's scaffoldDefaults,
- * the ONE scaffold implementation), and a WARNING per bare require under hooks/
- * the target never declared (the dependency nudge, docs/shared/local-dev.md).
- * Nothing here needs the network: freshness is a deploy precheck
- * (deploy-precheck.js), and the hook-layout move is a leg of the brand root's
- * `omega migrate`.
+ * ensure-target: the LOCAL, idempotent scaffold every verb runs, the gulp
+ * `defaults` task included. The manifest edits come first, before anything can
+ * throw. The defaults tree is the gulp task's scaffoldDefaults, the ONE scaffold
+ * implementation, and the bare-require nudge is docs/shared/local-dev.md's.
+ * Framework freshness needs the network, so it is a deploy precheck
+ * (deploy-precheck.js), never a step here.
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
@@ -44,11 +38,9 @@ function setupScripts(projectDir, result) {
   // Ensure the project is private (extensions should never be published to npm)
   project.private = true;
 
-  // State the license once, when the manifest states none
-  // ([#884](https://github.com/Omega-JS-Stack/omega/issues/884)): UNLICENSED is
-  // npm's word for closed-source commercial code, and the Firefox lane maps it
-  // to AMO's `all-rights-reserved` when it creates the store listing. A brand
-  // that authored its own license keeps it, licensing being the brand's call.
+  // Only when the manifest states none: the license is the brand's call.
+  // UNLICENSED is npm's word for closed-source code, and the Firefox lane maps
+  // it to AMO's `all-rights-reserved` when it creates the store listing.
   project.license = project.license || 'UNLICENSED';
 
   // Save the project, and only when its bytes differ
@@ -63,25 +55,15 @@ function setupScripts(projectDir, result) {
 }
 
 /**
- * Pin the Firefox add-on id into the brand config
- * ([#893](https://github.com/Omega-JS-Stack/omega/issues/893)).
+ * Pin the Firefox add-on id into the brand config. AMO adopts the packaged
+ * manifest's gecko id as the add-on guid, so it must stay STABLE after the
+ * first upload, while the `brand.url` it is derived from is free to change.
  *
- * The id is OURS, not the store's: AMO adopts the packaged manifest's gecko id
- * as the add-on guid, and the package task derives that id from the brand facts
- * when the config declares none. It must stay STABLE after the first upload
- * (and `brand.url` is free to change), so the derived value becomes a declared
- * fact in `config/omega.json5` the first time a verb runs here.
- *
- * Why the SCAFFOLD, and not the deploy precheck: the brand-root fan-out runs
- * every target's ensureTarget BEFORE its one snapshot push
- * ([#901](https://github.com/Omega-JS-Stack/omega/issues/901)) and runs each
- * target's precheck inside its verb, AFTER that push, so a write in the
- * precheck would miss this run's snapshot while a write here rides it. The
- * scaffold also runs before every verb on the laptop, so a first `omega deploy`
- * from the target itself pins the id before the packager or the publish ever
- * reads it. The runner never writes: its checkout is the throwaway mirror.
+ * It lives in the scaffold, not the deploy precheck: a brand-root deploy runs
+ * every ensureTarget BEFORE its one snapshot push and each precheck after it,
+ * so a write in the precheck would miss the snapshot.
  */
-function pinFirefoxListingId(projectDir, result, log) {
+function pinFirefoxListingId(projectDir, result, log, { env }) {
   const { findBrandRoot, hasOmegaConfig, loadConfig, targetNameFromDir, writeConfigValues } = require('@omega.js/config');
 
   // A project with no config at all (a fresh dir) has no brand facts to derive from.
@@ -89,15 +71,10 @@ function pinFirefoxListingId(projectDir, result, log) {
     return;
   }
 
-  // Addressed at the TARGET, not the cwd, because the brand-root fan-out calls
-  // this in-process from the brand root: same reader build.getConfig() is.
-  // The ambient environment is the right layer here, unlike a deploy-time read
-  // that pins production (#856): the scaffold runs before EVERY verb, and the
-  // add-on id is one value across environments, judged and written in the BASE
-  // layer so every environment reads the same id.
-  // An overlay that declares a different id is a config error; catching that is
-  // the validator's job, not this read's.
-  const { config } = loadConfig(projectDir, 'extension', { environment: build.getEnvironment() });
+  // Addressed at the TARGET, not the cwd: the brand-root fan-out calls this
+  // in-process from the brand root. The ambient environment is right here: the
+  // id is one value for every environment, and it is written to the BASE layer.
+  const { config } = loadConfig(projectDir, 'extension', { environment: build.getEnvironment({ env }), env });
 
   // A declared id is the brand's word, and nothing here second-guesses it.
   if (listingId(config, 'firefox')) {
@@ -165,6 +142,7 @@ function checkLocality(projectDir) {
  * @param {string} [options.projectDir] - The target root (default: cwd).
  * @param {function} [options.log] - Line logger (silent by default).
  * @param {function} [options.warn] - Warning logger (silent by default).
+ * @param {object} [options.env] - The environment the install runs in and the config resolves by (default: process.env).
  * @returns {Promise<{ written: string[], merged: string[], changed: string[] }>}
  *   Target-relative paths per outcome — empty on a no-op run.
  */
@@ -173,13 +151,12 @@ async function ensureTarget(options) {
   const projectDir = options.projectDir || build.getRootPath('project');
   const log = options.log || (() => {});
   const warn = options.warn || (() => {});
+  const { env = process.env } = options;
   const result = { written: [], merged: [], changed: [] };
 
-  // The framework's own tree is not a consumer target. Running the framework's
-  // suite from packages/extension puts the framework at the cwd, and a verb
-  // that scaffolds unconditionally would install its own peer deps into itself
-  // and scatter the consumer defaults through the package. Refuse, quietly:
-  // this is a normal state, not a broken one.
+  // The framework's own tree is not a consumer target: scaffolding here would
+  // install the peer deps into the framework and scatter the consumer defaults
+  // through it. Quiet, because its own suite runs from this folder.
   if (readProject(projectDir).name === package.name) {
     return result;
   }
@@ -189,16 +166,16 @@ async function ensureTarget(options) {
   assertScaffoldable(projectDir);
 
   setupScripts(projectDir, result);
-  pinFirefoxListingId(projectDir, result, log);
+  pinFirefoxListingId(projectDir, result, log, { env });
   ensureNodeVersion(log, warn);
 
-  await ensurePeerDependencies({ projectDir, package, log, warn });
+  await ensurePeerDependencies({ projectDir, package, log, warn, env });
 
   // The consumer interior — the SAME engine run the build's defaults task
   // performs (friction #13). Required lazily: that task requires this module
   // back, and only one of the two can win at load time.
   const { scaffoldDefaults } = require('../../gulp/tasks/defaults.js');
-  const applied = scaffoldDefaults({ outputDir: projectDir });
+  const applied = scaffoldDefaults({ outputDir: projectDir, env });
   if (applied) {
     result.written.push(...applied.written);
     result.merged.push(...applied.merged);

@@ -4,44 +4,14 @@
  *
  * The shapes are the ones the personas carry (packages/backend
  * src/test/test-accounts.js), never invented here: a fixture that only agrees with
- * the panel hides a real fault. A referral's timestamp is the ISO string a signup
- * appends, and reading it as epoch millis prints `NaN years ago`.
- *
- * The REAL modules run through esbuild with @omega.js/client stubbed, over a
- * hand-rolled document that is only what the panels touch.
+ * the panel hides a real fault. The REAL modules run over their own real markup
+ * in a page; the sessions route answers what the persona is signed in on.
  */
 const assert = require('node:assert/strict');
-const { describe, test, loadModule } = require('@omega.js/web/test');
+const { describe, test } = require('@omega.js/web/test');
 const fs = require('node:fs');
-const path = require('node:path');
-const { setTimeout: delay } = require('node:timers/promises');
-const { User } = require('../../../dist/vendor/account/index.js');
-const { CORE_DIR, BASE_THEME } = require('../../lib/web-target.js');
-const { entryModule } = require('../../lib/entry-module.js');
-const { FORM_MANAGER_STUB } = require('../../lib/client-stubs.js');
-
-// A seeded persona as the page receives it: the stored document built into a User
-const persona = (document) => new User(document, { uid: 'u1' });
-
-const SECTIONS_DIR = path.join(CORE_DIR, 'js', 'pages', 'dashboard', 'account', 'sections');
-const ACCOUNT_LAYOUT = path.join(BASE_THEME, '_layouts', 'frontend', 'pages', 'account', 'index.html');
-
-// One entry exposing both panels, bundled the way a page bundle imports them.
-const ENTRY = entryModule(SECTIONS_DIR, [
-  `export * as referrals from './referrals.js';`,
-  `export * as security from './security.js';`,
-].join('\n'));
-
-const STUBS = {
-  ...FORM_MANAGER_STUB,
-  // The security panel imports Firebase auth lazily, on a path only
-  // init() reaches, never bundled against a real SDK here.
-  '@firebase/auth': 'export const getRedirectResult = async () => null;',
-};
-
-// The panels, loaded once with the one client stub every case reads through.
-let loading = null;
-let omega = null;
+const { accountPage, sectionModule, sessionRows } = require('../../lib/account-page.js');
+const { accountSection, ACCOUNT_LAYOUT } = require('../../lib/account-markup.js');
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -55,7 +25,7 @@ function referral(uid, ago) {
 }
 
 /**
- * A session as the seeder writes it and `GET /user/sessions` hands it back —
+ * A session as the seeder writes it and `GET /user/sessions` hands it back:
  * the Realtime Database record keyed by session id.
  */
 function session(uid, platform, ip, ago) {
@@ -65,7 +35,7 @@ function session(uid, platform, ip, ago) {
 }
 
 /**
- * The attribution an account that CAME IN through a referral carries —
+ * The attribution an account that CAME IN through a referral carries:
  * `attribution.affiliate`, written by routes/user/signup from the request and
  * seeded onto the Referred persona (buildInboundReferral). Its timestamp is the
  * same ISO string the referrer's own list entry carries.
@@ -78,97 +48,50 @@ function inboundReferral(code, ago) {
 
 /**
  * The same block on an account NOBODY referred: the schema defaults
- * (packages/account/src/schema.js), which every real doc carries — the key is
+ * (packages/account/src/schema.js), which every real doc carries. The key is
  * always there, nulled, never missing.
  */
 function noInboundReferral() {
   return { code: null, timestamp: null, url: null, page: null };
 }
 
-/** The pieces of a DOM element the panels use: text, HTML, a value and classes. */
-function makeEl(id) {
-  const classes = new Set();
-
-  return {
-    id,
-    textContent: '',
-    innerHTML: '',
-    value: '',
-    classList: {
-      add: (name) => classes.add(name),
-      remove: (name) => classes.delete(name),
-      contains: (name) => classes.has(name),
-    },
-  };
-}
-
-// What `GET /user/sessions` answers for the case being run. Read at CALL time
-// by the one client stub: the bundle captures the runtime when it loads, so a
-// second stub object would never reach the modules.
-let sessionsPayload = {};
-
 /**
- * Stand up the document + client stub the panels read, run `render`, and hand
- * back the elements. `sessions` is the ONE seam: the sessions panel fetches
- * them from the backend, and there is no server here.
+ * The referrals panel, once for each account in turn on ONE page: what it reads as
+ * after each, the way the page re-renders when another account signs in.
  */
-async function renderPanels(render, { sessions } = {}) {
-  sessionsPayload = sessions || {};
+async function referralsPanels(...documents) {
+  const { call } = await accountPage({
+    html: await accountSection('referrals'),
+    modules: { referrals: sectionModule('referrals') },
+  });
 
-  const ids = [
-    'referral-code-input',
-    'total-referrals',
-    'recent-referrals',
-    'referrals-badge',
-    'referrals-list',
-    'referred-by',
-    'referred-by-code',
-    'referred-by-time',
-    'active-sessions-list',
-  ];
-  const elements = new Map(ids.map((id) => [id, makeEl(id)]));
+  return call(({ account, referrals }, accounts) => accounts.map((stored) => {
+    const $ = (id) => document.getElementById(id);
+    referrals.loadData(account.userOf(stored));
 
-  // The inbound-referral line ships hidden in the markup, so the harness starts
-  // it the way the page hands it to the panel.
-  elements.get('referred-by').classList.add('d-none');
-
-  globalThis.window = {
-    location: { href: 'https://example.com/dashboard/account', origin: 'https://example.com', search: '', hash: '#referrals' },
-  };
-  globalThis.window.top = globalThis.window;
-  globalThis.document = {
-    getElementById: (id) => elements.get(id) || null,
-    querySelector: () => null,
-    querySelectorAll: () => [],
-    addEventListener: () => {},
-  };
-  omega ||= {
-    isDevelopment: () => true,
-    getApiUrl: () => 'https://example.com/api',
-    request: async () => sessionsPayload,
-    auth: { user: new User() },
-    utilities: {
-      escapeHTML: (value) => String(value).replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`),
-      showNotification: () => {},
-    },
-  };
-
-  loading ||= loadModule(ENTRY, { omega }, { stubs: STUBS });
-  const bundle = await loading;
-
-  await render(bundle);
-
-  return elements;
-}
-
-/** Wait for a panel that renders after an awaited fetch. */
-async function settle() {
-  for (let tick = 0; tick < 10; tick++) {
-    await delay(0);
-  }
+    return {
+      link: $('referral-code-input').value,
+      total: $('total-referrals').textContent,
+      recent: $('recent-referrals').textContent,
+      badge: $('referrals-badge').textContent,
+      list: $('referrals-list').textContent,
+      referredBy: $('referred-by').classList.contains('d-none') ? null : { code: $('referred-by-code').textContent, time: $('referred-by-time').textContent },
+    };
+  }), documents);
 }
 
 describe('account-persona-previews', () => {
+  test('the inbound line ships hidden in the markup', () => {
+    // The premise the panel is built on: it UNHIDES. A layout that dropped the
+    // class would show an empty "Referred by" to every account, and no assertion
+    // over the panel alone could see it.
+    const layout = fs.readFileSync(ACCOUNT_LAYOUT, 'utf8');
+    const tag = layout.match(/<[a-z]+[^>]*\bid="referred-by"[^>]*>/);
+
+    assert.ok(tag, 'the account layout carries the inbound-referral element');
+    assert.match(tag[0], /class="[^"]*\bd-none\b/, 'and it ships hidden');
+  });
+
   test('the referrals panel renders the referrals a persona carries', async () => {
     // The REFERRER persona's list, the only account seeded with referrals: every
     // persona demonstrates its own scenario, so the affiliate story is told by
@@ -180,25 +103,21 @@ describe('account-persona-previews', () => {
       referral('_test-refunded', 51 * DAY),
     ];
 
-    const elements = await renderPanels(async (bundle) => {
-      bundle.referrals.loadData(persona({ affiliate: { code: 'TESTREF', referrals } }));
-    });
-
-    const list = elements.get('referrals-list').innerHTML;
+    const [panel] = await referralsPanels({ affiliate: { code: 'TESTREF', referrals } });
 
     for (const entry of referrals) {
-      assert.ok(list.includes(entry.uid), `the panel lists ${entry.uid}`);
+      assert.ok(panel.list.includes(entry.uid), `the panel lists ${entry.uid}`);
     }
 
-    assert.strictEqual(elements.get('total-referrals').textContent, '4', 'every referral is counted');
-    assert.strictEqual(elements.get('referrals-badge').textContent, '4', 'and the nav badge agrees');
-    assert.strictEqual(elements.get('referral-code-input').value, 'https://example.com?ref=TESTREF', 'the persona\'s own link');
+    assert.strictEqual(panel.total, '4', 'every referral is counted');
+    assert.strictEqual(panel.badge, '4', 'and the nav badge agrees');
+    assert.strictEqual(panel.link, 'https://brand.test?ref=TESTREF', 'the persona\'s own link');
 
     // An ISO timestamp is what a signup writes, and the panel must date it, never
     // do arithmetic on it (every real referral would read `NaN years ago`).
-    assert.ok(!/NaN/.test(list), 'no referral renders an unreadable date');
-    assert.match(list, /2 days ago/, 'the newest referral is dated from its ISO timestamp');
-    assert.match(list, /1 month ago/, 'and so is the oldest');
+    assert.ok(!/NaN/.test(panel.list), 'no referral renders an unreadable date');
+    assert.match(panel.list, /2 days ago/, 'the newest referral is dated from its ISO timestamp');
+    assert.match(panel.list, /1 month ago/, 'and so is the oldest');
   });
 
   test('the referrals panel counts this month from the same timestamps', async () => {
@@ -207,127 +126,64 @@ describe('account-persona-previews', () => {
     const startOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime();
     const withinThisMonth = Math.min(Date.now() - startOfMonth, 12 * HOUR);
 
-    const elements = await renderPanels(async (bundle) => {
-      bundle.referrals.loadData(persona({
-        affiliate: {
-          code: 'TESTREF',
-          referrals: [referral('_test-basic', withinThisMonth), referral('_test-refunded', 120 * DAY)],
-        },
-      }));
+    const [panel] = await referralsPanels({
+      affiliate: {
+        code: 'TESTREF',
+        referrals: [referral('_test-basic', withinThisMonth), referral('_test-refunded', 120 * DAY)],
+      },
     });
 
-    assert.strictEqual(elements.get('total-referrals').textContent, '2', 'both referrals are counted in the total');
-    assert.strictEqual(elements.get('recent-referrals').textContent, '1', 'only the recent one counts towards this month');
+    assert.strictEqual(panel.total, '2', 'both referrals are counted in the total');
+    assert.strictEqual(panel.recent, '1', 'only the recent one counts towards this month');
   });
 
   test('an account that referred nobody still renders its empty state', async () => {
-    const elements = await renderPanels(async (bundle) => {
-      bundle.referrals.loadData(persona({ affiliate: { code: 'FRESH', referrals: [] } }));
-    });
+    const [panel] = await referralsPanels({ affiliate: { code: 'FRESH', referrals: [] } });
 
-    assert.strictEqual(elements.get('total-referrals').textContent, '0', 'nothing is counted');
-    assert.match(elements.get('referrals-list').innerHTML, /No referrals yet/, 'and the panel says so');
+    assert.strictEqual(panel.total, '0', 'nothing is counted');
+    assert.match(panel.list, /No referrals yet/, 'and the panel says so');
   });
 
-  test('an account that arrived through a referral is told who referred it', async () => {
-    // The REFERRED persona: its own affiliate code is unused (nobody signed up
-    // through it), and the one state it carries is the inbound linkage.
-    const elements = await renderPanels(async (bundle) => {
-      bundle.referrals.loadData(persona({
-        affiliate: { code: 'OWNCODE', referrals: [] },
-        attribution: { affiliate: inboundReferral('TESTREF', 2 * DAY) },
-      }));
-    });
-
-    assert.strictEqual(elements.get('referred-by-code').textContent, 'TESTREF', 'the code the signup came in on');
-    assert.strictEqual(elements.get('referred-by-time').textContent, '2 days ago', 'dated off the same ISO stamp the referrer\'s half carries');
-    assert.ok(!elements.get('referred-by').classList.contains('d-none'), 'and the line is shown');
-  });
-
-  test('the inbound line goes away again when the next account carries none', async () => {
+  test('the inbound line names who referred an account, and goes away when the next account carries none', async () => {
     // `omega.auth.listen` fires per auth state, so ONE page can render a second
     // account: Referred, then anyone else. Hiding is therefore an ACTIVE branch,
     // not the markup's default: without it the second account keeps reading
     // "Referred by TESTREF", a referral it never had.
-    let shownForReferred = null;
+    const [referred, next] = await referralsPanels(
+      { affiliate: { code: 'OWNCODE', referrals: [] }, attribution: { affiliate: inboundReferral('TESTREF', 2 * DAY) } },
+      { affiliate: { code: 'FRESH', referrals: [] }, attribution: { affiliate: noInboundReferral() } },
+    );
 
-    const elements = await renderPanels(async (bundle) => {
-      bundle.referrals.loadData(persona({
-        affiliate: { code: 'OWNCODE', referrals: [] },
-        attribution: { affiliate: inboundReferral('TESTREF', 2 * DAY) },
-      }));
-
-      // Read off the document the panel just wrote to, before the second account
-      // lands on the same elements.
-      shownForReferred = !document.getElementById('referred-by').classList.contains('d-none');
-
-      // The next account, carrying the schema's nulled block rather than no block
-      // at all: the shape every doc a backend wrote actually has.
-      bundle.referrals.loadData(persona({
-        affiliate: { code: 'FRESH', referrals: [] },
-        attribution: { affiliate: noInboundReferral() },
-      }));
-    });
-
-    assert.ok(shownForReferred, 'the referred account shows the line');
-    assert.ok(elements.get('referred-by').classList.contains('d-none'), 'and it is hidden again for one nobody referred');
+    assert.deepStrictEqual(referred.referredBy, { code: 'TESTREF', time: '2 days ago' }, 'the code the signup came in on, dated off the same ISO stamp the referrer\'s half carries');
+    assert.strictEqual(next.referredBy, null, 'and it is hidden again for one nobody referred');
   });
 
-  test('the inbound line ships hidden in the markup', async () => {
-    // The premise the panel is built on: it UNHIDES. A layout that dropped the
-    // class would show an empty "Referred by" to every account, and no assertion
-    // over the panel alone could see it.
-    const layout = fs.readFileSync(ACCOUNT_LAYOUT, 'utf8');
-    const tag = layout.match(/<[a-z]+[^>]*\bid="referred-by"[^>]*>/);
-
-    assert.ok(tag, 'the account layout carries the inbound-referral element');
-    assert.match(tag[0], /class="[^"]*\bd-none\b/, 'and it ships hidden');
-  });
-
-  test('the sessions panel renders the devices a persona is signed in on', async () => {
-    const sessions = {
+  test('the sessions panel renders the devices a persona is signed in on', async (t) => {
+    const rows = await sessionRows(t, {
+      client: { platform: 'windows', mobile: false, userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/126.0.0.0 Safari/537.36' },
+      geolocation: { ip: '198.51.100.12', city: 'Manchester', region: 'England', country: 'GB' },
+      created: { timestamp: new Date(Date.now() - (2 * HOUR)).toISOString(), timestampUNIX: Math.floor((Date.now() - (2 * HOUR)) / 1000) },
+    }, {
       '_test-session-premium-active-1': session('_test-premium-active', 'ios', '198.51.100.229', 1 * HOUR),
       '_test-session-premium-active-2': session('_test-premium-active', 'linux', '198.51.100.230', 20 * HOUR),
       '_test-session-premium-active-3': session('_test-premium-active', 'mac', '198.51.100.227', 73 * HOUR),
-    };
-
-    const elements = await renderPanels(async (bundle) => {
-      bundle.security.loadData(persona({
-        activity: {
-          client: { platform: 'windows', mobile: false, userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/126.0.0.0 Safari/537.36' },
-          geolocation: { ip: '198.51.100.12', city: 'Manchester', region: 'England', country: 'GB' },
-          created: { timestamp: new Date(Date.now() - (2 * HOUR)).toISOString(), timestampUNIX: Math.floor((Date.now() - (2 * HOUR)) / 1000) },
-        },
-      }));
-      await settle();
-    }, { sessions });
-
-    const list = elements.get('active-sessions-list').innerHTML;
+    });
 
     // The seeded platforms, as the panel names them (getPlatformName).
-    assert.ok(list.includes('iOS'), 'the phone is listed');
-    assert.ok(list.includes('Linux'), 'the linux box is listed');
-    assert.ok(list.includes('macOS'), 'the mac is listed');
-    assert.ok(list.includes('198.51.100.229'), 'each device shows where it connected from');
-    assert.ok(list.includes('Current'), 'and the browser in front of you is marked as the current session');
-    assert.ok(!/NaN|Unknown Device/.test(list), 'every device reads as a real device at a real time');
+    assert.deepStrictEqual(rows.map(({ label }) => label), ['Windows PC', 'iOS', 'Linux', 'macOS'], 'the browser in front of you, the phone, the linux box and the mac');
+    assert.ok(rows[0].text.includes('Current'), 'and the browser in front of you is marked as the current session');
+    assert.ok(rows[1].text.includes('198.51.100.229'), 'each device shows where it connected from');
+    assert.ok(!rows.some(({ text }) => /NaN|Unknown Device/.test(text)), 'every device reads as a real device at a real time');
   });
 
-  test('a persona signed in nowhere else still shows its current session', async () => {
-    const elements = await renderPanels(async (bundle) => {
-      bundle.security.loadData(persona({
-        activity: {
-          client: { platform: 'mac', mobile: false, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/126.0.0.0 Safari/537.36' },
-          geolocation: { ip: '192.0.2.44', city: 'San Diego', region: 'California', country: 'US' },
-          created: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) },
-        },
-      }));
-      await settle();
-    }, { sessions: {} });
+  test('a persona signed in nowhere else still shows its current session', async (t) => {
+    const rows = await sessionRows(t, {
+      client: { platform: 'mac', mobile: false, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/126.0.0.0 Safari/537.36' },
+      geolocation: { ip: '192.0.2.44', city: 'San Diego', region: 'California', country: 'US' },
+      created: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) },
+    });
 
-    const list = elements.get('active-sessions-list').innerHTML;
-
-    assert.ok(list.includes('Current'), 'the current session is always there');
-    assert.ok(!list.includes('No active sessions found'), 'so the panel is never empty for a signed-in account');
+    assert.strictEqual(rows.length, 1, 'the panel is never empty for a signed-in account');
+    assert.ok(rows[0].text.includes('Current'), 'the current session is always there');
   });
 });

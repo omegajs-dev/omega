@@ -52,10 +52,11 @@ describe('MCP callTool(): handler tools get the caller, route tools the client',
     const result = await callTool({ tool, ctx, user: ctx.user, omega: omega(), client, args: { a: 1 } });
 
     assert.strictEqual(seen.length, 1, 'the handler ran once');
-    assert.strictEqual(seen[0].ctx, ctx, 'ctx is the request\'s Context');
+    // Compared as booleans: a failed compare of a ctx or an instance prints the env it runs on
+    assert.strictEqual(seen[0].ctx === ctx, true, 'ctx is the request\'s Context');
     assert.strictEqual(seen[0].user.uid, 'u1', 'user is the caller the Context holds');
     assert.strictEqual(seen[0].user.authenticated, true, 'a signed-in caller');
-    assert.strictEqual(seen[0].omega, omega(), 'omega is the instance');
+    assert.strictEqual(seen[0].omega === omega(), true, 'omega is the instance');
     assert.deepStrictEqual(seen[0].params, { a: 1 }, 'params are the tool arguments');
     assert.strictEqual(client.calls.length, 0, 'a handler tool never goes over HTTP');
     assert.deepStrictEqual(JSON.parse(result.content[0].text), { uid: 'u1' }, 'the answer is the text content');

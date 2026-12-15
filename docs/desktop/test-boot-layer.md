@@ -131,7 +131,7 @@ npx omega test test/boot
   - `src/views/main/index.html`, `src/assets/js/components/main/index.js`, `src/assets/scss/main.scss`: a real view, renderer and theme, so the bundle and sass tasks run exactly as for a consumer.
 - **Runtime-only, gitignored**: before the build, the verb links `@omega.js/desktop` and `electron` into the project's `node_modules` only where the project's require climb cannot reach them. Inside the monorepo the bundled fixture reaches both through the workspace, so it gets no link.
   - Every link is **removed again when the run ends**: a link back at the package, inside the package, is a directory cycle a recursive walk loops on.
-  - The rule is devkit's `linkFixtureDeps()` (`./test/fixture-links`), called from `ensureFixtureDeps()` in [src/test/runners/boot-app.js](../../packages/desktop/src/test/runners/boot-app.js).
+  - The rule is devkit's `linkFixtureDeps()` (`./test/fixture-links`), called from `prepareBootApp()` in [src/test/runners/boot-app.js](../../packages/desktop/src/test/runners/boot-app.js).
 - The fixture is then built into a real `main.bundle.js` (under its own `.omega/test-app/dist/`) and booted: the boot smoke is [test/boot/consumer-app-boots.test.js](../../packages/desktop/test/boot/consumer-app-boots.test.js).
 
 ### `OMEGA_TEST_BOOT_PROJECT`

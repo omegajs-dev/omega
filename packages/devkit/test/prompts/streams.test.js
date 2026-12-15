@@ -6,7 +6,7 @@
  */
 const assert = require('node:assert/strict');
 const { setImmediate } = require('node:timers/promises');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
 
 const { makeStreams, waitForOutput, withStreams } = require('../../src/test/prompt-streams.js');
 const { getPromptStreams } = require('../../src/prompt.js');
@@ -15,7 +15,7 @@ const { getPromptStreams } = require('../../src/prompt.js');
 async function rendered(t, text) {
   const streams = makeStreams({ tty: true });
   streams.output.write(text);
-  await t.waitFor(() => assert.ok(streams.getRendered().includes(text), `the stream never rendered ${text}`));
+  await t.waitFor(() => assert.ok(streams.getRendered().includes(text), `the stream never rendered ${text}`), { timeout: SPAWN_TIMEOUT });
   return streams;
 }
 

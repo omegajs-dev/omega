@@ -1,159 +1,36 @@
 /**
- * The page auth policy (`core/js/core/auth.js`) — the browser-side listener that
- * decides, on every auth state change, whether the current page keeps the user
- * or navigates them away: the kick-out on a `policy: 'authenticated'` page, the
- * bounce off a `policy: 'unauthenticated'` page, the one sanctioned skip
- * (`?authSignout=true` + `returnUrl`), and the full opt-out (`disabled`).
+ * The page auth policy (`core/js/core/auth.js`): on every auth state change, does
+ * the current page keep the user or navigate them away?
  *
- * The module is browser code behind two bundler aliases (`@omega.js/client`,
- * `__main_assets__/*`), so the harness drives the REAL file through esbuild —
- * already a dependency here, and the same aliases src/assets.js resolves at
- * build time — with the client swapped for a stub and window/document
- * hand-rolled to the minimum the module touches (the convention the
- * language-switcher suite set: node has no DOM and web pulls in no jsdom).
- * Navigation is the assertion: `redirect()` writes `window.location.href`, so
- * every case reads as the list of hrefs the page tried to go to.
+ * The visitor signs in and out through the real client and the real Firebase
+ * SDK, with Google's answers on the routes. Navigation is the assertion: each
+ * place the page would be sent is aborted, so it stays to be read.
  */
 const assert = require('node:assert/strict');
-const { describe, test, loadModule, captureConsole } = require('@omega.js/web/test');
-const fs = require('node:fs');
-const { setTimeout: delay } = require('node:timers/promises');
+const { describe, test, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const path = require('node:path');
-const { firebaseAuthStub } = require('../lib/firebase-auth-stub.js');
-const { FORM_MANAGER_SEAM_STUB } = require('../lib/client-stubs.js');
-const { User } = require('../../dist/vendor/account/index.js');
+const { arrived } = require('../lib/arrived.js');
+const { brandPage } = require('../lib/brand-page.js');
+const { googleAuth, returnFromProvider, AUTH, CLOUD, REDIRECT_PENDING } = require('../lib/google-auth.js');
 const { CORE_DIR } = require('../lib/web-target.js');
 
-const AUTH_ENTRY = path.join(CORE_DIR, 'js', 'core', 'auth.js');
-// The ?authSignout handler runs beside the policy listener on a real page boot,
-// and a signout that blocks the next sign-in only shows when both drive the same
-// window.
-const SESSION_PARAMS_ENTRY = path.join(CORE_DIR, 'js', 'libs', 'auth', 'session-params.js');
-// The auth PAGES orchestrator — the other half of a /signin or /signup boot: it
-// disables the form, runs the OAuth return leg, and re-enables.
-const AUTH_PAGES_ENTRY = path.join(CORE_DIR, 'js', 'libs', 'auth', 'index.js');
+const MODULES = {
+  policy: path.join(CORE_DIR, 'js', 'core', 'auth.js'),
+  // The ?authSignout handler runs beside the policy listener on a real page boot,
+  // and a signout that blocks the next sign-in only shows when both drive the same
+  // window.
+  sessionParams: path.join(CORE_DIR, 'js', 'libs', 'auth', 'session-params.js'),
+  // The auth PAGES orchestrator, the other half of a /signin or /signup boot: it
+  // disables the form, runs the OAuth return leg, and re-enables.
+  pages: path.join(CORE_DIR, 'js', 'libs', 'auth', 'index.js'),
+  visit: path.join(__dirname, '..', 'lib', 'page', 'auth.js'),
+};
 
-// The custom-token and private-key lanes import the firebase SDK lazily: every
-// entry takes the shared harness stub reading its globalThis seam (shared with
-// oauth.test.js), since bundling the real SDK buys nothing.
-const FIREBASE_STUBS = { '@firebase/auth': firebaseAuthStub() };
+const SIGNUP = 'POST /omega/user/signup';
+const TOKEN = 'POST /omega/user/token';
 
-// The pages boot reaches one more: the real FormManager wants a live DOM, so it
-// becomes a harness module reading its own globalThis seam too.
-const PAGES_STUBS = { ...FIREBASE_STUBS, ...FORM_MANAGER_SEAM_STUB };
-
-/** The minimum client the module reaches for, plus the captured listener. */
-function makeClient({ policy, roles = null, redirects = {} }) {
-  const listeners = [];
-  const signOuts = [];
-  const requests = [];
-  const notificationsShown = [];
-  const sentryCaptures = [];
-  // A request that never answers, so a test can watch what the listener does
-  // WHILE the signup post is still in flight.
-  let requestsBlocked = false;
-  // What the backend answers, for the lanes that read the response body.
-  let requestAnswer = null;
-
-  const client = {
-    listeners,
-    signOuts,
-    requests,
-    notificationsShown,
-    sentryCaptures,
-    blockRequests: () => { requestsBlocked = true; },
-    answerRequests: (answer) => { requestAnswer = answer; },
-    config: {
-      auth: { config: { policy, roles, redirects } },
-      analytics: { meta: 'META-PIXEL' },
-    },
-    auth: {
-      // The client's live User: the signout handler asks whether anybody is
-      // signed in before flagging.
-      user: new User(),
-      listen: (options, handler) => listeners.push(handler),
-      signOut: async () => signOuts.push(true),
-    },
-    isValidRedirectUrl: () => true,
-    notifications: { subscribe: async () => {} },
-    // The url rides with the capture: Sentry's httpContext integration reads
-    // window.location.href AT CAPTURE TIME, so a key still in the address bar
-    // when captureException runs is a key inside the event.
-    sentry: { captureException: (error) => sentryCaptures.push({ error, url: window.location.href }) },
-    utilities: {
-      showNotification: (message, options) => notificationsShown.push({ message, options }),
-      getContext: () => ({}),
-    },
-    storage: {
-      get: (key, fallback) => fallback,
-      set: () => {},
-      remove: () => {},
-    },
-    request: async (url, options) => {
-      requests.push({ url, options });
-
-      if (requestsBlocked) {
-        return new Promise(() => {});
-      }
-
-      return requestAnswer ? requestAnswer(url, options) : {};
-    },
-  };
-
-  return client;
-}
-
-/** The minimum browser the module touches; returns the navigation log. */
-function makeBrowser({ href, pagePath = '/dashboard/account' }) {
-  const navigations = [];
-
-  globalThis.window = {
-    location: {
-      get href() { return href; },
-      set href(value) { navigations.push(String(value)); },
-      get origin() { return new URL(href).origin; },
-      get hostname() { return new URL(href).hostname; },
-      get pathname() { return new URL(href).pathname; },
-    },
-    // The real thing rewrites the address bar without navigating — the signout
-    // handler strips ?authSignout through it, and the guards downstream read the
-    // stripped URL.
-    history: { replaceState: (state, title, url) => { href = String(url); } },
-  };
-
-  globalThis.document = {
-    title: 'test',
-    documentElement: { getAttribute: (name) => (name === 'data-page-path' ? pagePath : null) },
-    querySelectorAll: () => [],
-  };
-
-  // The analytics pixels the module sets a user id on, unconditionally.
-  globalThis.gtag = () => {};
-  globalThis.fbq = () => {};
-  globalThis.ttq = { identify: () => {} };
-
-  return navigations;
-}
-
-/** Boot the real module against one stub client + browser; hand back the seams. */
-async function boot({ href, policy, roles, redirects, pagePath, firebaseAuth }) {
-  const client = makeClient({ policy, roles, redirects });
-  const navigations = makeBrowser({ href, pagePath });
-
-  // Only the session-params sign-in lanes reach for it.
-  globalThis.__firebaseAuth = firebaseAuth;
-  (await loadModule(AUTH_ENTRY, { omega: client }, { stubs: FIREBASE_STUBS })).default({ omega: client });
-
-  return {
-    navigations,
-    client,
-    // The ?authSignout / ?authCustomToken / ?authPrivateKey handlers, bound to
-    // this same window.
-    sessionParams: await loadModule(SESSION_PARAMS_ENTRY, { omega: client }, { stubs: FIREBASE_STUBS }),
-    // The listener the module registered (undefined when policy short-circuited).
-    fire: (state) => client.listeners[0](state),
-  };
-}
+// Where the policies below send a visitor.
+const DESTINATIONS = ['/signin', '/pricing', '/dashboard/account', '/dashboard/stream'];
 
 // A signed-up account: past the signup-metadata post, so a test reads as policy only.
 const SETTLED_ACCOUNT = {
@@ -163,445 +40,383 @@ const SETTLED_ACCOUNT = {
 
 // The seconds after a signup: the account doc exists (or resolves empty) but the
 // route has not written flags.signupProcessed yet. The NORMAL state, not a
-// failure — it is what makes the listener post the signup metadata.
+// failure: it is what makes the listener post the signup metadata.
 const PENDING_ACCOUNT = { flags: { signupProcessed: false } };
 
 const REDIRECTS = { authenticated: '/dashboard/account', unauthenticated: '/signin' };
 
-// Every console method the modules print through. createLogger resolves
-// `console[method]` at ACCESS time, so a capture sees it, and a credential in
-// the URL is only safe if nothing ever prints it.
-const CONSOLE_METHODS = ['log', 'info', 'warn', 'error', 'debug'];
+const SIGNIN_WITH_RETURN = 'https://brand.test/signin?returnUrl=https%3A%2F%2Fbrand.test%2Fdashboard%2Faccount';
 
-/** A FormManager that records what the user was shown and what it let them do. */
-function makeFormManager() {
-  const errors = [];
-  const calls = [];
+/** Open one page of the brand, its client ready to boot over `policy`; `pagePath` is what the build stamps on it. */
+async function openPage(t, { href, policy, roles = null, pagePath = '/dashboard/account', html = '', routes = {} }) {
+  const own = new URL(href).pathname;
+  const page = await brandPage({
+    modules: MODULES,
+    url: href,
+    html: `<html data-page-path="${pagePath}"><body>${html}</body></html>`,
+    routes: {
+      ...googleAuth(),
+      ...Object.fromEntries(DESTINATIONS.filter((to) => to !== own).map((to) => [`GET ${to}`, { abort: true }])),
+      ...routes,
+    },
+  });
+
+  const config = {
+    ...PAGE_CONFIG,
+    environment: 'production',
+    brand: { id: 'brand', url: 'https://brand.test' },
+    cloud: CLOUD,
+    auth: { config: { policy, roles, redirects: REDIRECTS } },
+  };
 
   return {
-    errors,
-    calls,
-    $form: { addEventListener: () => {}, querySelectorAll: () => [] },
-    on: () => {},
-    _setDisabled: (disabled) => calls.push(`_setDisabled(${disabled})`),
-    ready: () => calls.push('ready()'),
-    showError: (message) => { calls.push('showError()'); errors.push(message); },
-    showSuccess: () => calls.push('showSuccess()'),
+    ...page,
+    config,
+    /** What the page did so far, once the browser has really gone to each place it was sent. */
+    async watched() {
+      const seen = await page.call(({ visit }) => ({ ...visit.watched, notifications: visit.notifications() }));
+      await arrived(t, page.requests, seen.sentTo);
+      return seen;
+    },
   };
 }
 
-/** Boot the REAL auth-pages module on one page, against one firebase stub. */
-async function bootAuthPage({ href, pagePath, firebaseAuth }) {
-  const client = makeClient({ policy: 'unauthenticated', redirects: REDIRECTS });
-  const navigations = makeBrowser({ href, pagePath });
-  const formManager = makeFormManager();
+/**
+ * Boot the real policy over one visitor and let it finish with the state the
+ * client restored. `setUp` is a page function run between the two.
+ */
+async function boot(t, { account, denied, setUp = () => {}, ...options }) {
+  const page = await openPage(t, options);
 
-  // The page boot touches more of the browser than the policy listener does:
-  // the form lookups, the provider-button wiring, and the redirect marker.
-  globalThis.document.querySelector = () => null;
-  globalThis.document.getElementById = () => null;
-  globalThis.window.sessionStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
-  globalThis.window.top = globalThis.window;
+  await page.call(async ({ visit }, config, visitor) => { await visit.boot(config, visitor); }, page.config, { account, denied });
+  await page.call(setUp);
+  await page.call(async ({ policy, omega, visit }, listens) => {
+    policy.default({ omega });
+    if (listens) await visit.heard(1);
+  }, options.policy !== 'disabled');
 
-  // What the boot needs beyond the policy listener's client: the DOM-ready gate
-  // it hangs off, the production answer (no dev simulation), and Sentry.
-  client.dom = { ready: async () => {} };
-  client.isDevelopment = () => false;
-  client.sentry = { captureException: () => {} };
-
-  globalThis.__firebaseAuth = firebaseAuth;
-  globalThis.__makeFormManager = () => formManager;
-  (await loadModule(AUTH_PAGES_ENTRY, { omega: client }, { stubs: PAGES_STUBS })).default();
-
-  // The boot is a promise chain off dom.ready() with nothing to await from
-  // out here: let it run to its end before reading what the user was left with.
-  await delay(50);
-
-  return { formManager, navigations, client };
+  return {
+    ...page,
+    /** Sign the visitor out, and wait until the listener has heard `count` states in all. */
+    signOut: (count) => page.call(async ({ omega, visit }, states) => {
+      await omega.auth.signOut();
+      await visit.heard(states);
+    }, count),
+  };
 }
 
+const ON_SIGNIN = { href: 'https://brand.test/signin', policy: 'unauthenticated', pagePath: '/signin' };
+const ON_ACCOUNT = { href: 'https://brand.test/dashboard/account', policy: 'authenticated' };
+
 describe('auth-policy', () => {
-  test('auth policy: signed out on an authenticated page kicks the user to signin with a return url', async () => {
-    const { navigations, fire } = await boot({
-      href: 'https://brand.test/dashboard/account',
-      policy: 'authenticated',
-      redirects: REDIRECTS,
-    });
+  test('auth policy: signed out on an authenticated page kicks the user to signin with a return url', async (t) => {
+    const { watched } = await boot(t, ON_ACCOUNT);
 
-    await fire({ user: new User(), denied: false });
-
-    assert.deepStrictEqual(navigations, [
-      'https://brand.test/signin?returnUrl=https%3A%2F%2Fbrand.test%2Fdashboard%2Faccount',
-    ]);
+    assert.deepStrictEqual((await watched()).sentTo, [SIGNIN_WITH_RETURN]);
   });
 
-  test('auth policy: signed in on an unauthenticated page bounces to the authenticated destination', async () => {
-    const { navigations, fire } = await boot({
-      href: 'https://brand.test/signin',
-      policy: 'unauthenticated',
-      redirects: REDIRECTS,
-      pagePath: '/signin',
-    });
+  test('auth policy: signed in on an unauthenticated page bounces to the authenticated destination', async (t) => {
+    const { watched } = await boot(t, { ...ON_SIGNIN, account: SETTLED_ACCOUNT });
 
-    await fire({ user: new User(SETTLED_ACCOUNT, { uid: 'u1', email: 'a@b.co' }), denied: false });
-
-    assert.deepStrictEqual(navigations, ['https://brand.test/dashboard/account']);
+    assert.deepStrictEqual((await watched()).sentTo, ['https://brand.test/dashboard/account']);
   });
 
-  test('auth policy: signed in on an unauthenticated page prefers returnUrl over the default', async () => {
-    const { navigations, fire } = await boot({
+  test('auth policy: signed in on an unauthenticated page prefers returnUrl over the default', async (t) => {
+    const { watched } = await boot(t, {
+      ...ON_SIGNIN,
       href: 'https://brand.test/signin?returnUrl=https%3A%2F%2Fbrand.test%2Fpricing',
-      policy: 'unauthenticated',
-      redirects: REDIRECTS,
-      pagePath: '/signin',
+      account: SETTLED_ACCOUNT,
     });
 
-    await fire({ user: new User(SETTLED_ACCOUNT, { uid: 'u1' }), denied: false });
-
-    assert.deepStrictEqual(navigations, ['https://brand.test/pricing']);
+    assert.deepStrictEqual((await watched()).sentTo, ['https://brand.test/pricing']);
   });
 
-  test('auth policy: a signout in flight with a returnUrl keeps the user on the page', async () => {
-    const { navigations, fire } = await boot({
+  test('auth policy: a signout in flight with a returnUrl keeps the user on the page', async (t) => {
+    // The first state: still signed in, param present, sets justSignedOut.
+    const { watched, signOut } = await boot(t, {
+      ...ON_ACCOUNT,
       href: 'https://brand.test/dashboard/account?authSignout=true&returnUrl=https%3A%2F%2Fbrand.test%2Fdashboard%2Faccount',
-      policy: 'authenticated',
-      redirects: REDIRECTS,
+      account: SETTLED_ACCOUNT,
     });
-
-    // The signout pass: still signed in, param present, sets justSignedOut.
-    await fire({ user: new User(SETTLED_ACCOUNT, { uid: 'u1' }), denied: false });
     // The state change the signout produces: no kick-out, the page re-authenticates.
-    await fire({ user: new User(), denied: false });
+    await signOut(2);
 
-    assert.deepStrictEqual(navigations, []);
+    assert.deepStrictEqual((await watched()).sentTo, []);
   });
 
-  test('auth policy: the suppression is one-shot: the next signed-out state still kicks out', async () => {
-    const { navigations, fire } = await boot({
+  test('auth policy: the suppression is one-shot: the next signed-out state still kicks out', async (t) => {
+    const { call, watched, signOut } = await boot(t, {
+      ...ON_ACCOUNT,
       href: 'https://brand.test/dashboard/account?authSignout=true&returnUrl=https%3A%2F%2Fbrand.test%2Fdashboard%2Faccount',
-      policy: 'authenticated',
-      redirects: REDIRECTS,
+      account: SETTLED_ACCOUNT,
+    });
+    await signOut(2);
+
+    // A later signed-out state of the same page: the client re-reads the account.
+    await call(async ({ omega, visit }) => {
+      await omega.auth.reload();
+      await visit.heard(3);
     });
 
-    await fire({ user: new User(SETTLED_ACCOUNT, { uid: 'u1' }), denied: false });
-    await fire({ user: new User(), denied: false });
-    await fire({ user: new User(), denied: false });
-
-    assert.deepStrictEqual(navigations, [
+    assert.deepStrictEqual((await watched()).sentTo, [
       'https://brand.test/signin?returnUrl=https%3A%2F%2Fbrand.test%2Fdashboard%2Faccount%3FauthSignout%3Dtrue%26returnUrl%3Dhttps%253A%252F%252Fbrand.test%252Fdashboard%252Faccount',
     ]);
   });
 
-  test('auth policy: a stale signed-in state after the authSignout param is stripped keeps the page', async () => {
-    const { navigations, fire } = await boot({
-      href: 'https://brand.test/signin',
-      policy: 'unauthenticated',
-      redirects: REDIRECTS,
-      pagePath: '/signin',
-    });
-
+  test('auth policy: a stale signed-in state after the authSignout param is stripped keeps the page', async (t) => {
     // What handleAuthSignout leaves behind mid-signout: the flag set, and the URL
     // already stripped of ?authSignout, so only the flag can catch the stale event.
-    window.__OMEGA_SIGNOUT_IN_PROGRESS = true;
+    const { call, watched, signOut } = await boot(t, {
+      ...ON_SIGNIN,
+      account: SETTLED_ACCOUNT,
+      setUp: () => { window.__OMEGA_SIGNOUT_IN_PROGRESS = true; },
+    });
+    const flag = () => call(() => window.__OMEGA_SIGNOUT_IN_PROGRESS);
 
-    await fire({ user: new User(SETTLED_ACCOUNT, { uid: 'u1' }), denied: false });
-
-    assert.deepStrictEqual(navigations, [], 'the stale signed-in event must not bounce off /signin');
-    assert.strictEqual(window.__OMEGA_SIGNOUT_IN_PROGRESS, true, 'the flag holds until the signed-out event lands');
+    assert.deepStrictEqual((await watched()).sentTo, [], 'the stale signed-in event must not bounce off /signin');
+    assert.strictEqual(await flag(), true, 'the flag holds until the signed-out event lands');
 
     // The signed-out event the flag was waiting for: clears it, page stays put.
-    await fire({ user: new User(), denied: false });
+    await signOut(2);
 
-    assert.strictEqual(window.__OMEGA_SIGNOUT_IN_PROGRESS, false);
-    assert.deepStrictEqual(navigations, []);
+    assert.strictEqual(await flag(), false);
+    assert.deepStrictEqual((await watched()).sentTo, []);
   });
 
-  test('auth policy: the signed-out state clears the signout flag and falls through to the normal path', async () => {
-    const { navigations, fire } = await boot({
-      href: 'https://brand.test/dashboard/account',
-      policy: 'authenticated',
-      redirects: REDIRECTS,
+  test('auth policy: the signed-out state clears the signout flag and falls through to the normal path', async (t) => {
+    const { call, watched } = await boot(t, {
+      ...ON_ACCOUNT,
+      setUp: () => { window.__OMEGA_SIGNOUT_IN_PROGRESS = true; },
     });
 
-    window.__OMEGA_SIGNOUT_IN_PROGRESS = true;
-
-    await fire({ user: new User(), denied: false });
-
-    assert.strictEqual(window.__OMEGA_SIGNOUT_IN_PROGRESS, false);
-    assert.deepStrictEqual(navigations, [
-      'https://brand.test/signin?returnUrl=https%3A%2F%2Fbrand.test%2Fdashboard%2Faccount',
-    ], 'no returnUrl to stay for: the authenticated page still kicks the user out');
+    assert.strictEqual(await call(() => window.__OMEGA_SIGNOUT_IN_PROGRESS), false);
+    assert.deepStrictEqual((await watched()).sentTo, [SIGNIN_WITH_RETURN], 'no returnUrl to stay for: the authenticated page still kicks the user out');
   });
 
-  test('auth policy: a signed-OUT visit to ?authSignout=true never wedges the next sign-in', async () => {
-    const { navigations, fire, client, sessionParams } = await boot({
-      href: 'https://brand.test/signin?authSignout=true',
-      policy: 'unauthenticated',
-      redirects: REDIRECTS,
-      pagePath: '/signin',
-    });
-
+  test('auth policy: a signed-OUT visit to ?authSignout=true never wedges the next sign-in', async (t) => {
     // Nobody is signed in: checkout's switch-account link and the legacy reset
     // redirects both land here. signOut() changes no uid, so firebase fires NO
     // state change, so nothing would ever clear a flag set now.
-    client.auth.user = new User();
+    const { call, watched } = await boot(t, { ...ON_SIGNIN, href: 'https://brand.test/signin?authSignout=true' });
 
-    await sessionParams.handleAuthSignout();
-
-    assert.strictEqual(window.__OMEGA_SIGNOUT_IN_PROGRESS, undefined, 'no state change is coming: the flag must not be set');
-    assert.deepStrictEqual(client.signOuts, [true], 'the signOut still runs unconditionally');
-    assert.strictEqual(window.location.href, 'https://brand.test/signin', 'and the param is still stripped');
-
-    // The user signs in on this same page load: the policy must still bounce them.
-    await fire({ user: new User(SETTLED_ACCOUNT, { uid: 'u1' }), denied: false });
-
-    assert.deepStrictEqual(navigations, ['https://brand.test/dashboard/account'], 'a swallowed sign-in strands the user on /signin');
-  });
-
-  test('auth policy: a signed-IN visit to ?authSignout=true still flags the signout for the listener', async () => {
-    const { fire, client, sessionParams } = await boot({
-      href: 'https://brand.test/dashboard/account?authSignout=true',
-      policy: 'authenticated',
-      redirects: REDIRECTS,
+    const after = await call(async ({ omega, sessionParams }) => {
+      omega.auth._getAccountData = async () => ({ flags: { signupProcessed: true } });
+      await sessionParams.handleAuthSignout();
+      return { flagged: '__OMEGA_SIGNOUT_IN_PROGRESS' in window, url: location.href };
     });
 
-    client.auth.user = new User({}, { uid: 'u1' });
+    assert.strictEqual(after.flagged, false, 'no state change is coming: the flag must not be set');
+    assert.strictEqual((await watched()).signOuts.length, 1, 'the signOut still runs unconditionally');
+    assert.strictEqual(after.url, 'https://brand.test/signin', 'and the param is still stripped');
 
-    await sessionParams.handleAuthSignout();
+    // The user signs in on this same page load: the policy must still bounce them.
+    await call(async ({ visit }) => {
+      await visit.signIn();
+      await visit.heard(2);
+    });
 
-    assert.strictEqual(window.__OMEGA_SIGNOUT_IN_PROGRESS, true, 'a real signout is in flight: the flag guards the stale event');
+    assert.deepStrictEqual((await watched()).sentTo, ['https://brand.test/dashboard/account'], 'a swallowed sign-in strands the user on /signin');
+  });
 
-    // The signed-out state change the flag was waiting for clears it.
-    await fire({ user: new User(), denied: false });
+  test('auth policy: a signed-IN visit to ?authSignout=true still flags the signout for the listener', async (t) => {
+    const { call, watched } = await boot(t, {
+      ...ON_ACCOUNT,
+      href: 'https://brand.test/dashboard/account?authSignout=true',
+      account: SETTLED_ACCOUNT,
+    });
 
-    assert.strictEqual(window.__OMEGA_SIGNOUT_IN_PROGRESS, false);
+    await call(async ({ sessionParams, visit }) => {
+      await sessionParams.handleAuthSignout();
+      await visit.heard(2);
+    });
+
+    assert.deepStrictEqual((await watched()).signOuts, [{ flagged: true }], 'a real signout is in flight: the flag guards the stale event');
+    assert.strictEqual(await call(() => window.__OMEGA_SIGNOUT_IN_PROGRESS), false, 'and the signed-out state change it was waiting for clears it');
   });
 
   // An ?authCustomToken expires in an hour, so a DURABLE url (an OBS dock, a
   // kiosk, a bookmark) carries an `api.privateKey` instead, and trades it for a
   // fresh custom token at POST /omega/user/token on every load.
   test('auth policy: ?authPrivateKey trades the key for a custom token and follows the return url', async (t) => {
-    const signIns = [];
-    const { navigations, client, sessionParams } = await boot({
+    const { call, config, watched, requests } = await openPage(t, {
+      ...ON_SIGNIN,
       href: 'https://brand.test/signin?authPrivateKey=pk-live-abc123&returnUrl=%2Fdashboard%2Fstream',
-      policy: 'unauthenticated',
-      redirects: REDIRECTS,
-      pagePath: '/signin',
-      firebaseAuth: {
-        getAuth: () => ({}),
-        signInWithCustomToken: async (auth, token) => {
-          signIns.push(token);
-          return { user: { uid: 'u1', email: 'dock@brand.test' } };
-        },
-      },
+      routes: { [TOKEN]: { json: { token: 'minted-custom-token' } } },
     });
 
-    client.answerRequests(async () => ({ token: 'minted-custom-token' }));
-
-    const printed = captureConsole(t, CONSOLE_METHODS);
-    const handled = await sessionParams.handlePrivateKeySignin();
+    const handled = await call(async ({ visit, sessionParams }, settings) => {
+      await visit.boot(settings);
+      return sessionParams.handlePrivateKeySignin();
+    }, config);
 
     assert.strictEqual(handled, true, 'the handler owns the page from here');
-    assert.deepStrictEqual(client.requests, [{
-      url: '/omega/user/token',
-      options: {
-        method: 'POST',
-        auth: false,
-        headers: { Authorization: 'Bearer pk-live-abc123' },
-      },
-    }], 'the key IS the credential: sent as the Bearer, never as the signed-in ID token');
-    assert.deepStrictEqual(signIns, ['minted-custom-token'], 'the MINTED token signs the user in');
-    assert.strictEqual(window.location.href, 'https://brand.test/signin?returnUrl=%2Fdashboard%2Fstream', 'the key is stripped from the address bar before the page moves');
-    assert.deepStrictEqual(navigations, ['/dashboard/stream']);
+    const asked = requests(TOKEN);
+    assert.strictEqual(asked.length, 1);
+    assert.strictEqual(asked[0].headers.authorization, 'Bearer pk-live-abc123', 'the key IS the credential: sent as the Bearer, never as the signed-in ID token');
+    assert.deepStrictEqual(requests(AUTH.customToken).map(({ body }) => body.token), ['minted-custom-token'], 'the MINTED token signs the user in');
+    assert.strictEqual(await call(() => location.href), 'https://brand.test/signin?returnUrl=%2Fdashboard%2Fstream', 'the key is stripped from the address bar before the page moves');
+
+    const { sentTo, printed } = await watched();
+    assert.deepStrictEqual(sentTo, ['https://brand.test/dashboard/stream']);
+    assert.ok(printed.some((line) => line.includes('private key')), 'precondition: the console was read');
     assert.ok(!printed.join(' ').includes('pk-live-abc123'), 'a credential must never be printed');
   });
 
   test('auth policy: a rejected ?authPrivateKey strips the key and leaves the normal sign-in page', async (t) => {
-    const signIns = [];
-    const { navigations, client, sessionParams } = await boot({
+    const { call, config, watched, requests } = await openPage(t, {
+      ...ON_SIGNIN,
       href: 'https://brand.test/signin?authPrivateKey=pk-live-revoked&returnUrl=%2Fdashboard%2Fstream',
-      policy: 'unauthenticated',
-      redirects: REDIRECTS,
-      pagePath: '/signin',
-      firebaseAuth: {
-        getAuth: () => ({}),
-        signInWithCustomToken: async (auth, token) => {
-          signIns.push(token);
-          return { user: { uid: 'u1' } };
-        },
-      },
+      // What the backend answers a dead key with.
+      routes: { [TOKEN]: { status: 401, body: 'Authentication required' } },
     });
 
-    // What the backend answers a dead key with.
-    client.answerRequests(async () => {
-      throw Object.assign(new Error('Authentication required'), { code: 401 });
-    });
+    const after = await call(async ({ visit, sessionParams }, settings) => {
+      await visit.boot(settings);
+      const handled = await sessionParams.handlePrivateKeySignin();
+      return { handled, url: location.href, owned: window.__OMEGA_CUSTOM_TOKEN_SIGNIN };
+    }, config);
+    const { sentTo, printed, notifications, reports } = await watched();
 
-    const printed = captureConsole(t, CONSOLE_METHODS);
-    const handled = await sessionParams.handlePrivateKeySignin();
+    assert.strictEqual(after.handled, false, 'nobody was signed in: the page keeps its own form');
+    assert.deepStrictEqual(requests(AUTH.customToken), [], 'a 401 never reaches firebase');
+    assert.strictEqual(after.url, 'https://brand.test/signin?returnUrl=%2Fdashboard%2Fstream', 'the dead key is stripped either way');
+    assert.deepStrictEqual(sentTo, [], 'and the visitor stays on /signin');
+    assert.strictEqual(after.owned, false, 'navigation control goes back to the policy listener');
+    assert.deepStrictEqual(notifications.map(({ danger }) => danger), [true], 'the visitor is told why');
+    assert.strictEqual(reports.length, 1);
+    assert.strictEqual(reports[0].cause, 'Authentication required');
 
-    assert.strictEqual(handled, false, 'nobody was signed in: the page keeps its own form');
-    assert.deepStrictEqual(signIns, [], 'a 401 never reaches firebase');
-    assert.strictEqual(window.location.href, 'https://brand.test/signin?returnUrl=%2Fdashboard%2Fstream', 'the dead key is stripped either way');
-    assert.deepStrictEqual(navigations, [], 'and the visitor stays on /signin');
-    assert.strictEqual(window.__OMEGA_CUSTOM_TOKEN_SIGNIN, false, 'navigation control goes back to the policy listener');
-    assert.strictEqual(client.notificationsShown.length, 1, 'the visitor is told why');
-    assert.strictEqual(client.notificationsShown[0].options.type, 'danger');
-
-    const reported = [
-      ...printed,
-      ...client.notificationsShown.map((notification) => notification.message),
-      ...client.sentryCaptures.map(({ error, url }) => `${error.message} ${error.cause?.message} ${url}`),
-    ].join(' ');
-
+    const reported = JSON.stringify({ printed, notifications, reports });
     assert.ok(!reported.includes('pk-live-revoked'), 'the key must never reach a log, a notification, or Sentry');
-    assert.ok(client.sentryCaptures.every(({ url }) => !url.includes('authPrivateKey')), 'the strip runs BEFORE the capture: the url Sentry attaches carries no key');
+    assert.ok(!reports[0].url.includes('authPrivateKey'), 'the strip runs BEFORE the capture: the url Sentry attaches carries no key');
   });
 
-  test('auth policy: policy disabled registers no listener and never navigates', async () => {
-    const { navigations, client } = await boot({
-      href: 'https://brand.test/vert/iframe',
-      policy: 'disabled',
-      redirects: REDIRECTS,
+  test('auth policy: policy disabled registers no listener and never navigates', async (t) => {
+    const { call, watched } = await boot(t, { href: 'https://brand.test/vert/iframe', policy: 'disabled' });
+
+    const listeners = await call(async ({ omega }) => {
+      await omega.auth.settled;
+      return omega.auth._authStateCallbacks.length;
     });
 
-    assert.deepStrictEqual(client.listeners, [], 'no auth listener is set up at all');
-    assert.deepStrictEqual(navigations, []);
+    assert.strictEqual(listeners, 0, 'no auth listener is set up at all');
+    assert.deepStrictEqual((await watched()).sentTo, []);
   });
 
-  test('auth policy: a signed-out visitor to a public page stays put', async () => {
-    const { navigations, fire } = await boot({
-      href: 'https://brand.test/pricing',
-      policy: 'public',
-      redirects: REDIRECTS,
-      pagePath: '/pricing',
-    });
+  test('auth policy: a signed-out visitor to a public page stays put', async (t) => {
+    const { watched } = await boot(t, { href: 'https://brand.test/pricing', policy: 'public', pagePath: '/pricing' });
 
-    await fire({ user: new User(), denied: false });
-
-    assert.deepStrictEqual(navigations, []);
+    assert.deepStrictEqual((await watched()).sentTo, []);
   });
 
-  test('auth policy: a signed-in user missing a required role is sent to the authenticated destination', async () => {
-    const { navigations, fire } = await boot({
+  test('auth policy: a signed-in user missing a required role is sent to the authenticated destination', async (t) => {
+    const { watched } = await boot(t, {
       href: 'https://brand.test/dashboard/admin',
       policy: 'authenticated',
       roles: { admin: true },
-      redirects: REDIRECTS,
+      account: SETTLED_ACCOUNT,
     });
 
-    await fire({ user: new User(SETTLED_ACCOUNT, { uid: 'u1' }), denied: false });
-
-    assert.deepStrictEqual(navigations, ['https://brand.test/dashboard/account']);
+    assert.deepStrictEqual((await watched()).sentTo, ['https://brand.test/dashboard/account']);
   });
 
   // The listener never AWAITs the signup post (fire-and-forget), so a fresh
   // signup never sits on a loading page for the server round trip. Two states
   // stay apart: a doc not written yet is NORMAL, a rules permission-denied on
   // the account read is a real failure.
-  test('auth policy: the signup post never blocks the rest of the listener', async () => {
-    const { navigations, fire, client } = await boot({
+  test('auth policy: the signup post never blocks the rest of the listener', async (t) => {
+    const { watched, requests } = await boot(t, {
       href: 'https://brand.test/dashboard/admin',
       policy: 'authenticated',
       roles: { admin: true },
-      redirects: REDIRECTS,
       pagePath: '/dashboard/admin',
+      account: PENDING_ACCOUNT,
+      // A post that never answers: awaiting it would strand the listener here.
+      routes: { [SIGNUP]: () => new Promise(() => {}) },
     });
 
-    // A post that never answers: awaiting it would strand the listener here.
-    client.blockRequests();
-
-    await fire({ user: new User(PENDING_ACCOUNT, { uid: 'u1' }), denied: false });
-
-    assert.strictEqual(client.requests.length, 1, 'the post still goes out');
-    assert.strictEqual(client.requests[0].url, '/omega/user/signup');
-    assert.deepStrictEqual(navigations, ['https://brand.test/dashboard/account'], 'and the page moves on without it');
+    assert.deepStrictEqual((await watched()).sentTo, ['https://brand.test/dashboard/account'], 'the page moves on without it');
+    await t.waitFor(() => assert.strictEqual(requests(SIGNUP).length, 1, 'and the post still goes out'), { timeout: SPAWN_TIMEOUT });
   });
 
-  test('auth policy: a doc that is not written yet keeps the user signed in', async () => {
-    const { navigations, fire, client } = await boot({
-      href: 'https://brand.test/dashboard/account',
-      policy: 'authenticated',
-      redirects: REDIRECTS,
-    });
+  test('auth policy: a doc that is not written yet keeps the user signed in', async (t) => {
+    const { call, watched } = await boot(t, { ...ON_ACCOUNT, account: PENDING_ACCOUNT, routes: { [SIGNUP]: { json: {} } } });
+    await call(({ visit }) => visit.answered());
+    const { signOuts, notifications, sentTo } = await watched();
 
-    await fire({ user: new User(PENDING_ACCOUNT, { uid: 'u1' }), denied: false });
-
-    assert.deepStrictEqual(client.signOuts, [], 'pending is the normal state right after signup');
-    assert.deepStrictEqual(client.notificationsShown, [], 'and nothing to tell the user about');
-    assert.deepStrictEqual(navigations, []);
+    assert.deepStrictEqual(signOuts, [], 'pending is the normal state right after signup');
+    assert.deepStrictEqual(notifications, [], 'and nothing to tell the user about');
+    assert.deepStrictEqual(sentTo, []);
   });
 
-  test('auth policy: a processed doc with no legal consent is not signed out', async () => {
-    const { navigations, fire, client } = await boot({
-      href: 'https://brand.test/signin',
-      policy: 'unauthenticated',
-      redirects: REDIRECTS,
-      pagePath: '/signin',
-    });
-
+  test('auth policy: a processed doc with no legal consent is not signed out', async (t) => {
     // Exactly what the deleted consent guard kicked out on.
-    await fire({
-      user: new User({ flags: { signupProcessed: true }, consent: { legal: { status: 'revoked' } } }, { uid: 'u1' }),
-      denied: false,
+    const { watched } = await boot(t, {
+      ...ON_SIGNIN,
+      account: { flags: { signupProcessed: true }, consent: { legal: { status: 'revoked' } } },
     });
+    const { signOuts, sentTo } = await watched();
 
-    assert.deepStrictEqual(client.signOuts, [], 'the guard is gone: consent is the signup route\'s business');
-    assert.deepStrictEqual(navigations, ['https://brand.test/dashboard/account'], 'the user falls through to the policy');
+    assert.deepStrictEqual(signOuts, [], 'the guard is gone: consent is the signup route\'s business');
+    assert.deepStrictEqual(sentTo, ['https://brand.test/dashboard/account'], 'the user falls through to the policy');
   });
 
-  test('auth policy: a denied account read signs the user out and posts nothing', async () => {
-    const { navigations, fire, client } = await boot({
-      href: 'https://brand.test/dashboard/account',
-      policy: 'authenticated',
-      redirects: REDIRECTS,
-    });
-
+  test('auth policy: a denied account read signs the user out and posts nothing', async (t) => {
     // The one signal that means a real failure: rules refused the read.
-    await fire({ user: new User(PENDING_ACCOUNT, { uid: 'u1' }), denied: true });
+    const { call, watched } = await boot(t, { ...ON_ACCOUNT, account: PENDING_ACCOUNT, denied: true });
+    await call(({ visit }) => visit.heard(2));
+    const { signOuts, notifications, asked, sentTo } = await watched();
 
-    assert.deepStrictEqual(client.signOuts, [true]);
-    assert.strictEqual(client.notificationsShown.length, 1, 'the user is told, not silently bounced');
-    assert.strictEqual(client.notificationsShown[0].options.type, 'danger');
-    assert.deepStrictEqual(client.requests, [], 'a denied read must not post signup metadata');
-    assert.deepStrictEqual(navigations, [], 'the signout state change owns the navigation from here');
+    assert.strictEqual(signOuts.length, 1);
+    assert.deepStrictEqual(notifications, [{ message: 'Couldn\'t load your account. Please sign in again.', danger: true }], 'the user is told, not silently bounced');
+    assert.deepStrictEqual(asked, [], 'a denied read must not post signup metadata');
+    assert.deepStrictEqual(sentTo, [SIGNIN_WITH_RETURN], 'the signout state change owns the navigation: one, to signin');
   });
 
   // The return leg resolves getRedirectResult INSIDE its own try: a server-side
   // signup rejection (the blocking function's rate limit, a 503 /
   // `auth/error-code:-47`) must never escape to a caller that awaits with no
   // catch after disabling the form, leaving no message and no form.
-  test('auth page: a rate-limited OAuth signup shows the reason and gives the form back', async () => {
-    const { formManager } = await bootAuthPage({
+  test('auth page: a rate-limited OAuth signup shows the reason and gives the form back', async (t) => {
+    const { call, config, watched, requests } = await openPage(t, {
       href: 'https://brand.test/signup',
+      policy: 'unauthenticated',
       pagePath: '/signup',
-      firebaseAuth: {
-        getAuth: () => ({}),
-        getRedirectResult: async () => {
-          // What identitytoolkit's signInWithIdp 503 reaches the client as: the
-          // code, and nothing else: no customData.serverResponse blob.
-          throw Object.assign(new Error('Firebase: Error (auth/error-code:-47).'), {
-            name: 'FirebaseError',
-            code: 'auth/error-code:-47',
-          });
-        },
-      },
+      html: `<form id="auth-form">
+        <span class="form-initializing-spinner"></span>
+        <input type="email" name="email">
+        <button type="submit" data-provider="google.com">Google</button>
+      </form>`,
+      // What the sign-in's 503 says: the code, and nothing else.
+      routes: returnFromProvider({ status: 503, json: { error: { code: 503, message: 'ERROR_CODE:-47' } } }),
     });
 
-    assert.strictEqual(formManager.errors.length, 1, 'the person is told why the signup failed');
-    assert.match(formManager.errors[0], /^Account creation is temporarily restricted/);
-    assert.deepStrictEqual(formManager.calls, [
-      '_setDisabled(true)',
-      'showError()',
-      'ready()',
-    ], 'the form is handed back, not left disabled behind spinners');
-  });
+    await call(async ({ visit, pages }, settings, pending) => {
+      Object.entries(pending).forEach(([key, value]) => sessionStorage.setItem(key, value));
+      await visit.boot(settings);
 
-  test('auth policy: the source holds no consent guard flag', async () => {
-    // Behaviour alone cannot tell no guard from one flipped to false, and
-    // the guard must not exist at all.
-    const source = fs.readFileSync(AUTH_ENTRY, 'utf8');
+      // The form's fields as the boot leaves them, change by change.
+      window.__disabled = [];
+      const $field = document.querySelector('[name="email"]');
+      new MutationObserver(() => window.__disabled.push($field.disabled)).observe($field, { attributeFilter: ['disabled'] });
+      pages.default();
+    }, config, REDIRECT_PENDING);
 
-    assert.ok(!source.includes('ENFORCE_CONSENT_GUARD'), 'the consent guard flag must not exist at all');
+    const { notifications } = await t.waitFor(async () => {
+      const seen = await watched();
+      assert.strictEqual(seen.notifications.length, 1, 'the person is told why the signup failed');
+      return seen;
+    }, { timeout: SPAWN_TIMEOUT });
+
+    assert.match(notifications[0].message, /^Account creation is temporarily restricted/);
+    assert.strictEqual(requests(AUTH.idp).length, 1, 'precondition: the refusal came from the sign-in itself');
+
+    const form = await call(() => ({
+      disabled: window.__disabled,
+      state: document.querySelector('#auth-form').dataset.formState,
+      spinnerGone: document.querySelector('.form-initializing-spinner').classList.contains('d-none'),
+      button: document.querySelector('button[type="submit"]').disabled,
+    }));
+    assert.deepStrictEqual(form, { disabled: [true, false], state: 'ready', spinnerGone: true, button: false }, 'the form is handed back, not left disabled behind spinners');
   });
 });

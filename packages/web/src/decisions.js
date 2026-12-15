@@ -1,20 +1,12 @@
 /**
- * The LIVE decisions of a build (#200 Lane B). Two config-time scans do not
- * describe the config — they describe the CONTENT, and content changes while
- * the dev server runs:
- *   - which URLs the consumer's own pages claim (a framework default page at
- *     the same permalink steps aside), and
- *   - which collections the brand has real files in (the first real post ends
- *     that collection's sample corpus).
- * Baking either into the Eleventy config would put every page edit on the
- * config-reset lane, which is exactly what the incremental rebuild contract
- * forbids. So both are RESCAN captures (@omega.js/devkit/reads): the scan registers the
- * dirs it read, the dev loop re-runs just that scan when one changes, and the
- * render asks THIS object for the answer at data time.
+ * The LIVE decisions of a build: which URLs the consumer's own pages claim, and
+ * which collections the brand has real files in. Both describe CONTENT, which
+ * changes while the dev server runs, so baking either into the Eleventy config
+ * would put every page edit on the config-reset lane. They are RESCAN captures
+ * (@omega.js/devkit/reads) instead, and the render asks THIS object at data time.
  *
- * It also owns the permalink-collision diagnostic, because the collision is a
- * fact of the same scan: two files shipping one URL is loud in dev (re-emitted
- * on every rescan while it lasts) and fatal in a production build.
+ * The permalink-collision diagnostic is a fact of the same scan: loud in dev,
+ * fatal in a production build.
  */
 const path = require('node:path');
 const Logger = require('@omega.js/devkit/logger');
@@ -32,7 +24,7 @@ const logger = new Logger('decisions');
  * @param {object} options
  * @param {string} options.consumerDir - the Eleventy input dir
  * @param {string[]} options.collectionDirs - the sample-content collections ('_posts', …)
- * @param {string} [options.environment] - the build's environment (#717, read through the one surface) — production makes a collision fatal
+ * @param {object} [options.env] - the environment object of the build (default: process.env); production makes a collision fatal
  * @param {function} [options.log] - diagnostic sink (default: the web logger)
  * @returns {object} the live decisions
  */
@@ -78,7 +70,7 @@ function createDecisions(options) {
     // A shipped site cannot have two files at one URL — one of them silently
     // wins and the other is simply gone. Dev says it loudly and keeps serving;
     // a production build stops.
-    if (isProduction()) throw new Error(messages.join('\n'));
+    if (isProduction({ env: options.env })) throw new Error(messages.join('\n'));
     messages.forEach((message) => log(message));
   }
 

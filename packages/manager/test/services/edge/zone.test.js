@@ -5,7 +5,7 @@
  * no-op, and the dry-run guarantee).
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, applyEnv, captureConsole, escapeRegex } = require('@omega.js/devkit/test');
+const { describe, test, applyEnv, captureConsole, escapeRegex } = require('@omega.js/devkit/test');
 const { setTimeout: delay } = require('node:timers/promises');
 
 // The machine registry is per-machine state: this file's fixtures write into a
@@ -21,7 +21,7 @@ const {
 } = require('../../lib/edge-fixture.js');
 
 // Tests must never see a real token from the shell environment
-after(applyEnv({ CLOUDFLARE_TOKEN: undefined, SENDGRID_API_KEY: undefined }));
+applyEnv({ CLOUDFLARE_TOKEN: undefined, SENDGRID_API_KEY: undefined });
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -318,12 +318,10 @@ describe('edge', () => {
     assert.strictEqual(full.filter((r) => r.type === 'TXT' && r.name === DOMAIN).length, 2);
   });
 
-  // SendGrid rewrites every transactional link through `emailurl.<domain>`
-  // and serves NO certificate for it, so the record has to ride Cloudflare's
-  // proxy for the click to land on HTTPS. But SendGrid VALIDATES the branding by
-  // resolving that name as a CNAME to sendgrid.net, and a proxied record answers
-  // with the edge's addresses instead — so flipping the proxy on first locks the
-  // branding out of ever validating. The live answer decides, per run.
+  // SendGrid serves NO certificate for `emailurl.<domain>`, so the record rides
+  // Cloudflare's proxy for a click to land on HTTPS. But SendGrid VALIDATES it as
+  // a CNAME to sendgrid.net, which a proxied record never answers, so the proxy
+  // goes on only after.
   test('dns helpers: the branded link host is proxied only once SendGrid validates it', () => {
     const dnsConfig = (linkBrandingValid) => ({
       sendgrid: { id: '123', whitelabel: 'wl001', ...(linkBrandingValid === undefined ? {} : { linkBrandingValid }) },
@@ -792,11 +790,9 @@ describe('edge', () => {
     assert.deepStrictEqual(config.edge.providers.cloudflare.cacheRules.map((rule) => rule.name), ['Only Mine']);
   });
 
-  // 0 is a real TTL, not "unset". `browserTtl: 0` is a brand saying "hold
-  // nothing in the browser" (Cloudflare writes `max-age=0`), and a `||` default
-  // silently turned that into 14400. The manager sends the TTLs the brand
-  // declared and lets Cloudflare judge them — an edge bypass is its own MODE in
-  // Cloudflare's grammar, never a value this module substitutes.
+  // 0 is a real TTL, not "unset": `browserTtl: 0` is a brand saying "hold nothing
+  // in the browser", which a `||` default would silently replace. The manager
+  // sends the TTLs the brand declared and lets Cloudflare judge them.
   test('cache-rules: a declared TTL of 0 is honored, never replaced by the default', async () => {
     const ensureCacheRules = require('../../../src/services/edge/ensure/cache-rules.js');
     const { config } = loadBrand(makeBrandRoot(`{

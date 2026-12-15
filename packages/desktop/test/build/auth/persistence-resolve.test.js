@@ -5,7 +5,7 @@
 
 const path = require('path');
 const assert = require('node:assert/strict');
-const { describe, test, withEnv, captureConsole } = require('@omega.js/desktop/test');
+const { describe, test, ownEnv, captureConsole } = require('@omega.js/desktop/test');
 
 const authPersistence = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'auth-persistence.js'));
 
@@ -67,18 +67,17 @@ describe('auth-persistence resolve(): the production default, and the test-mode 
       // The app under test is the consumer's PRODUCTION bundle, so its config carries
       // `production`; the runner spawned it with the one input, which main.js leaves
       // alone, so the real isTesting() answers the lane, not the bake.
-      await withEnv({ [ENVIRONMENT_VAR]: 'testing' }, async () => {
-        const omega = {
-          config:    { environment: 'production', omega: { authPersistence: 'safeStorage' } },
-          isTesting,
-        };
-        assert.strictEqual(omega.isTesting(), true);
+      const env = ownEnv({ [ENVIRONMENT_VAR]: 'testing' });
+      const omega = {
+        config: { environment: 'production', omega: { authPersistence: 'safeStorage' } },
+        isTesting() { return isTesting.call(this, { env }); },
+      };
+      assert.strictEqual(omega.isTesting(), true);
 
-        const active = await authPersistence.resolve(omega);
-        assert.strictEqual(active, null);
-        assert.strictEqual(vault.calls.available, 0);
-        assert.match(lines.join('\n'), /auth persistence: none \(test mode\)/);
-      });
+      const active = await authPersistence.resolve(omega);
+      assert.strictEqual(active, null);
+      assert.strictEqual(vault.calls.available, 0);
+      assert.match(lines.join('\n'), /auth persistence: none \(test mode\)/);
     } finally {
       vault.restore();
       authPersistence._active = null;

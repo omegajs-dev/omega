@@ -21,18 +21,10 @@ const { rasterizeBrandmark } = require('@omega.js/devkit/brand-image-raster');
 const BRANDMARK_SLOT = 'app';
 const BRANDMARK_ICON_SIZE = 1024;
 
-// Slot defs: per platform, a list of { slot, file, outFile, retina } entries.
-//   slot    = key under resolved[platform] (e.g. 'app' → resolved.mac.app)
-//   file    = INPUT filename — what consumers ship in config/icons/<platform>/ (or global/)
-//   outFile = OUTPUT filename written into dist/config/icons/<platform>/.
-//             Defaults to `file`. Diverges only when the on-disk runtime name
-//             carries magic meaning (e.g. macOS tray icons must end in
-//             `Template.png` for the OS to auto-invert them in dark mode —
-//             @omega.js/desktop owns that detail so consumers can just call it `tray.png`).
-//   retina  = if set, the SOURCE file is treated as @2x (native). @omega.js/desktop downscales it
-//             to produce the @1x sibling. Both files are written into dist/.
-// The platform keys are OMEGA's vocabulary (#867): `mac`, never `macos`, both
-// as the consumer's `config/icons/<platform>/` dir and as the dist output dir.
+// `slot` is the key under resolved[platform], `file` the name a consumer ships. `outFile`
+// differs only where the on-disk name carries magic: macOS inverts a tray icon in dark mode
+// only when its name ends in `Template.png`. `retina` means the source is the @2x, and the
+// @1x is downscaled from it. The platform key is `mac`, never `macos`.
 const SLOTS = {
   mac: [
     { slot: 'app',   file: 'icon.png' },

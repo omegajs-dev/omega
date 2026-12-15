@@ -15,17 +15,11 @@ const {
 } = require('../../utils/compile-rules');
 
 /**
- * The brand's `firestore.rules` is SOURCE, not a managed block
- * ([#255](https://github.com/Omega-JS-Stack/omega/issues/255)): setup seeds it
- * once and migrates an older one ONCE — a legacy marker-block file, or a v2
- * hook-era file whose retired hooks merge-by-match replaced
- * ([#353](https://github.com/Omega-JS-Stack/omega/issues/353)). The deployed
- * artifact is `dist/firestore.rules`, compiled by every stage.
- *
- * ONCE, but never behind a brand's back: while firebase.json still names the
- * brand's own file, that brand deploys the legacy posture deliberately and the
- * check DEFERS rather than rewriting the source under it
- * ([#522](https://github.com/Omega-JS-Stack/omega/issues/522)).
+ * The brand's `firestore.rules` is SOURCE, not a managed block: seeded once, and
+ * an older shape migrated once. The deployed artifact is `dist/firestore.rules`,
+ * compiled by every stage. While firebase.json still names the brand's own file,
+ * that brand deploys the legacy posture deliberately, so the check DEFERS rather
+ * than rewrite the source under it.
  */
 class FirestoreRulesFileTest extends BaseTest {
   getName() {

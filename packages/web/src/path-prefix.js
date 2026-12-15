@@ -1,28 +1,13 @@
 /**
- * Base-path support (#355) — the build-time half of serving a site under a URL
- * PATH instead of a domain root (`https://<user>.github.io/<repo>/`, the
- * GitHub Pages project-site case). Every URL the build writes is root-relative,
- * so a site mounted under a path asks the DOMAIN root for its assets and 404s.
+ * Base-path support: the build-time half of serving a site under a URL PATH
+ * instead of a domain root (docs/web/index.md § Key contracts). The base path is
+ * a PUBLISHER input, `OMEGA_PATH_PREFIX`, never an end-user one.
  *
- * The base path is a PUBLISHER input, never an end-user one: whatever machinery
- * publishes the site knows its mount point (workkit's publish reads it off the
- * Pages API) and exports `OMEGA_PATH_PREFIX` around `omega build`. Hosts that
- * serve at the domain root (Netlify, Vercel, a custom domain) pass nothing.
- *
- * Three emit lanes carry it, one mechanism each:
- *   HTML - the `omega-path-prefix` Eleventy transform (src/engine.js), which
- *          rewrites the URL attributes of a rendered page and stamps the value
- *          on <html> for the browser half. The asset MANIFEST stays
- *          root-relative on purpose: it is an internal index, and the transform
- *          is the ONE place its URLs become markup — prefixing both would
- *          mount them twice.
- *   CSS  - the emit step in src/assets.js (theme sheets carry
- *          `url(/assets/fonts/…)`, which no HTML pass can reach).
- *   JS   - core/js/libs/path-prefix.js, the browser helper that reads the
- *          stamp; nothing is baked into a bundle.
- *
- * An unset (or `/`) prefix is a no-op everywhere — the transform is not even
- * registered — so today's output is unchanged byte for byte.
+ * Three emit lanes carry it: the HTML transform (src/engine.js), the css emit
+ * step (src/assets.js), and the browser helper core/js/libs/path-prefix.js, which
+ * reads the stamp on <html>. The asset MANIFEST stays root-relative: the HTML
+ * transform is the ONE place its URLs become markup, and prefixing both would
+ * mount them twice.
  */
 
 const { mapSrcset } = require('./srcset.js');

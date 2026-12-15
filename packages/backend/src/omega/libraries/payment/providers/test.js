@@ -14,19 +14,14 @@ const Test = {
   },
 
   /**
-   * Fetch resource — the test provider IS its own API
+   * Fetch resource: the test provider IS its own API
    *
-   * The one library that may read the event body ([../fetch-failure.js](../fetch-failure.js)):
-   * there is no test provider out there to ask, so its "API records" are the
-   * emulator's own payments-orders plus the body the event carried. A REAL
-   * provider never reads it — that is the trust rule this seam enforces
-   * ([#506](https://github.com/Omega-JS-Stack/omega/issues/506)) — and the route
-   * refuses `provider=test` in production, so nothing outside a test run reaches here.
+   * The one library that may read the event body as an answer: there is no test
+   * provider to ask, and the webhook route refuses `provider=test` in production.
+   * A REAL provider never does ([../fetch-failure.js](../fetch-failure.js)).
    *
-   * When the requested resourceType doesn't match the event's own resource (e.g.,
-   * requesting a subscription but the event carries an invoice from
-   * invoice.payment_failed), look up the existing resource from Firestore instead
-   * of returning mismatched data.
+   * An event whose own resource is another type (an invoice when a subscription is
+   * asked for) is answered from Firestore, never with mismatched data.
    */
   async fetchResource(resourceType, resourceId, context) {
     const eventResource = this.extractResource(context?.raw) || {};

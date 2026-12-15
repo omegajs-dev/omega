@@ -19,6 +19,7 @@ const { decideEmulatorAdoption, readHubLocatorProjectId } = require('../utils/em
 const EmulatorCommand = require('./emulator');
 const { isCustomProject, refuseWhenToolsMissing } = require('../utils/project-type');
 const { PACKAGE_ROOT } = require('../../utils/package-root.js');
+const { envReader } = require('../../omega/libraries/env.js');
 
 const stackMethods = {
   /**
@@ -49,9 +50,9 @@ const stackMethods = {
     // the running emulator watches it and matches its own `process.env` within ~50ms,
     // so this command is the one writer of the live mode.
     {
-      const envSubset = captureSyncedEnv(process.env);
+      const envSubset = captureSyncedEnv({ env: this.env });
       writeTestMode(projectDir, envSubset);
-      const extended = !!process.env.TEST_EXTENDED_MODE;
+      const extended = !!this.env.TEST_EXTENDED_MODE;
       this.log(chalk.gray(`  Test mode: ${extended ? 'extended (real external APIs)' : 'normal (external APIs skipped)'}`));
     }
 
@@ -95,7 +96,7 @@ const stackMethods = {
       apiUrl: `http://127.0.0.1:${emulatorPorts.hosting}`,
       projectDir,
       emulatorPorts,
-      custom: isCustomProject(projectDir),
+      custom: isCustomProject(projectDir, { env: this.env }),
     };
 
     const stack = await this.upStack(testConfig, publishedPorts, run);
@@ -109,8 +110,9 @@ const stackMethods = {
       throw error;
     }
 
-    // firebase-admin and the runner host in this process read the stack's hosts from its env
     const env = runEnv(stack.config, lane.env);
+    Object.assign(this.env, env);
+    // firebase-admin and a brand's `test/_init.js` run in this process and read the stack's hosts from `process.env` alone
     Object.assign(process.env, env);
     return {
       runs: planned,
@@ -186,7 +188,7 @@ const stackMethods = {
   openLane(name) {
     // A declared lane's gate module is the framework's own (test-lanes.js), so a load that throws is a bug
     const laneModule = require(path.join(__dirname, 'test-lanes', `${name}.js`));
-    const decision = laneModule.resolveGate({ env: laneModule.env, hasStripeCli: !!laneModule.findStripeCli() });
+    const decision = laneModule.resolveGate({ env: envReader({ env: this.env }), hasStripeCli: !!laneModule.findStripeCli({ env: this.env }) });
 
     if (!decision.ok) {
       this.log(laneModule.skipLine(decision.reason));
@@ -216,7 +218,7 @@ const stackMethods = {
     }
 
     const { laneModule, decision } = this.lane;
-    const stripePath = laneModule.findStripeCli();
+    const stripePath = laneModule.findStripeCli({ env: this.env });
 
     const { fixtures, unsupported } = laneModule.planFixtures(
       testConfig.payment?.products,
@@ -240,6 +242,7 @@ const stackMethods = {
       apiKey: decision.key,
       forwardUrl: laneModule.forwardUrl({ hostingPort: emulatorPorts.hosting, webhookKey: testConfig.webhookKey }),
       log: (line) => this.log(chalk.gray(`  [Stripe] ${line}`)),
+      env: this.env,
     });
 
     this.log(chalk.gray(`  [${laneModule.LANE}] forwarding real test-mode webhooks to localhost:${emulatorPorts.hosting}\n`));
@@ -260,7 +263,7 @@ const stackMethods = {
     const { hasOmegaConfig, loadConfig, loadEnv, resolvedBrandHost } = require('@omega.js/config');
 
     // Load the .env cascade first so env vars are available
-    loadEnv(functionsDir);
+    loadEnv(functionsDir, { env: this.env });
 
     // Load config/omega.json5, resolved: the loader walks up to the brand
     // layer from the functions dir in a brand monorepo
@@ -271,15 +274,15 @@ const stackMethods = {
 
     let config;
     try {
-      config = loadConfig(functionsDir, 'backend').config;
+      config = loadConfig(functionsDir, 'backend', { env: this.env }).config;
     } catch (error) {
       this.logError(`Error: Could not load config/omega.json5: ${error.message}`);
       return null;
     }
 
     // Derive computed values (not in config file)
-    const adminKey = argv.key || process.env.OMEGA_ADMIN_KEY;
-    const webhookKey = argv.webhookKey || process.env.OMEGA_WEBHOOK_KEY;
+    const adminKey = argv.key || this.env.OMEGA_ADMIN_KEY;
+    const webhookKey = argv.webhookKey || this.env.OMEGA_WEBHOOK_KEY;
     // The persona domain is the brand's HOST: one derivation, shared with the
     // seeder and the dev palette.
     const domain = resolvedBrandHost(config);
@@ -405,7 +408,7 @@ const stackMethods = {
    *   config on the ports the boot took, and the teardown, told whether a stop ended the run; 1 when the stack never came up.
    */
   async bootEmulator(config, { stop, handOver = () => {} } = {}) {
-    if (refuseWhenToolsMissing(this.main.firebaseProjectPath, 'test', ['java', 'firebase'])) {
+    if (refuseWhenToolsMissing(this.main.firebaseProjectPath, 'test', ['java', 'firebase'], { env: this.env })) {
       return { exitCode: 1 };
     }
 

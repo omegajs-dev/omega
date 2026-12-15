@@ -10,7 +10,10 @@
  * The route cases carry an unknown provider, so past the guard the 400 reads "Unknown
  * provider". Each provider case stubs the SDK/HTTP seam alone.
  */
-const { buildUser, callHandler, PRODUCTION_ENVIRONMENT } = require('../../../lib/_route-harness.js');
+const { buildUser, callHandler } = require('../../../lib/_route-harness.js');
+const { productionEnv } = require('../../../lib/_signal-env.js');
+const { omegaOn } = require('../../../lib/_staged-omega.js');
+const { ownContext } = require('../../../lib/_own-omega.js');
 
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../../dist/omega/routes/payments/cancel/post.js'));
@@ -25,7 +28,7 @@ const chargebeeCancel = require('../../../../dist/omega/routes/payments/cancel/p
 const paypalCancel = require('../../../../dist/omega/routes/payments/cancel/providers/paypal.js');
 const testCancel = require('../../../../dist/omega/routes/payments/cancel/providers/test.js');
 const assert = require('node:assert/strict');
-const { describe, test, emulator, withEnv } = require('@omega.js/backend/test');
+const { describe, test, emulator } = require('@omega.js/backend/test');
 
 const DAY = 24 * 60 * 60;
 
@@ -77,7 +80,7 @@ function cancel(omega, user) {
 // every caller may bypass them by design, so a testing-run assertion would
 // prove nothing (the reasoning skip-guards.test.js sets out in full).
 function cancelInProduction(omega, user) {
-  return withEnv(PRODUCTION_ENVIRONMENT, () => cancel(omega, user));
+  return cancel(omegaOn(omega, productionEnv()), user);
 }
 
 // The subscription shapes the pipeline writes, as the classifier sees them.
@@ -105,19 +108,6 @@ function subscriptionInState(trialing) {
   };
 }
 
-// A ctx that records the log line, which is how each provider names the cancel
-// it performed. Everything else the providers touch is the REAL ctx — the
-// recorder delegates to it (rather than copying it, which would drop every
-// method the providers call, `isProduction()` and `omega` among them).
-function recordingCtx(ctx) {
-  const logs = [];
-  const recorder = Object.create(ctx);
-
-  recorder.log = (message) => logs.push(message);
-
-  return { ctx: recorder, logs };
-}
-
 /** Run fn with a library method replaced by a stand-in, restored afterwards. */
 async function withStub(library, method, replacement, fn) {
   const real = library[method];
@@ -131,18 +121,18 @@ async function withStub(library, method, replacement, fn) {
   }
 }
 
-/** Cancel through a provider, in the trialing or the paid state. */
-async function cancelVia(provider, { trialing, ctx }) {
-  const recorder = recordingCtx(ctx);
+/** Cancel through a provider, in the trialing or the paid state; answers its log lines, where each names the cancel it performed. */
+async function cancelVia(provider, { trialing, omega }) {
+  const { ctx, logs } = ownContext(omega);
 
   await provider.cancelAtPeriodEnd({
     resourceId: 'sub_test_immediacy',
     uid: '_test-cancel-immediacy',
     subscription: subscriptionInState(trialing),
-    ctx: recorder.ctx,
+    ctx,
   });
 
-  return recorder.logs;
+  return logs;
 }
 
 describe('Payment cancel endpoint: a trial cancels immediately', () => {
@@ -238,7 +228,7 @@ describe('Payment cancel endpoint: a trial cancels immediately', () => {
 
   // ─── the providers ───
   test('stripe-cancels-a-trial-now-and-a-paid-subscription-at-period-end', async () => {
-    const { ctx } = await emulator();
+    const { omega } = await emulator();
     const calls = [];
     const sdk = {
       subscriptions: {
@@ -247,13 +237,13 @@ describe('Payment cancel endpoint: a trial cancels immediately', () => {
       },
     };
 
-    const trialLogs = await withStub(StripeLib, 'init', () => sdk, () => cancelVia(stripeCancel, { trialing: true, ctx }));
+    const trialLogs = await withStub(StripeLib, 'init', () => sdk, () => cancelVia(stripeCancel, { trialing: true, omega }));
 
     assert.deepStrictEqual(calls, [{ verb: 'cancel', id: 'sub_test_immediacy' }], 'A trial must reach subscriptions.cancel; cancel_at_period_end would serve the trial out');
     assert.match(trialLogs.join('\n'), /immediate \(trialing\)/, 'and the log names the cancel it performed');
 
     calls.length = 0;
-    const paidLogs = await withStub(StripeLib, 'init', () => sdk, () => cancelVia(stripeCancel, { trialing: false, ctx }));
+    const paidLogs = await withStub(StripeLib, 'init', () => sdk, () => cancelVia(stripeCancel, { trialing: false, omega }));
 
     assert.strictEqual(calls.length, 1, 'A paid cancel is one call too');
     assert.strictEqual(calls[0].verb, 'update', 'A paid subscription is scheduled, never cancelled outright');
@@ -262,12 +252,12 @@ describe('Payment cancel endpoint: a trial cancels immediately', () => {
   });
 
   test('chargebee-cancels-a-trial-immediately-and-a-paid-subscription-at-end-of-term', async () => {
-    const { ctx } = await emulator();
+    const { omega } = await emulator();
     const calls = [];
     const request = async (path, options) => { calls.push({ path, options }); return {}; };
 
     const trialLogs = await withStub(ChargebeeLib, 'init', () => ({}), () => (
-      withStub(ChargebeeLib, 'request', request, () => cancelVia(chargebeeCancel, { trialing: true, ctx }))
+      withStub(ChargebeeLib, 'request', request, () => cancelVia(chargebeeCancel, { trialing: true, omega }))
     ));
 
     assert.strictEqual(calls.length, 1, 'One cancel call');
@@ -277,7 +267,7 @@ describe('Payment cancel endpoint: a trial cancels immediately', () => {
 
     calls.length = 0;
     const paidLogs = await withStub(ChargebeeLib, 'init', () => ({}), () => (
-      withStub(ChargebeeLib, 'request', request, () => cancelVia(chargebeeCancel, { trialing: false, ctx }))
+      withStub(ChargebeeLib, 'request', request, () => cancelVia(chargebeeCancel, { trialing: false, omega }))
     ));
 
     assert.strictEqual(calls[0].options.body.cancel_option, 'end_of_term', 'A paid subscription runs to the end of its term');
@@ -285,7 +275,7 @@ describe('Payment cancel endpoint: a trial cancels immediately', () => {
   });
 
   test('paypal-cancels-through-the-one-endpoint-and-names-the-trial', async () => {
-    const { ctx } = await emulator();
+    const { omega } = await emulator();
     // PayPal exposes no second cancel mode, so the CALL is the same one in
     // both states; what differs is the reason it carries and the log it
     // writes. The immediacy itself lives in the unified transform, pinned in
@@ -293,7 +283,7 @@ describe('Payment cancel endpoint: a trial cancels immediately', () => {
     const calls = [];
     const request = async (path, options) => { calls.push({ path, body: JSON.parse(options.body) }); return {}; };
 
-    const trialLogs = await withStub(PayPalLib, 'request', request, () => cancelVia(paypalCancel, { trialing: true, ctx }));
+    const trialLogs = await withStub(PayPalLib, 'request', request, () => cancelVia(paypalCancel, { trialing: true, omega }));
 
     assert.strictEqual(calls.length, 1, 'One cancel call');
     assert.strictEqual(calls[0].path, '/v1/billing/subscriptions/sub_test_immediacy/cancel', 'PayPal\'s cancel endpoint');
@@ -301,7 +291,7 @@ describe('Payment cancel endpoint: a trial cancels immediately', () => {
     assert.match(trialLogs.join('\n'), /immediate \(trialing\)/, 'and our log names it');
 
     calls.length = 0;
-    const paidLogs = await withStub(PayPalLib, 'request', request, () => cancelVia(paypalCancel, { trialing: false, ctx }));
+    const paidLogs = await withStub(PayPalLib, 'request', request, () => cancelVia(paypalCancel, { trialing: false, omega }));
 
     assert.strictEqual(calls[0].path, '/v1/billing/subscriptions/sub_test_immediacy/cancel', 'The same endpoint: PayPal has only the one');
     assert.match(calls[0].body.reason, /requested cancellation/i, 'with the ordinary reason');
@@ -309,11 +299,11 @@ describe('Payment cancel endpoint: a trial cancels immediately', () => {
   });
 
   test('the-test-provider-fabricates-the-immediate-cancel-event', async () => {
-    const { firestore, ctx } = await emulator();
+    const { firestore, omega } = await emulator();
     // The test provider's "provider" is Firestore, so this one runs for
     // real: the webhook doc it writes IS the cancel, and the pipeline folds
     // it exactly as a Stripe delivery.
-    const trialLogs = await cancelVia(testCancel, { trialing: true, ctx });
+    const trialLogs = await cancelVia(testCancel, { trialing: true, omega });
     const trialEventId = trialLogs.join('\n').match(/payments-webhooks\/([\w-]+)/)?.[1];
 
     assert.ok(trialEventId, `The provider should name the event it wrote, got: ${trialLogs.join('\n')}`);
@@ -326,7 +316,7 @@ describe('Payment cancel endpoint: a trial cancels immediately', () => {
     assert.strictEqual(trialSubscription.cancel_at_period_end, false, 'and nothing scheduled for later');
     assert.ok(trialSubscription.current_period_end <= Math.floor(Date.now() / 1000), 'the period ends now, not in a month');
 
-    const paidLogs = await cancelVia(testCancel, { trialing: false, ctx });
+    const paidLogs = await cancelVia(testCancel, { trialing: false, omega });
     const paidEventId = paidLogs.join('\n').match(/payments-webhooks\/([\w-]+)/)?.[1];
     const paidEvent = await firestore.get(`payments-webhooks/${paidEventId}`);
     const paidSubscription = paidEvent.raw.data.object;

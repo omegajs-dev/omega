@@ -4,18 +4,19 @@
  * the only code that knows an old env name.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, withEnv } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const { loadEnvChain } = require('../../src/index.js');
 
 describe('env-open', () => {
-  test('loadEnvChain: a retired env key loads like any other line, never a throw', () => withEnv({ ENVOPEN_KEEP: undefined, EDGE_PRODUCT_ID: undefined, OAUTH2_GOOGLE_CLIENT_ID: undefined }, () => {
+  test('loadEnvChain: a retired env key loads like any other line, never a throw', () => {
+    const env = ownEnv(['ENVOPEN_KEEP', 'EDGE_PRODUCT_ID', 'OAUTH2_GOOGLE_CLIENT_ID']);
     const envPath = path.join(mkTmp('omega-env-open-'), '.env');
     fs.writeFileSync(envPath, 'ENVOPEN_KEEP="kept"\nEDGE_PRODUCT_ID="11111111-2222-3333-4444-555555555555"\nOAUTH2_GOOGLE_CLIENT_ID="old-name"\n');
 
-    assert.deepStrictEqual(loadEnvChain([envPath]), [envPath]);
-    assert.strictEqual(process.env.ENVOPEN_KEEP, 'kept', 'the layer loaded whole');
-  }));
+    assert.deepStrictEqual(loadEnvChain([envPath], { env }), [envPath]);
+    assert.strictEqual(env.ENVOPEN_KEEP, 'kept', 'the layer loaded whole');
+  });
 });

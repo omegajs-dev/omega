@@ -1,27 +1,14 @@
 /**
- * deploy-follow: follow a dispatched GitHub Actions run to its verdict
- * ([#873](https://github.com/Omega-JS-Stack/omega/issues/873)).
+ * deploy-follow: follow a dispatched GitHub Actions run to its verdict, which is
+ * the verb's exit code. The ONE follower for every dispatched deploy.
  *
- * A dispatch used to end at the runs page URL: the verb printed a link and
- * exited 0 while the run it had just started went red a few minutes later. So
- * every dispatched deploy follows its run instead, through this ONE follower
- * (it was desktop's alone, inside `omega release`, on `@octokit/rest`): the run
- * and its jobs are polled, each job's log is streamed with its name in front,
- * and the verb's exit code is the run's conclusion.
- *
- * Why poll instead of stream? GitHub Actions exposes no live stdout: a job's
- * log is fetchable only as each STEP closes, so "streaming" is a polite fiction
- * where every tick re-fetches each job's log and prints the bytes it has not
- * printed yet.
- *
- * A poll failure is an expected external condition, never a verdict: a connect
- * timeout on one tick used to mark a deploy failed on the laptop and stop a
- * brand fan-out while the run went green. MAX_TRANSIENT_POLLS failures IN A ROW
- * rethrow; anything short of that waits and polls again.
+ * It polls because GitHub Actions exposes no live stdout: a job's log is
+ * fetchable only as each STEP closes, so every tick re-fetches each job's log and
+ * prints what is new. A failed poll is never a verdict on the run: only more than
+ * MAX_TRANSIENT_POLLS in a row end the follow.
  *
  * Everything prints through the caller's logger, so the lines carry that verb's
- * tag and land in whatever file the verb teed (`logs/deploy.log`:
- * [docs/shared/logging.md](../../../docs/shared/logging.md)).
+ * tag and land in the file it teed (docs/shared/logging.md).
  */
 
 // Libraries
@@ -90,15 +77,9 @@ async function getJson(url, { token, fetchFn }) {
 /**
  * The run this dispatch started: the newest `workflow_dispatch` run of that
  * workflow created at or after the dispatch (less a second of clock skew).
- *
- * @param {object} options - Options.
- * @param {string} options.owner - The repo owner.
- * @param {string} options.repo - The repo's bare name.
+ * @param {object} options - `owner` and `repo` (its bare name), `token`, and `fetchFn` and `sleepFn`, the seams.
  * @param {string} options.workflow - The workflow file the dispatch named.
  * @param {number} options.sinceMs - The instant read before the dispatch.
- * @param {string} options.token - The GitHub token.
- * @param {Function} options.fetchFn - The fetch seam.
- * @param {Function} options.sleepFn - The wait seam.
  * @param {number} options.timeoutMs - How long to look for it.
  * @returns {Promise<object>} The run.
  * @throws {Error} When no run appears in the budget.
@@ -186,11 +167,9 @@ async function follow(options, page) {
   const found = await findRun({ owner, repo, workflow, sinceMs, token, fetchFn, sleepFn, timeoutMs: lookupMs });
   page.url = found.html_url;
 
-  // The run has to be building the tree this deploy pushed (#902). GitHub
-  // resolves the dispatch's ref on its own side, so a run started in the same
-  // second as the push can carry the PREVIOUS snapshot, publish the
-  // version before this one, and conclude green with nothing in its log saying
-  // so. Following it at all would report that as this deploy's verdict.
+  // The run has to be building the tree this deploy pushed. GitHub resolves the
+  // dispatch's ref on its own side, so a run started right after the push can carry
+  // the PREVIOUS snapshot and conclude green, and that is not this deploy's verdict.
   if (headSha && found.head_sha !== headSha) {
     throw new Error(`${workflow} started a run on ${shortSha(found.head_sha)}, but this deploy pushed ${shortSha(headSha)}: the run is building a tree this deploy did not push, so its result is not this deploy's. ${found.html_url}`);
   }
@@ -266,10 +245,8 @@ async function follow(options, page) {
 }
 
 /**
- * One job's log so far, or null when there is none to read yet. A job's log is
- * 404 until its first step closes, and it arrives in chunks after that, so a
- * miss is the ordinary case rather than a failure.
- *
+ * One job's log so far, or null when there is none to read yet: it is 404 until
+ * the job's first step closes, so a miss is the ordinary case, not a failure.
  * @param {object} options - Options.
  * @param {string} options.owner - The repo owner.
  * @param {string} options.repo - The repo's bare name.

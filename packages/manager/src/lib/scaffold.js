@@ -252,12 +252,9 @@ function renderRootPackageJson(answers) {
   return formatJson({
     name: answers.id,
     private: true,
-    // npm's own word for closed-source commercial code, which a brand is until
-    // it says otherwise ([#884](https://github.com/Omega-JS-Stack/omega/issues/884)).
-    // It is a REAL field, not decoration: the extension's Firefox lane sends a
-    // target's license to AMO when it creates the listing, and an unstated one
-    // used to make that submission a Bad Request. A brand that open-sources
-    // itself edits this to its SPDX id.
+    // A REAL field, not decoration: the extension's Firefox lane sends a target's
+    // license to AMO when it creates the listing, and AMO refuses an unstated
+    // one. A brand that open-sources itself edits this to its SPDX id.
     license: BRAND_LICENSE,
     ...(answers.description ? { description: answers.description } : {}),
     workspaces: ['targets/*'],
@@ -271,11 +268,9 @@ function renderRootPackageJson(answers) {
       manage: MANAGE_SCRIPT,
       deploy: 'omega deploy',
     },
-    // Brand-level verbs (`omega dev`, manage, the `start` script above) resolve
-    // @omega.js/manager FROM THE BRAND ROOT (omega-bin dispatch) — without this
-    // declaration nothing installs it outside the monorepo and every brand-root
-    // command dies (cp195 journey catch). Pinned exactly: the root and every
-    // target ride ONE family version (#794).
+    // Brand-level verbs resolve @omega.js/manager FROM THE BRAND ROOT: without
+    // this nothing installs it outside the monorepo and every brand-root command
+    // dies. Pinned exactly: the root and every target ride ONE family version.
     devDependencies: {
       '@omega.js/manager': FAMILY_VERSION,
     },

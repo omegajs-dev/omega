@@ -4,8 +4,7 @@
  * bindings, the URL-keyed page module and sheet are bound, the auth policy
  * gates it, and the site-wide module EXTENDS the framework's.
  *
- * Reads dist/, which `omega test` builds before it runs this suite (or run
- * `omega build` first when calling node --test directly).
+ * Reads dist/, which `omega test` builds before it runs this suite.
  *
  * Run (from this target): npx omega test test/build/notes.test.js
  */

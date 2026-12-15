@@ -15,6 +15,7 @@ const sharp = require('sharp');
 const images = require('../../../../dist/omega/routes/admin/post/images.js');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/backend/test');
+const { ownOmega, ownContext } = require('../../../lib/_own-omega.js');
 
 const { convertToJpeg, applyImageCDNParams, IMAGE_MAX_DIMENSION } = images;
 
@@ -37,15 +38,7 @@ async function makeImage(format, options) {
   return filepath;
 }
 
-// Minimal ctx stub — convertToJpeg only uses omega.require + log.
-function makeAssistant() {
-  return {
-    log: () => {},
-    omega: {
-      require: (mod) => require(mod),
-    },
-  };
-}
+const { ctx } = ownContext(ownOmega());
 
 describe('routes/admin/post/images.convertToJpeg + applyImageCDNParams', () => {
   // ─── convertToJpeg ───
@@ -53,7 +46,7 @@ describe('routes/admin/post/images.convertToJpeg + applyImageCDNParams', () => {
     const filepath = await makeImage('png');
     const result = { path: filepath, filename: path.basename(filepath), ext: '.png' };
 
-    await convertToJpeg(makeAssistant(), result);
+    await convertToJpeg(ctx, result);
 
     assert.strictEqual(result.ext, '.jpg', 'ext should become .jpg');
     assert.ok(result.path.endsWith('.jpg'), 'path should end with .jpg');
@@ -72,7 +65,7 @@ describe('routes/admin/post/images.convertToJpeg + applyImageCDNParams', () => {
     const filepath = await makeImage('webp');
     const result = { path: filepath, filename: path.basename(filepath), ext: '.webp' };
 
-    await convertToJpeg(makeAssistant(), result);
+    await convertToJpeg(ctx, result);
 
     assert.strictEqual(result.ext, '.jpg', 'ext should become .jpg');
     const meta = await sharp(result.path).metadata();
@@ -86,7 +79,7 @@ describe('routes/admin/post/images.convertToJpeg + applyImageCDNParams', () => {
     const filepath = await makeImage('png', { alpha: true });
     const result = { path: filepath, filename: path.basename(filepath), ext: '.png' };
 
-    await convertToJpeg(makeAssistant(), result);
+    await convertToJpeg(ctx, result);
 
     const meta = await sharp(result.path).metadata();
     assert.strictEqual(meta.format, 'jpeg', 'on-disk format should be JPEG');

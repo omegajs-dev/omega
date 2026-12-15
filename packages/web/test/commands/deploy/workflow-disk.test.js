@@ -1,19 +1,12 @@
 /**
- * The scaffolded CI workflow cannot exhaust the runner's disk (the port
- * of UJM 1.9.33).
+ * The scaffolded CI workflow cannot exhaust the runner's disk (~14 GB on
+ * ubuntu-latest): a full-history checkout, a gh-pages branch that grows by a whole
+ * site per deploy and the image cache fill it, and a deploy then dies with "No
+ * space left on device", unseen when a file listing has truncated the job log.
  *
- * somiibo-website failed every deploy for four days: the build passed and the
- * `peaceiris/actions-gh-pages` step took the runner down with "No space left
- * on device", invisibly, because a `ls -R *` step had truncated the job log.
- * The math on ubuntu-latest's ~14 GB: a `fetch-depth: 0` checkout of 4.3 GB of
- * packed history, a gh-pages branch that grows by a whole site per deploy and
- * gets cloned again by the deploy action, plus the image cache.
- *
- * Four levers shipped in UJM and are ported here. NOTHING in an omega build
- * reads git history — `service-worker.js` asks `git rev-parse --short HEAD`
- * (present in a depth-1 clone), `devkit/deploy.js` asks `git diff --cached
- * --quiet` (index vs HEAD), and `omega deploy --direct` inits a FRESH repo in
- * dist — so the depth is free to drop.
+ * The checkout may be shallow because NOTHING in an omega build reads git
+ * history: a depth-1 clone answers `git rev-parse --short HEAD`, and
+ * `omega deploy --direct` inits a FRESH repo in dist.
  */
 const fs = require('node:fs');
 const path = require('node:path');

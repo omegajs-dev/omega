@@ -42,7 +42,7 @@ module.exports.run = createServiceRunner({
     }
 
     // Tests inject a fake client via context.cloudflareApi
-    const api = context.cloudflareApi || new CloudflareAPI();
+    const api = context.cloudflareApi || new CloudflareAPI({ env: context.options?.env });
 
     const apexDomain = getApexDomain(domain);
     const isSubdomainProject = domain !== apexDomain;

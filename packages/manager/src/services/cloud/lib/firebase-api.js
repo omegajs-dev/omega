@@ -28,11 +28,13 @@ class FirebaseAPI {
   constructor(options = {}) {
     // GOOGLE_SCOPES (the manager-wide union) — one consent covers every
     // Google service; see google-auth.js
+    const { env = process.env } = options;
     this.auth = new GoogleOAuth2Client({
-      clientId: options.clientId || process.env.GOOGLE_CLIENT_ID,
-      clientSecret: options.clientSecret || process.env.GOOGLE_CLIENT_SECRET,
+      clientId: options.clientId || env.GOOGLE_CLIENT_ID,
+      clientSecret: options.clientSecret || env.GOOGLE_CLIENT_SECRET,
       tokenStorePath: options.tokenStorePath || null,
       scopes: GOOGLE_SCOPES,
+      env,
     });
   }
 
@@ -493,12 +495,9 @@ class FirebaseAPI {
       }),
     });
 
-    // Firestore answers this PATCH with an already-finished operation
-    // (done: true, the updated Database embedded) and purges the operation
-    // record immediately — polling its name 404s "Operation does not exist"
-    // from the first attempt (#164, recorded live 2026-08-03). Poll only a
-    // genuinely unfinished operation, and surface a finished one's error the
-    // way the poller would have.
+    // Firestore answers this PATCH with an already-finished operation and purges
+    // its record at once, so polling its name 404s "Operation does not exist".
+    // Poll only an unfinished one, and surface a finished one's error here.
     if (response.done && response.error) {
       throw new Error(`Operation failed: ${response.error.message}`);
     }

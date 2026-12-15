@@ -7,7 +7,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, before } = require('@omega.js/web/test');
+const { describe, test, before, casePage, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 
 const { buildWith: sharedBuildWith, miniData } = require('../../lib/build.js');
 const { CORE_DIR } = require('../../lib/web-target.js');
@@ -109,43 +109,6 @@ describe('blog-search', () => {
     assert.strictEqual(formatDate(''), '', 'a dateless entry renders no meta');
   });
 
-  test('index loading: one fetch on success, no cached failure on a dead index', async () => {
-    const { createIndexLoader } = await import(SEARCH_MODULE);
-    const errors = [];
-    const logger = { log: () => {}, error: (...args) => errors.push(args.join(' ')) };
-
-    const responses = [];
-    const originalFetch = globalThis.fetch;
-    const calls = [];
-    globalThis.fetch = async (url) => {
-      calls.push(url);
-      return responses.shift()();
-    };
-
-    try {
-      // A 404 resolves null (never an unhandled rejection) and is NOT cached
-      responses.push(() => ({ ok: false, status: 404, json: async () => ({}) }));
-      // A body that isn't JSON rejects in parse: same treatment
-      responses.push(() => ({ ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected token <'); } }));
-      responses.push(() => ({ ok: true, status: 200, json: async () => [{ title: 'First post' }] }));
-
-      const load = createIndexLoader('/blog/index.json', logger);
-
-      assert.strictEqual(await load(), null, 'a 404 resolves null');
-      assert.strictEqual(await load(), null, 'a parse failure resolves null');
-      assert.deepStrictEqual(await load(), [{ title: 'First post' }], 'the retry after a failure gets the real index');
-      assert.strictEqual(calls.length, 3, 'each failure re-fetched: the rejection was never cached');
-
-      assert.deepStrictEqual(await load(), [{ title: 'First post' }], 'a successful load is reused');
-      assert.strictEqual(calls.length, 3, 'success IS cached: one fetch per visitor');
-
-      assert.strictEqual(errors.length, 2, 'both failures logged through the page logger');
-      assert.ok(errors[0].includes('/blog/index.json'), 'the log names the index it could not load');
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
-  });
-
   test('the blog module renders an unavailable state instead of a false "no results"', () => {
     const source = fs.readFileSync(path.join(CORE_DIR, 'js', 'pages', 'blog', 'index.js'), 'utf8');
 
@@ -164,5 +127,37 @@ describe('blog-search', () => {
     assert.ok(!blog.includes('search/cse'), 'the Google CSE endpoint is gone');
 
     assert.strictEqual(JSON.parse(nf.get('/blog/index.json')).length, 17, 'the index is theme-independent');
+  });
+
+  // The page case, last: once no Chrome is found, every case after it skips too.
+  test('index loading: one fetch on success, no cached failure on a dead index', async (t) => {
+    const answers = [
+      { status: 404 }, // resolves null (never an unhandled rejection) and is NOT cached
+      { body: '<!doctype html>' }, // not JSON, so the parse rejects: same treatment
+      { json: [{ title: 'First post' }] },
+    ];
+    const { load, call, requests, page } = await casePage({
+      url: 'https://brand.test/blog',
+      routes: { '/blog/index.json': () => answers.shift() },
+    });
+    const errors = [];
+    page.on('console', (message) => {
+      if (message.text().startsWith('[@omega.js/web:blog-search]') && message.type() === 'error') errors.push(message.text());
+    });
+    await load({ blog: SEARCH_MODULE, logs: path.join(CORE_DIR, 'js', 'libs', 'logger.js') });
+
+    const { loads, kept } = await call(async ({ blog, logs }) => {
+      const loadIndex = blog.createIndexLoader('/blog/index.json', logs.createLogger('blog-search'));
+      return { loads: [await loadIndex(), await loadIndex(), await loadIndex()], kept: await loadIndex() };
+    });
+
+    assert.strictEqual(loads[0], null, 'a 404 resolves null');
+    assert.strictEqual(loads[1], null, 'a parse failure resolves null');
+    assert.deepStrictEqual(loads[2], [{ title: 'First post' }], 'the retry after a failure gets the real index');
+    assert.deepStrictEqual(kept, [{ title: 'First post' }], 'a successful load is reused');
+    assert.strictEqual(requests('/blog/index.json').length, 3, 'each failure re-fetched, and success IS cached: one fetch per visitor');
+
+    await t.waitFor(() => assert.strictEqual(errors.length, 2, 'both failures logged through the page logger'), { timeout: SPAWN_TIMEOUT });
+    assert.ok(errors[0].includes('/blog/index.json'), 'the log names the index it could not load');
   });
 });

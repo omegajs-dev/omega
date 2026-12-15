@@ -1,21 +1,12 @@
 /**
  * Test: a one-time refund with no order behind it is refused, not minted
  *
- * When PAYMENT.CAPTURE.REFUNDED arrived and payments-orders/{orderId} did not
- * exist, the refund event was read as a fresh purchase definition: the order was
- * created with `unified.status: 'completed'` and the REFUND's id as the resource,
- * so a reversal was booked as revenue while the transition trail said
- * one-time/purchase-refunded. The pipeline now refuses and stamps the
- * refusal on the event's own doc instead.
+ * Read as a purchase, the refund would book a reversal as revenue, so the pipeline
+ * refuses and stamps the refusal on the event's own doc. The fetched-resource log
+ * line is covered too: a v1 sale refund spells its state `state`, not `status`.
  *
- * The same file covers the fetched-resource log line: the live sighting
- * was a v1 sale refund, whose resource spells its state `state`, not `status` —
- * the same lane, one payload away.
- *
- * Plain-node control-flow test (no emulator, no network): the real trigger module
- * runs against the shared in-memory Firestore stand-in (_webhook-harness.js). The
- * emulator would need a persona, a purchase and a deliberately missing order write
- * per permutation to reach the same state; the stand-in seeds it exactly.
+ * The real trigger runs on the emulator, over a project of the run's own that holds no
+ * order (_webhook-harness.js).
  */
 const { runTrigger } = require('../../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');

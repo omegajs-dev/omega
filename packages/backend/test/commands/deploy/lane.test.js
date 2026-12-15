@@ -18,9 +18,9 @@ const frameworkPackage = require('../../../package.json');
 const DEPLOY = require.resolve('../../../dist/cli/commands/deploy.js');
 const DeployCommand = require(DEPLOY);
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, withEnv, captureConsole, assertStubsLoaded } = require('@omega.js/backend/test');
-const { recordTools } = require('../../lib/_recorded-tools.js');
-const { withoutCI } = require('../../../dist/vendor/devkit/test/without-ci.js');
+const { describe, test, mkTmp, ownEnv, captureConsole, assertStubsLoaded } = require('@omega.js/backend/test');
+const { recordTools, NO_RECORDED_TOOLS } = require('../../../dist/vendor/devkit/test/recorded-tools.js');
+const { CI_FLAGS } = require('../../../dist/vendor/devkit/ci.js');
 require('../../../dist/vendor/devkit/test/temp-home.js');
 
 // The vendored devkit the command loads: the SAME instances, by the path the
@@ -73,15 +73,16 @@ function targetDir({ brandRoot, version = '0.0.0', shared } = {}) {
   return { root, dir };
 }
 
-/** Run the command over stand-in cloud tools, with its console captured and what it ran of those tools in `shell`. */
+/** Run the command as on a laptop, over stand-in cloud tools, with its console captured and what it ran of those tools in `shell`. */
 async function runDeploy(t, dir, argv) {
   const lines = captureConsole(t);
-  const ran = recordTools(t);
+  const { env: { PATH }, ran } = recordTools({ firebase: {}, gcloud: {}, gh: {} });
+  const env = { ...ownEnv(CI_FLAGS), PATH };
   // The verb pushes a tee onto this process' writers, taken off at the case's end
   t.after(attachLogFile.mark());
   const start = lines.length;
 
-  const exitCode = await new DeployCommand({ firebaseProjectPath: dir, argv: { _: [], ...argv }, options: {} }).execute();
+  const exitCode = await new DeployCommand({ firebaseProjectPath: dir, argv: { _: [], ...argv }, options: {}, env }).execute();
   return { output: lines.slice(start).join('\n'), shell: ran(), exitCode };
 }
 
@@ -142,7 +143,8 @@ async function runFollowedDeploy(t, dir, follower, argv = {}) {
   let error = null;
   try {
     const Command = require(DEPLOY);
-    await new Command({ firebaseProjectPath: dir, argv: { _: [], secrets: false, ...argv }, options: {} }).execute();
+    // As on a laptop: the verb's log is declined under CI
+    await new Command({ firebaseProjectPath: dir, argv: { _: [], secrets: false, ...argv }, options: {}, env: ownEnv(CI_FLAGS) }).execute();
   } catch (e) {
     error = e;
   } finally {
@@ -155,7 +157,7 @@ async function runFollowedDeploy(t, dir, follower, argv = {}) {
 }
 
 describe('deploy lane: the default is a CI dispatch, --direct is the firebase deploy', () => {
-  test('the bare verb dispatches the workflow and stages nothing', async (t) => {
+  test('the bare verb dispatches the workflow and stages nothing', { skip: NO_RECORDED_TOOLS }, async (t) => {
     const { dir } = targetDir();
 
     // `--no-secrets` keeps the precheck (a `gh` call) out of a unit run;
@@ -169,7 +171,7 @@ describe('deploy lane: the default is a CI dispatch, --direct is the firebase de
     assert.strictEqual(fs.existsSync(path.join(dir, 'dist')), false, 'nothing is staged here: the runner stages from its own checkout');
   });
 
-  test('inside a brand the dispatch names the COMPOSED workflow, the only one GitHub runs', async (t) => {
+  test('inside a brand the dispatch names the COMPOSED workflow, the only one GitHub runs', { skip: NO_RECORDED_TOOLS }, async (t) => {
     const { root, dir } = targetDir({ brandRoot: true });
     const run = await runDeploy(t, dir, { 'dry-run': true, secrets: false });
 
@@ -188,18 +190,17 @@ describe('deploy lane: the default is a CI dispatch, --direct is the firebase de
     fs.writeFileSync(path.join(dir, '.firebaserc'), JSON.stringify({ projects: { default: 'fixture-project' } }));
     t.mock.method(powertools, 'execute', async () => { throw new Error('gcloud: command not found'); });
 
-    // Both halves start from no CI flag; the shell's own come back after.
-    await withoutCI(async () => {
-      await withEnv({ CI: 'true' }, () => assert.rejects(new DeployCommand({ firebaseProjectPath: dir, argv: { _: [] }, options: {} }).ensurePublicInvoker(), (error) => /gcloud: command not found/.test(error.message) && /403/.test(error.message), 'CI fails with what broke and what it costs'));
+    const on = (env) => new DeployCommand({ firebaseProjectPath: dir, argv: { _: [] }, options: {}, env });
 
-      lines.length = 0;
-      await new DeployCommand({ firebaseProjectPath: dir, argv: { _: [] }, options: {} }).ensurePublicInvoker();
-    });
+    await assert.rejects(on({ ...ownEnv(CI_FLAGS), CI: 'true' }).ensurePublicInvoker(), (error) => /gcloud: command not found/.test(error.message) && /403/.test(error.message), 'CI fails with what broke and what it costs');
+
+    lines.length = 0;
+    await on(ownEnv(CI_FLAGS)).ensurePublicInvoker();
 
     assert.strictEqual(lines.join('\n'), '', 'a laptop stays as quiet as it was');
   });
 
-  test('--direct --dry-run prints the plan and deploys nothing, like the other three', async (t) => {
+  test('--direct --dry-run prints the plan and deploys nothing, like the other three', { skip: NO_RECORDED_TOOLS }, async (t) => {
     const { dir } = targetDir();
     const run = await runDeploy(t, dir, { direct: true, 'dry-run': true });
 
@@ -208,7 +209,7 @@ describe('deploy lane: the default is a CI dispatch, --direct is the firebase de
     assert.strictEqual(fs.existsSync(path.join(dir, 'dist')), false, 'nothing is staged for a dry run');
   });
 
-  test('--direct is the firebase deploy, unchanged', async (t) => {
+  test('--direct is the firebase deploy, unchanged', { skip: NO_RECORDED_TOOLS }, async (t) => {
     const { dir } = targetDir();
     const run = await runDeploy(t, dir, { direct: true });
 
@@ -219,7 +220,7 @@ describe('deploy lane: the default is a CI dispatch, --direct is the firebase de
   // The local scaffold belongs to every lane: web, desktop and extension all run
   // it before they split on `--direct`, and this verb's own header says every run
   // starts with it.
-  test('--direct runs the local scaffold too, exactly as the other three targets do', async (t) => {
+  test('--direct runs the local scaffold too, exactly as the other three targets do', { skip: NO_RECORDED_TOOLS }, async (t) => {
     const { dir } = targetDir();
 
     // A dry run: the scaffold is local and writes what a real run writes,
@@ -284,7 +285,7 @@ describe('deploy lane: the default is a CI dispatch, --direct is the firebase de
     assert.strictEqual(run.followed[0].headSha, 'abc1234567890');
   });
 
-  test('a target whose version drifted from the brand root is refused, before either lane', async (t) => {
+  test('a target whose version drifted from the brand root is refused, before either lane', { skip: NO_RECORDED_TOOLS }, async (t) => {
     const { dir } = targetDir({ brandRoot: true, version: '0.0.3' });
 
     // The check is a READ, so it sits ahead of the lane split: neither the
@@ -303,7 +304,7 @@ describe('deploy lane: the default is a CI dispatch, --direct is the firebase de
   // A shared cloud project belongs to several brands at once, so no brand
   // deploys into it. An intentional SKIP, in the shape every other
   // intentional skip in this lane takes: one line, exit 0, nothing run.
-  test('cloud.shared: true skips the deploy on every lane, exit 0', async (t) => {
+  test('cloud.shared: true skips the deploy on every lane, exit 0', { skip: NO_RECORDED_TOOLS }, async (t) => {
     const { dir } = targetDir({ shared: true });
 
     // The dispatch lane, the direct lane (what CI runs) and a dry run of

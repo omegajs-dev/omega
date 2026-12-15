@@ -1,0 +1,52 @@
+// The renderer module as the built main view loads it: ONE instance of a subclass of
+// the client's base class, over the preload's bridge, and a load error in a window
+// that has no preload. It reads what the fixture's view entry hands its window.
+
+const assert = require('node:assert/strict');
+const { describe, inApp, fixtureOnly } = require('@omega.js/desktop/test');
+
+const METHODS = ['signOut', 'getMainUser', 'enableFontAwesome', 'getWebsiteUrl', 'getAuthUrl', 'getVersion'];
+
+describe('the renderer instance in its built view', { skip: fixtureOnly() }, () => {
+  inApp('boot', { view: 'main' }, ({ test, waitFor }) => {
+    test('renderer exports ONE instance of a subclass of the client base, with omega.desktop the bridge', async () => {
+      const omega = await waitFor(() => window.__omegaInstance);
+      return {
+        ownClass: omega instanceof omega.Omega,
+        subclass: omega.Omega !== window.__omegaClient && omega instanceof window.__omegaClient,
+        desktopIsBridge: omega.desktop === window.desktop,
+        ownPageStore: omega.storage !== window.desktop.storage,
+        authenticated: omega.auth.user.authenticated,
+        document: typeof omega.auth.user.toJSON(),
+        methods: ['signOut', 'getMainUser', 'enableFontAwesome', 'getWebsiteUrl', 'getAuthUrl', 'getVersion']
+          .filter((name) => typeof omega[name] === 'function'),
+      };
+    }, (value) => assert.deepStrictEqual(value, {
+      ownClass: true,
+      subclass: true,
+      desktopIsBridge: true,
+      ownPageStore: true,
+      authenticated: false,
+      document: 'object',
+      methods: METHODS,
+    }));
+  });
+
+  inApp('boot', ({ test, waitFor, appRoot, require }) => {
+    // A window built without the framework's preload has no bridge: a programmer
+    // error, loud at load.
+    test('the view refuses to load in a window without the preload', async () => {
+      const path = require('path');
+      const { BrowserWindow } = require('electron');
+      const win = new BrowserWindow({ show: false });
+      const lines = [];
+      win.webContents.on('console-message', ({ message }) => { lines.push(message); });
+      try {
+        await win.loadFile(path.join(appRoot, 'dist', 'views', 'main', 'index.html'));
+        return await waitFor(() => lines.find((line) => line.startsWith('Uncaught ')), { timeout: 10000 });
+      } finally {
+        win.destroy();
+      }
+    }, (line) => assert.match(line, /window\.desktop is missing/));
+  });
+});

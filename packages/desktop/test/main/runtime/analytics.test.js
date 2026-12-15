@@ -5,24 +5,23 @@
 const { v5: uuidv5 } = require('uuid');
 const assert = require('node:assert/strict');
 const { describe, inApp } = require('@omega.js/desktop/test');
-const { applyEnv, withEnv } = require('../../../dist/vendor/devkit/test/with-env.js');
+const { ownEnv } = require('../../../dist/vendor/devkit/test/with-env.js');
 
 // The config a fully configured analytics boots on, a fresh copy per case.
 const configured = () => ({ enabled: true, providers: { google: { id: 'G-TESTID12' } } });
 
-// Re-initialize analytics on `env` (an undefined value clears the var) and the
-// config's analytics block, answering the function that puts both back.
-function reinit(omega, env, configOverrides) {
+// Re-initialize analytics on an env of its own holding `vars` (an undefined value
+// clears the var) and the config's analytics block, answering the function that puts
+// the block back and boots it on the process's env.
+function reinit(omega, vars, configOverrides) {
   omega.analytics.shutdown();
-  const restoreEnv = applyEnv(env);
   const cfgOrig = omega.config.analytics;
   if (configOverrides !== undefined) {
     omega.config.analytics = configOverrides;
   }
-  omega.analytics.initialize(omega);
+  omega.analytics.initialize(omega, { env: ownEnv(vars) });
   return () => {
     omega.analytics.shutdown();
-    restoreEnv();
     omega.config.analytics = cfgOrig;
     omega.analytics.initialize(omega);
   };
@@ -96,7 +95,7 @@ describe('analytics (main)', () => {
       omega.config.analytics = configured();
 
       try {
-        return await withEnv({ GOOGLE_ANALYTICS_SECRET: 'fake-secret' }, () => thrownBy(() => omega.analytics.initialize(omega)));
+        return await thrownBy(() => omega.analytics.initialize(omega, { env: ownEnv({ GOOGLE_ANALYTICS_SECRET: 'fake-secret' }) }));
       } finally {
         omega.context.session.deviceId = savedDeviceId;
         omega.config.analytics = savedConfig;
@@ -134,15 +133,13 @@ describe('analytics (main)', () => {
       const cfgOrig = omega.config.analytics;
       omega.config.analytics = configured();
       try {
-        return withEnv({ GOOGLE_ANALYTICS_SECRET: 'fake-secret' }, () => {
-          a.initialize(omega);
-          return {
-            pendingBeforeInit,
-            pendingAfterInit: a._pendingUid,
-            userId: a._userId,
-            expected: uuidv5('early-uid-before-boot', a._namespace),
-          };
-        });
+        a.initialize(omega, { env: ownEnv({ GOOGLE_ANALYTICS_SECRET: 'fake-secret' }) });
+        return {
+          pendingBeforeInit,
+          pendingAfterInit: a._pendingUid,
+          userId: a._userId,
+          expected: uuidv5('early-uid-before-boot', a._namespace),
+        };
       } finally {
         a.shutdown();
         omega.config.analytics = cfgOrig;

@@ -1,18 +1,10 @@
 /**
- * The cancel-flow save offer, in the shape the payment stack already speaks
- * ([#268](https://github.com/Omega-JS-Stack/omega/issues/268)).
+ * The cancel-flow save offer (docs/backend/payment-system.md § POST /payments/winback).
  *
- * A customer who starts cancelling is pitched a discount on the next cycle
- * before the questionnaire. What the offer IS belongs to the brand
- * (`payment.winback` in omega.json5, resolved by @omega.js/config — 50% off the
- * next cycle when a brand configures nothing), so nothing here carries a number
- * of its own.
- *
- * Everything downstream of the apply route — the Stripe coupon builder, the
- * order doc, the analytics line — already reads a discount-codes VALIDATE
- * RESULT, so the offer is handed over as one instead of teaching each of them a
- * second shape. It is not a code anyone can type: the codes table is the SSOT
- * for what a customer may enter, and this offer is never entered, only accepted.
+ * The offer's numbers are the brand's (`payment.winback` in omega.json5), so none
+ * live here. It is handed on as a discount-codes validate() result, the one shape
+ * the coupon builder, the order doc and the analytics line read. It is not a code
+ * anyone can type: what a customer may enter is the codes table alone.
  */
 const { resolveWinbackOffer } = require('@omega.js/config');
 
@@ -29,14 +21,11 @@ function resolveOffer(config) {
 /**
  * The offer as a discount-codes validate() result.
  *
- * The synthetic code names the offer for every downstream reader — it is what
- * the providers derive their deterministic coupon id from, so two brands on the
- * same percentage share one coupon and a brand that changes its mind gets a new
- * one instead of silently reusing the old number.
+ * The code carries the number because the coupon id is built from it: a brand that
+ * changes its offer gets a new coupon, never the old number again.
  *
- * The absent shape is OMITTED, never set to undefined: this object is written
- * onto payments-orders/{orderId}, and firebase-admin refuses a document carrying
- * an undefined value (the rule discount-codes.validate() records at length).
+ * The absent shape is OMITTED, never set to undefined: this object is written onto
+ * payments-orders/{orderId}, and firebase-admin refuses an undefined value.
  *
  * @param {object} offer - A resolveOffer() result
  * @returns {{ valid: boolean, code: string, percent?: number, amount?: number, duration: string }}

@@ -1,33 +1,13 @@
 /**
- * `omega dev` — the development loop:
- *   1. dev-mode assets (stable un-hashed names, no minify) → .omega/manifest
- *   2. programmatic Eleventy watch + serve over src/
- *   3. asset-source watchers (consumer src/assets + packaged theme/core
- *      layers) rebuild bundles IN PLACE — URLs are stable in dev, so the
- *      rendered HTML stays valid without a re-render; the dev server
- *      watches the built asset trees and live-reloads the browser (css
- *      hot-swaps, js reloads — no hand refresh).
+ * `omega dev`: dev-mode assets, then Eleventy watch + serve over src/, then
+ * asset watchers that rebuild bundles IN PLACE. Dev URLs are stable, so the
+ * rendered HTML stays valid without a re-render.
  *
- * Port (N7): the website convention is 4000, resolved through the allocator —
- * taken ports bump +1. A brand running several web targets offsets
- * deterministically: each target wants 4000 + its position among the web
- * targets, so targets/web and targets/admin dev side-by-side. `omega dev
- * --port=4001` (or a config `ports.website` entry) PINS the port instead:
- * busy = hard error, never a silent bump. The
- * resolved map of a live sibling backend (its `.temp/ports.json`) plus this
- * website port and its resolved ORIGIN (protocol included,
- * [#262](https://github.com/Omega-JS-Stack/omega/issues/262)) are injected into
- * the page chrome as `dev` so
- * @omega.js/client connects to the stack that is ACTUALLY running — read PER
- * RESPONSE (the render-time bake is advisory, rewritten as the page is served,
- * [#346](https://github.com/Omega-JS-Stack/omega/issues/346)) and per request
- * for the auth-emulator proxy, because a backend that boots after this server
- * (or restarts onto bumped ports) is the normal case
- * ([#300](https://github.com/Omega-JS-Stack/omega/issues/300)).
- *
- * `omega dev --local` first links every @omega.js framework the brand uses to
- * the local Omega monorepo (file: installs, idempotent) and starts the
- * monorepo's src→dist watch, then runs the normal dev loop (master plan §8).
+ * Port: 4000 plus this target's position among the web targets; a taken port
+ * bumps. `--port` or config `ports.website` PINS it: busy is a hard error.
+ * A sibling backend's live ports are read PER RESPONSE, never at boot: a backend
+ * that boots after this server, or restarts onto bumped ports, is the normal
+ * case. `--local` links the monorepo first (docs/shared/local-dev.md).
  */
 const fs = require('node:fs');
 const http = require('node:http');
@@ -73,36 +53,37 @@ const REARM_POLL_MS = 200;
 
 module.exports = async function (options) {
   options = options || {};
+  // ONE object down the whole run, never a copy: the `.env` watcher reloads the one that was loaded
+  const { env = process.env } = options;
 
-  // The verb names the environment for the whole process (#817): a dev loop is
+  // The verb names the environment for its whole run: a dev loop is
   // development, so the config overlay, the build meta and the emulator gates
   // all answer the same word without asking the machine.
-  setEnvironment('development');
+  setEnvironment('development', { env });
 
-  // Tee the whole run to <targetRoot>/logs/dev.log — first statement of the verb
-  // so a crash on the way up is already in the file (#197).
-  attachLogFile(path.join(consumerPaths().root, 'logs', 'dev.log'));
+  // Tee the whole run to <targetRoot>/logs/dev.log, before anything else runs,
+  // so a crash on the way up is already in the file.
+  attachLogFile(path.join(consumerPaths().root, 'logs', 'dev.log'), { env });
 
-  // The local half of the retired `omega setup` (#675) — idempotent, offline,
-  // and quiet on a converged target.
-  ensureTarget({ projectDir: consumerPaths().root, log: (line) => logger.log(line), warn: (line) => logger.warn(line) });
+  // The local scaffold: idempotent, offline, and quiet on a converged target.
+  ensureTarget({ projectDir: consumerPaths().root, env, log: (line) => logger.log(line), warn: (line) => logger.warn(line) });
 
   // Every way this dev server is asked to stop, from here on: what it started ends, then it exits
   // deliberately, so the `exit` hook below retracts the ports file.
   const stop = exitOnStop();
   if (options.local) {
-    await linkBrandToMonorepo(stop);
+    await linkBrandToMonorepo(stop, { env });
   }
 
   const paths = consumerPaths();
-  const siteData = loadSiteData(paths.root);
+  const siteData = loadSiteData(paths.root, { env });
   // The target's own package.json: read ONCE and handed to both consumers: the
   // build manifest and the page chrome's OMEGA_BUILD_JSON bake (the client's
   // release tag, #380).
   const projectPackage = jetpack.read(path.join(paths.root, 'package.json'), 'json');
   const version = projectPackage?.version;
   const clientEntry = resolveClientEntry();
-  const { port, bumped } = await resolveWebsitePort(paths.root, Number(options.port) || null);
+  const { port, bumped } = await resolveWebsitePort(paths.root, Number(options.port) || null, { env });
 
   // HTTPS (same contract as the backend's serve/emulator): the PUBLIC website
   // port speaks TLS through the shared mkcert proxy; eleventy sits on an
@@ -115,6 +96,7 @@ module.exports = async function (options) {
     httpsCerts = await ensureLocalHttpsCerts({
       certsDir: path.join(paths.root, '.temp', 'certs'),
       log: (line) => logger.log(line),
+      env,
     });
 
     if (httpsCerts) {
@@ -144,6 +126,7 @@ module.exports = async function (options) {
     targetRoot: paths.root,
     consumerDir: paths.src,
     defaultsDir: PATHS.defaults,
+    env,
   });
   if (samples.written.length) {
     logger.log(`Sample content: ${samples.written.length} files → ${path.relative(paths.root, samples.root)}/ (gitignored, regenerated each boot)`);
@@ -171,6 +154,7 @@ module.exports = async function (options) {
     clientEntry,
     dev: true,
     only,
+    env,
   });
 
   // Static assets (the derived brand image + src/assets) resolve up front:
@@ -192,7 +176,7 @@ module.exports = async function (options) {
     writeBuildMeta({
       siteData,
       outDir: paths.out,
-      environment: 'development',
+      env,
       version,
       consumerDir: paths.src,
       clientEntry,
@@ -203,24 +187,19 @@ module.exports = async function (options) {
       outDir: paths.out,
       clientEntry,
       dev: true,
+      env,
     });
   };
   await buildSw();
 
   // Copied once at boot; they change rarely, so no watcher (restart to pick
   // up new ones)
-  copyStaticAssets({
-    staticDirs,
-    outDir: paths.out,
-  });
+  copyStaticAssets({ staticDirs, outDir: paths.out });
 
   // Runtime icon set (/assets/icons/) — the browser-side auto-renderer fetches
   // these on demand (JS-set fa-* markup, e.g. the share buttons); emitted once
   // at boot like the statics (the set never changes mid-dev).
-  emitIcons({
-    outDir: paths.out,
-    coreIconsDir: path.join(PATHS.core, 'icons'),
-  });
+  emitIcons({ outDir: paths.out, coreIconsDir: path.join(PATHS.core, 'icons'), env });
   emitLanguageFlags({ outDir: paths.out });
 
   // ---- Rebuild assets in place on source changes
@@ -247,15 +226,10 @@ module.exports = async function (options) {
     manifestPath: paths.manifest,
   });
 
-  // The .env chain is a dev INPUT too (#681): an edit to any layer reloads the
-  // cascade into process.env, so the next rebuild reads the new values instead
-  // of the ones this process booted with.
-  //
-  // Reach, exactly: a NEW key AND an EDITED value both land on that next
-  // rebuild, and a key dropped from the file is dropped from the process — the
-  // reload re-reads what a file layer owns (#724). A SHELL-set value still wins
-  // over every file, whatever the file now says.
-  watchEnvSources(paths.root);
+  // The .env chain is a dev INPUT too: an edit to any layer reloads the cascade
+  // into `env`, so a new, edited or dropped key lands on the next rebuild.
+  // A SHELL-set value still wins over every file.
+  watchEnvSources(paths.root, { env });
 
   // The consumer's service-worker entry lives OUTSIDE the asset trees
   // (src/service-worker.js) — its own watcher; the browser picks the new
@@ -285,11 +259,9 @@ module.exports = async function (options) {
       // `js.imports`), rewritten when a rebuild moves either list. Watching the
       // file re-renders with no config reset: the engine holds the object.
       eleventyConfig.addWatchTarget(paths.manifest);
-      // Arms the watch registration for the config build below — the engine's
-      // captured reads are what fill it in (#200). The reset union goes to
-      // Eleventy, the rescan union to the light content watcher; a config
-      // reset re-runs this callback, so the previous rescan watchers close
-      // before the new union arms.
+      // Arms the watch registration the config build below fills in: the reset
+      // union goes to Eleventy, the rescan union to the light content watcher. A
+      // config reset re-runs this callback, so the old watchers close first.
       registerTemplateWatchTargets(eleventyConfig, {
         onRescans: (rescans) => {
           rescanWatchers.forEach((watcher) => watcher.close());
@@ -301,6 +273,7 @@ module.exports = async function (options) {
         siteData,
         activeTheme,
         assetManifest: manifest,
+        env,
         environment: 'development',
         version,
         packageName: projectPackage?.name,
@@ -323,11 +296,9 @@ module.exports = async function (options) {
     });
   }
 
-  // Publish the resolved website port for sibling tools (same contract as the
-  // backend emulator's ports file) and retract it on shutdown. The PUBLIC
-  // port is the published one — the internal eleventy port is plumbing. The
-  // ORIGIN rides along, because a sibling reading `website: 4000` cannot know
-  // whether this run speaks TLS (#262).
+  // Publish the PUBLIC website port for sibling tools (the internal eleventy port
+  // is plumbing) and retract it on shutdown. The ORIGIN rides along, because a
+  // sibling reading `website: 4000` cannot know whether this run speaks TLS.
   writePortsFile(paths.root, { website: port }, { origin });
   process.on('exit', () => clearPortsFile(paths.root));
 
@@ -338,14 +309,10 @@ module.exports = async function (options) {
 };
 
 /**
- * The asset lane's theme layer chain (#137). `resolveThemeLayers` probes
- * `<consumerDir>/themes/<id>` for a consumer-local theme, and EVERY other
- * caller — the engine, the production build, customize, the override map —
- * passes the Eleventy input dir, so a consumer-local theme lives at
- * `src/themes/<id>`. Resolving the asset lane from the target ROOT instead made
- * that theme invisible to the scss/js build AND to the asset watcher (both
- * derive from this list), so a brand's own theme silently rendered with the
- * packaged theme's styles.
+ * The asset lane's theme layer chain. It must resolve from the Eleventy input dir
+ * (`src/themes/<id>`), as every other caller does: from the target ROOT a brand's
+ * own theme is invisible to the build and the watcher, and the site silently
+ * renders with the packaged theme's styles.
  * @param {object} paths - consumerPaths() output
  * @param {string} activeTheme - theme id
  * @returns {string[]} ordered theme layer dirs
@@ -359,38 +326,15 @@ function resolveAssetThemeLayers(paths, activeTheme) {
 const SERVER_OPTIONS = new Map();
 
 /**
- * Dev-server options: the image-variant fallback middleware (dev never runs
- * the responsive matrix — missing -NNNpx/.webp URLs rewrite to the verbatim
- * original) + live-reload on ASSET rebuilds. Eleventy's dev server only
- * reloads on its own template re-renders; our asset watcher writes bundles
- * straight into the out dir, so the server chokidars those trees too — css
- * changes hot-swap without a full reload, js changes reload the page. Kills
- * the "refresh the browser" hand step.
+ * Dev-server options. The auth-emulator proxy goes FIRST: it owns whole URL
+ * prefixes, so it must run before the clean-URL rewriter reads one as a page.
  *
- * The auth-emulator proxy goes FIRST: it owns whole URL prefixes and answers
- * them itself, so it must run before the clean-URL rewriter gets a chance to
- * treat one as a page path.
- *
- * ONE object per (outDir, authPort), for the life of the process (#206). The
- * config callback runs again on every config RESET, and Eleventy decides
- * whether to restart the dev server by `assert.deepStrictEqual`-ing the
- * config's serverOptions against the copy it saved at boot
- * (EleventyServe.hasOptionsChanged) — where differing FUNCTION references can
- * only ever read as "changed". Handing back a rebuilt object therefore
- * restarted the server (close + relisten) on every single reset, and an edit
- * burst raced a queued build's restart against a socket the previous one had
- * not released yet: ERR_SERVER_ALREADY_LISTEN, process dead. Nothing here
- * varies during a session — the middleware closes over outDir and the auth
- * port RESOLVER, both fixed at boot — so the cache is the whole fix: Eleventy's
- * DeepCopy of the object shares the middleware array and its function
- * references, and the identical object compares equal across every reset.
+ * ONE object per key for the life of the process: Eleventy restarts the server
+ * on a config reset when the options compare unequal, and rebuilt middleware
+ * functions always do. A burst of restarts dies on ERR_SERVER_ALREADY_LISTEN.
  * @param {string} outDir
- * @param {number|function} [authPort] - the auth emulator port to proxy, or a
- *   GETTER resolving it per request (the live map, #300); a getter keys as
- *   `live`, since a session runs exactly one dev server and the getter's
- *   identity would otherwise change on every config reset
- * @param {function} [devChrome] - the live dev-chrome getter (devPortsOption);
- *   given, every HTML response is rewritten to carry it (#346)
+ * @param {number|function} [authPort] - the auth emulator port, or a GETTER read per request (keyed as `live`)
+ * @param {function} [devChrome] - the live dev-chrome getter; given, `/build.js` is rewritten to carry it
  * @returns {object} setServerOptions() payload
  */
 function devServerOptions(outDir, authPort, devChrome) {
@@ -502,21 +446,17 @@ function watchAssetSources(options) {
 /**
  * The ENV lane's watcher (#681): every layer of the `.env` chain — company,
  * brand, this target — and each layer's `.env.<environment>` overlay. A change
- * reloads the cascade into process.env, and the log line names the FILE, never
+ * reloads the cascade into `env`, and the log line names the FILE, never
  * a value. Resolution and watching live in @omega.js/devkit/env-watch, shared
  * with the desktop and extension dev lanes; this binds web's own target name.
  * @param {string} root - the target root
  * @param {object} [options]
- * @param {string} [options.environment] - the environment whose overlay counts
+ * @param {string} [options.environment] - the environment whose overlay counts (default: the one `env` names)
+ * @param {object} [options.env] - the environment reloaded, the object the verb loaded (default: process.env)
  * @returns {{ inputs: Array<{ layer: string, path: string }>, close: function }}
  */
-function watchEnvSources(root, options) {
-  return watchEnvChain({
-    projectDir: root,
-    target: 'web',
-    environment: options && options.environment,
-    log: (line) => logger.log(line),
-  });
+function watchEnvSources(root, { environment, env } = {}) {
+  return watchEnvChain({ projectDir: root, target: 'web', environment, env, log: (line) => logger.log(line) });
 }
 
 /**
@@ -579,26 +519,12 @@ function watchReplaceable(dir, onChange) {
 }
 
 /**
- * The RESCAN lane (#200 Lane B): a light watcher per recorded rescan dir that
- * re-runs just the capture whose input changed. No config reset ever — that is
- * the entire reason these dirs are a separate union: they hold the brand's
- * CONTENT (pages/, the collection dirs), and a reset there would drag every
- * page edit off Eleventy's incremental lane.
- *
- * What a re-run buys: the live decision object is current the moment a file
- * lands (the permalink-collision diagnostic re-emits right there, before any
- * rebuild finishes). It is NOT what makes a render fresh — the engine
- * re-scans on `eleventy.before`, so whichever watcher sees the file first, the
- * render that follows reads current answers.
- *
- * Debounced like the asset lane: an editor's save is several events, and a
- * scan per event is pure waste. A dir that does not exist yet is skipped —
- * fs.watch cannot arm a missing path, and a collection dir appearing under
- * Eleventy's input dir triggers a rebuild (and its re-scan) by itself.
- *
- * Closing DROPS the queued re-run: every config reset closes this union and
- * opens the new one, and a debounce still in flight belongs to captures the
- * previous build owned.
+ * The RESCAN lane: a light watcher per recorded rescan dir that re-runs just the
+ * capture whose input changed. Never a config reset: these dirs hold the brand's
+ * CONTENT, and a reset would drag every page edit off the incremental lane.
+ * It only makes diagnostics early; a render is fresh because the engine re-scans
+ * on `eleventy.before`. A missing dir is skipped, since fs.watch cannot arm one.
+ * Closing DROPS the queued re-run, which belongs to the previous build.
  * @param {Array<{ dir: string, rerun: function }>} targets - the recorded rescan union
  * @returns {Array<{ close: function }>} the live watchers (the caller closes them)
  */
@@ -626,32 +552,12 @@ function watchRescanTargets(targets) {
 }
 
 /**
- * Serve the Firebase auth emulator THROUGH the site origin (#156) — the dev
- * counterpart of the self-hosted /__/auth/* helpers a production build ships
- * (src/firebase-auth-helpers.js).
- *
- * The emulator's OAuth handler hands a redirect credential back by writing
- * `firebase:redirectEvent:*` into sessionStorage on ITS OWN origin, and the
- * SDK's helper iframe reads it back from there. Served on the emulator's port,
- * that origin is a third party to the site, and browser storage partitioning
- * gives the iframe a different, empty partition — the return leg dead-ends.
- * Proxied here, handler and iframe are both first-party to the site, so they
- * share one partition and signInWithRedirect completes in dev exactly as it
- * does in production.
- *
- * The prefixes are the emulator's whole surface, mounted at the site ROOT
- * because connectAuthEmulator() discards any path on the URL it is given
- * (@firebase/auth: "Always replace path with /") — a sub-path mount is not
- * available to us. `/emulator/*` covers the handler, the helper iframe and the
- * out-of-band action links; the two googleapis.com prefixes are the REST
- * surface, which the SDK addresses as `<emulator origin>/<apiHost><path>`.
- * None of them can collide with a page URL.
- *
- * The target port is resolved PER REQUEST (#300). With the proxy on, this —
- * not the baked `dev.ports` — is where every auth call actually goes, so a
- * boot-time number kept sending sign-ins to whatever emulator held the
- * classic 9099 (a neighbouring project's, in the report) long after this
- * brand's suite came up bumped.
+ * Serve the Firebase auth emulator THROUGH the site origin, so a redirect sign-in
+ * completes despite browser storage partitioning (docs/web/index.md §
+ * Development Workflow). The prefixes sit at the site ROOT because
+ * connectAuthEmulator() discards any path on the URL it is given.
+ * The target port is resolved PER REQUEST: a boot-time number would send sign-ins
+ * to whatever emulator holds the classic 9099, a neighbouring project's included.
  * @param {number|function} [authPort] - the port, or a getter for the live one
  * @returns {function} connect-style middleware
  */
@@ -663,14 +569,10 @@ function devAuthEmulator(authPort) {
   // copying them makes Node chunk a body it is already re-chunking.
   const skipHeaders = new Set(['connection', 'keep-alive', 'transfer-encoding']);
 
-  // setHeader + statusCode, never writeHead. Eleventy's dev server wraps `res`
-  // to inject its live-reload script (eleventy-dev-server/server/wrapResponse):
-  // a writeHead carrying a text/html content-type is DEFERRED into a replay
-  // queue, but a piped Buffer write flushes the real headers first, and the
-  // replay then throws ERR_HTTP_HEADERS_SENT and takes the whole dev server
-  // down. Going through setHeader keeps that queue empty. It also keeps the
-  // wrapper's html transform off the emulator's pages — the live-reload script
-  // has no business inside the OAuth handler.
+  // setHeader + statusCode, never writeHead: Eleventy's response wrapper defers a
+  // text/html writeHead and replays it after a piped write has flushed the real
+  // headers, and that ERR_HTTP_HEADERS_SENT takes the whole dev server down. It
+  // also keeps the live-reload script out of the OAuth handler.
   const answer = (res, status, headers) => {
     res.statusCode = status;
     for (const [name, value] of Object.entries(headers)) {
@@ -732,25 +634,11 @@ function devAuthEmulator(authPort) {
 const DEV_CHROME = /(\n?self\.OMEGA_BUILD_JSON\.config\.dev = )(?:\{.*\}|null)(?=;)/s;
 
 /**
- * Serve-time dev-ports injection (#346): the snapshot this server hands out
- * carries the map of the stack running RIGHT NOW, whatever the build baked.
- *
- * The build-time write is a snapshot of the moment a site was built, and the
- * normal boot order builds every page before the backend publishes anything:
- * the website build finishes in under a second while the emulator suite seeds
- * for minutes, so the build bakes `{ website }` alone and nothing re-runs it,
- * because no source file changed. Same hole for a mid-session emulator restart
- * onto bumped numbers. Rewriting the one file as it goes out covers both by
- * construction; the file on disk stays as the build wrote it.
- *
- * ONE file instead of every HTML response (#743): every page and the service
- * worker load the same `/build.js`, so the rewrite happens once per request for
- * it rather than once per page, and a page served from any other path is
- * untouched. The rewrite wraps `res.end` rather than the response object:
- * eleventy wrapped `res` before the middleware chain ran (its live-reload
- * injection), so ours is the OUTER end, rewriting what the static handler hands
- * over. A response that carries no dev statement matches nothing and passes
- * through untouched.
+ * Serve-time dev-ports injection: `/build.js`, which every page and the service
+ * worker load, goes out with the map of the stack running RIGHT NOW. The build
+ * finishes long before the emulators publish their ports and nothing re-runs it,
+ * so the baked map is stale by design; the file on disk stays as written.
+ * It wraps `res.end`, the OUTER one: eleventy wrapped `res` before this chain ran.
  * @param {function} devChrome - the live dev-chrome getter (devPortsOption)
  * @returns {function} connect-style middleware
  */
@@ -855,8 +743,13 @@ function applyDevSiteUrl(siteData, origin) {
  * flag or a config `ports.website` entry PINS the port (busy = hard error);
  * otherwise start from OMEGA_WEBSITE_PORT (a parent that already allocated)
  * or the classic 4000 and bump +1 while taken.
+ * @param {string} root - the target root
+ * @param {number|null} [flagPort] - the `--port` flag
+ * @param {object} [options]
+ * @param {object} [options.env] - the environment naming that port, and the config's (default: process.env)
+ * @returns {Promise<{ port: number, bumped: boolean }>}
  */
-async function resolveWebsitePort(root, flagPort) {
+async function resolveWebsitePort(root, flagPort, { env } = {}) {
   const pins = {};
 
   if (flagPort) {
@@ -865,13 +758,13 @@ async function resolveWebsitePort(root, flagPort) {
     }
     pins.website = flagPort;
   } else {
-    const configPin = loadPortPins(root).website;
+    const configPin = loadPortPins(root, { env }).website;
     if (typeof configPin === 'number') {
       pins.website = configPin;
     }
   }
 
-  const wanted = { website: websiteWantedPort(root) };
+  const wanted = { website: websiteWantedPort(root, { env }) };
   const { ports, bumped } = await resolvePorts({ wanted, pins });
   return { port: ports.website, bumped: bumped.length > 0 };
 }
@@ -881,16 +774,16 @@ async function resolveWebsitePort(root, flagPort) {
  * already allocated) or the classic 4000, plus this target's deterministic
  * offset (a brand's Nth web target wants base + its position among the web
  * targets, so N web targets dev side-by-side off the same base). Lenient like
- * loadPortPins: no config means no offset.
+ * loadPortPins: no config means no offset. `env` as resolveWebsitePort takes it.
  */
-function websiteWantedPort(root) {
-  const base = envPort('website') || CLASSIC_PORTS.website;
+function websiteWantedPort(root, { env } = {}) {
+  const base = envPort('website', { env }) || CLASSIC_PORTS.website;
 
   try {
     if (!hasOmegaConfig(root)) {
       return base;
     }
-    const { config, name } = loadConfig(root, 'web');
+    const { config, name } = loadConfig(root, 'web', { env });
     return base + targetPortOffset(config, name);
   } catch (error) {
     return base;
@@ -899,14 +792,14 @@ function websiteWantedPort(root) {
 
 /**
  * Read explicit port pins from the consumer's config `ports` section.
- * Lenient — a missing/broken config means no pins, never a dev-loop failure.
+ * Lenient: a missing/broken config means no pins, never a dev-loop failure.
  */
-function loadPortPins(root) {
+function loadPortPins(root, { env }) {
   try {
     if (!hasOmegaConfig(root)) {
       return {};
     }
-    const config = loadConfig(root, 'web').config;
+    const config = loadConfig(root, 'web', { env }).config;
     return config.ports && typeof config.ports === 'object' ? config.ports : {};
   } catch (error) {
     return {};
@@ -914,16 +807,10 @@ function loadPortPins(root) {
 }
 
 /**
- * The `dev` chrome the engine bakes into every page — as a GETTER, called per
- * render (#300). The sibling backend's published map (its live emulator
- * ports) merges OVER this server's own website port, so the browser always
- * connects to the stack that is actually running: a backend that booted after
- * this server, or an emulator that restarted onto bumped numbers, lands in
- * the very next render instead of never.
- *
- * The website ORIGIN rides the same map (#262): a page knows its own origin,
- * but a desktop/extension surface reading this chrome does not, and protocol is
- * not derivable from a port number.
+ * The `dev` chrome the engine bakes into every page, as a GETTER called per
+ * render: a backend that booted after this server, or an emulator on bumped
+ * ports, lands in the very next render. The website ORIGIN rides along because a
+ * desktop/extension surface cannot derive the protocol from a port number.
  * @param {string} root - this target's root (its own ports file is skipped)
  * @param {number} port - the resolved website port
  * @param {string} origin - the resolved website origin (devWebsiteOrigin)
@@ -931,12 +818,9 @@ function loadPortPins(root) {
  */
 function devPortsOption(root, port, origin) {
   return () => ({
-    // The classic map is the FLOOR, from @omega.js/config, the one place the
-    // numbers are defined ([#834](https://github.com/Omega-JS-Stack/omega/issues/834)).
-    // A live sibling backend's resolved (possibly bumped) numbers land on top
-    // of it, and this server's own resolved website port on top of those, so a
-    // page always receives a COMPLETE map and @omega.js/client needs no
-    // browser-side copy of the defaults to fall back to.
+    // The classic map from @omega.js/config is the FLOOR, under the sibling
+    // backend's live ports and this server's own, so a page always receives a
+    // COMPLETE map and @omega.js/client needs no copy of the defaults.
     ports: { ...CLASSIC_PORTS, ...readSiblingPorts(root), website: port },
     origin,
     authEmulatorProxy: true,
@@ -961,17 +845,17 @@ module.exports.watchRescanTargets = watchRescanTargets;
 module.exports.applyDevSiteUrl = applyDevSiteUrl;
 module.exports.devWebsiteOrigin = devWebsiteOrigin;
 
-async function linkBrandToMonorepo(stop) {
+async function linkBrandToMonorepo(stop, { env }) {
   const local = require('@omega.js/devkit/local');
-  const monorepoRoot = local.resolveMonorepoRoot();
+  const monorepoRoot = local.resolveMonorepoRoot({ env });
   const brandRoot = local.findInstallRoot(process.cwd());
   logger.log(`Local mode: linking @omega.js packages from ${monorepoRoot}`);
 
   for (const targetDir of local.discoverTargets(brandRoot)) {
-    await local.linkLocalPackages({ dir: targetDir, monorepoRoot, logger });
+    await local.linkLocalPackages({ dir: targetDir, monorepoRoot, logger, env });
   }
 
-  const watch = local.startMonorepoWatch({ monorepoRoot, logger, stop });
+  const watch = local.startMonorepoWatch({ monorepoRoot, logger, stop, env });
 
   // The same gate the brand-root boot uses (#670): nothing reads a dist while a
   // prepare is still rewriting it — a fresh watch's initial pass, and an

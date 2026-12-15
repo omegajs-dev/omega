@@ -1,14 +1,16 @@
-// Build-layer coverage for the ONE messaging lane (lib/messaging.js): every
-// context, background included, builds its messenger with its own name as the
-// sender, and the auth sync between background and the page contexts rides it.
-// Behavioral test for the Messaging class, plus source pins for the context
-// modules (browser-context ES modules the bundler owns: `__theme__` and
-// `importScripts` make them unloadable from Node, hence the pins).
+// The ONE messaging lane (lib/messaging.js): every context, background included,
+// builds its messenger with its own name as the sender, and the auth sync between
+// background and the page contexts rides it. The class runs between a real worker and
+// a real popup, over Chrome's own runtime messages; source pins hold the wiring of
+// the context modules. A worker case builds its messenger under a name of its own,
+// so no other case's messages reach it.
 
 const path = require('path');
 const fs = require('fs');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/extension/test');
+const { describe, test, before, after, SPAWN_TIMEOUT } = require('@omega.js/extension/test');
+const { chromeMissing } = require('../../../dist/vendor/devkit/test/browser.js');
+const { omegaExtension } = require('../../lib/_omega-extension.js');
 
 const SRC = path.join(__dirname, '..', '..', '..', 'dist');
 const read = (...segments) => fs.readFileSync(path.join(SRC, ...segments), 'utf8');
@@ -17,274 +19,209 @@ const read = (...segments) => fs.readFileSync(path.join(SRC, ...segments), 'utf8
 const PAGE_CONTEXTS = ['popup', 'options', 'sidepanel', 'page'];
 const BASE_CONTEXTS = ['background', 'content', 'offscreen'];
 
-// Load lib/messaging.js fresh against a runtime that records what it is handed
-function loadMessaging() {
-  const extPath = require.resolve(path.join(SRC, 'lib', 'extension.js'));
-  const msgPath = require.resolve(path.join(SRC, 'lib', 'messaging.js'));
-  const listeners = [];
-  const sent = [];
-  global.chrome = {
-    runtime: {
-      onMessage: { addListener: (fn) => listeners.push(fn) },
-      sendMessage: async (msg) => { sent.push(msg); return { answered: msg.command }; },
-    },
+// In the page: send `command` to `destination` through the popup's own messenger, and
+// answer the reply, the word `nothing` for none.
+const send = async (destination, command) => (await omega.messenger.send({ destination, command })) ?? 'nothing';
+
+// In the page: the same, left pending under `window.sent[command]` until its reply arrives.
+const sendAside = (destination, command) => {
+  window.sent = window.sent || {};
+  window.sent[command] = 'pending';
+  omega.messenger.send({ destination, command }).then((answer) => { window.sent[command] = answer ?? 'nothing'; });
+};
+
+describe('lib/messaging: a real worker and a real popup', { skip: chromeMissing(__dirname) }, () => {
+  let extension;
+  before(async () => { extension = await omegaExtension(); });
+  after(() => extension?.close());
+
+  /**
+   * Build the worker messenger `name`, whose handler notes every command it hears,
+   * answers `mine` late, throws on `broken` and claims nothing else.
+   */
+  const listenAs = (name) => extension.inWorker((sender) => {
+    const messenger = new omega.messenger.constructor({ sender });
+    const box = { messenger, heard: [], holds: {} };
+    (globalThis.boxes ||= {})[sender] = box;
+    box.off = messenger.onMessage((message, _sender, sendResponse) => {
+      box.heard.push(message.command);
+      if (message.command === 'broken') throw new Error('handler broke');
+      if (message.command !== 'mine') return false;
+      setTimeout(() => sendResponse({ ok: true }), 20);
+      return true;
+    });
+  }, name);
+
+  // Hold the worker messenger `name` until `settle(name, hold, how)`.
+  const holdAs = (name, hold) => extension.inWorker((sender, key) => {
+    const box = boxes[sender];
+    box.messenger.holdUntil(new Promise((resolve, reject) => { box.holds[key] = { resolve, reject }; }));
+  }, name, hold);
+  const settle = (name, hold, how = 'resolve') => extension.inWorker(async (sender, key, way) => {
+    boxes[sender].holds[key][way](new Error('restore failed'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }, name, hold, how);
+
+  const heard = (name) => extension.inWorker((sender) => boxes[sender].heard, name);
+  const unhandled = () => extension.inWorker(() => globalThis.unhandled);
+  // The popup's pending sends, once none of `commands` is pending.
+  const settled = async (t, popup, commands) => {
+    await t.waitFor(async () => assert.ok((await popup.run((names) => names.every((name) => window.sent[name] !== 'pending'), commands)), 'an answer is pending'), { timeout: SPAWN_TIMEOUT });
+    return popup.run(() => window.sent);
   };
-  delete require.cache[extPath];
-  delete require.cache[msgPath];
 
-  const Messaging = require(msgPath);
-  const cleanup = () => {
-    delete global.chrome;
-    delete require.cache[extPath];
-    delete require.cache[msgPath];
-  };
-
-  return { Messaging, listeners, sent, cleanup };
-}
-
-// A promise with its settle functions, for holdUntil() to wait on
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
-  return { promise, resolve, reject };
-}
-
-const flush = () => new Promise((resolve) => setImmediate(resolve));
-
-// Run `fn` collecting every unhandled rejection it leaves behind
-async function collectUnhandled(fn) {
-  const unhandled = [];
-  const onUnhandled = (reason) => unhandled.push(reason);
-  process.on('unhandledRejection', onUnhandled);
-  try {
-    await fn();
-    await flush();
-    await flush();
-  } finally {
-    process.off('unhandledRejection', onUnhandled);
-  }
-  return unhandled;
-}
-
-// A sendResponse that records each answer it is handed
-function responder() {
-  const answers = [];
-  const sendResponse = (...args) => answers.push(args);
-  return { answers, sendResponse };
-}
-
-describe('lib/messaging: the one lane, and every context\'s own sender', () => {
-  test('Messaging registers one runtime listener, and send() resolves with the receiver\'s answer', async () => {
-    const { Messaging, listeners, sent, cleanup } = loadMessaging();
-    try {
-      const messenger = new Messaging({ sender: 'popup' });
-      assert.strictEqual(listeners.length, 1);
-
-      const answer = await messenger.send({ destination: 'background', command: 'ping', payload: { a: 1 } });
-      assert.strictEqual(sent.length, 1);
-      assert.strictEqual(sent[0].sender, 'popup');
-      assert.strictEqual(sent[0].destination, 'background');
-      assert.deepStrictEqual(answer, { answered: 'ping' });
-
-      // The sender is validated
-      let threw = null;
-      try { new Messaging({}); } catch (e) { threw = e; }
-      assert.notStrictEqual(threw, null);
-    } finally {
-      cleanup();
-    }
-  });
-
-  test('onMessage handlers get the messages addressed to this context, a broadcast, or no one', () => {
-    const { Messaging, listeners, cleanup } = loadMessaging();
-    try {
-      const messenger = new Messaging({ sender: 'popup' });
-      const heard = [];
-      messenger.onMessage((message) => { heard.push(message.command); });
-
-      const [listener] = listeners;
-      listener({ destination: 'popup', command: 'mine' }, {}, () => {});
-      listener({ destination: Messaging.BROADCAST, command: 'everyone' }, {}, () => {});
-      listener({ command: 'raw' }, {}, () => {});
-      // A page's message to background also reaches every other open page:
-      // it is not theirs
-      listener({ destination: 'background', command: 'omega:signOut' }, {}, () => {});
-
-      assert.deepStrictEqual(heard, ['mine', 'everyone', 'raw']);
-    } finally {
-      cleanup();
-    }
-  });
-
-  test('a handler returning true keeps the channel open for an async answer; the unsubscribe removes it', () => {
-    const { Messaging, listeners, cleanup } = loadMessaging();
-    try {
-      const messenger = new Messaging({ sender: 'background' });
-      const off = messenger.onMessage(() => true);
-
-      const [listener] = listeners;
-      assert.strictEqual(listener({ destination: 'background', command: 'omega:syncAuth' }, {}, () => {}), true);
-
-      off();
-      assert.strictEqual(listener({ destination: 'background', command: 'omega:syncAuth' }, {}, () => {}), false);
-    } finally {
-      cleanup();
-    }
-  });
-
-  test('holdUntil delays dispatch until the promise settles, keeping the channel open meanwhile', async () => {
-    const { Messaging, listeners, cleanup } = loadMessaging();
-    try {
-      const messenger = new Messaging({ sender: 'background' });
-      const heard = [];
-      messenger.onMessage((message) => { heard.push(message.command); });
-      const restore = deferred();
-      messenger.holdUntil(restore.promise);
-
-      const [listener] = listeners;
-      assert.strictEqual(listener({ destination: 'background', command: 'notes:count' }, {}, () => {}), true);
-      await flush();
-      assert.deepStrictEqual(heard, []);
-
-      restore.resolve();
-      await flush();
-      assert.deepStrictEqual(heard, ['notes:count']);
-
-      // Released: the next message is dispatched at once
-      listener({ destination: 'background', command: 'after' }, {}, () => {});
-      assert.deepStrictEqual(heard, ['notes:count', 'after']);
-    } finally {
-      cleanup();
-    }
-  });
-
-  test('holdUntil: a message for another context is turned away before the hold, never queued', async () => {
-    const { Messaging, listeners, cleanup } = loadMessaging();
-    try {
-      const messenger = new Messaging({ sender: 'background' });
-      const heard = [];
-      messenger.onMessage((message) => { heard.push(message.command); });
-      const restore = deferred();
-      messenger.holdUntil(restore.promise);
-
-      const { answers, sendResponse } = responder();
-      assert.strictEqual(listeners[0]({ destination: 'popup', command: 'omega:signOut' }, {}, sendResponse), false);
-
-      restore.resolve();
-      await flush();
-      assert.deepStrictEqual(heard, []);
-      assert.deepStrictEqual(answers, []);
-    } finally {
-      cleanup();
-    }
-  });
-
-  test('holdUntil: a held message no handler claims is answered with nothing; a claimed one is left to its handler', async () => {
-    const { Messaging, listeners, cleanup } = loadMessaging();
-    try {
-      const messenger = new Messaging({ sender: 'background' });
-      messenger.onMessage((message, _sender, sendResponse) => {
-        if (message.command !== 'mine') {
-          return false;
-        }
-        setImmediate(() => sendResponse({ ok: true }));
-        return true;
+  test('send() carries the sender, and resolves with the receiver\'s answer to the one message it heard', async (t) => {
+    const popup = await extension.openPage(t, 'popup');
+    await extension.inWorker(() => {
+      globalThis.received = [];
+      omega.messenger.onMessage((message, _sender, sendResponse) => {
+        if (message.command !== 'ping') return;
+        received.push(message);
+        sendResponse({ answered: message.command });
       });
-      const restore = deferred();
-      messenger.holdUntil(restore.promise);
+    });
 
-      const unclaimed = responder();
-      const claimed = responder();
-      listeners[0]({ destination: 'background', command: 'nobody' }, {}, unclaimed.sendResponse);
-      listeners[0]({ destination: 'background', command: 'mine' }, {}, claimed.sendResponse);
+    const answer = await popup.run(() => omega.messenger.send({ destination: 'background', command: 'ping', payload: { a: 1 } }));
 
-      restore.resolve();
-      await flush();
-      await flush();
-      assert.deepStrictEqual(unclaimed.answers, [[]]);
-      assert.deepStrictEqual(claimed.answers, [[{ ok: true }]]);
-    } finally {
-      cleanup();
-    }
+    assert.deepStrictEqual(answer, { answered: 'ping' });
+    assert.deepStrictEqual(await extension.inWorker(() => received), [{ sender: 'popup', destination: 'background', command: 'ping', payload: { a: 1 } }]);
+    // The sender is validated
+    const threw = await popup.run(() => { try { new omega.messenger.constructor({}); return null; } catch (error) { return error.message; } });
+    assert.match(threw, /init\.sender/);
   });
 
-  test('holdUntil: a second hold replaces the first, and the first settling releases nothing', async () => {
-    const { Messaging, listeners, cleanup } = loadMessaging();
-    try {
-      const messenger = new Messaging({ sender: 'background' });
-      const heard = [];
-      messenger.onMessage((message) => { heard.push(message.command); });
-      const first = deferred();
-      const second = deferred();
-      messenger.holdUntil(first.promise);
-      messenger.holdUntil(second.promise);
+  test('onMessage handlers get the messages addressed to this context, a broadcast, or no one', async (t) => {
+    const popup = await extension.openPage(t, 'popup');
+    const other = await extension.openPage(t, 'popup');
+    const listen = () => {
+      window.heard = [];
+      omega.messenger.onMessage((message) => { window.heard.push(message.command); });
+    };
+    await popup.run(listen);
 
-      listeners[0]({ destination: 'background', command: 'held' }, {}, () => {});
-      first.resolve();
-      await flush();
-      assert.deepStrictEqual(heard, []);
+    await extension.inWorker(async () => {
+      const { BROADCAST } = omega.messenger.constructor;
+      await omega.messenger.send({ destination: 'popup', command: 'mine' });
+      await omega.messenger.send({ destination: BROADCAST, command: 'everyone' });
+      await chrome.runtime.sendMessage({ command: 'raw' });
+    });
+    // A page's message to background also reaches every other open page: it is not theirs
+    await other.run(send, 'background', 'not-a-popup-command');
+    await other.run(send, 'popup', 'last');
 
-      // Still held by the second: a new message waits too
-      listeners[0]({ destination: 'background', command: 'later' }, {}, () => {});
-      assert.deepStrictEqual(heard, []);
-
-      second.resolve();
-      await flush();
-      assert.deepStrictEqual(heard, ['held', 'later']);
-    } finally {
-      cleanup();
-    }
+    assert.deepStrictEqual(await popup.run(() => window.heard), ['mine', 'everyone', 'raw', 'last']);
   });
 
-  test('holdUntil: a rejected promise still releases the held messages, and leaves no unhandled rejection', async () => {
-    const { Messaging, listeners, cleanup } = loadMessaging();
-    try {
-      const messenger = new Messaging({ sender: 'background' });
-      const heard = [];
-      messenger.onMessage((message) => { heard.push(message.command); });
-      const restore = deferred();
-      const unclaimed = responder();
+  test('a handler returning true keeps the channel open for an async answer; the unsubscribe removes it', async (t) => {
+    const popup = await extension.openPage(t, 'popup');
+    await listenAs('async-answer');
 
-      const unhandled = await collectUnhandled(async () => {
-        messenger.holdUntil(restore.promise);
-        listeners[0]({ destination: 'background', command: 'notes:count' }, {}, unclaimed.sendResponse);
-        restore.reject(new Error('restore failed'));
-      });
+    assert.deepStrictEqual(await popup.run(send, 'async-answer', 'mine'), { ok: true });
 
-      assert.deepStrictEqual(heard, ['notes:count']);
-      assert.deepStrictEqual(unclaimed.answers, [[]]);
-      assert.deepStrictEqual(unhandled, []);
-
-      // Released for good
-      listeners[0]({ destination: 'background', command: 'after' }, {}, () => {});
-      assert.deepStrictEqual(heard, ['notes:count', 'after']);
-    } finally {
-      cleanup();
-    }
+    await extension.inWorker(() => { boxes['async-answer'].off(); });
+    assert.strictEqual(await popup.run(send, 'async-answer', 'mine'), 'nothing');
+    assert.deepStrictEqual(await heard('async-answer'), ['mine']);
   });
 
-  test('holdUntil: a handler that throws on a held message still answers it, with no unhandled rejection', async () => {
-    const { Messaging, listeners, cleanup } = loadMessaging();
-    try {
-      const messenger = new Messaging({ sender: 'background' });
-      messenger.onMessage(() => { throw new Error('handler broke'); });
-      const restore = deferred();
-      const held = responder();
+  test('holdUntil delays dispatch until the promise settles, keeping the channel open meanwhile', async (t) => {
+    const popup = await extension.openPage(t, 'popup');
+    await listenAs('held');
+    await holdAs('held', 'restore');
 
-      const unhandled = await collectUnhandled(async () => {
-        messenger.holdUntil(restore.promise);
-        listeners[0]({ destination: 'background', command: 'notes:count' }, {}, held.sendResponse);
-        restore.resolve();
-      });
+    await popup.run(sendAside, 'held', 'mine');
+    // A second context's answered round trip is later than the held message's arrival.
+    await popup.run(send, 'nobody-home', 'flush');
+    assert.deepStrictEqual(await heard('held'), []);
+    assert.strictEqual(await popup.run(() => window.sent.mine), 'pending');
 
-      assert.deepStrictEqual(held.answers, [[]]);
-      assert.deepStrictEqual(unhandled, []);
-    } finally {
-      cleanup();
-    }
+    await settle('held', 'restore');
+    assert.deepStrictEqual(await settled(t, popup, ['mine']), { mine: { ok: true } });
+
+    // Released: the next message is dispatched at once
+    await popup.run(send, 'held', 'after');
+    assert.deepStrictEqual(await heard('held'), ['mine', 'after']);
   });
 
+  test('holdUntil: a message for another context is turned away before the hold, never queued', async (t) => {
+    const popup = await extension.openPage(t, 'popup');
+    await listenAs('turns-away');
+    await holdAs('turns-away', 'restore');
+
+    // Nobody else is there, so the send settles while the hold stands only if nothing queued it.
+    await popup.run(sendAside, 'nobody-home', 'omega:signOut');
+    assert.deepStrictEqual(await settled(t, popup, ['omega:signOut']), { 'omega:signOut': 'nothing' });
+
+    await settle('turns-away', 'restore');
+    assert.deepStrictEqual(await heard('turns-away'), []);
+  });
+
+  test('holdUntil: a held message no handler claims is answered with nothing; a claimed one is left to its handler', async (t) => {
+    const popup = await extension.openPage(t, 'popup');
+    await listenAs('claims');
+    await holdAs('claims', 'restore');
+    await popup.run(sendAside, 'claims', 'nobody');
+    await popup.run(sendAside, 'claims', 'mine');
+    assert.deepStrictEqual(await popup.run(() => window.sent), { nobody: 'pending', mine: 'pending' });
+
+    await settle('claims', 'restore');
+
+    assert.deepStrictEqual(await settled(t, popup, ['nobody', 'mine']), { nobody: 'nothing', mine: { ok: true } });
+  });
+
+  test('holdUntil: a second hold replaces the first, and the first settling releases nothing', async (t) => {
+    const popup = await extension.openPage(t, 'popup');
+    await listenAs('replaced');
+    await holdAs('replaced', 'first');
+    await holdAs('replaced', 'second');
+
+    await popup.run(sendAside, 'replaced', 'held');
+    await popup.run(send, 'nobody-home', 'flush');
+    await settle('replaced', 'first');
+    assert.deepStrictEqual(await heard('replaced'), []);
+
+    // Still held by the second: a new message waits too
+    await popup.run(sendAside, 'replaced', 'later');
+    await popup.run(send, 'nobody-home', 'flush');
+    assert.deepStrictEqual(await heard('replaced'), []);
+
+    await settle('replaced', 'second');
+    assert.deepStrictEqual(await settled(t, popup, ['held', 'later']), { held: 'nothing', later: 'nothing' });
+    assert.deepStrictEqual(await heard('replaced'), ['held', 'later']);
+  });
+
+  test('holdUntil: a rejected promise still releases the held messages, and leaves no unhandled rejection', async (t) => {
+    const popup = await extension.openPage(t, 'popup');
+    await listenAs('rejected');
+    await holdAs('rejected', 'restore');
+    await popup.run(sendAside, 'rejected', 'notes:count');
+    await popup.run(send, 'nobody-home', 'flush');
+
+    await settle('rejected', 'restore', 'reject');
+
+    assert.deepStrictEqual(await settled(t, popup, ['notes:count']), { 'notes:count': 'nothing' });
+    assert.deepStrictEqual(await unhandled(), []);
+
+    // Released for good
+    await popup.run(send, 'rejected', 'after');
+    assert.deepStrictEqual(await heard('rejected'), ['notes:count', 'after']);
+  });
+
+  test('holdUntil: a handler that throws on a held message still answers it, with no unhandled rejection', async (t) => {
+    const popup = await extension.openPage(t, 'popup');
+    await listenAs('throws');
+    await holdAs('throws', 'restore');
+    await popup.run(sendAside, 'throws', 'broken');
+    await popup.run(send, 'nobody-home', 'flush');
+
+    await settle('throws', 'restore');
+
+    assert.deepStrictEqual(await settled(t, popup, ['broken']), { broken: 'nothing' });
+    assert.deepStrictEqual(await heard('throws'), ['broken']);
+    assert.deepStrictEqual(await unhandled(), []);
+  });
+});
+
+describe('lib/messaging: every context\'s own sender, and the auth lane on it (source pins)', () => {
   // background.js watches the brand.url host, so a sign-in URL built from
   // authDomain never completes the round trip. Both ends speak brand.url.
   test('auth.openPage derives the sign-in URL from brand.url, never authDomain (source pin)', () => {

@@ -17,7 +17,7 @@ const build   = require(path.join(commandsDir, 'build.js'));
 const pkg     = require(path.join(commandsDir, 'package.js'));
 const publish = require(path.join(commandsDir, 'publish.js'));
 const assert = require('node:assert/strict');
-const { describe, test, steps, withEnv } = require('@omega.js/desktop/test');
+const { describe, test, steps, ownEnv } = require('@omega.js/desktop/test');
 
 // Record the steps a plan runs, in order, without executing anything real. The step
 // implementations are the seam the pipeline takes as an argument: nothing is faked,
@@ -31,11 +31,6 @@ function recorder(log) {
     gulp: record('gulp'),
   };
 }
-
-// OMEGA_ENVIRONMENT rides the list because it is the ONE environment input and
-// src/build.js WRITES it at load from the lane, so clearing a lane flag
-// without clearing it leaves the previous lane's word in the process.
-const CLEARED = { OMEGA_ENVIRONMENT: undefined, OMEGA_BUILD_MODE: undefined, OMEGA_IS_PUBLISH: undefined };
 
 describe('build verbs: the CLI owns the pipeline and its env flags', () => {
   const step = steps();
@@ -113,13 +108,12 @@ describe('build verbs: the CLI owns the pipeline and its env flags', () => {
     assert.strictEqual(assertShipKeys({ config: {}, env: {} }).length > 0, true);
   }));
 
-  test('runPipeline sets the env flags and runs the steps in order', step(async () => {
+  test('runPipeline sets the env flags on the env it is given and runs the steps in order', step(async () => {
     const log = [];
-    await withEnv(CLEARED, async () => {
-      await pipeline.runPipeline(publish.plan({ local: true }), {}, recorder(log));
-      assert.strictEqual(process.env.OMEGA_BUILD_MODE, 'true');
-      assert.strictEqual(process.env.OMEGA_IS_PUBLISH, 'true');
-    });
+    const env = ownEnv(['OMEGA_ENVIRONMENT', 'OMEGA_BUILD_MODE', 'OMEGA_IS_PUBLISH']);
+    await pipeline.runPipeline(publish.plan({ local: true }), { env }, recorder(log));
+    assert.strictEqual(env.OMEGA_BUILD_MODE, 'true');
+    assert.strictEqual(env.OMEGA_IS_PUBLISH, 'true');
     assert.deepStrictEqual(log, ['clean', 'ship-keys', 'validate-certs', 'gulp:publish']);
   }));
 

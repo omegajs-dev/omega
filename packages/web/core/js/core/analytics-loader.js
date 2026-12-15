@@ -1,23 +1,12 @@
 /**
- * The provider loaders — gated on consent, at RUNTIME
- * ([#383](https://github.com/Omega-JS-Stack/omega/issues/383)).
+ * The provider loaders, gated on consent at RUNTIME (docs/shared/analytics.md,
+ * Consent). Never emit a provider script into the page: it would count a visitor
+ * before they answered. The build bakes only the ids, and each script loads from
+ * here for the consent category its provider's row names.
  *
- * foot.html used to emit the GA4, Meta and TikTok snippets straight into the
- * page whenever an id was configured, which meant every visitor was counted
- * before the banner had even finished animating in. The chrome still emits the
- * IDS (`window.OMEGA_BUILD_JSON.config.analytics`); the scripts themselves are injected
- * from here, and only for the consent category each provider's row names
- * (`analytics.capabilities`, the rows the build bakes beside the ids).
- *
- * Google Consent Mode is wired for the GA4 half: the `consent default` command
- * is queued into dataLayer BEFORE gtag.js can load (denied-by-default in an
- * opt-in region, granted in an opt-out one), and every later change pushes a
- * `consent update`. That is what makes a denied GA4 behave — the tag itself
- * honors the flags, on top of us not loading it at all.
- *
- * Granting a category injects its loader immediately, no reload. REVOKING one
- * cannot unload a script that is already running — there is no such thing — so
- * it takes effect on the next page load, while Consent Mode updates now.
+ * Google Consent Mode's `consent default` is queued BEFORE gtag.js can load, and
+ * every later change pushes a `consent update`. Granting injects a loader at
+ * once; REVOKING cannot unload a running script, so it waits for the next load.
  */
 import { createLogger } from '__main_assets__/js/libs/logger.js';
 import { event, getAnalyticsCapabilities } from '__main_assets__/js/libs/analytics.js';
@@ -188,22 +177,12 @@ function installTikTokQueue() {
 }
 
 /**
- * This pixel's page view, counted through the FACADE
- * ([#409](https://github.com/Omega-JS-Stack/omega/issues/409)). The raw
- * `fbq('track', 'PageView')` and `ttq.page()` this file used to fire at init
- * were the only page-view signal Meta and TikTok ever got, and they walked past
- * the catalog and the per-event consent gate every other event goes through.
+ * This pixel's page view, counted through the FACADE, so it passes the catalog
+ * and the consent gate like every other event. Never call this for GA4:
+ * `gtag('config', id)` counts the page view itself. No params, since both pixels
+ * read the page's own URL and title.
  *
- * GA4 is deliberately NOT in the fire: `gtag('config', id)` counts the page view
- * itself, so a second one here would double-count every page.
- *
- * No params: both pixels read the page's own URL and title, exactly as the raw
- * calls left them to. The catalog's page params are for the runtimes that have
- * no document to read — desktop and the extension fire the same canonical event
- * through @omega.js/client.
- *
- * @param {string} provider - The provider id of the pixel that just
- *   initialized ('meta' | 'tiktok').
+ * @param {string} provider - The pixel that just initialized ('meta' | 'tiktok').
  * @returns {void}
  */
 function countPageView(provider) {

@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
-# omega:quality — PostToolUse (Write|Edit) + Stop hook
-# Fires the quality skills deterministically instead of by model judgment: a
-# write to a web surface asks for the skills that own it (omega:seo,
-# omega:accessibility, omega:brandcheck), a write to a flow or money surface
-# asks for omega:analytics, and the Stop pass refuses a sign-off
-# that never went through their checklists. One script for both events so the
-# surface table has ONE home; the event comes off hook_event_name.
+# omega:quality: PostToolUse (Write|Edit) + Stop hook
+# A write to a surface in the table below asks for the skills that own it, and
+# the Stop pass blocks the sign-off once to ask for their checklists. One script
+# for both events so the surface table has ONE home; the event comes off
+# hook_event_name.
 # Fails open on anything unexpected, and only polices projects that depend on
 # (or are) @omega.js/*.
 

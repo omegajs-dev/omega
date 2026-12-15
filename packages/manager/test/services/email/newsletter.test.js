@@ -11,7 +11,7 @@
  * min-diff webhook patch, and the dry-run zero-mutation guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, withEnv, applyEnv, freePort } = require('@omega.js/devkit/test');
+const { describe, test, ownEnv, applyEnv, freePort } = require('@omega.js/devkit/test');
 const WebSocket = require('ws');
 
 const { OPERATIONS, DEFAULTS } = require('../../../src/config.js');
@@ -21,7 +21,7 @@ const service = require('../../../src/services/newsletter/index.js');
 const { emailProviderForRole } = require('@omega.js/config');
 
 // Tests must never see real credentials from the shell environment
-after(applyEnv({ BEEHIIV_API_KEY: undefined, OMEGA_WEBHOOK_KEY: undefined }));
+applyEnv({ BEEHIIV_API_KEY: undefined, OMEGA_WEBHOOK_KEY: undefined });
 
 const DOMAIN = 'fixture-brand.test';
 const BRAND_NAME = 'Fixture Brand';
@@ -102,10 +102,8 @@ const WRITEBACK_CONFIG = `// Fixture Brand — hand-edited writeback target
 }
 `;
 
-// The webhook key, set or cleared, is put back when the case <t> ends.
-function runService(t, config, { beehiiv, options = {}, serviceData = {}, webhookKey = true, brandRoot } = {}) {
-  t.after(applyEnv({ OMEGA_WEBHOOK_KEY: webhookKey ? WEBHOOK_KEY : undefined }));
-
+// Each run has an env of its own that holds the webhook key, unless `options` names one.
+function runService(config, { beehiiv, options = {}, serviceData = {}, brandRoot } = {}) {
   return service.run({
     brandId: 'fixture-brand',
     brandRoot: brandRoot || makeBrandRoot(WRITEBACK_CONFIG), // the publication op writes into config/omega.json5 here
@@ -113,7 +111,7 @@ function runService(t, config, { beehiiv, options = {}, serviceData = {}, webhoo
     brand: { id: 'fixture-brand', config, enabledTargets: Object.keys(config.targets || {}), targets: [] },
     targets: [],
     operations: OPERATIONS.newsletter,
-    options,
+    options: { env: ownEnv({ OMEGA_WEBHOOK_KEY: WEBHOOK_KEY }), ...options },
     serviceData,
     beehiivApi: beehiiv,
   });
@@ -155,46 +153,46 @@ const { setBrowserOpener } = require('@omega.js/devkit/flows');
 
 describe('newsletter', () => {
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
-  test('newsletter: marketing.newsletter.enabled = false skips the service', async (t) => {
-    const result = await runService(t, brandConfig({ newsletter: { enabled: false } }), { beehiiv: fakeBeehiiv() });
+  test('newsletter: marketing.newsletter.enabled = false skips the service', async () => {
+    const result = await runService(brandConfig({ newsletter: { enabled: false } }), { beehiiv: fakeBeehiiv() });
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /marketing\.newsletter\.enabled/);
   });
 
-  test('newsletter: marketing.newsletter = false skips the service', async (t) => {
-    const result = await runService(t, { ...brandConfig(), marketing: { newsletter: false } }, { beehiiv: fakeBeehiiv() });
+  test('newsletter: marketing.newsletter = false skips the service', async () => {
+    const result = await runService({ ...brandConfig(), marketing: { newsletter: false } }, { beehiiv: fakeBeehiiv() });
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /marketing\.newsletter\.enabled/);
   });
 
-  test('newsletter: a different newsletter provider skips the service', async (t) => {
-    const result = await runService(t, brandConfig({ newsletter: { providers: { other: {} } } }), { beehiiv: fakeBeehiiv() });
+  test('newsletter: a different newsletter provider skips the service', async () => {
+    const result = await runService(brandConfig({ newsletter: { providers: { other: {} } } }), { beehiiv: fakeBeehiiv() });
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /marketing\.newsletter\.providers\.other/);
   });
 
-  test('newsletter: an empty providers block means none chosen — the service skips', async (t) => {
-    const result = await runService(t, brandConfig({ newsletter: { providers: {} } }), { beehiiv: fakeBeehiiv() });
+  test('newsletter: an empty providers block means none chosen — the service skips', async () => {
+    const result = await runService(brandConfig({ newsletter: { providers: {} } }), { beehiiv: fakeBeehiiv() });
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /no marketing\.newsletter\.providers entry/);
   });
 
-  test('newsletter: the service answers to the provider row of the newsletter role', async (t) => {
+  test('newsletter: the service answers to the provider row of the newsletter role', async () => {
     const row = emailProviderForRole('newsletter');
     const otherRole = emailProviderForRole('campaigns');
 
-    const unkeyed = await runService(t, brandConfig()); // no injected api, so the credential check applies
+    const unkeyed = await runService(brandConfig()); // no injected api, so the credential check applies
     assert.strictEqual(unkeyed.status, 'skipped');
     assert.ok(unkeyed.reason.includes(row.envKey), 'the missing credential is the row\'s env key');
 
     // The campaigns role's provider chosen under newsletter is not this service's
-    const misrouted = await runService(t, brandConfig({ newsletter: { providers: { [otherRole.id]: {} } } }), { beehiiv: fakeBeehiiv() });
+    const misrouted = await runService(brandConfig({ newsletter: { providers: { [otherRole.id]: {} } } }), { beehiiv: fakeBeehiiv() });
     assert.strictEqual(misrouted.status, 'skipped');
     assert.ok(misrouted.reason.includes(`marketing.newsletter.providers.${otherRole.id}`));
   });
 
-  test('newsletter: skips without brand.url', async (t) => {
-    const result = await runService(t, brandConfig({ url: '' }), { beehiiv: fakeBeehiiv() });
+  test('newsletter: skips without brand.url', async () => {
+    const result = await runService(brandConfig({ url: '' }), { beehiiv: fakeBeehiiv() });
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /brand\.url/);
   });
@@ -204,10 +202,10 @@ describe('newsletter', () => {
   });
 
   // ─── Converged no-op ─────────────────────────────────────────────────────────
-  test('newsletter: fully converged brand is a zero-mutation no-op across all 4 operations', async (t) => {
+  test('newsletter: fully converged brand is a zero-mutation no-op across all 4 operations', async () => {
     const api = fakeBeehiiv(convergedResponses());
 
-    const result = await runService(t, brandConfig({ publicationId: PUB_ID }), { beehiiv: api });
+    const result = await runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api });
 
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(api.mutations(), []);
@@ -218,13 +216,13 @@ describe('newsletter', () => {
   });
 
   // ─── publication ─────────────────────────────────────────────────────────────
-  test('newsletter: an inaccessible configured publication warns and gates the downstream operations', async (t) => {
+  test('newsletter: an inaccessible configured publication warns and gates the downstream operations', async () => {
     const api = fakeBeehiiv({
       ...convergedResponses(),
       getPublication: () => null,
     });
 
-    const result = await runService(t, brandConfig({ publicationId: 'pub_gone' }), { beehiiv: api });
+    const result = await runService(brandConfig({ publicationId: 'pub_gone' }), { beehiiv: api });
 
     assert.strictEqual(result.status, 'warned');
     assert.strictEqual(result.output.publication.accessible, false);
@@ -234,14 +232,14 @@ describe('newsletter', () => {
     assert.strictEqual(api.callsTo('listWebhooks').length, 0);
   });
 
-  test('newsletter: no configured id auto-matches a publication by brand name into config', async (t) => {
+  test('newsletter: no configured id auto-matches a publication by brand name into config', async () => {
     const api = fakeBeehiiv({
       ...convergedResponses(),
       listPublications: [{ id: 'pub_other', name: 'Unrelated' }, { id: PUB_ID, name: 'Fixture Brand News' }],
     });
 
     const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
-    const result = await runService(t, brandConfig(), { beehiiv: api, brandRoot });
+    const result = await runService(brandConfig(), { beehiiv: api, brandRoot });
 
     assert.strictEqual(result.status, 'success');
     assert.strictEqual(result.state.publicationId, PUB_ID);
@@ -253,13 +251,13 @@ describe('newsletter', () => {
     assert.ok(written.includes('enabled: true, // the resolved id lands next to this'));
   });
 
-  test('newsletter: no matching publication warns with the values to copy into the dashboard', async (t) => {
+  test('newsletter: no matching publication warns with the values to copy into the dashboard', async () => {
     const api = fakeBeehiiv({
       ...convergedResponses(),
       listPublications: [{ id: 'pub_other', name: 'Unrelated' }],
     });
 
-    const result = await runService(t, brandConfig(), { beehiiv: api });
+    const result = await runService(brandConfig(), { beehiiv: api });
 
     assert.strictEqual(result.status, 'warned');
     assert.strictEqual(result.output.publication.missing, true);
@@ -267,7 +265,7 @@ describe('newsletter', () => {
   });
 
   // ─── custom-fields ───────────────────────────────────────────────────────────
-  test('newsletter: missing and kind-mismatched fields are created/recreated, diffed by display', async (t) => {
+  test('newsletter: missing and kind-mismatched fields are created/recreated, diffed by display', async () => {
     const converged = convergedResponses().getCustomFields;
     const initial = converged.slice(1); // first field missing
     initial[0] = { ...initial[0], kind: initial[0].kind === 'string' ? 'integer' : 'string' }; // second mismatched
@@ -280,7 +278,7 @@ describe('newsletter', () => {
       createCustomField: { id: 'bf_new' },
     });
 
-    const result = await runService(t, brandConfig({ publicationId: PUB_ID }), { beehiiv: api });
+    const result = await runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api });
 
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(api.callsTo('deleteCustomField')[0].args, [PUB_ID, initial[0].id]);
@@ -293,14 +291,14 @@ describe('newsletter', () => {
   });
 
   // ─── segments (verify-only — no create API) ──────────────────────────────────
-  test('newsletter: missing segments warn with instructions and NEVER mutate', async (t) => {
+  test('newsletter: missing segments warn with instructions and NEVER mutate', async () => {
     const list = convergedResponses().getSegments;
     const api = fakeBeehiiv({
       ...convergedResponses(),
       getSegments: list.slice(2), // first two missing
     });
 
-    const result = await runService(t, brandConfig({ publicationId: PUB_ID }), { beehiiv: api });
+    const result = await runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api });
 
     assert.strictEqual(result.status, 'warned');
     assert.deepStrictEqual(result.output.segments.missing, [BEEHIIV_SEGMENTS[0].name, BEEHIIV_SEGMENTS[1].name]);
@@ -308,13 +306,13 @@ describe('newsletter', () => {
     assert.deepStrictEqual(api.mutations(), []);
   });
 
-  test('newsletter: interactive Skip choice leaves the segments warned', async (t) => {
+  test('newsletter: interactive Skip choice leaves the segments warned', async () => {
     const list = convergedResponses().getSegments;
     const api = fakeBeehiiv({ ...convergedResponses(), getSegments: list.slice(1) });
 
     const tty = openTtyPrompt();
     try {
-      const running = runService(t, brandConfig({ publicationId: PUB_ID }), { beehiiv: api });
+      const running = runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api });
       await tty.answer('Create missing segments?', '[B[B\r'); // ↓↓ to "Skip"
       const result = await running;
 
@@ -326,7 +324,7 @@ describe('newsletter', () => {
     }
   });
 
-  test('newsletter: extension automation creates the missing segment and the re-verify confirms it', async (t) => {
+  test('newsletter: extension automation creates the missing segment and the re-verify confirms it', async () => {
     const full = convergedResponses().getSegments;
     let segmentsCalls = 0;
     const api = fakeBeehiiv({
@@ -342,28 +340,27 @@ describe('newsletter', () => {
     setBrowserOpener(async () => true); // the Enter gate always opens — never a real browser in tests
     const tty = openTtyPrompt();
     try {
-      await withEnv({ OMEGA_EXTENSION_PORT: String(port) }, async () => {
-        const running = runService(t, brandConfig({ publicationId: PUB_ID }), { beehiiv: api });
-        await tty.answer('Create missing segments?', '\r');   // default: Automate via extension
-        await tty.answer('Press Enter to open the Beehiiv segments page', '\r');
-        await tty.answer('(enter)=done', '\r');               // publication selected: start the automation
-        const result = await running;
+      const env = ownEnv({ OMEGA_WEBHOOK_KEY: WEBHOOK_KEY, OMEGA_EXTENSION_PORT: String(port) });
+      const running = runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api, options: { env } });
+      await tty.answer('Create missing segments?', '\r');   // default: Automate via extension
+      await tty.answer('Press Enter to open the Beehiiv segments page', '\r');
+      await tty.answer('(enter)=done', '\r');               // publication selected: start the automation
+      const result = await running;
 
-        assert.strictEqual(result.status, 'success');
-        assert.deepStrictEqual(result.output.segments.missing, []);
-        assert.deepStrictEqual(result.output.segments.created, [BEEHIIV_SEGMENTS[0].name]);
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(result.output.segments.missing, []);
+      assert.deepStrictEqual(result.output.segments.created, [BEEHIIV_SEGMENTS[0].name]);
 
-        // The automation drove the real protocol: navigation to the segment
-        // builder, the trusted-typed name, and the save click
-        assert.strictEqual(ext.commands[0].command, 'navigate');
-        assert.strictEqual(ext.commands[0].params.url, 'https://app.beehiiv.com/segments/new');
-        const typed = ext.commands.find((c) => c.command === 'type');
-        assert.strictEqual(typed.params.text, BEEHIIV_SEGMENTS[0].name);
-        assert.ok(ext.commands.some((c) => c.command === 'evaluate' && c.params.expression.includes('save segment')));
+      // The automation drove the real protocol: navigation to the segment
+      // builder, the trusted-typed name, and the save click
+      assert.strictEqual(ext.commands[0].command, 'navigate');
+      assert.strictEqual(ext.commands[0].params.url, 'https://app.beehiiv.com/segments/new');
+      const typed = ext.commands.find((c) => c.command === 'type');
+      assert.strictEqual(typed.params.text, BEEHIIV_SEGMENTS[0].name);
+      assert.ok(ext.commands.some((c) => c.command === 'evaluate' && c.params.expression.includes('save segment')));
 
-        // Still zero Beehiiv API writes: creation happened in the browser
-        assert.deepStrictEqual(api.mutations(), []);
-      });
+      // Still zero Beehiiv API writes: creation happened in the browser
+      assert.deepStrictEqual(api.mutations(), []);
     } finally {
       tty.close();
       ext.stop();
@@ -371,14 +368,14 @@ describe('newsletter', () => {
     }
   });
 
-  test('newsletter: manual choice re-verifies — still-missing segments stay warned', async (t) => {
+  test('newsletter: manual choice re-verifies — still-missing segments stay warned', async () => {
     const list = convergedResponses().getSegments;
     const api = fakeBeehiiv({ ...convergedResponses(), getSegments: list.slice(1) }); // never created
 
     setBrowserOpener(async () => true);
     const tty = openTtyPrompt();
     try {
-      const running = runService(t, brandConfig({ publicationId: PUB_ID }), { beehiiv: api });
+      const running = runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api });
       await tty.answer('Create missing segments?', '[B\r'); // ↓ to "Open dashboard (manual)"
       await tty.answer('Press Enter to open the Beehiiv segments page', '\r');
       await tty.answer('(enter)=done', '\r');               // done (nothing actually created)
@@ -395,27 +392,27 @@ describe('newsletter', () => {
   });
 
   // ─── webhook ─────────────────────────────────────────────────────────────────
-  test('newsletter: webhook drift is patched with the minimum diff (matched by managed description)', async (t) => {
+  test('newsletter: webhook drift is patched with the minimum diff (matched by managed description)', async () => {
     const api = fakeBeehiiv({
       ...convergedResponses(),
       listWebhooks: [{ id: 'wh_1', url: 'https://api.old-parent.test/hook', event_types: ['subscription.unsubscribed'], description: WEBHOOK_DESCRIPTION, enabled: true }],
       updateWebhook: {},
     });
 
-    const result = await runService(t, brandConfig({ publicationId: PUB_ID }), { beehiiv: api });
+    const result = await runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api });
 
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(api.callsTo('updateWebhook')[0].args, [PUB_ID, 'wh_1', { url: WEBHOOK_URL, event_types: EVENT_TYPES }]);
   });
 
-  test('newsletter: no webhook yet → created with the exact consent-pipeline payload', async (t) => {
+  test('newsletter: no webhook yet → created with the exact consent-pipeline payload', async () => {
     const api = fakeBeehiiv({
       ...convergedResponses(),
       listWebhooks: [],
       createWebhook: { data: { id: 'wh_new' } },
     });
 
-    const result = await runService(t, brandConfig({ publicationId: PUB_ID, company: { id: 'parent-brand', url: 'https://parent-brand.test', images: {} } }), { beehiiv: api });
+    const result = await runService(brandConfig({ publicationId: PUB_ID, company: { id: 'parent-brand', url: 'https://parent-brand.test', images: {} } }), { beehiiv: api });
 
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(api.callsTo('createWebhook')[0].args, [PUB_ID, {
@@ -426,13 +423,15 @@ describe('newsletter', () => {
     assert.strictEqual(result.output.webhook.created, true);
   });
 
-  test('newsletter: a missing OMEGA_WEBHOOK_KEY is MINTED in place — the webhook is managed, never skipped', async (t) => {
+  test('newsletter: a missing OMEGA_WEBHOOK_KEY is MINTED in place — the webhook is managed, never skipped', async () => {
     const api = fakeBeehiiv({ ...convergedResponses(), updateWebhook: {} });
 
-    await runService(t, brandConfig({ publicationId: PUB_ID }), { beehiiv: api, webhookKey: false });
+    const env = ownEnv(['OMEGA_WEBHOOK_KEY']);
+
+    await runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api, options: { env } });
 
     // OMEGA mints its own key, so the run never steps aside for it
-    const minted = process.env.OMEGA_WEBHOOK_KEY;
+    const minted = env.OMEGA_WEBHOOK_KEY;
     assert.match(minted, /^[A-Za-z0-9_-]{43}$/);
     // ...and the freshly minted key is what the forwarder URL is built from
     assert.strictEqual(api.callsTo('listWebhooks').length, 1);
@@ -441,17 +440,17 @@ describe('newsletter', () => {
     ]);
   });
 
-  test('newsletter: a company that resolved no url → nothing to point the webhook at', async (t) => {
+  test('newsletter: a company that resolved no url → nothing to point the webhook at', async () => {
     const api = fakeBeehiiv(convergedResponses());
 
-    const result = await runService(t, brandConfig({ publicationId: PUB_ID, company: { id: 'parent-brand', url: null, images: {} } }), { beehiiv: api });
+    const result = await runService(brandConfig({ publicationId: PUB_ID, company: { id: 'parent-brand', url: null, images: {} } }), { beehiiv: api });
 
     assert.strictEqual(result.status, 'success');
     assert.strictEqual(api.callsTo('listWebhooks').length, 0);
     assert.strictEqual(result.output.webhook, undefined);
   });
 
-  test('newsletter: a company on a default Pages host points the webhook at its project\'s Cloud Functions forwarder', async (t) => {
+  test('newsletter: a company on a default Pages host points the webhook at its project\'s Cloud Functions forwarder', async () => {
     const api = fakeBeehiiv({
       ...convergedResponses(),
       listWebhooks: [],
@@ -459,7 +458,6 @@ describe('newsletter', () => {
     });
 
     const result = await runService(
-      t,
       brandConfig({ publicationId: PUB_ID, company: { id: 'parent-brand', url: 'https://parent-org.github.io/parent-brand-web', images: {}, cloud: { config: { projectId: 'parent-app' } } } }),
       { beehiiv: api },
     );
@@ -468,20 +466,20 @@ describe('newsletter', () => {
     assert.strictEqual(api.callsTo('createWebhook')[0].args[1].url, `https://us-central1-parent-app.cloudfunctions.net/omega_api/omega/marketing/webhook/forward?provider=beehiiv&key=${WEBHOOK_KEY}`);
   });
 
-  test('newsletter: a company on a default Pages host with no project id is no forwarder to point the webhook at', async (t) => {
+  test('newsletter: a company on a default Pages host with no project id is no forwarder to point the webhook at', async () => {
     const api = fakeBeehiiv(convergedResponses());
 
-    const result = await runService(t, brandConfig({ publicationId: PUB_ID, company: { id: 'parent-brand', url: 'https://parent-org.github.io/parent-brand-web', images: {}, cloud: { config: {} } } }), { beehiiv: api });
+    const result = await runService(brandConfig({ publicationId: PUB_ID, company: { id: 'parent-brand', url: 'https://parent-org.github.io/parent-brand-web', images: {}, cloud: { config: {} } } }), { beehiiv: api });
 
     assert.strictEqual(result.status, 'success');
     assert.strictEqual(api.callsTo('listWebhooks').length, 0, 'never api.parent-org.github.io, a host nobody serves');
     assert.strictEqual(result.output.webhook, undefined);
   });
 
-  test('newsletter: company.webhooks = false is the deliberate account opt-out', async (t) => {
+  test('newsletter: company.webhooks = false is the deliberate account opt-out', async () => {
     const api = fakeBeehiiv(convergedResponses());
 
-    const result = await runService(t, brandConfig({ publicationId: PUB_ID, webhooks: false }), { beehiiv: api });
+    const result = await runService(brandConfig({ publicationId: PUB_ID, webhooks: false }), { beehiiv: api });
 
     assert.strictEqual(result.status, 'success');
     assert.strictEqual(api.callsTo('listWebhooks').length, 0);
@@ -489,7 +487,7 @@ describe('newsletter', () => {
   });
 
   // ─── Dry-run ─────────────────────────────────────────────────────────────────
-  test('newsletter: dry-run on a fully drifted brand performs zero mutations', async (t) => {
+  test('newsletter: dry-run on a fully drifted brand performs zero mutations', async () => {
     const api = fakeBeehiiv({
       ...convergedResponses(),
       getCustomFields: [],
@@ -497,7 +495,7 @@ describe('newsletter', () => {
       listWebhooks: [],
     });
 
-    const result = await runService(t, brandConfig({ publicationId: PUB_ID }), { beehiiv: api, options: { dryRun: true } });
+    const result = await runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api, options: { dryRun: true } });
 
     assert.deepStrictEqual(api.mutations(), []);
     assert.strictEqual(result.output.customFields.planned.create.length, BEEHIIV_FIELDS.length);
@@ -505,7 +503,7 @@ describe('newsletter', () => {
     assert.deepStrictEqual(result.output.webhook.planned, ['create']);
   });
 
-  test('publication: interactive run opens the create page and polls until the new publication auto-matches', async (t) => {
+  test('publication: interactive run opens the create page and polls until the new publication auto-matches', async () => {
     const api = fakeBeehiiv(convergedResponses());
     // First list: nothing matches; after the user "creates" it in the browser,
     // the poll's re-list finds it
@@ -523,7 +521,7 @@ describe('newsletter', () => {
     const tty = openTtyPrompt();
 
     try {
-      const run = runService(t, brandConfig(), { beehiiv: api, brandRoot });
+      const run = runService(brandConfig(), { beehiiv: api, brandRoot });
       await tty.answer('Press Enter to open the Beehiiv workspace settings', '\r');
       const result = await run;
 

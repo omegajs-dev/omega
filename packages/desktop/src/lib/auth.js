@@ -1,25 +1,11 @@
-// Auth: main-process Firebase Auth, the source of truth every renderer syncs with.
+// Auth: main-process Firebase Auth, the source of truth every renderer syncs with. The
+// flows and the IPC channels: docs/desktop/auth.md.
 //
-// This is @omega.js/desktop's analogue of @omega.js/extension's background auth
-// (its src/lib/background-auth.js). The pattern:
+// The SESSION goes from main to the renderers; the ACCOUNT crosses the other way. Main
+// cannot read Firestore, so every renderer pushes the account document it resolved, and
+// main uses it only when the uid is its own session's.
 //
-//   1. Main runs its own Firebase Auth instance and is the source of truth for the SESSION.
-//   2. When a deep-link auth/token arrives, main calls signInWithCustomToken with that token,
-//      then BROADCASTS the token to all renderer windows so their @omega.js/client Firebase
-//      instances can sign in with the SAME token.
-//   3. On every renderer load, the renderer asks main "I'm at UID X (or null)" via the
-//      desktop:auth:sync-request IPC. Main compares with its own UID and either does nothing,
-//      tells the renderer to sign out, or fetches a fresh custom token from /omega
-//      and sends it to the renderer.
-//   4. Sign-out: any renderer can request sign-out via desktop:auth:sign-out. Main signs out
-//      its own Firebase + broadcasts desktop:auth:sign-out to all renderers.
-//   5. The ACCOUNT crosses the other way: main cannot read Firestore, so every renderer
-//      pushes the account document its @omega.js/client resolved
-//      (desktop:auth:account-resolved, `{ uid, document, identity }`), and main builds its
-//      `user` from it when the uid is its own session's.
-//
-// Firebase is BUNDLED by esbuild from @omega.js/desktop's module context (@omega.js/client owns it
-// in @omega.js/desktop's tree). If loading fails, auth stays in no-op mode and logs the reason.
+// If Firebase fails to load, auth stays in no-op mode and logs the reason.
 
 const { User } = require('@omega.js/account');
 const LoggerLite = require('./logger-lite.js');
@@ -93,12 +79,10 @@ const auth = {
     auth._initialized = true;
   },
 
-  // Load firebase. Returns true on success. BUNDLED by esbuild from @omega.js/desktop's module context
-  // (@omega.js/client owns firebase in @omega.js/desktop's tree), the same treatment as json5 in main.js. In the
-  // webpack era it was a webpackIgnore'd runtime import(), which resolves relative to the CONSUMER's
-  // main.bundle.js: that walk never reaches @omega.js/desktop's node_modules when @omega.js/desktop is symlinked
-  // (`mgr install dev`) and depends on npm hoisting when installed, so every dev app silently
-  // ran auth in no-op mode. Interop guards handle both namespace shapes (json5 precedent).
+  // Load firebase. Returns true on success. It must stay BUNDLED (a literal require): a runtime
+  // import resolves from the CONSUMER's main.bundle.js, which never reaches a symlinked
+  // @omega.js/desktop's node_modules, and every dev app would silently run in no-op mode. The
+  // interop guards handle both namespace shapes.
   async _tryLoadFirebase() {
     try {
       const appMod  = require('firebase/app');

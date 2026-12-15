@@ -6,7 +6,7 @@
  * scaffold, testing honestly nudging toward the update service.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, mkTmp, run, withEnv, applyEnv } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, run, ownEnv, applyEnv } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -15,6 +15,7 @@ const JSON5 = require('json5');
 // Before the source loads: no real npm install, dev stack or GitHub call
 const { driveWizard } = require('../../lib/onboard-seams.js');
 const { recordBrand } = require('@omega.js/config');
+const { startRegistry } = require('@omega.js/devkit/test/loopback-registry');
 
 // The machine registry is per-machine state: this file's fixtures write into a
 // temp home, never the developer's ~/.omega. Tests that need their own
@@ -26,37 +27,25 @@ const { runManage } = require('../../../src/manage.js');
 const { buildScaffoldPlan } = require('../../../src/lib/scaffold.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 const { createMachine } = require('../../lib/fake-claude.js');
+const { liveSite } = require('../../lib/live-site.js');
 const { toolProbe } = require('../../lib/tool-probe.js');
 const { CREDENTIAL_NAMES } = require('../../lib/credential-names.js');
 
 // Every scaffolded @omega.js/* spec is this exact number
 const MANAGER_VERSION = require('../../../package.json').version;
 
-// Onboarding and manage reach for `claude`. File-wide that is a fake machine
-// that already has the plugin, so no wizard below meets the install offer and
-// nothing here touches the real ~/.claude; the offer's own tests swap in theirs.
-after(createMachine({
-  marketplaces: { omega: { source: 'github', repo: 'Omega-JS-Stack/omega' } },
-  installed: { 'omega@omega': MANAGER_VERSION },
-  published: MANAGER_VERSION,
-}).activate());
-
 // Fixture brands must never reach a real external account via shell-exported
-// credentials — every service must skip in the manage pins and the handoff
+// credentials: every service must skip in the manage pins and the handoff
 // child process (which inherits this env)
-after(applyEnv(['GH_TOKEN', ...CREDENTIAL_NAMES]));
-
-const FAKE_FETCH_200 = { fetch: async () => ({ status: 200, json: async () => ({}) }), retryDelayMs: 0 };
+applyEnv(['GH_TOKEN', ...CREDENTIAL_NAMES]);
 
 function readConfig(root) {
   return JSON5.parse(fs.readFileSync(path.join(root, 'config', 'omega.json5'), 'utf8'));
 }
 
-// Scaffolded target package.jsons pin their framework at the family version;
-// stub the packages at the brand root so the update service's
-// resolution climb passes without the registry (pre-publish, and tests must
-// never install). The stub carries the family version too — a real install
-// does, and the lockstep gate refuses a walk on anything else.
+// Stub the frameworks at the brand root so the update service finds every
+// declared dep and never installs. A stub carries the family version, like a real
+// install: the lockstep gate refuses a walk on anything else.
 function stubFrameworks(root, names) {
   for (const name of names) {
     const dir = path.join(root, 'node_modules', name);
@@ -401,6 +390,22 @@ describe('onboard', () => {
     }
   });
 
+  test('interactive: an env holding OMEGA_NON_INTERACTIVE=1 opens no prompt on a terminal, and the brand is written from its flags', async () => {
+    const root = mkTmp('omega-onboard-');
+    const tty = openTtyPrompt();
+
+    try {
+      // No tty.answer() calls: a prompt would hang this until the timeout
+      const report = await runOnboard(root, { id: 'quiet-brand', env: ownEnv({ OMEGA_NON_INTERACTIVE: '1' }) });
+
+      assert.strictEqual(report.valid, true);
+      assert.strictEqual(readConfig(root).brand.id, 'quiet-brand');
+      assert.strictEqual(tty.streams.getRendered(), '', 'nothing was asked');
+    } finally {
+      tty.close();
+    }
+  });
+
   // ─── Fill-missing semantics ──────────────────────────────────────────────────
   test('rerun converges: second onboard keeps every file, existing files are never overwritten', async () => {
     const root = mkTmp('omega-onboard-');
@@ -506,37 +511,36 @@ describe('onboard', () => {
   }`);
 
     t.after(() => tty.close());
-    await withEnv({ OMEGA_HOME: path.join(dir, 'home') }, async () => {
-      recordBrand({ id: 'fixture-co', root: parent, name: 'Fixture Co', url: 'https://fixture-co.com' });
+    const env = ownEnv({ OMEGA_HOME: path.join(dir, 'home') });
+    recordBrand({ id: 'fixture-co', root: parent, name: 'Fixture Co', url: 'https://fixture-co.com' }, { env });
 
-      const run = runOnboard(root, { id: 'acme', name: 'Acme', url: 'https://acme.com', targets: 'web', manage: false });
+    const run = runOnboard(root, { id: 'acme', name: 'Acme', url: 'https://acme.com', targets: 'web', manage: false, env });
 
-      await tty.answer('Company brand id', 'fixture-co\r');
-      await tty.answer('Brand description', '\r');
-      await tty.answer('Brand tagline', '\r');
-      await tty.answer('Keep this account list?', '\r');
+    await tty.answer('Company brand id', 'fixture-co\r');
+    await tty.answer('Brand description', '\r');
+    await tty.answer('Brand tagline', '\r');
+    await tty.answer('Keep this account list?', '\r');
 
-      const report = await run;
+    const report = await run;
 
-      assert.strictEqual(report.mode, 'fresh');
-      assert.strictEqual(report.valid, true);
+    assert.strictEqual(report.mode, 'fresh');
+    assert.strictEqual(report.valid, true);
 
-      // The one key, outside `brand`, and nothing else about the relationship
-      const config = readConfig(root);
-      assert.deepStrictEqual(config.company, { id: 'fixture-co' });
-      assert.strictEqual(fs.existsSync(path.join(root, '.omega', 'company.json')), false, 'the stamp is retired');
+    // The one key, outside `brand`, and nothing else about the relationship
+    const config = readConfig(root);
+    assert.deepStrictEqual(config.company, { id: 'fixture-co' });
+    assert.strictEqual(fs.existsSync(path.join(root, '.omega', 'company.json')), false, 'the stamp is retired');
 
-      // The signing prefix comes from the COMPANY's domain, not the brand's
-      assert.strictEqual(config.certificates?.providers?.apple?.bundleIdPrefix, undefined, 'no signing target, no prefix written');
+    // The signing prefix comes from the COMPANY's domain, not the brand's
+    assert.strictEqual(config.certificates?.providers?.apple?.bundleIdPrefix, undefined, 'no signing target, no prefix written');
 
-      // Onboarding the same brand again converges and keeps the answer; Enter keeps the current targets
-      const rerun = runOnboard(root, { manage: false });
-      await tty.answer('Targets (', '\r');
-      const again = await rerun;
-      assert.strictEqual(again.mode, 'resume');
-      assert.strictEqual(again.created.length, 0);
-      assert.deepStrictEqual(readConfig(root).company, { id: 'fixture-co' });
-    });
+    // Onboarding the same brand again converges and keeps the answer; Enter keeps the current targets
+    const rerun = runOnboard(root, { manage: false, env });
+    await tty.answer('Targets (', '\r');
+    const again = await rerun;
+    assert.strictEqual(again.mode, 'resume');
+    assert.strictEqual(again.created.length, 0);
+    assert.deepStrictEqual(readConfig(root).company, { id: 'fixture-co' });
   });
 
   // ─── Manage pins ─────────────────────────────────────────────────────────────
@@ -550,14 +554,18 @@ describe('onboard', () => {
     assert.strictEqual(report.results.workspace.status, 'success');
   });
 
-  test('full manage on a fresh brand: services skip cleanly, testing honestly nudges toward the frameworks', async () => {
+  test('full manage on a fresh brand: services skip cleanly, testing honestly nudges toward the frameworks', async (t) => {
     const root = mkTmp('omega-onboard-');
     await runOnboard(root, { id: 'nudge', targets: 'web,backend', manage: false, execFn: toolProbe() });
     // Both declared frameworks stubbed (the backend's is a runtime dep on its
     // target manifest since the src/dist pillar) — mirrors a post-`mgr i local` brand
     stubFrameworks(root, ['@omega.js/web', '@omega.js/backend']);
 
-    const report = await runManage(root, { ...FAKE_FETCH_200, execFn: toolProbe() });
+    const fetch = await liveSite(t, { 'https://nudge.com': 200, 'https://api.nudge.com/omega/health': { status: 200, body: {} } });
+    // `npm view` runs synchronously here, so no registry of this process could answer it
+    const exec = () => { throw new Error('offline'); };
+
+    const report = await runManage(root, { fetch, exec, execFn: toolProbe() });
 
     // The scaffold itself is sound…
     assert.strictEqual(report.results.workspace.status, 'success');
@@ -577,7 +585,9 @@ describe('onboard', () => {
     assert.match(report.results.testing.error, /firebase\.json/);
   });
 
-  test('manage handoff: --manage spawns the real CLI in the new brand', async () => {
+  test('manage handoff: --manage spawns the real CLI in the new brand, on the run\'s own env', async (t) => {
+    const registry = await startRegistry({ '@omega.js/web': { latest: MANAGER_VERSION, versions: [MANAGER_VERSION] } });
+    t.after(registry.close);
     const parent = mkTmp('omega-onboard-');
     const root = path.join(parent, 'handoff-brand');
     fs.mkdirSync(root);
@@ -590,10 +600,12 @@ describe('onboard', () => {
       url: 'https://localhost:9',
       targets: 'web',
       manage: true,
+      env: registry.env,
     });
 
     assert.notStrictEqual(report.manageExitCode, null);
-    assert.strictEqual(report.manageExitCode, 1); // testing: build output missing — the designed nudge
+    assert.strictEqual(report.manageExitCode, 1); // testing: build output missing, the designed nudge
+    assert.deepStrictEqual([...new Set(registry.requests.map(decodeURIComponent))], ['/@omega.js/web'], 'the child\'s npm asked the registry that env names');
 
     // The child actually ran manage: run output landed in .omega/runs/
     const runs = fs.readdirSync(path.join(root, '.omega', 'runs'));
@@ -604,11 +616,10 @@ describe('onboard', () => {
 
   test('in a terminal with claude and no plugin, onboarding offers the install, and yes installs it for the user', async (t) => {
     const machine = createMachine({ published: MANAGER_VERSION });
-    t.after(machine.activate());
     const tty = openTtyPrompt();
     t.after(() => tty.close());
 
-    const { report, asked } = await driveWizard(tty, runOnboard(mkTmp('omega-onboard-'), { id: 'offer-yes', ...OFFER_FLAGS }), { ...WIZARD_ANSWERS, Claude: 'y\r' });
+    const { report, asked } = await driveWizard(tty, runOnboard(mkTmp('omega-onboard-'), { id: 'offer-yes', ...OFFER_FLAGS, env: machine.claudeOnPath() }), { ...WIZARD_ANSWERS, Claude: 'y\r' });
 
     assert.strictEqual(report.valid, true);
     assert.ok(asked.includes('Claude'), 'the install was offered');
@@ -620,11 +631,10 @@ describe('onboard', () => {
 
   test('answering no to the plugin install offer changes nothing on the machine', async (t) => {
     const machine = createMachine({ published: MANAGER_VERSION });
-    t.after(machine.activate());
     const tty = openTtyPrompt();
     t.after(() => tty.close());
 
-    const { report, asked } = await driveWizard(tty, runOnboard(mkTmp('omega-onboard-'), { id: 'offer-no', ...OFFER_FLAGS }), { ...WIZARD_ANSWERS, Claude: 'n\r' });
+    const { report, asked } = await driveWizard(tty, runOnboard(mkTmp('omega-onboard-'), { id: 'offer-no', ...OFFER_FLAGS, env: machine.claudeOnPath() }), { ...WIZARD_ANSWERS, Claude: 'n\r' });
 
     assert.strictEqual(report.valid, true);
     assert.ok(asked.includes('Claude'), 'the install was offered');
@@ -632,11 +642,10 @@ describe('onboard', () => {
     assert.deepStrictEqual(machine.state(), { records: {}, settings: {}, installed: {} });
   });
 
-  test('with no terminal, onboarding does not offer the plugin and installs nothing', async (t) => {
+  test('with no terminal, onboarding does not offer the plugin and installs nothing', async () => {
     const machine = createMachine({ published: MANAGER_VERSION });
-    t.after(machine.activate());
 
-    const report = await runOnboard(mkTmp('omega-onboard-'), { id: 'offer-headless', ...OFFER_FLAGS });
+    const report = await runOnboard(mkTmp('omega-onboard-'), { id: 'offer-headless', ...OFFER_FLAGS, env: machine.claudeOnPath() });
 
     assert.strictEqual(report.valid, true);
     assert.deepStrictEqual(machine.mutations(), []);

@@ -1,24 +1,12 @@
 /**
- * register-liquid.js — the LiquidJS engine adapter.
+ * register-liquid.js: the LiquidJS engine adapter. Registers every omega_* filter, every
+ * omega_ tag (and the unprefixed iftruthy/iffalsy/iffile/urlmatches), and a thrower per
+ * retired Jekyll-era filter name. A direct consumer imports the plain functions instead.
  *
- * Registers every omega_* filter, every omega_ tag (including the unprefixed
- * iftruthy/iffalsy/iffile/urlmatches), and a thrower per retired Jekyll-era
- * filter name on a LiquidJS engine: the binding layer for Eleventy's Liquid or a standalone
- * Liquid instance. Astro/direct consumers skip this file and import the
- * plain functions instead.
- *
- * Usage (template-kit is a private workspace package — frameworks require it
- * by name in the monorepo and ship a vendored copy under dist/vendor):
- *   const { Liquid } = require('liquidjs');
- *   const { registerLiquid } = require('./index.js'); // or the framework's vendored copy
- *   const engine = new Liquid({ jekyllInclude: true });
- *   registerLiquid(engine, {
- *     site: siteGlobal,                    // the site.* object (url, translation, …)
- *     getCollection: (name) => [...],      // docs shaped { id, url, data }
- *     fileExists: (path) => boolean,       // iffile backing
- *     markdown: (content) => html,         // omega_markdownify / omega_content_format
- *     logos: { dir },                      // omega_logo SVG root
- *   });
+ * The options: `site` (the site.* object), `getCollection(name)` (docs shaped
+ * { id, url, data }), `fileExists(path)` (backs iffile), `markdown(content)` (backs
+ * omega_markdownify and omega_content_format), `logos: { dir }` (the omega_logo SVG root).
+ * Usage: docs/web/template-kit.md § Adapter contract.
  */
 
 // Libraries
@@ -174,12 +162,10 @@ function registerTag(engine, name, def, options) {
         return;
       }
 
-      // LAZY inner render: the body must only render when the tag asks for it
-      // — rendering a skipped branch would still execute its side effects
-      // ({% assign %} writes into the shared scope), so a falsy
-      // {% iftruthy %} around a re-assign would clobber the outer value.
-      // def.render is sync, so it gets a marker back; the body renders after,
-      // only if requested, and replaces the marker in the output.
+      // LAZY inner render: a skipped branch must not render, because its {% assign %} writes
+      // into the shared scope and would clobber the outer value. def.render is sync, so it
+      // gets a marker back; the body renders after, only if requested, and replaces the
+      // marker in the output.
       const INNER_MARK = '\u0000omega-inner\u0000';
       let wantsInner = false;
       const probe = def.render(ctx, this.markup, () => {

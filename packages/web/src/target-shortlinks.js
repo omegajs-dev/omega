@@ -1,38 +1,13 @@
 /**
- * Download and extension shortlink pages (#561) — the download/extension half
- * of the shortlink lane #429 opened for socials.
+ * Download and extension shortlink pages, read off the curated `site.targets` view
+ * and never hand-written: `/download/<platform>/<format>` and `/extension/<store>`.
+ * The view is keyed by target NAME, so no target is looked up by its type.
  *
- * The pages it generates:
- * `/download/mac`, `/download/mac/universal`, `/download/linux/snap`,
- * `/extension/chrome`, … Each is linked from a store page, a third-party
- * listing or an old post, and every migrating brand 404s the lot of them.
- *
- * A brand never hand-authors these (FILE-AND-SKIP ruling), and since
- * [#610](https://github.com/Omega-JS-Stack/omega/issues/610) there is exactly
- * ONE declaration to read: the curated `site.targets` view — the same facts
- * `/download` and `/extension` render from.
- *
- *   <the desktop target>.downloads[platform][format] → every desktop shortlink
- *   <the extension target>.listings[store]            → /extension/<store>
- *
- * The view is keyed by target NAME ([#886](https://github.com/Omega-JS-Stack/omega/issues/886)),
- * so neither target is looked up by a key spelled for its type: a desktop
- * target named `app` declares its download shortlinks like any other.
- *
- * A download shortlink hands over the FILE, never the releases page
- * ([#620](https://github.com/Omega-JS-Stack/omega/issues/620)): the curated
- * view's per-artifact URLs are versionless, so a desktop release never touches
- * the website and these links never change.
- *
- * `/download/<platform>` with no format points at the platform's FIRST
- * format: /download/mac goes to the dmg and /download/linux to the .deb.
- *
- * The URL segments are FORMATS now, the one vocabulary
- * ([#867](https://github.com/Omega-JS-Stack/omega/issues/867)):
- * `/download/mac/dmg`, `/download/windows/nsis`, `/download/linux/deb`. The
- * words those three replaced (`mac/universal`, `windows/universal`,
- * `linux/debian`) keep their pages as REDIRECTS to the same file: a link on a
- * third-party listing outlives our vocabulary, and a 404 is a lost download.
+ * A download shortlink hands over the FILE, at a versionless URL, so a desktop
+ * release never touches the website. With no format it goes to the platform's
+ * FIRST one. Three older segments (`mac/universal`, `windows/universal`,
+ * `linux/debian`) keep their pages as REDIRECTS: a link on a third-party listing
+ * outlives our vocabulary, and a 404 is a lost download.
  */
 const { redirectPage } = require('./redirect-page.js');
 
@@ -125,11 +100,9 @@ function readListings(extension) {
 function readTargetShortlinks(site) {
   const entries = Object.values((site && site.targets) || {});
 
-  // The curated view carries the facts, not the raw `type`, so a target is
-  // desktop or extension by the fact ONLY that type derives (the same test
-  // @omega.js/config's site-global applies when it curates them). The first
-  // target of each kind owns the shortlink namespace: /download/<platform>
-  // and /extension/<store> are one URL space per brand.
+  // The curated view carries no raw `type`, so a target is desktop or extension by
+  // the fact ONLY that type derives. The first target of each kind owns the
+  // namespace: /download and /extension are one URL space per brand.
   return [
     ...readDownloads(entries.find((entry) => entry && entry.downloads)),
     ...readListings(entries.find((entry) => entry && entry.listings)),

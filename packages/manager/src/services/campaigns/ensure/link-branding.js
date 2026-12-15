@@ -1,22 +1,11 @@
 /**
- * Ensure SendGrid link branding for the brand's domain — the `emailurl.`
- * host every transactional link is rewritten through.
+ * Ensure SendGrid link branding for the brand's domain: the `emailurl.` host
+ * every transactional link is rewritten through. A missing branding is created,
+ * its CNAMEs written UNPROXIED, validated, then flipped to proxied.
  *
- * A valid branding is converged proof. A missing one is created in one pass,
- * exactly like its domain-auth sibling: brand the links in SendGrid (two
- * CNAMEs), diff-sync those records into the Cloudflare apex zone UNPROXIED,
- * then validate — interactive runs poll until SendGrid confirms;
- * non-interactive/dry runs validate ONCE, report warned, and the rerun
- * converges.
- *
- * The records are written HERE and not left to the edge service: on a fresh
- * brand's FIRST walk, edge's live SendGrid read finds no authenticated domain
- * at all, so it writes none of the SendGrid set — and a branding with no CNAME
- * behind it can never validate.
- *
- * Once SendGrid says valid, the record may finally ride Cloudflare's proxy —
- * so this operation patches it to proxied on the spot instead of leaving the
- * flip to a later walk ([#693](https://github.com/Omega-JS-Stack/omega/issues/693)).
+ * The records are written HERE, not left to the edge service: on a fresh brand's
+ * FIRST walk edge finds no authenticated domain and writes none of the SendGrid
+ * set, and a branding with no CNAME behind it can never validate.
  */
 const chalk = require('chalk').default;
 const { pollWithSpinner } = require('@omega.js/devkit/flows');
@@ -104,6 +93,7 @@ module.exports = async function ensureLinkBranding(context) {
       intervalMs: 10000,
       message: `Validating link branding (waiting for SendGrid to resolve ${host})`,
       indent: '      ',
+      env: options.env,
     });
     valid = result.success;
   }

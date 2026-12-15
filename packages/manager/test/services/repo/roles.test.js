@@ -2,29 +2,28 @@
  * Repo service tests: the two roles the walk owns, against the REAL
  * @omega.js/devkit github-repo module driven by a fake `gh` exec.
  *
- * Nothing about the repo shapes is mocked (the plans, the idempotency and the
- * argv are devkit's own), so what these prove is the manager's half: which
- * repo each role addresses, what visibility it asks for and why, that Pages is
- * configured on the WEBSITE repo and never on the source one, and that a dry
- * run issues no mutating gh call at all.
+ * Nothing about the repo shapes is mocked, so what these prove is the manager's
+ * half: which repo each role addresses, what visibility it asks for and why, that
+ * Pages never lands on the source repo, and that a dry run mutates nothing.
  *
- * The three org-Actions reads the runner check makes are the exception: they
- * are plain GET reads whose ANSWERS are the whole point of that step, so they
- * come from stubs.
+ * The three org-Actions reads of the runner check come from stubs, since their
+ * ANSWERS are the whole point of that step.
  */
-const { describe, test, mkTmp, captureConsole, withOrigin } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv, captureConsole, withOrigin } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
-const { withoutCI } = require('@omega.js/devkit/test/without-ci');
+const { CI_FLAGS } = require('@omega.js/devkit/ci');
+const { recordTools, NO_RECORDED_TOOLS } = require('@omega.js/devkit/test/recorded-tools');
 
 // The machine registry is per-machine state: this file's fixtures record into a temp home.
-require('@omega.js/devkit/test/temp-home');
+require('../../lib/machine-floor.js');
 
 const devkit = require('@omega.js/devkit/github-repo');
 const { OPERATIONS } = require('../../../src/config.js');
 const service = require('../../../src/services/repo/index.js');
-const { createGh } = require('../../lib/fake-gh.js');
+const { createGitHub } = require('../../../src/services/repo/lib/github.js');
+const { answer, createGh } = require('../../lib/fake-gh.js');
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -86,7 +85,7 @@ function endpoints(execFn) {
  * plus stubs for the three org-Actions reads.
  *
  * @param {function} execFn - From ghWorld().
- * @param {object} [runners] - { user, groups, groupsError, repositories, repositoriesError }.
+ * @param {object} [runners] - { user, groups, repositories }.
  * @returns {object} The client shape src/services/repo/lib/github.js builds.
  */
 function client(execFn, runners = {}) {
@@ -101,13 +100,9 @@ function client(execFn, runners = {}) {
     },
     planReads: 0,
     getUser: () => runners.user ?? { type: 'Organization' },
-    getRunnerGroups: () => {
-      if (runners.groupsError) throw new Error(runners.groupsError);
-      return runners.groups ?? { runner_groups: [] };
-    },
+    getRunnerGroups: () => runners.groups ?? { runner_groups: [] },
     getRunnerGroupRepositories: (org, id) => {
       api.groupReads.push([org, id]);
-      if (runners.repositoriesError) throw new Error(runners.repositoriesError);
       return runners.repositories ?? { repositories: [] };
     },
     groupReads: [],
@@ -177,6 +172,36 @@ async function runDesktop(runners, { config = desktopBrand(), isPrivate = false,
 
   return { result, api, execFn, root };
 }
+
+/**
+ * A public desktop brand's run on the service's REAL client, over the stand-in
+ * `gh`: for the runner reads that fail, whose status only gh's stderr names.
+ *
+ * @param {Object<string, object|string>} reads - By endpoint under the org's
+ *   `actions/runner-groups`, the JSON body, or the stderr line of a read that fails.
+ * @returns {Promise<object>} The run's result.
+ */
+function runOverGh(reads) {
+  const account = { user: 'fixture-user', orgs: ['fixture-org'], ...publicWorld() };
+  const roles = [`api repos/${SOURCE}`, `api repos/${WEBSITE}`, `api repos/${WEBSITE}/branches/gh-pages`, `api repos/${WEBSITE}/pages`];
+  const answers = {
+    ...Object.fromEntries(roles.map((words) => [words, answer(account, words.split(' '))])),
+    'api users/fixture-org': { stdout: '{"type":"Organization"}\n' },
+  };
+  for (const [endpoint, read] of Object.entries(reads)) {
+    answers[`api orgs/fixture-org/actions/runner-groups${endpoint}`] = typeof read === 'string'
+      ? { status: 1, stderr: `${read}\n` }
+      : { stdout: JSON.stringify(read) };
+  }
+  const { env } = recordTools({ gh: answers });
+
+  return run(desktopBrand(), createGitHub({ env }), { root: brandRoot(false) });
+}
+
+/** An org whose one public-serving group is scoped to selected repositories. */
+const selectedGroup = (id) => ({ runner_groups: [{ id, name: 'Signers', allows_public_repositories: true, visibility: 'selected' }] });
+const FORBIDDEN = 'gh: Resource not accessible by integration (HTTP 403)';
+const SERVER_ERROR = 'gh: Internal Server Error (HTTP 500)';
 
 const ALLOWING = { runner_groups: [{ id: 1, name: 'Default', allows_public_repositories: true, visibility: 'all' }] };
 
@@ -534,10 +559,7 @@ describe('repo', () => {
   });
 
   test('runners: a token without the scope to read a group\'s repositories warns with the link', async () => {
-    const { result } = await runDesktop({
-      groups: { runner_groups: [{ id: 7, name: 'Signers', allows_public_repositories: true, visibility: 'selected' }] },
-      repositoriesError: 'gh api failed: HTTP 403: Resource not accessible by integration',
-    });
+    const result = await runOverGh({ '': selectedGroup(7), '/7/repositories?per_page=100': FORBIDDEN });
 
     assert.strictEqual(result.status, 'warned');
     assert.strictEqual(result.warned.at(-1).operation, 'runners');
@@ -545,13 +567,13 @@ describe('repo', () => {
   });
 
   test('runners: a repositories read that fails for any other reason is an error, never "check it by hand"', async () => {
-    const { result } = await runDesktop({
-      groups: { runner_groups: [{ id: 7, name: 'Signers', allows_public_repositories: true, visibility: 'selected' }] },
-      repositoriesError: 'gh api failed: HTTP 500: Internal Server Error',
-    });
+    // The second group's own id is a 404, which is no status
+    for (const id of [7, 404]) {
+      const result = await runOverGh({ '': selectedGroup(id), [`/${id}/repositories?per_page=100`]: SERVER_ERROR });
 
-    assert.strictEqual(result.status, 'error');
-    assert.match(result.error, /HTTP 500/);
+      assert.strictEqual(result.status, 'error', `group ${id}`);
+      assert.match(result.error, /HTTP 500/);
+    }
   });
 
   test('runners: no group allowing public repositories FAILS the walk, naming the checkbox and the link', async () => {
@@ -572,7 +594,7 @@ describe('repo', () => {
   });
 
   test('runners: a token without the scope to read the groups warns with the link', async () => {
-    const { result } = await runDesktop({ groupsError: 'gh api failed: HTTP 403: Resource not accessible by integration' });
+    const result = await runOverGh({ '': FORBIDDEN });
 
     assert.strictEqual(result.status, 'warned');
     assert.ok(result.output.runners.unreadable.includes(RUNNERS_LINK));
@@ -604,9 +626,8 @@ describe('repo', () => {
 
   // ─── runners: the stray-trigger warning ───────────────────────────────
   // The org runner group says whether a dispatch REACHES the self-hosted signer;
-  // this says what ELSE could reach it. A workflow with a job on the box fires on
-  // a dispatch and nothing else, so a `push` or `pull_request` trigger in one is
-  // warned on by name.
+  // this says what ELSE could reach it. A workflow with a job on the box may fire
+  // on a dispatch and nothing else.
   test('runners: a push trigger in a workflow that targets a self-hosted runner warns, naming the file and the trigger', async (t) => {
     const { result, lines } = await captureRun(t, () => runDesktop(
       { groups: ALLOWING },
@@ -707,18 +728,18 @@ describe('repo', () => {
     const execFn = ghWorld(convergedWorld());
     const secretsGh = ghWorld(convergedWorld());
 
-    const result = await withoutCI(() => service.run({
+    const result = await service.run({
       brandId: 'fixture-brand',
       brandRoot: root,
       brandConfig: brandConfig(),
       brand: { id: 'fixture-brand', config: brandConfig(), enabledTargets: ['web'], targets: [] },
       targets,
       operations: OPERATIONS.repo,
-      options: { dryRun: true },
+      options: { dryRun: true, env: ownEnv(CI_FLAGS) },
       serviceData: {},
       githubApi: client(execFn),
       execFn: secretsGh,
-    }));
+    });
 
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(result.output.secrets.extension.planned, ['CHROME_CLIENT_ID']);
@@ -735,22 +756,50 @@ describe('repo', () => {
     });
     const secretsGh = ghWorld(convergedWorld());
 
-    const result = await withoutCI(() => service.run({
+    const result = await service.run({
       brandId: 'fixture-brand',
       brandRoot: root,
       brandConfig: brandConfig(),
       brand: { id: 'fixture-brand', config: brandConfig(), enabledTargets: ['web'], targets: [] },
       targets,
       operations: OPERATIONS.repo,
-      options: {},
+      options: { env: ownEnv(CI_FLAGS) },
       serviceData: {},
       githubApi: client(ghWorld(convergedWorld())),
       execFn: secretsGh,
-    }));
+    });
 
     assert.strictEqual(result.status, 'error');
     assert.match(result.error, /CSC_LINK/);
     assert.match(result.error, /omega manage --service certificates/);
     assert.deepStrictEqual(secretsGh.calls, [], 'a refusal publishes nothing');
+  });
+
+  test('secrets: a key gh refuses is the operation\'s error, naming the target, the key and the reason, and the next target is still sent', { skip: NO_RECORDED_TOOLS }, async () => {
+    const { root, targets } = brandWithTarget({
+      target: 'extension',
+      brandEnv: 'CHROME_CLIENT_ID=client-fixture\nMY_KEY=own-fixture\n',
+      extra: { targets: { extension: { type: 'extension' }, web: { type: 'web' } } },
+    });
+    const web = path.join(root, 'targets', 'web');
+    jetpack.write(path.join(web, 'package.json'), { name: 'fixture-brand-web', private: true });
+    const { env: { PATH } } = recordTools({ gh: { 'secret set CHROME_CLIENT_ID': { status: 1, stderr: 'HTTP 403: no access' } } });
+
+    const result = await service.run({
+      brandId: 'fixture-brand',
+      brandRoot: root,
+      brandConfig: brandConfig(),
+      brand: { id: 'fixture-brand', config: brandConfig(), enabledTargets: ['web'], targets: [] },
+      targets: [...targets, { name: 'web', dir: 'targets/web', path: web, target: 'web' }],
+      operations: OPERATIONS.repo,
+      options: { env: { ...ownEnv(CI_FLAGS), PATH } },
+      serviceData: {},
+      githubApi: client(ghWorld(convergedWorld())),
+    });
+
+    assert.strictEqual(result.status, 'error');
+    assert.strictEqual(result.error, 'targets/extension: CHROME_CLIENT_ID: HTTP 403: no access');
+    assert.deepStrictEqual(result.output.secrets.extension.published, ['MY_KEY']);
+    assert.deepStrictEqual(result.output.secrets.web.published, ['MY_KEY']);
   });
 });

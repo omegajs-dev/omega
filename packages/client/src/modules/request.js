@@ -1,23 +1,13 @@
 /**
- * request — the harmonized API-fetch layer.
- *
- * One implementation for every surface: the browser singleton exposes it as
- * `omega.request(url, options)`, and so do the extension background and
- * desktop main, each constructing its own instance once via `createRequest(deps)`
- * with its url/auth plumbing. Every response's `omega-properties` header (code, tag,
- * usage current+limits, schema, additional — emitted by @omega.js/backend's
- * assistant on every respond/errorify) is parsed automatically; contexts with
- * bindings get server usage merged into the top-level `usage` bindings key.
- *
- * deps contract:
+ * request: the one API-fetch layer behind every surface's `omega.request()`. A
+ * context builds its own with `createRequest(deps)`:
  *   getApiUrl()          -> base API url (required for route-relative paths)
  *   getIdToken(force)    -> fresh Firebase ID token, or null when signed out
- *   onProperties(props)  -> optional; called with the parsed omega-properties object
- *   onUnauthorized()     -> optional; called (never awaited) when an authenticated
- *                           request comes back 401 (the session probe, #798)
+ *   onProperties(props)  -> optional; the response's parsed omega-properties header
+ *   onUnauthorized()     -> optional, never awaited; an authenticated request got a 401
  *
- * `wakeup: true` is the one option that changes the SHAPE of the call: it warms
- * a cold backend and returns nothing (see the branch below).
+ * `wakeup: true` changes the SHAPE of the call: it warms a cold backend and
+ * returns nothing (see the branch below).
  */
 
 import { createLogger } from './logger.js';
@@ -27,14 +17,10 @@ const logger = createLogger('request');
 
 const PROPERTIES_HEADER = 'omega-properties';
 
-// The route every wakeup aims at, on every surface. ONE home because a wakeup
-// never runs a route: @omega.js/backend's middleware answers it before it loads
-// one, so the path is a label rather than a destination, and every caller
-// naming "the route I am about to need" would be a dozen spellings of the same
-// warm function. `/omega/health` is the public, input-free liveness probe — the
-// one route whose name means exactly what this call does, and the only one that
-// would still be harmless if the short-circuit ever stopped short-circuiting
-// ([#644](https://github.com/Omega-JS-Stack/omega/issues/644)).
+// The route every wakeup aims at, on every surface. A wakeup never runs a route
+// (the backend's middleware answers first), so the path is only a label. The
+// public liveness probe, because it stays harmless if that answer ever fails to
+// come first.
 const WAKEUP_ROUTE = '/omega/health';
 
 // Delay between retry attempts (options.tries)
@@ -51,12 +37,9 @@ function createRequest(deps) {
       ? `${deps.getApiUrl()}${url}`
       : url;
 
-    // A wakeup is a fire-and-forget ping that warms a cold backend, nothing
-    // more: @omega.js/backend's middleware sees `wakeup` in the request data
-    // and answers it BEFORE it loads a route or authenticates, so every route
-    // costs the same and none of them runs. Nothing is read back, no token is
-    // minted, and a dead network resolves like a live one — the caller is not
-    // waiting on an answer.
+    // A wakeup is a fire-and-forget ping that warms a cold backend: its
+    // middleware answers BEFORE it loads a route or authenticates. Nothing is
+    // read back, no token is minted, and a dead network resolves like a live one.
     if (options.wakeup) {
       fetch(withWakeupParam(target), { method: 'GET' }).catch(() => {});
       return;
@@ -135,9 +118,7 @@ function createRequest(deps) {
     }
 
     if (!response.ok) {
-      // A 401 on an authenticated call is a moment of doubt
-      // ([#798](https://github.com/Omega-JS-Stack/omega/issues/798)): the
-      // backend refused this token, so ask the Auth server whether the session
+      // The backend refused this token, so ask the Auth server whether the session
       // still exists at all. Never awaited and never fatal: the caller's error
       // must not wait on a token refresh, and a probe that fails is not this
       // request's failure.

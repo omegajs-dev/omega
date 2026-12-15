@@ -1,5 +1,5 @@
 const fetch = require('wonderful-fetch');
-const env = require('./env.js');
+const { envReader } = require('./env.js');
 
 /**
  * Print Google's verdict for a REJECTED token — never the token, never the secret.
@@ -21,10 +21,12 @@ function logRejection(data) {
  * @param {string} token - The reCAPTCHA response token
  * @param {object} [options] - Options
  * @param {number} [options.minScore=0.5] - Minimum score threshold (v3)
+ * @param {object} [options.env] - The env object the secret is read from (default `process.env`)
  * @returns {Promise<boolean>} Whether the token is valid
  */
 async function verify(token, options) {
   const minScore = options?.minScore || 0.5;
+  const env = envReader({ env: options?.env });
 
   if (!env.has('RECAPTCHA_SECRET_KEY')) {
     return true;

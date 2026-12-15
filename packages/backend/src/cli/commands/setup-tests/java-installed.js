@@ -12,7 +12,7 @@ class JavaInstalledTest extends BaseTest {
   }
 
   async run() {
-    this.miss = missingBackendTools(this.self.firebaseProjectPath).find((miss) => miss.name === 'java');
+    this.miss = missingBackendTools(this.self.firebaseProjectPath, { env: this.env }).find((miss) => miss.name === 'java');
     return this.miss ? 'warn' : true;
   }
 }

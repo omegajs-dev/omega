@@ -1,27 +1,35 @@
 /**
- * A REAL Omega of a case's own, for an emulator suite whose case needs the
- * run's brand with one config value changed. It boots as a runner host on a
- * copy of the run's staged project, on the run's firebase-admin, and on a
- * scratch home for the case, so its config load records no brand.
- * `_`-prefixed: the runner skips it in discovery.
+ * A REAL Omega of a case's own, for an emulator suite: `omegaOn` is the run's
+ * brand on an env of the case's own, `stagedOmegaWith` that brand with one
+ * config value changed. Each boots as a runner host, on the run's
+ * firebase-admin. `_`-prefixed: the runner skips it in discovery.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const JSON5 = require('json5');
-const { mkTmp } = require('@omega.js/backend/test');
+const { mkTmp, ownEnv } = require('@omega.js/backend/test');
 const { Omega } = require('../../dist/omega/index.js');
-const { takeScratchHome } = require('../../dist/vendor/devkit/test/scratch-home.js');
+
+/**
+ * Boot an instance on the project `omega` runs, on `env`. It reads that object
+ * live, so a case may change its own copy afterwards.
+ * @param {Omega} omega - The run's instance (`cwd` read)
+ * @param {Object<string, string>} env - The case's own env
+ * @returns {Omega} The instance
+ */
+function omegaOn(omega, env) {
+  return new Omega().initialize({ cwd: omega.cwd, runnerHost: true, env });
+}
 
 /**
  * Boot an instance on a copy of the run's staged project whose
- * `config/omega.json5` is changed by `edit` alone.
- * @param {object} t - The case (its scratch home ends with it)
+ * `config/omega.json5` is changed by `edit` alone. Its env names a scratch
+ * home, so the copy's config load records no brand.
  * @param {object} config - The run's config (`projectDir` read)
  * @param {Function} edit - Called with the parsed staged config, changes it in place
  * @returns {Omega} The instance
  */
-function stagedOmegaWith(t, config, edit) {
-  t.after(takeScratchHome());
+function stagedOmegaWith(config, edit) {
   const dir = mkTmp('omega-staged-');
   fs.cpSync(path.join(config.projectDir, 'dist'), dir, { recursive: true });
 
@@ -30,7 +38,7 @@ function stagedOmegaWith(t, config, edit) {
   edit(staged);
   fs.writeFileSync(file, JSON.stringify(staged, null, 2));
 
-  return new Omega().initialize({ cwd: dir, runnerHost: true });
+  return new Omega().initialize({ cwd: dir, runnerHost: true, env: ownEnv({ OMEGA_HOME: mkTmp('omega-staged-home-') }) });
 }
 
-module.exports = { stagedOmegaWith };
+module.exports = { omegaOn, stagedOmegaWith };

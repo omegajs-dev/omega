@@ -55,15 +55,14 @@ module.exports.run = createServiceRunner({
     const webhookKeyGate = await requestServiceInput(context, serviceInputSpec('campaigns', { names: ['OMEGA_WEBHOOK_KEY'] }));
     if (webhookKeyGate) return webhookKeyGate;
 
-    // Tests inject fake clients via context.sendgridApi / context.cloudflareApi.
-    // Cloudflare is only needed while the domain still has to be DNS-verified
-    // (and for the link-branding proxy flip); without a token the domain-auth
-    // operation prints the records to add manually and link-branding prints the
-    // manual flip.
+    // Tests inject fake clients via context. No Cloudflare token is survivable:
+    // domain-auth prints the records to add by hand, and link-branding the
+    // manual proxy flip.
+    const { env = process.env } = context.options || {};
     return {
-      sendgridApi: context.sendgridApi || new SendGridAPI(),
+      sendgridApi: context.sendgridApi || new SendGridAPI({ env }),
       cloudflareApi: context.cloudflareApi
-        || (process.env.CLOUDFLARE_TOKEN ? new CloudflareAPI() : null),
+        || (env.CLOUDFLARE_TOKEN ? new CloudflareAPI({ env }) : null),
       domain,
       apexDomain: getApexDomain(domain),
       // A subdomain project's apex records belong to the PARENT brand's walk

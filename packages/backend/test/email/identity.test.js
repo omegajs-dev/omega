@@ -15,10 +15,8 @@ const { resolveSignoff } = prepare;
 const { footer } = require('../../dist/omega/libraries/email/generators/lib/templates/base.js');
 const feedbackTemplate = require('../../dist/omega/libraries/email/generators/lib/templates/feedback.js');
 const assert = require('node:assert/strict');
-const { describe, test, applyEnv } = require('@omega.js/backend/test');
-
-// A transactional build signs its unsubscribe link, so the file needs a key.
-applyEnv({ UNSUBSCRIBE_HMAC_KEY: process.env.UNSUBSCRIBE_HMAC_KEY || 'test-key' });
+const { describe, test } = require('@omega.js/backend/test');
+const { buildEmail } = require('../lib/_built-email.js');
 
 // The framework author's own identity. Nothing may ever emit these.
 const FRAMEWORK_IDENTITY = /Ian Wiedenman|ianwiedenman|ianwieds|ITW Creative Works|itwcreativeworks/i;
@@ -35,30 +33,13 @@ const BRAND = {
 // carries a fallback of its own.
 const COMPANY = { id: 'acme-holdings', name: 'Acme Holdings Inc', url: 'https://acmeholdings.example', images: { wordmark: 'https://acme.example/holdings-wordmark.png' } };
 
-// The audit-BCC checks go through the REAL transactional build — a resolver-only test
+// The audit-BCC checks go through the REAL transactional build: a resolver-only test
 // would still pass if build() stopped reading the config. Each build runs once and is
 // shared by its assertions.
-function buildWith(brand, settings) {
-
-  const Transactional = require('../../dist/omega/libraries/email/transactional/index.js');
-  const omega = {
-    config: {
-      brand: { id: 'acme', url: 'https://acme.example', images: {}, ...brand },
-      company: structuredClone(COMPANY),
-      // The account's unsubscribe group ids — every send resolves one from config
-      marketing: { campaigns: { providers: { sendgrid: { groups: { orders: 900001, hello: 900002, account: 900003, marketing: 900004, security: 900005, newsletter: 900006, internal: 900007 } } } } },
-    },
-    project: { websiteUrl: 'https://acme.example' },
-    firebase: { admin: {} },
-  };
-  const ctx = { omega, log: () => {}, error: () => {} };
-
-  return new Transactional(ctx).build({
-    to: 'user@acme.example',
-    subject: 'Hi',
-    template: 'card',
-    copy: true,
-    ...settings,
+function buildWith(brand) {
+  return buildEmail({ subject: 'Hi', copy: true }, (config) => {
+    config.brand = { id: 'acme', ...brand };
+    config.company = structuredClone(COMPANY);
   });
 }
 

@@ -1,11 +1,6 @@
 /**
- * Schema Validator for Firestore Documents
+ * Validates a Firestore document against a schema:
  *
- * Validates documents against a schema definition.
- * Used by migration handlers to check data integrity.
- *
- * Schema format:
- * {
  *   fieldName: {
  *     type: 'string' | 'number' | 'boolean' | 'object' | 'array',
  *     required: true | false,
@@ -13,7 +8,6 @@
  *     itemType: 'string',      // for arrays, the expected type of items
  *     properties: { ... },     // for objects, nested schema
  *   }
- * }
  */
 
 /**

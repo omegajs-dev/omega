@@ -2,40 +2,12 @@
  * Shared state file that lets the test command and the running emulator
  * agree on a small set of env vars without coordinated shell flags.
  *
- * The test command writes this file pre-flight (before invoking the runner).
- * The emulator process watches it and mutates the corresponding entries in
- * `process.env` in place when it changes. All existing branch sites read
- * `process.env.X` per call so the mutation is invisible to them — no
- * code-branch refactor needed.
+ * The test command writes it; the emulator watches it and changes its instance's env
+ * (`process.env`) in place, so a synced var is read per call, never cached at load.
  *
- * File lives at `<consumerProject>/.temp/test-mode.json` — `.temp/` is the
- * standard transient cache directory across every OMEGA target
- * (sits at the repo root, gitignored by default).
- *
- * ## Allowlist
- *
- * `SYNCED_ENV_KEYS` is the explicit list of env vars allowed to flow from the
- * test command into the emulator. Adding a new live-sync var = one-line addition.
- *
- * Why an allowlist (not "sync everything"):
- *   - Some env vars are process-specific (e.g. FIRESTORE_EMULATOR_HOST is only
- *     correct on the test runner, never on the emulator) and would break things
- *     if synced. The allowlist prevents that.
- *   - Sensitive values (API keys) shouldn't be silently overwritten on the
- *     emulator just because the test runner happens to have them set.
- *   - Keeps mutation explicit and reviewable.
- *
- * File format:
- *   {
- *     "env": {
- *       "TEST_EXTENDED_MODE": "true"
- *     },
- *     "updatedAt": "2026-05-14T..."
- *   }
- *
- * Values are strings to match `process.env` semantics. Empty string means
- * "unset" — applyEnvFromFile() will `delete process.env[key]` when the value
- * is empty, matching the way Node treats unset vs falsy env vars.
+ * `{ "env": { "TEST_EXTENDED_MODE": "true" }, "updatedAt": "..." }`, where an empty
+ * string means "unset". Why only SYNCED_ENV_KEYS flows through:
+ * docs/backend/test-framework.md § Extended Mode.
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
@@ -121,37 +93,36 @@ function writeTestMode(projectDir, envInput) {
 }
 
 /**
- * Capture the allowlisted subset of `process.env` into a plain object.
+ * Capture the allowlisted subset of an env into a plain object.
  * Convenience for callers that want to write "whatever I currently have".
  *
- * @param {NodeJS.ProcessEnv} [source=process.env]
+ * @param {object} [options]
+ * @param {object} [options.env] - the env object to read (default `process.env`).
  * @returns {Object<string, string>}
  */
-function captureSyncedEnv(source) {
-  const src = source || process.env;
+function captureSyncedEnv({ env = process.env } = {}) {
   const out = {};
 
   for (const key of SYNCED_ENV_KEYS) {
-    out[key] = src[key] == null ? '' : String(src[key]);
+    out[key] = env[key] == null ? '' : String(env[key]);
   }
 
   return out;
 }
 
 /**
- * Apply a `data.env` payload to the current process's `process.env`. Used by
- * the watcher inside the emulator process. Returns a list of `{key, was, now}`
+ * Apply a `data.env` payload to an env object in place. Used by the watcher
+ * inside the emulator process. Returns a list of `{key, was, now}`
  * for any key that actually changed (caller can log these).
  *
- * Empty-string values in the payload are treated as "unset" — the
- * corresponding `process.env[key]` is deleted. This matches Node semantics
- * where `delete process.env.X` makes `process.env.X === undefined` and
- * `!!process.env.X === false`.
+ * An empty-string value means "unset": the key is deleted from the env object.
  *
  * @param {{ env: Object<string, string> } | null} data
+ * @param {object} [options]
+ * @param {object} [options.env] - the env object to change (default `process.env`).
  * @returns {Array<{ key: string, was: string|undefined, now: string|undefined }>}
  */
-function applyEnvFromFile(data) {
+function applyEnvFromFile(data, { env = process.env } = {}) {
   if (!data || !data.env) {
     return [];
   }
@@ -163,16 +134,16 @@ function applyEnvFromFile(data) {
       continue;
     }
 
-    const was = process.env[key];
+    const was = env[key];
     const next = data.env[key];
 
     if (next === '' || next == null) {
       if (was != null) {
-        delete process.env[key];
+        delete env[key];
         changed.push({ key, was, now: undefined });
       }
     } else if (was !== next) {
-      process.env[key] = next;
+      env[key] = next;
       changed.push({ key, was, now: next });
     }
   }
@@ -183,21 +154,21 @@ function applyEnvFromFile(data) {
 /**
  * Install the test-mode-file watcher: sync the env vars an earlier test command
  * wrote before this process booted, then watch the file for live changes.
- * Called once by omega.initialize() in the test environment.
- *
- * Idempotent: guarded by a module-level flag so reload-during-nodemon doesn't
- * stack listeners.
+ * Called by omega.initialize() in the test environment, once per env object:
+ * a second call on a watched one does nothing, so a reload never stacks listeners.
  *
  * @param {string} projectDir - the consumer project root (the parent of its functions dir).
  * @param {object} logger - where the sync and flip lines go (omega.logger).
- * @param {object} [options] - { quiet }: skip the resolved-mode line (per-worker noise under the emulator).
+ * @param {object} [options]
+ * @param {boolean} [options.quiet] - skip the resolved-mode line (per-worker noise under the emulator).
+ * @param {object} [options.env] - the env object kept in sync (default `process.env`).
  */
-let watcherInstalled = false;
-function watchTestMode(projectDir, logger, options) {
-  if (watcherInstalled) {
+const watched = new WeakSet();
+function watchTestMode(projectDir, logger, { quiet = false, env = process.env } = {}) {
+  if (watched.has(env)) {
     return;
   }
-  watcherInstalled = true;
+  watched.add(env);
 
   const fs = require('fs');
   const tempDir = path.join(projectDir, TEMP_DIR_NAME);
@@ -206,12 +177,12 @@ function watchTestMode(projectDir, logger, options) {
   // process booted. A sync/flip is an EVENT and always says so; the resolved
   // mode only announces itself when not quiet.
   const initial = readTestMode(projectDir);
-  const changed = applyEnvFromFile(initial);
+  const changed = applyEnvFromFile(initial, { env });
   for (const c of changed) {
     logger.log(`test-mode sync ${c.key}: ${c.was || '(unset)'} → ${c.now || '(unset)'}`);
   }
-  if (!(options || {}).quiet) {
-    logger.log(`test-mode resolved TEST_EXTENDED_MODE=${!!process.env.TEST_EXTENDED_MODE} (file ${initial ? 'present' : 'absent'})`);
+  if (!quiet) {
+    logger.log(`test-mode resolved TEST_EXTENDED_MODE=${!!env.TEST_EXTENDED_MODE} (file ${initial ? 'present' : 'absent'})`);
   }
 
   // Ensure .temp/ exists so we can watch the directory (fs.watch on a missing
@@ -226,7 +197,7 @@ function watchTestMode(projectDir, logger, options) {
         return;
       }
       const next = readTestMode(projectDir);
-      const flipped = applyEnvFromFile(next);
+      const flipped = applyEnvFromFile(next, { env });
       for (const c of flipped) {
         logger.log(`test-mode flip ${c.key}: ${c.was || '(unset)'} → ${c.now || '(unset)'}`);
       }

@@ -50,7 +50,7 @@ async function askBrandAddress(context) {
 
   const address = {};
   for (const field of ADDRESS_FIELDS) {
-    const value = (await input({ message: field.message }) || '').trim();
+    const value = (await input({ message: field.message, env: context.options?.env }) || '').trim();
     if (!value) {
       if (field.required) {
         return null;

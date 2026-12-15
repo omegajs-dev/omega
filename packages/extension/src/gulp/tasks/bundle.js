@@ -15,19 +15,10 @@
 // discovery, the browser syntax floor, the asset/theme aliases, the Node-builtin
 // shim, the `%%%key%%%` substitution, and the OMEGA_BUILD_JSON bake.
 
-// The bake ([#743](https://github.com/Omega-JS-Stack/omega/issues/743)) is ONE
-// file: @omega.js/devkit composes the snapshot and writes `dist/build.js`, the
-// page template loads it with one script tag and background.js with one
-// importScripts line, and package.js copies it into every packaged raw dir with
-// the rest of dist. It rode in every bundle as a `define` plus a `banner` for a
-// while, which put one config into 21 files; one file, one shape and one
-// consumption is what every OMEGA browser surface does now (Ian 2026-09-12).
-//
-// ONE call covers every lane. webpack needed three configs because code
-// SPLITTING had to be switched off per lane (a service worker and a content
-// script cannot fetch a chunk under MV3's CSP); esbuild's `iife` format has no
-// splitting at all, so background, content scripts and the extension pages all
-// take the same options and each bundle is one self-contained file.
+// The bake is ONE file, `dist/build.js`: pages load it with a script tag and
+// background.js with importScripts, never a copy per bundle. One call covers
+// every lane because the `iife` format never splits: a service worker and a
+// content script cannot fetch a chunk under MV3's CSP.
 
 // Libraries
 const build = require('../../build.js');
@@ -68,15 +59,10 @@ const CHROME_MV3_FLOOR = 88;
 const FIREFOX_MV3_FLOOR = 91;
 
 /**
- * The syntax floor, READ from the manifest (it was @babel/preset-env's
- * browserslist guess before #738). The project already declares its floor in
- * the one place a browser reads — `minimum_chrome_version` and
- * `browser_specific_settings.gecko.strict_min_version` — so the bundler takes
- * it from there and moves whenever the consumer moves it. Undeclared, each
- * side falls back to its MV3 minimum above. esbuild compiles SYNTAX down to
- * this pair and leaves everything newer alone; it never polyfills a runtime
- * API, which is the one thing preset-env's core-js path could have done and
- * this build never asked it to.
+ * The syntax floor, READ from the manifest, where the browser itself reads it:
+ * `minimum_chrome_version` and `gecko.strict_min_version`. Undeclared, each
+ * side falls back to its MV3 minimum above. esbuild only compiles SYNTAX down
+ * to this pair; it never polyfills a runtime API.
  * @param {object} manifest - the project's manifest (`build.getManifest()`)
  * @returns {string[]} esbuild targets, `['chrome<n>', 'firefox<n>']`
  */
@@ -104,13 +90,9 @@ function majorVersion(declared) {
 
 const SYNTAX_TARGET = resolveSyntaxTarget(manifest);
 
-// Extension pages, content scripts and the service worker are all browser
-// environments with no Node built-ins, but libraries bundled through
-// @omega.js/client (firebase and friends) still IMPORT them on code paths their
-// browser builds never take. webpack answered `resolve.fallback: { fs: false, … }`;
-// esbuild has no such option, so the same list goes to @omega.js/devkit's
-// `emptyModulesPlugin` — the shared hook, the same one @omega.js/desktop's
-// renderer passes its own list to.
+// Node built-ins that libraries bundled through @omega.js/client (firebase and
+// friends) still IMPORT, on code paths a browser never takes. esbuild has no
+// fallback option of its own, so the list goes to devkit's emptyModulesPlugin.
 const BROWSER_EMPTY_MODULES = [
   'fs', 'path', 'crypto', 'os', 'util', 'assert', 'stream', 'buffer', 'process',
 ];
@@ -254,35 +236,22 @@ function substituteTemplates(files, replacements) {
   return changed;
 }
 
-// The build FACTS that ride on the resolved config, the input half of the ONE
-// snapshot an extension context reads. An extension page and a service worker
-// have no env and no filesystem walk of their own, so `dist/build.js` is their
-// one channel; WHAT of the config goes in is @omega.js/config's call
-// (clientConfig, off the schema's own `client` flag), and the wrapper around it
-// is @omega.js/devkit's ([#894](https://github.com/Omega-JS-Stack/omega/issues/894)).
+// The build FACTS that ride on the resolved config. An extension context has no
+// env and no filesystem, so `dist/build.js` is its one channel. Which config
+// keys go in is @omega.js/config's call (the schema's `client` flag).
 function buildFacts() {
   const environment = build.getEnvironment();
 
   // The live sibling website's published origin, or null when none is up (#262)
   const devWebsiteOrigin = build.getDevWebsiteOrigin();
 
-  // The local stack's resolved facts (N7): the sibling backend's published map
-  // plus anything a parent injected on the env channel, the sibling WEBSITE's
-  // published origin ([#262](https://github.com/Omega-JS-Stack/omega/issues/262)),
-  // and the live-reload port the serve task allocated, resolved per build so a
-  // rebuild follows a restarted emulator
-  // ([#300](https://github.com/Omega-JS-Stack/omega/issues/300)). Production
-  // packages carry none: there is no local stack to reach. A key present is a
-  // resolved fact; absent, @omega.js/client assumes the classic and warns, so
-  // an unpublished origin ships no origin at all.
+  // The local stack's facts, resolved per build so a rebuild follows a restarted
+  // emulator: the siblings' published ports and origin, then the env channel,
+  // then the live-reload port. Production carries none.
   const dev = environment === 'production' ? null : {
-    // The classic map is the FLOOR, from @omega.js/config, the one place the
-    // numbers are defined ([#834](https://github.com/Omega-JS-Stack/omega/issues/834)).
-    // A live stack's resolved (possibly bumped) numbers land on top of it, so a
+    // The classic map is the FLOOR and a live stack's numbers land on top, so a
     // dev artifact always carries a COMPLETE map and no browser-side code needs
-    // a second copy of the defaults to fall back to. Same floor under the
-    // origin: the classic one is `omega dev`'s own default, and a live
-    // website's published origin wins over it.
+    // its own copy of the defaults. The origin works the same way.
     ports: { ...CLASSIC_PORTS, ...readSiblingPorts(rootPathProject), ...envPorts() },
     origin: devWebsiteOrigin || CLASSIC_DEV_ORIGIN,
     // A local-stack number like every other one here, so it rides the local
@@ -322,14 +291,10 @@ function bakeAnalyticsSecret(client) {
   };
 }
 
-// OMEGA_BUILD_JSON itself: the build's own record of what it produced, in the
-// ONE wrapper every browser surface carries (#894):
-// `{ config, package, mode, license, builtAt }`. The `license` stamp
-// ([#320](https://github.com/Omega-JS-Stack/omega/issues/320)) rides HERE and
-// not inside `config`, because it is a fact about the BUILD, not part of the
-// client contract the extension contexts hand @omega.js/client. A packaged
-// extension has no attribution surface and its payments ride the backend's own
-// gate: this is the artifact's record of what it was packaged as.
+// OMEGA_BUILD_JSON, in the one wrapper every browser surface carries:
+// `{ config, package, mode, license, builtAt }`. The `license` stamp stays out
+// of `config` because it is a fact about the BUILD, not part of the config the
+// extension contexts hand @omega.js/client.
 async function composeBuildJson() {
   // Resolved ONCE per build: a PRODUCTION build asks the license server (a key
   // that cannot be answered THROWS, which is what gates a bad-key publish), and
@@ -370,37 +335,26 @@ function bundleDefines() {
   };
 }
 
-// The keys the env schema says this build writes INTO the shipped artifact
-// ([#627](https://github.com/Omega-JS-Stack/omega/issues/627)): a packaged
-// extension runs with no `.env`, so a `delivery: { extension: 'bake' }` key is
-// read from the build env here and baked into the bundles. The list is the
-// schema's — the hardcoded GOOGLE_ANALYTICS_SECRET read this replaced was one of
-// three hand-kept lists for one concern.
+// The env keys this build writes INTO the shipped artifact, since a packaged
+// extension runs with no `.env`. The list is the env schema's
+// (`delivery: { extension: 'bake' }`), never kept by hand here.
 const BAKED_KEYS = bakeKeys('extension');
 
 /**
- * The schema's presence rules at the BAKE seam
- * ([#626](https://github.com/Omega-JS-Stack/omega/issues/626)) — the last
- * moment a missing key is still fixable.
- *
- * A packaged extension runs with no `.env`, so what the bake holds is what the
- * artifact holds forever: a brand with a GA4 stream id and no Measurement
- * Protocol secret used to bake an empty string and ship an extension that sends
- * no events, silently — #582's failure mode, and the CI publish that has no
- * `.env` at all is exactly where it happens. A BUILD refuses; development
- * warns and keeps going, because a half-configured brand is a normal step on
- * the way to a configured one.
- *
+ * The env schema's presence rules at the bake, the last moment a missing key is
+ * fixable: an empty analytics secret would ship an extension that sends no
+ * events, in silence. A BUILD refuses; development warns and goes on, because a
+ * half-configured brand is a normal step.
  * @param {object} config - The target's resolved omega.json5 config.
  * @param {object} env - The build env.
  * @param {object} [options]
- * @param {boolean} [options.build] - Build/publish mode (default: the build module's).
+ * @param {boolean} [options.build] - Build/publish mode (default: the one `env` names).
  * @param {object} [options.logger] - Logger with `warn` (default: this task's).
  * @throws {Error} in build mode, naming every brand-level key and the config path that requires it.
  */
 function assertBakeRules(config, env, options) {
   options = options || {};
-  const buildMode = options.build === undefined ? build.isBuildMode() : options.build;
+  const buildMode = options.build === undefined ? build.isBuildMode({ env }) : options.build;
   const warn = (options.logger || logger).warn.bind(options.logger || logger);
 
   // A `build` owes only what it bakes: @omega.js/config's one answer
@@ -422,14 +376,10 @@ function assertBakeRules(config, env, options) {
 }
 
 // The baked keys' values from the build env. Absent reads as the empty string,
-// never undefined: the snapshot is JSON, and a missing key would read to the
-// client as "no analytics configured" rather than "configured, no secret".
-//
-// The presence guard runs FIRST: a build that would bake an empty secret over a
-// configured stream refuses here rather than shipping the hole.
+// never undefined: JSON drops an undefined key, and the client would read that as
+// "no analytics configured". The presence guard runs FIRST, so a build refuses
+// an empty secret over a configured stream.
 function readBakedEnv(env, options) {
-  env = env || process.env;
-
   if (options && options.config) {
     assertBakeRules(options.config, env, options);
   }

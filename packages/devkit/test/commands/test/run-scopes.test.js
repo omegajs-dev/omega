@@ -102,13 +102,17 @@ function world({ brandFails = false, frameworkFails = false, init = false, initT
  * output. `prepare` is the source of the verb's hook; in it `record(entry)`
  * appends to the world's record.
  * @param {{targetRoot: string, frameworkRoot: string, record: string}} at - The world
- * @param {{scope: string, own?: boolean, paths?: string[], filter?: string|null, prepare?: string|null, cwd?: string, typedIn?: string, env?: object}} options - What the verb read off its argv, its prepare, where it runs, the folder its command was typed in, and vars over its env
+ * @param {{scope: string, own?: boolean, paths?: string[], filter?: string|null, prepare?: string|null, cwd?: string, typedIn?: string, env?: object, handedEnv?: object}} options - What
+ *   the verb read off its argv, its prepare, where it runs, the folder its command was typed in, vars over its process's env, and how the env it
+ *   hands runScopes differs from that one (null removes a name)
  * @returns {{status: number|null, output: string, stderr: string, ran: object[]}}
  */
-function callRunScopes(at, { scope, own = false, paths = [], filter = null, prepare = null, cwd = at.targetRoot, typedIn = cwd, env = {} }) {
+function callRunScopes(at, { scope, own = false, paths = [], filter = null, prepare = null, cwd = at.targetRoot, typedIn = cwd, env = {}, handedEnv = {} }) {
   const handed = { scope, own, targetRoot: at.targetRoot, frameworkRoot: at.frameworkRoot, paths, filter, pool: 1 };
-  const call = `const record = (entry) => require('node:fs').appendFileSync(${JSON.stringify(at.record)}, JSON.stringify(entry) + '\\n');
-require(${JSON.stringify(RUN_KIT)}).runScopes({ ...${JSON.stringify(handed)}, env: process.env, log: (line) => console.log(line), error: (line) => console.error(line)${prepare === null ? '' : `, prepare: ${prepare}`} })
+  const call = `const env = { ...process.env };
+for (const [name, value] of Object.entries(${JSON.stringify(handedEnv)})) value === null ? delete env[name] : env[name] = value;
+const record = (entry) => require('node:fs').appendFileSync(${JSON.stringify(at.record)}, JSON.stringify(entry) + '\\n');
+require(${JSON.stringify(RUN_KIT)}).runScopes({ ...${JSON.stringify(handed)}, env, log: (line) => console.log(line), error: (line) => console.error(line)${prepare === null ? '' : `, prepare: ${prepare}`} })
   .then((code) => { process.exitCode = code; });`;
   const result = run(process.execPath, ['-e', call], { cwd, env: verbEnv({ ...typedFromEnv(fs.realpathSync(typedIn), cwd), ...env }) });
   const ran = fs.existsSync(at.record) ? fs.readFileSync(at.record, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
@@ -263,6 +267,33 @@ describe('runScopes', () => {
       assert.match(output, /The brand scope holds no suites under .*: nothing ran there\./, output);
       assert.deepStrictEqual(ran, [], `nothing prepared, set up or ran\n${output}`);
     }
+  });
+});
+
+describe('runScopes, on an env of the verb\'s own', () => {
+  test('a name the verb\'s process holds and the env it hands lacks reaches no suite, in either scope', () => {
+    const { status, output, ran } = callRunScopes(world(), { scope: 'all', filter: 'alpha', env: { [HANDED]: 'the process' }, handedEnv: { [HANDED]: null } });
+
+    assert.strictEqual(status, 0, output);
+    assert.deepStrictEqual(ran.map(({ scope, handed }) => ({ scope, handed })), [{ scope: 'brand', handed: null }, { scope: 'framework', handed: null }]);
+  });
+
+  test('a run with no suite to run answers the no-match code by the env it is handed, not the process\'s', () => {
+    for (const [held, handed, code] of [['1', null, 1], ['', '1', NO_MATCH_EXIT_CODE]]) {
+      const { status, output } = callRunScopes(world({ brandEmpty: true }), { scope: 'brand', env: { [FANOUT_ENV]: held }, handedEnv: { [FANOUT_ENV]: handed } });
+      assert.strictEqual(status, code, output);
+    }
+  });
+
+  test('a path that picks nothing, and every suite the run names, are spelled from the folder the env it is handed was typed in', () => {
+    const at = world();
+    const handedEnv = typedFromEnv(fs.realpathSync(path.join(at.targetRoot, 'test')), at.targetRoot);
+
+    const missed = callRunScopes(at, { scope: 'brand', paths: ['test/nope.test.js'], handedEnv });
+    assert.ok(missed.stderr.split('\n').includes('No test file matches "nope.test.js".'), missed.stderr);
+
+    const { output } = callRunScopes(at, { scope: 'brand', paths: ['test/brand.test.js'], handedEnv });
+    assert.ok(output.split('\n').includes('▶ brand.test.js'), output);
   });
 });
 

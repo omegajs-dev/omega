@@ -23,7 +23,7 @@ module.exports = async (options) => {
 
   try {
     if (subcommand === 'init') {
-      runCompanyInit(process.cwd());
+      runCompanyInit(process.cwd(), { env: options.env });
       return;
     }
 

@@ -13,7 +13,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { writeOverlay } = require('../lib/helpers.js');
+const { writeOverlay, routerEnv } = require('../lib/helpers.js');
 
 const PACKAGE_ROOT = path.join(__dirname, '..', '..');
 const pkg = require('../../package.json');
@@ -59,7 +59,7 @@ function publishedCopy() {
  */
 async function signalRouter(t, signal) {
   const router = spawn(process.execPath, [world.main], {
-    env: { ...process.env, MCP_ROUTER_SERVERS_DIR: world.overlayDir },
+    env: routerEnv(world.overlayDir),
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   started.push(router);

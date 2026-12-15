@@ -34,4 +34,4 @@ export declare function secondLaunch(options: {
   afterLine: string;
   env?: Record<string, string | undefined>;
 }): Promise<Array<{ role: 'primary' | 'duplicate'; code: number | null; signal: string | null }>>;
-export declare function fixtureOnly(env?: Record<string, string | undefined>): false | string;
+export declare function fixtureOnly(options?: { env?: Record<string, string | undefined> }): false | string;

@@ -6,8 +6,8 @@
  * - Token: exchanges the auth code (the admin key, or a Firebase ID token) for an access token
  * - Register: dynamic client registration (RFC 7591)
  */
-const safeCompare = require('../omega/helpers/safe-compare.js');
-const { sendJson } = require('./utils.js');
+const { instanceEnv } = require('../omega/libraries/env.js');
+const { isAdminKey, sendJson } = require('./utils.js');
 
 /**
  * OAuth Authorize
@@ -16,14 +16,16 @@ const { sendJson } = require('./utils.js');
  * 1. client_id matches admin key → auto-redirect (no form, no sign-in)
  * 2. No matching key → redirect to consumer's website for user sign-in
  * 3. Fallback → show manual key entry form
+ *
+ * The admin key is read from `options.env`, by default the instance's own env.
  */
 function handleAuthorize(req, res, options, baseUrl) {
   const query = req.query || {};
   const { redirect_uri, state, client_id } = query;
-  const omega = options.omega;
+  const { omega, env = instanceEnv(omega) } = options;
 
   // Auto-approve if client_id matches the admin key
-  if (isAdminKey(client_id) && redirect_uri) {
+  if (isAdminKey(client_id, { env }) && redirect_uri) {
     return redirectWithCode(res, redirect_uri, client_id, state);
   }
 
@@ -89,7 +91,7 @@ function handleAuthorize(req, res, options, baseUrl) {
     const redirectUri = body.redirect_uri || '';
     const postState = body.state || '';
 
-    if (!isAdminKey(key)) {
+    if (!isAdminKey(key, { env })) {
       res.writeHead(403, { 'Content-Type': 'text/html' });
       res.end('<html><body style="background:#111;color:#e55;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh"><h2>Invalid key. Go back and try again.</h2></body></html>');
       return;
@@ -119,10 +121,10 @@ async function handleToken(req, res, options) {
 
   const body = req.body || {};
   const code = body.code || body.client_secret || body.client_id || '';
-  const omega = options.omega;
+  const { omega, env = instanceEnv(omega) } = options;
 
   // Path 1: admin key
-  if (isAdminKey(code)) {
+  if (isAdminKey(code, { env })) {
     return sendJson(res, 200, {
       access_token: code,
       token_type: 'Bearer',
@@ -212,11 +214,6 @@ function handleRegister(req, res) {
 }
 
 // --- Helpers ---
-
-function isAdminKey(key) {
-  const configKey = process.env.OMEGA_ADMIN_KEY;
-  return safeCompare(key, configKey);
-}
 
 function resolveConsumerAuthUrl(omega) {
   // Check config/omega.json5 for explicit mcp.authUrl

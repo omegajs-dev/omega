@@ -8,14 +8,10 @@
  * `test/smoke.test.js` holds the smoke cases. A path naming no suite in any
  * scope ends the run before the build.
  */
-const path = require('node:path');
 const Logger = require('@omega.js/devkit/logger');
-const attachLogFile = require('@omega.js/devkit/attach-log-file');
 const { runScopes } = require('@omega.js/devkit/test/run-kit');
-const { readTestArgs } = require('@omega.js/devkit/test/scope');
+const { openTestRun } = require('@omega.js/devkit/test/open-run');
 const { exitFlushed } = require('@omega.js/devkit/test/exit');
-const { startExtendedMode } = require('@omega.js/devkit/test/extended-mode-warning');
-const { setEnvironment } = require('@omega.js/config/environment');
 const { ensureTarget } = require('./lib/ensure-target.js');
 const { consumerPaths } = require('../consumer.js');
 const { PACKAGE_ROOT } = require('../utils/package-root.js');
@@ -23,23 +19,14 @@ const { PACKAGE_ROOT } = require('../utils/package-root.js');
 const logger = new Logger('test');
 
 module.exports = async function (options) {
-  // Web owns no lane runner, so it declares no lane and every one is refused.
-  const { scope, paths, filter, pool, refused } = readTestArgs(options, 'target', []);
-  if (refused !== null) {
-    logger.error(refused);
-    return exitFlushed(1);
-  }
+  // `env` comes off first: the run refuses every name that is no flag of its own
+  const { env = process.env, ...argv } = options;
+  const { root } = consumerPaths();
+  const asked = openTestRun(argv, { root, logger, env });
+  if (asked === null) return exitFlushed(1);
+  const { scope, paths, filter, pool } = asked;
 
-  // Every suite, the project `_init.js` and the runner's children read
-  // `testing`; the in-process build names production for itself and puts this back.
-  setEnvironment('testing');
-
-  const root = consumerPaths().root;
-  attachLogFile(path.join(root, 'logs', 'test.log'));
-
-  if (options.extended) startExtendedMode((line) => logger.warn(line));
-
-  ensureTarget({ projectDir: root, log: (line) => logger.log(line), warn: (line) => logger.warn(line) });
+  ensureTarget({ projectDir: root, env, log: (line) => logger.log(line), warn: (line) => logger.warn(line) });
 
   exitFlushed(await runScopes({
     scope,
@@ -48,11 +35,13 @@ module.exports = async function (options) {
     paths,
     filter,
     pool,
+    env,
     log: (line) => logger.log(line),
     error: (line) => logger.error(line),
-    // logFile: false, since this run already owns logs/test.log.
+    // The build names production for itself and puts `testing` back; logFile:
+    // false, since this run already owns logs/test.log.
     prepare: async () => {
-      await require('./build.js')({ ...options, logFile: false });
+      await require('./build.js')({ ...argv, env, logFile: false });
       return {};
     },
   }));

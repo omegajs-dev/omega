@@ -5,7 +5,7 @@
  * folder of its own except the manager, whose copy is generated, and no
  * tracked file points into a package docs/ folder. CHANGELOG.md is exempt.
  *
- * Run: node --test scripts/package-docs.test.js
+ * Run: npm test -- scripts/package-docs.test.js
  */
 const assert = require('node:assert/strict');
 const { describe, test, run, describeRun, trackedFiles } = require('@omega.js/devkit/test');

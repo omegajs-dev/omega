@@ -121,7 +121,7 @@ describe('restart-manager (main)', () => {
       return {
         underUserData: rm._root.startsWith(app.getPath('userData')),
         root: rm._root,
-        sharedRoot: protocol.resolveSharedRoot(app.getPath('appData'), {}),
+        sharedRoot: protocol.resolveSharedRoot(app.getPath('appData'), { env: {} }),
       };
     }), ({ underUserData, root, sharedRoot }) => {
       assert.strictEqual(underUserData, true);

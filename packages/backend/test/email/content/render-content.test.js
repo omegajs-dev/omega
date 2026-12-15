@@ -13,43 +13,20 @@
 const { renderContent } = require('../../../dist/omega/libraries/email/prepare.js');
 const { escapeHtml } = require('../../../dist/omega/libraries/email/constants.js');
 const assert = require('node:assert/strict');
-const { describe, test, applyEnv } = require('@omega.js/backend/test');
-
-// A transactional build signs its unsubscribe link, so the file needs a key.
-applyEnv({ UNSUBSCRIBE_HMAC_KEY: process.env.UNSUBSCRIBE_HMAC_KEY || 'test-key' });
+const { describe, test } = require('@omega.js/backend/test');
+const { builtHtml } = require('../../lib/_built-email.js');
 
 // The integration checks below prove the trust decision actually reaches the rendered
-// SendGrid payload — a unit test on renderContent alone would still pass if build()
+// SendGrid payload: a unit test on renderContent alone would still pass if build()
 // stopped threading the flag. Each build runs once and is shared by its assertions.
-function transactionalBuild(settings) {
-
-  const Transactional = require('../../../dist/omega/libraries/email/transactional/index.js');
-  const omega = {
-    config: {
-      brand: { id: 'testbrand', name: 'Test Brand', url: 'https://test.dev', contact: { email: 'hello@test.dev' }, images: {} },
-      // The account's unsubscribe group ids — every send resolves one from config
-      marketing: { campaigns: { providers: { sendgrid: { groups: { orders: 900001, hello: 900002, account: 900003, marketing: 900004, security: 900005, newsletter: 900006, internal: 900007 } } } } },
-    },
-    project: { websiteUrl: 'https://test.dev' },
-    firebase: { admin: {} },
-  };
-  const ctx = { omega, log: () => {}, error: () => {} };
-
-  return new Transactional(ctx).build({
-    to: 'user@test.dev',
-    template: 'card',
-    ...settings,
-  }).then((email) => email.content[0].value);
-}
-
 let untrustedBuild;
-const buildUntrusted = () => (untrustedBuild = untrustedBuild || transactionalBuild({
+const buildUntrusted = () => (untrustedBuild = untrustedBuild || builtHtml({
   subject: 'Untrusted',
   data: { content: { title: 'Hi', message: 'Hello <script>alert(1)</script> world' } },
 }));
 
 let trustedBuild;
-const buildTrusted = () => (trustedBuild = trustedBuild || transactionalBuild({
+const buildTrusted = () => (trustedBuild = trustedBuild || builtHtml({
   subject: 'Trusted',
   trustedContent: true,
   data: { content: { title: 'Alert', message: '<strong>Details:</strong>\n<ul>\n<li>Amount: $5</li>\n</ul>' } },

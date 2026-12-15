@@ -6,10 +6,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, mkTmp, ownEnv } = require('@omega.js/web/test');
 const { applyRules } = require('../../../dist/migrate/codemod.js');
 const { lintText } = require('../../../dist/migrate/lint.js');
-const { setEnvironment } = require('../../../dist/vendor/config/environment.js');
 const { configureOmega } = require('../../../dist/index.js');
 
 const MINI = path.join(__dirname, '..', '..', 'fixtures', 'mini-site');
@@ -76,7 +75,6 @@ describe('migrate-compat-filters', () => {
       '<p>{{ "Ian\'s Title" | slugify }}</p>',
     ].join('\n'));
 
-    setEnvironment('development');
     const Eleventy = require('@11ty/eleventy').default;
     const elev = new Eleventy(consumerDir, out, {
       quietMode: true,
@@ -84,6 +82,7 @@ describe('migrate-compat-filters', () => {
       config: (eleventyConfig) => {
         eleventyConfig.setUseTemplateCache(false);
         return configureOmega(eleventyConfig, {
+          env: ownEnv({ OMEGA_ENVIRONMENT: 'development' }),
           consumerDir,
           siteData: JSON.parse(fs.readFileSync(path.join(MINI, 'site-data.json'), 'utf8')),
           assetManifest: { js: { main: '/assets/js/main-TEST.js', pages: {} }, css: { main: '/assets/css/main-TEST.css', pages: {}, layouts: {} } },

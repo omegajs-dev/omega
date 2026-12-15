@@ -140,10 +140,9 @@ class BackgroundAuth {
     }
   }
 
-  // Handle auth sync request from other contexts (popup, page, options, sidepanel)
-  // Compares the context's UID with background's and provides a fresh token only
-  // if different. In sync, the pushed account document IS this session's, so
-  // background lands the same `User` the page holds.
+  // Handle a page context's auth sync request: a fresh token only when its UID
+  // differs from background's. In sync, the pushed account document IS this
+  // session's, so background lands the same `User` the page holds.
   // Resolves the response the page reads; never rejects.
   async handleSyncAuth(payload = {}) {
     try {
@@ -176,11 +175,9 @@ class BackgroundAuth {
       // Background is signed in, context is not (or different user) → provide token
       this.logger.log('syncAuth: Fetching fresh custom token for context...', bgUser.email);
 
-      // Fetch a fresh custom token from the /user/token route through the
-      // instance's omega.request(), with this worker's Bearer token (uid
-      // defaults server-side to the authenticated caller). getApiUrl() throws
-      // when brand.url is missing: a misconfigured brand should fail loudly,
-      // never call a foreign host.
+      // omega.request() sends this worker's Bearer token, and the uid defaults
+      // server-side to the authenticated caller. getApiUrl() throws when
+      // brand.url is missing: a misconfigured brand never calls a foreign host.
       const data = await this.omega.request('/omega/user/token', { method: 'POST', body: {} });
 
       // Check for token in response ({ token } at the top level)
@@ -376,19 +373,14 @@ class BackgroundAuth {
     // Get auth and set up state listener (only once)
     this._firebaseAuth = getAuth(this._app);
 
-    // A TESTING build talks to the LOCAL stack, never real auth: the same
-    // call getApiUrl() makes when it maps testing to localhost, and the same
-    // move @omega.js/client makes for emulator runs. Only a build baked with
-    // the testing environment reaches here (`isTesting()` reads the baked
-    // environment); dev and production are untouched.
+    // A TESTING build talks to the LOCAL stack, never real auth, as getApiUrl()
+    // and @omega.js/client do. `isTesting()` reads the BAKED environment, so dev
+    // and production builds never reach here.
     if (this.omega.isTesting()) {
       // An extension context has no `process.env`, so the resolved map arrives
-      // BAKED in OMEGA_BUILD_JSON's `config.dev.ports`
-      // ([#300](https://github.com/Omega-JS-Stack/omega/issues/300)). The
-      // classic auth port used to sit under it for a build made with no stack
-      // up; it is gone (#834), numbers and all, because a neighbouring
-      // project's emulator holding that port reads as an auth mystery rather
-      // than as a port problem.
+      // BAKED in `config.dev.ports`. No classic port backs it up here: a
+      // neighbouring project's emulator on that port would read as an auth
+      // mystery rather than as a port problem.
       const url = getAuthEmulatorUrl(this.omega);
       this.logger.log(`Testing build: connecting auth to the emulator at ${url}`);
       connectAuthEmulator(this._firebaseAuth, url, { disableWarnings: true });

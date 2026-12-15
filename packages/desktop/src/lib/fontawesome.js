@@ -1,40 +1,11 @@
-// FontAwesome — the Font Awesome icon server: resolves icons from the
-// brand's best available icon set and serves them to renderers on demand,
-// so consumers get icons with ZERO setup. Roots, best-first (cp111):
+// FontAwesome: the icon server behind every `<i class="fa-solid fa-play">` a renderer
+// shows. Roots, best first: OMEGA_FONTAWESOME_ROOT, the brand's own Pro install, the
+// free floor (docs/desktop/fontawesome.md). Pro is never a dependency of this package:
+// its license forbids it.
 //
-//   1. OMEGA_FONTAWESOME_ROOT — a fontawesome.com download dir
-//      (contains svgs/ + metadata/); no npm token needed.
-//   2. @fortawesome/fontawesome-pro — installed by the BRAND target with its
-//      own FA npm token (a prod dependency there, so it ships in the asar).
-//      Never a dependency of @omega.js/desktop itself — license.
-//   3. @fortawesome/fontawesome-free — the declared-dependency floor
-//      (nothing vendored). Stays in the chain under a brand set, so a
-//      partial Pro supply never loses icons the free set has.
-//
-// Main-side API:
-//   omega.fontawesome.get(name, style)  → svg string | null   ('play', 'solid')
-//   omega.fontawesome.has(name, style)  → boolean
-//
-// Renderer-side (preload contextBridge):
-//   window.desktop.fontawesome.get(name, style) → Promise<svg string | null>
-//
-// Renderers normally never call this directly — @omega.js/desktop's renderer
-// bootstrap auto-renders any `<i class="fa-solid fa-play">` element by
-// injecting the SVG inline (see src/renderer.js _wireFontAwesome). Served
-// SVGs size to the surrounding font and inherit its color — no icon font,
-// no CSS framework, works offline (fs reads through asar transparently in
-// packaged apps).
-//
-// Icon SEMANTICS (valid names/styles, candidate order incl. the brands
-// fallback, the injected root attributes, alias mapping) live in
-// @omega.js/client's icon-core (C4 cp108) — the SAME module web's
-// build-time inlining pass uses, so lookup rules and rendered markup can
-// never drift between the surfaces. Aliases ('search' →
-// 'magnifying-glass') resolve through fontawesome-free's own metadata.
-//
-// Lookups are sanitized (lowercase slug names, path-safe style slugs) so
-// the IPC channel can never be used to read outside the icon directories,
-// and cached — each icon file is read from disk once per app run.
+// Lookups are sanitized, so the IPC channel can never read outside the icon
+// directories. What a valid name or style is lives in @omega.js/client's icon-core, the
+// module web's build uses too.
 
 const path = require('path');
 const jetpack = require('fs-jetpack');
@@ -72,15 +43,13 @@ const fontawesome = {
     fontawesome._initialized = true;
   },
 
-  // The icon package roots ({svgs,metadata} live under each), best-first:
-  // OMEGA_FONTAWESOME_ROOT dir → Pro npm install → the free floor (a
-  // declared runtime dependency, so it resolves in dev and inside a
-  // packaged app.asar alike). Preference order is icon-core's PACKAGES —
-  // the same chain web builds use.
-  _resolveRoots() {
+  // The icon package roots ({svgs,metadata} live under each), best first. The order
+  // after the env root is icon-core's PACKAGES, the chain web builds use too. The free
+  // set stays in under a brand set, so a partial Pro supply never loses an icon.
+  _resolveRoots({ env = process.env } = {}) {
     const roots = [];
 
-    const envRoot = process.env.OMEGA_FONTAWESOME_ROOT;
+    const envRoot = env.OMEGA_FONTAWESOME_ROOT;
     if (envRoot) {
       if (jetpack.exists(path.join(envRoot, 'svgs')) === 'dir') {
         logger.log(`brand icon set active — OMEGA_FONTAWESOME_ROOT=${envRoot}`);

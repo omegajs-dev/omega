@@ -1,19 +1,12 @@
 /**
- * dynamic-pages.js — the generated listing/category pages of a brand's own
- * collections (`targets.web.collections`):
- *  1. the config read: a built-in collection name, a missing/bad field, a bad
- *     size or permalink are ERRORS — a collection that silently fails to
- *     register generates no pages, and an empty section of a site reads
- *     exactly like an unwritten one
- *  2. the defaults: name → title, dir, taxonomy, page size
- *  3. dev sampling accepts a declared collection by name
- *  4. through the real engine: the collections fixture ships the listing, its
- *     pagination and one page per category at the URL contract, with the
- *     documents themselves under the same base — and a consumer page at any of
- *     those permalinks takes the URL over
- *  5. every generated page carries its OWN meta — a category page that falls
- *     back to the site title/description is indexable duplication
- *  6. and so does every DOCUMENT, which also opens with its own h1
+ * dynamic-pages.js: the generated listing and category pages of a brand's own
+ * collections (`targets.web.collections`), as a config read and through the real
+ * engine.
+ *
+ * A bad config must be an ERROR: a collection that silently fails to register
+ * generates no pages, and an empty section of a site reads exactly like an
+ * unwritten one. Every page and document must carry its OWN meta, because one that
+ * falls back to the site's title and description is indexable duplication.
  */
 const path = require('node:path');
 const assert = require('node:assert/strict');

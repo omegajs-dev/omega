@@ -1,10 +1,8 @@
 // Pure pricing calculation -- no side effects, no state mutation
 
 // Resolve price for a frequency. A catalog price is a bare number and nothing
-// else — the config validator refuses `{ amount: N }` outright, because this
-// page unwrapped it and every backend reader did not: the same entry priced the
-// summary correctly and reached the confirmation URL as `[object Object]`
-// ([#674](https://github.com/Omega-JS-Stack/omega/issues/674)).
+// else: never unwrap an object here, since the config validator refuses one and no
+// backend reader would unwrap it.
 function resolvePrice(prices, key) {
   return Number(prices?.[key]) || 0;
 }
@@ -52,12 +50,10 @@ export function calculatePrices({ product, frequency, discountPercent, discountA
     total = afterDiscount;
   }
 
-  // The code's `duration` decides how far the discount reaches (#254). Every
-  // configured code is `duration: 'once'` and the backend prices the renewal at
-  // full list (discount-codes.js `applyToAmount()` — the FIRST charge only, via a
-  // Stripe `once` coupon), so reducing the recurring line promised a renewal
-  // price we never honor. An absent duration reads as 'once': the conservative
-  // side of a promise. Anything else is a code that really does ride every cycle.
+  // The code's `duration` decides how far the discount reaches. A `once` code
+  // discounts the FIRST charge only, so reducing the recurring line would promise a
+  // renewal price nobody honors. An absent duration reads as 'once', the
+  // conservative side of a promise.
   const discountRecurs = !!discountDuration && discountDuration !== 'once';
 
   return {

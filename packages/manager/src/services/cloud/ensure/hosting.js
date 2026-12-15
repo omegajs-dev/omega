@@ -1,33 +1,14 @@
 /**
  * Ensure Firebase Hosting serves the brand's API domains.
  *
- * The default hosting site ({projectId}) gets api.{domain} (Cloud Functions'
- * public endpoint via Firebase Hosting rewrites; a brand whose api domain
- * fronts a dedicated non-Firebase backend routes /omega through the
- * cloudflare omega-api-proxy worker instead). ONE api domain, shared by every
- * web target the brand runs (#588). The main domain is NOT added: the
- * website hosts elsewhere (GitHub Pages).
+ * The default hosting site gets api.{domain}, ONE api domain shared by every web
+ * target. The main domain is NOT added: the website hosts elsewhere.
  *
- * Per domain, one reconciliation pass:
- *   verified  → ensure the Cloudflare CNAME has the right proxy state:
- *               proxied when the zone's TLS coverage reaches the name.
- *               Universal SSL (every plan) covers the apex + one label;
- *               deeper names (api.{sub}.{zone} — subdomain projects) ask
- *               the zone what paid coverage it ACTUALLY has (Total TLS,
- *               Advanced certificate packs — plans differ per brand).
- *               Uncovered names stay DNS-only and Firebase serves the
- *               certificate instead
- *   pending   → write Firebase's required DNS records (TXT ownership/ACME +
- *               unproxied CNAME); interactive runs then poll until Firebase
- *               verifies (writing any NEW records it demands mid-poll — the
- *               ACME challenge appears once ownership passes) and finish by
- *               setting the CNAME's final proxy state; non-interactive/dry
- *               runs report state, warned — rerun converges
- *   deleted   → undelete, then treat as pending
- *   missing   → create, then treat as pending
- *
- * DNS writes go through Cloudflare (context.cloudflareApi). No token → the
- * required records are printed instead and the operation warns.
+ * A domain is pending until Firebase verifies its DNS records, and Firebase may
+ * demand NEW ones mid-poll: the ACME challenge appears once ownership passes.
+ * Until then its CNAME stays unproxied. A verified one is proxied only when the
+ * zone's TLS coverage reaches the name; else it stays DNS-only and Firebase
+ * serves the certificate (docs/manager/edge.md).
  */
 const chalk = require('chalk').default;
 const { pollWithSpinner } = require('@omega.js/devkit/flows');
@@ -241,7 +222,7 @@ async function ensureApiDomain(context, zone, apiDomain) {
  * @returns {boolean} - Whether the domain reached verified
  */
 async function waitForVerification(context, zone, fullDomain, recordName, initialStatus) {
-  const { firebaseApi: api, projectId } = context;
+  const { firebaseApi: api, projectId, options = {} } = context;
   let lastStates = '';
   let lastDnsUpdateCount = (initialStatus.requiredDnsUpdates || []).length;
 
@@ -271,6 +252,7 @@ async function waitForVerification(context, zone, fullDomain, recordName, initia
     intervalMs: 5000,
     message: 'Waiting for DNS propagation',
     indent: '        ',
+    env: options.env,
   });
 
   return result.success;

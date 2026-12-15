@@ -1,50 +1,18 @@
 /**
- * environment.js, the ONE environment module every OMEGA target answers from
- * ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)).
+ * environment.js: the ONE environment module every OMEGA target answers from.
  *
- * Four calls, one implementation, one call form everywhere: `getEnvironment()`
- * plus `isDevelopment()` / `isProduction()` / `isTesting()`, called directly
- * by every framework's `omega` instance and build module. @omega.js/backend, @omega.js/desktop,
- * @omega.js/extension and @omega.js/web each carried their own copy of this
- * logic, each with its own signal list and its own DEFAULT, and the copies
- * disagreed: desktop answered `production` with no signal while the extension
- * answered `development`, so a desktop dev boot baked itself as a production
- * artifact.
- *
- * The fix is by construction, and it is the whole contract:
- *
- *   ONE INPUT. On Node it is `process.env.OMEGA_ENVIRONMENT`. In a browser
- *   context (a desktop renderer, an extension view, a web page), which can read
- *   neither env nor files, it is `config.environment`, the build fact every
- *   surface already bakes into `OMEGA_BUILD_JSON.config`
- *   ([#896](https://github.com/Omega-JS-Stack/omega/issues/896)), reached as
- *   `this.config.environment` off the instance the call is made on. Nothing else
- *   is consulted: no `app.isPackaged`, no `manifest.update_url`, no `NODE_ENV`,
- *   no terminal sniffing.
- *
- *   NO DEFAULT. A context with no input does not guess a safe answer, it throws
- *   and names the variable. A guessed environment is how a dev build ships as
- *   production and how a production build talks to an emulator, and both of
- *   those failures are silent until a user finds them.
- *
- * Who SETS the one input is each target's own business, at the one place it
- * resolves its config, through `setEnvironment()` below (the only writer in a
- * running process, so a fourth word never reaches the variable; a lane spawning
- * a child names it in the child env object it builds): the backend's boot takes
- * the .env cascade's ambient answer, desktop and extension build modules take
- * `production` under their build-mode flag and the ambient answer otherwise,
- * and web's verbs name their own (`omega build` production, `omega dev` development).
- *
- * This module requires NOTHING. It is bundled into browser artifacts (the
- * desktop renderer, every extension bundle) and vendored into
- * @omega.js/client, so a single `node:fs` at the top would break all three.
+ * ONE INPUT: `OMEGA_ENVIRONMENT` in the `env` given (the process's own by default), then the
+ * baked `this.config.environment`. Never sniff anything else (`app.isPackaged`, `NODE_ENV`, ...).
+ * NO DEFAULT: a context with no input throws, because a guessed environment is how a dev
+ * build ships as production, silently.
+ * This module requires NOTHING: it is bundled into browser artifacts and vendored into
+ * @omega.js/client, so a single `node:fs` at the top would break them.
+ * Which lane names what: docs/shared/config.md § The environment.
  */
 
-// The ONE environment vocabulary, and the home of it. Every `.env.<name>`
-// overlay is suffixed with one of these, every `config/omega.<name>.json5`
-// overlay is named with one of these, every framework's environment answer is
-// one of these, and nothing anywhere spells a fourth
-// ([#586](https://github.com/Omega-JS-Stack/omega/issues/586)).
+// The ONE environment vocabulary: every `.env.<name>` overlay, every
+// `config/omega.<name>.json5` overlay and every framework's environment answer is one of
+// these, and nothing anywhere spells a fourth.
 const ENV_ENVIRONMENTS = ['development', 'testing', 'production'];
 
 // The ONE input's name, spelled once so every error message and every writer
@@ -52,14 +20,22 @@ const ENV_ENVIRONMENTS = ['development', 'testing', 'production'];
 const ENVIRONMENT_VAR = 'OMEGA_ENVIRONMENT';
 
 /**
- * The Node input: the environment variable, when this context has a `process`
- * at all (a browser bundle does not).
+ * The env object a browser-safe `env` option means: the given one, else the process's own.
+ * Asked inside a function, never in a signature: a browser bundle has no `process`.
+ * @param {object} [env] - the env object the caller was given.
+ * @returns {object|undefined} that object, else `process.env`, else undefined where there is none.
+ */
+function processEnv(env) {
+  return env || (typeof process !== 'undefined' ? process.env : undefined);
+}
+
+/**
+ * The Node input: the environment variable, when this context has an env at all.
+ * @param {object} [env] - the env object to read (default: the process's own).
  * @returns {string|undefined} the raw value.
  */
-function fromProcess() {
-  return typeof process !== 'undefined' && process.env
-    ? process.env[ENVIRONMENT_VAR]
-    : undefined;
+function fromEnv(env) {
+  return processEnv(env)?.[ENVIRONMENT_VAR];
 }
 
 /**
@@ -76,11 +52,13 @@ function fromBakedConfig(context) {
  * The running environment, from the one input.
  *
  * @this {object} [context] - an instance carrying the baked `config`.
+ * @param {object} [options]
+ * @param {object} [options.env] - the env object to read (default: the process's own).
  * @returns {'development'|'testing'|'production'} exactly one of the three.
  * @throws {Error} when neither input names one of the three.
  */
-function getEnvironment() {
-  const value = fromProcess() || fromBakedConfig(this);
+function getEnvironment({ env } = {}) {
+  const value = fromEnv(env) || fromBakedConfig(this);
 
   if (!ENV_ENVIRONMENTS.includes(value)) {
     // Loud by design: every lane sets the input, so reaching here is a broken
@@ -93,26 +71,29 @@ function getEnvironment() {
 
 /**
  * @this {object} [context] - an instance carrying the baked `config`.
+ * @param {object} [options] - See getEnvironment.
  * @returns {boolean} true only in development (never in testing).
  */
-function isDevelopment() {
-  return getEnvironment.call(this) === 'development';
+function isDevelopment(options) {
+  return getEnvironment.call(this, options) === 'development';
 }
 
 /**
  * @this {object} [context] - an instance carrying the baked `config`.
+ * @param {object} [options] - See getEnvironment.
  * @returns {boolean} true only in production, a real positive check.
  */
-function isProduction() {
-  return getEnvironment.call(this) === 'production';
+function isProduction(options) {
+  return getEnvironment.call(this, options) === 'production';
 }
 
 /**
  * @this {object} [context] - an instance carrying the baked `config`.
+ * @param {object} [options] - See getEnvironment.
  * @returns {boolean} true only while a test lane runs this process.
  */
-function isTesting() {
-  return getEnvironment.call(this) === 'testing';
+function isTesting(options) {
+  return getEnvironment.call(this, options) === 'testing';
 }
 
 /**
@@ -121,46 +102,41 @@ function isTesting() {
  * written rather than at the moment it is read.
  *
  * @param {string} value - one of the three names.
+ * @param {object} [options]
+ * @param {object} [options.env] - the env object to write (default: the process's own).
  * @returns {string} the same value, so a caller can name it and pass it on.
  * @throws {Error} when it is not one of the three.
  */
-function setEnvironment(value) {
+function setEnvironment(value, { env } = {}) {
   if (!ENV_ENVIRONMENTS.includes(value)) {
     throw new Error(`${ENVIRONMENT_VAR} cannot be set to ${value === undefined ? 'nothing' : JSON.stringify(value)}: it is one of ${ENV_ENVIRONMENTS.join(' | ')}.`);
   }
 
-  process.env[ENVIRONMENT_VAR] = value;
+  processEnv(env)[ENVIRONMENT_VAR] = value;
 
   return value;
 }
 
 /**
- * The environment a NODE BUILD LANE is for, decided once for the two frameworks
- * whose build module names it at load (@omega.js/desktop and
- * @omega.js/extension, which carried byte-identical copies of this expression).
- * Two rules, no sniffing:
+ * The environment a NODE BUILD LANE is for (desktop's and extension's build modules, at
+ * load). The build-mode flag wins over anything inherited, so a production build spawned
+ * from a test run still bakes production; else a named value stands, else `development`.
  *
- *   1. The build-mode flag is the lane SAYING it produces a production artifact
- *      (`omega build` sets `OMEGA_BUILD_MODE`), and it wins over anything
- *      inherited, so a production build spawned from a test run still bakes
- *      production.
- *   2. Otherwise a lane that already named one keeps it (the test runners spawn
- *      their children with `testing`), and a bare dev boot is `development`.
- *
- * It DECIDES; the caller writes it with `setEnvironment()`, which stays the one
- * writer. This is the only default anywhere near this module, and it belongs to
- * a build lane alone: a READER still gets no default at all.
+ * It DECIDES and the caller writes it with `setEnvironment()`. The default belongs to a
+ * build lane alone: a READER still gets no default at all.
  *
  * @param {boolean} buildMode - The lane's build-mode flag (`build.isBuildMode()`).
+ * @param {object} [options] - See getEnvironment.
  * @returns {'development'|'testing'|'production'} the word that lane is for.
  */
-function buildLaneEnvironment(buildMode) {
-  return buildMode ? 'production' : (fromProcess() || 'development');
+function buildLaneEnvironment(buildMode, { env } = {}) {
+  return buildMode ? 'production' : (fromEnv(env) || 'development');
 }
 
 module.exports = {
   ENV_ENVIRONMENTS,
   ENVIRONMENT_VAR,
+  processEnv,
   getEnvironment,
   isDevelopment,
   isProduction,

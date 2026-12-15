@@ -1,21 +1,14 @@
 /**
  * Test: PayPal fetchResource('capture').
  *
- * One-time purchases this framework creates go through v2 Orders
- * (`POST /v2/checkout/orders/{id}/capture`), and a v2 capture refunds as
- * `PAYMENT.CAPTURE.REFUNDED`. That refund resolves to the CAPTURE it reversed,
- * which reads back at `/v2/payments/captures/{id}` and carries our `custom_id`
- * directly — no `parent_payment` to walk, so the v1 sale branch fits neither
- * the endpoint nor the fold. Without a 'capture' case the fetch fell through to
- * "Unknown resource type" and every such refund failed its lookup.
+ * A one-time purchase goes through v2 Orders, and its refund
+ * (`PAYMENT.CAPTURE.REFUNDED`) resolves to the CAPTURE it reversed. A capture carries
+ * our `custom_id` directly, with no `parent_payment` to walk, so the v1 sale branch fits
+ * neither the endpoint nor the fold.
  *
- * The HTTP call is the one thing stubbed here: reading a capture back needs
- * live PayPal credentials (real PayPal calls are gated behind extended mode,
- * never mocked). Everything under test runs for real.
- *
- * The fixture is PayPal's v2 `Capture` shape, as GET /v2/payments/captures/{id}
- * answers with. What the refund itself moved is a lookup of its own —
- * [refund-details.test.js](refund-details.test.js).
+ * Only the HTTP call is stubbed: reading a capture back needs live PayPal credentials.
+ * The fixture is the shape GET /v2/payments/captures/{id} answers with. What the refund
+ * moved is a lookup of its own: [refund-details.test.js](refund-details.test.js).
  */
 const PayPal = require('../../../dist/omega/libraries/payment/providers/paypal.js');
 

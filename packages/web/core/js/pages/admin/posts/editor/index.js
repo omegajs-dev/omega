@@ -1,17 +1,13 @@
 /**
  * Admin Post Editor Page JavaScript
  *
- * One editor, two modes. Create (default): full frontmatter form →
- * POST /admin/post (the backend downloads/resizes images and commits the
- * post to the website repo). Edit (?post=<url>): loads the live post via
- * GET /content/post, then title + body → PUT /admin/post (frontmatter is
- * preserved server-side). D13: saving dispatches a site build unless the
- * deploy switch is off.
+ * One editor, two modes. Create (default): the full frontmatter form, then
+ * POST /admin/post. Edit (?post=<url>): title and body only, then PUT
+ * /admin/post, which keeps the frontmatter. Saving dispatches a site build
+ * unless the deploy switch is off.
  *
- * Every CMS call names THIS website ([#887](https://github.com/Omega-JS-Stack/omega/issues/887)):
- * one backend serves every website a brand runs, so the target name the build
- * baked into the client config rides along. A build that resolved no name
- * sends nothing, and the backend's one-web-target default answers.
+ * Every CMS call names THIS website's target, since one backend serves every
+ * website a brand runs.
  */
 
 // Libraries

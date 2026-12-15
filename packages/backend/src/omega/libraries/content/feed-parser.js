@@ -17,10 +17,8 @@ const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
 
 /**
  * Parse an RSS 2.0, Atom 1.0, or JSON Feed string into a normalized item array.
- *
  * @param {string} text - Raw feed text (XML or JSON).
  * @returns {{ items: FeedItem[] }} Normalized feed items. Empty array on unparseable input.
- *
  * @typedef {object} FeedItem
  * @property {string} id - Stable unique identifier (guid / atom:id / url).
  * @property {string} title - Item title.

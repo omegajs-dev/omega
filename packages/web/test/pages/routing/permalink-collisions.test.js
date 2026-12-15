@@ -11,7 +11,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, mkTmp, ownEnv } = require('@omega.js/web/test');
 
 const { servedUrl, findPermalinkCollisions } = require('../../../dist/consumer-scan.js');
 const { configureOmega } = require('../../../dist/index.js');
@@ -76,7 +76,7 @@ const configure = (fixture, environment) => configureOmega(stubConfig(), {
   themesDir: fixture.themesDir,
   coreDir: fixture.coreDir,
   defaultsDir: fixture.defaultsDir,
-  environment,
+  env: ownEnv({ OMEGA_ENVIRONMENT: environment }),
   assetManifest: { js: { pages: {} }, css: { pages: {}, layouts: {} } },
 });
 

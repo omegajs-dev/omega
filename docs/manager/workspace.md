@@ -33,14 +33,11 @@ target's own config for the translation check.
 
 ## The `.env` ops, and why presence is judged on the RESOLVED value
 
-`env-keys` and `env-rules` both read `process.env` — which `manage.js` already layered as
-shell > brand `.env` > company `.env`, each of those overlaid by its own
-`.env.<environment>` file ([#586](https://github.com/Omega-JS-Stack/omega/issues/586)) —
-never the brand file alone. A brand of a company therefore never shadows its company's
-value with a freshly minted one, and neither does a brand whose value lives only in an
-overlay. A minted value is
-published into `process.env` too, so the same run's builds compose it: the key is live one
-manage after the gap, not two. Values are never printed; the run says WHICH key it minted.
+- `env-keys` and `env-rules` read the run's env, `context.options.env` (default `process.env`), as every service does, never the brand file alone.
+  - `manage.js` already layered it as shell > brand `.env` > company `.env`, each of those overlaid by its own `.env.<environment>` file ([#586](https://github.com/Omega-JS-Stack/omega/issues/586)).
+  - So a brand of a company never shadows its company's value with a freshly minted one, and neither does a brand whose value lives only in an overlay.
+- A minted value lands in that same env object too, so the same run's builds compose it: the key is live one manage after the gap, not two.
+- Values are never printed; the run says WHICH key it minted.
 
 `env-order` leaves a file untouched with a note when converging it would change a value
 the loader reads: a line dotenv reads another way (e.g. `KEY: value`). Multi-line values and duplicated keys converge. `env-rules` WARNS and never fails: a half-configured brand is a normal step

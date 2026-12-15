@@ -1,16 +1,12 @@
 /**
- * `omega build` at a brand root — compile every target, each in its own
- * framework's hands (#603): the web site, the backend's staged dist, the
- * desktop bundles, the extension's gulp lane, and a custom target's own
- * `build` script.
+ * `omega build` at a brand root: compile every target through its own `build`
+ * script, backend first.
  *
- *   omega build                     → every target, backend first
- *   omega build --target=web        → one target (target key or dir name)
- *   omega build --target=web,api    → explicit set
+ *   omega build                     → every target
+ *   omega build --target=web,api    → an explicit set (target key or dir name)
  *
- * The walk, the order and the loud skip are the shared brand-root fan-out
- * (lib/verb-fanout.js); this file is the verb. Targets are independent: a
- * failing one never stops the rest, and any failure exits 1.
+ * The walk is lib/verb-fanout.js. Targets are independent: a failing one never
+ * stops the rest, and any failure exits 1.
  */
 const { runVerbFanout } = require('../lib/verb-fanout.js');
 

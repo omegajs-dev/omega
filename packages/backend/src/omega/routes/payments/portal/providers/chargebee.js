@@ -5,6 +5,8 @@
  * The portal session provides an access_url that expires after 1 hour.
  * Once accessed, the session remains valid until the user logs out.
  */
+const { instanceEnv } = require('../../../../libraries/env.js');
+
 module.exports = {
   /**
    * Create a Chargebee Portal session
@@ -18,7 +20,7 @@ module.exports = {
    */
   async createPortalSession({ uid, email, returnUrl, ctx }) {
     const ChargebeeLib = require('../../../../libraries/payment/providers/chargebee.js');
-    ChargebeeLib.init();
+    const env = instanceEnv(ctx.omega);
 
     // Chargebee portal sessions require a customer ID.
     // The customer_id in Chargebee is set during subscription checkout.
@@ -32,7 +34,7 @@ module.exports = {
     }
 
     // Fetch the subscription to get the customer_id
-    const subResult = await ChargebeeLib.request(`/subscriptions/${subscription.payment.resourceId}`);
+    const subResult = await ChargebeeLib.request(`/subscriptions/${subscription.payment.resourceId}`, { env });
     const customerId = subResult.subscription?.customer_id;
 
     if (!customerId) {
@@ -49,6 +51,7 @@ module.exports = {
     }
 
     const result = await ChargebeeLib.request('/portal_sessions', {
+      env,
       method: 'POST',
       body: params,
     });

@@ -12,7 +12,7 @@ const { describe, test, writeTree, escapeRegex } = require('@omega.js/devkit/tes
 const path = require('node:path');
 
 const { resolveHook, loadHook } = require('../../src/index.js');
-const { inHome } = require('../lib/_machine-home.js');
+const { ownHome } = require('../lib/_machine-home.js');
 
 // The refusal a hook of the wrong form gets, naming its file, as the regex that finds it.
 const refusal = (file) => new RegExp(`${escapeRegex(file)} must be an ES module with one default export \\(`);
@@ -41,20 +41,20 @@ describe('hooks', () => {
 
     const companyRoot = path.join(root, 'parent', 'company');
     // The company tree resolves from the fixture's own home and the parent's line there.
-    inHome({
+    const { env } = ownHome({
       home: path.join(root, 'home'),
       parent: { id: 'acme-co', root: path.join(root, 'parent'), name: 'Acme Co', url: 'https://acme.test' },
-    }, () => {
-      // brand-a: no own hook, so the company's applies
-      const fromCompany = loadHook(brandA, 'account/password');
-      assert.strictEqual(fromCompany.file, path.join(companyRoot, 'config', 'hooks', 'account', 'password.js'));
-      assert.strictEqual(fromCompany.fn({ email: 'x@y.z' }), 'company:x@y.z');
-
-      // brand-b: its own hook shadows the company's
-      const fromBrand = loadHook(brandB, 'account/password');
-      assert.strictEqual(fromBrand.file, path.join(brandB, 'config', 'hooks', 'account', 'password.js'));
-      assert.strictEqual(fromBrand.fn({ email: 'x@y.z' }), 'brand:x@y.z');
     });
+
+    // brand-a: no own hook, so the company's applies
+    const fromCompany = loadHook(brandA, 'account/password', { env });
+    assert.strictEqual(fromCompany.file, path.join(companyRoot, 'config', 'hooks', 'account', 'password.js'));
+    assert.strictEqual(fromCompany.fn({ email: 'x@y.z' }), 'company:x@y.z');
+
+    // brand-b: its own hook shadows the company's
+    const fromBrand = loadHook(brandB, 'account/password', { env });
+    assert.strictEqual(fromBrand.file, path.join(brandB, 'config', 'hooks', 'account', 'password.js'));
+    assert.strictEqual(fromBrand.fn({ email: 'x@y.z' }), 'brand:x@y.z');
   });
 
   test('hooks: absent everywhere returns null (callers fall through to defaults)', () => {

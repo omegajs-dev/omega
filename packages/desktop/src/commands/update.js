@@ -18,5 +18,6 @@ module.exports = async function (options) {
     minAge: options.minAge ?? options['min-age'],
     forceFresh: options.forceFresh || options['force-fresh'],
     logger,
+    env: options.env,
   });
 };

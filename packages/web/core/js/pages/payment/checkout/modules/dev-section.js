@@ -1,23 +1,11 @@
-// The checkout's dev palette section (#234) — everything the page's own gear
-// dropdown used to offer, now registered into the palette so the checkout page
-// carries no dev chrome of its own.
+// The checkout's dev palette section, so the page carries no dev chrome of its own.
 //
-// DEVELOPMENT ONLY. Nothing but the `@dev-only` block in ../index.js imports
-// this file, so a production build strips the import and this module never
-// enters the bundle.
+// DEVELOPMENT ONLY. Nothing but the `@dev-only` block in ../index.js may import
+// this file, or it enters the production bundle.
 //
-// Every control is a URL param, because that is the only way the page reads
-// them — each is consumed ONCE at page init, before any of these controls
-// exist:
-//   product, frequency        → ../index.js (initializeCheckout)
-//   _dev_preDelay             → ../index.js (artificial pre-delay)
-//   _dev_trialEligible        → ../index.js (trial override)
-//   _dev_cardProvider        → ./state.js  (resolveProvider)
-//   _dev_recaptcha            → ../../../../libs/recaptcha.js
-//   _dev_decline              → ./api.js    (the intent POST's simulate)
-// So "apply" navigates with the params set rather than pretending it can
-// change a decision the page already made. Session storage would not help:
-// resolveProvider reads the URL, and only the URL.
+// Every control is a URL param, read ONCE at page init (../index.js, ./state.js,
+// ./api.js and libs/recaptcha.js), so "apply" navigates with the params set: the
+// page has already made the decision the control would change.
 
 import { getProducts } from '__main_assets__/js/libs/payment-config.js';
 

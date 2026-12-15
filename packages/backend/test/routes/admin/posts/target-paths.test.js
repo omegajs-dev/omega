@@ -16,18 +16,17 @@ const jetpack = require('fs-jetpack');
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const createPost = loadHandler(require.resolve('../../../../dist/omega/routes/admin/post/post.js'));
 const writeContent = loadHandler(require.resolve('../../../../dist/omega/routes/admin/repo/content/post.js'));
-const { loadConfig } = require('../../../lib/_shared-config.js');
+const { omegaOn } = require('../../../lib/_staged-omega.js');
 const {
   ADMIN_USER,
-  brandConfig,
-  fakeOmega,
-  recordingCtx,
+  cmsOmega,
+  routeContext,
   githubDouble,
   withGithub,
   imageDownloader,
 } = require('../../../lib/_cms-target-harness.js');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/backend/test');
+const { describe, test, mkTmp, ownEnv } = require('@omega.js/backend/test');
 
 const ONE_WEBSITE = { web: { type: 'web' }, backend: { type: 'backend' } };
 const TWO_WEBSITES = { web: { type: 'web' }, community: { type: 'web' }, backend: { type: 'backend' } };
@@ -45,18 +44,19 @@ const POST_SETTINGS = {
   id: 1234,
 };
 
-/** Run the create route against a config, returning what it sent and what GitHub saw. */
-async function createAgainst(config, overrides) {
+/** Run the create route for a brand with these targets, returning what it sent and what GitHub saw. */
+async function createAgainst(targets, overrides) {
   const github = githubDouble();
-  const omega = fakeOmega(config, {
-    require: (name) => (name === 'wonderful-fetch' ? imageDownloader() : require(name)),
-  });
-  const ctx = recordingCtx(omega, { now: NOW });
+  const omega = await cmsOmega(targets);
+  const { ctx, sent } = routeContext(omega, { now: NOW });
   const settings = { ...POST_SETTINGS, ...overrides };
+
+  // The header image sits on somebody else's host, and the route reaches its downloader here
+  omega.require = (name) => (name === 'wonderful-fetch' ? imageDownloader() : require(name));
 
   await withGithub(github, () => createPost({ ctx, omega, user: ADMIN_USER, data: settings, analytics: { event() {} } }));
 
-  return { sent: ctx.sent, calls: github.calls, settings: settings };
+  return { sent, calls: github.calls, settings: settings };
 }
 
 /** The tree the create route committed: `[{ path }]`. */
@@ -66,15 +66,14 @@ function committedTree(calls) {
   return tree ? tree.body.tree : [];
 }
 
-/** Run the repo-content route against a config, returning what it sent and what GitHub saw. */
-async function writeAgainst(config, settings) {
+/** Run the repo-content route on an instance, returning what it sent and what GitHub saw. */
+async function writeAgainst(omega, settings) {
   const github = githubDouble();
-  const omega = fakeOmega(config);
-  const ctx = recordingCtx(omega);
+  const { ctx, sent } = routeContext(omega);
 
   await withGithub(github, () => writeContent({ ctx, omega, user: ADMIN_USER, data: settings, analytics: { event() {} } }));
 
-  return { sent: ctx.sent, calls: github.calls, settings: settings };
+  return { sent, calls: github.calls, settings: settings };
 }
 
 /** The path the repo-content route wrote to. */
@@ -86,7 +85,7 @@ function writtenPath(calls) {
 
 describe('CMS routes: every commit lands inside the web target', () => {
   test('create-commits-the-post-and-its-images-under-the-target', async () => {
-    const run = await createAgainst(brandConfig(ONE_WEBSITE));
+    const run = await createAgainst(ONE_WEBSITE);
 
     assert.strictEqual(run.sent.code, 200, `the create should succeed, got ${run.sent.code}: ${JSON.stringify(run.sent.body)}`);
 
@@ -102,7 +101,7 @@ describe('CMS routes: every commit lands inside the web target', () => {
   test('create-publishes-the-target-own-workflow', async () => {
     // The dispatch has to name the target too, because a brand
     // monorepo composes one workflow per target.
-    const run = await createAgainst(brandConfig(ONE_WEBSITE));
+    const run = await createAgainst(ONE_WEBSITE);
     const dispatch = run.calls.find((call) => call.url.includes('/actions/workflows/'));
 
     assert.ok(dispatch, 'a create dispatches the site build unless deploy: false');
@@ -111,7 +110,7 @@ describe('CMS routes: every commit lands inside the web target', () => {
   });
 
   test('create-writes-into-the-named-target-when-the-brand-runs-several', async () => {
-    const run = await createAgainst(brandConfig(TWO_WEBSITES), { target: 'community' });
+    const run = await createAgainst(TWO_WEBSITES, { target: 'community' });
 
     assert.strictEqual(run.sent.code, 200, `the create should succeed, got ${run.sent.code}: ${JSON.stringify(run.sent.body)}`);
 
@@ -124,7 +123,7 @@ describe('CMS routes: every commit lands inside the web target', () => {
   });
 
   test('create-refuses-an-unnamed-target-when-the-brand-runs-several', async () => {
-    const run = await createAgainst(brandConfig(TWO_WEBSITES));
+    const run = await createAgainst(TWO_WEBSITES);
 
     assert.strictEqual(run.sent.code, 400, 'two websites and no name is the caller\'s error');
     assert.match(run.sent.body, /Missing required parameter: target/);
@@ -133,7 +132,7 @@ describe('CMS routes: every commit lands inside the web target', () => {
   });
 
   test('repo-content-writes-the-site-relative-path-inside-the-target', async () => {
-    const run = await writeAgainst(brandConfig(ONE_WEBSITE), { path: 'src/assets/data/authors.json', content: '{}' });
+    const run = await writeAgainst(await cmsOmega(ONE_WEBSITE), { path: 'src/assets/data/authors.json', content: '{}' });
 
     assert.strictEqual(run.sent.code, 200, `the write should succeed, got ${run.sent.code}: ${JSON.stringify(run.sent.body)}`);
     assert.strictEqual(writtenPath(run.calls), 'targets/web/src/assets/data/authors.json');
@@ -143,7 +142,7 @@ describe('CMS routes: every commit lands inside the web target', () => {
   });
 
   test('repo-content-refuses-an-unnamed-target-when-the-brand-runs-several', async () => {
-    const run = await writeAgainst(brandConfig(TWO_WEBSITES), { path: 'src/assets/data/authors.json', content: '{}' });
+    const run = await writeAgainst(await cmsOmega(TWO_WEBSITES), { path: 'src/assets/data/authors.json', content: '{}' });
 
     assert.strictEqual(run.sent.code, 400);
     assert.match(run.sent.body, /\[web, community\]/);
@@ -152,32 +151,25 @@ describe('CMS routes: every commit lands inside the web target', () => {
 
   test('the-sandbox-brand-config-lands-under-targets-web', async () => {
     // A sandbox brand shaped like the monorepo's own (a brand layer naming both
-    // targets, a backend LOCAL layer under targets/backend), resolved by the
-    // real loader and run through the real route. Built here, not read out of
-    // brands/: a published install ships no such tree.
+    // targets, a backend LOCAL layer under targets/backend), booted from its
+    // backend target and run through the real route. Built here, not read out
+    // of brands/: a published install ships no such tree.
     const root = mkTmp('cms-sandbox-brand-');
     const sandbox = path.join(root, 'targets', 'backend');
 
     jetpack.write(path.join(root, 'config', 'omega.json5'), `{
-          brand: { id: 'sandbox-brand', name: 'Sandbox Brand' },
+          brand: { id: 'sandbox-brand', name: 'Sandbox Brand', url: 'https://sandbox-brand.example.com' },
+          repo: { provider: 'github', owner: 'Demo-Org' },
           targets: { web: { type: 'web' }, backend: { type: 'backend' } },
         }`);
     jetpack.write(path.join(sandbox, 'config', 'omega.json5'), `{
           targets: { backend: { blog: { enabled: false } } },
         }`);
 
-    // The fixture is an offline demo brand and declares no `repo` block, so
-    // the owner is supplied here: the TARGETS half, which is what decides the
-    // path, is the fixture's own.
-    let resolved;
-    try {
-      resolved = loadConfig(sandbox, 'backend', { record: false }).config;
-    } finally {
-      jetpack.remove(root);
-    }
+    jetpack.write(path.join(sandbox, 'package.json'), { name: 'sandbox-backend', version: '1.0.0' });
 
-    const config = { ...resolved, repo: { provider: 'github', owner: 'Demo-Org' } };
-    const run = await writeAgainst(config, { path: 'src/_posts/2026/guest/2026-01-14-a-post.md', content: 'post' });
+    const omega = omegaOn({ cwd: sandbox }, ownEnv({ OMEGA_HOME: mkTmp('cms-sandbox-home-') }));
+    const run = await writeAgainst(omega, { path: 'src/_posts/2026/guest/2026-01-14-a-post.md', content: 'post' });
 
     assert.strictEqual(run.sent.code, 200, `the write should succeed, got ${run.sent.code}: ${JSON.stringify(run.sent.body)}`);
     assert.match(writtenPath(run.calls), /^targets\/web\//, `the sandbox brand's post must land inside its web target, got ${writtenPath(run.calls)}`);

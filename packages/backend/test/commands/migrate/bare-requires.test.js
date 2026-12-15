@@ -17,12 +17,10 @@ const { migrateTarget } = require('../../../dist/cli/utils/migrate.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
-// A ported route, exactly as one arrives from BEM: the requires that matter are
-// LAZY, inside the handler, which is why nothing catches them until a request
-// does.
-// The fixture lives beside the suite as `.js.txt`: the suite-portability scan
-// reads every `test/**/*.js` for require() literals, and the route's relative
-// require is the point of the fixture, not a require of this test.
+// A route ported from BEM: its requires are LAZY, inside the handler, so nothing
+// catches them until a request does. It is a `.js.txt` because the
+// suite-portability scan reads every `test/**/*.js` for require() literals, and
+// its relative require is the fixture's point, not a require of this test.
 const PORTED_ROUTE = jetpack.read(path.join(__dirname, '..', '..', 'fixtures', 'migrate', 'ported-route.js.txt'));
 
 /** Stage a backend target root with one ported route and a manifest. */

@@ -55,9 +55,9 @@ if (isDevelopment() || isTesting()) { /* localhost URL, isolate userData, suppre
 omega.getApiUrl()  // the app's API URL: the SSOT for calling the backend
 ```
 
-`getApiUrl()` / `getFunctionsUrl()` / `getWebsiteUrl()` resolve to **local** URLs (from the baked dev map, whose floor is the classic hosting / functions / website numbers) in development OR testing, and to production otherwise: `getApiUrl()` is `apiAddress(brand.url, cloud.config.projectId)` from `@omega.js/config/api-address`, `https://api.<brand.url host>` on an owned host and the project's `omega_api` functions url (`https://us-central1-<projectId>.cloudfunctions.net/omega_api`) on a default Pages host ([docs/shared/config.md](../shared/config.md)). They route through `this.getEnvironment()`, so they're correct everywhere without an argument: call them directly. Pass an explicit `env` arg (`getApiUrl('production')`) only to force a specific environment regardless of the current one, rarely needed, and mainly used by tests to pin a specific environment's mapping.
+`getApiUrl()` / `getFunctionsUrl()` / `getWebsiteUrl()` resolve to **local** URLs (from the baked dev map, whose floor is the classic hosting / functions / website numbers) in development OR testing, and to production otherwise: `getApiUrl()` is `apiAddress(brand.url, cloud.config.projectId)` from `@omega.js/config/api-address`, `https://api.<brand.url host>` on an owned host and the project's `omega_api` functions url (`https://us-central1-<projectId>.cloudfunctions.net/omega_api`) on a default Pages host ([docs/shared/config.md](../shared/config.md)). They route through `this.getEnvironment()`, so they're correct everywhere without an argument: call them directly. Pass an explicit `environment` arg (`getApiUrl('production')`) only to force a specific environment regardless of the current one, rarely needed, and mainly used by tests to pin a specific environment's mapping.
 
-`getAuthUrl()` builds the **sign-in URL that round-trips an auth token back to the app**: `<site>/signin?returnUrl=<site>/token?returnUrl=<brand.id>://auth/token`, where `<site>` is `getWebsiteUrl()` (same env split). The website's `/signin` page logs the user in (or bounces straight through if already signed in), its `/token` page mints a Firebase custom token via the backend, and the final redirect (`?authToken=<token>`, the ONE shape) deep-links the token into the app's built-in `auth/token` route → `omega.auth.handleToken()` → `signInWithCustomToken`. Use it for EVERY "Sign in" affordance an app exposes; never link the bare `/signin` page, which strands the login in the browser. Requires `brand.id` (the deep-link scheme) in config; throws when missing. The optional second arg `getAuthUrl(env, returnUrl)` overrides the chain's final hop: that's how `lib/auth-flow.js` swaps in its dev loopback return.
+`getAuthUrl()` builds the **sign-in URL that round-trips an auth token back to the app**: `<site>/signin?returnUrl=<site>/token?returnUrl=<brand.id>://auth/token`, where `<site>` is `getWebsiteUrl()` (same env split). The website's `/signin` page logs the user in (or bounces straight through if already signed in), its `/token` page mints a Firebase custom token via the backend, and the final redirect (`?authToken=<token>`, the ONE shape) deep-links the token into the app's built-in `auth/token` route → `omega.auth.handleToken()` → `signInWithCustomToken`. Use it for EVERY "Sign in" affordance an app exposes; never link the bare `/signin` page, which strands the login in the browser. Requires `brand.id` (the deep-link scheme) in config; throws when missing. The optional second arg `getAuthUrl(environment, returnUrl)` overrides the chain's final hop: that's how `lib/auth-flow.js` swaps in its dev loopback return.
 
 **Apps should launch the flow through `omega.openAuthFlow()` (main process), not by opening `getAuthUrl()` themselves**: production opens `getAuthUrl()` externally as-is (the OS routes the custom scheme back), while dev/test, where the scheme is NOT OS-registered (protocol.js registers only in production, and macOS can't runtime-register schemes missing from the bundle's Info.plist), swap the final hop for a one-shot, nonce-checked loopback HTTP listener (RFC 8252 §7.3) that feeds the token into the SAME deep-link pipeline. Sign-in always happens in the user's REAL default browser (their existing session/SSO), never an embedded window. Requires @omega.js/client ≥ 4.3.4 on the website (`isValidRedirectUrl` accepts loopback hosts while the SITE runs in dev). See [src/lib/auth-flow.js](../../packages/desktop/src/lib/auth-flow.js).
 
@@ -78,7 +78,7 @@ The first three rows are port chains: each cell names a port, and the helper bui
 
 Resolving local in test mode is required because tests hit the local emulator — without it, the app (and tests calling `getApiUrl()`) would leak to the live production server.
 
-> The URL helpers live in [src/utils/url-helpers.js](../../packages/desktop/src/utils/url-helpers.js) as plain functions of the instance (`getApiUrl(omega, environment)`), reading its `getEnvironment()`; main and preload reach them through the one environment mixin.
+> The URL helpers live in [src/utils/url-helpers.js](../../packages/desktop/src/utils/url-helpers.js) as plain functions of the instance (`getApiUrl(omega, environment, { env })`), reading its `getEnvironment()`; main and preload reach them through the one environment mixin.
 
 ## Where they live
 
@@ -95,6 +95,23 @@ Source: [src/utils/mode-helpers.js](../../packages/desktop/src/utils/mode-helper
 
 The lanes above supply that input, and the whole table of who names what lives in
 [docs/shared/config.md](../shared/config.md).
+
+## The `env` option
+
+- A desktop function that reads an environment variable or starts a program takes the env object to use as `env`, a key of its last argument, default `process.env`: the rule is [config.md § The `env` option](../shared/config.md#the-env-option).
+- Who takes it:
+  - every verb in `src/commands/` but `logs` and `version`, as `options.env`, handed on to every function it calls and every program it starts;
+  - `build.js` (`isBuildMode`, `getMode`, `getConfig`, `getLiveReloadPort` and the rest) and `distRoot`;
+  - the two notarize hooks, beside `run`;
+  - main's and preload's methods: the environment four (`isTesting({ env })`), `getFunctionsUrl`, `getApiUrl` and `getWebsiteUrl(environment, { env })`, and `getAuthUrl(environment, returnUrl, { env })`;
+  - the URL helpers those call, `isTestStealth`, and `initialize` of `analytics` and `auto-updater`.
+- The object is complete: a verb handed one that names no `OMEGA_ENVIRONMENT` throws at its first config read, since `build.js` names the word on `process.env` alone.
+- **Read from `process.env` itself**:
+  - `isTestRun()` of the signing runner, on purpose: an empty object would switch off what keeps a test from the real box ([runner.md](runner.md));
+  - the signing runner's home and Startup folder, when the `env` handed to it names neither: a test run's own two come before the box's real ones;
+  - the gulp tasks, and `build.js` at load: gulp hands a task a callback and nothing else;
+  - `src/main.js`, the logger, `startup` and `restart-manager`: the running app's own boot switches.
+- `analytics` spells out `process.env.GOOGLE_ANALYTICS_SECRET`, because the bundle task replaces that exact text with the build-time value.
 
 ## Adding a new helper
 

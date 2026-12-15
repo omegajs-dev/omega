@@ -9,16 +9,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, before, mkTmp } = require('@omega.js/web/test');
-// The lane NAMES the environment:
-// the engine reads
-// that ONE input instead of a loose `options.environment`, and a fixture build
-// with no verb above it is a development build, which is what it always was.
-const { setEnvironment } = require('../../dist/vendor/config/environment.js');
+const { describe, test, before, mkTmp, ownEnv } = require('@omega.js/web/test');
 const { configureOmega } = require('../../dist/index.js');
 const { readBuildJson } = require('../lib/build.js');
 
-const { WEB } = require('../lib/web-target.js');
 const MINI = path.join(__dirname, '..', 'fixtures', 'mini-site');
 const siteData = JSON.parse(fs.readFileSync(path.join(MINI, 'site-data.json'), 'utf8'));
 
@@ -28,9 +22,9 @@ const siteData = JSON.parse(fs.readFileSync(path.join(MINI, 'site-data.json'), '
  * @returns {Promise<Map<string, string>>} url → rendered content
  */
 async function buildMini(overrides = {}) {
-  setEnvironment('development');
   const Eleventy = require('@11ty/eleventy').default;
-  const elev = new Eleventy(MINI, path.join(WEB, '.omega', 'test-out'), {
+  const outDir = mkTmp('omega-mini-site-');
+  const elev = new Eleventy(MINI, outDir, {
     quietMode: true,
     configPath: false,
     config: (eleventyConfig) => {
@@ -39,9 +33,9 @@ async function buildMini(overrides = {}) {
       // theme's compiled layouts into later builds
       eleventyConfig.setUseTemplateCache(false);
       return configureOmega(eleventyConfig, {
+        env: ownEnv({ OMEGA_ENVIRONMENT: 'development' }),
         consumerDir: MINI,
         siteData,
-        farmDir: path.join(WEB, '.omega', 'layout-farm'),
         assetManifest: {
           js: {
             main: '/assets/js/main-TEST.js',
@@ -69,7 +63,7 @@ async function buildMini(overrides = {}) {
 
   // The build snapshot is a FILE the engine writes on the way into the run,
   // served at `/build.js` like any other artifact.
-  const buildJs = path.join(WEB, '.omega', 'test-out', 'build.js');
+  const buildJs = path.join(outDir, 'build.js');
   if (fs.existsSync(buildJs)) indexed.set('/build.js', fs.readFileSync(buildJs, 'utf8'));
 
   return indexed;
@@ -102,15 +96,15 @@ describe('slice', () => {
     );
 
     const Eleventy = require('@11ty/eleventy').default;
-    const elev = new Eleventy(legacy, path.join(WEB, '.omega', 'test-out-bracket'), {
+    const elev = new Eleventy(legacy, mkTmp('omega-bracket-out-'), {
       quietMode: true,
       configPath: false,
       config: (eleventyConfig) => {
         eleventyConfig.setUseTemplateCache(false);
         return configureOmega(eleventyConfig, {
+          env: ownEnv({ OMEGA_ENVIRONMENT: 'development' }),
           consumerDir: legacy,
           siteData,
-          farmDir: path.join(WEB, '.omega', 'layout-farm'),
           assetManifest: {
             js: { main: '/assets/js/main-TEST.js', pages: {} },
             css: { main: '/assets/css/main-TEST.css', pages: {}, layouts: {} },
@@ -205,15 +199,15 @@ describe('slice', () => {
     // fixture owns /, so the suite's first test doubles as the suppression pin.)
     const bare = mkTmp('omega-bare-site-');
     const Eleventy = require('@11ty/eleventy').default;
-    const elev = new Eleventy(bare, path.join(WEB, '.omega', 'test-out-bare'), {
+    const elev = new Eleventy(bare, mkTmp('omega-bare-out-'), {
       quietMode: true,
       configPath: false,
       config: (eleventyConfig) => {
         eleventyConfig.setUseTemplateCache(false);
         return configureOmega(eleventyConfig, {
+          env: ownEnv({ OMEGA_ENVIRONMENT: 'development' }),
           consumerDir: bare,
           siteData,
-          farmDir: path.join(WEB, '.omega', 'layout-farm'),
           assetManifest: {
             js: { main: '/assets/js/main-TEST.js', pages: {} },
             css: { main: '/assets/css/main-TEST.css', pages: {}, layouts: {} },
@@ -389,10 +383,11 @@ describe('slice', () => {
   });
 
   test('farm mode (symlinks, dev): identical output to virtual mode', async () => {
-    const farm = await buildMini({ layoutMode: 'farm' });
+    const farmDir = mkTmp('omega-layout-farm-');
+    const farm = await buildMini({ layoutMode: 'farm', farmDir });
     assert.strictEqual(farm.get('/404.html'), pages.get('/404.html'), '404 byte-identical');
     assert.strictEqual(farm.get('/pricing'), pages.get('/pricing'), 'pricing byte-identical');
-    const link = path.join(WEB, '.omega', 'layout-farm', 'frontend', 'core', 'base.html');
+    const link = path.join(farmDir, 'frontend', 'core', 'base.html');
     assert.ok(fs.lstatSync(link).isSymbolicLink(), 'farm is symlinks, not copies');
   });
 

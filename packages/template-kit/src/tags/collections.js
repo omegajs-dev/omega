@@ -142,11 +142,9 @@ function formatPostDate(date) {
 }
 
 function postImagePath(post) {
-  // Media contract (same as memberImagePath + the classy includes): an
-  // explicit post.image wins (external URL or any asset path — the sample
-  // posts carry remote heroes), `image: false` means DELIBERATELY no media
-  // (empty — image-tag renders nothing), and the blog-assets convention
-  // stands otherwise.
+  // Media contract (same as memberImagePath + the classy includes): an explicit
+  // post.image wins (external URL or any asset path), `image: false` means DELIBERATELY no
+  // media (image-tag renders nothing), and the blog-assets convention stands otherwise.
   const postData = (post.data && post.data.post) || {};
   if (postData.image) return postData.image;
   if (postData.image === false) return '';

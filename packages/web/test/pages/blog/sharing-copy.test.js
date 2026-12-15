@@ -5,275 +5,188 @@
  * `<i>`'s own name class to `fa-check` and the runtime icon watcher re-renders it
  * on the class change. A guard that matches nothing changes only the label.
  *
- * The REAL module through esbuild with the client stubbed, over a hand-rolled
- * document that is only what it touches. Harness: dev-palette/panel.test.js.
+ * Each case renders the real bar in a page of its own and copies to that
+ * browser's own clipboard. The page's clock is stepped across the 2 s revert.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, loadModule } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const path = require('node:path');
+const { describe, test, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
+const { brandPage } = require('../../lib/brand-page.js');
 const { CORE_DIR } = require('../../lib/web-target.js');
 
 const ENTRY = path.join(CORE_DIR, 'js', 'core', 'social-sharing.js');
 
-const STUBS = {
-  // The analytics facade is a seam here, not the subject: the events the
-  // bar fires are pinned where they are owned (analytics/blocked.test.js).
-  '__main_assets__/js/libs/analytics.js': 'export const event = (...args) => globalThis.__omegaEvents.push(args);',
-};
+// One Chrome holds one clipboard for the whole file, so a case that reads it shares a post of its own.
+const POST = 'https://example.com/blog/post';
 
-/** Only the selector forms the module asks for: `[attr]`, `[attr="v"]`, a tag, `tag:not(.class)`. */
-function matches(element, selector) {
-  const [, part, excluded] = /^([^:]+)(?::not\(\.([^)]+)\))?$/.exec(selector.trim());
+/** What the copy button shows. Runs in the page. */
+function shownByCopy() {
+  const $copy = document.querySelector('[data-platform="copy"]');
+  const $icon = $copy.querySelector('i');
 
-  if (excluded && element.classList.contains(excluded)) {
-    return false;
-  }
-
-  if (part.startsWith('[')) {
-    const [, name, value] = /^\[([^\]=]+)(?:="([^"]*)")?\]$/.exec(part);
-
-    return value === undefined
-      ? element.getAttribute(name) !== null
-      : element.getAttribute(name) === value;
-  }
-
-  return element.tagName === part.toUpperCase();
+  return { icon: $icon && [...$icon.classList], label: $copy.querySelector('span')?.textContent ?? null };
 }
 
-/** Every descendant, depth-first. */
-function descendants(element) {
-  return element.children.flatMap((child) => [child, ...descendants(child)]);
-}
+/**
+ * Render one sharing bar, then pause its clock.
+ * @param {object} t - the case
+ * @param {object} [options] - the `post` shared, `showLabels`, and `refuses` for a clipboard that takes no copy
+ * @returns {Promise<object>} `click()` presses the copy button, `look()` is what it shows, `confirmed()`
+ *   waits for its check, `advance(ms)` moves the clock, `errors` is what the page logged as one
+ */
+async function boot(t, { post = POST, showLabels = true, refuses = false } = {}) {
+  const { call, clock, page } = await brandPage({
+    url: post,
+    html: `<title>A post worth sharing</title><div data-social-share data-url="${post}"></div>`,
+    permissions: refuses ? ['clipboard-read'] : ['clipboard-read', 'clipboard-sanitized-write'],
+    modules: { sharing: ENTRY },
+    config: { ...PAGE_CONFIG, socialSharing: { config: { defaultPlatforms: ['facebook', 'copy'], showLabels } } },
+  });
+  const errors = [];
+  page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
 
-/** The minimum element the module builds and then reads back. */
-function makeElement(tagName) {
-  const classes = new Set();
+  await call(async ({ sharing, omega }) => {
+    sharing.default({ omega });
+    // The bar renders behind this same promise, ahead of this line
+    await omega.dom.ready();
+  });
 
-  const element = {
-    tagName: tagName.toUpperCase(),
-    children: [],
-    textContent: '',
-    innerHTML: '',
-    attributes: {},
-    listeners: {},
-    get className() {
-      return [...classes].join(' ');
-    },
-    set className(value) {
-      classes.clear();
-      String(value).split(/\s+/).filter(Boolean).forEach((name) => classes.add(name));
-    },
-    classList: {
-      contains: (name) => classes.has(name),
-      add: (...names) => names.forEach((name) => classes.add(name)),
-      remove: (...names) => names.forEach((name) => classes.delete(name)),
-    },
-    appendChild: (node) => { element.children.push(node); return node; },
-    setAttribute: (name, value) => { element.attributes[name] = value; },
-    getAttribute: (name) => (name in element.attributes ? element.attributes[name] : null),
-    hasAttribute: (name) => name in element.attributes,
-    addEventListener: (type, handler) => { (element.listeners[type] ||= []).push(handler); },
-    querySelector: (selector) => descendants(element).find((node) => matches(node, selector)) || null,
-    click: () => (element.listeners.click || []).forEach((handler) => handler({ preventDefault: () => {} })),
-  };
+  // With its permission denied the copy falls back to the old command, which
+  // Chrome grants every page a test drives: the one refusal stood in for.
+  if (refuses) await call(() => { document.execCommand = () => false; });
+  await clock.pause();
 
-  return element;
-}
-
-/** The minimum document the bar mounts into, holding one sharing container. */
-function makeDocument(container) {
-  return {
-    title: 'A post worth sharing',
-    createElement: (tagName) => makeElement(tagName),
-    querySelector: () => null,
-    querySelectorAll: (selector) => {
-      if (matches(container, selector)) {
-        return [container];
-      }
-
-      return descendants(container).filter((node) => matches(node, selector));
-    },
-  };
-}
-
-/** The client the module reaches for: the config, DOM-ready, and the clipboard. */
-function makeClient(showLabels, { fail = false } = {}) {
-  const copied = [];
+  const look = () => call(shownByCopy);
+  // The clipboard answers only while the page's clock moves, so each look moves it.
+  const after = (check) => t.waitFor(async () => {
+    await clock.advance(1);
+    return check();
+  }, { timeout: SPAWN_TIMEOUT });
 
   return {
-    copied,
-    config: {
-      socialSharing: {
-        config: {
-          selector: '[data-social-share]',
-          defaultPlatforms: ['facebook', 'copy'],
-          buttonClass: '',
-          showLabels,
-          openInNewWindow: true,
-          windowWidth: 600,
-          windowHeight: 400,
-        },
-      },
-    },
-    dom: { ready: () => Promise.resolve() },
-    utilities: {
-      // The REAL contract: a promise, and a refused clipboard
-      // rejects. The confirmation therefore lands a microtask after the click.
-      clipboardCopy: async (value) => {
-        if (fail) {
-          throw new Error('clipboard denied');
-        }
-        copied.push(value);
-      },
+    call,
+    look,
+    after,
+    errors,
+    advance: clock.advance,
+    click: () => call(() => document.querySelector('[data-platform="copy"]').click()),
+    confirmed: () => after(async () => {
+      const shown = await look();
+      assert.ok(shown.icon.includes('fa-check'), 'the icon confirms the copy');
+      return shown;
+    }),
+    copied: async () => {
+      await call(() => { navigator.clipboard.readText().then((text) => { globalThis.pasted = text; }); });
+      return after(async () => {
+        const pasted = await call(() => globalThis.pasted ?? null);
+        assert.notStrictEqual(pasted, null, 'the clipboard was read');
+        return pasted;
+      });
     },
   };
-}
-
-/** Render one sharing bar and hand back its copy button. */
-async function boot({ showLabels = true, fail = false } = {}) {
-  const container = makeElement('div');
-  container.setAttribute('data-social-share', '');
-  container.setAttribute('data-url', 'https://example.com/blog/post');
-
-  const client = makeClient(showLabels, { fail });
-
-  globalThis.document = makeDocument(container);
-  globalThis.window = { location: { href: 'https://example.com/blog/post' }, open: () => {} };
-  globalThis.__omegaEvents = [];
-
-  (await loadModule(ENTRY, { omega: client }, { stubs: STUBS })).default({ omega: client });
-
-  // The bar renders behind `omega.dom.ready()`: one turn of the microtask queue.
-  await new Promise((resolve) => setImmediate(resolve));
-
-  const $copy = document.querySelectorAll('[data-platform="copy"]')[0];
-
-  return { client, container, $copy, $icon: $copy.querySelector('i'), $label: $copy.querySelector('span:not(.me-2)') };
-}
-
-/** Run something with `setTimeout` captured rather than scheduled. */
-async function captureTimers(run) {
-  const real = globalThis.setTimeout;
-  const timers = [];
-
-  globalThis.setTimeout = (fn, delay) => { timers.push({ fn, delay }); return timers.length; };
-
-  try {
-    run();
-
-    // The confirmation is drawn only once the clipboard promise settles,
-    // so the queue has to drain while the capture is still installed.
-    await new Promise((resolve) => setImmediate(resolve));
-  } finally {
-    globalThis.setTimeout = real;
-  }
-
-  return timers;
 }
 
 describe('social-sharing-copy', () => {
-  after(() => {
-    delete globalThis.document;
-    delete globalThis.window;
-    delete globalThis.__omegaEvents;
-  });
-
-  test('the copy button is built with a real `<i>` icon, not an `<img>`', async () => {
-    // The premise of the whole bug: the guard looked for markup the module never
-    // creates, so the confirmation could not fire.
-    const { $copy, $icon } = await boot();
-
-    assert.ok($icon, 'the button carries an icon element');
-    assert.strictEqual($icon.tagName, 'I');
-    assert.ok($icon.classList.contains('fa-link'), 'the share state is the link icon');
-    assert.strictEqual($copy.querySelector('[data-icon-type]'), null, 'nothing carries the attribute the dead guard matched');
-  });
-
-  test('copying a link swaps the icon to a check, then puts it back', async () => {
-    const { client, $copy, $icon } = await boot();
-
-    const timers = await captureTimers(() => $copy.click());
-
-    assert.deepStrictEqual(client.copied, ['https://example.com/blog/post'], 'the share URL was copied');
-    assert.ok($icon.classList.contains('fa-check'), 'the icon confirms the copy');
-    assert.ok(!$icon.classList.contains('fa-link'), 'the link icon is gone while confirming');
-    assert.ok($icon.classList.contains('fa-solid'), 'the style class the icon watcher reads survives the swap');
-
-    assert.strictEqual(timers.length, 1, 'one revert is scheduled');
-    assert.strictEqual(timers[0].delay, 2000);
-
-    timers[0].fn();
-
-    assert.ok($icon.classList.contains('fa-link'), 'the icon goes back to the link');
-    assert.ok(!$icon.classList.contains('fa-check'), 'the check is cleared');
-  });
-
-  test('the label confirms and reverts alongside the icon', async () => {
-    const { $copy, $label } = await boot();
-
-    assert.strictEqual($label.textContent, 'Copy Link');
-
-    const timers = await captureTimers(() => $copy.click());
-
-    assert.strictEqual($label.textContent, 'Copied!');
-
-    timers[0].fn();
-
-    assert.strictEqual($label.textContent, 'Copy Link');
-  });
-
-  test('a double click leaves the button named "Copy Link", not "Copied!" forever', async () => {
-    // A revert that put back whatever the label READ when the click landed would
-    // let a second click inside the 2000ms window capture 'Copied!' as the
-    // original, so the button would keep that name for the rest of the page's life.
-    const { $copy, $label } = await boot();
-
-    const first = await captureTimers(() => $copy.click());
-    const second = await captureTimers(() => $copy.click());
-
-    assert.strictEqual($label.textContent, 'Copied!', 'the second click confirms too');
-
-    // Both reverts fire, oldest first, the way the real timers would.
-    first[0].fn();
-    second[0].fn();
-
-    assert.strictEqual($label.textContent, 'Copy Link', 'the button carries its own name again');
-  });
-
-  test('a refused clipboard confirms nothing', async () => {
-    // The clipboard rejects on a real refusal: a check mark would claim a copy
-    // that never happened.
-    const { client, $copy, $icon, $label } = await boot({ fail: true });
-
-    const timers = await captureTimers(() => $copy.click());
-
-    assert.deepStrictEqual(client.copied, [], 'nothing reached the clipboard');
-    assert.strictEqual(timers.length, 0, 'no revert was scheduled, because nothing was swapped');
-    assert.ok($icon.classList.contains('fa-link'), 'the icon still says copy');
-    assert.strictEqual($label.textContent, 'Copy Link', 'the label still says copy');
-  });
-
-  test('a bar with no labels still confirms', async () => {
-    // `showLabels: false` is the default: with no span to change, the icon IS
-    // the entire confirmation, which is what made the dead guard invisible.
-    const { $copy, $icon, $label } = await boot({ showLabels: false });
-
-    assert.strictEqual($label, null, 'no label was rendered');
-
-    const timers = await captureTimers(() => $copy.click());
-
-    assert.ok($icon.classList.contains('fa-check'), 'the icon still confirms');
-
-    timers[0].fn();
-
-    assert.ok($icon.classList.contains('fa-link'));
-  });
-
   test('the source names no ICON_BASE_URL and no data-icon-type guard', async () => {
     const source = fs.readFileSync(ENTRY, 'utf8');
 
     assert.ok(!source.includes('ICON_BASE_URL'), 'no reference to a constant nothing defines');
     assert.ok(!source.includes('data-icon-type'), 'no guard on markup the module never builds');
+  });
+
+  test('the copy button is built with a real `<i>` icon, not an `<img>`', async (t) => {
+    // The premise of the whole bug: the guard looked for markup the module never
+    // creates, so the confirmation could not fire.
+    const bar = await boot(t);
+
+    const { icon } = await bar.look();
+    assert.ok(icon, 'the button carries an icon element');
+    assert.ok(icon.includes('fa-link'), 'the share state is the link icon');
+    assert.strictEqual(await bar.call(() => document.querySelectorAll('[data-platform="copy"] [data-icon-type]').length), 0, 'nothing carries the attribute the dead guard matched');
+  });
+
+  test('copying a link swaps the icon to a check, then puts it back', async (t) => {
+    const bar = await boot(t, { post: 'https://example.com/blog/copied' });
+
+    await bar.click();
+
+    const { icon } = await bar.confirmed();
+    assert.ok(!icon.includes('fa-link'), 'the link icon is gone while confirming');
+    assert.ok(icon.includes('fa-solid'), 'the style class the icon watcher reads survives the swap');
+
+    await bar.advance(1900);
+    assert.ok((await bar.look()).icon.includes('fa-check'), 'the check stays for two seconds');
+
+    await bar.advance(200);
+    const reverted = (await bar.look()).icon;
+    assert.ok(reverted.includes('fa-link'), 'the icon goes back to the link');
+    assert.ok(!reverted.includes('fa-check'), 'the check is cleared');
+
+    assert.strictEqual(await bar.copied(), 'https://example.com/blog/copied', 'the share URL was copied');
+  });
+
+  test('the label confirms and reverts alongside the icon', async (t) => {
+    const bar = await boot(t);
+    assert.strictEqual((await bar.look()).label, 'Copy Link');
+
+    await bar.click();
+    assert.strictEqual((await bar.confirmed()).label, 'Copied!');
+
+    await bar.advance(2100);
+    assert.strictEqual((await bar.look()).label, 'Copy Link');
+  });
+
+  test('a double click leaves the button named "Copy Link", not "Copied!" forever', async (t) => {
+    // A revert that put back whatever the label READ when the click landed would
+    // let a second click inside the 2000ms window capture 'Copied!' as the
+    // original, so the button would keep that name for the rest of the page's life.
+    const bar = await boot(t);
+    await bar.call(() => {
+      const $label = document.querySelector('[data-platform="copy"] span');
+      globalThis.names = [];
+      new MutationObserver((writes) => globalThis.names.push(...writes.map((write) => write.addedNodes[0].textContent)))
+        .observe($label, { childList: true });
+    });
+    const named = (count) => bar.after(async () => {
+      const names = await bar.call(() => globalThis.names);
+      assert.strictEqual(names.length, count, `the button was named ${count} times`);
+      return names;
+    });
+
+    await bar.click();
+    await named(1);
+    await bar.click();
+    assert.deepStrictEqual(await named(2), ['Copied!', 'Copied!'], 'the second click confirms too');
+
+    await bar.advance(2100);
+    assert.deepStrictEqual(await named(4), ['Copied!', 'Copied!', 'Copy Link', 'Copy Link'], 'both reverts give the button its own name again');
+  });
+
+  test('a refused clipboard confirms nothing', async (t) => {
+    // The clipboard rejects on a real refusal: a check mark would claim a copy
+    // that never happened.
+    const bar = await boot(t, { post: 'https://example.com/blog/refused', refuses: true });
+
+    await bar.click();
+    await bar.after(() => assert.ok(bar.errors.some((line) => line.startsWith('Failed to copy the share link:')), 'the refusal was heard'));
+
+    assert.notStrictEqual(await bar.copied(), 'https://example.com/blog/refused', 'nothing reached the clipboard');
+    const { icon, label } = await bar.look();
+    assert.ok(icon.includes('fa-link'), 'the icon still says copy');
+    assert.strictEqual(label, 'Copy Link', 'the label still says copy');
+  });
+
+  test('a bar with no labels still confirms', async (t) => {
+    // `showLabels: false` is the default: with no span to change, the icon IS
+    // the entire confirmation, which is what made the dead guard invisible.
+    const bar = await boot(t, { showLabels: false });
+    assert.strictEqual((await bar.look()).label, null, 'no label was rendered');
+
+    await bar.click();
+    await bar.confirmed();
+
+    await bar.advance(2100);
+    assert.ok((await bar.look()).icon.includes('fa-link'));
   });
 });

@@ -1,15 +1,7 @@
-// The site alerts' dismiss — the × on a `.main-alert` closes it
-// ([#719](https://github.com/Omega-JS-Stack/omega/issues/719)).
-//
-// #719 made the control a real `<button>` so it is keyboard-reachable and
-// named; this is what listening to it. Registered ONCE, from the global module
-// (core/js/main.js), so every page's alerts are dismissible before any page
-// module runs — the same lane the password eye rides.
-//
-// Delegated off `document` (the idiom core/js/core/app-shell.js and
-// appearance.js use for their own markup-driven controls), so the alerts stay
-// pure markup: `core/_includes/core/body.html` ships three of them hidden, a
-// fourth may be injected by a theme, and none of them needs wiring.
+// The site alerts' dismiss: the × on a `.main-alert` closes it. Registered ONCE,
+// from core/js/main.js, before any page module runs, and delegated off
+// `document`, so an alert stays pure markup: the ones
+// `core/_includes/core/body.html` ships and any a theme injects need no wiring.
 
 export function setupAlertDismiss() {
   document.addEventListener('click', (event) => {

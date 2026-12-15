@@ -165,4 +165,4 @@ omega.tray.define(({ omega, tray }) => {
 
 ## Default scaffold
 
-The scaffold every verb runs ships `src/integrations/tray/index.js` calling `tray.useDefaults()` so you start with the same items the framework would supply on its own — plus commented-out examples covering insertAfter, update, remove, hide, enable, and submenus.
+The scaffold every verb runs ships `src/integrations/tray/index.js` calling `tray.useDefaults()` so you start with the same items the framework would supply on its own, plus three commented-out examples: a custom icon, insertAfter, remove.

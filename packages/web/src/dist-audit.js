@@ -1,25 +1,11 @@
 /**
- * The built-output audit checks ([#468](https://github.com/Omega-JS-Stack/omega/issues/468)):
- * four cheap questions `omega test` asks of a real `dist/`, beside the link
- * check ([#430](https://github.com/Omega-JS-Stack/omega/issues/430)) whose
- * machinery this is a sibling of — fail during tests, never block a deploy.
+ * The built-output audit checks: four cheap static scans `omega test` runs over a
+ * real `dist/`, beside the link check. They fail tests, never a deploy, and the
+ * heavy audits that cost minutes per run stay out on purpose.
  *
- *   - META      every page ships a non-empty title and description.
- *   - FRAGMENTS every in-site `#anchor` lands on an element the target page has.
- *   - ALT       every `<img>` carries an `alt` (an EMPTY one is decorative, and valid).
- *   - SITEMAP   every indexable built page is listed in the emitted sitemap.xml.
- *
- * They are static scans over the SAME dist the link check reads: no browser, no
- * network, no headless anything. The heavy audits (Lighthouse, HTML validation,
- * spelling, page speed) are deliberately not here — they cost minutes per run
- * and belong to the manual performance program.
- *
- * EXCEPTIONS are the link check's file and the link check's rule (a declaration
- * that has started passing is itself a failure), with one list per check. The
- * page a list hangs off is the page that OWNS the finding: the source page for
- * links, and for a fragment the page carrying the ANCHOR — a hash a target
- * routes in JavaScript is right on every page that links it, and 190 nav pages
- * must not each declare the same thing.
+ * An exception hangs off the page that OWNS the finding: for a fragment that is
+ * the page carrying the ANCHOR, never each page that links it.
+ * The contract: docs/web/test-framework.md § The built-output audit checks.
  */
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -35,10 +21,8 @@ const {
 } = require('./link-resolver.js');
 
 // Pages the build COPIES rather than renders: Firebase's self-hosted OAuth
-// helpers (src/firebase-auth-helpers.js fetches /__/auth/handler.html and
-// /__/auth/iframe.html from firebaseapp.com verbatim). They land in dist as
-// vendor markup no brand authored and no brand may edit, so no check reads
-// them — they are not pages of the site.
+// helpers (src/firebase-auth-helpers.js), vendor markup no brand authored and
+// none may edit, so no check reads them.
 const NOT_A_PAGE = /^\/__\//;
 
 // A translated copy of a page is the SAME page (src/translate/): the language
@@ -46,15 +30,10 @@ const NOT_A_PAGE = /^\/__\//;
 // framework route declared for `contact.html` holds for `es/contact.html` too.
 const LANGUAGE_PREFIX = /^[a-z]{2}(?:-[a-zA-Z]{2,4})?\//;
 
-// The hashes @omega.js/web's OWN pages ROUTE in JavaScript instead of
-// anchoring, keyed by the dist path each default page ships at. The account
-// page maps `#billing` onto its `billing-section` element
-// (core/js/pages/dashboard/account/index.js) and the nav links it from every
-// page in the build; the contact page's `#chat` opens the chat widget
-// (core/js/pages/contact/index.js). Neither is an anchor a brand could add, so
-// neither costs a brand an exception — the default pages start every brand at
-// zero, exactly as the link check's do (#427). Not stale-checked: a brand that
-// drops or overrides the page owns its own anchors from then on.
+// The hashes @omega.js/web's OWN pages ROUTE in JavaScript instead of anchoring,
+// keyed by dist path, so none costs a brand an exception. The routes live in
+// core/js/pages/dashboard/account/index.js and core/js/pages/contact/index.js.
+// Not stale-checked: a brand that overrides the page owns its own anchors.
 const FRAMEWORK_HASH_ROUTES = {
   'dashboard/account.html': [
     '#profile', '#security', '#billing', '#orders', '#connections', '#notifications',
@@ -174,11 +153,9 @@ function altFindings(page) {
 /**
  * The sitemap orphan check: an indexable page the emitted sitemap does not list.
  *
- * The opt-out is read off the BUILD, never guessed, and there is exactly ONE:
- * #564 made noindex and sitemap membership the same decision, so a page whose
- * head says `noindex` is out of the sitemap on purpose and every other page
- * belongs in it. This check keeps no URL list of its own: the dev surface,
- * /admin/, redirect stubs and drafts all reach it as the same rendered flag.
+ * The ONE opt-out is read off the build: a page whose head says `noindex` is out
+ * of the sitemap on purpose. No URL list here, because the dev surface, /admin/,
+ * redirect stubs and drafts all carry that same rendered flag.
  *
  * @param {Array<{id: string, url: string, html: string}>} pages
  * @param {Set<string>} listed - the URLs sitemap.xml carries
@@ -209,11 +186,9 @@ function sitemapUrls(distDir, prefix) {
 
   const urls = new Set();
   for (const match of xml.matchAll(/<loc>([^<]*)<\/loc>/gi)) {
-    // `<loc>` is absolute by the sitemap spec: drop the origin, collapse the
-    // doubled slash a config `url:` with a trailing slash leaves behind, and
-    // take the site off its mount point — a project site's locs are built from
-    // a `brand.url` that already carries the base path, while its dist paths
-    // never do.
+    // `<loc>` is absolute: drop the origin, collapse the doubled slash a config
+    // `url:` with a trailing slash leaves behind, and strip the base path, which
+    // a project site's locs carry and its dist paths never do.
     const pathname = match[1].trim().replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/]*/, '').replace(/\/{2,}/g, '/');
     urls.add(normalize(stripPathPrefix(pathname || '/', prefix || '')));
   }

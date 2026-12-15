@@ -4,8 +4,9 @@
  *
  * - The process seam: an `npm install` and any `dev` verb never really run;
  *   each is recorded and answers success. Every other child runs for real.
- * - The fake `gh` (fake-gh.js) first on PATH, signed out until a test says
- *   otherwise, so no test ever reaches the real GitHub.
+ * - The suite's env, set once on `process.env`: a fake `gh` (fake-gh.js), signed
+ *   out, and a fake `claude` (fake-claude.js) first on PATH. `useGh` and
+ *   `withoutGh` answer an env of a case's own, to pass as `env`.
  * - The fixture folders, console capture, and the prompt drivers.
  */
 const childProcess = require('node:child_process');
@@ -16,10 +17,15 @@ const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
 const { setTimeout: delay } = require('node:timers/promises');
 const JSON5 = require('json5');
-const { after, mkTmp, captureConsole } = require('@omega.js/devkit/test');
+const { mkTmp, captureConsole } = require('@omega.js/devkit/test');
+const { scrubCredentialEnv } = require('@omega.js/devkit/test/credential-scrub');
+const { replaceEnv } = require('@omega.js/devkit/test/replace-env');
 
-const { createMachine } = require('./fake-claude.js');
-const { activate: activateGh } = require('./fake-gh.js');
+// Ahead of the env below, which `useGh` and `withoutGh` copy: every copy names the temp home
+require('@omega.js/devkit/test/temp-home');
+
+const { installedMachine } = require('./fake-claude.js');
+const { ghOnPath } = require('./fake-gh.js');
 
 // ─── The process seam ────────────────────────────────────────────────────────
 
@@ -113,17 +119,14 @@ for (const [name, fake] of Object.entries(FAKES)) {
   childProcess[name] = seam;
 }
 
-// A run that falls into the manage handoff inherits this env: no machine credential
-// rides along, and every CLI's config home sits under a fresh throwaway root.
-const { scrubCredentialEnv } = require('@omega.js/devkit/test/credential-scrub');
-const { replaceEnv } = require('@omega.js/devkit/test/replace-env');
+// ─── The suite's env ─────────────────────────────────────────────────────────
+
+// Set once for the whole process and never put back: no machine credential rides
+// along, every CLI's config home is a throwaway one, `claude` already has the plugin
+// (so no run meets the install offer) and `gh` is signed out.
 const scrubbed = scrubCredentialEnv(process.env, mkTmp('omega-onboard-homes-'));
-replaceEnv(scrubbed);
-
-// ─── The fake gh ─────────────────────────────────────────────────────────────
-
-// Kept for the whole process, like the env above: a hook here would start a test run in any plain node load
-const { useGh, withoutGh, ghCalls } = activateGh();
+const { env, useGh, withoutGh, ghCalls } = ghOnPath(installedMachine().claudeOnPath(scrubbed));
+replaceEnv(env);
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -134,7 +137,7 @@ function folder(name) {
   return dir;
 }
 
-/** The env vars that point git at an empty global config (and no system one), so no machine's user name leaks in; for `withEnv`. */
+/** The env vars that point git at an empty global config (and no system one), so no machine's user name leaks in; for `ownEnv`. */
 function emptyGitConfig() {
   const empty = path.join(mkTmp('omega-gitconfig-'), 'config');
   fs.writeFileSync(empty, '');
@@ -142,16 +145,6 @@ function emptyGitConfig() {
 }
 
 const readConfig = (root) => JSON5.parse(fs.readFileSync(path.join(root, 'config', 'omega.json5'), 'utf8'));
-
-/** Point this suite at a fake `claude` that already has the plugin, so no run meets the install offer. */
-function pluginInstalled() {
-  const version = require('../../package.json').version;
-  after(createMachine({
-    marketplaces: { omega: { source: 'github', repo: 'Omega-JS-Stack/omega' } },
-    installed: { 'omega@omega': version },
-    published: version,
-  }).activate());
-}
 
 // ─── Output and prompts ──────────────────────────────────────────────────────
 
@@ -216,7 +209,6 @@ module.exports = {
   folder,
   emptyGitConfig,
   readConfig,
-  pluginInstalled,
   CONSOLE_METHODS,
   quietly,
   driveWizard,

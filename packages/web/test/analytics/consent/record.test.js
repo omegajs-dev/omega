@@ -5,45 +5,38 @@
  * It lives under `trackingConsent`, NOT `consent`: that key is the signup form's
  * LEGAL consent (`libs/auth/forms.js`, read by the backend signup route), so a
  * shared key would read a tracking answer as a revoked terms agreement.
- *
- * A fresh require IS a fresh page load: the REAL module re-reads the same storage
- * object the previous one wrote. Harness: dev-palette/panel.test.js.
  */
 const assert = require('node:assert/strict');
-const { describe, test, loadModule, applyEnv } = require('@omega.js/web/test');
+const { describe, test, casePage } = require('@omega.js/web/test');
 const path = require('node:path');
-const { get: _get, set: _set } = require('lodash');
 const { CORE_DIR } = require('../../lib/web-target.js');
 
 const ENTRY = path.join(CORE_DIR, 'js', 'libs', 'tracking-consent.js');
 
-/**
- * One page load in one region, over a storage object the caller keeps between
- * loads: exactly what a browser does with localStorage. The region's TZ holds
- * until the case `t` ends.
- */
-async function pageLoad(t, { timeZone, storage = {} } = {}) {
-  t.after(applyEnv({ TZ: timeZone || 'America/New_York' }));
+/** A visitor's browser in one region, over what it already stored, on its first page load. */
+async function visitor({ timeZone, stored = {} }) {
+  const { load, call, page } = await casePage({ timeZone });
+  await load({ consent: ENTRY });
+  await call(({ omega }, blob) => { omega.storage.set('', blob); }, stored);
 
-  // Lodash-pathed exactly like @omega.js/client's Storage, so a nested path
-  // behaves the way it does in a browser.
-  const omega = {
-    storage: {
-      get: (keyPath, defaultValue) => _get(storage, keyPath, defaultValue),
-      set: (keyPath, value) => _set(storage, keyPath, value),
-      remove: (keyPath) => _set(storage, keyPath, undefined),
+  return {
+    call,
+    /** The next page load, in the same browser; `timeZone` is where the visitor has travelled to. */
+    nextLoad: async (moved = timeZone) => {
+      await page.emulateTimezone(moved);
+      await page.reload();
+      await load({ consent: ENTRY });
     },
   };
-
-  return { module: await loadModule(ENTRY, { omega }), storage };
 }
 
 describe('tracking-consent', () => {
-  test('no decision, opt-out region: both categories granted, and it is not a decision', async (t) => {
-    const { module } = await pageLoad(t, { timeZone: 'America/New_York' });
+  test('no decision, opt-out region: both categories granted, and it is not a decision', async () => {
+    const { call } = await visitor({ timeZone: 'America/New_York' });
+    const seen = await call(({ consent }) => ({ decided: consent.hasTrackingDecision(), inEffect: consent.getTrackingConsent() }));
 
-    assert.strictEqual(module.hasTrackingDecision(), false, 'nobody has answered: the banner still shows');
-    assert.deepStrictEqual(module.getTrackingConsent(), {
+    assert.strictEqual(seen.decided, false, 'nobody has answered: the banner still shows');
+    assert.deepStrictEqual(seen.inEffect, {
       analytics: true,
       marketing: true,
       region: 'opt-out',
@@ -52,11 +45,12 @@ describe('tracking-consent', () => {
     });
   });
 
-  test('no decision, opt-in region: nothing is granted', async (t) => {
-    const { module } = await pageLoad(t, { timeZone: 'Europe/Berlin' });
+  test('no decision, opt-in region: nothing is granted', async () => {
+    const { call } = await visitor({ timeZone: 'Europe/Berlin' });
+    const seen = await call(({ consent }) => ({ decided: consent.hasTrackingDecision(), inEffect: consent.getTrackingConsent() }));
 
-    assert.strictEqual(module.hasTrackingDecision(), false);
-    assert.deepStrictEqual(module.getTrackingConsent(), {
+    assert.strictEqual(seen.decided, false);
+    assert.deepStrictEqual(seen.inEffect, {
       analytics: false,
       marketing: false,
       region: 'opt-in',
@@ -65,10 +59,13 @@ describe('tracking-consent', () => {
     });
   });
 
-  test('a saved answer is stored whole and honored on the next load', async (t) => {
-    const first = await pageLoad(t, { timeZone: 'Europe/Berlin' });
+  test('a saved answer is stored whole and honored on the next load', async () => {
+    const { call, nextLoad } = await visitor({ timeZone: 'Europe/Berlin' });
 
-    const written = first.module.setTrackingConsent({ analytics: true, marketing: false });
+    const { written, stored } = await call(({ consent, omega }) => ({
+      written: consent.setTrackingConsent({ analytics: true, marketing: false }),
+      stored: omega.storage.get('trackingConsent'),
+    }));
 
     assert.strictEqual(written.analytics, true);
     assert.strictEqual(written.marketing, false);
@@ -77,91 +74,107 @@ describe('tracking-consent', () => {
     assert.match(written.timestamp, /^\d{4}-\d{2}-\d{2}T/, 'an ISO timestamp, not a Date object');
 
     // Stored under `trackingConsent`, which is the path other packages read.
-    assert.deepStrictEqual(first.storage.trackingConsent, written);
+    assert.deepStrictEqual(stored, written);
 
     // The next page load reads it back instead of re-applying the region default,
     // which in an opt-in region would silently revoke what was just granted.
-    const second = await pageLoad(t, { timeZone: 'Europe/Berlin', storage: first.storage });
+    await nextLoad();
+    const second = await call(({ consent }) => ({ decided: consent.hasTrackingDecision(), inEffect: consent.getTrackingConsent() }));
 
-    assert.strictEqual(second.module.hasTrackingDecision(), true);
-    assert.deepStrictEqual(second.module.getTrackingConsent(), written);
+    assert.strictEqual(second.decided, true);
+    assert.deepStrictEqual(second.inEffect, written);
   });
 
-  test('an answer survives a region the visitor is no longer in', async (t) => {
-    const first = await pageLoad(t, { timeZone: 'Europe/Berlin' });
-    first.module.setTrackingConsent({ analytics: false, marketing: false });
+  test('an answer survives a region the visitor is no longer in', async () => {
+    const { call, nextLoad } = await visitor({ timeZone: 'Europe/Berlin' });
+    await call(({ consent }) => { consent.setTrackingConsent({ analytics: false, marketing: false }); });
 
     // Travelling does not re-grant anything: the ANSWER wins over the default.
-    const second = await pageLoad(t, { timeZone: 'America/New_York', storage: first.storage });
+    await nextLoad('America/New_York');
+    const second = await call(({ consent }) => ({
+      zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      decided: consent.hasTrackingDecision(),
+      inEffect: consent.getTrackingConsent(),
+    }));
 
-    assert.strictEqual(second.module.hasTrackingDecision(), true);
-    assert.strictEqual(second.module.getTrackingConsent().analytics, false);
-    assert.strictEqual(second.module.getTrackingConsent().marketing, false);
+    assert.strictEqual(second.zone, 'America/New_York', 'precondition: the browser itself moved');
+    assert.strictEqual(second.decided, true);
+    assert.strictEqual(second.inEffect.analytics, false);
+    assert.strictEqual(second.inEffect.marketing, false);
   });
 
-  test('a record from an older version is no decision at all', async (t) => {
-    const storage = {
-      trackingConsent: { analytics: true, marketing: true, region: 'opt-in', timestamp: '2026-01-01T00:00:00.000Z', version: 0 },
-    };
-
-    const { module } = await pageLoad(t, { timeZone: 'Europe/Berlin', storage });
-
-    assert.strictEqual(module.hasTrackingDecision(), false, 'a version bump re-prompts');
-    assert.strictEqual(module.getTrackingConsent().analytics, false, 'and grants nothing until it is answered again');
-  });
-
-  test('clearing the decision puts the region default back', async (t) => {
-    const { module, storage } = await pageLoad(t, { timeZone: 'Europe/Berlin' });
-    module.setTrackingConsent({ analytics: true, marketing: true });
-
-    const now = module.clearTrackingDecision();
-
-    assert.strictEqual(module.hasTrackingDecision(), false, 'reopening the banner is a fresh question');
-    assert.strictEqual(now.analytics, false);
-    assert.strictEqual(storage.trackingConsent, undefined);
-  });
-
-  test('listeners are told what is in effect, and one throwing never costs the others', async (t) => {
-    const { module } = await pageLoad(t, { timeZone: 'Europe/Berlin' });
-
-    const seen = [];
-    module.onTrackingConsentChange(() => { throw new Error('a listener with a bug'); });
-    module.onTrackingConsentChange((record) => seen.push(record));
-    const unsubscribe = module.onTrackingConsentChange((record) => seen.push({ second: record.analytics }));
-
-    module.setTrackingConsent({ analytics: true, marketing: false });
-
-    assert.strictEqual(seen.length, 2, 'the throw did not stop the notification');
-    assert.strictEqual(seen[0].analytics, true);
-    assert.strictEqual(seen[0].marketing, false);
-    assert.deepStrictEqual(seen[1], { second: true });
-
-    unsubscribe();
-    module.setTrackingConsent({ analytics: false, marketing: false });
-
-    assert.strictEqual(seen.length, 3, 'an unsubscribed listener stops hearing');
-    assert.strictEqual(seen[2].analytics, false);
-  });
-
-  test('the signup form\'s legal `consent` key is never touched', async (t) => {
-    // The collision that made this key `trackingConsent`: captureSignupConsent
-    // (libs/auth/forms.js) writes `consent: { legal, marketing }` and the backend
-    // signup route interprets THAT shape. A tracking record written over it would
-    // read as a revoked terms agreement.
-    const storage = {
-      consent: {
-        legal: { granted: true, text: 'I agree to the Terms' },
-        marketing: { granted: false, text: 'Send me email' },
+  test('a record from an older version is no decision at all', async () => {
+    const { call } = await visitor({
+      timeZone: 'Europe/Berlin',
+      stored: {
+        trackingConsent: { analytics: true, marketing: true, region: 'opt-in', timestamp: '2026-01-01T00:00:00.000Z', version: 0 },
       },
+    });
+    const seen = await call(({ consent }) => ({ decided: consent.hasTrackingDecision(), inEffect: consent.getTrackingConsent() }));
+
+    assert.strictEqual(seen.decided, false, 'a version bump re-prompts');
+    assert.strictEqual(seen.inEffect.analytics, false, 'and grants nothing until it is answered again');
+  });
+
+  test('clearing the decision puts the region default back', async () => {
+    const { call } = await visitor({ timeZone: 'Europe/Berlin' });
+    const seen = await call(({ consent, omega }) => {
+      consent.setTrackingConsent({ analytics: true, marketing: true });
+      const before = consent.hasTrackingDecision();
+      const now = consent.clearTrackingDecision();
+      return { before, now, decided: consent.hasTrackingDecision(), keys: Object.keys(omega.storage.get()) };
+    });
+
+    assert.strictEqual(seen.before, true, 'precondition: there was an answer to clear');
+    assert.strictEqual(seen.decided, false, 'reopening the banner is a fresh question');
+    assert.strictEqual(seen.now.analytics, false);
+    assert.deepStrictEqual(seen.keys, [], 'nothing of the answer stays stored');
+  });
+
+  test('listeners are told what is in effect, and one throwing never costs the others', async () => {
+    const { call } = await visitor({ timeZone: 'Europe/Berlin' });
+    const { first, all } = await call(({ consent }) => {
+      const heard = [];
+      consent.onTrackingConsentChange(() => { throw new Error('a listener with a bug'); });
+      consent.onTrackingConsentChange((record) => heard.push(record));
+      const unsubscribe = consent.onTrackingConsentChange((record) => heard.push({ second: record.analytics }));
+
+      consent.setTrackingConsent({ analytics: true, marketing: false });
+      const told = [...heard];
+
+      unsubscribe();
+      consent.setTrackingConsent({ analytics: false, marketing: false });
+
+      return { first: told, all: heard };
+    });
+
+    assert.strictEqual(first.length, 2, 'the throw did not stop the notification');
+    assert.strictEqual(first[0].analytics, true);
+    assert.strictEqual(first[0].marketing, false);
+    assert.deepStrictEqual(first[1], { second: true });
+
+    assert.strictEqual(all.length, 3, 'an unsubscribed listener stops hearing');
+    assert.strictEqual(all[2].analytics, false);
+  });
+
+  test('the signup form\'s legal `consent` key is never touched', async () => {
+    // captureSignupConsent (libs/auth/forms.js) writes `consent: { legal, marketing }`
+    // and the backend signup route interprets THAT shape. A tracking record written
+    // over it would read as a revoked terms agreement.
+    const legal = {
+      legal: { granted: true, text: 'I agree to the Terms' },
+      marketing: { granted: false, text: 'Send me email' },
     };
 
-    const { module } = await pageLoad(t, { timeZone: 'Europe/Berlin', storage });
+    const { call } = await visitor({ timeZone: 'Europe/Berlin', stored: { consent: legal } });
+    const seen = await call(({ consent, omega }) => {
+      const decided = consent.hasTrackingDecision();
+      consent.setTrackingConsent({ analytics: true, marketing: true });
+      consent.clearTrackingDecision();
+      return { decided, stored: omega.storage.get('consent') };
+    });
 
-    assert.strictEqual(module.hasTrackingDecision(), false, 'a legal consent is not a tracking decision');
-
-    module.setTrackingConsent({ analytics: true, marketing: true });
-    module.clearTrackingDecision();
-
-    assert.deepStrictEqual(storage.consent, { legal: { granted: true, text: 'I agree to the Terms' }, marketing: { granted: false, text: 'Send me email' } }, 'writing AND clearing the tracking record leave the legal one exactly as it was');
+    assert.strictEqual(seen.decided, false, 'a legal consent is not a tracking decision');
+    assert.deepStrictEqual(seen.stored, legal, 'writing AND clearing the tracking record leave the legal one exactly as it was');
   });
 });

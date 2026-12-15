@@ -1,16 +1,10 @@
 /**
- * Interactive Firebase project selection/creation (config-landing flow):
- * when cloud.config.projectId is missing in an interactive run, pick from the
- * projects the authed user can see, or create one — project id + display
- * name prompted (brand id/name as defaults), with the 30-project quota
- * shown. The chosen id lands in omega.json5 (comment-preserving writeback).
+ * Interactive Firebase project selection/creation: pick from the projects the
+ * authed user can see, or create one, and land the id in omega.json5.
  *
- * The organization is tri-state (#33): cloud.organizationId set → the
- * project is created inside it (that's what gives the compute service
- * account its default roles); `false` → standalone, no questions; missing →
- * pick from the orgs the authed user can see or opt out — either answer
- * lands in omega.json5, so it's a one-time question. Downloaders without an
- * org onboard cleanly.
+ * cloud.organizationId is tri-state. A value creates the project inside that
+ * organization, which is what gives the compute service account its default
+ * roles; `false` means standalone; missing is asked once.
  */
 const chalk = require('chalk').default;
 const { input } = require('@omega.js/devkit/prompt');
@@ -59,6 +53,7 @@ async function resolveFirebaseProject(context, api) {
       label: 'Firebase project',
       handler: async () => {
         const { brand } = context.brandConfig;
+        const { env } = context.options || {};
 
         const projects = await api.listProjects();
         const remaining = PROJECT_QUOTA - projects.length;
@@ -69,6 +64,7 @@ async function resolveFirebaseProject(context, api) {
         const projectId = await input({
           message: 'Enter project ID (lowercase, numbers, hyphens only):',
           default: brand.id,
+          env,
           validate: (val) => {
             if (!val?.trim()) {
               return 'Project ID is required';
@@ -83,6 +79,7 @@ async function resolveFirebaseProject(context, api) {
         const displayName = await input({
           message: 'Enter display name:',
           default: brand.name,
+          env,
         });
 
         const organizationId = await resolveOrganization(context, api);

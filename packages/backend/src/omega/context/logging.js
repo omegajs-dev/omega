@@ -1,28 +1,13 @@
 /**
- * Context logging — tagged, level-aware logging for one request.
+ * Context logging: every level in LOG_LEVELS becomes a ctx method. Console outside
+ * production, the Firebase Cloud logger in production for levels console lacks.
  *
- * Every level in LOG_LEVELS becomes a ctx method (ctx.log/warn/error/info/debug/
- * notice/critical/emergency). Console in any non-production environment; the
- * Firebase Cloud logger in production for levels console lacks.
- *
- * `debug` is the ONE opt-in level ([#230](https://github.com/Omega-JS-Stack/omega/issues/230)):
- * it writes nothing at all unless `OMEGA_DEBUG` is set in the environment. Nothing
- * else reads a level switch — this is what lets a caller demote a fat payload
- * (a full UserRecord, a raw webhook body) out of the normal run and still have it
- * one env var away. Every other level is unconditional, as before.
- *
- * Every line opens with the ONE identity tag, `[@omega.js/backend:<module>]`
- * ([#121](https://github.com/Omega-JS-Stack/omega/issues/121)) — the module
- * segment is the invocation's function name, which the ctx already knows. The
- * invocation id and any log prefix follow the tag.
- *
- * In PRODUCTION the tag stands alone: Cloud Logging stamps every entry, so a
- * hand-written time would be a second one. Outside production nothing stamps a
- * plain local run (dist scripts, node CLIs), so the line opens with a short local
- * time bracket instead — `[HH:MM:SS] [@omega.js/backend:<module>] ...`, the same
- * shape the devkit's build-time logger prints
- * ([#130](https://github.com/Omega-JS-Stack/omega/issues/130)).
+ * `debug` writes nothing unless `OMEGA_DEBUG` is set, so a fat payload (a full
+ * UserRecord, a raw webhook body) belongs there; every other level always writes.
+ * Every line opens with `[@omega.js/backend:<module>]`, the invocation's function
+ * name. The contract: docs/shared/logging.md.
  */
+const { instanceEnv } = require('../libraries/env.js');
 
 const LOG_LEVELS = {
   error: 'error',
@@ -41,12 +26,9 @@ function identityTag(ctx) {
   return `[@omega.js/backend:${ctx.meta?.name || 'unnamed'}]`;
 }
 
-// The local time bracket that opens a line outside production, or '' in production
-// where Cloud Logging stamps the entry. The emulator is NOT carved out: its `>`
-// functions prefix carries no time (verified against live emulator output), so
-// emulator lines want the stamp like any other local run. This is the ONE place ctx
-// console output is built (wonderful-log writes to file only), so stamping here
-// covers every level.
+// The local time bracket that opens a line outside production, or '' in production,
+// where Cloud Logging stamps the entry. The emulator wants it too: its `>` functions
+// prefix carries no time.
 function localTimestamp(ctx) {
   if (ctx.isProduction()) {
     return '';
@@ -62,10 +44,10 @@ function localTimestamp(ctx) {
   return `[${time}] `;
 }
 
-// The debug switch, read LIVE on every line — a process that flips OMEGA_DEBUG
-// mid-run (the emulator's env sync, a test) gets the new answer immediately.
-function isDebugEnabled() {
-  return !!process.env.OMEGA_DEBUG;
+// The debug switch, read LIVE on every line off the instance's env: flipping
+// OMEGA_DEBUG mid-run answers immediately.
+function isDebugEnabled(ctx) {
+  return !!instanceEnv(ctx.omega).OMEGA_DEBUG;
 }
 
 const methods = {
@@ -75,7 +57,7 @@ const methods = {
 
     // Opt-in level: a debug line is dropped whole (console AND wonderful-log)
     // unless the switch is on. First thing, before any formatting work.
-    if (logs[0] === 'debug' && !isDebugEnabled()) {
+    if (logs[0] === 'debug' && !isDebugEnabled(self)) {
       return;
     }
 

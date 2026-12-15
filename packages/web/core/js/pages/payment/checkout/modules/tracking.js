@@ -4,16 +4,10 @@
 import { event } from '__main_assets__/js/libs/analytics.js';
 import { calculatePrices } from './pricing.js';
 
-// What the funnel reports this checkout is worth: the LIST price of what is
-// being bought, before any code comes off it.
-//
-// calculatePrices() is the one place that knows every price shape a catalog can
-// carry — the cadence keys, the one-time `once` key, and the legacy
-// `amount`/`monthly` fallbacks — and its `subtotal` IS that list price. The
-// hand-rolled read this replaced never looked at `once`, so a product priced
-// `{ once: 49.99 }` sent `begin_checkout` and `add_payment_info` a value of 0
-// while `purchase` reported $49.99
-// ([#668](https://github.com/Omega-JS-Stack/omega/issues/668)).
+// What the funnel reports this checkout is worth: the LIST price, before any code
+// comes off it. Never read the catalog by hand here: calculatePrices() is the one
+// place that knows every price key, the one-time `once` included, and a missed key
+// reports a value of 0.
 function getBasePrice(state) {
   return calculatePrices(state).subtotal;
 }

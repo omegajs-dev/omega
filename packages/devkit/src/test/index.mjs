@@ -16,7 +16,7 @@ export * from 'workkit-core/test';
 export { assertSuccess, assertError } from './http-matchers.js';
 export { steps } from './steps.js';
 export { happensWithin } from './happens-within.js';
-export { withEnv, applyEnv } from './with-env.js';
+export { ownEnv, withEnv, applyEnv, changedEnvNames } from './with-env.js';
 export { silenceConsole } from './silence-console.js';
 export { captureConsole } from './capture-console.js';
 export { captureWrites } from './capture-writes.js';
@@ -26,12 +26,17 @@ export { runOk } from './run-ok.js';
 export { withOrigin } from './with-origin.js';
 export { trackedFiles } from './tracked-files.js';
 export { writeTree, writeLinkedTree } from './write-tree.js';
-export { marked, fileBlock, failureOf, totals } from './kit-output.js';
-export { verbEnv, startTestVerb, runTestVerb, askUntilEnded, runKitFixture } from './verb-child.js';
+export { marked, fileBlock, marksOf, failureOf, totals } from './kit-output.js';
+export { verbEnv, startTestVerb, runTestVerb, timedOutOutput, askUntilEnded, runKitFixture } from './verb-child.js';
 export { parentPid } from './parent-pid.js';
 export { stubModule } from './stub-module.js';
 export { assertStubsLoaded } from './stubs-loaded.js';
+export { bundledModule } from './bundled-module.js';
 export { escapeRegex } from '../escape-regex.js';
 
 // The cap on a verb a suite runs to its end in a child: a build, or a target's checks and stage, then a runner pass.
 export const VERB_TIMEOUT = SPAWN_TIMEOUT * 4;
+
+// The limit of a hook or case that awaits one such verb: past the verb's own, so a verb cut off
+// there still ends and its output is in the failure.
+export const VERB_CASE_TIMEOUT = VERB_TIMEOUT + SPAWN_TIMEOUT;

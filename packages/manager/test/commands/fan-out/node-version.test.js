@@ -4,7 +4,7 @@
 // installs are touched.
 
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, withEnv } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv } = require('@omega.js/devkit/test');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const { parseNvmrcMajor, findInstalledNode, resolveTargetNode, nodeEnvFor } = require('../../../src/lib/node-version.js');
@@ -35,12 +35,11 @@ describe('node-version', () => {
     makeFakeNvm(base, 'v99.4.2', '#!/bin/sh\nexit 0\n');
     makeFakeNvm(base, 'v98.9.9', '#!/bin/sh\nexit 0\n');
 
-    withEnv({ NVM_DIR: base }, () => {
-      const found = findInstalledNode(99);
-      assert.strictEqual(found.version, 'v99.4.2');
-      assert.ok(found.binDir.endsWith(path.join('v99.4.2', 'bin')));
-      assert.strictEqual(findInstalledNode(97), null);
-    });
+    const env = ownEnv({ NVM_DIR: base });
+    const found = findInstalledNode(99, { env });
+    assert.strictEqual(found.version, 'v99.4.2');
+    assert.ok(found.binDir.endsWith(path.join('v99.4.2', 'bin')));
+    assert.strictEqual(findInstalledNode(97, { env }), null);
   });
 
   test('node-version: resolveTargetNode — no .nvmrc, current-major match, pinned major, missing install', () => {
@@ -48,31 +47,31 @@ describe('node-version', () => {
     const targetDir = mkTmp('omega-app-');
     makeFakeNvm(base, 'v99.0.1', '#!/bin/sh\nexit 0\n');
 
-    withEnv({ NVM_DIR: base }, () => {
-      // no .nvmrc → inherited PATH
-      assert.strictEqual(resolveTargetNode(targetDir), null);
+    const env = ownEnv({ NVM_DIR: base });
 
-      // current major → resolved but binDir null (no PATH override needed)
-      const currentMajor = process.versions.node.split('.')[0];
-      jetpack.write(path.join(targetDir, '.nvmrc'), `v${currentMajor}/*`);
-      const same = resolveTargetNode(targetDir);
-      assert.strictEqual(same.binDir, null);
-      assert.strictEqual(same.major, Number(currentMajor));
-      assert.deepStrictEqual(nodeEnvFor(same), {});
+    // no .nvmrc → inherited PATH
+    assert.strictEqual(resolveTargetNode(targetDir, { env }), null);
 
-      // pinned different major → resolved from the nvm install (the target root
-      // is the ONE .nvmrc home — src/dist pillar; dist/.nvmrc is a staged copy)
-      jetpack.write(path.join(targetDir, '.nvmrc'), 'v99/*');
-      const pinned = resolveTargetNode(targetDir);
-      assert.strictEqual(pinned.major, 99);
-      assert.ok(pinned.binDir.includes('v99.0.1'));
-      assert.ok(nodeEnvFor(pinned).PATH.startsWith(pinned.binDir));
+    // current major → resolved but binDir null (no PATH override needed)
+    const currentMajor = process.versions.node.split('.')[0];
+    jetpack.write(path.join(targetDir, '.nvmrc'), `v${currentMajor}/*`);
+    const same = resolveTargetNode(targetDir, { env });
+    assert.strictEqual(same.binDir, null);
+    assert.strictEqual(same.major, Number(currentMajor));
+    assert.deepStrictEqual(nodeEnvFor(same, { env }), {});
 
-      // pinned major with no install → hard error naming nvm install
-      jetpack.write(path.join(targetDir, '.nvmrc'), 'v97/*');
-      const missing = resolveTargetNode(targetDir);
-      assert.match(missing.error, /nvm install 97/);
-    });
+    // pinned different major → resolved from the nvm install (the target root
+    // is the ONE .nvmrc home: src/dist pillar; dist/.nvmrc is a staged copy)
+    jetpack.write(path.join(targetDir, '.nvmrc'), 'v99/*');
+    const pinned = resolveTargetNode(targetDir, { env });
+    assert.strictEqual(pinned.major, 99);
+    assert.ok(pinned.binDir.includes('v99.0.1'));
+    assert.ok(nodeEnvFor(pinned, { env }).PATH.startsWith(pinned.binDir));
+
+    // pinned major with no install → hard error naming nvm install
+    jetpack.write(path.join(targetDir, '.nvmrc'), 'v97/*');
+    const missing = resolveTargetNode(targetDir, { env });
+    assert.match(missing.error, /nvm install 97/);
   });
 
   test('runCommand: spawns under the target\'s pinned Node (shim proves the PATH override)', async () => {
@@ -83,11 +82,9 @@ describe('node-version', () => {
     makeFakeNvm(base, 'v99.0.0', `#!/bin/sh\necho "shim" > "${marker}"\nexit 0\n`);
     jetpack.write(path.join(targetDir, '.nvmrc'), 'v99/*');
 
-    await withEnv({ NVM_DIR: base }, async () => {
-      const result = await runCommand('node', ['-v'], targetDir);
-      assert.strictEqual(result.success, true);
-      assert.strictEqual((jetpack.read(marker) || '').trim(), 'shim');
-    });
+    const result = await runCommand('node', ['-v'], targetDir, {}, { env: ownEnv({ NVM_DIR: base }) });
+    assert.strictEqual(result.success, true);
+    assert.strictEqual((jetpack.read(marker) || '').trim(), 'shim');
   });
 
   test('runCommand: pinned-but-missing major fails fast with the nvm install hint', async () => {
@@ -96,11 +93,9 @@ describe('node-version', () => {
     jetpack.dir(path.join(base, 'versions', 'node'));
     jetpack.write(path.join(targetDir, '.nvmrc'), 'v97/*');
 
-    await withEnv({ NVM_DIR: base }, async () => {
-      const result = await runCommand('node', ['-v'], targetDir);
-      assert.strictEqual(result.success, false);
-      assert.match(result.error, /nvm install 97/);
-    });
+    const result = await runCommand('node', ['-v'], targetDir, {}, { env: ownEnv({ NVM_DIR: base }) });
+    assert.strictEqual(result.success, false);
+    assert.match(result.error, /nvm install 97/);
   });
 
   test('runCommand: a command that rewrites .nvmrc and fails is retried once under the new Node', async () => {
@@ -114,10 +109,8 @@ describe('node-version', () => {
     makeFakeNvm(base, 'v98.0.0', `#!/bin/sh\necho "v98" >> "${marker}"\nexit 0\n`);
     jetpack.write(nvmrc, 'v99/*');
 
-    await withEnv({ NVM_DIR: base }, async () => {
-      const result = await runCommand('node', ['setup'], targetDir);
-      assert.strictEqual(result.success, true);
-      assert.deepStrictEqual((jetpack.read(marker) || '').trim().split('\n'), ['v99', 'v98']);
-    });
+    const result = await runCommand('node', ['setup'], targetDir, {}, { env: ownEnv({ NVM_DIR: base }) });
+    assert.strictEqual(result.success, true);
+    assert.deepStrictEqual((jetpack.read(marker) || '').trim().split('\n'), ['v99', 'v98']);
   });
 });

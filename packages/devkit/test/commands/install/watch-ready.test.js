@@ -1,33 +1,16 @@
 // Unit tests for the monorepo watch's readiness gate (src/local.js).
 //
-// The tracker is pure — lines in, verdict out — so it is fed the REAL lines
-// scripts/watch-all.js prints (copied from .temp/logs/watch-all.log). No watch
-// is ever spawned: the exit case drives a FAKE child through a stubbed
-// child_process.spawn (installed before src/local.js binds it), and the
-// timeout path belongs to a boot, not to a unit lane.
+// The tracker is pure (lines in, verdict out), so it is fed the REAL lines
+// scripts/watch-all.js prints (copied from .temp/logs/watch-all.log). The
+// monorepo's own watch is never started: the exit case runs a real `npm start`
+// in a scratch root, and the timeout path belongs to a boot, not to a unit lane.
 
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, writeTree, ownEnv } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const { setTimeout: delay } = require('node:timers/promises');
-const { EventEmitter } = require('node:events');
-const childProcess = require('node:child_process');
-
-// Before the require below: local.js destructures spawn at load time.
-const spawnedWatches = [];
-childProcess.spawn = () => {
-  const child = new EventEmitter();
-  child.stdout = new EventEmitter();
-  child.stderr = new EventEmitter();
-  child.stdout.setEncoding = () => {};
-  child.stderr.setEncoding = () => {};
-  child.pid = 4242;
-  child.kill = () => {};
-  spawnedWatches.push(child);
-  return child;
-};
 
 const local = require('../../../src/local');
 
@@ -38,10 +21,9 @@ const SHARED_ROSTER = 'Watching 6 shared packages (change → re-prepare all): d
 const readyLine = (name) => `[${name.padEnd(9)}] [17:47:26] 'prepare-package': Ready for changes!`;
 
 // ─── The ALREADY-RUNNING watch's gate ─────────────────────────────────
-// A boot that reuses a running watch has no child stdout, so the same tracker
-// is fed the watch's tee'd log. Everything below is files on disk: no watch is
-// started, nothing is signalled, and no pid but this test process' own is ever
-// probed (signal 0 delivers nothing).
+// A boot that reuses a running watch has no child stdout, so the same tracker is fed
+// the watch's tee'd log. Everything below is files on disk: no watch is started and
+// nothing is signalled (a probe's signal 0 delivers nothing).
 
 /** A temp monorepo root, optionally carrying the log a running watch tees. */
 function stageWatchRoot(log) {
@@ -260,21 +242,16 @@ describe('watch-ready', () => {
   });
 
   test('a watch child that exits before reporting settles the wait at once', async () => {
-    const scratch = mkTmp('omega-watch-ready-');
-    const exitHooksBefore = process.listeners('exit');
-    try {
-      const watch = local.startMonorepoWatch({ monorepoRoot: scratch });
-      const child = spawnedWatches[spawnedWatches.length - 1];
+    // Not one ready line printed: a watch that loses the lock race says so and
+    // exits 0. The boot must not park on the 120s timeout.
+    const root = writeTree({
+      'package.json': JSON.stringify({ name: 'fixture-monorepo', private: true, scripts: { start: 'node start.js' } }),
+      'start.js': 'console.log("Watch already running: nothing to do");\n',
+    }, 'omega-watch-ready-');
 
-      // Not one ready line printed — a watch that loses the lock race says
-      // "nothing to do" and exits. The boot must not park on the 120s timeout.
-      child.emit('exit', 0, null);
+    const watch = local.startMonorepoWatch({ monorepoRoot: root, env: ownEnv() });
 
-      await watch.ready;
-    } finally {
-      process.listeners('exit')
-        .filter((hook) => !exitHooksBefore.includes(hook))
-        .forEach((hook) => process.removeListener('exit', hook));
-    }
+    assert.strictEqual(watch.alreadyRunning, false, 'the watch was started');
+    assert.strictEqual(await watch.ready, 'exit');
   });
 });

@@ -8,7 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('node:assert/strict');
-const { describe, test, steps, mkTmp, withEnv } = require('@omega.js/desktop/test');
+const { describe, test, steps, mkTmp, ownEnv } = require('@omega.js/desktop/test');
 
 const notarizeHook = require(path.join(__dirname, '..', '..', '..', 'dist', 'hooks', 'notarize.js'));
 const { isDeveloperIdSigned, readCodesign } = notarizeHook;
@@ -138,22 +138,22 @@ describe('notarize: only a Developer ID signed app is submitted, and the staple 
 
   // ── The hook's own refusals ─────────────────────────────────────────────
   // Each one THROWS: a warn-and-return here ships an unsigned app.
-  test('a mac build with no APPLE_* credentials THROWS instead of skipping', step(() => withEnv(['APPLE_API_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER'], async () => {
-    await assert.rejects(async () => notarizeHook({ electronPlatformName: 'darwin', appOutDir: '/tmp' }), { message: /APPLE_API_KEY/ });
+  test('a mac build with no APPLE_* credentials THROWS instead of skipping', step(async () => {
+    const env = ownEnv(['APPLE_API_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER']);
+    await assert.rejects(async () => notarizeHook({ electronPlatformName: 'darwin', appOutDir: '/tmp' }, { env }), { message: /APPLE_API_KEY/ });
     // A non-mac leg is still the ONE legitimate skip
-    assert.strictEqual(await notarizeHook({ electronPlatformName: 'win32', appOutDir: '/tmp' }), undefined);
-  })));
+    assert.strictEqual(await notarizeHook({ electronPlatformName: 'win32', appOutDir: '/tmp' }, { env }), undefined);
+  }));
 
   test('an ad-hoc signed .app THROWS instead of publishing unnotarized', step(async () => {
     const keyFile = path.join(mkTmp('desktop-notarize-'), 'AuthKey_NOTARIZE_TEST.p8');
     fs.writeFileSync(keyFile, 'fixture-key');
 
-    await withEnv({ APPLE_API_KEY: keyFile, APPLE_API_KEY_ID: 'TESTKEYID1', APPLE_API_ISSUER: 'issuer-uuid' }, async () => {
-      const { run } = fakeTools({ 'codesign -dv': ADHOC });
-      await assert.rejects(async () => notarizeHook(
-        { electronPlatformName: 'darwin', appOutDir: '/tmp', packager: { appInfo: { productFilename: 'App' } } },
-        { run },
-      ), { message: /is NOT Developer ID signed/ });
-    });
+    const env = ownEnv({ APPLE_API_KEY: keyFile, APPLE_API_KEY_ID: 'TESTKEYID1', APPLE_API_ISSUER: 'issuer-uuid' });
+    const { run } = fakeTools({ 'codesign -dv': ADHOC });
+    await assert.rejects(async () => notarizeHook(
+      { electronPlatformName: 'darwin', appOutDir: '/tmp', packager: { appInfo: { productFilename: 'App' } } },
+      { run, env },
+    ), { message: /is NOT Developer ID signed/ });
   }));
 });

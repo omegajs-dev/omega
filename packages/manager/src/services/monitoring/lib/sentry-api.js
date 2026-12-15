@@ -12,7 +12,8 @@ const SENTRY_API_BASE = 'https://sentry.io/api/0';
 
 class SentryAPI {
   constructor(options = {}) {
-    this.authToken = options.authToken || process.env.SENTRY_AUTH_TOKEN;
+    const { env = process.env } = options;
+    this.authToken = options.authToken || env.SENTRY_AUTH_TOKEN;
     this.apiBase = SENTRY_API_BASE;
   }
 

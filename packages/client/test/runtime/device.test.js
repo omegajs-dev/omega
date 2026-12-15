@@ -1,140 +1,85 @@
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
-require('../lib/setup.js');
-const { getOmega, TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('../lib/helpers.js');
+const { describe, test, clientPage, PAGE_CONFIG } = require('../lib/door.js');
 
-const beforeEachHook = clearStorage;
-
-// An empty localStorage for the case <t> runs (device.js reads the bare
-// identifier), put back as it was when the case ends.
-function freshLocalStorage(t) {
-  const store = {};
-  t.mock.property(global, 'localStorage', {
-    getItem: (key) => (key in store ? store[key] : null),
-    setItem: (key, value) => { store[key] = String(value); },
-    removeItem: (key) => { delete store[key]; },
-    clear: () => { Object.keys(store).forEach((key) => delete store[key]); },
-  });
+// What the stored entry holds once the client boots over <stored> left by an earlier visit.
+async function bootOver(stored) {
+  const { call } = await clientPage();
+  return call(async ({ omega }, entry, config) => {
+    localStorage.setItem('omega_device', JSON.stringify(entry));
+    await omega.initialize(config);
+    return JSON.parse(localStorage.getItem('omega_device'));
+  }, stored, PAGE_CONFIG);
 }
 
 describe('device', () => {
-  before(() => createOmega());
-  after(() => disposeOmega());
+  test('Device Module > should expose expected methods', async () => {
+    const { call } = await clientPage({ config: PAGE_CONFIG });
+    const names = ['getUsageDuration', 'getSessionDuration', 'getInstalledDate', 'getSessionCount', 'getBindingData', 'reset'];
+    assert.deepStrictEqual(await call(({ omega }, asked) => asked.filter((name) => typeof omega.device[name] !== 'function'), names), []);
+  });
 
-  {
-    let beforeHookRun;
-    const beforeHook = () => (beforeHookRun ||= Promise.resolve().then(() => (async () => {
-      await getOmega().initialize(TEST_CONFIG);
-    })()));
+  test('Device Module > should return positive usage duration', async () => {
+    const { call } = await clientPage({ config: PAGE_CONFIG });
+    assert.ok(await call(({ omega }) => omega.device.getUsageDuration('milliseconds')) >= 0);
+  });
 
-    test('Device Module > should expose expected methods', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      const device = getOmega().device;
-      assert.strictEqual(typeof device.getUsageDuration, 'function');
-      assert.strictEqual(typeof device.getSessionDuration, 'function');
-      assert.strictEqual(typeof device.getInstalledDate, 'function');
-      assert.strictEqual(typeof device.getSessionCount, 'function');
-      assert.strictEqual(typeof device.getBindingData, 'function');
-      assert.strictEqual(typeof device.reset, 'function');
+  test('Device Module > should return duration in different units', async () => {
+    const { call } = await clientPage({ config: PAGE_CONFIG });
+    const { ms, sec } = await call(({ omega }) => ({
+      ms: omega.device.getUsageDuration('milliseconds'),
+      sec: omega.device.getUsageDuration('seconds'),
+    }));
+    assert.ok(ms >= sec);
+  });
+
+  test('Device Module > should return session count >= 1', async () => {
+    const { call } = await clientPage({ config: PAGE_CONFIG });
+    assert.ok(await call(({ omega }) => omega.device.getSessionCount()) >= 1);
+  });
+
+  test('Device Module > should return installed date as Date object', async () => {
+    const { call } = await clientPage({ config: PAGE_CONFIG });
+    const { isDate, time, installed } = await call(({ omega }) => {
+      const date = omega.device.getInstalledDate();
+      return { isDate: date instanceof Date, time: date.getTime(), installed: omega.device.data.installed };
     });
+    assert.strictEqual(isDate, true);
+    assert.strictEqual(time, installed);
+  });
 
-    test('Device Module > should return positive usage duration', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      const ms = getOmega().device.getUsageDuration('milliseconds');
-      assert.ok(ms >= 0);
+  test('Device Module > should return binding data with expected structure', async () => {
+    const { call } = await clientPage({ config: PAGE_CONFIG });
+    const data = await call(({ omega }) => omega.device.getBindingData());
+    assert.strictEqual(typeof data.installed, 'number');
+    assert.strictEqual(typeof data.session.count, 'number');
+    assert.strictEqual(typeof data.duration.total.seconds, 'number');
+    assert.strictEqual(typeof data.duration.session.seconds, 'number');
+    assert.strictEqual(typeof data.version.isNew, 'boolean');
+  });
+
+  test('Device Module > should reset usage data', async () => {
+    const { call } = await clientPage({ config: PAGE_CONFIG });
+    const reset = await call(async ({ omega }) => {
+      await omega.device.reset();
+      return { sessions: omega.device.getSessionCount(), isNew: omega.device.isNewVersion };
     });
+    assert.deepStrictEqual(reset, { sessions: 1, isNew: false });
+  });
 
-    test('Device Module > should return duration in different units', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      const ms = getOmega().device.getUsageDuration('milliseconds');
-      const sec = getOmega().device.getUsageDuration('seconds');
-      assert.ok(ms >= sec);
-    });
+  // Raw JSON.parse output is unvalidated external state: an entry with a stale
+  // lastActive and NO session key must not break initialize().
+  test('Device Module: malformed stored data > should survive a stored entry missing the session branch', async () => {
+    const data = await bootOver({ installed: 1, lastActive: 1 });
+    // installed: 1 proves the stored entry was actually read (a fresh
+    // first-time payload would stamp installed with the current time)
+    assert.strictEqual(data.installed, 1);
+    assert.strictEqual(data.session.count, 1);
+    assert.strictEqual(typeof data.session.started, 'number');
+  });
 
-    test('Device Module > should return session count >= 1', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      assert.ok(getOmega().device.getSessionCount() >= 1);
-    });
-
-    test('Device Module > should return installed date as Date object', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      const date = getOmega().device.getInstalledDate();
-      assert.ok(date instanceof Date);
-    });
-
-    test('Device Module > should return binding data with expected structure', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      const data = getOmega().device.getBindingData();
-      assert.strictEqual(typeof data.installed, 'number');
-      assert.strictEqual(typeof data.session.count, 'number');
-      assert.strictEqual(typeof data.duration.total.seconds, 'number');
-      assert.strictEqual(typeof data.duration.session.seconds, 'number');
-      assert.strictEqual(typeof data.version.isNew, 'boolean');
-    });
-
-    test('Device Module > should reset usage data', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      const device = getOmega().device;
-      await device.reset();
-      assert.strictEqual(device.getSessionCount(), 1);
-      assert.strictEqual(device.isNewVersion, false);
-    });
-  }
-
-  {
-    let beforeHook2Run;
-    const beforeHook2 = () => (beforeHook2Run ||= Promise.resolve().then(() => (async () => {
-      await getOmega().initialize(TEST_CONFIG);
-    })()));
-
-    test('Device Module: malformed stored data > should survive a stored entry missing the session branch', async (t) => {
-      await beforeHook2();
-      await beforeEachHook();
-      freshLocalStorage(t);
-      // Raw JSON.parse output is unvalidated external state — an entry with a
-      // stale lastActive and NO session key must not break initialize().
-      global.localStorage.setItem('omega_device', JSON.stringify({
-        installed: 1,
-        lastActive: 1,
-      }));
-
-      const DeviceModule = (await import('../../src/modules/device.js')).default;
-      const device = new DeviceModule(getOmega());
-      const data = await device.initialize();
-
-      // installed: 1 proves the stored entry was actually read (a fresh
-      // first-time payload would stamp installed with the current time)
-      assert.strictEqual(data.installed, 1);
-      assert.strictEqual(data.session.count, 1);
-      assert.strictEqual(typeof data.session.started, 'number');
-    });
-  }
-
-  {
-    let beforeHook3Run;
-    const beforeHook3 = () => (beforeHook3Run ||= Promise.resolve().then(() => (async () => {
-      await getOmega().initialize(TEST_CONFIG);
-    })()));
-
-    test('Device Module: primitive stored data > should treat a stored primitive as first-time data, not break boot', async (t) => {
-      await beforeHook3();
-      await beforeEachHook();
-      freshLocalStorage(t);
-      global.localStorage.setItem('omega_device', JSON.stringify(5));
-
-      const DeviceModule = (await import('../../src/modules/device.js')).default;
-      const device = new DeviceModule(getOmega());
-      const data = await device.initialize();
-
-      assert.strictEqual(data.session.count, 1);
-      assert.strictEqual(typeof data.installed, 'number');
-    });
-  }
+  test('Device Module: primitive stored data > should treat a stored primitive as first-time data, not break boot', async () => {
+    const data = await bootOver(5);
+    assert.strictEqual(data.session.count, 1);
+    assert.strictEqual(typeof data.installed, 'number');
+  });
 });

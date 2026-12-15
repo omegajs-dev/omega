@@ -22,22 +22,24 @@ const { listToolsOnce } = require('./lib/oneshot.js');
  * Spawn an upstream once, read its tool list, and cache it to the overlay.
  *
  * @param {string} name - Upstream name
- * @param {object} layers - `{ bundledDir, overlayDir }`
+ * @param {object} [options] - `{ bundledDir, overlayDir }`, and `env`, the environment the
+ *   upstream's placeholders are filled from and its child starts in (default: process.env)
  * @returns {Promise<number>} How many tools were cached
  */
-async function fetchAndCacheSchema(name, layers) {
-  const upstream = registry.loadUpstream(name, layers);
+async function fetchAndCacheSchema(name, options = {}) {
+  const { env = process.env } = options;
+  const upstream = registry.loadUpstream(name, options);
   if (!upstream) throw new Error(`Server "${name}" not found`);
   if (!upstream.command) throw new Error(`Server "${name}" has no command`);
 
-  const spawn = resolveSpawn(upstream);
+  const spawn = resolveSpawn(upstream, {}, { env });
   const tools = await listToolsOnce({
     command: spawn.command,
     args: spawn.args,
-    env: { ...process.env, ...spawn.env },
+    env: { ...env, ...spawn.env },
   });
 
-  registry.patchOverlayEntry(name, { tools }, layers);
+  registry.patchOverlayEntry(name, { tools }, options);
   return tools.length;
 }
 
@@ -87,11 +89,11 @@ Examples:
  * Run one CLI invocation.
  *
  * @param {string[]} argv - Arguments after the bin name
- * @param {object} [options] - `{ bundledDir, overlayDir, out, err }` (tests inject all four)
+ * @param {object} [options] - `{ bundledDir, overlayDir, out, err }` (tests inject all four), and `env`, as fetchAndCacheSchema takes it
  * @returns {Promise<number>} Process exit code
  */
 async function run(argv, options = {}) {
-  const layers = registry.layers(options);
+  const layers = { ...registry.layers(options), env: options.env };
   const out = options.out || ((line) => console.log(line));
   const err = options.err || ((line) => console.error(line));
 

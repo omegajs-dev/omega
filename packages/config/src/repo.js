@@ -89,15 +89,9 @@ function sourceRepo(config) {
 }
 
 /**
- * Whether the repo a brand's `origin` names IS the source repo its config
- * derives ([#934](https://github.com/Omega-JS-Stack/omega/issues/934)): the ONE
- * comparison, and the ONE wording of its answer, for every reader that holds
- * the two side by side. The boot prelude states it in one line; the manage walk
- * and the deploy, which act ON the derived repo, refuse with it.
- *
- * The WHOLE slug is compared, case-insensitively (GitHub's own comparison), so
- * a rename drifts as surely as a transfer: an owner-only compare let a renamed
- * repo through while every reader kept deriving the old name.
+ * Whether the repo a brand's `origin` names IS the source repo its config derives: the ONE
+ * comparison and the ONE wording of its answer. The WHOLE slug is compared,
+ * case-insensitively like GitHub, so a rename drifts as surely as a transfer.
  *
  * @param {string} originSlug - The origin's `Owner/name`.
  * @param {object} config - Composed omega config.
@@ -136,17 +130,10 @@ function repoMissing(role) {
 }
 
 /**
- * The brand's ONE public releases repo: `<brand.id>-releases` under the same
- * owner, ALWAYS public, because the desktop updater polls it with no token
- * ([#620](https://github.com/Omega-JS-Stack/omega/issues/620),
- * [#799](https://github.com/Omega-JS-Stack/omega/issues/799)).
- *
- * It is the release channel for EVERY target's built artifacts (desktop
- * installers and the extension's zips alike, tagged per target) and the one
- * home of that address: the site's download links, @omega.js/desktop's
- * electron-builder publish block and its finalize-release upload all read it
- * here, so the feed a shipped app polls can never disagree with the URL a
- * download button carries.
+ * The brand's ONE public releases repo: `<brand.id>-releases` under the same owner, for
+ * EVERY target's built artifacts. ALWAYS public, because the desktop updater polls it with
+ * no token. The site's links and desktop's publish both read it here, so the feed a
+ * shipped app polls can never disagree with the URL a download button carries.
  *
  * @param {object} config - Composed omega config.
  * @returns {{ owner: string, name: string, slug: string }|null} Null when the config names no owner or no brand id.
@@ -190,13 +177,9 @@ function hostingProvider(config, name) {
 }
 
 /**
- * A web target's own repo: `<brand.id>-<target name>` under the brand's owner,
- * holding the BUILT site only (one force-orphan commit on `gh-pages`, served
- * by Pages at the target's url). The source monorepo stays private in a free
- * org this way, which is what a shared `gh-pages` branch on it made impossible.
- *
- * Only the target's NAME distinguishes it, per the `<brand.id>-<role>` rule, so
- * a second web target named `community` publishes to `<brand.id>-community`.
+ * A web target's own repo: `<brand.id>-<target name>` under the brand's owner, holding the
+ * BUILT site only (one force-orphan commit on `gh-pages`). A separate repo lets the source
+ * monorepo stay private in a free org.
  *
  * @param {object} config - Composed omega config carrying `targets`.
  * @param {string} name - The web target's name.
@@ -216,17 +199,11 @@ function websiteRepo(config, name) {
 }
 
 /**
- * The GitHub Pages custom domain a web target serves at: the bare host of its
- * `targetUrl`. The ONE derivation of it, asked by the manage walk (which sets
- * the domain on the repo) and by the web deploy (which writes the CNAME file
- * the push publishes) alike, so the two can never claim different domains for
- * one site.
+ * The GitHub Pages custom domain a web target serves at: the bare host of its `targetUrl`,
+ * the ONE derivation the manage walk and the web deploy's CNAME both read.
  *
- * A `*.github.io` host is NOT a custom domain
- * ([#366](https://github.com/Omega-JS-Stack/omega/issues/366)): a project
- * site's url names its PAGES address, and reading that as a domain would have
- * the deploy claim `<owner>.github.io` in a CNAME and mount the build at `/`,
- * where every asset 404s.
+ * A `*.github.io` host is NOT a custom domain: reading it as one would have the deploy
+ * claim `<owner>.github.io` in a CNAME and mount the build at `/`, where every asset 404s.
  *
  * @param {object} config - Composed omega config carrying `brand` and `targets`.
  * @param {string} name - The web target's name.
@@ -293,11 +270,9 @@ function brandVisibility(brandRoot) {
   try {
     contents = fs.readFileSync(path.join(brandRoot, 'package.json'), 'utf8');
   } catch (e) {
-    // A brand with no manifest at all is private like any other: the default is
-    // the safe half of the question, and the walk never guesses public. Any
-    // OTHER read failure (a permission error, a directory in its place) is this
-    // machine being broken, and answering 'private' for it would hide the break
-    // behind a plausible answer.
+    // A brand with no manifest at all is private like any other: the walk never guesses
+    // public. Any OTHER read failure (a permission error, a directory in its place) is this
+    // machine being broken, and answering 'private' would hide that.
     if (e.code === 'ENOENT') return 'private';
     throw e;
   }

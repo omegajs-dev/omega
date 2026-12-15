@@ -81,7 +81,7 @@ describe('platforms', () => {
     assert.deepStrictEqual(missing, [], 'a format cannot require a key the env schema does not declare');
   });
 
-  test('every listing id a format needs is a DECLARED config path, never an env key', () => {
+  test('every listing value a format needs is a DECLARED config path, never an env key', () => {
     const paths = new Set([...SHARED_SCHEMA, ...Object.values(TARGET_SCHEMAS).flat()].map((rule) => rule.path));
     const missing = [];
 
@@ -96,14 +96,14 @@ describe('platforms', () => {
     }
 
     assert.deepStrictEqual(missing, []);
-    assert.deepStrictEqual(FORMATS.extension.chrome.store.listing, ['listings.chrome.id']);
+    // Chrome's store API addresses an item under the account that owns it
+    assert.deepStrictEqual(FORMATS.extension.chrome.store.listing, ['listings.chrome.id', 'listings.chrome.publisher']);
     assert.deepStrictEqual(FORMATS.extension.edge.store.listing, ['listings.edge.id']);
     assert.deepStrictEqual(FORMATS.desktop.mac.dmg.listing, []);
 
     // `listing` is what a store needs BEFORE it can accept an upload, so firefox
-    // declares none: AMO takes the manifest's gecko id and the first publish
-    // writes the id back. An empty list is what keeps the walk from ever
-    // asking a human for a value nothing but a publish can produce.
+    // declares none: AMO takes the manifest's gecko id, which the local scaffold
+    // pins into config. An empty list keeps the walk from asking a human for it.
     assert.deepStrictEqual(FORMATS.extension.firefox.store.listing, []);
   });
 

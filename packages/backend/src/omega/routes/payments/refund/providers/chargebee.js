@@ -6,11 +6,9 @@
  * - Full refund if the last payment was ≤7 days ago
  * - Prorated refund (based on days remaining in billing period) if >7 days ago
  *
- * Chargebee refunds are issued on invoices via POST /invoices/{id}/refund.
- * After refunding, the subscription is cancelled immediately.
- *
  * A one-time purchase is its own non-recurring invoice, refunded in full.
  */
+const { instanceEnv } = require('../../../../libraries/env.js');
 const { FULL_REFUND_DAYS } = require('../../../../libraries/payment/refund-policy.js');
 
 module.exports = {
@@ -26,15 +24,16 @@ module.exports = {
    */
   async processRefund({ resourceId, uid, ctx }) {
     const ChargebeeLib = require('../../../../libraries/payment/providers/chargebee.js');
-    ChargebeeLib.init();
+    const env = instanceEnv(ctx.omega);
 
     // 1. Retrieve subscription
-    const subResult = await ChargebeeLib.request(`/subscriptions/${resourceId}`);
+    const subResult = await ChargebeeLib.request(`/subscriptions/${resourceId}`, { env });
     const sub = subResult.subscription;
 
     // 2. Find the latest paid invoice for this subscription
     const invoiceResult = await ChargebeeLib.request(
       `/invoices?subscription_id[is]=${encodeURIComponent(resourceId)}&status[is]=paid&sort_by[desc]=date&limit=1`,
+      { env },
     );
 
     const invoices = invoiceResult.list || [];
@@ -77,6 +76,7 @@ module.exports = {
 
     // 4. Issue refund on the invoice
     await ChargebeeLib.request(`/invoices/${invoice.id}/refund`, {
+      env,
       method: 'POST',
       body: { refund_amount: refundAmountCents },
     });
@@ -88,6 +88,7 @@ module.exports = {
     // 5. Cancel subscription immediately (if not already cancelled)
     if (sub.status !== 'cancelled') {
       await ChargebeeLib.request(`/subscriptions/${resourceId}/cancel_for_items`, {
+        env,
         method: 'POST',
         body: { cancel_option: 'immediately' },
       });
@@ -104,12 +105,8 @@ module.exports = {
   /**
    * Process a refund for a Chargebee ONE-TIME purchase
    *
-   * A one-time purchase is a non-recurring INVOICE, and Chargebee issues refunds
-   * on invoices — the same call the subscription path makes, against the order's
-   * own invoice. Always FULL: a one-time purchase buys no billing period, so
-   * there is nothing to prorate over
-   * ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
-   *
+   * The order's own invoice is refunded, always in FULL: a one-time purchase buys no
+   * billing period, so there is nothing to prorate over.
    * @param {object} options
    * @param {string} options.resourceId - Chargebee invoice ID
    * @param {string} options.uid - User's UID (for logging)
@@ -119,9 +116,9 @@ module.exports = {
    */
   async processOneTimeRefund({ resourceId, uid, order, ctx }) {
     const ChargebeeLib = require('../../../../libraries/payment/providers/chargebee.js');
-    ChargebeeLib.init();
+    const env = instanceEnv(ctx.omega);
 
-    const invoiceResult = await ChargebeeLib.request(`/invoices/${resourceId}`);
+    const invoiceResult = await ChargebeeLib.request(`/invoices/${resourceId}`, { env });
     const invoice = invoiceResult.invoice;
     const amountCents = invoice?.amount_paid || 0;
 
@@ -130,6 +127,7 @@ module.exports = {
     }
 
     await ChargebeeLib.request(`/invoices/${resourceId}/refund`, {
+      env,
       method: 'POST',
       body: { refund_amount: amountCents },
     });

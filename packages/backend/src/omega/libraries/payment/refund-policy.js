@@ -1,18 +1,10 @@
 /**
- * Refund policy — the ONE home of the brand's refund window.
+ * Refund policy: the ONE home of the brand's refund window.
  *
- * Every refund provider answers the same question ("is this payment recent
- * enough for a full refund, or is it prorated by days remaining?") and the
- * answer must be identical across Stripe, PayPal, and Chargebee: a user who
- * paid the same day must not get a different outcome because of which button
- * they checked out with. Three private copies of the number would drift; this
- * is the single definition all three import ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
- *
- * It is also where a ONE-TIME order's refundability is decided, for the same
- * reason: the refund route enforces it, and the account page's orders list has
- * to offer the button on exactly the orders that route would accept. Two
- * spellings of "refundable" would eventually offer a button that 400s
- * ([#672](https://github.com/Omega-JS-Stack/omega/issues/672)).
+ * Every refund provider imports it, so a refund never depends on which button the
+ * customer paid with. It also decides whether a ONE-TIME order is refundable: the
+ * refund route enforces that answer and the account page's orders list shows its
+ * button by it, so the page never offers a refund the route would refuse.
  */
 
 const registry = require('./providers/index.js');
@@ -60,12 +52,9 @@ function oneTimeRefundRefusal(order) {
     return { reason: 'already-refunded', message: 'This purchase has already been refunded' };
   }
 
-  // Nothing was captured, so there is nothing to reverse. Every provider
-  // normalizes a successful purchase to 'completed' and passes its own word
-  // through otherwise (stripe.js:485, paypal.js:326, chargebee.js:416-423), so an
-  // abandoned checkout keeps its provider and its resourceId and passed every
-  // other refusal — the orders list offered a refund button on a Failed pill, and
-  // pressing it asked the provider to refund a charge that never happened
+  // Nothing was captured, so there is nothing to reverse. Every provider library
+  // writes 'completed' for a successful purchase, and a failed checkout still has a
+  // provider and a resourceId, so no other refusal here would catch it
   if (order.unified?.status !== 'completed') {
     return { reason: 'not-completed', message: 'That purchase has not completed' };
   }

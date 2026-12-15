@@ -1,20 +1,10 @@
 /**
- * The steps a connection is made of, and the ONE context every one of them is
- * called with ([#793](https://github.com/Omega-JS-Stack/omega/issues/793)).
+ * The steps a connection is made of, and the ONE context every one of them is called
+ * with: docs/backend/connections.md § The context every step is called with.
  *
- * A provider module declares data (`urls`, `scope`, `params`, `pkce`) and, for
- * anything the data cannot say, a function. Every function — the provider's own
- * or the default below — is called as a METHOD on the module (`this.urls.*`
- * keeps working) and receives the same object:
- *
- *   { provider, providerName, omega, ctx, uid, clientId, clientSecret,
- *     redirectUri, scope, state, pkce, code, token, fetch }
- *
- * `pkce` is `{ verifier, challenge }` when the provider declares `pkce: 'S256'`
- * and null otherwise; `code` is the authorization code (exchange); `token` is
- * the exchange RESPONSE for `identity` and the STORED record for `refresh`,
- * `revoke` and `status`. `fetch` is the lane's HTTP call, handed in so a step
- * has ONE seam.
+ * `token` is the exchange RESPONSE for `identity` and the STORED record for `refresh`,
+ * `revoke` and `status`. Every step, the provider's own or the default, is called as a
+ * METHOD on the module, so `this.urls.*` works.
  *
  * One concern, one file: nothing here reads the environment or loads a module.
  */
@@ -22,12 +12,9 @@
 const fetch = require('wonderful-fetch');
 const { arrayify } = require('node-powertools');
 
-// How long the REFRESH step may spend at the provider
-// ([#783](https://github.com/Omega-JS-Stack/omega/issues/783)). It is shorter
-// than the exchange's 60s on purpose: a refresh runs while holding the lease in
-// `_lease.js`, and a call that outlived the lease would let a second caller
-// reclaim it and spend the same one-time refresh token. That file asserts the
-// relationship at load, reading THIS constant, so the two can never drift.
+// How long the REFRESH step may spend at the provider. Shorter than the exchange's 60s
+// on purpose: a refresh holds the lease in `_lease.js`, and a call that outlived it would
+// let a second caller spend the same one-time refresh token. That file asserts this at load.
 const REFRESH_TIMEOUT_MS = 20000;
 
 // What the default `revoke` answers for a provider that declares no
@@ -118,13 +105,9 @@ function defaultExchange(context) {
 
   const body = {
     client_id: clientId,
-    // A PUBLIC client has no secret to send
-    // ([#785](https://github.com/Omega-JS-Stack/omega/issues/785)): Twitch (and
-    // any OAuth 2.1 provider) registers one, the brand holds an id alone, and an
-    // EMPTY `client_secret` is not the same request as no `client_secret` — the
-    // token endpoint reads the field as a wrong secret and refuses the grant.
-    // The key is omitted when the `CONNECTIONS_<PROVIDER>_CLIENT_SECRET` key is
-    // unset or empty; a confidential client's body is unchanged, field for field.
+    // A PUBLIC client (Twitch registers one) has no secret, and the key is omitted rather
+    // than sent empty: a token endpoint reads an empty `client_secret` as a wrong one and
+    // refuses the grant
     ...(clientSecret ? { client_secret: clientSecret } : {}),
     grant_type: 'authorization_code',
     redirect_uri: redirectUri,

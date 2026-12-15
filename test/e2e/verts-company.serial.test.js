@@ -3,25 +3,27 @@
  * sequencing 6), offline on local emulators. The OMEGA Playground backend boots
  * (`mgr emulator --no-seed`) and seeds a small `verts` inventory; raw fetches prove
  * the HTML unit, contextual scoring, no-fill, the redirect and whitelist scoping.
- * Then the consumer side is REAL code: The Daily Build's composed config feeds a
- * real @omega.js/client, whose resolveSource() + VertUnit.buildServeUrl() build
- * the URL that is fetched against the playground emulator, the production
- * derivation (company.url to api.<host>) asserted as URL math alongside.
- * A CI run or OMEGA_SKIP_E2E=1 skips it (e2eSkipReason).
+ * Then the consumer side is REAL code: The Daily Build's composed config boots a
+ * real @omega.js/client in a Chrome page, whose house unit frames what the
+ * playground emulator serves, the production derivation (company.url to
+ * api.<host>) asserted as URL math alongside.
+ * A CI run or OMEGA_SKIP_E2E=1 skips it (e2eSkipReason), and no Chrome the page cases.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, steps } = require('@omega.js/devkit/test');
-const { e2eSkipReason, E2E_CASE_TIMEOUT } = require('@omega.js/devkit/test/e2e-harness');
 const path = require('path');
 const { createRequire } = require('module');
-const { pathToFileURL } = require('url');
+const { e2eSkipReason, E2E_CASE_TIMEOUT } = require('@omega.js/devkit/test/e2e-harness');
 const { composeTargetConfig } = require('@omega.js/config');
+const {
+  describe, test, after, steps, applyEnv, casePage, PAGE_CONFIG,
+} = require('../../packages/client/test/lib/door.js');
 
-const { startPlaygroundEmulator, stopPlaygroundEmulator, playgroundProjectId, PLAYGROUND_BACKEND } = require('./_emulator');
+const {
+  startPlaygroundEmulator, stopPlaygroundEmulator, playgroundProjectId, PLAYGROUND_BACKEND, EMULATOR_CASE_TIMEOUT,
+} = require('./_emulator');
 
 const ROOT = path.join(__dirname, '..', '..');
 const NEWSFLASH_WEBSITE = path.join(ROOT, 'brands', 'newsflash-brand', 'targets', 'web');
-const CLIENT_SRC = path.join(ROOT, 'packages', 'client', 'src');
 const LOG_DIR = path.join(ROOT, '.temp', 'verts-e2e');
 
 // The consumer's dev host: The Daily Build's pinned side-by-side port
@@ -79,8 +81,28 @@ describe('verts company-mode e2e (OMEGA Playground serves, The Daily Build consu
   const state = {};
   const step = steps();
   // Each case is one step of the proof: a failed one skips the rest.
-  const proof = (name, fn) => test(name, { timeout: E2E_CASE_TIMEOUT }, step(fn));
+  const proof = (name, fn, timeout = E2E_CASE_TIMEOUT) => test(name, { timeout }, step(fn));
   const base = () => `http://127.0.0.1:${state.ports.hosting}`;
+
+  // The Daily Build's dev page at its pinned port, the parent's port map handed
+  // it the way the devkit harness does.
+  async function consumerPage(routes = {}) {
+    const { ports, composed } = state;
+    const opened = await casePage({ url: `http://${CONSUMER_HOST}/`, html: '<div id="slot"></div>', routes });
+    await opened.load();
+    await opened.call(async ({ omega }, config, hosting) => {
+      window.__OMEGA_DEV_PORTS__ = { hosting };
+      await omega.initialize(config);
+    }, {
+      ...PAGE_CONFIG,
+      runtime: 'web',
+      environment: 'development',
+      brand: composed.brand,
+      advertising: composed.advertising,
+      company: composed.company,
+    }, ports.hosting);
+    return opened;
+  }
 
   after(async () => {
     await stopPlaygroundEmulator(state.emulator);
@@ -92,12 +114,12 @@ describe('verts company-mode e2e (OMEGA Playground serves, The Daily Build consu
     state.emulator = child;
     state.ports = ports;
     console.log(`    hosting :${ports.hosting}, firestore :${ports.firestore}`);
-  });
+  }, EMULATOR_CASE_TIMEOUT);
 
   proof('verts inventory seeds into the emulator Firestore', async () => {
     // firebase-admin from the backend app's own resolution, pointed at the
     // emulator (host env): no credentials, nothing cloud.
-    process.env.FIRESTORE_EMULATOR_HOST = `127.0.0.1:${state.ports.firestore}`;
+    applyEnv({ FIRESTORE_EMULATOR_HOST: `127.0.0.1:${state.ports.firestore}` });
     const backendRequire = createRequire(path.join(PLAYGROUND_BACKEND, 'package.json'));
     const projectId = playgroundProjectId();
 
@@ -196,68 +218,53 @@ describe('verts company-mode e2e (OMEGA Playground serves, The Daily Build consu
 
   proof('real @omega.js/client resolves the company source to the parent stack', async () => {
     const { ports, composed } = state;
-    // Browser globals exactly as the client test suite provides them, then
-    // the consumer's own dev identity: The Daily Build's pinned site port
-    // and the resolved parent port map (the devkit harness channel).
-    require(path.join(ROOT, 'packages', 'client', 'test', 'lib', 'setup.js'));
-    global.window.location = {
-      href: `http://${CONSUMER_HOST}/`,
-      search: '',
-      origin: `http://${CONSUMER_HOST}`,
-      host: CONSUMER_HOST,
-    };
-    global.window.__OMEGA_DEV_PORTS__ = { hosting: ports.hosting };
+    const { call } = await consumerPage();
 
-    const { Omega } = await import(pathToFileURL(path.join(CLIENT_SRC, 'index.js')).href);
-    const omega = new Omega();
-    state.omega = omega;
-
-    await omega.initialize({
-      runtime: 'web',
-      environment: 'development',
-      brand: composed.brand,
-      advertising: composed.advertising,
-      company: composed.company,
-      firebase: { app: { enabled: false } },
-      sentry: { enabled: false },
-      // No version check: its interval would hold the suite's process open after the last case.
-      refreshNewVersion: { enabled: false },
-    });
-
-    const source = omega.verts.resolveSource();
-    assert.strictEqual(source, `http://127.0.0.1:${ports.hosting}`, `company source should resolve to the parent emulator (got ${source})`);
-
-    // The production derivation of the SAME company.url: the api URL a
+    // `production` is the derivation of the SAME company.url: the api URL a
     // deployed sub-brand would hit
-    const production = omega.getApiUrl('production', composed.company.url);
+    const { source, production } = await call(({ omega }, companyUrl) => ({
+      source: omega.verts.resolveSource(),
+      production: omega.getApiUrl('production', companyUrl),
+    }), composed.company.url);
+    assert.strictEqual(source, `http://127.0.0.1:${ports.hosting}`, `company source should resolve to the parent emulator (got ${source})`);
     assert.strictEqual(production, 'https://api.playground.omegajs.dev', `production derivation should prepend api. (got ${production})`);
 
     console.log(`    ${source}`);
   });
 
   proof('consumer-built serve request lands on the parent inventory (the REAL hop)', async () => {
-    const { ports, omega } = state;
-    const { VertUnit } = await import(pathToFileURL(path.join(CLIENT_SRC, 'modules', 'verts.js')).href);
-
-    const source = omega.verts.resolveSource();
-    const unit = new VertUnit(omega, omega.doc, {}, {
-      source,
-      tags: omega.config.advertising.tags,
+    const { ports } = state;
+    const serve = `http://127.0.0.1:${ports.hosting}/omega/verts/serve`;
+    const served = [];
+    const { call, requests } = await consumerPage({
+      [`GET ${serve}`]: async ({ url }) => {
+        const response = await fetch(url);
+        served.push({ status: response.status, body: await response.text() });
+        return { ...served[0], headers: { 'content-type': response.headers.get('content-type') } };
+      },
     });
-    const serveUrl = unit.buildServeUrl();
 
-    // The URL the consumer module built, requested for real
-    assert.ok(serveUrl.startsWith(`http://127.0.0.1:${ports.hosting}/omega/verts/serve?`), `consumer URL should target the parent serve route (got ${serveUrl})`);
-    assert.ok(serveUrl.includes(`parent=${encodeURIComponent(CONSUMER_HOST)}`), 'consumer URL should carry its own host as parent');
-    assert.ok(serveUrl.includes('tags=dev-news%2Cci'), 'consumer URL should carry the brand tags');
+    // The frame the consumer module mounts, loaded for real: a fill is the parent's own unit reporting its height.
+    const ended = await call(({ omega }) => new Promise((resolve) => {
+      omega.verts.renderHouse(document.getElementById('slot'), {
+        onFill: ({ height }) => resolve({ lane: 'fill', height }),
+        onNoFill: () => resolve({ lane: 'no-fill' }),
+      });
+    }));
 
-    const response = await fetch(serveUrl);
-    const body = await response.text();
-    assert.strictEqual(response.status, 200, `parent should fill the consumer request (got ${response.status})`);
+    const asked = requests(`GET ${serve}`);
+    assert.strictEqual(asked.length, 1, 'one unit asks the parent serve route once');
+    assert.strictEqual(asked[0].query.parent, CONSUMER_HOST, 'consumer URL should carry its own host as parent');
+    assert.strictEqual(asked[0].query.tags, 'dev-news,ci', 'consumer URL should carry the brand tags');
+
+    const [{ status, body }] = served;
+    assert.strictEqual(status, 200, `parent should fill the consumer request (got ${status})`);
     assert.ok(body.includes('The Build Radar Digest'), "the consumer's tags should select the parent's tag-matched vert");
     assert.ok(body.includes('id=devnews-digest'), 'served unit should be parent inventory');
     assert.ok(body.includes('"http://localhost:4100"'), "postMessage target origin should be the CONSUMER's dev origin (port preserved)");
+    assert.strictEqual(ended.lane, 'fill', 'and that origin is the one the consumer page hears it on');
+    assert.ok(ended.height > 0, `the unit should report its height (got ${ended.height})`);
 
-    console.log(`    ${serveUrl.split('?')[0]} → 200`);
+    console.log(`    ${serve} → ${status}, ${ended.height}px`);
   });
 });

@@ -1,16 +1,10 @@
 /**
  * Interactive walkthrough for portal-only certificate types (DEVELOPER_ID_*).
- * Apple's API can list and download these but only the Account Holder can
- * CREATE them, in the portal UI — so the walkthrough automates everything
- * around that one human step: it generates/reuses the pipeline's CSR (the
- * private key stays local, so the .p12 export pairs), drops a picker-friendly
- * copy in Downloads, opens the portal's create page (Enter-gated), then polls
- * Downloads + the target path for the issued .cer — installing it only when
- * it provably pairs with our key and names the expected certificate type.
- *
- * Restores omega-manager's interactive rescue (the port had reduced it to
- * printed guidance) and goes further: legacy still sent the user to Keychain
- * Access to make the CSR; here upload + download are the only human steps.
+ * Apple's API can list and download these, but only the Account Holder can
+ * CREATE them, in the portal UI. So this automates everything around that one
+ * step: it stages the CSR in Downloads, opens the create page, and polls for the
+ * issued .cer, installing it only when it provably pairs with our key and names
+ * the expected certificate type.
  */
 const { homedir } = require('node:os');
 const { join, basename } = require('node:path');
@@ -35,6 +29,11 @@ const PORTAL_LABELS = [
   { prefix: 'DEVELOPER_ID_INSTALLER', label: 'Developer ID Installer' },
 ];
 
+/** Where the browser saves: Downloads in the home `env` (default `process.env`) names. */
+function downloadsDir({ env = process.env } = {}) {
+  return join(env.HOME || homedir(), 'Downloads');
+}
+
 function portalLabelOf(type) {
   const match = PORTAL_LABELS.find((entry) => type.startsWith(entry.prefix));
   return match ? match.label : type;
@@ -51,18 +50,19 @@ function portalLabelOf(type) {
  *
  * @returns {string|null} - Path of the accepted .cer, or null
  */
-function findIssuedCert({ certPath, downloadsDir, keyPath, portalLabel, startedAt, rejected }) {
+function findIssuedCert({ certPath, keyPath, portalLabel, startedAt, rejected, env }) {
+  const downloads = downloadsDir({ env });
   const candidates = [];
 
   if (jetpack.exists(certPath)) {
     candidates.push(certPath);
   }
 
-  for (const name of jetpack.list(downloadsDir) || []) {
+  for (const name of jetpack.list(downloads) || []) {
     if (!name.toLowerCase().endsWith('.cer')) {
       continue;
     }
-    const candidate = join(downloadsDir, name);
+    const candidate = join(downloads, name);
     const modified = jetpack.inspect(candidate, { times: true })?.modifyTime;
     if (modified && modified.getTime() >= startedAt) {
       candidates.push(candidate);
@@ -73,17 +73,17 @@ function findIssuedCert({ certPath, downloadsDir, keyPath, portalLabel, startedA
     if (rejected.has(candidate)) {
       continue;
     }
-    if (!validateManualCertificate(candidate).valid) {
+    if (!validateManualCertificate(candidate, { env }).valid) {
       continue;
     }
 
-    if (!certificateMatchesKey(candidate, keyPath)) {
+    if (!certificateMatchesKey(candidate, keyPath, { env })) {
       rejected.add(candidate);
       console.log(`\n        ${chalk.yellow('⚠')} ${basename(candidate)} was not issued from the CSR I staged — create the certificate with that exact file`);
       continue;
     }
 
-    const cn = getCertificateCommonName(candidate);
+    const cn = getCertificateCommonName(candidate, { env });
     if (!cn || !cn.startsWith(portalLabel)) {
       rejected.add(candidate);
       console.log(`\n        ${chalk.yellow('⚠')} ${basename(candidate)} is "${cn || 'unreadable'}" — expected a ${portalLabel} certificate`);
@@ -97,33 +97,30 @@ function findIssuedCert({ certPath, downloadsDir, keyPath, portalLabel, startedA
 }
 
 /**
- * Walk the user through creating a portal-only certificate: CSR staged →
- * portal opened → issued .cer detected → installed to certPath. The caller
- * re-validates and continues down its normal valid-local-file path (.p12
- * export + keychain import), exactly as if the file had always been there.
- *
+ * Walk the user through creating a portal-only certificate, installed to certPath.
+ * The caller re-validates it, as if the file had always been there.
  * @param {Object} options
  * @param {string} options.type - Certificate type (e.g. DEVELOPER_ID_INSTALLER_G2)
  * @param {string} options.certPath - Where the .cer must land
- * @param {object} options.tree - The brand's signing tree (company tier first, #892)
+ * @param {object} options.tree - The brand's signing tree (company tier first)
  * @param {string} options.teamId - Apple team ID (CSR subject)
- * @param {string} [options.downloadsDir] - Where downloads land (test seam)
+ * @param {object} [options.env] - What the prompts, openssl and the Downloads folder read (default `process.env`)
  * @returns {Promise<{ installed: boolean }>}
  */
-async function runManualCertWalkthrough({ type, certPath, tree, teamId, downloadsDir = join(homedir(), 'Downloads') }) {
+async function runManualCertWalkthrough({ type, certPath, tree, teamId, env }) {
   const portalLabel = portalLabelOf(type);
   const startedAt = Date.now();
 
   // The same CSR machinery as the automatable types: key + CSR generated
   // once, reused forever — the issued cert must pair with this key or the
   // .p12 export (and CI signing) has nothing to pair with.
-  getCSRContent(type, tree, teamId);
+  getCSRContent(type, tree, teamId, { env });
   const keyPath = tree.find(`csr/${type}/private.key`)?.path || tree.path(`csr/${type}/private.key`);
 
   // Picker-friendly copy: the portal's file dialog starts in Downloads, and
   // some browsers filter for the .certSigningRequest extension.
   const uploadName = `omega-${type}.certSigningRequest`;
-  jetpack.copy(tree.find(`csr/${type}/request.csr`).path, join(downloadsDir, uploadName), { overwrite: true });
+  jetpack.copy(tree.find(`csr/${type}/request.csr`).path, join(downloadsDir({ env }), uploadName), { overwrite: true });
 
   const g2Note = type.endsWith('_G2')
     ? `\n           ${chalk.dim('(asked for a profile type? choose "G2 Sub-CA")')}`
@@ -143,8 +140,9 @@ async function runManualCertWalkthrough({ type, certPath, tree, teamId, download
     label: 'the Apple Developer portal',
     waitMessage: `Waiting for the issued ${portalLabel} certificate`,
     intervalMs: 3000,
+    env,
     check: async () => {
-      const found = findIssuedCert({ certPath, downloadsDir, keyPath, portalLabel, startedAt, rejected });
+      const found = findIssuedCert({ certPath, keyPath, portalLabel, startedAt, rejected, env });
       if (!found) {
         return { done: false };
       }
@@ -162,4 +160,4 @@ async function runManualCertWalkthrough({ type, certPath, tree, teamId, download
   return { installed: Boolean(result.success) };
 }
 
-module.exports = { runManualCertWalkthrough, PORTAL_CREATE_URL };
+module.exports = { runManualCertWalkthrough, downloadsDir, PORTAL_CREATE_URL };

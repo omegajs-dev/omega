@@ -32,9 +32,11 @@ function hookFile(root, hookPath) {
  *
  * @param {string} startRoot - Brand (or standalone-project) root
  * @param {string} hookPath - Call-site-mirroring hook point, e.g. 'account/password'
+ * @param {object} [options]
+ * @param {object} [options.env] - The env object that names the machine home (default `process.env`)
  * @returns {string|null} Absolute hook file path, or null when neither root defines it
  */
-function resolveHook(startRoot, hookPath) {
+function resolveHook(startRoot, hookPath, { env = process.env } = {}) {
   if (!HOOK_PATH_PATTERN.test(hookPath)) {
     throw new Error(`Invalid hook path ${JSON.stringify(hookPath)} — kebab-case segments joined by '/', e.g. 'account/password'`);
   }
@@ -45,7 +47,7 @@ function resolveHook(startRoot, hookPath) {
 
   // One relative path, one rule: whatever the child lacks resolves from the
   // company tree at the same place.
-  return resolveCompany(brandRoot).file(path.relative(brandRoot, own));
+  return resolveCompany(brandRoot, undefined, { env }).file(path.relative(brandRoot, own));
 }
 
 /**
@@ -56,10 +58,12 @@ function resolveHook(startRoot, hookPath) {
  *
  * @param {string} startRoot - Brand (or standalone-project) root
  * @param {string} hookPath - Call-site-mirroring hook point, e.g. 'account/password'
+ * @param {object} [options]
+ * @param {object} [options.env] - See resolveHook
  * @returns {{ fn: Function, file: string }|null}
  */
-function loadHook(startRoot, hookPath) {
-  const file = resolveHook(startRoot, hookPath);
+function loadHook(startRoot, hookPath, { env = process.env } = {}) {
+  const file = resolveHook(startRoot, hookPath, { env });
   if (!file) return null;
 
   let loaded;

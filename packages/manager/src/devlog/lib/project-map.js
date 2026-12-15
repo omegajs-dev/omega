@@ -1,15 +1,10 @@
 /**
- * Devlog backlink SSOT — map every known brand repo to its public project
- * (name + URL) so the writer can link each mentioned repo to the product it
- * belongs to. Repos not in the map are treated as standalone and linked to
- * GitHub instead.
+ * Devlog backlinks: map every known brand repo to its public project (name +
+ * URL), so the writer links each mentioned repo to its product. A repo not in
+ * the map is linked to GitHub instead.
  *
- * In the brand-monorepo world every brand writes its code in ONE repo,
- * addressed by `@omega.js/config`'s `sourceRepo`: `<brand.id>-omega` under
- * `repo.owner`, the ONE derivation the repo service reads too (#883);
- * omega-manager's per-target + subdomain repo fan-out collapsed at the
- * redesign. Brands that declare no `repo.owner` are skipped (the repo service
- * skips them too).
+ * A brand's repo is `@omega.js/config`'s `sourceRepo`, the derivation the repo
+ * service reads too; a brand with no `repo.owner` is skipped.
  */
 
 const { sourceRepo } = require('@omega.js/config');

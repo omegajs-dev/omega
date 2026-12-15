@@ -1,15 +1,11 @@
-// Unit tests for src/deploy-snapshot.js: the snapshot half of the ONE deploy
-// lane.
+// Unit tests for src/deploy-snapshot.js: the snapshot half of the ONE deploy lane.
 //
-// REAL git against a REAL bare repo in a temp dir, because what is being pinned
-// is git's own behavior: a commit whose root is the BRAND FOLDER (never the
-// enclosing repo's root), the .gitignore rules that decide what rides, an
-// untracked tarball folder that must ride, and a chain of snapshots that only
-// ever fast-forwards the mirror. Only the network is injected (the git data
-// API the re-root calls, answered from the bare repo itself, and the remote URL,
-// rewritten to the bare repo by the injected exec).
+// REAL git against a REAL bare repo in a temp dir, because what is being pinned is
+// git's own behavior. Only the network is injected: the git data API the re-root
+// calls, answered from the bare repo itself, and the remote URL, rewritten to the
+// bare repo by the injected exec.
 
-const { describe, test, mkTmp, run, runOk, withEnv } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, run, runOk, ownEnv } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -217,7 +213,7 @@ async function pushWithCompany({ base, brandRoot, bare }) {
   const home = path.join(base, 'home');
   jetpack.write(path.join(home, 'brands.json'), JSON.stringify({ 'acme-co': { root: parentRoot, name: 'Acme Co', url: 'https://acme.test' } }));
 
-  await withEnv({ OMEGA_HOME: home }, () => pushSnapshot({
+  await pushSnapshot({
     brandRoot,
     owner: 'Omega-JS-Stack',
     repo: 'playground-omega',
@@ -225,16 +221,14 @@ async function pushWithCompany({ base, brandRoot, bare }) {
     token: TOKEN,
     execFn: localRemote(bare, []),
     fetchFn: mirrorApi(bare).fetchFn,
-  }));
+    env: ownEnv({ OMEGA_HOME: home }),
+  });
 }
 
 // ─── The composed workflows on the default branch ───
-//
-// The ONE write a deploy makes outside the deploy branch: GitHub registers a
-// workflow from the default branch, so the composed files have to be there, and
-// nothing ELSE of the developer's tree ever is. Byte-compared first, written
-// through the git DATA api (blobs, tree, commit, ref), so no working tree,
-// index or local branch is touched on either side.
+// The ONE write a deploy makes outside the deploy branch, and nothing ELSE of the
+// developer's tree ever goes there. Written through the git DATA api, so no working
+// tree, index or local branch is touched on either side.
 
 /**
  * A brand folder carrying composed workflows and nothing else.
@@ -408,6 +402,32 @@ describe('deploy-snapshot', () => {
     assert.match(thrown.message, /Pushing the snapshot to acme\/acme-omega failed/, 'the failure names the mirror it was pushing to');
     assert.strictEqual(thrown.message.includes(TOKEN), false, 'the raw token never reaches the message');
     assert.strictEqual(thrown.message.includes(gitAuthValue(TOKEN)), false, 'and neither does its base64');
+  });
+
+  test('the folder the temporary index sat in is gone after a push that lands and after one whose push throws', async () => {
+    for (const refused of [false, true]) {
+      const { brandRoot, bare } = buildFixture();
+      const real = localRemote(bare, []);
+      const folders = new Set();
+      const watching = (file, args, options) => {
+        const index = options?.env?.GIT_INDEX_FILE;
+        if (index) {
+          folders.add(path.dirname(index));
+          assert.strictEqual(fs.existsSync(path.dirname(index)), true, 'the folder stands while git writes the index');
+        }
+        if (refused && args[0] === 'push') throw new Error('Command failed: git push');
+        return real(file, args, options);
+      };
+
+      const pushed = pushSnapshot({ brandRoot, owner: 'acme', repo: 'acme-omega', ref: 'main', token: TOKEN, execFn: watching, fetchFn: mirrorApi(bare).fetchFn });
+      if (refused) await assert.rejects(pushed, { message: /Pushing the snapshot to acme\/acme-omega failed/ });
+      else await pushed;
+
+      assert.strictEqual(folders.size, 1, 'one folder holds the index for the whole push');
+      const [folder] = folders;
+      assert.match(path.basename(folder), /^omega-snapshot-/);
+      assert.strictEqual(fs.existsSync(folder), false, `${folder} is left behind, push refused: ${refused}`);
+    }
   });
 
   test('a second snapshot parents on the first and fast-forwards the mirror, with no force push', async (t) => {
@@ -805,7 +825,8 @@ describe('deploy-snapshot', () => {
     const { base, brandRoot, bare } = buildFixture();
     jetpack.write(path.join(brandRoot, 'config', 'omega.json5'), `{ brand: { id: 'playground', name: 'Playground' } }`);
 
-    await withEnv({ OMEGA_HOME: path.join(base, 'home') }, () => pushSnapshot({ brandRoot, owner: 'acme', repo: 'acme-omega', ref: 'main', token: TOKEN, execFn: localRemote(bare, []), fetchFn: mirrorApi(bare).fetchFn }));
+    const env = ownEnv({ OMEGA_HOME: path.join(base, 'home') });
+    await pushSnapshot({ brandRoot, owner: 'acme', repo: 'acme-omega', ref: 'main', token: TOKEN, execFn: localRemote(bare, []), fetchFn: mirrorApi(bare).fetchFn, env });
 
     assert.strictEqual(treeOf(bare, 'main').includes('config/company-resolved.json5'), false);
   });

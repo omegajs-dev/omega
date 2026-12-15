@@ -12,16 +12,13 @@
 
 const path = require('path');
 const fs   = require('fs');
-const os   = require('os');
 const { spawnSync } = require('child_process');
 const assert = require('node:assert/strict');
-const { describe, test, steps } = require('@omega.js/desktop/test');
+const { describe, test, steps, mkTmp } = require('@omega.js/desktop/test');
 
 const guard = require('../../../../dist/utils/runner-job-guard.js');
 const hook  = require('../../../../dist/runner/job-started.js');
 const { ensureRunnerDirEnv } = require('../../../../dist/utils/runner-env.js');
-
-const scratchHome = () => fs.mkdtempSync(path.join(os.tmpdir(), 'omega-job-guard-'));
 
 // One job, as the runner delivers it: the three names the hook reads, and no
 // inherited GITHUB_* (a run of this suite inside a job carries its own).
@@ -36,7 +33,7 @@ describe('runner job guard: the box refuses any job that is not a trusted dispat
   const step = steps();
 
   test('a dispatch from a listed repo by a listed actor is allowed, and every other job is refused with one line naming the check and the value', step(() => {
-    const home = scratchHome();
+    const home = mkTmp('omega-job-guard-');
     const { hook: hookPath } = guard.ensureRunnerJobGuard(home, { orgs: ['Omega-JS-Stack'], actor: 'ianwieds' });
 
     // The passing case, on the ONE trusted event.
@@ -61,12 +58,10 @@ describe('runner job guard: the box refuses any job that is not a trusted dispat
       assert.ok(refused.stdout.includes(name), `expected ${JSON.stringify(refused.stdout)} to include ${JSON.stringify(name)}`);
       assert.ok(refused.stdout.includes(value), `expected ${JSON.stringify(refused.stdout)} to include ${JSON.stringify(value)}`);
     }
-
-    fs.rmSync(home, { recursive: true, force: true });
   }));
 
   test('a job with no environment at all is refused, and so is one whose allow list is missing', step(() => {
-    const home = scratchHome();
+    const home = mkTmp('omega-job-guard-');
     const { hook: hookPath, repos } = guard.ensureRunnerJobGuard(home, { orgs: ['Omega-JS-Stack'], actor: 'ianwieds' });
 
     // The runner always sets these; a hook run without them is a hook run
@@ -79,8 +74,6 @@ describe('runner job guard: the box refuses any job that is not a trusted dispat
     const refused = runHook(hookPath, { GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REPOSITORY: 'Omega-JS-Stack/omega-omega', GITHUB_ACTOR: 'ianwieds' });
     assert.strictEqual(refused.status, 1);
     assert.ok(refused.stdout.includes('allowed-repos.txt'), `expected ${JSON.stringify(refused.stdout)} to include ${JSON.stringify('allowed-repos.txt')}`);
-
-    fs.rmSync(home, { recursive: true, force: true });
   }));
 
   test('the allow list reads `owner/*` and single repos alike, case-insensitively, and comments and blanks are not entries', step(() => {
@@ -93,16 +86,14 @@ describe('runner job guard: the box refuses any job that is not a trusted dispat
     // `owner/*` is one owner, never a prefix of another owner's name.
     assert.strictEqual(dispatch('Omega-JS-Stack-evil/app'), false);
 
-    const home = scratchHome();
+    const home = mkTmp('omega-job-guard-');
     const file = path.join(home, 'allowed-repos.txt');
     fs.writeFileSync(file, '# a comment\n\n  Omega-JS-Stack/omega-omega  # trailing\n');
     assert.deepStrictEqual(hook.readList(file), ['Omega-JS-Stack/omega-omega']);
-
-    fs.rmSync(home, { recursive: true, force: true });
   }));
 
   test('the setup writes the hook and both allow lists beside the runner, and rerunning writes the same bytes', step(() => {
-    const home = scratchHome();
+    const home = mkTmp('omega-job-guard-');
     const first = guard.ensureRunnerJobGuard(home, { orgs: ['Omega-JS-Stack'], actor: 'ianwieds' });
 
     assert.strictEqual(first.hook, path.join(home, 'job-started.js'));
@@ -127,12 +118,10 @@ describe('runner job guard: the box refuses any job that is not a trusted dispat
     assert.deepStrictEqual(third.added.repos, ['ITW-Creative-Works/*']);
     assert.deepStrictEqual(hook.readList(third.repos), ['Omega-JS-Stack/*', 'ITW-Creative-Works/*']);
     assert.strictEqual(fs.readFileSync(third.repos, 'utf8').startsWith('# The repositories this box will sign for'), true);
-
-    fs.rmSync(home, { recursive: true, force: true });
   }));
 
   test('an allow list narrowed by hand is never widened back by a later setup', step(() => {
-    const home = scratchHome();
+    const home = mkTmp('omega-job-guard-');
     const { repos } = guard.ensureRunnerJobGuard(home, { orgs: ['Omega-JS-Stack'], actor: 'ianwieds' });
 
     // The operator narrows the org wildcard to the one repo that signs.
@@ -141,12 +130,10 @@ describe('runner job guard: the box refuses any job that is not a trusted dispat
 
     assert.deepStrictEqual(again.added.repos, []);
     assert.deepStrictEqual(hook.readList(repos), ['Omega-JS-Stack/omega-omega']);
-
-    fs.rmSync(home, { recursive: true, force: true });
   }));
 
   test("the hook path reaches the listener through the runner dir's own .env, beside HOME", step(() => {
-    const home = scratchHome();
+    const home = mkTmp('omega-job-guard-');
     const runnerDir = path.join(home, 'actions-runner-omega-js-stack');
     const { hook: hookPath } = guard.ensureRunnerJobGuard(home, { orgs: ['Omega-JS-Stack'], actor: 'ianwieds' });
 
@@ -160,7 +147,5 @@ describe('runner job guard: the box refuses any job that is not a trusted dispat
     assert.ok(lines.includes(`HOME=${path.join(home, 'home')}`), `expected ${JSON.stringify(lines)} to include ${JSON.stringify(`HOME=${path.join(home, 'home')}`)}`);
     // Bare, never quoted: the listener takes the rest of the line verbatim.
     assert.ok(!fs.readFileSync(file, 'utf8').includes('"'), `expected ${JSON.stringify(fs.readFileSync(file, 'utf8'))} not to include ${JSON.stringify('"')}`);
-
-    fs.rmSync(home, { recursive: true, force: true });
   }));
 });

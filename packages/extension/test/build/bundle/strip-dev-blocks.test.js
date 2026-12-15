@@ -12,7 +12,7 @@ const FRAMEWORK_ROOT = path.join(__dirname, '..', '..', '..');
 const { bundle } = require('../../../dist/vendor/devkit/bundle.js');
 const build = require(path.join(FRAMEWORK_ROOT, 'dist', 'build.js'));
 const assert = require('node:assert/strict');
-const { describe, test, steps, withEnv, mkTmp } = require('@omega.js/extension/test');
+const { describe, test, steps, ownEnv, mkTmp } = require('@omega.js/extension/test');
 
 const FIXTURE = [
   '/* @dev-only:start */',
@@ -60,14 +60,13 @@ describe('strip-dev-blocks: the extension bundle lane cuts @dev-only blocks from
   // (OMEGA_AUDIT_FORCE) inspects the artifact a release would ship, so it
   // has to be built the way a release is, dev blocks cut.
   test('OMEGA_AUDIT_FORCE builds like production: the dev-only block is cut there too', step(async () => {
-    await withEnv({ OMEGA_BUILD_MODE: undefined, OMEGA_AUDIT_FORCE: 'true' }, async () => {
-      assert.strictEqual(build.isBuildMode(), false);
-      assert.strictEqual(build.actLikeProduction(), true);
+    const env = ownEnv({ OMEGA_BUILD_MODE: undefined, OMEGA_AUDIT_FORCE: 'true' });
+    assert.strictEqual(build.isBuildMode({ env }), false);
+    assert.strictEqual(build.actLikeProduction({ env }), true);
 
-      const built = await compile(build.actLikeProduction());
-      assert.ok(built.includes('PROD_SENTINEL'), `expected ${JSON.stringify(built)} to include ${JSON.stringify('PROD_SENTINEL')}`);
-      assert.strictEqual(built.includes('DEV_ONLY_SENTINEL'), false);
-    });
+    const built = await compile(build.actLikeProduction({ env }));
+    assert.ok(built.includes('PROD_SENTINEL'), `expected ${JSON.stringify(built)} to include ${JSON.stringify('PROD_SENTINEL')}`);
+    assert.strictEqual(built.includes('DEV_ONLY_SENTINEL'), false);
   }));
 
   // Pin the wiring itself, not only the strip: the task derives the production

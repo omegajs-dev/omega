@@ -1,44 +1,14 @@
 /**
- * `omega-manager pipeline` — the brand's full-pipeline LIVE test (Ian:
- * "automate running the manager CLI as the test — the playground exists
- * to shit-test the full pipeline").
+ * `omega pipeline`: the brand's full-cycle LIVE test. It spends real API calls
+ * and reconciles real infrastructure, so run it SPARINGLY: it is deliberately
+ * no part of `npm test` or CI.
  *
- * Spawns the REAL manage cycle with stdin detached, so no prompt can ever
- * fire (isInteractive() reads stdin's TTY) — every answer must already be
- * seeded in its non-interactive home: omega.json5 (choices), the brand
- * .env (secrets), the Google token cache (scopes), state (latches). Then
- * asserts the machine-readable run record (.omega/runs/{ts}.json):
+ * It runs the REAL manage cycle with no prompt able to fire, then judges the
+ * run record (.omega/runs/{ts}.json): an error fails, and so does a skipped
+ * CORE service, since that means a missing seed. The `--deploy=` legs and the
+ * verify sweep join the same record as rows.
  *
- *  - Any service at status "error" fails the pipeline.
- *  - CORE services (workspace, repo, edge, domain, firebase,
- *    testing) must RUN green (success/warned) — a core skip means a
- *    broken seed (missing token, unconfigured section) and fails.
- *  - Everything else may succeed, warn, or skip; skips are listed with
- *    reasons for visibility, not failure.
- *  - `--require=a,b` promotes more services into the core set (tighten as
- *    seeds land: --require=sendgrid,account,captcha).
- *  - `--service=<name>` narrows the child run to one service; the
- *    core-presence check only applies to full runs.
- *  - `--dry-run` forwards to the child (plan-only pass, still asserted).
- *  - `--deploy=web,backend,desktop,extension` runs the DEPLOY legs after
- *    the service cycle (web = `omega deploy --direct` gh-pages push;
- *    backend = `omega deploy --direct`, a REAL functions deploy from this
- *    machine rather than the CI dispatch its bare verb now takes). Off by
- *    default; each leg lands in
- *    the scorecard as `deploy:<target>` and an exit-nonzero leg fails the
- *    pipeline. desktop/extension are PUBLISH legs (GH release flow / store
- *    CI dispatch — both Ian-gated): without `--publish` they record as a
- *    gated skip instead of running.
- *  - After the deploy legs, the VERIFY sweep runs automatically for whatever
- *    was deployed (web → site + domain + cloudflare), landing as
- *    `verify:<name>` rows — a failed check fails the run exactly like a
- *    failed deploy leg. `--verify` alone runs the sweep without deploying
- *    (the post-hoc "is it still up?" pass); a dry run, a demo-* brand, and a
- *    brand with no cloud project all record gated skips and never touch the
- *    network (lib/verify-live.js).
- *
- * This spends real API calls and reconciles real infrastructure — run it
- * on demand, SPARINGLY. It is deliberately NOT part of `npm test` or CI.
+ * Every flag: packages/manager/README.md § Pipeline.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -187,6 +157,7 @@ function buildChildArgs(argv = {}) {
 }
 
 module.exports = async (argv = {}) => {
+  const { env = process.env } = argv;
   const brandRoot = resolveBrandRoot(process.cwd());
   if (!brandRoot) {
     console.error(chalk.red('✗ Not inside a brand (no config/omega.json5 found walking up)'));
@@ -196,7 +167,7 @@ module.exports = async (argv = {}) => {
   // Tee the run to <brandRoot>/logs/pipeline.log (#623) — the scorecard is the
   // verdict worth keeping; the children spawn with stdio inherit, so each leg's
   // own output stays in its own log.
-  attachLogFile(path.join(brandRoot, 'logs', 'pipeline.log'));
+  attachLogFile(path.join(brandRoot, 'logs', 'pipeline.log'), { env });
 
   const requireExtra = String(argv.require || '').split(',').map((s) => s.trim()).filter(Boolean);
   const childArgs = buildChildArgs(argv);
@@ -215,7 +186,7 @@ module.exports = async (argv = {}) => {
   // Non-interactive by construction: stdin detached AND the explicit env
   // switch (google-auth counts stdout-TTY as a watching human — the env
   // beats it, so consent flows fail fast instead of opening browsers).
-  const unattended = { stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, OMEGA_NON_INTERACTIVE: '1' }, ownGroup: true };
+  const unattended = { stdio: ['ignore', 'inherit', 'inherit'], env: { ...env, OMEGA_NON_INTERACTIVE: '1' }, ownGroup: true };
   const { code: exitCode, stopped } = await startProgram(process.execPath, [bin, ...childArgs], { cwd: brandRoot, ...unattended }).closed;
   if (stopped !== null) return exitCode;
 
@@ -278,7 +249,7 @@ module.exports = async (argv = {}) => {
   if (verifyTargets.length > 0) {
     const dryRun = Boolean(argv.dryRun || argv['dry-run']);
     console.log(chalk.bold(`\n🧪 Verify sweep: ${verifyTargets.join(', ')}${dryRun ? chalk.dim(' (dry run — plan only)') : ''}`));
-    found.record.services.push(...await runVerifyLegs(verifyTargets, loadBrand(brandRoot).config, {}, { dryRun }));
+    found.record.services.push(...await runVerifyLegs(verifyTargets, loadBrand(brandRoot, { env }).config, {}, { dryRun }));
   }
 
   const verdict = evaluatePipeline(found.record, { require: requireExtra, scoped: Boolean(argv.service) });

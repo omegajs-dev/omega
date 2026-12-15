@@ -1,28 +1,9 @@
-// Startup — open-at-login + launch-mode management.
+// Startup: two independent settings. `startup.mode` is how the app launches when the USER
+// opens it, `startup.openAtLogin` what the OS does at login, with a mode of its own. Both
+// in full: docs/desktop/startup.md.
 //
-// Two independent things this lib controls:
-//
-// 1. `startup.mode` — how the app launches when the USER opens it directly:
-//      normal — default. Dock icon visible on macOS, taskbar entry on Windows.
-//      hidden — packaged builds get LSUIElement=true on macOS (zero dock bounce, no
-//               dock icon, not in Cmd+Tab). Tray/notifications/networking still work.
-//               Consumer surfaces UI later via `omega.windows.create('main')`, which
-//               calls app.dock.show() automatically so the icon appears alongside the
-//               window. Use this for menubar apps, agent apps, anything that should
-//               be invisible until the user explicitly asks for UI.
-//
-// 2. `startup.openAtLogin` — what the OS does at user login:
-//      enabled (default true)     — register the app to auto-launch at login.
-//      mode    (default 'hidden') — what mode the app launches in WHEN OS-launched.
-//                                   Independent from the user-launch mode above.
-//
-// @omega.js/desktop does NOT auto-create any windows anymore — the consumer's main.js drives that.
-// So "isLaunchHidden" no longer needs to gate window creation; we just expose the
-// raw mode and let the consumer decide whether to call `omega.windows.create()`.
-//
-// Detection: macOS sets `getLoginItemSettings().wasOpenedAtLogin = true`. On Windows we
-// register the login item with `--omega-launched-at-login` arg and check process.argv.
-// On Linux there's no standard signal, so we treat all launches as user-launches.
+// This lib never creates a window: it exposes the mode and the consumer's main.js decides.
+// Linux has no standard login-launch signal, so a launch there counts as a user launch.
 
 const LoggerLite = require('./logger-lite.js');
 
@@ -55,12 +36,10 @@ const startup = {
     const loginMode    = startup._loginMode();
     const isDev        = startup._isDev();
 
-    // In dev, force open-at-login OFF regardless of config. And actively UNSET any prior
-    // registration so a dev run that previously ran with config:enabled=true doesn't leave
-    // electron.app (or worse, a stale dev binary path) trying to launch every login.
-    // Otherwise: sync the OS open-at-login flag with config. Pass --omega-launched-at-login
-    // in args so we can detect login launches reliably on Windows/Linux (macOS exposes
-    // wasOpenedAtLogin natively).
+    // In dev, open-at-login is OFF whatever the config says, and any prior registration is
+    // actively UNSET, or a stale dev binary launches at every login. Otherwise the OS flag
+    // follows the config, with --omega-launched-at-login in the args because only macOS
+    // says natively that it was a login launch.
     if (isDev) {
       startup._electron.app.setLoginItemSettings({
         openAtLogin:  false,

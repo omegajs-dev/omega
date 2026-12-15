@@ -10,27 +10,22 @@
 const { execSync } = require('child_process');
 
 /**
- * Is a command installed? An EXISTENCE probe.
- *
- * **Never spawn what this returns.** The path is for REPORTING — a log line, a
- * diagnostic, a "which one did we find". Running the tool means naming it BARE
- * and letting the host resolve it (`spawnOnPath` in @omega.js/backend does
- * exactly that), because on Windows `where` prints the extensionless shell shim
- * FIRST, and neither that shim nor the `.cmd` beside it is something Node's
- * CreateProcess can execute — only a shell can, and only a shell applies
- * PATHEXT. Truthiness is the answer this exists to give.
- *
+ * Is a command installed? An EXISTENCE probe. **Never spawn what this returns**: it is
+ * for REPORTING. Run the tool by its BARE name through a shell (`spawnOnPath` in
+ * @omega.js/backend): on Windows `where` prints the extensionless shim FIRST, which
+ * only a shell can execute.
  * @param {string} name - Command name, e.g. 'mkcert'
  * @param {object} [options]
  * @param {string} [options.platform] - Host platform (test seam)
  * @param {function} [options.exec] - execSync (test seam)
+ * @param {object} [options.env] - The environment whose `PATH` is searched (default: process.env)
  * @returns {string|null} The first path the probe reported, or null when it is not installed
  */
-function commandOnPath(name, { platform = process.platform, exec = execSync } = {}) {
+function commandOnPath(name, { platform = process.platform, exec = execSync, env = process.env } = {}) {
   const probe = platform === 'win32' ? 'where' : 'which';
 
   try {
-    const found = exec(`${probe} ${name}`, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    const found = exec(`${probe} ${name}`, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env });
 
     // `where` prints EVERY match, one per line (`which` prints one); the first
     // is the one the shell would pick — on Windows that is the extensionless

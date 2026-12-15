@@ -1,31 +1,13 @@
 /**
- * Payment-provider rename migration ([#428](https://github.com/Omega-JS-Stack/omega/issues/428))
- * — the DATA half of the word change. #425 renamed the config block
- * (`payment.processors` → `payment.providers`) and #428 finished the job: the
- * singular word is `provider` in code, on the API, and on every document the
- * payment pipeline writes. Documents written BEFORE the cutover still carry
- * the old key, and nothing dual-reads it, so this sweep moves them.
+ * Payment-provider rename migration: the stored `processor` field becomes
+ * `provider` in the five collections TARGETS names. Nothing reads the old key,
+ * so a document still holding it has no provider at all.
  *
- * Five collections carry the field, each at its own path:
- * - `users`             — `subscription.payment.processor`
- * - `payments-orders`   — `processor`
- * - `payments-intents`  — `processor`
- * - `payments-webhooks` — `processor`
- * - `payments-disputes` — `alert.processor`
+ * A document with BOTH keys keeps `provider`, the newer one. A null value still
+ * moves: `null` is what the schema stores for an account that never paid.
  *
- * Idempotent by construction: a document with no legacy key is a strict no-op,
- * and one that somehow carries BOTH keeps `provider` (written by the current
- * code, so it is the newer of the two) and drops only the leftover. A null
- * value still moves — `null` is what the schema stores for an account that
- * never paid, and leaving the retired key behind is the thing this exists to
- * stop.
- *
- * No schema validation: the payment collections' shapes are owned by the
- * webhook pipeline, and this migration touches ONE field.
- *
- * Like every migration, a run is an AUDIT until `--execute`:
- *   npx omega manage --migration=payment-provider            # counts, writes nothing
- *   npx omega manage --migration=payment-provider --execute  # performs it
+ * No schema validation on purpose: the webhook pipeline owns these shapes, and
+ * this migration touches ONE field.
  */
 const { runMigration, FieldValue } = require('../lib/migration-runner.js');
 

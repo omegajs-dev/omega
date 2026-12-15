@@ -1,6 +1,6 @@
 /**
- * marked(text, mark, name), fileBlock(text, file), failureOf(text, name) and totals(text): what
- * the kit's runner printed, read back by a suite that starts the runner as a child and checks its report.
+ * marked(text, mark, name), fileBlock(text, file), marksOf(text, file), failureOf(text, name) and
+ * totals(text): what the kit's runner printed, read back by a suite that starts the runner as a child and checks its report.
  */
 
 /**
@@ -27,6 +27,16 @@ function fileBlock(text, file) {
   if (at === -1) return '';
   const end = lines.findIndex((line, index) => index > at && (line.trim().startsWith('▶ ') || /^\d+ passed/.test(line.trim())));
   return lines.slice(at, end === -1 ? lines.length : end).join('\n');
+}
+
+/**
+ * The mark lines (`✓ name`, `✗ name`, `⊘ name: reason`) the runner printed for one suite file, in order.
+ * @param {string} text - The run's output, colors stripped
+ * @param {string} file - The file as the kit names it, from the run's root
+ * @returns {string[]} Those lines trimmed; none when the file never printed
+ */
+function marksOf(text, file) {
+  return fileBlock(text, file).split('\n').map((line) => line.trim()).filter((line) => /^[✓✗⊘] /.test(line));
 }
 
 /**
@@ -59,4 +69,4 @@ function totals(text) {
   return found ? { passed: Number(found[1]), failed: Number(found[2]) } : null;
 }
 
-module.exports = { marked, fileBlock, failureOf, totals };
+module.exports = { marked, fileBlock, marksOf, failureOf, totals };

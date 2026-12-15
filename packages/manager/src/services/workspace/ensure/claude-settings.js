@@ -37,11 +37,11 @@ const PLANS = {
  * what the update acts on. A failing `claude` is the machine's, never the
  * brand's, so it warns and the walk goes on.
  *
- * @param {Function} [execFn] - The runner (execFileSync by default)
+ * @param {{ execFn?: Function, env?: object }} host - The runner (execFileSync by default) and the run's env
  */
-function ensureMachine(execFn) {
+function ensureMachine({ execFn, env }) {
   try {
-    const state = machinePluginState({ execFn });
+    const state = machinePluginState({ execFn, env });
     if (!state.claude) {
       return null;
     }
@@ -49,7 +49,7 @@ function ensureMachine(execFn) {
       console.log(`      ${chalk.yellow('⚠')} ${INSTALL_HINT}`);
       return 'not-installed';
     }
-    const { actions } = ensureMachinePlugin({ execFn, familyVersion: FAMILY_VERSION, machine: state });
+    const { actions } = ensureMachinePlugin({ execFn, env, familyVersion: FAMILY_VERSION, machine: state });
     if (actions.length > 0) {
       console.log(`      ${chalk.green('✓')} Claude plugin on this machine: ${actions.join(', ')} (${PLUGIN_ID}, OMEGA ${FAMILY_VERSION})`);
     }
@@ -86,7 +86,7 @@ module.exports = async ({ brandRoot, options = {}, execFn }) => {
   }
 
   // The boot lane runs on every `npm start`: it writes the files and spawns no `claude`
-  const machine = options.lane === 'boot' ? null : ensureMachine(execFn);
+  const machine = options.lane === 'boot' ? null : ensureMachine({ execFn, env: options.env });
   const changed = result.committed !== 'present' || !['present', 'absent'].includes(result.local) || machine !== null;
   const output = changed ? { output: { claudeSettings: { ...result, ...(machine ? { machine } : {}) } } } : null;
   if (invalid.length > 0) {

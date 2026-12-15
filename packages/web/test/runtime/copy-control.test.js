@@ -4,15 +4,11 @@
  * boot works too. The value is RESOLVED: an explicit one the markup or the page set,
  * else a target named by selector, else the sibling input in the same input-group. The
  * explicit lane is load-bearing: a key-bearing row displays a mask and must copy the
- * real credential.
- *
- * Harness as in alert-dismiss.test.js: the REAL file through esbuild, the client
- * stubbed, over a hand-rolled document that is only what the handler touches.
+ * real credential. Each case presses real controls and reads the page's real clipboard,
+ * which headless Chrome keeps apart from the machine's own.
  */
 const assert = require('node:assert/strict');
-const {
-  describe, test, after, loadModule,
-} = require('@omega.js/web/test');
+const { describe, test, casePage, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const { CORE_DIR, BASE_THEME } = require('../lib/web-target.js');
@@ -23,259 +19,54 @@ const API_KEYS = path.join(CORE_DIR, 'js', 'pages', 'dashboard', 'account', 'sec
 const SECTIONS_DIR = path.join(CORE_DIR, 'js', 'pages', 'dashboard', 'account', 'sections');
 const ACCOUNT_LAYOUT = path.join(BASE_THEME, '_layouts', 'frontend', 'pages', 'account', 'index.html');
 
-/** Only the selector forms the handler asks for: `#id`, `.class`, `[attr]`, a tag. */
-function matches(element, selector) {
-  return selector.split(',').map((part) => part.trim()).some((part) => {
-    if (part.startsWith('#')) {
-      return element.getAttribute('id') === part.slice(1);
-    }
-    if (part.startsWith('.')) {
-      return element.classList.contains(part.slice(1));
-    }
-    if (part.startsWith('[')) {
-      const [, name, value] = /^\[([^\]=]+)(?:="([^"]*)")?\]$/.exec(part);
-
-      return value === undefined
-        ? element.getAttribute(name) !== null
-        : element.getAttribute(name) === value;
-    }
-
-    return element.tagName === part.toUpperCase();
-  });
-}
-
-/** Every descendant, depth-first. */
-function descendants(element) {
-  return element.children.flatMap((child) => [child, ...descendants(child)]);
-}
-
-/** The minimum element the handler walks: attributes, classes, a parent chain, a value. */
-function makeElement(tagName, attributes = {}) {
-  const classes = new Set(String(attributes.class || '').split(/\s+/).filter(Boolean));
-
-  const element = {
-    // Uppercase, the way a real element answers.
-    tagName: tagName.toUpperCase(),
-    parent: null,
-    children: [],
-    attributes: { ...attributes },
-    classList: {
-      contains: (name) => classes.has(name),
-    },
-    appendChild: (node) => {
-      node.parent = element;
-      element.children.push(node);
-      return node;
-    },
-    getAttribute: (name) => (name in element.attributes ? element.attributes[name] : null),
-    closest: (selector) => {
-      let node = element;
-
-      while (node) {
-        if (matches(node, selector)) {
-          return node;
-        }
-        node = node.parent;
-      }
-
-      return null;
-    },
-    querySelector: (selector) => descendants(element).find((node) => matches(node, selector)) || null,
-  };
-
-  return element;
-}
-
-/** The minimum document the handler binds to, plus a way to click inside it. */
-function makeDocument() {
-  const listeners = {};
-  const root = makeElement('body');
-
-  return {
-    root,
-    addEventListener: (type, handler) => { (listeners[type] ||= []).push(handler); },
-    querySelector: (selector) => descendants(root).find((node) => matches(node, selector)) || null,
-    click: (target) => {
-      const event = {
-        target,
-        defaultPrevented: false,
-        preventDefault: () => { event.defaultPrevented = true; },
-      };
-
-      return Promise.all((listeners.click || []).map((handler) => handler(event))).then(() => event);
-    },
-  };
-}
-
-/** The client the handler reaches for: the clipboard, and what it told the visitor. */
-function makeClient({ fail = false } = {}) {
-  const copied = [];
-  const notifications = [];
-
-  return {
-    copied,
-    notifications,
-    utilities: {
-      clipboardCopy: async (value) => {
-        if (fail) {
-          throw new Error('clipboard denied');
-        }
-        copied.push(value);
-      },
-      showNotification: (message, type) => { notifications.push({ message, type }); },
-    },
-  };
-}
-
-/** Arm the real handler over one fresh document. */
-async function boot(clientOptions) {
-  const doc = makeDocument();
-  const client = makeClient(clientOptions);
-
-  globalThis.document = doc;
-
-  (await loadModule(ENTRY, { omega: client })).setupCopy();
-
-  return { doc, client };
-}
+// What the visitor's clipboard holds before anything is pressed.
+const BEFORE = 'what was there before';
 
 /** An input-group row: a displayed field and the copy button beside it. */
-function makeRow(doc, { displayed, attributes = {} }) {
-  const group = makeElement('div', { class: 'input-group' });
-  const input = makeElement('input', { class: 'form-control' });
-  const button = makeElement('button', { 'data-omega-copy': '', ...attributes });
-  const icon = makeElement('i', { class: 'fa-solid fa-copy' });
+const row = (displayed, attributes = '') => `
+  <div class="input-group">
+    <input class="form-control" value="${displayed}">
+    <button data-omega-copy ${attributes}><i class="fa-solid fa-copy">copy</i></button>
+  </div>`;
 
-  input.value = displayed;
-  group.appendChild(input);
-  group.appendChild(button);
-  button.appendChild(icon);
-  doc.root.appendChild(group);
+/**
+ * A page holding `html`, the real handler armed, its clipboard at `BEFORE`.
+ * @param {object} t - the case
+ * @param {string} html - the controls
+ * @returns {Promise<object>} `call` and `page`, `press(selector)` for a visitor's
+ *   click, `told(count)` for the notifications once there are that many, and `clipboard()`
+ */
+async function copyPage(t, html) {
+  const { load, call, page } = await casePage({
+    // Clear of the top of the page, where a notification lies over it.
+    html: `<main style="padding-top: 200px">${html}</main>`,
+    permissions: ['clipboard-read', 'clipboard-sanitized-write'],
+  });
+  await load({ copy: ENTRY });
+  await call(async ({ copy }, held) => {
+    copy.setupCopy();
+    // On the window, so it hears each click after the handler on the document has.
+    window.addEventListener('click', (event) => { window.lastPrevented = event.defaultPrevented; });
+    await navigator.clipboard.writeText(held);
+  }, BEFORE);
 
-  return { group, input, button, icon };
+  return {
+    call,
+    page,
+    press: (selector) => page.click(selector),
+    told: (count = 1) => t.waitFor(async () => {
+      const notifications = await call(() => [...document.querySelectorAll('.alert')].map((alert) => ({
+        message: alert.querySelector('span').textContent,
+        type: /\balert-(success|warning|danger|info)\b/.exec(alert.className)[1],
+      })));
+      assert.strictEqual(notifications.length, count, 'the visitor was told');
+      return notifications;
+    }, { timeout: SPAWN_TIMEOUT }),
+    clipboard: () => call(() => navigator.clipboard.readText()),
+  };
 }
 
 describe('omega-copy', () => {
-  after(() => {
-    delete globalThis.document;
-  });
-
-  test('the explicit value lane copies the real credential, not the displayed mask', async () => {
-    // switchboard's key rows: the field SHOWS `sk_live_••••`, the clipboard must
-    // get the key. Display and clipboard are allowed to differ, by design.
-    const { doc, client } = await boot();
-    const row = makeRow(doc, {
-      displayed: 'sk_live_••••••••',
-      attributes: { 'data-omega-copy-value': 'sk_live_abcdef123456' },
-    });
-
-    const event = await doc.click(row.button);
-
-    assert.deepStrictEqual(client.copied, ['sk_live_abcdef123456'], 'the real credential reached the clipboard');
-    assert.strictEqual(event.defaultPrevented, true, 'the copy owns the click');
-  });
-
-  test('a value the page set as a property is copied', async () => {
-    // The page-JS lane: a row rendered from data holds its value on the element
-    // rather than in an attribute, so a secret never lands in the markup.
-    const { doc, client } = await boot();
-    const row = makeRow(doc, { displayed: '••••' });
-
-    row.button.omegaCopyValue = 'from-the-page';
-
-    await doc.click(row.button);
-
-    assert.deepStrictEqual(client.copied, ['from-the-page'], 'the property is the copied value');
-  });
-
-  test('a selector names the target: an input by value, a block by its text', async () => {
-    const { doc, client } = await boot();
-
-    const input = makeElement('input', { id: 'mcp-url-input' });
-    input.value = 'https://api.example.com/mcp';
-    const inputButton = makeElement('button', { 'data-omega-copy': '#mcp-url-input' });
-
-    const block = makeElement('pre', { id: 'mcp-cmd-cursor' });
-    block.textContent = '{\n  "mcpServers": {}\n}';
-    const blockButton = makeElement('button', { 'data-omega-copy': '#mcp-cmd-cursor' });
-
-    [input, inputButton, block, blockButton].forEach((node) => doc.root.appendChild(node));
-
-    await doc.click(inputButton);
-    await doc.click(blockButton);
-
-    assert.deepStrictEqual(client.copied, ['https://api.example.com/mcp', '{\n  "mcpServers": {}\n}'], 'the input answered with its value and the block with its text');
-  });
-
-  test('with neither, the sibling input in the same input-group is the value', async () => {
-    const { doc, client } = await boot();
-    const row = makeRow(doc, { displayed: 'omega_private_key' });
-
-    // A click on the ICON inside the button still copies: the handler walks up
-    // to the control, which is what delegation buys.
-    await doc.click(row.icon);
-
-    assert.deepStrictEqual(client.copied, ['omega_private_key'], 'the row beside the button was copied');
-  });
-
-  test('a successful copy says so, in the account page\'s words', async () => {
-    const { doc, client } = await boot();
-    const row = makeRow(doc, { displayed: 'omega_private_key' });
-
-    await doc.click(row.button);
-
-    assert.deepStrictEqual(client.notifications, [{ message: 'Copied!', type: 'success' }]);
-  });
-
-  test('a refused clipboard is reported, and never as a success', async () => {
-    // A browser can deny the clipboard (permission, an insecure context); the
-    // visitor must not be told their key is in the buffer when it is not.
-    const { doc, client } = await boot({ fail: true });
-    const row = makeRow(doc, { displayed: 'omega_private_key' });
-
-    await doc.click(row.button);
-
-    assert.deepStrictEqual(client.notifications, [{ message: 'Failed to copy', type: 'danger' }]);
-  });
-
-  test('a control that resolves nothing warns instead of copying an empty string', async () => {
-    // An empty value resolves to "nothing to copy", never a silently emptied
-    // clipboard. (The live api-key field ships value="Loading..." pre-load, not
-    // empty, but that window is unreachable: the section stays d-none until
-    // loadData has overwritten the value.)
-    const { doc, client } = await boot();
-    const row = makeRow(doc, { displayed: '' });
-
-    await doc.click(row.button);
-
-    assert.deepStrictEqual(client.copied, [], 'nothing reached the clipboard');
-    assert.deepStrictEqual(client.notifications, [{ message: 'Nothing to copy', type: 'warning' }]);
-  });
-
-  test('a click outside any copy control is left alone', async () => {
-    const { doc, client } = await boot();
-    const link = makeElement('a');
-
-    doc.root.appendChild(link);
-
-    const event = await doc.click(link);
-
-    assert.deepStrictEqual(client.copied, [], 'no copy happened');
-    assert.strictEqual(event.defaultPrevented, false, 'the link still navigates');
-  });
-
-  test('a row added after wiring copies: the handler is delegated, not bound', async () => {
-    const { doc, client } = await boot();
-
-    // Everything above existed before setupCopy() ran only by construction; a
-    // dynamically rendered row is the case the delegation exists for.
-    const late = makeRow(doc, { displayed: 'added-later' });
-
-    await doc.click(late.button);
-
-    assert.deepStrictEqual(client.copied, ['added-later'], 'the late row is a copy control too');
-  });
-
   test('the account page rides the mechanism instead of wiring its own copies', () => {
     // Half the contract is the markup: the migration is only real if the page's
     // buttons carry the attribute AND its hand-rolled handlers are gone.
@@ -310,5 +101,112 @@ describe('omega-copy', () => {
       assert.ok(!/clipboardCopy|execCommand|clipboard\.writeText/.test(source), `${file} copies nothing by hand`);
       assert.ok(!/btn-success/.test(source), `${file} swaps no button into a confirmation of its own`);
     });
+  });
+
+  test('the explicit value lane copies the real credential, not the displayed mask', async (t) => {
+    // switchboard's key rows: the field SHOWS `sk_live_••••`, the clipboard must
+    // get the key. Display and clipboard are allowed to differ, by design.
+    const { press, told, clipboard, call } = await copyPage(t, row('sk_live_••••••••', 'data-omega-copy-value="sk_live_abcdef123456"'));
+
+    await press('button');
+    await told();
+
+    assert.strictEqual(await clipboard(), 'sk_live_abcdef123456', 'the real credential reached the clipboard');
+    assert.strictEqual(await call(() => window.lastPrevented), true, 'the copy owns the click');
+  });
+
+  test('a value the page set as a property is copied', async (t) => {
+    // The page-JS lane: a row rendered from data holds its value on the element
+    // rather than in an attribute, so a secret never lands in the markup.
+    const { press, told, clipboard, call } = await copyPage(t, row('••••'));
+    await call(() => { document.querySelector('button').omegaCopyValue = 'from-the-page'; });
+
+    await press('button');
+    await told();
+
+    assert.strictEqual(await clipboard(), 'from-the-page', 'the property is the copied value');
+  });
+
+  test('a selector names the target: an input by value, a block by its text', async (t) => {
+    const { press, told, clipboard } = await copyPage(t, `
+      <input id="mcp-url-input" value="https://api.example.com/mcp">
+      <button id="of-input" data-omega-copy="#mcp-url-input">copy</button>
+      <pre id="mcp-cmd-cursor">{\n  "mcpServers": {}\n}</pre>
+      <button id="of-block" data-omega-copy="#mcp-cmd-cursor">copy</button>`);
+
+    await press('#of-input');
+    await told(1);
+    assert.strictEqual(await clipboard(), 'https://api.example.com/mcp', 'the input answered with its value');
+
+    await press('#of-block');
+    await told(2);
+    assert.strictEqual(await clipboard(), '{\n  "mcpServers": {}\n}', 'and the block with its text');
+  });
+
+  test('with neither, the sibling input in the same input-group is the value', async (t) => {
+    const { press, told, clipboard } = await copyPage(t, row('omega_private_key'));
+
+    // A click on the ICON inside the button still copies: the handler walks up
+    // to the control, which is what delegation buys.
+    await press('button i');
+    await told();
+
+    assert.strictEqual(await clipboard(), 'omega_private_key', 'the row beside the button was copied');
+  });
+
+  test('a successful copy says so, in the account page\'s words', async (t) => {
+    const { press, told } = await copyPage(t, row('omega_private_key'));
+
+    await press('button');
+
+    assert.deepStrictEqual(await told(), [{ message: 'Copied!', type: 'success' }]);
+  });
+
+  test('a refused clipboard is reported, and never as a success', async (t) => {
+    // A browser can deny the clipboard (permission, an insecure context); the
+    // visitor must not be told their key is in the buffer when it is not.
+    const { press, told, call, page } = await copyPage(t, row('omega_private_key'));
+    await page.browserContext().overridePermissions('https://brand.test', []);
+    // Chrome lets a click through the legacy lane whatever the permission says,
+    // so that lane's refusal is the one thing here that is not the browser's own.
+    await call(() => { document.execCommand = () => false; });
+
+    await press('button');
+
+    assert.deepStrictEqual(await told(), [{ message: 'Failed to copy', type: 'danger' }]);
+  });
+
+  test('a control that resolves nothing warns instead of copying an empty string', async (t) => {
+    // An empty value resolves to "nothing to copy", never a silently emptied
+    // clipboard. (The live api-key field ships value="Loading..." pre-load, not
+    // empty, but that window is unreachable: the section stays d-none until
+    // loadData has overwritten the value.)
+    const { press, told, clipboard } = await copyPage(t, row(''));
+
+    await press('button');
+
+    assert.deepStrictEqual(await told(), [{ message: 'Nothing to copy', type: 'warning' }]);
+    assert.strictEqual(await clipboard(), BEFORE, 'nothing reached the clipboard');
+  });
+
+  test('a click outside any copy control is left alone', async (t) => {
+    const { press, told, clipboard, call } = await copyPage(t, '<a href="#elsewhere">elsewhere</a>');
+
+    await press('a');
+
+    assert.deepStrictEqual(await call(() => ({ prevented: window.lastPrevented, hash: window.location.hash })), { prevented: false, hash: '#elsewhere' }, 'the link still navigates');
+    assert.deepStrictEqual(await told(0), [], 'nothing was said');
+    assert.strictEqual(await clipboard(), BEFORE, 'and no copy happened');
+  });
+
+  test('a row added after wiring copies: the handler is delegated, not bound', async (t) => {
+    const { press, told, clipboard, call } = await copyPage(t, '');
+
+    // A dynamically rendered row is the case the delegation exists for.
+    await call((_, late) => { document.querySelector('main').innerHTML = late; }, row('added-later'));
+    await press('button');
+    await told();
+
+    assert.strictEqual(await clipboard(), 'added-later', 'the late row is a copy control too');
   });
 });

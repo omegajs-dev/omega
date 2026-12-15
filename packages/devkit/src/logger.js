@@ -15,17 +15,9 @@ const path = require('path');
 const fs = require('fs');
 
 // The one identity tag: [@omega.js/<package>:<module>]. The package segment is
-// derived from the file that CONSTRUCTED the logger — call sites stay
-// `new Logger('setup')` and never name their own package.
-//
-// KNOWN LIMIT: the derivation reports whatever package owns the constructing
-// file, so a CONSUMER file constructing one (a brand's own build script, a
-// consumer hook) would stamp the consumer's package name — e.g.
-// `[my-brand:deploy]`, not `[@omega.js/web:deploy]`. That is arguably the honest
-// answer (the line really does come from consumer code), and no such call site
-// exists today: every construction is inside a framework here or in its vendored
-// dist copy. It stays a documented limit rather than a check because the repo
-// guard (scripts/log-tags.test.js) cannot see consumer trees at all.
+// derived from the file that CONSTRUCTED the logger, so call sites never name their
+// own package. KNOWN LIMIT: a CONSUMER file constructing one stamps the consumer's
+// package name, and the repo guard cannot see consumer trees.
 const FALLBACK_PACKAGE = '@omega.js/devkit';
 
 // Cache the directory → package-name lookup; a build constructs many loggers.
@@ -79,18 +71,20 @@ function derivePackage() {
   return FALLBACK_PACKAGE;
 }
 
-// Logger class
-function Logger(name) {
+// Logger class. `env` is the environment its debug switch is read from.
+function Logger(name, { env = process.env } = {}) {
   const self = this;
   self.name = name;
   self.package = derivePackage();
+  // Not enumerable: a logger that is itself printed must show no env value
+  Object.defineProperty(self, 'env', { value: env });
 }
 
 // Make methods that log to console with the tag and time: [xx:xx:xx] [@omega.js/pkg:name] message
 ['log', 'error', 'warn', 'info', 'debug'].forEach((method) => {
   Logger.prototype[method] = function () {
     // debug is the one opt-in level (docs/shared/logging.md): OMEGA_DEBUG, read live.
-    if (method === 'debug' && !process.env.OMEGA_DEBUG) {
+    if (method === 'debug' && !this.env.OMEGA_DEBUG) {
       return;
     }
 

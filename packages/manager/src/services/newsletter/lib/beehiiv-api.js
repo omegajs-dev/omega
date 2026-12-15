@@ -9,7 +9,8 @@ const BEEHIIV_API_BASE = 'https://api.beehiiv.com/v2';
 
 class BeehiivAPI {
   constructor(options = {}) {
-    this.apiKey = options.apiKey || process.env.BEEHIIV_API_KEY;
+    const { env = process.env } = options;
+    this.apiKey = options.apiKey || env.BEEHIIV_API_KEY;
   }
 
   async makeRequest(endpoint, options = {}) {

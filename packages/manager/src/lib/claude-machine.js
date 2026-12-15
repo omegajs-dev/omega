@@ -32,28 +32,40 @@ const {
 const INSTALL_HINT = `Claude plugin not installed on this machine. Run: claude plugin marketplace add ${PLUGIN_REPO} && claude plugin install ${PLUGIN_ID}`;
 
 /**
+ * The machine a call reads: the runner, and the environment `claude` runs in
+ * and is found on. Every helper below takes this one answer.
+ *
+ * @param {{ execFn?: Function, env?: object }} options - execFn: `(file, args, options) => stdout`
+ * @returns {{ execFn: Function, env: object }}
+ */
+function hostOf({ execFn = execFileSync, env = process.env }) {
+  return { execFn, env };
+}
+
+/**
  * Run `claude` on the injected runner.
  *
- * @param {Function} execFn - The runner: `(file, args, options) => stdout`
+ * @param {{ execFn: Function, env: object }} host - hostOf's answer
  * @param {string[]} args - Arguments after `claude`
  * @returns {string} - stdout
  */
-function claude(execFn, args) {
-  return execFn('claude', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+function claude({ execFn, env }, args) {
+  return execFn('claude', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env });
 }
 
 /**
  * The user settings file: `CLAUDE_CONFIG_DIR` when set, else `~/.claude`.
  *
+ * @param {{ env: object }} host - hostOf's answer
  * @returns {string}
  */
-function userSettingsFile() {
-  return join(process.env.CLAUDE_CONFIG_DIR || join(os.homedir(), '.claude'), 'settings.json');
+function userSettingsFile({ env }) {
+  return join(env.CLAUDE_CONFIG_DIR || join(os.homedir(), '.claude'), 'settings.json');
 }
 
-function hasClaude(execFn) {
+function hasClaude(host) {
   try {
-    claude(execFn, ['--version']);
+    claude(host, ['--version']);
     return true;
   } catch {
     return false;
@@ -64,16 +76,16 @@ function hasClaude(execFn) {
  * Every record the machine reads: the marketplace records, the user-scope
  * installs, and whether the user default is the local copy.
  *
- * @param {Function} execFn - The runner
+ * @param {{ execFn: Function, env: object }} host - hostOf's answer
  * @returns {{ claude: boolean, marketplaces: object[], installs: object[], localDefault: boolean }}
  */
-function readMachine(execFn) {
-  if (!hasClaude(execFn)) {
+function readMachine(host) {
+  if (!hasClaude(host)) {
     return { claude: false, marketplaces: [], installs: [], localDefault: false };
   }
-  const marketplaces = JSON.parse(claude(execFn, ['plugin', 'marketplace', 'list', '--json']));
-  const installs = JSON.parse(claude(execFn, ['plugin', 'list', '--json'])).filter((entry) => entry.scope === 'user');
-  const { settings } = readSettings(userSettingsFile());
+  const marketplaces = JSON.parse(claude(host, ['plugin', 'marketplace', 'list', '--json']));
+  const installs = JSON.parse(claude(host, ['plugin', 'list', '--json'])).filter((entry) => entry.scope === 'user');
+  const { settings } = readSettings(userSettingsFile(host));
   const localDefault = Boolean(settings
     && settings[MARKETPLACE_KEY]?.[LOCAL_MARKETPLACE_NAME]
     && settings[PLUGIN_KEY]?.[LOCAL_PLUGIN_ID] === true);
@@ -91,15 +103,15 @@ function findInstall(machine, id) {
 /**
  * The machine-wide state of the omega plugin for this user.
  *
- * @param {{ execFn?: Function }} [options] - execFn: the runner
+ * @param {{ execFn?: Function, env?: object }} [options] - as hostOf takes them
  * @returns {{ claude: boolean, source: string|null, version: string|null, localDefault: boolean, marketplaces: object[], installs: object[] }}
  *   source: where the `omega` record points (`github`, `directory`, ...);
  *   version: the user-scope `omega@omega` install; localDefault: the user
  *   settings turn the local copy on; marketplaces and installs: the records
  *   read, so the state can be handed to ensureMachinePlugin as `machine`
  */
-function machinePluginState({ execFn = execFileSync } = {}) {
-  const machine = readMachine(execFn);
+function machinePluginState({ execFn, env } = {}) {
+  const machine = readMachine(hostOf({ execFn, env }));
   const record = findRecord(machine, MARKETPLACE_NAME);
   const install = findInstall(machine, PLUGIN_ID);
   return {
@@ -115,15 +127,15 @@ function machinePluginState({ execFn = execFileSync } = {}) {
  * declaration goes first (taking its install with it); a record only a
  * project declared moves on the add itself.
  */
-function registerMarketplace(execFn, name, record, addArgs) {
+function registerMarketplace(host, name, record, addArgs) {
   if (record) {
     try {
-      claude(execFn, ['plugin', 'marketplace', 'remove', name, '--scope', 'user']);
+      claude(host, ['plugin', 'marketplace', 'remove', name, '--scope', 'user']);
     } catch {
       // Not declared at user scope: the add below moves the record itself.
     }
   }
-  claude(execFn, ['plugin', 'marketplace', 'add', ...addArgs]);
+  claude(host, ['plugin', 'marketplace', 'add', ...addArgs]);
 }
 
 function isPublishedRecord(record) {
@@ -134,10 +146,10 @@ function isPublishedRecord(record) {
  * Install the published copy for the user. An install turns it on for the
  * user, so on a machine whose default is the local copy it goes off again.
  */
-function installPublished(execFn, machine) {
-  claude(execFn, ['plugin', 'install', PLUGIN_ID, '--scope', 'user']);
+function installPublished(host, machine) {
+  claude(host, ['plugin', 'install', PLUGIN_ID, '--scope', 'user']);
   if (machine.localDefault) {
-    claude(execFn, ['plugin', 'disable', PLUGIN_ID, '--scope', 'user']);
+    claude(host, ['plugin', 'disable', PLUGIN_ID, '--scope', 'user']);
   }
 }
 
@@ -145,20 +157,20 @@ function installPublished(execFn, machine) {
  * The one move of `omega` onto GitHub: the record re-registered from the
  * published repo, and an install the move took with it put back.
  *
- * @param {Function} execFn - The runner
+ * @param {{ execFn: Function, env: object }} host - hostOf's answer
  * @param {object} machine - What readMachine read before the move
  * @returns {string[]} - `registered` or `moved`, then `installed` when put back
  */
-function movePublished(execFn, machine) {
+function movePublished(host, machine) {
   const record = findRecord(machine, MARKETPLACE_NAME);
-  registerMarketplace(execFn, MARKETPLACE_NAME, record, [PLUGIN_REPO, '--sparse', ...SPARSE_PATHS]);
+  registerMarketplace(host, MARKETPLACE_NAME, record, [PLUGIN_REPO, '--sparse', ...SPARSE_PATHS]);
   if (!record) {
     return ['registered'];
   }
   if (!findInstall(machine, PLUGIN_ID)) {
     return ['moved'];
   }
-  installPublished(execFn, machine);
+  installPublished(host, machine);
   return ['moved', 'installed'];
 }
 
@@ -175,30 +187,31 @@ function isBehind(installed, familyVersion) {
  * GitHub (moving a record that points anywhere else), `omega@omega` installed,
  * and an install older than the family updated with the two update commands.
  *
- * @param {{ execFn?: Function, familyVersion?: string, machine?: object }} options
- *   machine: the state already read (machinePluginState's), so the call acts
- *   on it and reads again only after a move
+ * @param {{ execFn?: Function, env?: object, familyVersion?: string, machine?: object }} options
+ *   execFn and env: as hostOf takes them; machine: the state already read
+ *   (machinePluginState's), so the call acts on it and reads again only after a move
  * @returns {{ claude: boolean, actions: string[] }} - actions: `registered`, `moved`, `installed`, `updated`
  */
-function ensureMachinePlugin({ execFn = execFileSync, familyVersion, machine: read }) {
-  let machine = read || readMachine(execFn);
+function ensureMachinePlugin({ execFn, env, familyVersion, machine: read }) {
+  const host = hostOf({ execFn, env });
+  let machine = read || readMachine(host);
   if (!machine.claude) {
     return { claude: false, actions: [] };
   }
 
   const actions = [];
   if (!isPublishedRecord(findRecord(machine, MARKETPLACE_NAME))) {
-    actions.push(...movePublished(execFn, machine));
-    machine = readMachine(execFn);
+    actions.push(...movePublished(host, machine));
+    machine = readMachine(host);
   }
 
   const install = findInstall(machine, PLUGIN_ID);
   if (!install) {
-    installPublished(execFn, machine);
+    installPublished(host, machine);
     actions.push('installed');
   } else if (familyVersion && isBehind(install.version, familyVersion)) {
-    claude(execFn, ['plugin', 'marketplace', 'update', MARKETPLACE_NAME]);
-    claude(execFn, ['plugin', 'update', PLUGIN_ID, '--scope', 'user']);
+    claude(host, ['plugin', 'marketplace', 'update', MARKETPLACE_NAME]);
+    claude(host, ['plugin', 'update', PLUGIN_ID, '--scope', 'user']);
     actions.push('updated');
   }
 
@@ -212,13 +225,14 @@ function ensureMachinePlugin({ execFn = execFileSync, familyVersion, machine: re
  * and `omega@omega` off. A live brand still loads the published copy, because
  * its committed settings turn it on over the user default.
  *
- * @param {{ execFn?: Function, monorepoRoot: string }} options
+ * @param {{ execFn?: Function, env?: object, monorepoRoot: string }} options
  * @returns {{ claude: boolean, actions: string[], settings: 'written'|'present'|'invalid'|null, warning?: string }}
  *   actions: `moved`, `installed` (the published copy), `registered-local`;
  *   warning: the first line of a failed `claude` call
  */
-function ensureLocalDefault({ execFn = execFileSync, monorepoRoot }) {
-  const machine = readMachine(execFn);
+function ensureLocalDefault({ execFn, env, monorepoRoot }) {
+  const host = hostOf({ execFn, env });
+  const machine = readMachine(host);
   if (!machine.claude) {
     return { claude: false, actions: [], settings: null };
   }
@@ -228,12 +242,12 @@ function ensureLocalDefault({ execFn = execFileSync, monorepoRoot }) {
   try {
     const published = findRecord(machine, MARKETPLACE_NAME);
     if (published && !isPublishedRecord(published)) {
-      actions.push(...movePublished(execFn, machine));
+      actions.push(...movePublished(host, machine));
     }
     const manifest = join(monorepoRoot, LOCAL_MANIFEST);
     const local = findRecord(machine, LOCAL_MARKETPLACE_NAME);
     if (!local || local.source !== 'file' || local.path !== manifest) {
-      registerMarketplace(execFn, LOCAL_MARKETPLACE_NAME, local, [manifest]);
+      registerMarketplace(host, LOCAL_MARKETPLACE_NAME, local, [manifest]);
       actions.push('registered-local');
     }
   } catch (error) {
@@ -242,7 +256,7 @@ function ensureLocalDefault({ execFn = execFileSync, monorepoRoot }) {
     warning = String(error.message).split('\n')[0];
   }
 
-  return { claude: true, actions, settings: writeLocalDefault(monorepoRoot), ...(warning ? { warning } : {}) };
+  return { claude: true, actions, settings: writeLocalDefault(host, monorepoRoot), ...(warning ? { warning } : {}) };
 }
 
 /**
@@ -251,8 +265,8 @@ function ensureLocalDefault({ execFn = execFileSync, monorepoRoot }) {
  *
  * @returns {'written'|'present'|'invalid'}
  */
-function writeLocalDefault(monorepoRoot) {
-  const file = userSettingsFile();
+function writeLocalDefault(host, monorepoRoot) {
+  const file = userSettingsFile(host);
   const { settings } = readSettings(file);
   if (settings === null) {
     return 'invalid';

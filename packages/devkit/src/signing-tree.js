@@ -1,22 +1,11 @@
 /**
  * The signing tree, in TWO tiers: the ONE resolution of where Apple signing
- * material is read from and written to
- * ([#892](https://github.com/Omega-JS-Stack/omega/issues/892)).
+ * material is read from and written to. ONE Apple account signs everything a
+ * company ships, so a brand that names a company REUSES that company's material:
  *
- * ONE Apple account signs everything a company ships, so a brand that names a
- * company ([#677](https://github.com/Omega-JS-Stack/omega/issues/677)) REUSES
- * that company's material instead of minting its own:
- *
- *   READ    company tree first (`<companyRoot>/.omega/certificates/apple/`),
- *           then the brand's own. The tier a file came from is part of the
- *           answer, so a walk can say "reused from company".
- *   WRITE   the company tree when there is one, the brand tree otherwise. New
- *           material a company-managed brand produces belongs to the company.
- *
- * Every consumer resolves through this one function: the manager's certificates
- * walk, the manager's disperse writer, and the desktop verbs' own delivery (the
- * `omega deploy --local` lane), which has no manager context and reads the
- * company root through @omega.js/config's resolver instead.
+ *   READ    the company tree first, then the brand's own. The tier a file came
+ *           from is part of the answer, so a walk can say "reused from company".
+ *   WRITE   the company tree when there is one, the brand tree otherwise.
  */
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -39,28 +28,28 @@ function certsSourceDir(root) {
  * The manager hands its own `context.companyRoot`; everything else asks here.
  *
  * @param {string|null} brandRoot - The brand root.
+ * @param {object} [options]
+ * @param {object} [options.env] - The environment the machine's brand registry is found by (default: process.env).
  * @returns {string|null}
  */
-function companyTree(brandRoot) {
-  return brandRoot ? (resolveCompany(brandRoot).dir || null) : null;
+function companyTree(brandRoot, { env = process.env } = {}) {
+  return brandRoot ? (resolveCompany(brandRoot, undefined, { env }).dir || null) : null;
 }
 
 /**
  * Resolve a brand's signing tree.
- *
  * @param {object} input
  * @param {string|null} input.brandRoot - The brand root (null outside a brand).
- * @param {string|null} [input.companyRoot] - The company TREE, when the caller
- *   already resolved it (the manager's context does). Pass nothing and it is
- *   resolved from the brand root.
+ * @param {string|null} [input.companyRoot] - The company TREE (default: resolved from the brand root).
+ * @param {object} [input.env] - The environment that resolution reads, as companyTree takes it.
  * @returns {{ writeDir: string|null, readDirs: string[], companyDir: string|null,
  *   brandDir: string|null, find: Function, path: Function }}
  *   `find(rel)` answers `{ path, source }` for the first tier holding that
  *   relative path (company first), null when neither does; `path(rel)` is where
  *   a WRITE of it goes.
  */
-function signingTree({ brandRoot = null, companyRoot } = {}) {
-  const company = companyRoot === undefined ? companyTree(brandRoot) : companyRoot;
+function signingTree({ brandRoot = null, companyRoot, env = process.env } = {}) {
+  const company = companyRoot === undefined ? companyTree(brandRoot, { env }) : companyRoot;
   const companyDir = company ? certsSourceDir(company) : null;
   const brandDir = brandRoot ? certsSourceDir(brandRoot) : null;
 

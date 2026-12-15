@@ -1,11 +1,12 @@
 /**
- * Test: the self-test fixture's `.env` seeding (`ensureFixtureEnv`), and its
- * dep links (`linkFixtureDeps`), which a fixture inside the package never gets.
+ * Test: the self-test fixture's `.env` seeding (`ensureFixtureEnv`), the scratch
+ * home its setup takes, and its dep links (`linkFixtureDeps`), which a fixture
+ * inside the package never gets.
  *
  * The seeder appends every env-schema REQUIRED key the fixture's `.env` does
  * not already set, and "already set" is what dotenv reads, the reader every
  * OMEGA loader uses, so a value in a form another reader skips is never
- * duplicated. Offline by construction: a temp fixture, only the seeder runs.
+ * duplicated. Nothing here boots or reaches the network.
  *
  * Run (from packages/backend): npm test -- test/runner/fixture-env.test.js
  */
@@ -17,10 +18,14 @@ const jetpack = require('fs-jetpack');
 const TestCommand = require('../../dist/cli/commands/test.js');
 const { baseMissingKeys } = require('../../dist/vendor/config/index.js');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/backend/test');
+const { describe, test, mkTmp, applyEnv, ownEnv } = require('@omega.js/backend/test');
+
+// The floor under every case: a setup that takes no scratch home still reaches no real one.
+applyEnv({ OMEGA_HOME: mkTmp('omega-fixture-floor-') });
 
 // The package's gitignored scratch folder: a fixture made here sits inside the package.
 const PACKAGE_TEMP = path.resolve(__dirname, '..', '..', '.temp');
+const BUNDLED_FIXTURE = path.resolve(__dirname, '..', '..', 'dist', 'test', 'fixtures', 'firebase-project');
 
 /** Run the seeder against a temp fixture holding `existing` (null: no .env). */
 function seed(existing) {
@@ -66,6 +71,22 @@ describe('the self-test fixture .env seeding', () => {
     } finally {
       jetpack.remove(fixture);
     }
+  });
+});
+
+describe('the self-test fixture home', () => {
+  test('a setup on an env of the command\'s own names the scratch home there', async (t) => {
+    // Only the bundled fixture takes one, so the setup runs on it and what it adds goes again
+    const before = fs.readdirSync(BUNDLED_FIXTURE);
+    t.after(() => {
+      for (const name of fs.readdirSync(BUNDLED_FIXTURE).filter((entry) => !before.includes(entry))) jetpack.remove(path.join(BUNDLED_FIXTURE, name));
+    });
+    const env = ownEnv({ OMEGA_TEST_BOOT_PROJECT: BUNDLED_FIXTURE });
+    const command = new TestCommand({ firebaseProjectPath: path.resolve(__dirname, '..', '..'), argv: { _: ['test'] }, options: {}, env });
+
+    t.after(await command.setupSelfTest(command.selfTestProject()));
+
+    assert.match(path.basename(env.OMEGA_HOME), /^omega-test-home-/, 'the folder temp-home makes, never the home the run started on');
   });
 });
 

@@ -13,7 +13,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, withEnv } = require('@omega.js/web/test');
+const { describe, test, mkTmp, ownEnv } = require('@omega.js/web/test');
 
 const { buildSite, BARE } = require('../../lib/build.js');
 const {
@@ -35,17 +35,15 @@ const authoredNames = (samplesDir) => fs.readdirSync(path.join(PATHS.defaults, s
 
 describe('sample-content', () => {
   test('resolveAnchor: option beats env beats today, garbage is loud', () => {
-    withEnv({ OMEGA_SAMPLE_ANCHOR: '2030-01-01' }, () => {
-      assert.strictEqual(resolveAnchor('2026-07-18'), SAMPLE_EPOCH_UTC, 'explicit option wins over env');
-      assert.strictEqual(resolveAnchor(), Date.UTC(2030, 0, 1), 'env pin applies when no option');
-    });
+    const pinned = ownEnv({ OMEGA_SAMPLE_ANCHOR: '2030-01-01' });
+    assert.strictEqual(resolveAnchor('2026-07-18', { env: pinned }), SAMPLE_EPOCH_UTC, 'explicit option wins over env');
+    assert.strictEqual(resolveAnchor(undefined, { env: pinned }), Date.UTC(2030, 0, 1), 'env pin applies when no option');
 
-    withEnv(['OMEGA_SAMPLE_ANCHOR'], () => {
-      const now = new Date();
-      assert.strictEqual(resolveAnchor(), Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()), 'unpinned → today (UTC midnight)');
+    const unpinned = ownEnv(['OMEGA_SAMPLE_ANCHOR']);
+    const now = new Date();
+    assert.strictEqual(resolveAnchor(undefined, { env: unpinned }), Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()), 'unpinned → today (UTC midnight)');
 
-      assert.throws(() => resolveAnchor('July 4th'), { message: /Invalid sample-content anchor/ }, 'non-ISO anchors throw');
-    });
+    assert.throws(() => resolveAnchor('July 4th', { env: unpinned }), { message: /Invalid sample-content anchor/ }, 'non-ISO anchors throw');
   });
 
   test('anchor === epoch reproduces the authored corpus (names, dates, bodies)', () => {

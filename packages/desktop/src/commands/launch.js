@@ -1,30 +1,10 @@
-// `npx omega launch [app-path] [--args ...]` — open a packaged Electron app with a clean
-// environment (specifically: ELECTRON_RUN_AS_NODE stripped from inherited env).
+// `npx omega launch [app-path] [--args="--foo=bar --baz"]`: open a packaged
+// Electron app with ELECTRON_RUN_AS_NODE stripped. With no path it finds the app
+// under release/<platform>-<arch>/.
 //
-// Why this exists:
-//   When @omega.js/desktop is running inside a host process that has ELECTRON_RUN_AS_NODE=1 set
-//   (e.g., VS Code's Claude Code extension, which lives in a `node.mojom.NodeService`
-//   utility process), every shell @omega.js/desktop spawns inherits that variable. Launching a
-//   packaged Electron app from such a shell — via `open .../MyApp.app` or by running
-//   the binary directly — propagates the variable to the app, which Electron then
-//   honors by running as plain Node: no `app` API, no BrowserWindow, no window. The
-//   app exits cleanly with code 0 and no error. Total invisible silent failure.
-//
-//   `src/cli-run.js` and `src/gulp/main.js` already strip ELECTRON_RUN_AS_NODE
-//   at the boundary so anything launched THROUGH mgr or gulp is fine. But the manual
-//   smoke-test flow (`open -n release/mac-arm64/MyApp.app`) bypasses both. This
-//   command is the manual-launch equivalent of those boundary strips.
-//
-// Usage:
-//   npx omega launch                                                # auto-find a .app/.exe under release/<host-platform>-<host-arch>/
-//   npx omega launch ./release/mac-arm64/MyApp.app                  # explicit path
-//   npx omega launch /Applications/MyApp.app                        # an installed .app
-//
-// Forwarding argv to the app (for hidden-mode tests, custom flags, etc.):
-//   npx omega launch --args="--omega-launched-at-login"                # single flag (quoted to keep the parse from eating it)
-//   npx omega launch --args="--foo=bar --baz"                       # multiple, space-separated inside the quotes
-//
-// Aliases: `npx omega open`, `npx omega --launch`.
+// A plain `open MyApp.app` from a shell that inherited that variable (VS Code's
+// extension host sets it) runs the app as plain Node: no window, exit code 0, no
+// error. `--args` is quoted so the CLI parse does not eat the app's own flags.
 
 const path     = require('path');
 const fs       = require('fs');
@@ -38,19 +18,16 @@ const logger  = build.logger('launch');
 module.exports = async function (options) {
   options = options || {};
   options._ = options._ || [];
+  const { env = process.env } = options;
 
-  // Positional app path (after the `launch` subcommand). e.g. `mgr launch ./foo.app`
-  // → options._ = ['launch', './foo.app']. Resolution order:
-  //   1. Explicit positional argument
-  //   2. Auto-discover under release/<platform>-<arch>/ (output of `mgr package:quick`)
-  //   3. Error
+  // `omega launch ./foo.app` parses to options._ = ['launch', './foo.app'].
   let appPath = options._[1] ? path.resolve(process.cwd(), options._[1]) : null;
   if (!appPath) {
     appPath = autoDiscoverApp();
     if (!appPath) {
-      throw new Error(`No app path supplied and could not auto-discover a packaged app. Tried ${shownPath('release')}/<platform>-<arch>/. Pass an explicit path: \`npx omega launch ${shownPath('release')}/...\``);
+      throw new Error(`No app path supplied and could not auto-discover a packaged app. Tried ${shownPath('release', { env })}/<platform>-<arch>/. Pass an explicit path: \`npx omega launch ${shownPath('release', { env })}/...\``);
     }
-    logger.log(`auto-discovered: ${shownFile(appPath)}`);
+    logger.log(`auto-discovered: ${shownFile(appPath, { env })}`);
   }
 
   if (!jetpack.exists(appPath)) {
@@ -60,7 +37,7 @@ module.exports = async function (options) {
   // Strip ELECTRON_RUN_AS_NODE from the env we hand to the child. (The CLI entry already
   // strips it from this process — we strip again at spawn time as defense-in-depth in case
   // some intermediate code re-set it.)
-  const childEnv = { ...process.env };
+  const childEnv = { ...env };
   delete childEnv.ELECTRON_RUN_AS_NODE;
 
   // Forward extra argv to the app via `--args`. The parse puts every unmatched

@@ -13,7 +13,10 @@ const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.j
 const createSchema = loadHandler(require.resolve('../../../../dist/omega/schemas/admin/post/post.js'));
 const editSchema = loadHandler(require.resolve('../../../../dist/omega/schemas/admin/post/put.js'));
 const assert = require('node:assert/strict');
-const { describe, test, withEnv } = require('@omega.js/backend/test');
+const { describe, test, applyEnv } = require('@omega.js/backend/test');
+const { ownOmega, ownContext } = require('../../../lib/_own-omega.js');
+
+applyEnv({ GH_TOKEN: 'fixture-dispatch-token' });
 
 // The validated data, or the refusal thrown so a case fails naming it
 const resolve = (declaration, input) => {
@@ -72,20 +75,19 @@ describe('admin/post schemas: the deploy flag survives validation', () => {
       return { status: 204, text: async () => '' };
     };
 
-    const said = [];
-    const ctx = { log: (line) => said.push(line), warn: (line) => said.push(line) };
+    const { ctx, logs: said } = ownContext(ownOmega());
     // The dispatch asks for the DEPLOY branch, never the repo's default one,
     // through the publish lib's one branch-exists read: the ref and its
     // refusal are pinned in routes/admin/posts/deploy-branch-publish.test.js.
     const octokit = { rest: { git: { getRef: async ({ ref }) => ({ data: { ref: `refs/${ref}`, object: { sha: 'head-deploy' } } }) } } };
 
     try {
-      const settings = await withEnv({ GH_TOKEN: 'fixture-dispatch-token' }, () => dispatchDeploy(ctx, octokit, {
+      const settings = await dispatchDeploy(ctx, octokit, {
         deploy: true,
         target: 'admin',
         githubUser: 'acme',
         githubRepo: 'acme-omega',
-      }));
+      });
 
       assert.strictEqual(settings.deployDispatched, true, `the dispatch should have been sent: ${said.join(' | ')}`);
       assert.strictEqual(requests.length, 1, 'exactly one dispatch');

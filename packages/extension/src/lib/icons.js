@@ -1,18 +1,12 @@
 /**
- * Extension-page icon auto-render (C4 cp112) — importing this module wires
- * the SAME shared watcher web and desktop run (@omega.js/client's
- * icon-renderer): plain fa-* markup, static or set/changed via JS, renders
- * inline SVGs. The extension's transport is its own packaged set —
- * dist/assets/icons/, emitted at build (gulp `fontawesome` task), fetched via
- * chrome.runtime.getURL, fully offline.
+ * Extension-page icon auto-render: importing this module wires the SAME watcher
+ * web and desktop run (@omega.js/client's icon-renderer), fed by the extension's
+ * own packaged set, so it works offline.
  *
- * Side-effect import, one line per page surface (popup/options/sidepanel/
- * page):  import './lib/icons.js';
- *
- * Content scripts deliberately do NOT auto-wire: watching a HOST page's
- * whole DOM would collide with sites that use Font Awesome themselves.
- * Injected UI can import { createIconRenderer } and scan() its own
- * container (assets/icons/* is web-accessible for exactly this).
+ * Content scripts deliberately do NOT auto-wire: watching a HOST page's whole
+ * DOM would collide with sites that use Font Awesome themselves. Injected UI
+ * can import { createIconRenderer } and scan() its own container
+ * (assets/icons/* is web-accessible for exactly this).
  */
 import { createIconRenderer } from '@omega.js/client/modules/icon-renderer.js';
 import { ICONS_DIR, candidateRelPaths } from '@omega.js/client/modules/icon-core.js';

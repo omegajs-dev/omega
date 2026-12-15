@@ -169,7 +169,7 @@ SendGrid → POST https://api.itwcreativeworks.com/omega/marketing/webhook/forwa
 Beehiiv  → POST https://api.itwcreativeworks.com/omega/marketing/webhook/forward?provider=beehiiv&key=X
 ```
 
-The **parent @omega.js/backend** (the one whose `config/omega.json5` has `parent: 'self'` under `targets.backend`) exposes the forwarder route. Every other @omega.js/backend has the route but it returns 404 (gated on `omega.isParent()`).
+The **parent @omega.js/backend** (the one whose config names no company, or `company: { id: 'self' }`) exposes the forwarder route. Every other @omega.js/backend has the route but it returns 404 (gated on `omega.isParent()`).
 
 The parent forwarder:
 
@@ -215,7 +215,7 @@ The parent @omega.js/backend has its own brand (e.g. `itw-creative-works`) with 
 
 The signup route ADDITIONALLY gates at its call site (`userRecord.consent.marketing.status === 'granted'` before calling `mailer.sync(uid)`) — that check runs before the route's paid NeverBounce/ZeroBounce mailbox validation, so declined users never trigger a paid check. The library gate is the safety net for everyone else.
 
-The gate logic is unit-tested without Firestore in [test/email/marketing/consent-gate.test.js](../../packages/backend/test/email/marketing/consent-gate.test.js) — run with `npm test -- test/email/marketing/consent-gate.test.js` in `packages/backend` (the test needs no emulator, but the verb boots or adopts one before the runner starts).
+The gate is tested in [test/email/marketing/consent-gate.test.js](../../packages/backend/test/email/marketing/consent-gate.test.js) over user docs on the emulator, with no provider reached. Run it with `npm test -- test/email/marketing/consent-gate.test.js` in `packages/backend`.
 
 ## Configuration
 
@@ -255,10 +255,10 @@ Events: subscription.unsubscribed, subscription.deleted, subscription.paused
 
 ### Parent vs child config
 
-Parent's `config/omega.json5` (`targets.backend` section):
+Parent's `config/omega.json5` (top level):
 ```js
 {
-  parent: 'self',
+  company: { id: 'self' },
   brand: { id: 'itw-creative-works', url: 'https://itwcreativeworks.com', ... },
   ...
 }
@@ -267,13 +267,13 @@ Parent's `config/omega.json5` (`targets.backend` section):
 Every other brand:
 ```js
 {
-  parent: 'https://itwcreativeworks.com',  // NO `api.` subdomain — inserted at call time
+  company: { id: 'itw-creative-works' },  // the parent's own brand.id
   brand: { id: 'somiibo', url: 'https://somiibo.com', ... },
   ...
 }
 ```
 
-**Convention:** `parent` stores the parent's brand URL (matching the format of `brand.url`), NOT the API URL. The API address is derived at call time by `omega.getParentApiUrl()` (`apiAddress`). This keeps stored config in one consistent format and lets the deployment convention live in one place.
+- **Only the parent's `brand.id` is typed.** The loader fills in the parent's website URL as `company.url` ([company.md](../manager/company.md)), and `omega.getParentApiUrl()` derives the API address from it at call time.
 
 **Three helpers** on the instance for working with this:
 
@@ -331,8 +331,8 @@ After the migration: optionally run a re-opt-in drip campaign to legally recover
 - [test/routes/marketing/email-preferences.test.js](../../packages/backend/test/routes/marketing/email-preferences.test.js) — 14 tests for the email-preferences route (anonymous HMAC + authenticated)
 - [test/routes/marketing/webhook.test.js](../../packages/backend/test/routes/marketing/webhook.test.js) — 15+ tests covering SendGrid + Beehiiv providers against the emulator
 - [test/routes/marketing/webhook-forward.test.js](../../packages/backend/test/routes/marketing/webhook-forward.test.js): verifies the forwarder route returns 404 on non-parent backends
-- [test/routes/marketing/webhook-forward-fan-out.test.js](../../packages/backend/test/routes/marketing/webhook-forward-fan-out.test.js) — 12 unit-style tests with mocked admin + fetch, covering fan-out, URL derivation, failure isolation, self-inclusion, edge cases
-- [test/email/marketing/consent-gate.test.js](../../packages/backend/test/email/marketing/consent-gate.test.js) — 21 plain-node tests for the library consent gate (revoked-only skip semantics, `{ blocked: 'consent' }` returns from `sync()`/`add()`, by-email lookup query + normalization, fail-open on lookup errors); the tests themselves touch no emulator and no network (the runner still boots its standard harness)
+- [test/routes/marketing/webhook-forward-fan-out.test.js](../../packages/backend/test/routes/marketing/webhook-forward-fan-out.test.js): the forwarder called directly over `brands` docs on the emulator, with only `fetch` replaced (each child is another brand's live backend). Fan-out, URL derivation, failure isolation, self-inclusion, edge cases
+- [test/email/marketing/consent-gate.test.js](../../packages/backend/test/email/marketing/consent-gate.test.js): the library consent gate over user docs on the emulator. Revoked-only skip semantics, `{ blocked: 'consent' }` from `sync()`/`add()`, the by-email lookup and its normalization, and fail-open on a lookup that throws, the one fault laid over it
 
 **Total: 75+ tests across the consent system.**
 

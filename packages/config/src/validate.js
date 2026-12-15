@@ -157,18 +157,11 @@ function runSchema(config, schema) {
 }
 
 /**
- * The repo block and the hosting key (#883).
+ * The repo block and the hosting key.
  *
- * `repo` is `{ provider, owner }` and nothing else: its PRESENCE enables the repo
- * service, and every repo name derives from `<brand.id>-<role>`, so the owner
- * is the whole address. A block with no usable owner is the failure this catches
- * loudly, because every derivation would otherwise answer null and each reader
- * would skip in its own quiet way.
- *
- * `hosting` says where a WEB target is served from. Only a web target has a
- * built site to serve, so the key on any other type is a statement nothing
- * reads. The targets map rides every resolved config, so this check answers the
- * same on a raw config and on a target-resolved one.
+ * A `repo` block with no usable owner fails loudly here, because every derivation would
+ * otherwise answer null and each reader would skip in its own quiet way. `hosting` on a
+ * target that is not web is a statement nothing reads, so it fails too.
  *
  * @param {object} config - The resolved config object.
  * @returns {string[]} Errors; empty when the config passes.
@@ -257,23 +250,12 @@ function validateAuthDomain(config) {
 }
 
 /**
- * The features catalog and the values each product names against it (#647).
- *
- * A feature is defined ONCE, at the top level, and a product names only its
- * VALUE — which means the two halves have to agree or the promise a page
- * renders is fiction. Three ways they can disagree, each an error:
- *   - a value on an id the catalog does not define reads as NOTHING (the same
- *     silence a retired key used to buy), so the row simply vanishes;
- *   - a NUMBER on a perk claims a meter that will never count, and the account
- *     page would draw a usage card against a limit no gate enforces;
- *   - a PERK value (true / a string) on a counted feature leaves the gate with
- *     no number, which reads as zero — the plan advertises the feature and
- *     every call refuses it.
- * Plus the catalog's own shape: an entry needs the `name` every surface
- * prints, and a `usage` block only pages by day or not at all.
- *
- * `false` is legal on ANY feature: the tier does not include it, counted or
- * not, which is what an absent value means too.
+ * The features catalog, and the values each product names against it: the two halves have
+ * to agree or the promise a page renders is fiction. Three disagreements, each an error:
+ *   - a value on an id the catalog does not define: the row silently vanishes;
+ *   - a NUMBER on a perk: it claims a meter that will never count;
+ *   - true or a string on a counted feature: the gate reads no number as zero and refuses.
+ * `false` is legal on ANY feature: the tier does not include it.
  *
  * @param {object} config - The resolved config object.
  * @returns {string[]} Errors; empty when the config passes.
@@ -585,26 +567,18 @@ function validateConfig(config, options) {
   const snapError = require('./platforms.js').snapNameError(config);
   if (snapError) errors.push(snapError);
 
-  // ─── the winback offer is ONE shape (#268) ─────────────────────────────
-  // A coupon is percent-based or amount-based everywhere in the payment stack,
-  // and the schema walker checks fields one at a time, so the pair rule lives
-  // here. Two shapes on one offer has no honest reading — a provider would
-  // have to pick — so it fails the config instead.
+  // ─── the winback offer is ONE shape ────────────────────────────────────
+  // The schema walker checks fields one at a time, so the pair rule lives here: two
+  // shapes on one offer would leave a provider to pick, so it fails the config instead.
   const winback = config ? getPath(config, 'payment.winback') : undefined;
   if (isPlainObject(winback) && typeof winback.percent === 'number' && typeof winback.amount === 'number') {
     errors.push('config.payment.winback sets both percent and amount — a save offer is one shape or the other, never both');
   }
 
-  // ─── a product price has ONE spelling (#674) ───────────────────────────
-  // Every reader takes the bare number: the intent route's confirmation URL,
-  // all three provider libraries' resolvePrice(), the checkout page's own
-  // summary math. The checkout's resolvers ALSO unwrapped `{ amount: N }`, so
-  // an object-shaped price rendered a real total on the page and put
-  // `[object Object]` in the confirmation URL's `amount` — the two sides
-  // disagreeing about the same catalog entry. There is no shared resolver to
-  // put the shape in (the browser bundle cannot reach a build-time package, and
-  // the deployed backend does not carry one either), so the shape is settled
-  // HERE, in the one place both sides' catalog comes from.
+  // ─── a product price has ONE spelling ──────────────────────────────────
+  // Every reader takes the bare number. The browser bundle and the deployed backend share
+  // no resolver to settle the shape in, so it is settled HERE, in the one place both
+  // sides' catalog comes from: docs/shared/config.md § Validation.
   const products = config ? getPath(config, 'payment.products') : undefined;
   if (Array.isArray(products)) {
     products.forEach((product, index) => {

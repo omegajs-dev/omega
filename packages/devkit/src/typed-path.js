@@ -124,11 +124,12 @@ function typedFromEnv(from, cwd) {
  * pastes back there. The handed folder counts only in the folder it was handed for,
  * so a child started elsewhere spells its paths from its own.
  * @param {string} spelled - The path from the cwd; an absolute one, or a page URL, is kept.
- * @param {object} [env] - The environment the handed folder is read from.
- * @param {string} [cwd] - The folder the command runs in.
+ * @param {object} [options]
+ * @param {object} [options.env] - The environment the handed folder is read from (default: process.env).
+ * @param {string} [options.cwd] - The folder the command runs in.
  * @returns {string}
  */
-function shownPath(spelled, env = process.env, cwd = process.cwd()) {
+function shownPath(spelled, { env = process.env, cwd = process.cwd() } = {}) {
   const handed = env[TYPED_FROM_ENV] ? JSON.parse(env[TYPED_FROM_ENV]) : null;
   if (handed === null || handed.cwd !== cwd || path.isAbsolute(spelled)) return spelled;
   return respell(spelled, cwd, handed.from);
@@ -137,12 +138,11 @@ function shownPath(spelled, env = process.env, cwd = process.cwd()) {
 /**
  * A file by its absolute path as a command prints it, the way `shownPath` spells one.
  * @param {string} file - The absolute path.
- * @param {object} [env] - As shownPath takes it.
- * @param {string} [cwd] - As shownPath takes it.
+ * @param {object} [options] - `env` and `cwd`, as shownPath takes them.
  * @returns {string}
  */
-function shownFile(file, env = process.env, cwd = process.cwd()) {
-  return shownPath(path.relative(cwd, file), env, cwd);
+function shownFile(file, { env = process.env, cwd = process.cwd() } = {}) {
+  return shownPath(path.relative(cwd, file), { env, cwd });
 }
 
 module.exports = { resolveTyped, respell, isGlob, isInside, mapPathArgs, respellArgs, typedFromEnv, shownPath, shownFile };

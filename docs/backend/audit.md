@@ -22,8 +22,8 @@ Mirrored across all four OMEGA frameworks (web, backend, extension, desktop): th
 
 | ID | Sev | Scope | Check |
 |----|-----|-------|-------|
-| U-01 | HIGH | B | Every feature has tests at EVERY surface it exposes — handler suites + `http.as(...)` route round-trips + rules suites; never mocked, real emulator only ([test-framework.md](test-framework.md)) |
-| U-02 | HIGH | B | Test hygiene — side-effect tests use dedicated `journey-*` accounts; real-external-API tests gated behind `TEST_EXTENDED_MODE` in-source (not mocked); files export `{ description, type, tests }` (no raw Mocha); no trailing cleanup steps ([test-framework.md](test-framework.md)) |
+| U-01 | HIGH | B | Every feature has tests at EVERY surface it exposes: handler suites + `http.as(...)` route round-trips + rules suites; a test replaces only what [Allowed stand-ins](../shared/testing.md#allowed-stand-ins) names ([test-framework.md](test-framework.md)) |
+| U-02 | HIGH | B | Test hygiene: side-effect tests use dedicated `journey-*` accounts; a normal run never calls a real external service: the case gives its answer, or skips, and `--extended` calls the real one ([Allowed stand-ins](../shared/testing.md#allowed-stand-ins)); cases register with `describe` and `test` from the door; no trailing cleanup steps ([test-framework.md](test-framework.md)) |
 | U-03 | CRIT | B | Sanitization: the request pipeline is trim-only by default; HTML strip via opt-in `{ sanitize: true }`; every HTML-insertion site calls `omega.utilities.sanitize()` ([sanitization.md](sanitization.md)) |
 | U-04 | HIGH | B | Firebase ownership: server code uses `firebase-admin` via `omega.firebase.admin` (correct here); NO client `firebase` SDK in functions code; consuming frontends go through @omega.js/client ([the framework guide](index.md) §Dependency Resolution) |
 | U-05 | HIGH | C | A bare `require` of a framework dependency is either declared in the target's `package.json` (the declared version wins under plain node) or loaded through `omega.require(name)` ([local-dev.md § Using what the framework depends on](../shared/local-dev.md#using-what-the-framework-depends-on)) |

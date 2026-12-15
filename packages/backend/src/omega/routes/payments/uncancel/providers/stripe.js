@@ -6,6 +6,8 @@
  * SCHEDULES the end — so clearing the flag resumes normal renewal. Stripe then
  * sends customer.subscription.updated, which the existing pipeline processes.
  */
+const { instanceEnv } = require('../../../../libraries/env.js');
+
 module.exports = {
   /**
    * Resume a Stripe subscription that is scheduled to cancel
@@ -18,7 +20,7 @@ module.exports = {
    */
   async uncancel({ resourceId, uid, ctx }) {
     const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
-    const stripe = StripeLib.init();
+    const stripe = StripeLib.init({ env: instanceEnv(ctx.omega) });
 
     await stripe.subscriptions.update(resourceId, { cancel_at_period_end: false });
 

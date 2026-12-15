@@ -5,8 +5,7 @@
  * @omega.js/config's own suite proves the RESOLVER; what THIS brand declares is
  * hard-coded here, never read back out of the config.
  *
- * Reads dist/, which `omega test` builds before it runs this suite (or run
- * `omega build` first when calling node --test directly).
+ * Reads dist/, which `omega test` builds before it runs this suite.
  *
  * Run (from this target): npx omega test test/build/config.test.js
  */

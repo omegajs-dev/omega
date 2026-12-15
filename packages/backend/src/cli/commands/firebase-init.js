@@ -9,18 +9,19 @@ const { pointAtEmulator } = require('../../test/emulator-admin.js');
  * @param {object} options
  * @param {string} options.firebaseProjectPath - Project root (from main.firebaseProjectPath)
  * @param {boolean} options.emulator - Whether to target the local emulator
+ * @param {object} [options.env] - The environment the .env cascade is loaded into (default: process.env)
  * @returns {Promise<{ admin: object, projectId: string }>}
  */
-async function initFirebase({ firebaseProjectPath, emulator }) {
+async function initFirebase({ firebaseProjectPath, emulator, env = process.env }) {
   // Load the .env cascade so env vars like GCLOUD_PROJECT are available
-  require('@omega.js/config').loadEnv(firebaseProjectPath);
+  require('@omega.js/config').loadEnv(firebaseProjectPath, { env });
 
   if (emulator) {
     // N7: a running emulator's published map wins (it may have bumped);
     // otherwise firebase.json/classic values.
     const { readPortsFile } = require('@omega.js/config');
     const emulatorPorts = { ...loadEmulatorPorts(firebaseProjectPath), ...(readPortsFile(firebaseProjectPath) || {}) };
-    const projectId = resolveProjectId(firebaseProjectPath);
+    const projectId = resolveProjectId(firebaseProjectPath, { env });
 
     // An app of emulatorAdmin's own: one already open in this process may be bound to the live project
     return { admin: await pointAtEmulator(projectId, emulatorPorts), projectId };
@@ -60,12 +61,12 @@ async function initFirebase({ firebaseProjectPath, emulator }) {
   return { admin, projectId };
 }
 
-function resolveProjectId(projectDir) {
+function resolveProjectId(projectDir, { env = process.env } = {}) {
   // Try config/omega.json5 (resolved — a brand-level cloud.config counts)
   const { hasOmegaConfig, loadConfig } = require('@omega.js/config');
   if (hasOmegaConfig(projectDir)) {
     try {
-      const config = loadConfig(projectDir, 'backend').config;
+      const config = loadConfig(projectDir, 'backend', { env }).config;
       if (config.cloud?.config?.projectId) {
         return config.cloud.config.projectId;
       }
@@ -88,7 +89,7 @@ function resolveProjectId(projectDir) {
   }
 
   // Fallback to env
-  return process.env.GCLOUD_PROJECT || 'demo-project';
+  return env.GCLOUD_PROJECT || 'demo-project';
 }
 
 module.exports = { initFirebase, resolveProjectId };

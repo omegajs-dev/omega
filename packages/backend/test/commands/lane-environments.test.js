@@ -43,14 +43,17 @@ async function untilStaged(run) {
   }
 }
 
-/** Record what a command's two staging seams are handed; the watch seam stops the lane. */
+/**
+ * Record the environment a command's two staging seams are handed; the watch seam stops the lane.
+ * That key alone: the options may carry `env`, and a failed compare would print the shell's values.
+ */
 function captureStaging(command) {
   const staged = [];
 
   command.log = () => {};
   command.logWarning = () => {};
-  command.ensureStaged = (options) => { staged.push({ call: 'ensureStaged', ...options }); };
-  command.startStageWatch = (options) => { staged.push({ call: 'startStageWatch', ...options }); throw new StagedHere(); };
+  command.ensureStaged = ({ environment }) => { staged.push({ call: 'ensureStaged', environment }); };
+  command.startStageWatch = ({ environment }) => { staged.push({ call: 'startStageWatch', environment }); throw new StagedHere(); };
 
   return staged;
 }
@@ -62,6 +65,8 @@ describe('Every local lane stages for the environment it pins', () => {
     try {
       const command = new EmulatorCommand({ firebaseProjectPath: projectDir, argv: { https: false, seed: false }, options: {} });
       const staged = captureStaging(command);
+      // The boot's machine-wide sweep runs before its watch seam, and signals every real orphan
+      command.reapMachineOrphans = async () => {};
 
       await untilStaged(() => command.startEmulators());
 
@@ -112,11 +117,11 @@ describe('Every local lane stages for the environment it pins', () => {
     try {
       const command = new McpCommand({ firebaseProjectPath: projectDir, argv: {}, options: {} });
       command.log = () => {};
-      command.ensureStaged = (options) => { staged.push({ call: 'ensureStaged', ...options }); };
+      command.ensureStaged = ({ environment }) => { staged.push({ call: 'ensureStaged', environment }); };
       // The MCP server re-stages dist/ and then READS it: both halves must
       // name the same environment or the process would read an overlay its
       // own stage did not compose.
-      config.loadEnv = (startDir, options) => { staged.push({ call: 'loadEnv', ...options }); throw new StagedHere(); };
+      config.loadEnv = (startDir, { environment }) => { staged.push({ call: 'loadEnv', environment }); throw new StagedHere(); };
 
       await untilStaged(() => command.execute());
 

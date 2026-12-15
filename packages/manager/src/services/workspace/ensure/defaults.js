@@ -1,17 +1,11 @@
 /**
- * Self-healing config ([#478](https://github.com/Omega-JS-Stack/omega/issues/478)):
- * every manage run materializes the schema-defaulted blocks the brand's
- * omega.json5 does not carry yet, so a subsystem that exists has its config
- * structure visible and editable in the file — never an invisible framework
- * fallback. A newly added default therefore appears in every consumer's config
- * on the next run.
+ * Self-healing config: every manage run writes the schema-defaulted blocks the
+ * brand's omega.json5 does not carry yet, so a setting is visible and editable in
+ * the file and never an invisible framework fallback.
  *
- * What it never does: overwrite. `missingDefaults()` names only the keys the
- * brand has not authored, the comment-preserving editor inserts them (each
- * block documented with the schema's own description), and a converged config
- * leaves the file byte-identical. Keys with no sane framework answer — owner
- * decisions, provisioned ids, anything secret-shaped — carry no schema default
- * and are never written here.
+ * It never overwrites, and a converged config stays byte-identical. A key with no
+ * sane framework answer (an owner decision, a provisioned id, anything
+ * secret-shaped) carries no schema default and is never written here.
  */
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');

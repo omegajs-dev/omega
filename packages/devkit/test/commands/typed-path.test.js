@@ -82,22 +82,22 @@ describe('shownPath, on the env a parent hands through typedFromEnv', () => {
   const handed = typedFromEnv(brand, web);
 
   test('a path prints from the folder its user typed in, and from the command\'s own with nothing handed', () => {
-    assert.strictEqual(shownPath('src/_includes/core/head.html', handed, web), 'targets/web/src/_includes/core/head.html');
-    assert.strictEqual(shownPath('src/_includes/core/head.html', {}, web), 'src/_includes/core/head.html');
+    assert.strictEqual(shownPath('src/_includes/core/head.html', { env: handed, cwd: web }), 'targets/web/src/_includes/core/head.html');
+    assert.strictEqual(shownPath('src/_includes/core/head.html', { env: {}, cwd: web }), 'src/_includes/core/head.html');
   });
 
   test('a child started in another folder ignores the folder its env was handed for another', () => {
-    assert.strictEqual(shownPath('src/_includes/core/head.html', handed, path.join(brand, 'targets', 'admin')), 'src/_includes/core/head.html');
+    assert.strictEqual(shownPath('src/_includes/core/head.html', { env: handed, cwd: path.join(brand, 'targets', 'admin') }), 'src/_includes/core/head.html');
   });
 
   test('shownFile prints a file it is handed whole the same way', () => {
     const file = path.join(web, 'logs', 'deploy.log');
-    assert.strictEqual(shownFile(file, handed, web), 'targets/web/logs/deploy.log');
-    assert.strictEqual(shownFile(file, {}, web), path.join('logs', 'deploy.log'));
+    assert.strictEqual(shownFile(file, { env: handed, cwd: web }), 'targets/web/logs/deploy.log');
+    assert.strictEqual(shownFile(file, { env: {}, cwd: web }), path.join('logs', 'deploy.log'));
   });
 
   test('an absolute path and a page URL print as they are', () => {
-    for (const spelled of [path.join(web, 'src', 'index.html'), '/pricing']) assert.strictEqual(shownPath(spelled, handed, web), spelled);
+    for (const spelled of [path.join(web, 'src', 'index.html'), '/pricing']) assert.strictEqual(shownPath(spelled, { env: handed, cwd: web }), spelled);
   });
 });
 

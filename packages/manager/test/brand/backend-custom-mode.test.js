@@ -15,6 +15,9 @@ const { describe, test, mkTmp, captureConsole } = require('@omega.js/devkit/test
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
+// A call that missed its `env` reaches no real `claude` or `gh`, and no real ~/.omega
+require('../lib/machine-floor.js');
+
 const { discoverTargets } = require('../../src/lib/brand.js');
 const { resolveTargetRun } = require('../../src/lib/framework-bin.js');
 const devCommand = require('../../src/commands/dev.js');

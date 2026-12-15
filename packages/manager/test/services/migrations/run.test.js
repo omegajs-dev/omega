@@ -1,0 +1,193 @@
+/**
+ * How a migrations run is chosen and bounded: the gates, one migration or all of
+ * them in order, `--ids`, `--limit`, the pages of a large collection, and
+ * `--execute` as the one thing that lets a run write. The emulator cases run on a
+ * real Firestore and Auth, and skip without the firebase CLI or a JVM.
+ */
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
+const { join } = require('node:path');
+const jetpack = require('fs-jetpack');
+
+const { SERVICE_ORDER, OPERATIONS } = require('../../../src/config.js');
+const { onEmulator } = require('@omega.js/devkit/test/firebase-emulator');
+const { startProjects } = require('../../lib/emulator-projects.js');
+const {
+  stageBrand, brandConfig, runService, projectWith, convergedUser, convergedNotification, foldedTouch,
+} = require('../../lib/migrations-fixtures.js');
+
+/** A notification the migration has work on: its owner still under the old key. */
+function legacyNotification() {
+  const { owner, ...rest } = convergedNotification();
+  return { ...rest, uid: owner };
+}
+
+/** The collections a run listed, in order. */
+const listed = (project) => project.calls.filter(({ call, path }) => call === 'GET' && !path.includes('/')).map(({ path }) => path);
+
+describe('migrations', () => {
+  test('migrations: registered after account, before bookmark, with every collection handler', () => {
+    assert.strictEqual(SERVICE_ORDER[SERVICE_ORDER.indexOf('account') + 1], 'migrations');
+    assert.strictEqual(SERVICE_ORDER[SERVICE_ORDER.indexOf('migrations') + 1], 'bookmark');
+    assert.deepStrictEqual(OPERATIONS.migrations.map((o) => o.name), ['targets-rename', 'platform-names', 'notifications', 'users', 'orders', 'payments-intents', 'payment-provider', 'state-retirement']);
+    // the three LOCAL migrations: the brand's own files, not Firestore
+    assert.deepStrictEqual(OPERATIONS.migrations.filter((o) => o.local).map((o) => o.name), ['targets-rename', 'platform-names', 'state-retirement']);
+  });
+
+  // ─── Setup / skip semantics ──────────────────────────────────────────────────
+  test('migrations: no --migration flag skips the service', async () => {
+    const result = await runService(brandConfig(), { options: {} });
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /--migration flag not set/);
+  });
+
+  test('migrations: no backend target skips the service', async () => {
+    const config = brandConfig();
+    delete config.targets.backend;
+    const result = await runService(config);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /no backend target/);
+  });
+
+  test('migrations: shared Firebase project skips the service', async () => {
+    const result = await runService(brandConfig({ cloud: { shared: true } }));
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /shared Firebase project/);
+  });
+
+  test('migrations: unknown --migration name skips with the available list', async () => {
+    const result = await runService(brandConfig(), { options: { migration: 'nope' } });
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /migration "nope" not found/);
+  });
+
+  test('migrations: missing service account skips with firebase-service guidance', async () => {
+    const result = await runService(brandConfig());
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /\.omega\/secrets\/service-account\.json.*cloud service/);
+  });
+
+  describe('on the emulators', onEmulator(), () => {
+    let google;
+    before(async () => { google = await startProjects('migrations'); });
+    after(() => google?.stop());
+
+    test('migrations: --migration=<name> runs only that migration', async () => {
+      const project = await projectWith(google, { 'notifications/notif-1': convergedNotification(), 'users/uid-ghost': { auth: { uid: 'uid-ghost' } } });
+
+      const result = await runService(brandConfig(), { project, options: { migration: 'notifications', execute: true } });
+
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(listed(project), ['notifications']);
+      assert.deepStrictEqual(project.writes(), []);
+      assert.ok(!project.calls.some(({ call }) => call.startsWith('accounts')), 'no account is looked up');
+    });
+
+    test('migrations: the default pass audits, counted and snapshotted, never written; --execute is the write gate', async () => {
+      const root = stageBrand();
+      const legacy = { 'notifications/notif-1': legacyNotification() };
+
+      // No flag: the same work is planned and recorded, and nothing is written
+      const audited = await projectWith(google, legacy);
+      const result = await runService(brandConfig(), { root, project: audited, options: { migration: 'notifications' } });
+
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(audited.writes(), []);
+      assert.deepStrictEqual(await audited.read('notifications/notif-1'), legacyNotification());
+      assert.strictEqual(result.output.notifications.docsFixed, 1);
+
+      const snapshots = jetpack.find(join(root, '.omega', 'migrations', 'notifications'), { matching: '*.json' });
+      const docSnapshot = snapshots.find((p) => p.endsWith('notif-1.json'));
+      const summary = snapshots.find((p) => p.endsWith('_summary.json'));
+      assert.ok(docSnapshot && summary);
+      const { before: was, after: would, fixed } = jetpack.read(docSnapshot, 'json');
+      assert.strictEqual(was.uid, 'uid-1');
+      assert.strictEqual(would.owner, 'uid-1');
+      assert.strictEqual(fixed, true);
+      assert.strictEqual(jetpack.read(summary, 'json').execute, false);
+
+      // --execute: the only pass that reaches Firestore
+      const executed = await projectWith(google, legacy);
+      await runService(brandConfig(), { project: executed, options: { migration: 'notifications', execute: true } });
+
+      assert.deepStrictEqual(executed.writes(), ['notifications/notif-1']);
+      assert.deepStrictEqual(await executed.read('notifications/notif-1'), convergedNotification());
+
+      // The manage-wide --dry-run vetoes --execute: both flags together never write
+      const vetoed = await projectWith(google, legacy);
+      await runService(brandConfig(), { project: vetoed, options: { migration: 'notifications', execute: true, dryRun: true } });
+
+      assert.deepStrictEqual(vetoed.writes(), []);
+    });
+
+    test('migrations: bare --migration runs every registered migration in order', async () => {
+      const attribution = { first: foldedTouch(), last: foldedTouch() };
+      const project = await projectWith(google, {
+        'notifications/notif-1': convergedNotification(),
+        'users/uid-1': convergedUser(),
+        'payments-orders/order-new': { id: 'order-new', owner: 'uid-1', attribution },
+        'payments-intents/intent-new': { id: 'intent-new', owner: 'uid-1', attribution },
+        'payments-webhooks/evt-new': { id: 'evt-new', provider: 'stripe' },
+        'payments-disputes/alert-new': { id: 'alert-new', alert: { provider: 'stripe' } },
+      }, ['uid-1']);
+
+      const result = await runService(brandConfig(), { project, options: { migration: true, execute: true } });
+
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(listed(project), [
+        'notifications', 'users', 'payments-orders', 'payments-intents',
+        // then payment-provider's own sweep of all five payment-touching collections
+        'users', 'payments-orders', 'payments-intents', 'payments-webhooks', 'payments-disputes',
+      ]);
+      assert.deepStrictEqual(project.writes(), []);
+      assert.deepStrictEqual(Object.keys(result.output), [
+        // The folder shape comes first: nothing to rename under the fixture root,
+        // and no retired platform key in its config either
+        'targetsRename', 'platformNames',
+        'notifications', 'users', 'payments-orders', 'payments-intents',
+        'payment-provider:users', 'payment-provider:payments-orders', 'payment-provider:payments-intents',
+        'payment-provider:payments-webhooks', 'payment-provider:payments-disputes',
+        // The one local migration: no .omega/state.json under the fixture root
+        'stateRetirement',
+      ]);
+    });
+
+    test('migrations: --ids fetches exactly those docs and passes over a missing one', async () => {
+      const project = await projectWith(google, { 'notifications/notif-1': convergedNotification(), 'notifications/notif-2': convergedNotification() });
+
+      const result = await runService(brandConfig(), { project, options: { migration: 'notifications', ids: 'notif-1,missing' } });
+
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(project.calls.map(({ call, path }) => [call, path]), [['GET', 'notifications/notif-1'], ['GET', 'notifications/missing']], 'no count and no listing');
+      assert.strictEqual(result.output.notifications.totalDocs, 1);
+    });
+
+    // A value flag arrives from the CLI as text, so the cap has to be read as a
+    // number: `'0' || 0` is truthy, which capped the batch at zero documents
+    for (const { limit, total, pageSize } of [{ limit: 2, total: 2, pageSize: '2' }, { limit: '2', total: 2, pageSize: '2' }, { limit: '0', total: 3, pageSize: '500' }]) {
+      test(`migrations: --limit ${JSON.stringify(limit)} processes ${total} of 3 docs, ${pageSize} to a page`, async () => {
+        const project = await projectWith(google, Object.fromEntries(['n1', 'n2', 'n3'].map((id) => [`notifications/${id}`, convergedNotification()])));
+
+        const result = await runService(brandConfig(), { project, options: { migration: 'notifications', limit } });
+
+        assert.strictEqual(result.status, 'success');
+        assert.strictEqual(result.output.notifications.totalDocs, total);
+        assert.deepStrictEqual(project.calls.filter(({ call }) => call === 'GET').map(({ query }) => query), [{ pageSize }]);
+      });
+    }
+
+    test('migrations: a collection past one page is followed to its end', async () => {
+      // A page asks for 500, and the server may answer with fewer
+      const ids = Array.from({ length: 501 }, (_, n) => `order-${n}`);
+      const project = await projectWith(google, Object.fromEntries(ids.map((id) => [`payments-orders/${id}`, { id }])));
+
+      const result = await runService(brandConfig(), { project, options: { migration: 'orders' } });
+
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual(result.output['payments-orders'].totalDocs, 501);
+      const pages = project.calls.filter(({ call }) => call === 'GET').map(({ query }) => query.pageToken);
+      assert.ok(pages.length > 1 && pages[0] === undefined, `more than one page: ${pages.length}`);
+      assert.strictEqual(new Set(pages).size, pages.length, 'each page is asked for by its own token');
+    });
+  });
+});

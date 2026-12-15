@@ -5,12 +5,8 @@
  * names brand .env keys; route supports `{ domain }` templating. Every worker
  * also gets a FUNCTIONS_REGION plain_text binding, config's Cloud Functions region.
  *
- * 1. Resolves every script and secret; a missing one throws before any request.
- * 2. Reads existing workers + zone routes + account ID.
- * 3. For each configured worker: mark create/update;
- *    for each route: ensure it exists and points at the right script.
- *    Unconfigured workers/routes are removed.
- * 4. PUTs worker scripts as multipart form data, POSTs/PUTs/DELETEs routes.
+ * A missing script or secret throws before any request. Once any worker is
+ * configured, every other route of the zone and worker of the account is REMOVED.
  */
 const { join } = require('node:path');
 const { FUNCTIONS_REGION } = require('@omega.js/config');
@@ -23,9 +19,9 @@ const { accountId: resolveAccountId } = require('../lib/account-id.js');
 const { getZoneId, zoneGate } = require('../lib/ruleset-helper.js');
 const { dryRunPlan } = require('../../../lib/run-gates.js');
 
-function resolveScript(brandRoot, script) {
+function resolveScript(brandRoot, script, { env }) {
   const brandPath = join(brandRoot, 'workers', script);
-  const companyPath = resolveCompany(brandRoot).file(join('workers', script));
+  const companyPath = resolveCompany(brandRoot, undefined, { env }).file(join('workers', script));
   const frameworkPath = join(__dirname, '..', 'workers', script);
   const found = [brandPath, companyPath, frameworkPath].find((p) => p && jetpack.exists(p) === 'file');
   if (!found) {
@@ -35,9 +31,9 @@ function resolveScript(brandRoot, script) {
 }
 
 // Values come from the manage run's environment, the brand .env cascade
-function resolveSecrets(workerConfig) {
+function resolveSecrets(workerConfig, { env }) {
   return Object.fromEntries((workerConfig.secrets || []).map((name) => {
-    const value = process.env[name];
+    const value = env[name];
     if (!value) {
       throw new Error(`Worker ${workerConfig.name}: secret ${name} is not set in the brand .env`);
     }
@@ -76,9 +72,10 @@ module.exports = async function ensureWorkers(context) {
   }
 
   // Scripts and secrets are local inputs: a missing one fails before any request
+  const { env = process.env } = options;
   const resolved = new Map(workersConfig.map((workerConfig) => [workerConfig, {
-    script: resolveScript(brandRoot, workerConfig.script),
-    secrets: resolveSecrets(workerConfig),
+    script: resolveScript(brandRoot, workerConfig.script, { env }),
+    secrets: resolveSecrets(workerConfig, { env }),
   }]));
 
   // === READ ===

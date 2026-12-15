@@ -1,21 +1,11 @@
 /**
- * `omega deploy` — the uniform explicit publish verb (D13). Desktop's real
- * flow lives in `omega release` (workflow_dispatch + live CI log streaming +
- * GitHub-release artifacts); this verb exists so every target deploys the
- * same way. --dry-run prints the exact dispatch release would send, without
- * sending it; anything else delegates to release.
+ * `omega deploy`: the publish verb every target shares. Desktop's real flow is
+ * `omega release`; this verb runs the local scaffold and the network precheck,
+ * then hands over to it. `--dry-run` sends nothing.
  *
- * Every run starts with the local scaffold the retired `omega setup` used to
- * own (ensureTarget, #675). A DISPATCH then runs setup's NETWORK half as a
- * precheck: framework freshness, cert validation, repo provisioning, secret
- * publication. `--no-secrets` skips that precheck, and `--direct` never
- * reaches it at all.
- *
- * `--direct` is the direct lane, asked for by a human
- * ([#872](https://github.com/Omega-JS-Stack/omega/issues/872)): `omega publish
- * --local` for THIS machine's platform. It used to select itself whenever the
- * tree was linked, which took the CI lane away from the brands that need it
- * most; a linked brand now packs its frameworks into the snapshot instead.
+ * `--direct` is `omega publish --local` for THIS machine's platform, and it
+ * never reaches the precheck. Only a human asks for it: a linked tree does not
+ * select it, because that would take the CI lane from the brands that need it.
  */
 const path = require('node:path');
 const build = require('../build.js');
@@ -31,33 +21,27 @@ const { runConsumerHook } = require('@omega.js/devkit/run-consumer-hook');
 module.exports = async function (options) {
   options = options || {};
   const dryRun = options.dryRun || options['dry-run'];
+  const { env } = options;
   const projectDir = process.cwd();
 
-  // The whole verb goes to the target's own deploy log, from its first line
-  // ([#873](https://github.com/Omega-JS-Stack/omega/issues/873)): the scaffold,
-  // the precheck's refusals and the followed run all land in one file instead
-  // of scrollback. `omega release` attaches the same path, which is a no-op
-  // when this verb already did, and tees STACK, so a brand fan-out's log gets
-  // the same lines.
-  attachLogFile(path.join(projectDir, 'logs', 'deploy.log'));
+  // The whole verb goes to the target's own deploy log, from its first line.
+  // `omega release` attaches the same path, a no-op when this verb already did,
+  // and tees STACK, so a brand fan-out's log gets the same lines.
+  attachLogFile(path.join(projectDir, 'logs', 'deploy.log'), { env });
 
   // The local half of the retired `omega setup` (#675). Idempotent and quiet on
   // a converged target. Nothing COPIES signing material any more: the tree is
   // read in place and the env load derived the paths to it
   // ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)).
-  await ensureTarget({ projectDir, log: (line) => logger.log(line), warn: (line) => logger.warn(line) });
+  await ensureTarget({ projectDir, log: (line) => logger.log(line), warn: (line) => logger.warn(line), env });
 
-  // The brand's ONE version ([#869](https://github.com/Omega-JS-Stack/omega/issues/869)):
-  // a target whose version drifted from the brand root's is refused here, before
-  // the precheck, because a drifted target must not push its secrets and
-  // dispatch a build of the wrong number. A read, so every lane reaches it
-  // (`--direct` and `--dry-run` included).
+  // A target whose version drifted from the brand root's is refused BEFORE the
+  // precheck: it must not push its secrets and dispatch a build of the wrong
+  // number. A read, so every lane reaches it (`--direct`, `--dry-run`).
   assertBrandVersion({ dir: projectDir });
 
   // The consumer's pre-deploy hook, on BOTH lanes and before anything is
-  // published or published to ([#899](https://github.com/Omega-JS-Stack/omega/issues/899)):
-  // the playground's prunes its release family down to the newest one.
-  // A dry run skips it, because a hook may act on the world and a dry run
+  // published. A dry run skips it: a hook may act on the world, and a dry run
   // promises to send nothing.
   if (dryRun) {
     logger.log('DRY RUN, skipping hook "deploy/pre"');
@@ -67,15 +51,10 @@ module.exports = async function (options) {
     await runConsumerHook('deploy/pre', { build, projectRoot: projectDir, mode: 'production' });
   }
 
-  // The direct lane: build + sign + publish from THIS machine, for this
-  // machine's platform. A cross-platform build needs the runners CI has, so a
-  // `--platforms` naming anything else is refused rather than silently built
-  // for the host (#872).
-  //
-  // BEFORE the precheck, which belongs to the CI lane (web and backend already
-  // order it this way): a local deploy publishes nothing to the repo and needs
-  // no `gh` session, so pushing this target's signing certs into Actions
-  // secrets on the way past is exactly what it must not do (#872).
+  // The direct lane, for this machine's platform only: a `--platforms` naming
+  // anything else is refused, never silently built for the host. It sits BEFORE
+  // the precheck, which belongs to the CI lane: a local deploy must not push
+  // this target's signing certs into Actions secrets on the way past.
   if (options.direct) {
     const platform = directPlatform(options.platforms || options.platform);
 
@@ -97,12 +76,10 @@ module.exports = async function (options) {
     return logger.log(`Deployed from the LOCAL publish (${platform}).`);
   }
 
-  // The NETWORK half, as a precheck: the CI lane needs the remote side right
-  // (its secrets, its repos). A DRY RUN runs it too
-  // ([#895](https://github.com/Omega-JS-Stack/omega/issues/895)): every step is
-  // a read or a plan under `dryRun`, so the preview is the real one, refusals
-  // included.
-  await deployPrecheck({ projectDir, options, logger, dryRun });
+  // The CI lane needs the remote side right (its secrets, its repos). A DRY RUN
+  // runs the precheck too: every step is a read or a plan under `dryRun`, so the
+  // preview is the real one, refusals included.
+  await deployPrecheck({ projectDir, options, logger, dryRun, env });
 
   // The dispatch lane, dry or not, is `omega release`: ONE call site on this
   // target, so the previewed plan is the very one a real run sends, with the

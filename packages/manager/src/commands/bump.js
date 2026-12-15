@@ -1,20 +1,11 @@
 /**
- * `omega bump` at a brand root: move the brand's ONE version
- * ([#869](https://github.com/Omega-JS-Stack/omega/issues/869)).
+ * `omega bump` at a brand root: move the brand's ONE version.
  *
- *   omega bump          → print the brand's version and stop
- *   omega bump patch    → 0.1.0 → 0.1.1, in the root AND every target
- *   omega bump minor    → 0.1.0 → 0.2.0
- *   omega bump major    → 0.1.0 → 1.0.0
+ *   omega bump                      → print the brand's version and stop
+ *   omega bump patch|minor|major    → write the next one, root AND every target
  *
- * The brand root package.json `version` is the master; every target's follows
- * it, and every framework's `omega deploy` refuses a target that drifted. This
- * verb is the ONE writer (`@omega.js/devkit/brand-version`, shared so the
- * writer and the deploy gate read one rule).
- *
- * The NAME is deliberate: `omega update` moves dependencies and `omega version`
- * prints the installed omega, so neither could also mean this.
- *
+ * The root package.json `version` is the master, and `omega deploy` refuses a
+ * target that drifted from it: both read `@omega.js/devkit/brand-version`.
  * It never commits and never tags: the ship flow owns the `chore(release)`
  * commit that carries the bump and the CHANGELOG move together.
  */
@@ -39,7 +30,7 @@ module.exports = async (options = {}) => {
     return 1;
   }
 
-  const brand = loadBrand(brandRoot);
+  const brand = loadBrand(brandRoot, { env: options.env });
 
   // A bare run REPORTS: the brand's number, and nothing written. Reading it
   // through the same module the bump writes with means the print can never

@@ -58,6 +58,11 @@ A non-empty credential value enables a feature — there is no separate `enabled
 
 **Exceptions where an explicit `enabled` flag exists:** `remoteConfig.enabled`, `autoUpdate.enabled`, `releases.enabled`, `restartManager.enabled`, `startup.openAtLogin.enabled`. (`platforms.linux.snap.enabled` was one until [#867](https://github.com/Omega-JS-Stack/omega/issues/867): the snap is a declared FORMAT now, so its presence is the switch and `platforms.linux.formats.snap: false` is the off.) These toggle BEHAVIOR, not credentials: a fork can keep the brand's `repo.owner` and still want releases off, for example.
 
+## Derived defaults
+
+- `app.appId` and `app.productName` derive from the brand when unset. The rule: [index.md § Config flow](index.md#config-flow).
+- Example: the Apple prefix `com.example` and the brand id `my-app` give the app id `com.example.my.app`.
+
 ## Adding a new field
 
 When you add a new config knob anywhere in @omega.js/desktop:
@@ -72,7 +77,11 @@ These checks live in [`gulp/tasks/audit.js`](../../packages/desktop/src/gulp/tas
 
 - **`src/main.js` / `src/preload.js` existence** — the bundle task skips them with a warning but the schema doesn't know about consumer entry points.
 - **`brand.images.icon` file existence** — only enforced when packaging (`isBuildMode()` / `isPublishMode()`); dev runs with the default Electron icon.
-- **An addressable releases repo** (`repo.owner` + `brand.id`), only enforced in publish mode.
+- **An addressable releases repo** (`repo.owner` + `brand.id`), only enforced in publish mode, and not at all with `releases.enabled: false`.
+- **Warnings, which never fail the build**:
+  - whatever the config load itself warns about;
+  - a brand still on the scaffold's `myapp` id or `MyApp` name;
+  - `platforms.mac.mas.enabled: true`, since the Mac App Store build is not wired up yet.
 
 These are kept in `audit.js` so the schema stays a pure description of the config shape, callable from any context without dragging in build state.
 

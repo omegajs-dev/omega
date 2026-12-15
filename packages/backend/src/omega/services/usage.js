@@ -1,51 +1,19 @@
 /**
- * Usage — the counted-feature gate
- * ([#647](https://github.com/Omega-JS-Stack/omega/issues/647)).
- *
- * ONE call does the whole job:
+ * Usage: the counted-feature gate (docs/backend/usage-rate-limiting.md). ONE call does
+ * the whole job:
  *
  *   const left = await ctx.usage.consume('saves');   // throws a 429 over limit
  *
- * `consume` checks both counters, refuses with a 429 that names WHICH one hit,
- * else counts, writes, and returns what is left. There is no separate
- * "validate then increment then update" dance for a caller to get half right —
- * every hand-rolled gate in the framework's own routes existed because there
- * was one.
- *
- * What a feature IS lives in config, once: the top-level `features` catalog
- * defines it (name, icon, definition, and the `usage` block that meters it)
- * and each product names only its VALUE. @omega.js/account's features module
- * owns every derivation from those two halves plus the user's counters — the
- * effective limit (a per-user override wins over the plan's number), the day
- * share, what is left — so this gate and the browser's account page can never
- * speak different numbers.
- *
- * Two counters per counted feature per user, month and day. The day's share is
- * the month limit spread over the days of this month, so a quota cannot be
- * burned on day one; `usage: { pace: false }` on the catalog entry opts out.
- * Either counter full refuses, and the month cap always holds.
- *
- * Init is LAZY: `ctx.usage` is a counter that resolves the account
- * on the first consume/read, so a route that never counts pays nothing.
- *
- * Anonymous counting is EXPLICIT: `ctx.usage.forKey(ip)` returns a separate
- * keyed counter. Passing a key can never silently move a signed-in user's
- * counters into the anonymous store, which is what the old `options.key` did.
- *
- * Mirrors are declared in the CATALOG (`usage: { mirror: ['teams'] }`), never
- * at the call site: `consume` writes the touched feature's counters — that
- * feature's, not the whole usage object — to the user doc and to every doc the
- * account owns of each named kind (`owns.teams`), in one parallel write.
+ * Every number (the limit, the day share, what is left) comes from @omega.js/account's
+ * features module, never from here: the browser's account page reads the same one, so
+ * the two can never disagree.
  */
 
-const env = require('../libraries/env.js');
 const { User } = require('../helpers/account.js');
 
-// @omega.js/account is a private workspace package: in the monorepo the bare
-// specifier resolves via the workspace link (and the prepare-package vendor
-// hook rewrites it in dist/), but src/ ships in the tarball UNREWRITTEN — so
-// fall back to the copy vendored into dist/, which sits at the same depth from
-// both trees. The same two-step helpers/account.js makes.
+// @omega.js/account is a private workspace package, and the vendor hook rewrites this
+// specifier in dist/ only: where src/ runs without the workspace link, fall back to the
+// copy vendored into dist/. The same two-step helpers/account.js makes.
 let features;
 try {
   features = require('@omega.js/account/features');
@@ -72,7 +40,7 @@ class Usage {
     // The request defaults (see configure()); the framework's own admin key always bypasses
     this.options = {
       unauthenticatedMode: 'firestore',
-      whitelistKeys: [env.get('OMEGA_ADMIN_KEY')],
+      whitelistKeys: [ctx.omega.env.get('OMEGA_ADMIN_KEY')],
       today: undefined,
       log: false,
     };
@@ -229,13 +197,9 @@ class Usage {
       self.user = await self.ctx.authenticate();
     }
 
-    // A signed-OUT caller has no document to count on. `authenticate()` resolves
-    // a full account SHAPE for one (uid null) and marks the request resolved all
-    // the same, so without this the write below would land on `users/null` — one
-    // document every anonymous caller on earth would share, and a limit none of
-    // them could ever exceed. Silently routing to the anonymous store instead
-    // would be the OTHER old bug: a key that switches storage behind the caller's
-    // back. Anonymous counting is explicit, so this says so.
+    // A signed-OUT caller still resolves to a full account SHAPE (uid null), so without
+    // this the write would land on `users/null`, one document every anonymous caller
+    // shares. Never route it to the anonymous store instead: that counting is explicit.
     if (!self.key && !self.user?.auth?.uid) {
       throw new Error('usage: no signed-in account to count against; use usage.forKey(<key>) for anonymous callers');
     }
@@ -342,24 +306,16 @@ class Usage {
   }
 
   /**
-   * Count one use of a feature — the ONE call a route makes.
-   *
-   * Refuses with a 429 naming which counter hit: the MONTH is checked first (a
-   * spent month is not "try again tomorrow"), then the day's share.
-   *
-   * `options.limit` is for the counters that are NOT plan features — a per-IP
-   * signup gate is a security control with its own declared config key
-   * (`targets.backend.auth.signup.maxPerIpPerDay`), not a tier anybody buys. An
-   * explicit limit supplies the definition the catalog would have, so the
-   * catalog lookup and the product read are skipped, and the counter is a plain
-   * period counter with no day share (an anonymous key's store is wiped daily,
-   * so its period IS the day).
+   * Count one use of a feature: the ONE call a route makes. The MONTH is checked before the
+   * day's share, since a spent month is not "try again tomorrow".
    *
    * @param {string} feature - Feature id from the catalog
    * @param {number} [amount] - How much to count (default 1)
    * @param {object} [options] - Consume options
-   * @param {number} [options.limit] - An explicit limit for a non-plan counter
+   * @param {number} [options.limit] - An explicit limit for a counter that is NOT a plan
+   *   feature (a security gate): the catalog is skipped and there is no day share
    * @returns {Promise<object>} { used, left, day: { used, left } } after counting
+   * @throws {Error} 429 naming the counter that is full, 500 for a feature nothing counts
    */
   async consume(feature, amount, options) {
     const self = this;

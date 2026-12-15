@@ -15,7 +15,7 @@ const { readRunFacts } = require('@omega.js/devkit/test/run-facts');
 const { closeChrome } = require('@omega.js/devkit/test/browser');
 const { missingApp } = require('@omega.js/devkit/test/missing-app');
 const { loadPuppeteer } = require('./runners/helpers.js');
-const { launchBuilt } = require('./runners/boot.js');
+const { launchBuilt } = require('./runners/boot-app.js');
 const { attachLiveWorker, SW_LIVE_TIMEOUT_MS } = require('./runners/service-worker.js');
 
 // The pages and worker sessions the running case opened, and how many cases have ended.

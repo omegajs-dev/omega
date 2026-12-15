@@ -1,25 +1,9 @@
-// Runtime-side logger. Prints the ONE identity tag, `[@omega.js/desktop:<name>]`,
-// with NO timestamp on the console — devtools stamps renderer lines and the file
-// transport carries its own timestamp
-// ([#12](https://github.com/Omega-JS-Stack/omega/issues/12)).
+// Runtime-side logger. Prints the ONE identity tag, `[@omega.js/desktop:<name>]`, with
+// NO timestamp on the console: devtools and the file transport each stamp their own.
 //
-// Same per-name `new LoggerLite('foo')` API the rest of @omega.js/desktop has always used. Adds a
-// file transport when running inside Electron (main process) so consumers can read
-// runtime logs from disk without remoting into the running app.
-//
-// File location:
-//   - Dev (app.isPackaged === false)  : <projectRoot>/logs/runtime.log
-//   - Prod (app.isPackaged === true)  : app.getPath('logs')/runtime.log
-//                                        i.e. ~/Library/Logs/<AppName>/runtime.log on macOS,
-//                                             %APPDATA%\<AppName>\logs\runtime.log on Windows,
-//                                             ~/.config/<AppName>/logs/runtime.log on Linux.
-//
-// Renderer / preload don't have direct file access — they emit logs via IPC to main,
-// which writes them through the same single file transport. So all logs (main +
-// renderer + preload) converge in one file, ordered by arrival.
-//
-// Outside Electron entirely (e.g. when build/CLI code requires this module — should
-// be rare; build/CLI use `lib/logger.js` instead) it falls back to console-only.
+// In Electron's main process it also writes runtime.log (where: docs/desktop/logging.md).
+// Renderer and preload have no file access, so they forward over IPC to main and every
+// line lands in that one file. Outside Electron it is console-only.
 
 // The package segment of the identity tag — this file IS @omega.js/desktop.
 const PACKAGE = '@omega.js/desktop';
@@ -28,14 +12,9 @@ const PACKAGE = '@omega.js/desktop';
 // preload contextBridge to attach to.
 const FORWARD_CHANNEL = 'desktop:log:forward';
 
-// Detect context. In renderer bundles (target: 'web'), Node modules like 'electron'
-// don't exist — all detection returns false, and the logger becomes console-only +
-// IPC forwarding to main. No top-level `require('electron')` — that would get bundled
-// by esbuild and crash in the browser-like renderer context.
-//
-// We lazy-load Node modules (path, fs, electron, electron-log) inside the functions
-// that actually need them (ensureMainFileTransport, tryForwardToMain) so esbuild's
-// renderer bundle never sees them.
+// Detect context. Never a top-level `require` of electron, electron-log, path or fs: this
+// file is in the renderer bundle too, where they would be bundled and crash. The functions
+// that need them load them.
 const _isBrowser = typeof window !== 'undefined' && typeof require === 'undefined';
 let _electron = null;
 let _isElectron = false;
@@ -161,14 +140,9 @@ function ensureMainFileTransport() {
   _electronLog = log;
 }
 
-// Renderer/preload-side: attempt to forward to main. Returns true if the IPC channel
-// was reachable, false otherwise (caller falls back to plain console).
-//
-// Two paths to reach main:
-//   1. Direct ipcRenderer access (preload, or renderer with contextIsolation off).
-//   2. Via window.desktop.ipc.send (renderer with contextIsolation on — preload exposes
-//      a contextBridge surface that proxies to ipcRenderer).
-// We try both; whichever works first wins.
+// Renderer/preload-side: forward to main, first through ipcRenderer itself (preload), then
+// through window.desktop.ipc.send (a renderer with contextIsolation on). False when
+// neither is reachable, and the caller falls back to plain console.
 function tryForwardToMain(name, level, args) {
   // Path 1: direct.
   if (_electron) {

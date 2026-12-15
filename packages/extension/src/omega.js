@@ -64,31 +64,34 @@ class Omega {
     return this;
   }
 
-  // The environment surface (#817): @omega.js/config's ONE implementation,
-  // reading this context's baked `config.environment`
-  getEnvironment() {
-    return getEnvironment.call(this);
+  // The environment surface: @omega.js/config's ONE implementation, reading the
+  // OMEGA_ENVIRONMENT of `options.env` (default: the process's own, where there
+  // is one), then this context's baked `config.environment`
+  getEnvironment(options) {
+    return getEnvironment.call(this, options);
   }
 
-  isDevelopment() {
-    return isDevelopment.call(this);
+  isDevelopment(options) {
+    return isDevelopment.call(this, options);
   }
 
-  isProduction() {
-    return isProduction.call(this);
+  isProduction(options) {
+    return isProduction.call(this, options);
   }
 
-  isTesting() {
-    return isTesting.call(this);
+  isTesting(options) {
+    return isTesting.call(this, options);
   }
 
   /**
    * The API base for this context (local stack in development and testing).
    * @param {string} [environment] - an override of the running environment.
+   * @param {object} [options]
+   * @param {object} [options.env] - the env object to read (default: the process's own).
    * @returns {string} the API base URL.
    */
-  getApiUrl(environment) {
-    return getApiUrl(this, environment);
+  getApiUrl(environment, options) {
+    return getApiUrl(this, environment, options);
   }
 }
 

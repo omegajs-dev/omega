@@ -1,45 +1,24 @@
 /**
- * compile-rules — the compiled Firestore rules model
- * ([#255](https://github.com/Omega-JS-Stack/omega/issues/255)) and its
- * merge-by-match contract
- * ([#353](https://github.com/Omega-JS-Stack/omega/issues/353)).
+ * The compiled Firestore rules (docs/backend/index.md § Firestore rules): the
+ * brand's firestore.rules plus this package's firestore.framework.rules make
+ * dist/firestore.rules, the deployed artifact.
  *
- * Firestore ORs `allow` across sibling match blocks, so a brand's own
- * `match /users/{uid}` can only WIDEN the framework's — never tighten it. The
- * model:
+ * Firestore ORs `allow` across sibling match blocks, so a sibling block could only
+ * WIDEN the framework's. A brand tightens by MERGE-BY-MATCH: its block on the same
+ * path merges in, its condition ANDed onto an op both declare.
  *
- *   brand   firestore.rules                          ← SOURCE, the brand's, pure rules
- *   + framework templates/firestore.framework.rules  ← ships inside this package
- *   = dist/firestore.rules                           ← GENERATED artifact, deployed
- *
- * Both halves are spliced into ONE `match /databases/{database}/documents`
- * scope, so functions resolve across the seam in both directions.
- *
- * MERGE-BY-MATCH is how a brand tightens: a brand match block whose path
- * matches a framework block's (wildcard names normalized) is MERGED into it —
- * for an op BOTH declare, the brand's condition is parenthesized and ANDed onto
- * the framework's; an op only the brand declares appends verbatim; nested
- * matches splice in. A brand writes ordinary rules; nothing hooks into
- * anything. The v2 hook functions (`protectedFields()`, `canWriteUser()`) are
- * RETIRED — see `ensureBrandRulesSource`, which migrates them out.
- *
- * Splitting the work:
- *   - `compileFirestoreRules()` writes dist/ ONLY (the build step, run on every
- *     stage).
- *   - `ensureBrandRulesSource()` writes the brand's authored file (the setup
- *     step): seeds it, and migrates a legacy marker-block or hook-era file once.
+ * `compileFirestoreRules()` writes dist/ ONLY; `ensureBrandRulesSource()` alone
+ * writes the brand's authored file.
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const chalk = require('chalk').default;
 const { TEMPLATES_DIR } = require('../../utils/package-root.js');
 
-// The rules SCHEMA version — the stamp in the compiled artifact's header and in
-// `database.rules.json`'s marker block. Bumps ONLY when the generated rule
-// semantics change, never with the package version (tying it to the package
-// version made every release rewrite every consumer's rules files). v2.0.0 was
-// the compiled model (#255) + the notifications malformed-doc guard (#288);
-// v3.0.0 is merge-by-match + the settled helper API (#353).
+// The rules SCHEMA version: the stamp in the compiled artifact's header and in
+// `database.rules.json`'s marker block. Bump it ONLY when the generated rules'
+// meaning changes, never with the package version, which would rewrite every
+// consumer's rules files at each release.
 const RULES_VERSION = '3.0.0';
 
 // The brand's authored source, at the target root — the file the brand edits.
@@ -56,11 +35,9 @@ const COMPILED_RULES_FILE = 'dist/firestore.rules';
 // ([#522](https://github.com/Omega-JS-Stack/omega/issues/522)).
 const RULES_MIGRATION_COMMAND = 'npx omega migrate:rules';
 
-// The one-time conversion of a PRE-FAMILY marker file onto the family grammar
-// ([#40](https://github.com/Omega-JS-Stack/omega/issues/40)). Every evergreen
-// verb speaks ONLY the family, so an older tree converges at no
-// verb until this one has run — the verbs DETECT the old shapes and point here,
-// never convert.
+// The one-time conversion of a PRE-FAMILY marker file onto the family grammar.
+// Every other verb only DETECTS the old shapes and points here, never converts,
+// so an older tree converges at none of them until this one has run.
 const MARKER_MIGRATION_COMMAND = 'npx omega migrate:markers';
 
 // The two halves that ship inside this package.
@@ -76,11 +53,8 @@ const RETIRED_HOOKS = {
   canWriteUser: 'return true;',
 };
 
-// The helpers v3 RENAMED, old → new. A brand source still CALLING one names a
-// function no half defines any more, so the migration renames the call. Both
-// eras are here: the v2 (0.36.0) names, and the ones v3 itself carried before
-// the API settled on `is*` predicates + `get*` values — v3 never shipped, so a
-// brand can only have the first kind, but naming both keeps ONE map honest.
+// The helpers v3 RENAMED, old to new. A brand source still CALLING an old name
+// calls a function neither half defines, so the migration renames the call.
 const RENAMED_HELPERS = {
   emailVerified: 'isEmailVerified',
   isWritingProtectedUserField: 'isWritingFrameworkField',
@@ -401,17 +375,11 @@ function reindent(text, from, to) {
 }
 
 /**
- * Merge ONE brand match block into the framework block it matches.
- *
- * Shared op → the brand's condition is parenthesized and ANDed onto the
- * framework's (the tighten lane; a framework statement listing several ops
- * splits only as far as it must). Brand-only op → appended verbatim (that op
- * keeps today's sibling-OR widening). Anything else in the brand block (nested
- * matches, its own functions) splices in as written.
- *
- * The result comes back in PARTS rather than re-found in the merged text: the
- * marker comment quotes the brand's path, braces and all, so nothing
- * downstream can locate the block's own brace by scanning for one.
+ * Merge ONE brand match block into the framework block it matches: a shared op is
+ * ANDed (tightens), a brand-only op is appended verbatim (widens), the rest of the
+ * brand block splices in as written. The result comes back in PARTS, because the
+ * marker comment quotes the brand's path, braces and all: nothing downstream can
+ * find the block's own brace by scanning for one.
  * @param {object} frameworkNode - A parsed framework `match` node, carrying the
  *   `markers` and `label` any earlier merge into it left behind.
  * @param {object} brandNode - The parsed brand `match` node merging into it.
@@ -554,13 +522,9 @@ function compiledHeader() {
 /**
  * Compile the framework half + a brand half into one deployable ruleset.
  *
- * Pure string work — no disk writes, so the tests can compile any brand source
- * they like.
- *
- * An UNMIGRATED (legacy marker-block) source throws: its managed block still
- * carries the framework's own functions, so splicing it in would emit every one
- * of them twice — a ruleset Firestore refuses to load. There is no valid
- * artifact to produce from that input, so nothing pretends otherwise.
+ * Pure string work, no disk writes. An UNMIGRATED (legacy marker-block) source
+ * throws: its managed block still carries the framework's own functions, so the
+ * splice would emit each one twice, a ruleset Firestore refuses to load.
  * @param {object} options
  * @param {string} options.brandSource - The brand's whole firestore.rules.
  * @returns {{ compiled: string, merged: string[], warnings: string[] }}
@@ -632,16 +596,10 @@ function compileRules(options) {
 /**
  * Compile and write `dist/firestore.rules` for a consumer app.
  *
- * Writes the STAGED tree only — never the brand's authored file (that is
- * `ensureBrandRulesSource`'s job). A brand with no source file yet (first
- * setup, before the seed lands) compiles against the seed so the emulator
- * still boots.
- *
- * An UNMIGRATED source is reported and SKIPPED rather than thrown on: the
- * stage runs before setup's checks do, so a throw here would kill the very run
- * that migrates the file. Skipping leaves no artifact for firebase.json to
- * name, which fails loudly at the next surface that wants one — and the build
- * still never writes the brand's authored file (#255).
+ * Writes the STAGED tree only, never the brand's authored file. A brand with no
+ * source yet compiles against the seed, so the emulator still boots. An UNMIGRATED
+ * source is reported and SKIPPED, never thrown on: the stage runs before the
+ * checks that migrate the file, so a throw would kill the very run that fixes it.
  * @param {object} options
  * @param {string} options.projectDir - The target root.
  * @param {function} [options.onWarn] - Loud reporter (defaults to a yellow console line).
@@ -660,11 +618,10 @@ function compileFirestoreRules(options) {
 
   const brandSource = seededFallback ? jetpack.read(BRAND_RULES_SEED) : jetpack.read(sourcePath);
 
-  // Which command actually moves this tree forward: the target checks
-  // (`omega test`, `omega dev`) migrate a source whose brand already deploys the compiled
-  // artifact, but a brand still pointing firebase.json at its own file has
-  // deferred, and only the run-alone verb touches it
-  // ([#522](https://github.com/Omega-JS-Stack/omega/issues/522)).
+  // The command that moves this tree forward: the target checks (`omega test`,
+  // `omega dev`) migrate a source whose brand already deploys the artifact, while
+  // a brand whose firebase.json names its own file has deferred, and only the
+  // run-alone verb touches it.
   const deferred = deferredRulesTarget({ projectDir });
   const nextStep = deferred ? RULES_MIGRATION_COMMAND : 'npx omega test';
 
@@ -688,11 +645,9 @@ function compileFirestoreRules(options) {
 
   jetpack.write(compiledPath, compiled);
 
-  // The artifact is worthless if nothing reads it. A pre-#255 firebase.json
-  // still names the brand SOURCE, which would boot the emulator (and deploy)
-  // on the brand half alone — every framework rule silently gone. The build
-  // does not rewrite authored config (that is setup's job), but it refuses to
-  // be quiet about it.
+  // A firebase.json that names the brand SOURCE boots and deploys the brand half
+  // alone, every framework rule silently gone. The build never rewrites authored
+  // config, so it warns.
   const firebaseJSON = jetpack.read(path.join(projectDir, 'firebase.json'), 'json');
   const target = firebaseJSON?.firestore?.rules;
   if (firebaseJSON && target !== COMPILED_RULES_FILE) {
@@ -703,16 +658,12 @@ function compileFirestoreRules(options) {
 }
 
 /**
- * Seed / migrate the brand's AUTHORED firestore.rules.
- *
- * All of it idempotent, and all of it setup's (never the build's — the build
- * writes dist/ only):
- *   - no file          → write the seed
- *   - pre-family       → REFUSED, untouched (only `omega migrate:markers` speaks it)
- *   - legacy markers   → extract the non-managed region into the new source ONCE
- *   - v2 hook era      → delete a hook still carrying its default body, KEEP a
- *                        customized one as an ordinary brand function, and
- *                        refresh a header that still documents the hook model
+ * Seed / migrate the brand's AUTHORED firestore.rules, idempotently:
+ *   - no file: write the seed
+ *   - pre-family: REFUSED, untouched (only `omega migrate:markers` speaks it)
+ *   - legacy markers: extract the non-managed region into the new source ONCE
+ *   - v2 hook era: delete a hook with its default body, KEEP a customized one as a
+ *     brand function, and refresh a header that still documents the hook model
  * @param {object} options
  * @param {string} options.projectDir - The target root.
  * @returns {{ created: boolean, migrated: boolean, refused: boolean, strippedHooks: string[], keptHooks: string[] }}
@@ -731,12 +682,9 @@ function ensureBrandRulesSource(options) {
     return { ...result, created: true };
   }
 
-  // A PRE-FAMILY source is not a legacy-marker one and not a v2 one: nothing
-  // below speaks `///---backend-manager---///` or `{{ backend-manager }}`, so
-  // the hook-era pass would rename its helpers, report a MIGRATION, and leave
-  // every pre-family marker sitting in the file. Refuse instead — the same
-  // shape the build's refusal takes, and the caller names the run-alone verb
-  // that does speak it ([#40](https://github.com/Omega-JS-Stack/omega/issues/40)).
+  // Nothing below speaks a PRE-FAMILY marker, so the hook-era pass would rename
+  // the helpers, report a MIGRATION, and leave every old marker in the file.
+  // Refuse instead; the caller names the run-alone verb that does speak it.
   if (isPreFamilyMarkerFile(contents)) {
     return { ...result, refused: true };
   }
@@ -806,14 +754,9 @@ function isPreFamilyMarkerFile(contents) {
 
 /**
  * A v2 (hook-era) rules file: it still carries something the migration would
- * CHANGE — a strippable hook, a call to a helper v3 renamed, or a header that
- * still teaches a retired name.
- *
- * Only what the migration changes counts, so the question settles: a KEPT
- * (customized or still-called) hook is the brand's own function afterwards, and
- * asking about it forever would re-report and re-warn every setter-up. Narrow
- * on purpose too — a brand's own comment naming an old symbol elsewhere is the
- * brand's business.
+ * CHANGE, a strippable hook, a call to a renamed helper, or a header that teaches a
+ * retired name. Nothing else counts, or the question never settles: a KEPT hook is
+ * the brand's own function, and would be reported again on every run.
  * @param {string} contents
  * @returns {boolean}
  */
@@ -1077,15 +1020,10 @@ function collapseBlankRuns(text) {
 /**
  * Has this brand DEFERRED the compiled-rules migration?
  *
- * A brand whose firebase.json still names its own rules file deploys the brand
- * half alone — the legacy posture, deliberately kept. Migrating it flips what
- * the live project enforces (the framework half joins, and `allow write`
- * becomes `allow create, update`), so it is a one-time step a human runs alone,
- * never something another verb heals on the way to a deploy
- * ([#522](https://github.com/Omega-JS-Stack/omega/issues/522)).
- *
- * A target naming nothing, or naming a file that is not there, has deferred
- * nothing: that is a fresh brand, and setup seeds it as it always has.
+ * A brand whose firebase.json names its own rules file deploys the brand half
+ * alone, deliberately. Migrating it changes what the live project enforces, so a
+ * human runs that step alone, never another verb on the way to a deploy. A target
+ * naming nothing, or a missing file, is a fresh brand and has deferred nothing.
  * @param {object} options
  * @param {string} options.projectDir - The target root.
  * @param {object} [options.firebaseJSON] - The parsed firebase.json (read from disk when omitted).

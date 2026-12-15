@@ -14,6 +14,9 @@ const assert = require('node:assert/strict');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
+// A call that missed its `env` reaches no real `claude` or `gh`, and no real ~/.omega
+require('../lib/machine-floor.js');
+
 const { validateConfig } = require('@omega.js/config/validate');
 const { customTargetNames, targetScripts } = require('../../src/lib/custom-target.js');
 const { discoverTargets } = require('../../src/lib/brand.js');

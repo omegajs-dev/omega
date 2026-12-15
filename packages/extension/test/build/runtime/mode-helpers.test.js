@@ -9,7 +9,7 @@ const fs   = require('fs');
 
 const helpers = require(path.join(__dirname, '..', '..', '..', 'dist', 'utils', 'mode-helpers.js'));
 const assert = require('node:assert/strict');
-const { describe, test, steps, withEnv, mkTmp } = require('@omega.js/extension/test');
+const { describe, test, steps, ownEnv, mkTmp } = require('@omega.js/extension/test');
 
 describe('utils/mode-helpers: cross-context isDevelopment/isTesting/getVersion', () => {
   const step = steps();
@@ -34,50 +34,44 @@ describe('utils/mode-helpers: cross-context isDevelopment/isTesting/getVersion',
 
   test('the three checks answer the one input, in Node', step(() => {
     for (const name of ['development', 'testing', 'production']) {
-      withEnv({ OMEGA_ENVIRONMENT: name }, () => {
-        assert.strictEqual(helpers.getEnvironment(), name);
-        assert.strictEqual(helpers.isDevelopment(), name === 'development');
-        assert.strictEqual(helpers.isTesting(), name === 'testing');
-        assert.strictEqual(helpers.isProduction(), name === 'production');
-      });
+      const env = ownEnv({ OMEGA_ENVIRONMENT: name });
+      assert.strictEqual(helpers.getEnvironment({ env }), name);
+      assert.strictEqual(helpers.isDevelopment({ env }), name === 'development');
+      assert.strictEqual(helpers.isTesting({ env }), name === 'testing');
+      assert.strictEqual(helpers.isProduction({ env }), name === 'production');
     }
   }));
 
   test('an extension context answers the BAKED config.environment', step(() => {
     // No process.env in a packed extension: the build bakes the word it was
     // built as into every bundle, and that is what the context reads.
-    withEnv({ OMEGA_ENVIRONMENT: undefined }, () => {
-      for (const name of ['development', 'testing', 'production']) {
-        const context = { config: { environment: name } };
-        assert.strictEqual(helpers.getEnvironment.call(context), name);
-        assert.strictEqual(helpers.isTesting.call(context), name === 'testing');
-      }
-    });
+    const env = ownEnv(['OMEGA_ENVIRONMENT']);
+    for (const name of ['development', 'testing', 'production']) {
+      const context = { config: { environment: name } };
+      assert.strictEqual(helpers.getEnvironment.call(context, { env }), name);
+      assert.strictEqual(helpers.isTesting.call(context, { env }), name === 'testing');
+    }
   }));
 
   test('no input at all is a loud error naming OMEGA_ENVIRONMENT, never a default', step(() => {
-    withEnv({ OMEGA_ENVIRONMENT: undefined }, () => {
-      assert.throws(() => helpers.getEnvironment(), { message: /OMEGA_ENVIRONMENT/ });
-      assert.throws(() => helpers.isDevelopment(), { message: /OMEGA_ENVIRONMENT/ });
-    });
-    withEnv({ OMEGA_ENVIRONMENT: 'staging' }, () => {
-      assert.throws(() => helpers.getEnvironment(), { message: /OMEGA_ENVIRONMENT/ });
-    });
+    const none = ownEnv(['OMEGA_ENVIRONMENT']);
+    assert.throws(() => helpers.getEnvironment({ env: none }), { message: /OMEGA_ENVIRONMENT/ });
+    assert.throws(() => helpers.isDevelopment({ env: none }), { message: /OMEGA_ENVIRONMENT/ });
+    assert.throws(() => helpers.getEnvironment({ env: ownEnv({ OMEGA_ENVIRONMENT: 'staging' }) }), { message: /OMEGA_ENVIRONMENT/ });
   }));
 
   // The core invariant: is*() DERIVE from getEnvironment(), so they can
   // NEVER disagree with it, and exactly one is always true.
   test('invariant: is*() exactly matches getEnvironment() + mutually exclusive (every scenario)', step(() => {
     for (const name of ['development', 'testing', 'production']) {
-      withEnv({ OMEGA_ENVIRONMENT: name }, () => {
-        const e = helpers.getEnvironment();
-        assert.strictEqual(e, name);
-        assert.strictEqual(helpers.isDevelopment(), e === 'development');
-        assert.strictEqual(helpers.isTesting(), e === 'testing');
-        assert.strictEqual(helpers.isProduction(), e === 'production');
-        const trueCount = [helpers.isDevelopment(), helpers.isTesting(), helpers.isProduction()].filter(Boolean).length;
-        assert.strictEqual(trueCount, 1);
-      });
+      const env = ownEnv({ OMEGA_ENVIRONMENT: name });
+      const e = helpers.getEnvironment({ env });
+      assert.strictEqual(e, name);
+      assert.strictEqual(helpers.isDevelopment({ env }), e === 'development');
+      assert.strictEqual(helpers.isTesting({ env }), e === 'testing');
+      assert.strictEqual(helpers.isProduction({ env }), e === 'production');
+      const trueCount = [helpers.isDevelopment({ env }), helpers.isTesting({ env }), helpers.isProduction({ env })].filter(Boolean).length;
+      assert.strictEqual(trueCount, 1);
     }
   }));
 
@@ -91,7 +85,6 @@ describe('utils/mode-helpers: cross-context isDevelopment/isTesting/getVersion',
       assert.strictEqual(helpers.getVersion(), '9.9.9');
     } finally {
       process.chdir(oldCwd);
-      fs.rmSync(tmp, { recursive: true, force: true });
     }
   }));
 });

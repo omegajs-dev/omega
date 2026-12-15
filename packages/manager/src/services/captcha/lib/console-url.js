@@ -21,13 +21,9 @@ function resolveProject(brandConfig) {
 }
 
 /**
- * Deep-link to the key's settings page.
- *
- * omega-manager hardcoded the company GCP project here; the project resolves
- * from config now, so the deep link builds by default. Only a project unknown
- * at EVERY layer (or an unknown site key) falls back to the classic admin
- * console, which lists your keys (it deep-links by internal numeric ID, not
- * site key, so no key in the URL).
+ * Deep-link to the key's settings page. With no project or no site key it falls
+ * back to the classic admin console, which lists your keys: that one deep-links
+ * by internal numeric ID, so no key goes in the URL.
  *
  * @param {object} brandConfig - Resolved brand config.
  * @param {string|null} siteKey - The key to deep-link, when known.

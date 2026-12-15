@@ -54,11 +54,8 @@ function devLeg(options) {
 const DEV_TARGETS = TARGET_TYPE_ROWS.filter((row) => row.devDefault).map((row) => row.id);
 
 /**
- * Pure target selection — which legs boot for a given flag set.
- *
- * Custom targets join the same fan-out and the default set. Whether a
- * picked target has a `start` script to run is the boot's question, not this one.
- *
+ * Which legs boot for a given flag set. Whether a picked target has a `start`
+ * script to run is the boot's question, not this one.
  * @param {object} input
  * @param {Array<{ name: string, target: string|null }>} input.available - the discovered targets ({ name, target: the TYPE })
  * @param {string[]} [input.custom] - the custom target names
@@ -71,12 +68,9 @@ function selectDevTargets({ available, custom = [], target, all }) {
   const names = available.map((entry) => entry.name);
   const typeOf = new Map(available.map((entry) => [entry.name, entry.target]));
 
-  // A custom target is a first-class leg: the default set boots it beside web +
-  // backend (it is part of the local stack, never an opt-in GUI surface)
-  // The vocabulary is the SAME one `test`, `deploy` and `update` take (#886):
-  // this brand's declared target NAMES, custom ones included. A type word is
-  // only a token when a target answers to it, so `--target=web` on a brand
-  // whose web target is named `site` is a typo, never a silent skip.
+  // A token is a declared target NAME, never a type word: `--target=web` on a
+  // brand whose web target is named `site` is a typo, not a silent skip. The
+  // default set boots a custom target too, as part of the local stack.
   const legs = [...new Set([...names, ...custom])];
   const defaults = [...DEV_TARGETS, ...custom].filter((name) => names.includes(name));
 
@@ -99,20 +93,12 @@ function selectDevTargets({ available, custom = [], target, all }) {
 }
 
 /**
- * Consecutive-duplicate collapser for ONE leg output stream (#230).
+ * Consecutive-duplicate collapser for ONE leg output stream.
  *
- * The Firebase emulator re-prints its own infra lines once per function
- * instance — "i  functions: Loaded environment variables from .env." dozens of
- * times in a row — which buries the lines a human is actually watching for.
- * Repeats of the line just emitted are swallowed and counted; the count
- * surfaces as ONE note when a different line arrives (or the stream ends, so a
- * leg that goes quiet mid-run never eats the tail). The rule is structural —
- * any consecutive duplicate on any leg — never a list of known noisy strings.
- *
- * Blank lines are exempt: a note standing in for a run of them reads louder
- * than the blanks it replaced.
- *
- * Stateful because a stream is; pure otherwise — lines in, lines out.
+ * The Firebase emulator re-prints its infra lines once per function instance,
+ * which buries the lines a human is watching for. Repeats are counted, and ONE
+ * note prints when another line arrives or the stream ends (call `flush`).
+ * Blank lines are exempt: a note would read louder than the blanks it replaced.
  * @returns {{ push: (line: string) => string[], flush: () => string[] }}
  */
 function createLineDeduper() {
@@ -146,6 +132,7 @@ function createLineDeduper() {
 module.exports = async (options = {}) => {
   assertPickerFlags(options);
 
+  const { env = process.env } = options;
   const brandRoot = resolveBrandRoot(process.cwd());
   if (!brandRoot) {
     console.error(chalk.red('✖ omega dev: no brand root found (looked for config/omega.json5 walking up from here)'));
@@ -153,7 +140,7 @@ module.exports = async (options = {}) => {
   }
 
   // A brand may declare no targets at all: nothing to boot is a clean answer
-  const brand = loadBrand(brandRoot);
+  const brand = loadBrand(brandRoot, { env });
   if (!brand.configError && brand.enabledTargets.length === 0) {
     console.log(NO_TARGETS_LINE);
     return;
@@ -163,7 +150,7 @@ module.exports = async (options = {}) => {
   // prefixed output — to <brandRoot>/logs/dev.log (#197), its OWN file: a boot
   // used to truncate logs/manage.log and take the last service walk's record
   // with it, and the two are read for different questions (#231).
-  attachLogFile(path.join(brandRoot, 'logs', 'dev.log'));
+  attachLogFile(path.join(brandRoot, 'logs', 'dev.log'), { env });
 
   // A custom target joins the fan-out under its own NAME; like every
   // target, it boots only when its package.json declares a `start` script.
@@ -173,14 +160,12 @@ module.exports = async (options = {}) => {
   // so the monorepo watch below starts on the fresh link
   if (options.local) {
     const logger = { log: (line) => console.log(chalk.dim(`   ${line}`)), warn: (line) => console.log(chalk.yellow(`   ${line}`)) };
-    await linkLocalPackages({ dir: brandRoot, monorepoRoot: resolveMonorepoRoot(), logger });
+    await linkLocalPackages({ dir: brandRoot, monorepoRoot: resolveMonorepoRoot({ env }), logger, env });
   }
 
-  // Lockstep (#794): the same gate the manage walk opens with, run here too —
-  // before the freshness sweep and before any leg spawns. A boot on a brand
-  // whose targets carry different @omega.js versions would serve two copies of
-  // the client and validate one omega.json5 with two validators; nothing
-  // downstream can see it, so the refusal belongs at the door.
+  // Lockstep, before any leg spawns: targets on different @omega.js versions
+  // would serve two copies of the client and validate one omega.json5 with two
+  // validators, and nothing downstream can see it.
   assertFamilyVersions({ brandRoot, targets: discovered });
 
   const targets = discovered.filter((entry) => entry.target || entry.custom);
@@ -201,13 +186,9 @@ module.exports = async (options = {}) => {
     console.log(chalk.dim('   default set is web + backend — `--target=`, `--all` pick it'));
   }
 
-  // Dist freshness is checked ONCE, here, for every lane at once (#340). Each
-  // lane's CLI boot checks itself too — but a heal runs `npm run prepare`,
-  // which PURGES dist before recopying, and a framework bin opens by requiring
-  // its own `../dist/` entry. Unsynchronized, one lane's purge window is the
-  // sibling lane's require: the backend leg died MODULE_NOT_FOUND dispatching
-  // through the web package the web leg was mid-rebuild on. Swept first, every
-  // lane's own check is a no-op.
+  // Dist freshness is checked ONCE, for every lane, before any leg spawns. Each
+  // leg's CLI checks itself too, but a heal runs `npm run prepare`, which PURGES
+  // dist first: one leg's purge would be its sibling's MODULE_NOT_FOUND.
   const hosts = [];
   for (const name of picked) {
     const entry = targets.find((item) => item.name === name);
@@ -216,7 +197,7 @@ module.exports = async (options = {}) => {
       hosts.push({ packageName: found.name, fromDir: found.dir });
     }
   }
-  const sweep = await freshnessSweep({ hosts });
+  const sweep = await freshnessSweep({ hosts, env });
   if (sweep.healed.length > 0) {
     console.log(chalk.dim(`   ✔ rebuilt ${sweep.healed.join(', ')} before booting — the legs start on a complete dist`));
   }
@@ -231,31 +212,20 @@ module.exports = async (options = {}) => {
     throw new Error(`omega dev: ${sweep.healFailed.map((entry) => entry.packageName).join(', ')} — see above; nothing booted`);
   }
 
-  // Boot opens with a full manage cycle (#44): the target watchers see only
-  // their own target, so brand-level sources — assets/logo/brandmark.svg, .env,
-  // certs — reach the targets ONLY through the service walk. Without this, a
-  // brand edit sits invisible until someone remembers to run `npm run manage`.
-  // A broken brand fails the boot instead of serving stale output.
-  // …and it never blocks on a human (#228): the boot walk runs headless, so
-  // console confirms, consent flows and secret pastes step aside into the run
-  // summary's ⚑ pending list instead of stalling the stack. `npm run manage`
-  // keeps the full interactive walk. The switch is restored before any leg
-  // spawns — the web dev server and the emulator ARE interactive surfaces.
-  //
-  // …and it walks only the BOOT LANE (#228): workspace + assets + disperse,
-  // the local redistribution the legs actually consume. The cloud services
-  // and the rebuild lane cost a minute-plus and nothing downstream of them
-  // reaches a dev leg, so they belong to `npm run manage` — or `--full` here.
-  const priorNonInteractive = process.env.OMEGA_NON_INTERACTIVE;
-  process.env.OMEGA_NON_INTERACTIVE = '1';
+  // A brand-level edit reaches the targets through this walk alone: the boot lane
+  // unless `--full`, and headless, so an ask steps aside instead of stalling. The
+  // switch goes on `env` itself, since the keys the walk lands there are the legs'
+  // too, and is restored before any leg spawns (docs/shared/local-dev.md).
+  const priorNonInteractive = env.OMEGA_NON_INTERACTIVE;
+  env.OMEGA_NON_INTERACTIVE = '1';
   let report;
   try {
-    report = await runManage(brandRoot, options.full ? {} : { lane: 'boot' });
+    report = await runManage(brandRoot, { env, ...(options.full ? {} : { lane: 'boot' }) });
   } finally {
     if (priorNonInteractive === undefined) {
-      delete process.env.OMEGA_NON_INTERACTIVE;
+      delete env.OMEGA_NON_INTERACTIVE;
     } else {
-      process.env.OMEGA_NON_INTERACTIVE = priorNonInteractive;
+      env.OMEGA_NON_INTERACTIVE = priorNonInteractive;
     }
   }
   if (report.hasErrors) {
@@ -266,14 +236,9 @@ module.exports = async (options = {}) => {
     console.log(chalk.dim('   ⚑ boot ran the local lane only — `npm run manage` runs the full setup (or `omega dev --full`)'));
   }
 
-  // The one-terminal rule covers FRAMEWORK edits too (#587). A brand whose
-  // @omega.js deps resolve into a monorepo checkout has no src→dist rebuild
-  // without that monorepo's watch, so this boot starts it as a session child —
-  // the same mechanism the website target's `--local` prelude uses, one
-  // implementation in devkit. Lock-aware: a watch already running is reused.
-  // AFTER the sweep on purpose: the sweep's verdict depends on whether a watch
-  // holds the lock (#281/#398), so starting one first would change the answer
-  // it just gave.
+  // A linked brand has no src→dist rebuild without the monorepo's watch, so this
+  // boot starts it, or reuses the one already running. AFTER the sweep on
+  // purpose: the sweep's verdict depends on whether a watch holds the lock.
   const linkedMonorepo = resolveLinkedMonorepo(brandRoot);
   // Exit only when every leg is GONE: the backend leg's own teardown logs through
   // this process' pipes, and exiting under it cuts its sweep off mid-run
@@ -282,13 +247,11 @@ module.exports = async (options = {}) => {
   const untilExit = new Promise(() => {});
   stop.asked.then(() => console.log(chalk.dim('\n⏹ omega dev: stopping all targets… (Ctrl-C again ends everything at once; the next boot clears what that leaves)')));
   if (linkedMonorepo) {
-    const watch = startMonorepoWatch({ monorepoRoot: linkedMonorepo, stop, logger: { log: (line) => console.log(chalk.dim(`   ${line}`)) } });
+    const watch = startMonorepoWatch({ monorepoRoot: linkedMonorepo, stop, env, logger: { log: (line) => console.log(chalk.dim(`   ${line}`)) } });
 
-    // A watch's prepare rewrites every package's dist, and a target booting
-    // into that rewrite loads a half-written CLI (#670). The legs wait for the
-    // pass to land — a FRESH watch's initial one, and an ALREADY-RUNNING
-    // watch's, which is the branch a brand normally takes (Ian keeps the root
-    // `npm start` up) and the one that skipped the wait entirely (#622).
+    // A watch's prepare rewrites every package's dist, and a target booting into
+    // that rewrite loads a half-written CLI. So the legs wait for the pass to
+    // land, a fresh watch's first one and an already-running watch's alike.
     const outcome = await Promise.race([watch.ready, stop.asked]);
     if (stop.ask() !== null) return untilExit;
     if (outcome === 'ready') {
@@ -301,7 +264,7 @@ module.exports = async (options = {}) => {
   // The local certificate's root, resolved ONCE for every leg (#795): a leg
   // that never speaks TLS ignores it, and this is verification rather than a
   // bypass, so Node prints no warning. A shell-set value wins verbatim.
-  const caPem = process.env.NODE_EXTRA_CA_CERTS || mkcertCaRootPem();
+  const caPem = env.NODE_EXTRA_CA_CERTS || mkcertCaRootPem({ env });
 
   // A target missing a machine tool, or with no `start` script, has no dev leg:
   // it steps aside, loudly. Read after the manage cycle, which writes a fresh
@@ -309,7 +272,7 @@ module.exports = async (options = {}) => {
   const misses = missingMachineTools(picked.map((name) => {
     const entry = targets.find((item) => item.name === name);
     return { name, type: entry.target, projectType: entry.projectType };
-  }), { execFn: options.execFn });
+  }), { execFn: options.execFn, env });
   const selected = picked.filter((name) => {
     const entry = targets.find((item) => item.name === name);
     const missed = misses.filter((miss) => miss.target === name);
@@ -346,7 +309,7 @@ module.exports = async (options = {}) => {
 
   for (const name of selected) {
     const entry = targets.find((item) => item.name === name);
-    const node = resolveTargetNode(entry.path);
+    const node = resolveTargetNode(entry.path, { env });
     if (node?.error) {
       console.log(chalk.yellow(`   ⚠ ${name}: ${node.error}, using the inherited node`));
     }
@@ -359,9 +322,9 @@ module.exports = async (options = {}) => {
       // Legs pipe their output — keep chalk colors when the parent's terminal
       // has them (the log tee strips ANSI either way)
       env: {
-        ...process.env,
-        ...nodeEnvFor(node),
-        FORCE_COLOR: process.stdout.isTTY ? '1' : process.env.FORCE_COLOR || '0',
+        ...env,
+        ...nodeEnvFor(node, { env }),
+        FORCE_COLOR: process.stdout.isTTY ? '1' : env.FORCE_COLOR || '0',
         ...(caPem ? { NODE_EXTRA_CA_CERTS: caPem } : {}),
       },
       ownGroup: true,

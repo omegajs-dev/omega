@@ -1,15 +1,12 @@
 /**
- * "Does this project declare everything its sources require?" Under the legacy
- * FLAT install a ported file could `require('fs-jetpack')` and be right; under
- * OMEGA a bare require of something the consumer never declared resolves only
- * by HOISTING, and the LAZY ones load fine and 500 the first time they run.
- * REPORT ONLY, by the consumer's own manifest: every bare specifier that is
- * neither a Node built-in, nor an alias the caller's framework resolves, nor a
- * declared dependency, named file:line with the fix, never installed. Two
+ * "Does this project declare everything its sources require?" A bare require of
+ * a package the consumer never declared resolves only by HOISTING, and a LAZY
+ * one loads fine and fails the first time it runs.
+ *
+ * REPORT ONLY, never installed, judged by the consumer's own manifest. Two
  * readers share it: the web and backend legs of the brand root's `omega
  * migrate`, and `nudgeBareRequires`, the warning each framework's scaffold
- * prints on every verb, where a package the framework itself declares also
- * names the framework's door to its own copy. Stdlib-only, like every vendorable module.
+ * prints. Stdlib-only.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -143,7 +140,6 @@ function formatBareRequire(entry, door) {
 /**
  * The scaffold's dependency nudge: one warning per undeclared bare require,
  * never an error, because a consumer may declare its own version and it wins.
- *
  * @param {object} input
  * @param {string} input.root - Consumer project root.
  * @param {string} [input.srcDir] - The tree to scan, relative to root.

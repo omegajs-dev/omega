@@ -7,8 +7,8 @@
  * read runs on the connect's budget (connect-timeout.test.js; a read that FAILS
  * is cleanup.test.js).
  *
- * The budget is shrunk through its env seam (MCP_ROUTER_SPAWN_TIMEOUT_MS); the
- * shipped 30s default is untouched.
+ * The budget is shrunk through the user's setting (MCP_ROUTER_SPAWN_TIMEOUT_MS);
+ * the shipped 30s default is untouched.
  */
 
 const assert = require('node:assert/strict');
@@ -18,7 +18,7 @@ const path = require('node:path');
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
 
-const { writeOverlay, liveChildren } = require('../lib/helpers.js');
+const { writeOverlay, routerEnv, liveChildren } = require('../lib/helpers.js');
 
 const STALL_LIST_SERVER = path.join(__dirname, '..', 'fixtures', 'stall-list-server.js');
 const ROUTER = path.join(__dirname, '..', '..', 'src', 'router.js');
@@ -60,11 +60,7 @@ describe('refresh-timeout', () => {
     await client.connect(new StdioClientTransport({
       command: process.execPath,
       args: [ROUTER],
-      env: {
-        ...process.env,
-        MCP_ROUTER_SERVERS_DIR: overlayDir,
-        MCP_ROUTER_SPAWN_TIMEOUT_MS: String(BUDGET_MS),
-      },
+      env: routerEnv(overlayDir, { MCP_ROUTER_SPAWN_TIMEOUT_MS: String(BUDGET_MS) }),
       stderr: 'ignore',
     }));
   });

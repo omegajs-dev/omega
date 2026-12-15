@@ -5,7 +5,7 @@
 **Every behavior is proven at the LOWEST layer that can prove it, and the shape is MIRRORED across all frameworks.** This is standing doctrine — it governs every future test, and existing tests that violate it get healed, not grandfathered.
 
 1. **Unit** — a single function or module, in isolation, inside its own package. If a unit test can prove it, nothing above may be the only proof.
-2. **Integration** — a whole system inside ONE package, real wiring, no mocks of the package's own code (the js_patterns rule: never mock what you can test real).
+2. **Integration** — a whole system inside ONE package, real wiring, no mocks of the package's own code (the js_patterns rule: never mock what you can test real). What a test may replace is one list: [Allowed stand-ins](#allowed-stand-ins).
 3. **End-to-end** — reserved for contracts that CROSS framework boundaries (client↔backend, desktop↔backend, brand↔brand, consumer↔monorepo). An e2e lane that only exercises one package's internals is mis-layered: push the assertion down.
 
 Mirrored means: the same lanes, the same runner semantics, the same `test/` layout and naming, the same scope grammar (below) in every package. A test that exists in one framework's suite exists in its siblings' suites wherever the surface exists (the mirrored-implementation rule applied to test shape).
@@ -41,7 +41,7 @@ Every package's suite wears the same clothes:
   - The runner runs each suite file in its own process, several at once.
   - A suite there is a CommonJS `*.test.js` that registers its cases with `describe` and `test`, taking them and the helpers from the door `@omega.js/devkit/test`, and checks with `node:assert/strict`, taken from Node itself (`const assert = require('node:assert/strict');`). A wait is the case's own `t.waitFor` (the kit's `docs/tests.md` § Node's own tools first).
   - What the door passes on and adds is in its row of [devkit/index.md](../devkit/index.md#test-modules-srctest). An ES suite (`*.test.mjs`) takes the same words by name, `import { describe, test } from` any door.
-  - A suite never defines its own copy of what the kit's door or Node's runner already gives: a wait is `t.waitFor`, a temp folder `mkTmp`, a pid check `alive`, an env change `applyEnv` or `withEnv` (the fallback below). A line hand-copied across files becomes one shared helper every caller imports, such as devkit's `escapeRegex`.
+  - A suite never defines its own copy of what the kit's door or Node's runner already gives: a wait is `t.waitFor`, a temp folder `mkTmp`, a pid check `alive`, a case's environment `ownEnv` ([below](#a-tests-environment)). A line hand-copied across files becomes one shared helper every caller imports, such as devkit's `escapeRegex`.
     - A wait that may rightly run out, where "it never happened" is an answer, is the door's `happensWithin(t, look, options)`, which answers true or false.
     - A child run that must succeed is the door's `runOk(cmd, args, options)`, which answers its stdout.
     - A fixture tree of `{ relativePath: content }` files is the door's `writeTree(files, prefix)`, in a `mkTmp` folder.
@@ -49,6 +49,7 @@ Every package's suite wears the same clothes:
   - Inside a package, a run narrows by file (`npm test -- test/runtime/storage.test.js`), by folder (`npm test -- test/commands/deploy/*`), by quoted glob (`npm test -- "test/**/*-e2e.test.js"`) or by case name (`npm test -- --filter=<text>`).
   - A root suite narrows from the repo root with `npm test -- scripts/<file>.test.js` (or `test/e2e/<file>`): a run given a path starts no workspace package and records the root's proof.
   - **Every time limit is a timeout, in milliseconds.** A case gets the kit's `CASE_TIMEOUT` (120000) unless its own `timeout` option says otherwise, and a child run `SPAWN_TIMEOUT` (60000).
+    - A hook or case that waits on a child has a limit past the child's own, so a slow child ends first and its output is in the failure. A suite's verb run is capped at `VERB_TIMEOUT`, and the hook or case awaiting it takes `VERB_CASE_TIMEOUT` ([their values](../devkit/index.md#test-modules-srctest)).
   - **No case passes or fails by how long something took**, since a busy machine makes everything slow. `scripts/clock-checks.test.js` catches the plain shapes, naming the line: an assertion handed the difference of two `Date.now()`, `performance.now()` or `hrtime` readings, or a reading compared with one moved on (`Date.now() < started + 2000`).
     - It follows a reading through the file's own variables, object literals and functions. It misses one that comes through another file, an array's `push` or printed text, and a subtraction made in the source under test: those are the reviewer's to see.
     - A date the code or a seed wrote, read against now, passes, and so does a `Date.now()` on the clock the case moves.
@@ -57,12 +58,13 @@ Every package's suite wears the same clothes:
     - "It answered at once" is a race against one turn of the event loop (`setImmediate`), never a small number of milliseconds.
     - A wait loop's own limit and a time printed for a person stay.
   - **A file's own limit lives in the file.** A suite file gets the kit's `SUITE_TIMEOUT` (600000), and one that needs more states it with one `suiteTimeout(<ms>)` from the door, called by that name at the top level before any case, its argument a whole-number literal.
-    - The runner reads the call from the file's text, so a name or a sum in it stops the run. `test/e2e/desktop-auth.serial.test.js` and `test/e2e/journey.serial.test.js` each state `suiteTimeout(1_200_000)`.
+    - The runner reads the call from the file's text, so a name or a sum in it stops the run. `test/e2e/desktop-auth.serial.test.js` states `suiteTimeout(1_200_000)`, and `test/e2e/journey.serial.test.js` states `suiteTimeout(10_000_000)`, above the sum of its stages' limits.
     - `WORKKIT_SUITE_TIMEOUT=<ms>` sets the limit of every file that states none, for one run: `WORKKIT_SUITE_TIMEOUT=60000 npm test`. No script sets it.
 - **The root's end-to-end files** (`test/e2e/*.serial.test.js`) and a brand's own `test/e2e/` suites are kit suites like any other. Each needs a developer machine's local stack, so each skips itself on a CI run and under `OMEGA_SKIP_E2E=1`, through the one rule `e2eSkipReason(env)` in `@omega.js/devkit/test/e2e-harness`, handed to its `describe`'s `skip`.
   - A brand's suite takes that rule, the harness and its cases from `@omega.js/manager/test`.
   - The root's run them one at a time, in the kit's serial tail (the `*.serial.test.js` name); a brand's run one at a time under the brand-root walk ([Brand root](#brand-root-cp94b)).
-  - A case that may wait out a whole stack boot takes the harness's `E2E_CASE_TIMEOUT` (300000) as its `timeout`, unless the step it waits on has a named limit of its own (flows' emulator and `omega dev` boots, a gulp build, journey's stages).
+  - A case that may wait out a whole stack boot takes the harness's `E2E_CASE_TIMEOUT` as its `timeout`, unless the step it waits on has a named limit of its own. The root files' emulator boot case takes `EMULATOR_CASE_TIMEOUT` from `test/e2e/_emulator.js`, so the boot's own limit ends first and names its log.
+    - The harness holds those too, beside it: `EMULATOR_READY_TIMEOUT`, `DEV_READY_TIMEOUT` and `E2E_BUILD_TIMEOUT` ([their values](../devkit/index.md#test-modules-srctest)). Journey's stages have theirs in `TIMEOUTS` of `@omega.js/devkit/test/journey-harness`.
   - A file whose cases are steps of one flow wraps each with `steps()`, so a failed step skips the rest; the user flows and plugin files run every case whatever the one before did.
 
 - **Every framework scaffolds its targets' `test/`, in one shape** ([#818](https://github.com/Omega-JS-Stack/omega/issues/818)), web, backend, desktop and extension alike:
@@ -73,6 +75,36 @@ Every package's suite wears the same clothes:
 The always-wrong shapes — a `__tests__/` directory, a `*.spec.*` filename, `test/tests/` nesting — are bounced at write time by the omega plugin's shape hook (`agent-plugins/claude/hooks/shape/`), in this repo and in every consumer session the plugin loads in. The layer CHOICE stays judgment; the hook guards only the mechanical shape.
 
 Layer names inside a suite are platform-native on purpose: desktop's `main`/`renderer` and extension's `background`/`view` name the runtimes those platforms actually have. That is vocabulary, not drift — the mirroring rule is about layout, naming, and runner semantics, not about pretending every platform has the same layers.
+
+### Allowed stand-ins
+
+**A test replaces the real thing only when the real thing would reach a cloud, need another operating system, touch another user's processes or take minutes.** A fault it cannot give on demand stays a stand-in too, of that one fault alone. A stand-in of no kind below is a defect, in every package and every brand.
+
+| Kind | Why the real thing cannot run | One example |
+|---|---|---|
+| **A cloud, or somebody else's server** | A payment provider, an email sender, an AI model, a pixel's script, Google's sign-in, a live brand's site, the project behind the backend's `--production` stack: it costs money, needs a secret or changes real data | [request-per-env.test.js](../../packages/backend/test/payments/request-per-env.test.js) |
+| **A program signed in as the developer** | `gh`, `gcloud` and `claude` act on real accounts, with the login the machine holds | [github-repo.test.js](../../packages/devkit/test/commands/deploy/github-repo.test.js) |
+| **Another operating system or machine** | One machine runs one system. `process.platform`, Apple's and Windows' signing tools, the Windows runner forced on elsewhere (`OMEGA_RUNNER_FORCE=1`) and a 120 Hz display are given by hand | [validate-certs.test.js](../../packages/desktop/test/build/signing/validate-certs.test.js) |
+| **Another browser or runtime** | The suite's Chrome and Node cannot be the other one: Firefox's `browser`, a browser with no `IntersectionObserver`, a scope that holds only `self` | [extension-fallback.test.js](../../packages/extension/test/build/runtime/extension-fallback.test.js) |
+| **The machine's other processes, and its desktop** | A reaper would end programs that are not the suite's, and a notification, a keychain query or an opened browser lands on the screen of whoever runs it | [orphans.test.js](../../packages/backend/test/commands/emulator/orphans.test.js) |
+| **A person** | Nobody sits at the prompt, the `confirm` dialog or the notification permission. A prompt's keystrokes go in through `setPromptStreams` | [prompt.test.js](../../packages/devkit/test/prompts/prompt.test.js) |
+| **Minutes of work** | A brand's whole install, a gulp build, the dev boot and the manage walk have lanes of their own, so a case that proves only the way to one stops at its door | [state.test.js](../../packages/manager/test/brand/state.test.js) |
+| **A date or a limit** | A job acts on the 1st of the month, a seeded account is waited for up to 60 seconds, and no busy machine stops at the last millisecond before a limit. The case moves the clock, and the work under it is real | [exec-with-limit.test.js](../../packages/desktop/test/build/signing/exec-with-limit.test.js) |
+| **A fault nothing gives on demand** | No emulator fails one write of a batch, throws from a lookup or sends every Auth code. That one call fails, and every other one is real | [atomic-writes.test.js](../../packages/backend/test/events/payments/webhooks/atomic-writes.test.js) |
+| **The instant two writers meet** | No input lands another writer between two steps of the code, so the case holds a read or a write until it has | [transition-claim.test.js](../../packages/backend/test/events/payments/webhooks/transition-claim.test.js) |
+| **A call that would end the run** | `process.exit`, `app.quit`, an update's install | [manager.test.js](../../packages/desktop/test/main/windows/manager.test.js) |
+
+- **Replace the narrowest part**: one call, one answer, one module, never a whole `omega`, `ctx`, page or Firestore. It goes back when the case ends, and a comment at the site says why the real thing cannot run there.
+- **Take the real local thing first**: the Firebase emulators, a Chrome page with its [routes](#a-page-case), a real child process, a server or an npm registry on a loopback port, a brand written to a temp folder. None of these is a stand-in.
+- **A normal run never calls a real external service**: the case gives its answer, or skips. `--extended` calls the real one.
+- **A production option that only a test passes goes**, and the test reaches the behavior through a public door. One stays only where it replaces one call of a kind above: a program runner, a `fetch`, an API client, the platform.
+- **These look like stand-ins and are none**:
+  - a recorder that passes the call on, and captured console output;
+  - a function's own input, such as the `lookup` a template variable is resolved through, or the strategy a desktop auth case registers through the public door;
+  - what the product does by itself under `testing`: the capture of emails, pushes and posts, and the `test` AI and payment providers. Each keeps a run off a cloud;
+  - the backend's `routes/test/*`, which the dev palette and the sign-in lanes use;
+  - desktop's update simulator (`OMEGA_DEV_UPDATE`) and the switch that shows a run's windows (`OMEGA_TEST_SHOW`), both a developer's own, its `OMEGA_TEST_BOOT*` harness, the way a case reaches the real app, and `OMEGA_TEST_KEEP_USERDATA`, which keeps a second launch from wiping the lock the first one holds;
+  - a setting the user has too, such as the MCP router's `MCP_ROUTER_SPAWN_TIMEOUT_MS` and `MCP_ROUTER_IDLE_MS`.
 
 ## The three verification tiers (what runs when)
 
@@ -121,24 +153,21 @@ A run takes minutes, so the file skips itself unless `OMEGA_PLUGIN_E2E=1` asks f
 - The manager and devkit suites that load a brand start with it, and so do the desktop and extension build suites.
 - Web's own suites take it from the test door: `@omega.js/web/test` calls `fixtureScratchHome(process.cwd(), <the web package>)`, so a run from the package root (web's own `npm test`) gives every suite and every child it spawns its own home, and no web suite requires it. A brand's web suites run from their target and keep the real home.
 - The backend's and the desktop's runs of their bundled fixtures take the scratch home once, in the verb process, before the first config load, so every child that inherits its environment gets it; firebase-tools' function scan builds its own, and the backend records nothing there ([backend](../backend/test-framework.md), [desktop](../desktop/test-framework.md#running-tests)).
-  - Both verbs take it through `fixtureScratchHome(project, bundled)` from `@omega.js/devkit/test/scratch-home`, which requires `temp-home` when the project is the verb's bundled fixture.
+  - Both verbs take it through `fixtureScratchHome(project, bundled, { env })` from `@omega.js/devkit/test/scratch-home`, which requires `temp-home` when the project is the verb's bundled fixture and names that home on the verb's own `env`.
 - A consumer's `omega test` keeps the real home, so a backend framework suite that loads a temp brand passes `record: false` to `loadConfig`.
-  - A suite whose load cannot pass it (a load through a source path or a spawned verb) takes the part-of-a-run form instead: `takeScratchHome()` from `@omega.js/devkit/test/scratch-home` points `OMEGA_HOME` at a temp dir for the suite's own length, and the function it answers, called when the suite ends, pass or fail, puts the earlier value back and removes the dir.
+  - A suite whose load cannot pass it (a load through a source path or a spawned verb) hands that code an env naming a home of its own, `ownEnv({ OMEGA_HOME: mkTmp('my-home-') })`, or requires `temp-home` when one home serves the whole file.
 
-**A case that reads a verb log runs the verb inside `withoutCI(fn)` from `@omega.js/devkit/test/without-ci`** ([#1101](https://github.com/Omega-JS-Stack/omega/issues/1101)). The tee declines under `CI`/`GITHUB_ACTIONS` ([logging.md](logging.md)), so the case lifts both for the call and puts them back after it (a returned promise first settles), and it proves the tee on a runner instead of skipping there. A case that sets `CI` on purpose keeps it.
+- **A case that reads a verb log hands the verb `ownEnv(CI_FLAGS)`**, the list from `@omega.js/devkit/ci` ([#1101](https://github.com/Omega-JS-Stack/omega/issues/1101)).
+  - The tee declines under `CI`/`GITHUB_ACTIONS` ([logging.md](logging.md)). The copy holds neither name, so the case proves the tee on a runner instead of skipping there.
+  - A case that sets `CI` on purpose keeps it.
 
 - **Each case owns what it changes.** A case that changes a thing gets its own copy of it, so nothing needs restoring when it ends:
   - its own temp folder (the door's `mkTmp` and `writeTree`) and its own staged target or brand;
-  - its own document: a client case builds one with `makeDocument()` from `packages/client/test/lib/setup.js` and hands it to the code under test (`new Omega(doc)`, `new Verts(omega, doc)`, `createFeedPoller({ doc })`), never changing the shared one;
-  - its own env object, passed to a reader that takes one (`e2eSkipReason(env)`), never a `process.env` edit;
+  - its own page: `casePage` opens one per case, in a browser context with its own storage and cookies, closed when the case ends ([a page case](#a-page-case));
+  - its own accounts and documents: ids no other case uses, and a shared collection is read by those ids, never counted whole. A case that must hold a whole collection takes a Firebase project of its own on the emulator;
+  - its own env object, handed to the code as `env`, never a `process.env` edit ([a test's environment](#a-tests-environment));
   - its own exit code: a CLI command returns its code, devkit's router answers it from `Main.process()`, and only the bin entry (`exitWith` in `@omega.js/devkit/omega-bin`) sets `process.exitCode`, so a case asserts the returned code and touches `process.exitCode` nowhere.
 - **Saving and restoring shared state is the fallback**, only where no own copy can exist, with one comment at the site saying why.
-- **For env, that fallback is `applyEnv`/`withEnv`, until each env reader takes an env argument.** A case that sets or clears env vars for its whole body registers `t.after(applyEnv(vars))` (`undefined` clears a name, a list of names clears each), which puts each back when the case ends, pass or fail; a local copy of it is a defect.
-  - `withEnv(vars, fn)` takes the same `vars` and wraps one body, putting each back once it settles.
-  - Each `applyEnv` call is one layer per name, undone in any order: a name ends at its value from before the first layer.
-  - A suite on the kit's runner takes both from the door, `@omega.js/devkit/test`.
-- **A case that swaps the whole environment sets it with `replaceEnv(env)` from `@omega.js/devkit/test/replace-env`**, and puts it back the same way with the copy it saved.
-  - It never reassigns `process.env`: on Node 24.23 a reassigned one does not reach the children a later case spawns.
 
 **A fixture certificate with an explicit validity window (an expired one, or one ending on a chosen day) is minted by `mintCert({ keyPath, certPath, days, subject, outform })` from `@omega.js/devkit/test/mint-cert`** ([#1102](https://github.com/Omega-JS-Stack/omega/issues/1102)), never by `req -x509 -not_before`/`-not_after` (OpenSSL 3.4 and later only). It signs through `openssl ca -selfsign` with a throwaway config and database, which every openssl a test meets accepts (the runner's 3.0, a Mac's LibreSSL); a negative `days` is already expired, a missing key file is generated first, and the file is DER unless `outform: 'PEM'`.
 
@@ -173,6 +202,55 @@ So the watcher suites live in `packages/web/test/commands/dev/watch/` and run in
 **The boot's port handling stopped paying for that stall, and says up front when it cannot work** ([#332](https://github.com/Omega-JS-Stack/omega/issues/332)). Both emulator sweeps (the pre-boot reaper and the post-shutdown orphan sweep) now bind-probe a port before asking lsof who holds it: a free port has no holder to name, so a normal boot shells out zero times instead of once per port. `omega test`'s "is an emulator already up" check is the same in-process probe. And every boot runs a PREFLIGHT before spawning firebase: after the allocator has bumped around whatever it can, any port the child still has to bind and somebody else holds fails the run immediately with a report naming each port and the dev stack to stop, rather than a stack that never comes up and a burned ready timeout. Every self-booting lane inherits it, because they all boot through the same `omega emulator` path, and the one bump-and-retry for a port taken mid-boot is proved on that path against the real firebase-tools child, on a throwaway project off the classic ports (`packages/backend/test/commands/emulator/port-retry.test.js`).
 
 **Publish rehearsal: `npm run release:check`** (scripts/release-check.js): packs every publishable (real prepare + vendoring), scratch-installs each tarball with local-tarball overrides for the published @omega.js runtime deps, `require.resolve`s it, and scans the installed tree for raw private @omega.js references, then checks the family's one version. It is the one pack smoke, run in root `npm test` by `scripts/release-check.serial.test.js` through the script's exported `releaseCheck`, and the mechanical gate for the publish-proving checkpoint. `--only=web,manager` iterates a subset; `--keep` preserves the scratch dir.
+
+## A test's environment
+
+- **A test hands the code it tests an env object of its own**, through the one option named `env`, which defaults to `process.env` ([config.md § The `env` option](config.md#the-env-option)).
+  - Nothing changes `process.env` and puts it back unless only the process can hold the value.
+  - The helpers come from the door, `@omega.js/devkit/test`, each described in [devkit/index.md](../devkit/index.md#test-modules-srctest).
+- **The value differs by case: `ownEnv(vars)`**, a copy of `process.env` with `vars` applied. `undefined`, or a list of names, removes a name.
+  - `loadConfig(dir, target, { env: ownEnv({ OMEGA_HOME: mkTmp('home-'), CI: undefined }) })`.
+  - A list of names cleared and others set over them is `{ ...ownEnv(NAMES), KEY: 'x' }`.
+  - Every call of one run gets the same object: a key one step writes there is read by the next.
+  - Never `env: {}` to code that loads a brand or starts a program: with no `OMEGA_HOME` it uses the real home, and with no `PATH` it finds no program.
+- **Every case of the file shares the value: `applyEnv(vars)` once, at the top of the file**, before any case, its answer unused.
+  - The runner starts each suite file in its own process, so that process is the file's own copy and nothing puts it back.
+  - A value that exists only once a step has run (an emulator's port) is set the same way at that step, once.
+  - An `inApp` call starts its own app, so a value set inside one is that app's alone.
+- **The fallback changes `process.env` and puts it back**, with one comment at the site saying why. It is allowed only where no `env` reaches the reader:
+  - a library nobody here owns reads the process (`firebase-admin`, Google's auth library), or the value belongs to the whole process (`TZ`);
+  - the answer is about the process itself, such as desktop's `isTestRun()`, which takes no `env` so no test can switch its guard off;
+  - a door takes its value from the process alone, such as `inApp`, which reads the run's facts there;
+  - a module reads the env as it loads, or gulp calls it with a callback alone. Desktop and extension each make their `inProject` from `@omega.js/devkit/test/in-project` for that, which swaps the folder, the module cache and the env together.
+- **The fallback's forms**: `withEnv(vars, fn)` for one body, `t.after(applyEnv(vars))` for a whole case, and `replaceEnv(env)` from `@omega.js/devkit/test/replace-env` where the process must hold exactly one set, put back with the copy saved before it.
+- **No assert compares or prints an env object**: its failure would print the shell's secrets. It compares the keys the case means, or a yes or no.
+  - That a run left the process alone is `assert.deepStrictEqual(changedEnvNames(before), [])`, with `before` the copy `{ ...process.env }` taken ahead of it: names alone, never a value.
+
+## A page case
+
+- **A web or client unit case that touches the browser runs its module in a real Chrome page of its own**, through `casePage` from the door (`@omega.js/web/test`, client's `test/lib/door.js`), and checks in Node. No suite builds a `window`, a `document` or an element:
+
+```js
+const { load, call, requests } = await casePage({
+  url: 'https://brand.test/payment/checkout',
+  cookies: { _ttp: 'TTP-COOKIE' },
+  routes: { 'POST /omega/payments/intent': { json: { url: 'https://provider.test/checkout/abc' } } },
+});
+await load({ api: API_ENTRY });
+await call(async ({ api, omega }, config) => {
+  await omega.initialize(config);
+  await api.createPaymentIntent({ state: { product: { id: 'premium' } }, provider: 'stripe', formData: {} });
+}, { ...PAGE_CONFIG, environment: 'production' });
+assert.deepStrictEqual(requests('POST /omega/payments/intent')[0].body.attribution, { cookies: { ttp: 'TTP-COOKIE' } });
+```
+
+- **`casePage`** also takes `html`, `timeZone`, `media` and `permissions`. Its page closes when the case ends, and where no Chrome is installed the case skips. An `http://` address has no `crypto.subtle`.
+- **`load({ name: file }, { stubs })`** runs once per page, after any setup the modules read as they load. **`call(fn, ...args)`** hands `fn` those modules and the real `omega`. `fn` sees nothing of Node's, and arguments and answer are plain JSON; a helper many cases share goes in a page module under `test/lib/page/`.
+- **A route** is `'[METHOD ]/path'` or a full address, answered with `{ status, json | body, headers }`, `{ abort: true }` (a dead network, or a page sent elsewhere that stays) or a function in Node. Tracking and error services are recorded and answered 204. Any other request fails the case, and so does an error outside a call or an unanswered `confirm`.
+  - A popup, another site's frame and a service worker are heard as the page is. A suite answers its own page's questions with `page.on('dialog', ...)`; a popup's is always dismissed and fails the case.
+- **A wait of minutes** is `clock.pause()`, then the `call` unawaited, then `clock.advance(ms)`. `page` is puppeteer's own, for real clicks and keys.
+  - A case about animation frames runs on the real clock, with `t.waitFor` around a `call`. One frame can still run during a `clock.advance`, so no case counts on frames standing still.
+  - Wait for `omega.auth.settled` before pausing when the page signs in: a `call` that waits on a page timer never returns while the clock stands.
 
 ## The brand-shape corpus (cp197)
 

@@ -10,15 +10,18 @@
  * the dry-run zero-mutation guarantee on a fully drifted account.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, withEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, ownEnv, applyEnv, changedEnvNames, captureConsole } = require('@omega.js/devkit/test');
+const { parseEnv } = require('node:util');
 
+const { generatedEnvKeys } = require('@omega.js/config');
 const { OPERATIONS, DEFAULTS } = require('../../src/config.js');
 const service = require('../../src/services/payment/index.js');
+const workspaceEnvKeys = require('../../src/services/workspace/ensure/env-keys.js');
 const { openTtyPrompt } = require('../lib/interactive.js');
 const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 
 // Tests must never see real credentials from the shell environment
-after(applyEnv({ STRIPE_SECRET_KEY: undefined, PAYPAL_CLIENT_SECRET: undefined, CHARGEBEE_API_KEY: undefined, OMEGA_WEBHOOK_KEY: undefined }));
+applyEnv({ STRIPE_SECRET_KEY: undefined, PAYPAL_CLIENT_SECRET: undefined, CHARGEBEE_API_KEY: undefined, COINBASE_COMMERCE_API_KEY: undefined, OMEGA_WEBHOOK_KEY: undefined });
 
 const BRAND_ID = 'fixture-brand';
 const DOMAIN = 'fixture-brand.test';
@@ -278,10 +281,8 @@ function withConfirmed(config, confirmed) {
   };
 }
 
-// The webhook key, set or cleared, is put back when the case <t> ends.
-function runService(t, rawConfig, { stripe = null, paypal = null, chargebee = null, options = {}, confirmed = false, webhookKey = true, brandRoot } = {}) {
-  t.after(applyEnv({ OMEGA_WEBHOOK_KEY: webhookKey ? WEBHOOK_KEY : undefined }));
-
+// Each run has an env of its own that holds the webhook key, unless `options` names one.
+function runService(rawConfig, { stripe = null, paypal = null, chargebee = null, options = {}, confirmed = false, brandRoot } = {}) {
   const config = withConfirmed(rawConfig, confirmed);
 
   return service.run({
@@ -291,7 +292,7 @@ function runService(t, rawConfig, { stripe = null, paypal = null, chargebee = nu
     brand: { id: BRAND_ID, config, enabledTargets: Object.keys(config.targets || {}), targets: [] },
     targets: [],
     operations: OPERATIONS.payment,
-    options,
+    options: { env: ownEnv({ OMEGA_WEBHOOK_KEY: WEBHOOK_KEY }), ...options },
     stripeApi: stripe,
     paypalApi: paypal,
     chargebeeApi: chargebee,
@@ -324,10 +325,10 @@ function providerFlowContext(brandRoot) {
   return {
     brandId: 'fixture-brand',
     brandRoot,
-    options: {},
+    options: { env: ownEnv(['STRIPE_SECRET_KEY']) },
     brandConfig: {
       brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
-      payment: { providers: { stripe: { updateAccountInfo: true } } },
+      payment: { providers: { stripe:{ updateAccountInfo: true } } },
       // A payment secret is the backend's: a brand with no backend is never asked for one
       targets: { backend: { type: 'backend' } },
     },
@@ -351,10 +352,10 @@ function coinbaseFlowContext(brandRoot) {
   return {
     brandId: 'fixture-brand',
     brandRoot,
-    options: {},
+    options: { env: ownEnv(['COINBASE_COMMERCE_API_KEY']) },
     brandConfig: {
       brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
-      payment: { providers: { coinbase: { enabled: true } } }, targets: { backend: { type: 'backend' } },
+      payment: { providers: { coinbase:{ enabled: true } } }, targets: { backend: { type: 'backend' } },
     },
   };
 }
@@ -378,67 +379,67 @@ describe('payment', () => {
   });
 
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
-  test('payment: payment.enabled = false skips the service', async (t) => {
-    const result = await runService(t, brandConfig({ payment: { enabled: false } }), { stripe: fakeStripe() });
+  test('payment: payment.enabled = false skips the service', async () => {
+    const result = await runService(brandConfig({ payment: { enabled: false } }), { stripe: fakeStripe() });
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /payment\.enabled/);
   });
 
-  test('payment: skips without brand.url', async (t) => {
-    const result = await runService(t, brandConfig({ url: '' }), { stripe: fakeStripe() });
+  test('payment: skips without brand.url', async () => {
+    const result = await runService(brandConfig({ url: '' }), { stripe: fakeStripe() });
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /brand\.url/);
   });
 
-  test('payment: skips when no product has prices (free/archived only)', async (t) => {
+  test('payment: skips when no product has prices (free/archived only)', async () => {
     const products = [
       { id: 'free', name: 'Free', type: 'subscription' },
       { id: 'old', name: 'Old', type: 'subscription', archived: true, prices: { monthly: 3 } },
     ];
-    const result = await runService(t, brandConfig({ products }), { stripe: fakeStripe() });
+    const result = await runService(brandConfig({ products }), { stripe: fakeStripe() });
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /no paid products/);
   });
 
-  test('payment: skips without any provider credentials, naming all three', async (t) => {
-    const result = await runService(t, brandConfig()); // no injected apis, env scrubbed
+  test('payment: skips without any provider credentials, naming all three', async () => {
+    const result = await runService(brandConfig()); // no injected apis, env scrubbed
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /STRIPE_SECRET_KEY/);
     assert.match(result.reason, /PAYPAL_CLIENT_SECRET/);
     assert.match(result.reason, /CHARGEBEE_API_KEY/);
   });
 
-  test('payment: --provider filter narrows to that provider and ignores the others’ clients', async (t) => {
+  test('payment: --provider filter narrows to that provider and ignores the others’ clients', async () => {
     const stripe = fakeStripe();
     const paypal = fakePaypal(paypalConverged());
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
-    const result = await runService(t, config, { stripe, paypal, options: { provider: 'paypal' } });
+    const result = await runService(config, { stripe, paypal, options: { provider: 'paypal' } });
 
     assert.strictEqual(result.status, 'success');
     assert.strictEqual(stripe.calls.length, 0); // filtered out — never touched, not even getAccount
     assert.ok(paypal.calls.length > 0);
   });
 
-  test('payment: unknown --provider skips with guidance', async (t) => {
-    const result = await runService(t, brandConfig(), { stripe: fakeStripe(), options: { provider: 'venmo' } });
+  test('payment: unknown --provider skips with guidance', async () => {
+    const result = await runService(brandConfig(), { stripe: fakeStripe(), options: { provider: 'venmo' } });
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /unknown --provider "venmo"/);
   });
 
-  test('payment: --provider=coinbase asks for the key and then says it reconciles nothing', async (t) => {
+  test('payment: --provider=coinbase asks for the key and then says it reconciles nothing', async () => {
     // Coinbase Commerce is a real provider with ZERO operations: no catalog, no
     // webhook API. Narrowing a run to it must not answer the sibling sentence
     // ("not configured"), which would read as a setup failure on a brand that is
     // configured perfectly well. Non-interactive here, so no gate opens.
-    const result = await runService(t, brandConfig(), { stripe: fakeStripe(), options: { provider: 'coinbase' } });
+    const result = await runService(brandConfig(), { stripe: fakeStripe(), options: { provider: 'coinbase' } });
 
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /coinbase has nothing to reconcile/);
     assert.doesNotMatch(result.reason, /not configured/, 'a configured brand is never told it is unconfigured');
   });
 
-  test('payment: providers.stripe = false disables Stripe even with credentials present', async (t) => {
+  test('payment: providers.stripe = false disables Stripe even with credentials present', async () => {
     const stripe = fakeStripe();
     const paypal = fakePaypal(paypalConverged());
     const config = brandConfig({
@@ -446,7 +447,7 @@ describe('payment', () => {
       payment: { providers: { stripe: false, chargebee: false } },
     });
 
-    const result = await runService(t, config, { stripe, paypal });
+    const result = await runService(config, { stripe, paypal });
 
     assert.strictEqual(result.status, 'success');
     assert.strictEqual(stripe.calls.length, 0);
@@ -454,13 +455,13 @@ describe('payment', () => {
   });
 
   // ─── The flagship: converged account = zero mutations ────────────────────────
-  test('payment: fully converged across all three providers — reads only, zero mutations', async (t) => {
+  test('payment: fully converged across all three providers — reads only, zero mutations', async () => {
     const stripe = fakeStripe(stripeConverged());
     const paypal = fakePaypal(paypalConverged());
     const chargebee = fakeChargebee(chargebeeConverged());
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
-    const result = await runService(t, config, {
+    const result = await runService(config, {
       stripe, paypal, chargebee,
       confirmed: true,
     });
@@ -481,11 +482,11 @@ describe('payment', () => {
   });
 
   // ─── Stripe ──────────────────────────────────────────────────────────────────
-  test('stripe-radar: warned with rules + account deep-link until confirmed', async (t) => {
+  test('stripe-radar: warned with rules + account deep-link until confirmed', async () => {
     const stripe = fakeStripe(stripeConverged());
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
-    const result = await runService(t, config, { stripe, confirmed: 'disputes' });
+    const result = await runService(config, { stripe, confirmed: 'disputes' });
 
     assert.strictEqual(result.status, 'warned');
     assert.strictEqual(result.output.stripeRadar.rules, 9);
@@ -493,11 +494,11 @@ describe('payment', () => {
     assert.deepStrictEqual(stripe.mutations(), []);
   });
 
-  test('stripe-disputes: warned with settings deep-link until confirmed', async (t) => {
+  test('stripe-disputes: warned with settings deep-link until confirmed', async () => {
     const stripe = fakeStripe(stripeConverged());
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
-    const result = await runService(t, config, { stripe, confirmed: 'radar' });
+    const result = await runService(config, { stripe, confirmed: 'radar' });
 
     assert.strictEqual(result.status, 'warned');
     assert.strictEqual(result.output.stripeDisputes.disputesUrl, 'https://dashboard.stripe.com/acct_1/settings/disputes');
@@ -518,7 +519,7 @@ describe('payment', () => {
     const brandRoot = makeBrandRoot(writebackSource(config));
 
     try {
-      const run = runService(t, config, { stripe, brandRoot });
+      const run = runService(config, { stripe, brandRoot });
       await tty.answer('Press Enter to open the Stripe Radar rules page', '\r');
       await tty.answer('Radar rules added in the Dashboard?', 'y\r');
       await tty.answer('Press Enter to open the Stripe dispute settings', '\r');
@@ -551,7 +552,7 @@ describe('payment', () => {
     const brandRoot = makeBrandRoot(writebackSource(config));
 
     try {
-      const run = runService(t, config, { stripe, confirmed: 'disputes', brandRoot });
+      const run = runService(config, { stripe, confirmed: 'disputes', brandRoot });
       await tty.answer('Press Enter to open the Stripe Radar rules page', '\r');
       await tty.answer('Radar rules added in the Dashboard?', 'n\r');
       const result = await run;
@@ -563,7 +564,7 @@ describe('payment', () => {
     }
   });
 
-  test('stripe-radar: dry-run never prompts, even with a TTY', async (t) => {
+  test('stripe-radar: dry-run never prompts, even with a TTY', async () => {
     const stripe = fakeStripe(stripeConverged());
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
     const tty = openTtyPrompt();
@@ -571,7 +572,7 @@ describe('payment', () => {
 
     try {
       // No tty.answer — if the handler wrongly prompted, this would time out
-      const result = await runService(t, config, {
+      const result = await runService(config, {
         stripe, confirmed: 'disputes', options: { dryRun: true }, brandRoot,
       });
 
@@ -582,7 +583,7 @@ describe('payment', () => {
     }
   });
 
-  test('stripe-account: business profile drift → minimal update payload', async (t) => {
+  test('stripe-account: business profile drift → minimal update payload', async () => {
     const responses = stripeConverged();
     responses.getAccount = {
       id: 'acct_1',
@@ -592,14 +593,14 @@ describe('payment', () => {
     const stripe = fakeStripe(responses);
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
-    await runService(t, config, { stripe, confirmed: true });
+    await runService(config, { stripe, confirmed: true });
 
     assert.deepStrictEqual(stripe.callsTo('updateAccount').map((c) => c.args), [
       ['acct_1', { business_profile: { name: BRAND_NAME } }],
     ]);
   });
 
-  test('stripe-products: missing everywhere → exact create payloads + prices + config writeback', async (t) => {
+  test('stripe-products: missing everywhere → exact create payloads + prices + config writeback', async () => {
     const products = [
       { id: 'plus', name: 'Plus', type: 'subscription', trial: { days: 14 }, prices: { monthly: 10, annually: 100 } },
     ];
@@ -612,7 +613,7 @@ describe('payment', () => {
 
     const config = brandConfig({ products });
     const brandRoot = makeBrandRoot(writebackSource(config));
-    const result = await runService(t, config, {
+    const result = await runService(config, {
       stripe, confirmed: true, brandRoot,
     });
 
@@ -633,7 +634,7 @@ describe('payment', () => {
     assert.ok(written.includes('// Payment fixture — comments must survive product-id writeback'));
   });
 
-  test('stripe-products: an unconfigured id self-heals by metadata match — no create', async (t) => {
+  test('stripe-products: an unconfigured id self-heals by metadata match — no create', async () => {
     const products = [
       { id: 'plus', name: 'Plus', type: 'subscription', trial: { days: 14 }, prices: { monthly: 10, annually: 100 } },
     ];
@@ -643,14 +644,14 @@ describe('payment', () => {
 
     const config = brandConfig({ products });
     const brandRoot = makeBrandRoot(writebackSource(config));
-    await runService(t, config, { stripe, confirmed: true, brandRoot });
+    await runService(config, { stripe, confirmed: true, brandRoot });
 
     assert.strictEqual(stripe.callsTo('createProduct').length, 0);
     assert.strictEqual(stripe.callsTo('getProduct').length, 0); // list objects are full — no refetch
     assert.ok(readConfigSource(brandRoot).includes(`{ id: 'plus', stripe: { productId: "prod_plus" } }, // Plus`));
   });
 
-  test('stripe-products: a self-healed id is also written back into omega.json5', async (t) => {
+  test('stripe-products: a self-healed id is also written back into omega.json5', async () => {
     const products = [
       { id: 'plus', name: 'Plus', type: 'subscription', trial: { days: 14 }, prices: { monthly: 10, annually: 100 } },
     ];
@@ -659,14 +660,14 @@ describe('payment', () => {
     const config = brandConfig({ products });
     const brandRoot = makeBrandRoot(writebackSource(config));
 
-    await runService(t, config, {
+    await runService(config, {
       stripe: fakeStripe(responses), confirmed: true, brandRoot,
     });
 
     assert.ok(readConfigSource(brandRoot).includes(`{ id: 'plus', stripe: { productId: "prod_plus" } }, // Plus`));
   });
 
-  test('stripe-products: price drift → stale actives archived, correct price created', async (t) => {
+  test('stripe-products: price drift → stale actives archived, correct price created', async () => {
     const responses = stripeConverged();
     responses.listPricesForProduct = (id) => (id === 'prod_plus'
       ? [
@@ -679,27 +680,27 @@ describe('payment', () => {
     const stripe = fakeStripe(responses);
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
-    await runService(t, config, { stripe, confirmed: true });
+    await runService(config, { stripe, confirmed: true });
 
     assert.deepStrictEqual(stripe.callsTo('archivePrice').map((c) => c.args), [['price_m_old']]);
     assert.deepStrictEqual(stripe.callsTo('createRecurringPrice').map((c) => c.args), [['prod_plus', 10, 'monthly']]);
   });
 
-  test('stripe-webhook: missing → created with exact URL + events', async (t) => {
+  test('stripe-webhook: missing → created with exact URL + events', async () => {
     const responses = stripeConverged();
     responses.listWebhookEndpoints = { data: [{ id: 'we_other', url: 'https://elsewhere.test/hook', status: 'enabled', enabled_events: ['charge.succeeded'] }] };
     responses.createWebhookEndpoint = { id: 'we_new' };
     const stripe = fakeStripe(responses);
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
-    await runService(t, config, { stripe, confirmed: true });
+    await runService(config, { stripe, confirmed: true });
 
     assert.deepStrictEqual(stripe.callsTo('createWebhookEndpoint').map((c) => c.args), [
       [STRIPE_WEBHOOK_URL, STRIPE_EVENTS],
     ]);
   });
 
-  test('stripe-webhook: a brand on a default Pages host points the webhook at its Cloud Functions address', async (t) => {
+  test('stripe-webhook: a brand on a default Pages host points the webhook at its Cloud Functions address', async () => {
     const responses = stripeConverged();
     responses.getAccount = { id: 'acct_1', business_profile: { name: BRAND_NAME, url: PAGES_URL, support_email: CONTACT_EMAIL, support_url: PAGES_URL } };
     responses.updateProduct = (id) => ({ id });
@@ -708,14 +709,14 @@ describe('payment', () => {
     const stripe = fakeStripe(responses);
     const config = brandConfig({ url: PAGES_URL, products: makeProducts({ ids: CONVERGED_IDS }), firebase: { config: { projectId: 'dreamr-app' } } });
 
-    await runService(t, config, { stripe, confirmed: true });
+    await runService(config, { stripe, confirmed: true });
 
     assert.deepStrictEqual(stripe.callsTo('createWebhookEndpoint').map((c) => c.args[0]), [
       `https://us-central1-dreamr-app.cloudfunctions.net/omega_api/omega/payments/webhook?provider=stripe&key=${WEBHOOK_KEY}`,
     ]);
   });
 
-  test('stripe-account: a Pages brand with no contact email skips the profile, never inventing support@<pages host>', async (t) => {
+  test('stripe-account: a Pages brand with no contact email skips the profile, never inventing support@<pages host>', async () => {
     const responses = stripeConverged();
     responses.getAccount = { id: 'acct_1', business_profile: { name: BRAND_NAME, url: PAGES_URL, support_email: null, support_url: PAGES_URL } };
     responses.updateAccount = { id: 'acct_1' };
@@ -726,13 +727,13 @@ describe('payment', () => {
     const config = brandConfig({ url: PAGES_URL, products: makeProducts({ ids: CONVERGED_IDS }), firebase: { config: { projectId: 'dreamr-app' } } });
     delete config.brand.contact;
 
-    const result = await runService(t, config, { stripe, confirmed: true });
+    const result = await runService(config, { stripe, confirmed: true });
 
     assert.deepStrictEqual(stripe.callsTo('updateAccount'), []);
     assert.strictEqual(result.output.stripeAccount.reason, 'brand.url is the hosting provider\'s default address (dreamr-design.github.io): no domain to manage');
   });
 
-  test('stripe-webhook: event drift → single enabled_events update', async (t) => {
+  test('stripe-webhook: event drift → single enabled_events update', async () => {
     const responses = stripeConverged();
     responses.listWebhookEndpoints = {
       data: [{ id: 'we_1', url: STRIPE_WEBHOOK_URL, status: 'enabled', enabled_events: STRIPE_EVENTS.slice(0, 5).concat(['obsolete.event']) }],
@@ -741,14 +742,14 @@ describe('payment', () => {
     const stripe = fakeStripe(responses);
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
-    await runService(t, config, { stripe, confirmed: true });
+    await runService(config, { stripe, confirmed: true });
 
     assert.deepStrictEqual(stripe.callsTo('updateWebhookEndpoint').map((c) => c.args), [
       ['we_1', { enabled_events: STRIPE_EVENTS }],
     ]);
   });
 
-  test('stripe-webhook: disabled endpoint → re-enabled (events already converged)', async (t) => {
+  test('stripe-webhook: disabled endpoint → re-enabled (events already converged)', async () => {
     const responses = stripeConverged();
     responses.listWebhookEndpoints = {
       data: [{ id: 'we_1', url: STRIPE_WEBHOOK_URL, status: 'disabled', enabled_events: [...STRIPE_EVENTS] }],
@@ -757,7 +758,7 @@ describe('payment', () => {
     const stripe = fakeStripe(responses);
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
-    await runService(t, config, { stripe, confirmed: true });
+    await runService(config, { stripe, confirmed: true });
 
     assert.deepStrictEqual(stripe.callsTo('updateWebhookEndpoint').map((c) => c.args), [
       ['we_1', { disabled: false }],
@@ -778,7 +779,7 @@ describe('payment', () => {
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
     const lines = captureConsole(t);
-    await runService(t, config, { stripe, confirmed: true });
+    await runService(config, { stripe, confirmed: true });
 
     assert.deepStrictEqual(stripe.callsTo('deleteWebhookEndpoint').map((c) => c.args), [['we_legacy']]);
     assert.deepStrictEqual(stripe.callsTo('updateWebhookEndpoint'), []);
@@ -791,17 +792,17 @@ describe('payment', () => {
     assert.ok(!lines.some((line) => line.includes(WEBHOOK_KEY)));
   });
 
-  test('stripe-webhook: converged host → a second run still makes no webhook calls', async (t) => {
+  test('stripe-webhook: converged host → a second run still makes no webhook calls', async () => {
     const stripe = fakeStripe(stripeConverged());
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
-    await runService(t, config, { stripe, confirmed: true });
-    await runService(t, config, { stripe, confirmed: true });
+    await runService(config, { stripe, confirmed: true });
+    await runService(config, { stripe, confirmed: true });
 
     assert.deepStrictEqual(stripe.mutations(), []);
   });
 
-  test('stripe-webhook: dry run on a legacy twin reads only', async (t) => {
+  test('stripe-webhook: dry run on a legacy twin reads only', async () => {
     const responses = stripeConverged();
     responses.listWebhookEndpoints = {
       data: [
@@ -812,25 +813,23 @@ describe('payment', () => {
     const stripe = fakeStripe(responses);
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
-    await runService(t, config, { stripe, options: { dryRun: true }, confirmed: true });
+    await runService(config, { stripe, options: { dryRun: true }, confirmed: true });
 
     assert.deepStrictEqual(stripe.mutations(), []);
   });
 
-  test('payment: a missing OMEGA_WEBHOOK_KEY is MINTED in place — the webhook is managed, never skipped', async (t) => {
+  test('payment: a missing OMEGA_WEBHOOK_KEY is MINTED in place — the webhook is managed, never skipped', async () => {
     const responses = stripeConverged();
     responses.listWebhookEndpoints = { data: [] };
     responses.createWebhookEndpoint = { id: 'we_new' };
     const stripe = fakeStripe(responses);
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
+    const env = ownEnv(['OMEGA_WEBHOOK_KEY']);
 
-    await runService(t, config, {
-      stripe, webhookKey: false,
-      confirmed: true,
-    });
+    await runService(config, { stripe, confirmed: true, options: { env } });
 
     // OMEGA mints its own key, so the run never steps aside for it
-    const minted = process.env.OMEGA_WEBHOOK_KEY;
+    const minted = env.OMEGA_WEBHOOK_KEY;
     assert.match(minted, /^[A-Za-z0-9_-]{43}$/);
     // ...and the freshly minted key is what the webhook URL is built from
     assert.deepStrictEqual(stripe.callsTo('createWebhookEndpoint').map((c) => c.args), [
@@ -838,11 +837,33 @@ describe('payment', () => {
     ]);
   });
 
-  test('payment: firebase.shared brand → webhook operations skip without touching the API', async (t) => {
+  test('payment: a key another service minted is in the run\'s env and the brand .env, never in process.env, and this one uses it', async () => {
+    const responses = stripeConverged();
+    responses.listWebhookEndpoints = { data: [] };
+    responses.createWebhookEndpoint = { id: 'we_new' };
+    const stripe = fakeStripe(responses);
+    const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
+    const brandRoot = makeBrandRoot(writebackSource(config));
+    const env = ownEnv(Object.keys(generatedEnvKeys()));
+    const before = { ...process.env };
+
+    await workspaceEnvKeys({ brandRoot, options: { env } });
+    const minted = env.OMEGA_WEBHOOK_KEY;
+    await runService(config, { stripe, confirmed: true, brandRoot, options: { env } });
+
+    assert.match(minted, /^[A-Za-z0-9_-]{43}$/);
+    assert.strictEqual(parseEnv(readFileSync(joinPath(brandRoot, '.env'), 'utf8')).OMEGA_WEBHOOK_KEY, minted);
+    assert.deepStrictEqual(stripe.callsTo('createWebhookEndpoint').map((c) => c.args), [
+      [`https://api.${DOMAIN}/omega/payments/webhook?provider=stripe&key=${minted}`, STRIPE_EVENTS],
+    ]);
+    assert.deepStrictEqual(changedEnvNames(before), []);
+  });
+
+  test('payment: firebase.shared brand → webhook operations skip without touching the API', async () => {
     const stripe = fakeStripe(stripeConverged());
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }), firebase: { shared: true } });
 
-    const result = await runService(t, config, {
+    const result = await runService(config, {
       stripe, confirmed: true,
     });
 
@@ -852,17 +873,17 @@ describe('payment', () => {
   });
 
   // ─── PayPal ──────────────────────────────────────────────────────────────────
-  test('paypal-account: reports environment + app ID', async (t) => {
+  test('paypal-account: reports environment + app ID', async () => {
     const paypal = fakePaypal(paypalConverged());
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
-    const result = await runService(t, config, { paypal, options: { provider: 'paypal' } });
+    const result = await runService(config, { paypal, options: { provider: 'paypal' } });
 
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(result.output.paypalAccount, { authenticated: true, environment: 'live', appId: 'APP-1' });
   });
 
-  test('paypal-account: auth failure → warned, then the webhook operation fails the service', async (t) => {
+  test('paypal-account: auth failure → warned, then the webhook operation fails the service', async () => {
     const responses = paypalConverged();
     responses.getAccessToken = () => {
       throw new Error('PayPal auth failed on both live and sandbox — check paypal.clientId and PAYPAL_CLIENT_SECRET');
@@ -871,14 +892,14 @@ describe('payment', () => {
     const paypal = fakePaypal(responses);
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
-    const result = await runService(t, config, { paypal, options: { provider: 'paypal' } });
+    const result = await runService(config, { paypal, options: { provider: 'paypal' } });
 
     assert.strictEqual(result.status, 'error');
     assert.strictEqual(result.output.paypalAccount.authenticated, false);
     assert.deepStrictEqual(paypal.mutations(), []);
   });
 
-  test('paypal-products: missing everywhere → exact product + plan create payloads + config writeback', async (t) => {
+  test('paypal-products: missing everywhere → exact product + plan create payloads + config writeback', async () => {
     const products = [
       { id: 'plus', name: 'Plus', type: 'subscription', trial: { days: 14 }, prices: { monthly: 10, annually: 100 } },
     ];
@@ -891,7 +912,7 @@ describe('payment', () => {
 
     const config = brandConfig({ products });
     const brandRoot = makeBrandRoot(writebackSource(config));
-    const result = await runService(t, config, { paypal, options: { provider: 'paypal' }, brandRoot });
+    const result = await runService(config, { paypal, options: { provider: 'paypal' }, brandRoot });
 
     assert.deepStrictEqual(paypal.callsTo('createProduct').map((c) => c.args), [[{
       name: `${BRAND_NAME} - Plus`,
@@ -909,7 +930,7 @@ describe('payment', () => {
     assert.ok(readConfigSource(brandRoot).includes(`{ id: 'plus', paypal: { productId: "PROD-NEW" } }, // Plus`));
   });
 
-  test('paypal-products: an unconfigured id self-heals by exact name match — no create', async (t) => {
+  test('paypal-products: an unconfigured id self-heals by exact name match — no create', async () => {
     const products = [
       { id: 'plus', name: 'Plus', type: 'subscription', trial: { days: 14 }, prices: { monthly: 10, annually: 100 } },
     ];
@@ -919,14 +940,14 @@ describe('payment', () => {
 
     const config = brandConfig({ products });
     const brandRoot = makeBrandRoot(writebackSource(config));
-    const result = await runService(t, config, { paypal, options: { provider: 'paypal' }, brandRoot });
+    const result = await runService(config, { paypal, options: { provider: 'paypal' }, brandRoot });
 
     assert.strictEqual(paypal.callsTo('createProduct').length, 0);
     assert.strictEqual(paypal.callsTo('getProduct').length, 1); // list is summarized — full fetch before diffing
     assert.ok(readConfigSource(brandRoot).includes(`{ id: 'plus', paypal: { productId: "PROD-PLUS" } }, // Plus`));
   });
 
-  test('paypal-products: plan drift → stale + duplicate deactivated, correct plan created', async (t) => {
+  test('paypal-products: plan drift → stale + duplicate deactivated, correct plan created', async () => {
     const responses = paypalConverged();
     responses.listPlansForProduct = (id) => (id === 'PROD-PLUS'
       ? [
@@ -942,7 +963,7 @@ describe('payment', () => {
     const paypal = fakePaypal(responses);
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
-    await runService(t, config, { paypal, options: { provider: 'paypal' } });
+    await runService(config, { paypal, options: { provider: 'paypal' } });
 
     assert.deepStrictEqual(paypal.callsTo('deactivatePlan').map((c) => c.args).sort(), [['P-M-STALE'], ['P-Y-DUP']]);
     assert.deepStrictEqual(paypal.callsTo('createPlan').map((c) => c.args), [
@@ -950,7 +971,7 @@ describe('payment', () => {
     ]);
   });
 
-  test('paypal-products: a trial product mints BOTH twins per interval — trial and skip-trial', async (t) => {
+  test('paypal-products: a trial product mints BOTH twins per interval — trial and skip-trial', async () => {
     // A buyer who is not owed a trial has to land on a plan with no TRIAL cycle
     // to skip, so a trial product carries two active plans per paid interval
     const products = [
@@ -964,7 +985,7 @@ describe('payment', () => {
     const paypal = fakePaypal(responses);
 
     const config = brandConfig({ products });
-    await runService(t, config, { paypal, options: { provider: 'paypal' }, brandRoot: makeBrandRoot(writebackSource(config)) });
+    await runService(config, { paypal, options: { provider: 'paypal' }, brandRoot: makeBrandRoot(writebackSource(config)) });
 
     assert.deepStrictEqual(paypal.callsTo('createPlan').map((c) => c.args), [
       [{ productId: 'PROD-NEW', name: `${BRAND_NAME} - Plus (Monthly)`, interval: 'monthly', amount: 10, trialDays: 14 }],
@@ -973,7 +994,7 @@ describe('payment', () => {
     assert.deepStrictEqual(paypal.callsTo('deactivatePlan'), []);
   });
 
-  test('paypal-products: converged twins rerun — nothing created, nothing deactivated', async (t) => {
+  test('paypal-products: converged twins rerun — nothing created, nothing deactivated', async () => {
     // Neither twin is a duplicate or a stale copy of the other, so a second walk
     // over an already-twinned product is read-only
     const products = [
@@ -982,13 +1003,13 @@ describe('payment', () => {
     const paypal = fakePaypal(paypalConverged());
     const config = brandConfig({ products });
 
-    const result = await runService(t, config, { paypal, options: { provider: 'paypal' } });
+    const result = await runService(config, { paypal, options: { provider: 'paypal' } });
 
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(paypal.mutations(), []);
   });
 
-  test('paypal-products: a stale plan on a trial product is deactivated and BOTH twins created', async (t) => {
+  test('paypal-products: a stale plan on a trial product is deactivated and BOTH twins created', async () => {
     // The pre-twin world's single plan, at a price config has since moved off:
     // it matches neither twin, so it goes and the pair is minted
     const products = [
@@ -1001,7 +1022,7 @@ describe('payment', () => {
     const paypal = fakePaypal(responses);
     const config = brandConfig({ products });
 
-    await runService(t, config, { paypal, options: { provider: 'paypal' } });
+    await runService(config, { paypal, options: { provider: 'paypal' } });
 
     assert.deepStrictEqual(paypal.callsTo('deactivatePlan').map((c) => c.args), [['P-M-OLD']]);
     assert.deepStrictEqual(paypal.callsTo('createPlan').map((c) => c.args), [
@@ -1010,7 +1031,7 @@ describe('payment', () => {
     ]);
   });
 
-  test('paypal-products: legacy product plans are deactivated', async (t) => {
+  test('paypal-products: legacy product plans are deactivated', async () => {
     const ids = structuredClone(CONVERGED_IDS);
     ids.plus.paypal.legacyProductIds = ['PROD-OLD'];
     const responses = paypalConverged();
@@ -1022,7 +1043,7 @@ describe('payment', () => {
     const paypal = fakePaypal(responses);
     const config = brandConfig({ products: makeProducts({ ids }) });
 
-    await runService(t, config, { paypal, options: { provider: 'paypal' } });
+    await runService(config, { paypal, options: { provider: 'paypal' } });
 
     assert.deepStrictEqual(paypal.callsTo('deactivatePlan').map((c) => c.args), [['P-LEGACY']]);
   });
@@ -1030,7 +1051,7 @@ describe('payment', () => {
   // `hidden: true` is a PRESENTATION flag the web pricing composer
   // honors; the walk must keep reconciling the product, or the QA tier the
   // payments drives buy by id would have no provider objects to buy.
-  test('payment: a hidden product is presentation-only — the walk still ensures its provider objects', async (t) => {
+  test('payment: a hidden product is presentation-only — the walk still ensures its provider objects', async () => {
     const products = [
       { id: 'proof-press', name: 'Proof Press', type: 'subscription', hidden: true, prices: { monthly: 5 } },
     ];
@@ -1043,7 +1064,7 @@ describe('payment', () => {
     const paypal = fakePaypal(paypalResponses);
     const paypalConfig = brandConfig({ products });
     const paypalRoot = makeBrandRoot(writebackSource(paypalConfig));
-    await runService(t, paypalConfig, { paypal, options: { provider: 'paypal' }, brandRoot: paypalRoot });
+    await runService(paypalConfig, { paypal, options: { provider: 'paypal' }, brandRoot: paypalRoot });
 
     assert.deepStrictEqual(paypal.callsTo('createProduct').map((c) => c.args), [[{
       name: `${BRAND_NAME} - Proof Press`,
@@ -1065,7 +1086,7 @@ describe('payment', () => {
     const stripe = fakeStripe(stripeResponses);
     const stripeConfig = brandConfig({ products });
     const stripeRoot = makeBrandRoot(writebackSource(stripeConfig));
-    await runService(t, stripeConfig, {
+    await runService(stripeConfig, {
       stripe, options: { provider: 'stripe' }, confirmed: true, brandRoot: stripeRoot,
     });
 
@@ -1088,7 +1109,7 @@ describe('payment', () => {
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
     const lines = captureConsole(t);
-    const result = await runService(t, config, { paypal, options: { provider: 'paypal' } });
+    const result = await runService(config, { paypal, options: { provider: 'paypal' } });
 
     assert.strictEqual(result.status, 'success');
     const reminder = lines.find((line) => line.includes(BUYER_REMINDER));
@@ -1105,7 +1126,7 @@ describe('payment', () => {
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
     const lines = captureConsole(t);
-    await runService(t, config, { paypal, options: { provider: 'paypal' } });
+    await runService(config, { paypal, options: { provider: 'paypal' } });
 
     assert.ok(!lines.some((line) => line.includes(BUYER_REMINDER)));
   });
@@ -1115,27 +1136,27 @@ describe('payment', () => {
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) }); // no paypal client injected
 
     const lines = captureConsole(t);
-    await runService(t, config, { stripe, confirmed: true });
+    await runService(config, { stripe, confirmed: true });
 
     assert.ok(lines.some((line) => line.includes('PayPal not configured')));
     assert.ok(!lines.some((line) => line.includes(BUYER_REMINDER)));
   });
 
-  test('paypal-webhook: missing → created with exact URL + events', async (t) => {
+  test('paypal-webhook: missing → created with exact URL + events', async () => {
     const responses = paypalConverged();
     responses.listWebhooks = { webhooks: [] };
     responses.createWebhook = { id: 'WH-NEW' };
     const paypal = fakePaypal(responses);
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
-    await runService(t, config, { paypal, options: { provider: 'paypal' } });
+    await runService(config, { paypal, options: { provider: 'paypal' } });
 
     assert.deepStrictEqual(paypal.callsTo('createWebhook').map((c) => c.args), [
       [PAYPAL_WEBHOOK_URL, PAYPAL_EVENTS],
     ]);
   });
 
-  test('paypal-webhook: event drift → single JSON Patch replacing event_types', async (t) => {
+  test('paypal-webhook: event drift → single JSON Patch replacing event_types', async () => {
     const responses = paypalConverged();
     responses.listWebhooks = {
       webhooks: [{ id: 'WH-1', url: PAYPAL_WEBHOOK_URL, event_types: [{ name: 'BILLING.SUBSCRIPTION.CREATED' }] }],
@@ -1144,14 +1165,14 @@ describe('payment', () => {
     const paypal = fakePaypal(responses);
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
-    await runService(t, config, { paypal, options: { provider: 'paypal' } });
+    await runService(config, { paypal, options: { provider: 'paypal' } });
 
     assert.deepStrictEqual(paypal.callsTo('updateWebhook').map((c) => c.args), [
       ['WH-1', [{ op: 'replace', path: '/event_types', value: PAYPAL_EVENTS.map((name) => ({ name })) }]],
     ]);
   });
 
-  test('paypal-webhook: legacy twin on the brand host → deleted; the desired URL and other hosts untouched', async (t) => {
+  test('paypal-webhook: legacy twin on the brand host → deleted; the desired URL and other hosts untouched', async () => {
     const responses = paypalConverged();
     responses.listWebhooks = {
       webhooks: [
@@ -1164,7 +1185,7 @@ describe('payment', () => {
     const paypal = fakePaypal(responses);
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
-    await runService(t, config, { paypal, options: { provider: 'paypal' } });
+    await runService(config, { paypal, options: { provider: 'paypal' } });
 
     assert.deepStrictEqual(paypal.callsTo('deleteWebhook').map((c) => c.args), [['WH-LEGACY']]);
     assert.deepStrictEqual(paypal.callsTo('updateWebhook'), []);
@@ -1172,7 +1193,7 @@ describe('payment', () => {
   });
 
   // ─── Chargebee ───────────────────────────────────────────────────────────────
-  test('chargebee-products: empty site → exact family + item + price create chain', async (t) => {
+  test('chargebee-products: empty site → exact family + item + price create chain', async () => {
     const products = [
       { id: 'plus', name: 'Plus', type: 'subscription', trial: { days: 14 }, prices: { monthly: 10, annually: 100 } },
     ];
@@ -1189,7 +1210,7 @@ describe('payment', () => {
     responses.createItemPrice = ({ id }) => ({ id });
     const chargebee = fakeChargebee(responses);
 
-    await runService(t, brandConfig({ products }), { chargebee, options: { provider: 'chargebee' } });
+    await runService(brandConfig({ products }), { chargebee, options: { provider: 'chargebee' } });
 
     assert.deepStrictEqual(chargebee.callsTo('createItemFamily').map((c) => c.args), [[{
       id: BRAND_ID,
@@ -1222,7 +1243,7 @@ describe('payment', () => {
     ]);
   });
 
-  test('chargebee-products: price amount drift → updated in place (deterministic ID)', async (t) => {
+  test('chargebee-products: price amount drift → updated in place (deterministic ID)', async () => {
     const responses = chargebeeConverged();
     responses.listItemPricesForItem = (id) => (id === `${BRAND_ID}-plus`
       ? [
@@ -1234,14 +1255,14 @@ describe('payment', () => {
     const chargebee = fakeChargebee(responses);
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
-    await runService(t, config, { chargebee, options: { provider: 'chargebee' } });
+    await runService(config, { chargebee, options: { provider: 'chargebee' } });
 
     assert.deepStrictEqual(chargebee.callsTo('updateItemPrice').map((c) => c.args), [
       [`${BRAND_ID}-plus-monthly`, { price: 1000 }],
     ]);
   });
 
-  test('chargebee-products: legacy plans reported read-only', async (t) => {
+  test('chargebee-products: legacy plans reported read-only', async () => {
     const ids = structuredClone(CONVERGED_IDS);
     ids.plus.chargebee = { legacyPlanIds: ['old-plan'] };
     const responses = chargebeeConverged();
@@ -1249,20 +1270,20 @@ describe('payment', () => {
     const chargebee = fakeChargebee(responses);
     const config = brandConfig({ products: makeProducts({ ids }) });
 
-    await runService(t, config, { chargebee, options: { provider: 'chargebee' } });
+    await runService(config, { chargebee, options: { provider: 'chargebee' } });
 
     assert.deepStrictEqual(chargebee.callsTo('getPlan').map((c) => c.args), [['old-plan']]);
     assert.deepStrictEqual(chargebee.mutations(), []);
   });
 
-  test('chargebee-webhook: missing → created with &brand= URL, name, and 15 events', async (t) => {
+  test('chargebee-webhook: missing → created with &brand= URL, name, and 15 events', async () => {
     const responses = chargebeeConverged();
     responses.listWebhooks = [];
     responses.createWebhook = { id: 'cbwh_new' };
     const chargebee = fakeChargebee(responses);
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
-    await runService(t, config, { chargebee, options: { provider: 'chargebee' } });
+    await runService(config, { chargebee, options: { provider: 'chargebee' } });
 
     assert.deepStrictEqual(chargebee.callsTo('createWebhook').map((c) => c.args), [[{
       url: CHARGEBEE_WEBHOOK_URL,
@@ -1271,21 +1292,21 @@ describe('payment', () => {
     }]]);
   });
 
-  test('chargebee-webhook: disabled endpoint → re-activated', async (t) => {
+  test('chargebee-webhook: disabled endpoint → re-activated', async () => {
     const responses = chargebeeConverged();
     responses.listWebhooks = [{ id: 'cbwh_1', url: CHARGEBEE_WEBHOOK_URL, disabled: true }];
     responses.updateWebhook = { id: 'cbwh_1' };
     const chargebee = fakeChargebee(responses);
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
-    await runService(t, config, { chargebee, options: { provider: 'chargebee' } });
+    await runService(config, { chargebee, options: { provider: 'chargebee' } });
 
     assert.deepStrictEqual(chargebee.callsTo('updateWebhook').map((c) => c.args), [
       ['cbwh_1', { status: 'active' }],
     ]);
   });
 
-  test('chargebee-webhook: legacy twin on the brand host → deleted; the desired URL and other hosts untouched', async (t) => {
+  test('chargebee-webhook: legacy twin on the brand host → deleted; the desired URL and other hosts untouched', async () => {
     const responses = chargebeeConverged();
     responses.listWebhooks = [
       { id: 'cbwh_1', url: CHARGEBEE_WEBHOOK_URL, disabled: false },
@@ -1296,7 +1317,7 @@ describe('payment', () => {
     const chargebee = fakeChargebee(responses);
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
-    await runService(t, config, { chargebee, options: { provider: 'chargebee' } });
+    await runService(config, { chargebee, options: { provider: 'chargebee' } });
 
     assert.deepStrictEqual(chargebee.callsTo('deleteWebhook').map((c) => c.args), [['cbwh_legacy']]);
     assert.deepStrictEqual(chargebee.callsTo('updateWebhook'), []);
@@ -1304,7 +1325,7 @@ describe('payment', () => {
   });
 
   // ─── Dry-run ─────────────────────────────────────────────────────────────────
-  test('payment: dry-run on a fully drifted account — zero mutations on all three providers', async (t) => {
+  test('payment: dry-run on a fully drifted account — zero mutations on all three providers', async () => {
     // Everything is missing or wrong everywhere: account drifted, no products,
     // no webhooks, no item family. A dry run may only read.
     const stripe = fakeStripe({
@@ -1332,7 +1353,7 @@ describe('payment', () => {
     const config = brandConfig();
     const brandRoot = makeBrandRoot(writebackSource(config));
 
-    const result = await runService(t, config, { stripe, paypal, chargebee, options: { dryRun: true }, brandRoot });
+    const result = await runService(config, { stripe, paypal, chargebee, options: { dryRun: true }, brandRoot });
 
     assert.strictEqual(result.status, 'warned'); // radar + disputes guidance still warns
     assert.deepStrictEqual(stripe.mutations(), []);
@@ -1342,7 +1363,7 @@ describe('payment', () => {
     assert.ok(!readConfigSource(brandRoot).includes('productId'));
   });
 
-  test('provider-setup: stripe flow lands the publishable key in config and the secret in .env + process.env', async (t) => {
+  test('provider-setup: stripe flow lands the publishable key in config and the secret in .env + the run\'s env', async (t) => {
     // The Enter-gated open runs through devkit/prompt's own launcher seam
     const promptModule = require('@omega.js/devkit/prompt');
     const opened = [];
@@ -1352,28 +1373,26 @@ describe('payment', () => {
     const tty = openTtyPrompt();
 
     try {
-      await withEnv({ STRIPE_SECRET_KEY: undefined }, async () => {
-        const run = providerSetupFlow(context, 'stripe');
-        await tty.answer('Set up now?', '\r'); // Yes
-        await tty.answer('Stripe publishable key', 'pk_test_fixture123\r');
-        // The secret half rides the shared setup contract: the gate above
-        // already ran, so it goes straight to the Enter-gated open + guided paste
-        await tty.answer('Press Enter to open the Stripe secret key page', '\r');
-        await tty.answer('Paste STRIPE_SECRET_KEY:', 'sk_test_fixture456\r');
-        const landed = await run;
+      const run = providerSetupFlow(context, 'stripe');
+      await tty.answer('Set up now?', '\r'); // Yes
+      await tty.answer('Stripe publishable key', 'pk_test_fixture123\r');
+      // The secret half rides the shared setup contract: the gate above
+      // already ran, so it goes straight to the Enter-gated open + guided paste
+      await tty.answer('Press Enter to open the Stripe secret key page', '\r');
+      await tty.answer('Paste STRIPE_SECRET_KEY:', 'sk_test_fixture456\r');
+      const landed = await run;
 
-        assert.strictEqual(landed, true);
-        // ONE open, and only after Enter: never auto-opened
-        assert.deepStrictEqual(opened, ['https://dashboard.stripe.com/apikeys']);
-        // Public half → omega.json5 (comment preserved), in-memory patched
-        const written = readConfigSource(brandRoot);
-        assert.ok(written.includes('publishableKey: "pk_test_fixture123"'));
-        assert.ok(written.includes('// publishableKey lands here'));
-        assert.strictEqual(context.brandConfig.payment.providers.stripe.publishableKey, 'pk_test_fixture123');
-        // Secret half → brand .env + the current process
-        assert.ok(readFileSync(joinPath(brandRoot, '.env'), 'utf8').includes('STRIPE_SECRET_KEY="sk_test_fixture456"'));
-        assert.strictEqual(process.env.STRIPE_SECRET_KEY, 'sk_test_fixture456');
-      });
+      assert.strictEqual(landed, true);
+      // ONE open, and only after Enter: never auto-opened
+      assert.deepStrictEqual(opened, ['https://dashboard.stripe.com/apikeys']);
+      // Public half → omega.json5 (comment preserved), in-memory patched
+      const written = readConfigSource(brandRoot);
+      assert.ok(written.includes('publishableKey: "pk_test_fixture123"'));
+      assert.ok(written.includes('// publishableKey lands here'));
+      assert.strictEqual(context.brandConfig.payment.providers.stripe.publishableKey, 'pk_test_fixture123');
+      // Secret half → brand .env + the run's env
+      assert.ok(readFileSync(joinPath(brandRoot, '.env'), 'utf8').includes('STRIPE_SECRET_KEY="sk_test_fixture456"'));
+      assert.strictEqual(context.options.env.STRIPE_SECRET_KEY, 'sk_test_fixture456');
     } finally {
       tty.close();
     }
@@ -1409,23 +1428,21 @@ describe('payment', () => {
     const tty = openTtyPrompt();
 
     try {
-      await withEnv({ COINBASE_COMMERCE_API_KEY: undefined }, async () => {
-        const run = providerSetupFlow(context, 'coinbase');
-        await tty.answer('Set up now?', '\r'); // Yes
-        // No public-field prompt at all: straight to the shared secret ask
-        await tty.answer('Press Enter to open the Coinbase Commerce', '\r');
-        await tty.answer('Paste COINBASE_COMMERCE_API_KEY:', 'cb_fixture_key_789\r');
-        const landed = await run;
+      const run = providerSetupFlow(context, 'coinbase');
+      await tty.answer('Set up now?', '\r'); // Yes
+      // No public-field prompt at all: straight to the shared secret ask
+      await tty.answer('Press Enter to open the Coinbase Commerce', '\r');
+      await tty.answer('Paste COINBASE_COMMERCE_API_KEY:', 'cb_fixture_key_789\r');
+      const landed = await run;
 
-        assert.strictEqual(landed, true);
-        assert.strictEqual(opened.length, 1, 'ONE Enter-gated open, the page that mints the key');
-        assert.match(opened[0], /commerce\.coinbase\.com/);
-        // The secret lands in the brand .env and this run's process
-        assert.ok(readFileSync(joinPath(brandRoot, '.env'), 'utf8').includes('COINBASE_COMMERCE_API_KEY="cb_fixture_key_789"'));
-        assert.strictEqual(process.env.COINBASE_COMMERCE_API_KEY, 'cb_fixture_key_789');
-        // And NOTHING was written to omega.json5: there is no public half to land
-        assert.strictEqual(readConfigSource(brandRoot), COINBASE_FLOW_CONFIG);
-      });
+      assert.strictEqual(landed, true);
+      assert.strictEqual(opened.length, 1, 'ONE Enter-gated open, the page that mints the key');
+      assert.match(opened[0], /commerce\.coinbase\.com/);
+      // The secret lands in the brand .env and this run's env
+      assert.ok(readFileSync(joinPath(brandRoot, '.env'), 'utf8').includes('COINBASE_COMMERCE_API_KEY="cb_fixture_key_789"'));
+      assert.strictEqual(context.options.env.COINBASE_COMMERCE_API_KEY, 'cb_fixture_key_789');
+      // And NOTHING was written to omega.json5: there is no public half to land
+      assert.strictEqual(readConfigSource(brandRoot), COINBASE_FLOW_CONFIG);
     } finally {
       tty.close();
     }
@@ -1440,17 +1457,15 @@ describe('payment', () => {
     const tty = openTtyPrompt();
 
     try {
-      await withEnv({ COINBASE_COMMERCE_API_KEY: undefined }, async () => {
-        const run = providerSetupFlow(context, 'coinbase');
-        await tty.answer('Set up now?', `${DOWN_ARROW}${DOWN_ARROW}\r`); // Disable (stop prompting)
-        const landed = await run;
+      const run = providerSetupFlow(context, 'coinbase');
+      await tty.answer('Set up now?', `${DOWN_ARROW}${DOWN_ARROW}\r`); // Disable (stop prompting)
+      const landed = await run;
 
-        assert.strictEqual(landed, false);
-        assert.strictEqual(context.brandConfig.payment.providers.coinbase.enabled, false);
-        assert.ok(readConfigSource(brandRoot).includes('enabled: false'), 'the switch is off in omega.json5');
-        // Disable steps aside BEFORE the secret ask, so no brand .env is even created
-        assert.strictEqual(existsSync(joinPath(brandRoot, '.env')), false, 'and no key was asked for');
-      });
+      assert.strictEqual(landed, false);
+      assert.strictEqual(context.brandConfig.payment.providers.coinbase.enabled, false);
+      assert.ok(readConfigSource(brandRoot).includes('enabled: false'), 'the switch is off in omega.json5');
+      // Disable steps aside BEFORE the secret ask, so no brand .env is even created
+      assert.strictEqual(existsSync(joinPath(brandRoot, '.env')), false, 'and no key was asked for');
     } finally {
       tty.close();
     }

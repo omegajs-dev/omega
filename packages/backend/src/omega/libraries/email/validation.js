@@ -1,24 +1,11 @@
 /**
- * Email validation — single entry point for all email quality checks
+ * Email validation: the single entry point for all email quality checks.
  *
- * Available checks (run in this order):
- * - format     — basic email regex
- * - disposable — checks against known disposable domain list (~7k domains)
- * - corporate  — blocks corporate/social-media domains (meta.com, instagram.com, soundcloud.com, etc.)
- * - localPart  — blocks spam/junk local parts (test, noreply, all-numeric, etc.)
- * - typo       — catches common domain misspellings (gamil., gmai., aol.con, etc.)
- * - dns        — verifies domain has MX records (no MX = can't receive email, guaranteed fail)
- * - mailbox    — verifies mailbox exists via API (costs money, requires NEVERBOUNCE_API_KEY or ZEROBOUNCE_API_KEY)
+ * The checks run in ALL_CHECKS order and the first failure ends the run. The
+ * `mailbox` one COSTS MONEY (NEVERBOUNCE_API_KEY or ZEROBOUNCE_API_KEY), so a bare
+ * validate(email) leaves it and the slow `dns` one out.
  *
- * Usage:
- *   validate(email)                                          // All free checks (format + disposable + corporate + localPart + typo)
- *   validate(email, { checks: ['format', 'disposable'] })    // Only format + disposable
- *   validate(email, { checks: ALL_CHECKS })                  // Everything including dns + mailbox
- *
- * Used by:
- * - routes/marketing/contact/post.js
- * - routes/user/signup/post.js (ALL_CHECKS before marketing sync; isDisposable() for affiliate fraud prevention)
- * - libraries/email/marketing/index.js (safety net before Beehiiv/SendGrid add/sync)
+ * The table of checks: docs/backend/email-system.md.
  */
 const path = require('path');
 const dns = require('dns');
@@ -51,7 +38,7 @@ const BLOCKED_LOCAL_PATTERNS = require(path.join(DATA_DIR, 'blocked-local-patter
 
 // Load typo-domain prefixes — common misspellings of major providers
 const TYPO_DOMAIN_PREFIXES = require(path.join(DATA_DIR, 'typo-domains.js'));
-const env = require('../env.js');
+const { envReader } = require('../env.js');
 
 // Format regex
 const EMAIL_FORMAT = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -70,6 +57,7 @@ const ALL_CHECKS = ['format', 'disposable', 'corporate', 'localPart', 'typo', 'd
  * @param {string} email
  * @param {object} [options]
  * @param {Array<string>} [options.checks] - Which checks to run (default: DEFAULT_CHECKS)
+ * @param {object} [options.env] - The env object the mailbox key is read from (default `process.env`)
  * @returns {{ valid: boolean, checks: { format?: object, disposable?: object, corporate?: object, localPart?: object, mailbox?: object } }}
  */
 async function validate(email, options = {}) {
@@ -191,16 +179,18 @@ async function validate(email, options = {}) {
 
   // 7. Mailbox verification (NeverBounce preferred, ZeroBounce fallback)
   if (checks.has('mailbox')) {
-    const provider = env.get('NEVERBOUNCE_API_KEY')
+    const { env } = options;
+    const reader = envReader({ env });
+    const provider = reader.has('NEVERBOUNCE_API_KEY')
       ? neverbounceProvider
-      : (env.get('ZEROBOUNCE_API_KEY') ? zerobounceProvider : null);
+      : (reader.has('ZEROBOUNCE_API_KEY') ? zerobounceProvider : null);
 
     if (!provider) {
       result.checks.mailbox = { valid: true, skipped: true, reason: 'No API key', provider: null };
       return result;
     }
 
-    const mailboxResult = await provider.verify(email);
+    const mailboxResult = await provider.verify(email, { env });
     result.checks.mailbox = mailboxResult;
 
     if (!mailboxResult.valid) {

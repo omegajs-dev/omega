@@ -7,7 +7,6 @@
 // off a real `copyDefaults` render rather than off the template's tokens.
 
 const path = require('path');
-const fs = require('fs');
 const jetpack = require('fs-jetpack');
 const yaml = require('js-yaml');
 
@@ -74,8 +73,6 @@ describe('release workflow job graph: a build-only workflow, no test job', () =>
         assert.ok(steps[shim].if.includes('Windows'), `expected ${JSON.stringify(steps[shim].if)} to include ${JSON.stringify('Windows')}`);
       }
     }
-
-    fs.rmSync(tmp, { recursive: true, force: true });
   }));
 
   // The workflow env carries the mac credentials as the base64 secrets, and only
@@ -115,8 +112,6 @@ describe('release workflow job graph: a build-only workflow, no test job', () =>
     const mac = stepOn('macos-latest', 'npm run release:local');
     assert.strictEqual(mac.env.CSC_LINK, "${{ secrets.CSC_LINK != '' && 'config/certs/dev-id.p12' || '' }}");
     assert.strictEqual(mac.env.APPLE_API_KEY, "${{ secrets.APPLE_API_KEY != '' && 'config/certs/AuthKey.p8' || '' }}");
-
-    fs.rmSync(tmp, { recursive: true, force: true });
   }));
 
   // The firewall spawns the command it is given LITERALLY on Windows, with no
@@ -150,8 +145,6 @@ describe('release workflow job graph: a build-only workflow, no test job', () =>
     assert.strictEqual(jobs['windows-sign'].steps.some((step) => String(step.run || '').trim() === 'npm.cmd ci'), true);
     assert.strictEqual(jobs['windows-sign'].steps.some((step) => String(step.run || '').includes('sfw ')), false);
     assert.strictEqual(jobs['windows-sign'].steps.some((step) => String(step.uses || '').startsWith('SocketDev/action@')), false);
-
-    fs.rmSync(tmp, { recursive: true, force: true });
   }));
 
   // The trigger half of the signer guard: the box that holds the EV token is
@@ -175,8 +168,6 @@ describe('release workflow job graph: a build-only workflow, no test job', () =>
     assert.ok(jobs.finalize.if.includes('always()'), `expected ${JSON.stringify(jobs.finalize.if)} to include ${JSON.stringify('always()')}`);
     assert.ok(jobs.finalize.if.includes("needs.build.result == 'success'"), `expected ${JSON.stringify(jobs.finalize.if)} to include ${JSON.stringify("needs.build.result == 'success'")}`);
     assert.ok(!jobs.finalize.if.includes('needs.windows-sign.result'), `expected ${JSON.stringify(jobs.finalize.if)} not to include ${JSON.stringify('needs.windows-sign.result')}`);
-
-    fs.rmSync(tmp, { recursive: true, force: true });
   }));
 
   // The template matches its three siblings in shape: the same header, the
@@ -212,7 +203,5 @@ describe('release workflow job graph: a build-only workflow, no test job', () =>
       .filter(([, job]) => typeof job['timeout-minutes'] !== 'number')
       .map(([name]) => name);
     assert.deepStrictEqual(unbounded, []);
-
-    fs.rmSync(tmp, { recursive: true, force: true });
   }));
 });

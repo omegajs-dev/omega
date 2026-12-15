@@ -25,21 +25,9 @@ function jsPath(value) {
 /**
  * The nodemon `--exec` line BOTH watch lanes run when a framework source file changes.
  *
- * Firebase only reloads on a CONTENT change — not a create, not a bare mtime bump —
- * so the trigger file is REWRITTEN, never `touch`ed (which was the wrong semantics
- * here as well as a Unix binary the host shell may not have). It is a `node -e`
- * one-liner because nodemon hands the exec to whatever shell the host has, and node
- * is the one interpreter every host running this is guaranteed to own.
- *
- * Three steps, in order: 1) ensure the file exists, 2) let the FS settle, 3) write new
- * content. The settle wait is an in-process `Atomics.wait` — a `setTimeout` would not
- * block the write that has to follow it, and `sleep` is a Unix binary.
- *
- * The <log>.reset sentinels ride along so a parent serve/emulator command rolls its log
- * file cleanly on every hot reload (mirrors the emulator log-roll pattern the test
- * runner uses). Best-effort: with no parent watching, the file is harmless and the next
- * boot's stale-sentinel sweep clears it.
- *
+ * Firebase only reloads on a CONTENT change, never a create or an mtime bump, so the
+ * trigger file is created, left to settle, then REWRITTEN. `node -e` and `Atomics.wait`,
+ * since nodemon hands this to whatever shell the host has: no `touch`, no `sleep`.
  * @param {object} options
  * @param {string} options.triggerFile - The file Firebase watches for content changes
  * @param {string[]} options.resetPaths - <log>.reset sentinels to drop alongside it
@@ -79,7 +67,7 @@ class WatchCommand extends BaseCommand {
    * @returns {boolean}
    */
   hasNodemon() {
-    return !!commandOnPath('nodemon');
+    return !!commandOnPath('nodemon', { env: this.env });
   }
 
   /**
@@ -128,6 +116,7 @@ class WatchCommand extends BaseCommand {
     ], {
       stdio: 'inherit',
       cwd: config.bemDir,
+      env: this.env,
       stop,
     });
     watcher.closed.catch((error) => this.logError(`  Nodemon error: ${error.message}`));
@@ -178,6 +167,7 @@ class WatchCommand extends BaseCommand {
     ], {
       stdio: 'inherit',
       cwd: config.bemDir,
+      env: this.env,
     });
 
     const { code, stopped } = await closed;

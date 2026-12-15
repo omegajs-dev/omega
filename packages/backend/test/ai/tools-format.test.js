@@ -1,15 +1,14 @@
 /**
  * Test: cross-provider AI tools formatting (libraries/ai)
  *
- * Verifies the unified tools interface added for agentic tool loops:
- *   - anthropic-format.js — tool defs, tool choice, unified-message → Claude
- *     Messages API mapping (tool_use / tool_result blocks), stop reasons
- *   - openai.js formatMessages/normalizeToolEntry/normalizeToolChoice — the
- *     direct-messages path and Responses API tool envelopes
- *   - ai/index.js normalizeOptions — structured conversations are NOT
- *     string-flattened; system injections still apply
+ * The one tools interface, as each provider receives it:
+ *   - anthropic-format.js: tool defs, tool choice, stop reasons, and messages as
+ *     Claude `tool_use` / `tool_result` blocks
+ *   - openai.js: the direct-messages path and the Responses API tool envelopes
+ *   - ai/index.js `normalizeOptions`: a structured conversation is NOT flattened to a
+ *     string, and the system injections still apply
  *
- * All pure helpers — no network, no ctx.
+ * Pure helpers: no network, no ctx.
  */
 const format = require('../../dist/omega/libraries/ai/providers/anthropic-format.js');
 const OpenAI = require('../../dist/omega/libraries/ai/providers/openai.js');

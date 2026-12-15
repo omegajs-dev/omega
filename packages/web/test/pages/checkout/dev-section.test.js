@@ -6,182 +6,141 @@
  * Its controls are the params the page reads at init: `product`, `frequency` and
  * `_dev_trialEligible` (index.js), `_dev_recaptcha` (libs/recaptcha.js),
  * `_dev_cardProvider` (modules/state.js) and `_dev_decline`. All six come from
- * window.location.search, so "apply" navigates with them set, driven for real here.
- * Harness as in dev-palette/panel.test.js: the REAL module, the client stubbed.
+ * window.location.search, so "apply" navigates with them set, driven for real here:
+ * each case builds the REAL section in a page of its own and clicks it.
  */
 const assert = require('node:assert/strict');
-const { describe, test, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
+const { describe, test, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
+const { brandPage } = require('../../lib/brand-page.js');
 const { CORE_DIR } = require('../../lib/web-target.js');
 
 const SECTION_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'payment', 'checkout', 'modules', 'dev-section.js');
+const CHECKOUT = '/payment/checkout';
 
 const PRODUCTS = [
   { id: 'premium', name: 'Premium', type: 'subscription' },
   { id: 'lifetime', name: 'Lifetime', type: 'one-time' },
 ];
 
-/** The minimum element the section builds with. */
-function makeElement(tagName) {
-  const element = {
-    tagName,
-    children: [],
-    className: '',
-    textContent: '',
-    hidden: false,
-    value: '',
-    dataset: {},
-    style: {},
-    attributes: {},
-    listeners: {},
-    append: (...nodes) => element.children.push(...nodes),
-    appendChild: (node) => { element.children.push(node); return node; },
-    setAttribute: (name, value) => { element.attributes[name] = value; },
-    getAttribute: (name) => (name in element.attributes ? element.attributes[name] : null),
-    addEventListener: (type, handler) => { (element.listeners[type] ||= []).push(handler); },
-    click: () => Promise.all((element.listeners.click || []).map((handler) => handler())),
-    change: () => Promise.all((element.listeners.change || []).map((handler) => handler())),
-  };
+const DECLINE = '#omega-devbar-decline';
+const control = (param) => `[data-dev-param="${param}"]`;
 
-  return element;
-}
-
-/** Every element in the tree, depth-first. */
-function flatten(node) {
-  return (node.children || []).flatMap((child) => [child, ...flatten(child)]);
-}
-
-/** Build the REAL section against one stubbed page URL; hand back its seams. */
-async function build({ search = '?product=premium' } = {}) {
-  const doc = { createElement: (tagName) => makeElement(tagName) };
-  const navigations = [];
-
-  const location = {
-    pathname: '/payment/checkout',
-    search,
-  };
-  // Assigning location.search is a navigation — capture it instead.
-  const windowStub = {
-    location: {
-      get pathname() { return location.pathname; },
-      get search() { return location.search; },
-      set search(value) { navigations.push(value); },
-    },
-  };
-
-  globalThis.window = windowStub;
-  globalThis.document = doc;
-  const { checkoutDevSection } = await loadModule(SECTION_ENTRY, {
-    omega: { config: { payment: { products: PRODUCTS } } },
+/**
+ * Put the REAL section on the checkout page at this address.
+ * @param {object} t - the case
+ * @param {string} [search] - the query the page was opened with
+ * @returns {Promise<object>} what `casePage` hands back, with `value(param)` (what a control holds) and
+ *   `apply()` (press the button: the params the page was sent to)
+ */
+async function build(t, search = '?product=premium') {
+  // The page itself, then nowhere: where it is sent next is only recorded
+  const answers = [{ body: '<!doctype html>' }];
+  const section = await brandPage({
+    url: `https://brand.test${CHECKOUT}${search}`,
+    routes: { [`GET ${CHECKOUT}`]: () => answers.shift() ?? { abort: true } },
+    modules: { dev: SECTION_ENTRY },
+    config: { ...PAGE_CONFIG, payment: { products: PRODUCTS } },
   });
-
-  const node = checkoutDevSection.buildNode(doc);
-  const elements = [node, ...flatten(node)];
+  const { call, page, requests } = section;
+  await call(({ dev }) => { document.body.append(dev.checkoutDevSection.buildNode(document)); });
 
   return {
-    section: checkoutDevSection,
-    navigations,
-    node,
-    elements,
-    select: (param) => elements.find((element) => element.attributes['data-dev-param'] === param),
-    button: (label) => elements.find((element) => element.tagName === 'button' && element.textContent === label),
-    checkbox: (id) => elements.find((element) => element.tagName === 'input' && element.id === id),
-    setPath: (value) => { location.pathname = value; },
+    ...section,
+    value: (param) => call((loaded, selector) => document.querySelector(selector).value, control(param)),
+    apply: async () => {
+      await page.click('button');
+      await t.waitFor(() => assert.strictEqual(requests(`GET ${CHECKOUT}`).length, 2, 'applying navigates once'), { timeout: SPAWN_TIMEOUT });
+      return requests(`GET ${CHECKOUT}`)[1].query;
+    },
   };
 }
 
 describe('checkout-dev-section', () => {
-  test('the checkout section is scoped to the checkout page', async () => {
-    const { section, setPath } = await build();
+  test('the checkout section is scoped to the checkout page', async (t) => {
+    const { call } = await build(t);
 
-    assert.strictEqual(section.title, 'Checkout', 'it supplies the heading the palette renders it under');
-    assert.strictEqual(section.appliesTo(), true, 'on the checkout page it applies');
+    const seen = await call(({ dev: { checkoutDevSection } }) => {
+      const here = checkoutDevSection.appliesTo();
+      history.pushState({}, '', '/pricing');
+      return { title: checkoutDevSection.title, here, elsewhere: checkoutDevSection.appliesTo() };
+    });
 
-    setPath('/pricing');
-    assert.strictEqual(section.appliesTo(), false, 'anywhere else it does not');
+    assert.strictEqual(seen.title, 'Checkout', 'it supplies the heading the palette renders it under');
+    assert.strictEqual(seen.here, true, 'on the checkout page it applies');
+    assert.strictEqual(seen.elsewhere, false, 'anywhere else it does not');
   });
 
-  test('the section carries every control the gear dropdown offered', async () => {
-    const { select } = await build();
+  test('the section carries every control the gear dropdown offered', async (t) => {
+    const { call } = await build(t);
+    const offered = await call(() => Object.fromEntries([...document.querySelectorAll('[data-dev-param]')]
+      .map(($select) => [$select.dataset.devParam, [...$select.options].map(($option) => $option.value)])));
 
     for (const param of ['product', 'frequency', '_dev_trialEligible', '_dev_cardProvider', '_dev_recaptcha']) {
-      assert.ok(select(param), `the ported control for "${param}" is present`);
+      assert.ok(offered[param], `the ported control for "${param}" is present`);
     }
 
     // The product list is the brand's own, not a hardcoded one.
-    const products = select('product').children.map((option) => option.value);
-    assert.deepStrictEqual(products, ['premium', 'lifetime'], 'products come from the payment config');
+    assert.deepStrictEqual(offered.product, ['premium', 'lifetime'], 'products come from the payment config');
 
     // The provider override is the reason this section exists as more than the
     // decline toggle: state.js resolves a card payment through exactly this.
-    const providers = select('_dev_cardProvider').children.map((option) => option.value);
-    assert.deepStrictEqual(providers, ['', 'test', 'stripe', 'chargebee'], 'auto plus every provider state.js can force');
+    assert.deepStrictEqual(offered._dev_cardProvider, ['', 'test', 'stripe', 'chargebee'], 'auto plus every provider state.js can force');
   });
 
-  test('the provider override applies by navigating with the param set', async () => {
-    const { select, button, navigations } = await build();
+  test('the provider override applies by navigating with the param set', async (t) => {
+    const { page, apply } = await build(t);
 
-    select('_dev_cardProvider').value = 'chargebee';
-    await button('Apply & reload').click();
+    await page.select(control('_dev_cardProvider'), 'chargebee');
+    const applied = await apply();
 
-    assert.strictEqual(navigations.length, 1, 'applying navigates once');
-
-    const applied = new URLSearchParams(navigations[0]);
-    assert.strictEqual(applied.get('_dev_cardProvider'), 'chargebee', 'the override rides the URL: that is the only place modules/state.js reads it');
-    assert.strictEqual(applied.get('product'), 'premium', 'and the product the page is on is carried over');
+    assert.strictEqual(applied._dev_cardProvider, 'chargebee', 'the override rides the URL: that is the only place modules/state.js reads it');
+    assert.strictEqual(applied.product, 'premium', 'and the product the page is on is carried over');
   });
 
-  test('the controls open showing what the page actually used', async () => {
-    const { select } = await build({ search: '?product=lifetime&frequency=monthly&_dev_cardProvider=stripe' });
+  test('the controls open showing what the page actually used', async (t) => {
+    const { value } = await build(t, '?product=lifetime&frequency=monthly&_dev_cardProvider=stripe');
 
-    assert.strictEqual(select('product').value, 'lifetime', 'the product from the URL');
-    assert.strictEqual(select('frequency').value, 'monthly', 'the frequency from the URL');
-    assert.strictEqual(select('_dev_cardProvider').value, 'stripe', 'the forced provider from the URL');
-    assert.strictEqual(select('_dev_trialEligible').value, '', 'an unset param shows its default option');
+    assert.strictEqual(await value('product'), 'lifetime', 'the product from the URL');
+    assert.strictEqual(await value('frequency'), 'monthly', 'the frequency from the URL');
+    assert.strictEqual(await value('_dev_cardProvider'), 'stripe', 'the forced provider from the URL');
+    assert.strictEqual(await value('_dev_trialEligible'), '', 'an unset param shows its default option');
   });
 
-  test('the decline toggle rides with the section, and applies as `_dev_decline`', async () => {
-    const { checkbox, button, navigations } = await build();
+  test('the decline toggle rides with the section, and applies as `_dev_decline`', async (t) => {
+    const { page, apply } = await build(t);
+    assert.strictEqual(await page.$eval(DECLINE, ($toggle) => $toggle.checked), false, 'nothing is armed until you ask for it');
 
-    const decline = checkbox('omega-devbar-decline');
-    assert.ok(decline, 'the toggle is part of the checkout section now, not a palette built-in');
-    assert.strictEqual(decline.checked, false, 'nothing is armed until you ask for it');
+    await page.click(DECLINE);
+    const applied = await apply();
 
-    decline.checked = true;
-    await button('Apply & reload').click();
-
-    const applied = new URLSearchParams(navigations[0]);
-    assert.strictEqual(applied.get('_dev_decline'), 'true', 'the arm rides the URL, like every other checkout control');
-    assert.strictEqual(applied.get('product'), 'premium', 'and the rest of the panel applies alongside it');
+    assert.strictEqual(applied._dev_decline, 'true', 'the arm rides the URL, like every other checkout control');
+    assert.strictEqual(applied.product, 'premium', 'and the rest of the panel applies alongside it');
   });
 
-  test('the toggle opens showing the arm the page is actually running with', async () => {
-    const { checkbox } = await build({ search: '?product=premium&_dev_decline=true' });
+  test('the toggle opens showing the arm the page is actually running with', async (t) => {
+    const { page } = await build(t, '?product=premium&_dev_decline=true');
 
-    assert.strictEqual(checkbox('omega-devbar-decline').checked, true, 'the param the intent POST reads shows as armed');
+    assert.strictEqual(await page.$eval(DECLINE, ($toggle) => $toggle.checked), true, 'the param the intent POST reads shows as armed');
   });
 
-  test('an unarmed toggle applies no param at all', async () => {
+  test('an unarmed toggle applies no param at all', async (t) => {
     // The arm persists until it is applied away, so an unchecked box has to
     // REMOVE the param, never write `_dev_decline=false`, which the intent POST
     // would read as an arm anyway.
-    const { checkbox, button, navigations } = await build({ search: '?product=premium&_dev_decline=true' });
+    const { page, apply } = await build(t, '?product=premium&_dev_decline=true');
 
-    checkbox('omega-devbar-decline').checked = false;
-    await button('Apply & reload').click();
+    await page.click(DECLINE);
 
-    const applied = new URLSearchParams(navigations[0]);
-    assert.strictEqual(applied.has('_dev_decline'), false, 'unchecking disarms by dropping the param');
+    assert.strictEqual(Object.hasOwn(await apply(), '_dev_decline'), false, 'unchecking disarms by dropping the param');
   });
 
-  test('an unset control is left out of the applied URL entirely', async () => {
-    const { button, navigations } = await build({ search: '?product=premium' });
+  test('an unset control is left out of the applied URL entirely', async (t) => {
+    const { apply } = await build(t);
+    const applied = await apply();
 
-    await button('Apply & reload').click();
-
-    const applied = new URLSearchParams(navigations[0]);
-    assert.strictEqual(applied.has('_dev_cardProvider'), false, 'auto means no param, not an empty one');
-    assert.strictEqual(applied.has('_dev_trialEligible'), false, 'and the API answer is left alone');
-    assert.strictEqual(applied.get('frequency'), 'annually', 'the frequency select has no empty option: it always applies');
+    assert.strictEqual(Object.hasOwn(applied, '_dev_cardProvider'), false, 'auto means no param, not an empty one');
+    assert.strictEqual(Object.hasOwn(applied, '_dev_trialEligible'), false, 'and the API answer is left alone');
+    assert.strictEqual(applied.frequency, 'annually', 'the frequency select has no empty option: it always applies');
   });
 });

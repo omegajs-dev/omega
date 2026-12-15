@@ -1,7 +1,7 @@
 /**
  * The quality hook (PostToolUse Write|Edit + Stop): an edited web surface
  * names the quality skills that own it, and Stop asks for the review.
- * Run: node --test scripts/agent-plugins-quality.test.js
+ * Run: npm test -- scripts/agent-plugins-quality.test.js
  */
 const assert = require('node:assert/strict');
 const { describe, test, runOk, escapeRegex } = require('@omega.js/devkit/test');

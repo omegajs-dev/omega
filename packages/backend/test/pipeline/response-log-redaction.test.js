@@ -5,13 +5,15 @@
  * `connections.<provider>.<id>.token` (access and refresh) plus `api.privateKey`,
  * and the logged line carries neither.
  *
- * The redaction is pure, so it runs here directly; the wiring half is proven by
- * every emulator route suite round-tripping through this same line.
+ * The redaction is pure, so it runs here directly. The wiring runs as one real
+ * request on a local server, answered by a real Context.
  */
 const redaction = require('../../dist/omega/helpers/log-redaction.js');
-const { methods } = require('../../dist/omega/context/respond.js');
+const Context = require('../../dist/omega/context.js');
+const { bootOmega } = require('../lib/_boot-omega.js');
+const { serveOnce } = require('../lib/_handler-cases.js');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/backend/test');
+const { describe, test, captureWrites } = require('@omega.js/backend/test');
 
 const { redactResponseForLog } = redaction;
 
@@ -66,37 +68,21 @@ function serialize(value) {
   return JSON.stringify(value);
 }
 
-// A res that records what it was handed, and a ctx carrying the REAL respond()
-// methods: the point of these two cases is the wiring, so nothing between the
-// call and the log line is stood in for.
-function mockContext() {
-  const logs = [];
-  const sent = { json: [], send: [], status: [] };
-  const res = {
-    headersSent: false,
-    status(code) { sent.status.push(code); return res; },
-    header() { return res; },
-    get() { return ''; },
-    json(body) { sent.json.push(body); return res; },
-    send(body) { sent.send.push(body); return res; },
-  };
-  const ctx = Object.assign({
-    res,
-    tag: null,
-    usage: { counters: () => ({}), limits: () => ({}) },
-    omega: { sentry: null },
-    log: (...args) => logs.push(args.join(' ')),
-    warn: (...args) => logs.push(args.join(' ')),
-    error: (...args) => logs.push(args.join(' ')),
-    clearLogPrefix() {},
-  }, methods);
+/**
+ * One real request a real Context answers with `respond(...args)`: the one line the
+ * leak was about, as the process printed it, and what the caller got on the wire.
+ */
+async function respondWith(t, ...args) {
+  const instance = bootOmega();
+  const writes = captureWrites(t);
+  const sent = await serveOnce((req, res) => {
+    new Context(instance, { req, res }, { functionName: 'response-log' }).respond(...args);
+  }, '/user');
+  writes.stop();
 
-  return { ctx, res, logs, sent };
-}
+  const printed = [...writes.stdout, ...writes.stderr].join('').split('\n');
 
-// The one line the leak was about.
-function responseLine(logs) {
-  return logs.find((line) => line.includes('Sending response')) || '(no Sending response line)';
+  return { line: printed.find((entry) => entry.includes('Sending response')) || '(no Sending response line)', sent };
 }
 
 describe('Response log redaction: no credential reaches the Sending response line', () => {
@@ -194,36 +180,27 @@ describe('Response log redaction: no credential reaches the Sending response lin
     assert.strictEqual(redacted.buffer.type, 'Buffer', serialize(redacted));
   });
 
-  test('the-real-respond-logs-a-redacted-line-and-sends-the-original', async () => {
-    // The wiring: the REAL respond() with a recording res. The line is
-    // redacted and the body on the wire is untouched, which is the whole
-    // point of copying rather than rewriting.
-    const { ctx, logs, sent } = mockContext();
-    const response = userRecord();
-
-    ctx.respond(response);
-
-    const line = responseLine(logs);
+  test('the-real-respond-logs-a-redacted-line-and-sends-the-original', async (t) => {
+    // The line is redacted and the body on the wire is untouched, which is
+    // the whole point of copying rather than rewriting.
+    const { line, sent } = await respondWith(t, userRecord());
 
     for (const secret of [TWITCH_ACCESS, TWITCH_REFRESH, YOUTUBE_ACCESS, KICK_TOKEN, PRIVATE_KEY]) {
       assert.strictEqual(line.includes(secret), false, `a credential leaked into the response line: ${line}`);
     }
 
     assert.strictEqual(line.includes(EMAIL), true, `the line lost its trace value: ${line}`);
-    assert.deepStrictEqual(sent.json[0], userRecord(), 'res.json received a rewritten body');
-    assert.strictEqual(sent.json[0].connections.twitch['796796'].token.access_token, TWITCH_ACCESS, 'the token on the wire was redacted');
+    assert.strictEqual(sent.status, 200);
+    assert.deepStrictEqual(JSON.parse(sent.text), userRecord(), 'the caller received a rewritten body');
   });
 
-  test('the-real-respond-error-path-logs-and-sends-the-same-string', async () => {
+  test('the-real-respond-error-path-logs-and-sends-the-same-string', async (t) => {
     // The error path stringifies a message, so the same call runs a string
     // through the same function: string in, string out, one line shape.
-    const { ctx, logs, sent } = mockContext();
+    const { line, sent } = await respondWith(t, 'Connection refresh failed', { code: 400 });
 
-    ctx.respond('Connection refresh failed', { code: 400 });
-
-    const line = responseLine(logs);
-
-    assert.strictEqual(line.includes('Connection refresh failed'), true, `the error line lost its message: ${line}`);
-    assert.strictEqual(sent.send[0], 'Connection refresh failed', `res.send received a rewritten body: ${sent.send[0]}`);
+    assert.strictEqual(sent.status, 400);
+    assert.match(sent.text, /^Connection refresh failed/, `the caller received a rewritten body: ${sent.text}`);
+    assert.strictEqual(line.includes(`Sending response (400): ${JSON.stringify(sent.text)}`), true, `the line carries the very string sent: ${line}`);
   });
 });

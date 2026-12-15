@@ -31,59 +31,43 @@ describe('theme resolution: unknown ids fall back with one actionable warning', 
     const themesDir = stageThemes();
     const logger = captureLogger();
 
-    try {
-      assert.strictEqual(resolveThemeId('bootstrap', { themesDir, logger }), 'bootstrap');
-      assert.strictEqual(logger.warnings.length, 0);
-    } finally {
-      fs.rmSync(themesDir, { recursive: true, force: true });
-    }
+    assert.strictEqual(resolveThemeId('bootstrap', { themesDir, logger }), 'bootstrap');
+    assert.strictEqual(logger.warnings.length, 0);
   });
 
   test('no theme.id at all resolves to the framework default, silently', () => {
     const themesDir = stageThemes();
     const logger = captureLogger();
 
-    try {
-      assert.strictEqual(resolveThemeId(undefined, { themesDir, logger }), DEFAULT_THEME_ID);
-      assert.strictEqual(logger.warnings.length, 0);
-    } finally {
-      fs.rmSync(themesDir, { recursive: true, force: true });
-    }
+    assert.strictEqual(resolveThemeId(undefined, { themesDir, logger }), DEFAULT_THEME_ID);
+    assert.strictEqual(logger.warnings.length, 0);
   });
 
   test('an unknown id falls back to the default with ONE warning naming the key, the value, and the valid set', () => {
     const themesDir = stageThemes();
     const logger = captureLogger();
 
-    try {
-      assert.strictEqual(resolveThemeId('studymonkey', { themesDir, logger }), DEFAULT_THEME_ID);
-      assert.strictEqual(logger.warnings.length, 1);
+    assert.strictEqual(resolveThemeId('studymonkey', { themesDir, logger }), DEFAULT_THEME_ID);
+    assert.strictEqual(logger.warnings.length, 1);
 
-      const warning = logger.warnings[0];
-      assert.ok(warning.includes('theme.id'), `expected ${JSON.stringify(warning)} to include ${JSON.stringify('theme.id')}`);
-      assert.ok(warning.includes('studymonkey'), `expected ${JSON.stringify(warning)} to include ${JSON.stringify('studymonkey')}`);
-      assert.ok(warning.includes(DEFAULT_THEME_ID), `expected ${JSON.stringify(warning)} to include ${JSON.stringify(DEFAULT_THEME_ID)}`);
-      assert.ok(warning.includes('bootstrap'), `expected ${JSON.stringify(warning)} to include ${JSON.stringify('bootstrap')}`);
-      assert.ok(warning.includes('newsflash'), `expected ${JSON.stringify(warning)} to include ${JSON.stringify('newsflash')}`);
-      // `_template` is a scaffold, never an option to offer
-      assert.strictEqual(warning.includes('_template'), false);
-    } finally {
-      fs.rmSync(themesDir, { recursive: true, force: true });
-    }
+    const warning = logger.warnings[0];
+    assert.ok(warning.includes('theme.id'), `expected ${JSON.stringify(warning)} to include ${JSON.stringify('theme.id')}`);
+    assert.ok(warning.includes('studymonkey'), `expected ${JSON.stringify(warning)} to include ${JSON.stringify('studymonkey')}`);
+    assert.ok(warning.includes(DEFAULT_THEME_ID), `expected ${JSON.stringify(warning)} to include ${JSON.stringify(DEFAULT_THEME_ID)}`);
+    assert.ok(warning.includes('bootstrap'), `expected ${JSON.stringify(warning)} to include ${JSON.stringify('bootstrap')}`);
+    assert.ok(warning.includes('newsflash'), `expected ${JSON.stringify(warning)} to include ${JSON.stringify('newsflash')}`);
+    // `_template` is a scaffold, never an option to offer
+    assert.strictEqual(warning.includes('_template'), false);
   });
 
   test('every resolve site sharing the bad id warns ONCE (sass + bundler, one build)', () => {
     const themesDir = stageThemes();
     const logger = captureLogger();
 
-    try {
-      resolveThemeId('brand-only-theme', { themesDir, logger });
-      resolveThemeId('brand-only-theme', { themesDir, logger });
-      resolveThemeId('brand-only-theme', { themesDir, logger });
-      assert.strictEqual(logger.warnings.length, 1);
-    } finally {
-      fs.rmSync(themesDir, { recursive: true, force: true });
-    }
+    resolveThemeId('brand-only-theme', { themesDir, logger });
+    resolveThemeId('brand-only-theme', { themesDir, logger });
+    resolveThemeId('brand-only-theme', { themesDir, logger });
+    assert.strictEqual(logger.warnings.length, 1);
   });
 
   test('an unreadable themes dir judges nothing: the id passes through unwarned', () => {

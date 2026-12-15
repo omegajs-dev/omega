@@ -1,15 +1,9 @@
 /**
  * Test: Firestore Security Rules - Payments Cart Documents
- * Tests that security rules correctly protect abandoned cart data
  *
  * Rules being tested:
- * - Authenticated user can create their own cart doc with status: 'pending'
- * - Authenticated user can update their own cart doc with status: 'pending'
- * - User cannot write to another user's cart doc
- * - User cannot rewrite `owner` on an update — the cart stays theirs
- * - User cannot set status to anything other than 'pending'
- * - User can read their own cart doc
- * - User cannot read another user's cart doc
+ * - A signed-in user reads, creates and updates only their own cart doc
+ * - Its status can only be 'pending', and `owner` cannot be rewritten on an update
  * - Anonymous cannot create/read/update cart docs
  * - Admin can read/write any cart doc
  *

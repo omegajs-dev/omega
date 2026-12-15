@@ -1,24 +1,12 @@
 /**
- * The default-page translations PACKAGED with @omega.js/web (#621).
+ * The default-page translations PACKAGED with @omega.js/web, translated ONCE
+ * (./generate-defaults.js) so no brand pays a provider for the same chrome
+ * (docs/shared/translation.md § Framework-shipped default-page translations).
  *
- * Every brand renders the SAME framework chrome on its auth, account, payment
- * and portal screens, so before #605 every brand paid a provider to translate
- * the identical strings, and after it those pages shipped in English. The
- * framework translates them ONCE (./generate-defaults.js), commits the result
- * inside the package, and every consumer reads it: default routes stay out of
- * PROVIDER calls and still get their /{lang}/ copies.
- *
- * Layout: `<pkg>/translations/{lang}/pages/{route}.json` — the SAME
- * `{lang}/{namespace}.json` shape as a consumer's own committed cache, loaded
- * by the same devkit loader, so a packaged file is reviewable, hand-fixable
- * and pruned exactly like one.
- *
- * The one difference is the KEY. A consumer's cache hashes the string as its
- * own site rendered it, brand name and all; the packaged one is brand-NEUTRAL
- * — the generator replaces its fixture brand with the SENTINEL before hashing,
- * and the read-through replaces the consumer's own brand name with the same
- * token before the lookup, then puts it back on the way out. "Sign in to
- * OmegaBrandFixture" and "Sign in to MiniCo" are one packaged entry.
+ * A packaged file has the shape of a consumer's own cache but a brand-NEUTRAL key:
+ * the generator swaps its fixture brand for the SENTINEL before hashing, and the
+ * read-through swaps the consumer's brand name for it before the lookup, then
+ * back on the way out.
  */
 const jetpack = require('fs-jetpack');
 const { hashKey, loadCache, LANGUAGE_NAMES } = require('@omega.js/devkit/translate');

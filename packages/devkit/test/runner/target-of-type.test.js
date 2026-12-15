@@ -10,7 +10,8 @@ const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { takeScratchHome } = require('@omega.js/devkit/test/scratch-home');
+// The machine home this file reads the registry in is a temp one, set once for the whole file.
+require('@omega.js/devkit/test/temp-home');
 const { targetOfType } = require('@omega.js/devkit/test/target-of-type');
 
 // A brand whose one web target is named `site`, with its dir on disk.
@@ -27,9 +28,7 @@ function brandWithSiteTarget() {
 }
 
 describe('targetOfType', () => {
-  test('answers the named target of a type and records no line in the machine registry', (t) => {
-    const giveBack = takeScratchHome();
-    t.after(giveBack);
+  test('answers the named target of a type and records no line in the machine registry', () => {
     const root = brandWithSiteTarget();
 
     assert.deepStrictEqual(targetOfType(root, 'web'), { name: 'site', dir: path.join(root, 'targets', 'site') });

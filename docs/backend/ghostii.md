@@ -230,8 +230,8 @@ NEWSLETTER_SOURCE='$feed:https://feeds.arstechnica.com/arstechnica/index' \
 | Env var | Description |
 |---|---|
 | `TEST_EXTENDED_MODE=1` | Enable full AI pipeline |
-| `NEWSLETTER_SOURCE=<type>` | Override source: `$feed:<url>`, `$parent`. Bypasses parent-server fetch, lets the generator's resolver run. |
-| `NEWSLETTER_NO_IMAGES=1` | Skip image generation (fast iteration on copy) |
+| `NEWSLETTER_SOURCE=<type>` | Override source: `$feed:<url>`, `$parent`. Without it the issue is written from the parent sources the test picked, which the generator asks for through its own resolver |
+| `NEWSLETTER_NO_IMAGES=1` | Pay for no image: each section gets a blank one (fast iteration on copy) |
 | `NEWSLETTER_CREATE_ARTICLE=1` | Publish linked blog article (OFF by default) |
 | `NEWSLETTER_FIXTURE=<name>` | Load specific fixture for render test |
 | `NEWSLETTER_TEMPLATE=<name>` | Override layout template |

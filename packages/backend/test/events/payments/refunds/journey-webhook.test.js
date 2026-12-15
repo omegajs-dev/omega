@@ -3,12 +3,10 @@
  * Simulates: basic → paid active → pending cancel → charge.refunded webhook → payment-refunded transition
  *
  * Verifies that refund webhook events:
- * 1. Flow through the pipeline correctly
- * 2. Trigger the payment-refunded transition (not subscription-cancelled)
- * 3. Extract refundDetails via the provider library's getRefundDetails()
- * 4. Record the transition name on the webhook doc for auditing
- *
- * 5. Fire exactly once when the same refund event is reprocessed
+ * 1. Trigger the payment-refunded transition (not subscription-cancelled)
+ * 2. Extract refundDetails via the provider library's getRefundDetails()
+ * 3. Record the transition name on the webhook doc for auditing
+ * 4. Fire exactly once when the same refund event is reprocessed
  *
  * Product-agnostic: resolves the first paid product from config.payment.products
  */

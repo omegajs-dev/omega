@@ -1,25 +1,10 @@
 /**
- * `omega customize <url>` mechanics (spec §8) — materialize a default page
- * into the consumer tree so it can diverge, without owning anything it
- * didn't change.
- *
- * Two lanes, decided by the resolved theme layout chain:
- *
- * - composition — the page's theme layout wraps its default composition in
- *   {% composition %}…{% endcomposition %} (a pure section composition).
- *   The materialized page = the default page's frontmatter + that inner
- *   body verbatim: clean one-liners, no copy inlined. The layout chain
- *   stays intact, so shared-band words keep flowing from the theme's
- *   frontmatter through `resolved.*`; the consumer owns only the
- *   composition order and whatever args they add.
- *
- * - shell — the theme layout still carries one-off markup (not yet a pure
- *   composition). The materialized page is a verbatim copy of the thin
- *   default page (layout pointer + permalink): everything keeps flowing;
- *   customization happens through frontmatter args over `resolved.*`.
- *
- * Both lanes prepend a YAML comment header (frontmatter comments never
- * reach the output), never overwrite, and are idempotent.
+ * `omega customize <url>`: materialize a default page into the consumer tree so
+ * it can diverge, without owning anything it didn't change. The resolved theme
+ * layout picks the lane: composition (the default page's frontmatter plus the
+ * layout's {% composition %} body) or shell (the thin default page verbatim).
+ * Both prepend a YAML comment header, never overwrite, and are idempotent.
+ * The contract: docs/web/sections.md § Customize.
  */
 const fs = require('node:fs');
 const path = require('node:path');

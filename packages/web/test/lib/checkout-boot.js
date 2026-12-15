@@ -1,29 +1,31 @@
 /**
- * Shared harness for driving the REAL checkout page module
- * (`core/js/pages/payment/checkout/index.js`) in node.
- *
- * The page is browser code behind two bundler aliases (`@omega.js/client`,
- * `__main_assets__/*`), so it loads through web's `loadModule` with the
- * runtime passed in. The client's own modules are stubbed at their named
- * exports: pulling the real ones would drag the Firebase singleton into a
- * bundle that only wants to watch a page paint.
- * The trial-eligibility request is held OPEN until the caller answers it, which
- * is what makes the paint ORDER observable at all.
+ * A case's own checkout, in a real Chrome page over the real client:
+ * `bootCheckout` starts the whole page (core/js/pages/payment/checkout/index.js)
+ * on the markup the base theme ships, for a buyer whose session the browser kept,
+ * and `checkoutModules` loads the page's own modules alone. The payment routes,
+ * Google's auth servers and the pixels are stood in for: each is a cloud.
  */
-const assert = require('node:assert');
+const assert = require('node:assert/strict');
 const path = require('node:path');
-const { setTimeout: delay } = require('node:timers/promises');
-const { loadModule } = require('@omega.js/web/test');
-const { User } = require('../../dist/vendor/account/index.js');
+const { casePage, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const { clientConfig } = require('../../dist/vendor/config/index.js');
+const { brandPage } = require('./brand-page.js');
+const { buildWith, miniData } = require('./build.js');
+const { builtBody } = require('./built-body.js');
+const { CLOUD } = require('./google-auth.js');
+const { keptSession } = require('./kept-session.js');
 const { CORE_DIR } = require('./web-target.js');
 
-const PAGE_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'payment', 'checkout', 'index.js');
+const MODULES_DIR = path.join(CORE_DIR, 'js', 'pages', 'payment', 'checkout', 'modules');
+const CHECKOUT_URL = 'https://brand.test/payment/checkout';
 
-const STUBS = {
-  '@omega.js/client/modules/form-manager.js': 'export const FormManager = globalThis.__FormManager;',
-  '@omega.js/client/modules/analytics.js': 'export const analytics = globalThis.__analytics;',
-};
+const ELIGIBILITY = 'GET /omega/payments/trial-eligibility';
+const INTENT = 'POST /omega/payments/intent';
+const DISCOUNT = 'GET /omega/payments/discount';
+// The provider's hosted checkout, which is what the page redirects to.
+const PROVIDER_CHECKOUT = 'https://provider.test/checkout/abc';
+// Firestore's, where the page writes a signed-in buyer's abandoned cart.
+const CART_WRITE = 'POST https://firestore.googleapis.com/google.firestore.v1.Firestore/Write/channel';
 
 /** The brand's catalog as build config hands it over: $100/yr, also monthly, trial on offer. */
 const SUBSCRIPTION = {
@@ -43,152 +45,140 @@ function bakedConfig(payment, capabilities) {
   return config;
 }
 
-/** The FormManager surface the page drives, with its gate + listener traffic recorded. */
-function makeFormManager(record) {
-  return class StubFormManager {
-    constructor(omega, selector, options) {
-      record.options = options;
-      record.gates = [];
-      record.resolved = [];
-      record.ready = false;
-      record.listeners = {};
-    }
+let builtMarkup = null;
 
-    on(event, handler) {
-      (record.listeners[event] ||= []).push(handler);
-      return this;
-    }
+// The built page, built once per suite file.
+function checkoutMarkup() {
+  builtMarkup ||= buildWith(miniData, {}, 'checkout-boot').then((pages) => builtBody(pages.get('/payment/checkout')));
 
-    addGate(name) { record.gates.push(name); return this; }
-    resolveGate(name) { record.resolved.push(name); return this; }
-    ready() { record.ready = true; }
-    setData(data) { record.data = data; }
-    getData() { return record.data || {}; }
-    setDirty() {}
+  return builtMarkup;
+}
+
+/**
+ * Boot the REAL checkout page with the trial-eligibility request held OPEN, so the
+ * paint ORDER can be seen. The session settles once the page has initialized without it.
+ * @param {object} t - the case
+ * @param {object} [options] - `search`, `product` (what the catalog sells), `providers` and `capabilities` (the
+ *   brand's payment config), `siteKey` (its reCAPTCHA), `routes` and `holdAuth` (leave the session unsettled)
+ * @returns {Promise<object>} what `casePage` hands back, with `look()` (the page now), `until(check)` (a look
+ *   that passes it), `answerEligibility(eligible)` and `pay()`, which answers the intent payload sent
+ */
+async function bootCheckout(t, {
+  search = '?product=premium', product = SUBSCRIPTION, providers = { stripe: { publishableKey: 'pk_test_123' } }, capabilities, siteKey, routes = {}, holdAuth = false,
+} = {}) {
+  const buyer = keptSession({ uid: 'u1', email: 'buyer@brand.test' });
+  let answer;
+  const eligibility = new Promise((resolve) => { answer = resolve; });
+
+  const checkout = await casePage({
+    url: `${CHECKOUT_URL}${search}`,
+    html: await checkoutMarkup(),
+    routes: {
+      ...buyer.routes,
+      [ELIGIBILITY]: async () => ({ json: { eligible: await eligibility } }),
+      [INTENT]: { json: { url: PROVIDER_CHECKOUT } },
+      'GET /omega/health': { json: {} },
+      [`GET ${PROVIDER_CHECKOUT}`]: { abort: true },
+      // Never answered: a refused write is sent again and again
+      [CART_WRITE]: () => new Promise(() => {}),
+      // The wallets' marks
+      'https://www.paypalobjects.com/webstatic/mktg/Logo/pp-logo-200px.png': { abort: true },
+      'https://www.gstatic.com/instantbuy/svg/dark_gpay.svg': { abort: true },
+      ...routes,
+    },
+  });
+  const { load, call, page, requests } = checkout;
+
+  await buyer.keep(call);
+  await load({ checkout: path.join(__dirname, 'page', 'checkout.js') });
+
+  // The page module must resolve on its own paint, never on the server's answer or
+  // the session's: with both held, a page that waited for one would never get past here.
+  await call(({ checkout: { boot } }, config) => boot(config), {
+    ...PAGE_CONFIG,
+    ...bakedConfig({ providers, products: [product] }, capabilities),
+    environment: 'production',
+    cloud: CLOUD,
+    ...(siteKey ? { captcha: { providers: { recaptcha: { siteKey } } } } : {}),
+  });
+
+  const look = () => call(({ checkout: { look: now } }) => now());
+  const until = (check) => t.waitFor(async () => {
+    const seen = await look();
+    check(seen);
+    return seen;
+  }, { timeout: SPAWN_TIMEOUT });
+
+  if (!holdAuth) {
+    buyer.settle();
+    await call(({ omega }) => omega.auth.settled);
+    // The one question a page that sells a trial asks by itself once the buyer is in
+    if (product.trial && !(await look()).error) {
+      await t.waitFor(() => assert.notStrictEqual(requests(ELIGIBILITY).length, 0, ELIGIBILITY), { timeout: SPAWN_TIMEOUT });
+    }
+  }
+
+  return {
+    ...checkout,
+    look,
+    until,
+    answerEligibility: async (eligible) => {
+      answer(eligible);
+      return until(({ paints }) => assert.ok(paints.some((paint) => paint.order), 'the money line is painted'));
+    },
+    // The pay click ends in a navigation to the provider, so the page stays put only here.
+    pay: async () => {
+      await until(({ armed }) => assert.ok(armed, 'the pay buttons are armed'));
+      await page.click('#checkout-form button[data-payment-method="card"]');
+      await t.waitFor(() => assert.strictEqual(requests(`GET ${PROVIDER_CHECKOUT}`).length, 1, 'the buyer is sent to the provider'), { timeout: SPAWN_TIMEOUT });
+      return requests(INTENT).at(-1).body;
+    },
   };
 }
 
 /**
- * Boot the REAL checkout page with the trial-eligibility request held open.
- * Every caller answers it before its test ends: an unanswered race leaves the
- * page's own 8s deadline standing, and node keeps the process alive for it.
- *
- * @param {object} [options] - `search` (the query string), `product` (what the
- *   catalog sells), `providers` (the brand's `payment.providers`) and
- *   `capabilities` (a capability table in place of the baked one)
- * @returns {Promise<object>} the recorded bindings updates, form traffic,
- *   requests and analytics events, `emit(event, payload)`, `pay(paymentMethod)`
- *   and `answerEligibility(eligible)`
+ * The checkout's own modules in a page with no checkout on it: `state`, `discount`
+ * and `api`, over the one state they share.
+ * @param {object} [options] - `search` (the query string) and `config` (client config beside the quiet one)
+ * @returns {Promise<object>} what `casePage` hands back, with `bindings(values)` (what the page would publish
+ *   with these values in the state), `applyCode(code, answer)` (type a code the server answers so: the state
+ *   and bindings it leaves) and `sendIntent()`, which answers the intent payload sent
  */
-async function bootCheckout({ search = '?product=premium', product = SUBSCRIPTION, providers = { stripe: { publishableKey: 'pk_test_123' } }, capabilities } = {}) {
-  const updates = [];
-  const requests = [];
-  const tracked = [];
-  const form = {};
-  let answerEligibility;
-  const eligibility = new Promise((resolve) => { answerEligibility = resolve; });
-
-  globalThis.__FormManager = makeFormManager(form);
-  globalThis.__analytics = {
-    transports: { browser: {} },
-    createConsentGate: () => () => true,
-    configure: () => {},
-    // The client module's door, which is where web's `event()` hands off. The
-    // catalog and the pixels are another suite's subject; what this one can see
-    // is the canonical event the PAGE fired, with its params.
-    event: (name, params) => tracked.push({ name, params }),
-  };
-
-  globalThis.window = {
-    location: { search, href: `https://brand.test/payment/checkout${search}`, origin: 'https://brand.test' },
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  };
-  globalThis.document = {
-    cookie: '',
-    querySelector: () => null,
-    querySelectorAll: () => [],
-    getElementById: () => null,
-  };
-
-  // The signed-in buyer: the one User the listener delivers and the page reads
-  const buyer = new User({}, { uid: 'u1', email: 'buyer@brand.test' });
-
-  const omega = {
-    // Baked the way the build bakes it, so the capability table rides along
-    config: bakedConfig({ providers, products: [product] }, capabilities),
-    isDevelopment: () => false,
-    getApiUrl: () => 'https://api.test',
-    dom: { ready: async () => {} },
-    bindings: { update: (data) => updates.push(data) },
-    // Auth never settles on its own here: only the listener the page registers
-    // decides when, and the page must have painted long before that.
-    auth: {
-      user: buyer,
-      listen: (options, callback) => setTimeout(() => callback({ user: buyer, denied: false }), 0),
+async function checkoutModules({ search = '', config = {} } = {}) {
+  let validated;
+  const page = await brandPage({
+    url: `${CHECKOUT_URL}${search}`,
+    routes: {
+      [DISCOUNT]: () => ({ json: validated }),
+      [INTENT]: { json: { url: PROVIDER_CHECKOUT } },
     },
-    storage: { get: (key, fallback) => fallback, set: () => {}, remove: () => {} },
-    firestore: { doc: () => ({ set: async () => {} }) },
-    request: async (url, options = {}) => {
-      requests.push({ url, options });
+    modules: Object.fromEntries(['state', 'discount', 'api'].map((name) => [name, path.join(MODULES_DIR, `${name}.js`)])),
+    config: { ...PAGE_CONFIG, ...config },
+  });
+  const { call, requests } = page;
 
-      if (url.includes('trial-eligibility')) {
-        return { eligible: await eligibility };
-      }
-
-      if (url.includes('payments/intent')) {
-        // The provider's hosted checkout, which is what the page redirects to.
-        // A payload-less answer is what the page treats as a failed intent.
-        return { url: 'https://provider.test/checkout/abc' };
-      }
-
-      return {};
-    },
-  };
-
-  const page = await loadModule(PAGE_ENTRY, { omega }, { stubs: STUBS });
-
-  // The page module must resolve on its own paint, never on the server's
-  // answer — a page that only finishes when the backend does is the bug, so it
-  // gets a verdict here rather than hanging the run.
-  let timer;
-  const painted = await Promise.race([
-    page.default().then(() => true),
-    new Promise((resolve) => { timer = setTimeout(() => resolve(false), 2000); }),
-  ]);
-  clearTimeout(timer);
-  assert.ok(painted, 'the checkout page finished initializing without waiting on trial eligibility');
-
-  // One turn for the request, one for the paint that follows it. A caller
-  // waiting out the page's own eligibility deadline passes its own ms.
-  const settle = (ms = 5) => delay(ms);
+  const bindings = (values = {}) => call(({ state: { state, buildBindingsState } }, given) => {
+    Object.assign(state, given);
+    return JSON.parse(JSON.stringify(buildBindingsState()));
+  }, values);
 
   return {
-    updates,
-    requests,
-    tracked,
-    form,
-    settle,
-    emit: async (event, payload) => {
-      for (const handler of form.listeners[event] || []) {
-        await handler(payload);
-      }
-    },
-    // The pay click, fired WITHOUT being awaited: the real submit handler ends
-    // in a promise that never resolves, because the page is navigating to the
-    // provider by then. The intent POST lands in `requests` before that.
-    pay: async (paymentMethod = 'card') => {
-      for (const handler of form.listeners.submit || []) {
-        handler({ $submitButton: { getAttribute: () => paymentMethod } });
-      }
+    ...page,
+    bindings,
+    applyCode: async (code, answer) => {
+      validated = answer;
+      const state = await call(async ({ state: shared, discount }, typed) => {
+        await discount.applyDiscountCode(typed, () => {});
+        return shared.state;
+      }, code);
 
-      await settle();
+      return { state, ui: state.discountUI, bindings: await bindings() };
     },
-    answerEligibility: async (eligible) => {
-      answerEligibility(eligible);
-      await settle();
+    sendIntent: async () => {
+      await call(({ state: { state }, api }) => api.createPaymentIntent({ state, provider: 'stripe', formData: {} }));
+      return requests(INTENT).at(-1).body;
     },
   };
 }
 
-module.exports = { bootCheckout, SUBSCRIPTION };
+module.exports = { bootCheckout, checkoutModules, SUBSCRIPTION, ELIGIBILITY, DISCOUNT };

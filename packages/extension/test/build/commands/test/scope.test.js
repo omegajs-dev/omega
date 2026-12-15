@@ -7,7 +7,7 @@
  */
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, VERB_TIMEOUT, SPAWN_TIMEOUT } = require('@omega.js/extension/test');
+const { describe, test, VERB_TIMEOUT, VERB_CASE_TIMEOUT, SPAWN_TIMEOUT } = require('@omega.js/extension/test');
 const { extensionTarget, runVerb, PACKAGE_ROOT } = require('../../../lib/_extension-target.js');
 
 // The shared file as typed for the target's own, and for the framework's, through node_modules.
@@ -22,7 +22,7 @@ test(${JSON.stringify(TARGET_CASE)}, () => {});
 `;
 
 describe('omega test on an extension target', () => {
-  test('a path in the target\'s own test/ runs there, never the framework suite of the same name', { timeout: VERB_TIMEOUT }, async () => {
+  test('a path in the target\'s own test/ runs there, never the framework suite of the same name', { timeout: VERB_CASE_TIMEOUT }, async () => {
     const dir = extensionTarget({ [SHARED_FILE]: TARGET_SUITE });
     const { status, output, timedOut } = await runVerb(dir, [SHARED_FILE], { timeout: VERB_TIMEOUT });
 
@@ -32,7 +32,7 @@ describe('omega test on an extension target', () => {
     assert.ok(!output.includes(FRAMEWORK_CASE), output);
   });
 
-  test('a framework suite typed through node_modules runs against the target with no --scope, and the target\'s own does not', { timeout: VERB_TIMEOUT }, async () => {
+  test('a framework suite typed through node_modules runs against the target with no --scope, and the target\'s own does not', { timeout: VERB_CASE_TIMEOUT }, async () => {
     // Unbuilt, so the framework's boot file can only name this target's missing build.
     const dir = extensionTarget({ [SHARED_FILE]: TARGET_SUITE });
     const { output, timedOut } = await runVerb(dir, [FRAMEWORK_FILE], { timeout: VERB_TIMEOUT });
@@ -72,7 +72,7 @@ describe('omega test on an extension target', () => {
     }
   });
 
-  test('a framework path that matches nothing fails naming it as typed, and runs no suite', { timeout: VERB_TIMEOUT }, async () => {
+  test('a framework path that matches nothing fails naming it as typed, and runs no suite', { timeout: VERB_CASE_TIMEOUT }, async () => {
     const dir = extensionTarget({});
     const typed = 'node_modules/@omega.js/extension/test/boot/nope.test.js';
     const { status, output, timedOut } = await runVerb(dir, ['--scope=framework', typed], { timeout: VERB_TIMEOUT });

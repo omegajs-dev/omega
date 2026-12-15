@@ -1,16 +1,13 @@
 /**
  * Test: live-lane suites address the lane THIS run booted (pure logic)
  *
- * The mcp and verts suites hardcoded `http://localhost:5002`. A lane that
- * bumps off the classic ports (a second brand's emulator, or the corpus lane
- * booting beside a running dev stack) still answers on its own hosting port —
- * so all 24 of those tests left the lane and hit whatever held 5002, which on
- * a dev machine is a LIVE stack.
+ * A lane can bump off the classic ports (a second brand's emulator, or the corpus lane
+ * beside a running dev stack). A suite with a typed port then leaves its lane and hits
+ * whatever holds that port, which on a dev machine is a LIVE stack.
  *
- * The lane's resolved port lives in one place: the test context's
- * `config.apiUrl`, built from the same port map (`.temp/ports.json` →
- * `firebase.json` → classic) the runner's own http client uses. This is a
- * static tripwire — a literal lane port in a suite is the bug returning.
+ * The lane's resolved port lives in one place: the test context's `config.apiUrl`, built
+ * from the same port map (`.temp/ports.json` → `firebase.json` → classic) the runner's
+ * own http client uses.
  */
 const fs = require('fs');
 const path = require('path');

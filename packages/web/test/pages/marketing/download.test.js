@@ -5,23 +5,22 @@
  * formats shows one split button: the first format, then a menu of the rest.
  *
  * Detection itself is NOT tested here: both the download and the extension page
- * call the shared client logic (omega.utilities.getPlatform/getBrowser): the
- * pin for that is in this file's last test, on the page bundles.
+ * call the shared client logic (omega.utilities.getPlatform/getBrowser), and one
+ * case below pins that on their sources. What a click does runs in a page.
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
-const { setImmediate: settle } = require('node:timers/promises');
 const cheerio = require('cheerio');
-const esbuild = require('esbuild');
-const { clientConfig } = require('../../../dist/vendor/config/index.js');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/web/test');
+const { describe, test, casePage, PAGE_CONFIG } = require('@omega.js/web/test');
 
 const { buildWith: sharedBuildWith, miniData } = require('../../lib/build.js');
+const { builtBody } = require('../../lib/built-body.js');
+const { assertEmailNamedByAria } = require('../../lib/email-field.js');
 const { CORE_DIR, THEMES_DIR } = require('../../lib/web-target.js');
 
 const PAGE_MODULE = path.join(CORE_DIR, 'js', 'pages', 'download', 'index.js');
+const PIXELS = path.join(__dirname, '..', '..', 'lib', 'page', 'pixels.js');
 
 const buildWith = (siteData, overrides) => sharedBuildWith(siteData, overrides, 'download-test');
 
@@ -31,6 +30,8 @@ const buildWith = (siteData, overrides) => sharedBuildWith(siteData, overrides, 
 // the releases page.
 const RELEASES = 'https://github.com/mini-org/mini-releases/releases/latest';
 const DL = (asset) => `${RELEASES}/download/MiniCo-${asset}`;
+const APPIMAGE = DL('linux-appimage.AppImage');
+const SNAP = 'https://snapcraft.io/mini';
 const withDownloads = {
   ...miniData,
   repo: { provider: 'github', owner: 'mini-org' },
@@ -56,224 +57,54 @@ const cardOf = ($, platform) => {
 // The arrow half: the framework's dropdown toggle, inside the card's split button
 const arrowsOf = (card) => card.find('.omega-dl-card__split [data-bs-toggle="dropdown"]');
 
-// The page module bundled the way the page bundle takes it, with the runtime
-// the boot would hand it supplied by the case instead
-let bundling = null;
-function pageModuleSource() {
-  bundling ||= esbuild.build({
-    entryPoints: [PAGE_MODULE],
-    bundle: true,
-    write: false,
-    format: 'cjs',
-    platform: 'browser',
-    logLevel: 'silent',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'runtime', namespace: 'omega-runtime-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-runtime-stub' }, () => {
-          return { contents: 'export default globalThis.omega;' };
-        });
-      },
-    }],
-  }).then((result) => result.outputFiles[0].text);
-
-  return bundling;
-}
-
-/** An element of the built page, as much of the DOM as the page module touches */
-class PageElement {
-  constructor(node, wrap, $) {
-    this.node = node;
-    this.wrap = wrap;
-    this.$node = $(node);
-    this.listeners = {};
-    this.style = {};
-  }
-
-  get tagName() { return this.node.name.toUpperCase(); }
-  get id() { return this.getAttribute('id') || ''; }
-  get href() { return this.getAttribute('href') || ''; }
-  get hidden() { return this.hasAttribute('hidden'); }
-  set hidden(on) { if (on) { this.setAttribute('hidden', ''); } else { this.removeAttribute('hidden'); } }
-  get textContent() { return this.$node.text(); }
-  set textContent(text) { this.$node.text(String(text)); }
-  get innerHTML() { return this.$node.html(); }
-  set innerHTML(markup) { this.$node.html(String(markup)); }
-
-  get parentElement() {
-    const parent = this.node.parent;
-    return parent && parent.type === 'tag' ? this.wrap(parent) : null;
-  }
-
-  get dataset() {
-    const attr = (key) => `data-${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`;
-    return new Proxy({}, {
-      get: (_, key) => (typeof key === 'string' ? this.$node.attr(attr(key)) : undefined),
-      set: (_, key, value) => { this.$node.attr(attr(key), String(value)); return true; },
-      has: (_, key) => this.$node.attr(attr(key)) !== undefined,
-    });
-  }
-
-  get classList() {
-    const $node = this.$node;
-    return {
-      add: (...names) => { $node.addClass(names.join(' ')); },
-      remove: (...names) => { $node.removeClass(names.join(' ')); },
-      contains: (name) => $node.hasClass(name),
-      toggle: (name, force) => {
-        const on = force === undefined ? !$node.hasClass(name) : Boolean(force);
-        $node.toggleClass(name, on);
-        return on;
-      },
-    };
-  }
-
-  getAttribute(name) { return this.$node.attr(name) ?? null; }
-  setAttribute(name, value) { this.$node.attr(name, String(value)); }
-  removeAttribute(name) { this.$node.removeAttr(name); }
-  hasAttribute(name) { return this.$node.attr(name) !== undefined; }
-  matches(selector) { return this.$node.is(selector); }
-  closest(selector) { return this.wrap(this.$node.closest(selector)[0]); }
-  querySelector(selector) { return this.wrap(this.$node.find(selector)[0]); }
-  querySelectorAll(selector) { return this.$node.find(selector).toArray().map(this.wrap); }
-  appendChild(child) { this.$node.append(child.node); return child; }
-  append(...children) { children.forEach((child) => this.appendChild(child)); }
-  remove() { this.$node.remove(); }
-  addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); }
-  removeEventListener(type, handler) { this.listeners[type] = (this.listeners[type] || []).filter((each) => each !== handler); }
-}
-
-// The tracking-consent record the banner writes, granting every category
-const CONSENTED = { analytics: true, marketing: true, region: 'opt-out', version: 1 };
-
-// A runtime member the cases do not read (the notify form's request, say)
-// answers as an inert callable, so the page's other wiring stands up quietly
-const inert = () => new Proxy(function inertMember() {}, {
-  get: (_, key) => (key === 'then' || typeof key === 'symbol' ? undefined : inert()),
-  apply: () => inert(),
-});
-const withInert = (members) => new Proxy(members, {
-  get: (target, key) => (key in target || typeof key === 'symbol' || key === 'then' ? target[key] : inert()),
-});
+// A visitor on Linux, as Chrome names one: the detector reads the identity, whatever machine runs the suite
+const LINUX = {
+  userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
+  userAgentMetadata: { platform: 'Linux', platformVersion: '6.8.0', architecture: 'x86', model: '', mobile: false },
+};
 
 /**
- * Run the REAL page module over the BUILT page in a vm sandbox standing in for
- * the browser (node has no DOM and web pulls in no jsdom): the GA4 pixel records
- * the click reports the real analytics module hands it, and Bootstrap's Modal
- * records the walkthroughs opened.
+ * The REAL page module over the BUILT page, opened by a visitor on Linux who
+ * consented to being counted. Every download is a dead address, so a click on
+ * one leaves the page where the case can read it.
  *
  * @param {string} html - the built /download page
- * @param {string} platform - what the shared detector answers
- * @returns {Promise<{ $: Function, click: Function, reports: Array, opened: Array, stop: Function }>}
+ * @returns {Promise<object>} what `casePage` hands back, with `click(href)` and `look()` over it
  */
-async function standPage(html, platform) {
-  const $ = cheerio.load(html);
-  const wrapped = new Map();
-  const wrap = (node) => {
-    if (!node) {
-      return null;
-    }
-    if (!wrapped.has(node)) {
-      wrapped.set(node, new PageElement(node, wrap, $));
-    }
-    return wrapped.get(node);
-  };
-
-  const reports = [];
-  const opened = [];
-  const timers = [];
-  const listen = (target) => {
-    target.listeners = {};
-    target.addEventListener = PageElement.prototype.addEventListener;
-    target.removeEventListener = PageElement.prototype.removeEventListener;
-    return target;
-  };
-
-  class Modal {
-    constructor(el) { this.el = el; }
-    static getOrCreateInstance(el) { return new Modal(el); }
-    static getInstance(el) { return new Modal(el); }
-    show() { opened.push(this.el); }
-    hide() {}
-  }
-
-  const document = listen({
-    readyState: 'complete',
-    get body() { return wrap($('body')[0]); },
-    get documentElement() { return wrap($('html')[0]); },
-    getElementById: (id) => wrap($(`[id="${id}"]`)[0]),
-    createElement: (tag) => wrap($(`<${tag}></${tag}>`)[0]),
-    querySelector: (selector) => wrap($(selector)[0]),
-    querySelectorAll: (selector) => $(selector).toArray().map(wrap),
+async function standPage(html) {
+  const page = await casePage({
+    url: 'https://brand.test/download',
+    html: builtBody(html),
+    routes: {
+      'GET /omega/health': { body: '' },
+      ...Object.fromEntries([DL('linux-deb.deb'), APPIMAGE, SNAP].map((href) => [href, { abort: true }])),
+    },
   });
-  const window = listen({
-    document,
-    console,
-    URL,
-    URLSearchParams,
-    location: { href: 'http://localhost/download', origin: 'http://localhost', pathname: '/download', search: '', hash: '' },
-    bootstrap: { Modal },
-    // The GA4 pixel the real analytics transport hands each report to
-    gtag: (command, name, params) => { if (command === 'event') { reports.push({ name, params }); } },
-    omega: withInert({
-      config: clientConfig({ analytics: { providers: { google: { id: 'G-TEST' } } } }),
-      storage: { get: (key, fallback) => (key === 'trackingConsent' ? CONSENTED : fallback), set: () => {} },
-      dom: { ready: () => Promise.resolve() },
-      utilities: { getPlatform: () => platform },
-    }),
-    setTimeout: (fn, ms, ...args) => { const id = setTimeout(fn, ms, ...args); timers.push(id); return id; },
-    clearTimeout,
-    setInterval: (fn, ms, ...args) => { const id = setInterval(fn, ms, ...args); timers.push(id); return id; },
-    clearInterval,
-    queueMicrotask,
-    module: { exports: {} },
-  });
-  window.window = window;
+  await page.page.setUserAgent(LINUX);
+  await page.load({ theme: path.join(THEMES_DIR, 'bootstrap', '_theme.js'), download: PAGE_MODULE, pixels: PIXELS });
+  await page.call(async ({ omega, download, pixels }, config) => {
+    await omega.initialize(config);
+    omega.storage.set('trackingConsent', { analytics: true, marketing: true, region: 'opt-out', version: 1 });
+    pixels.install(['gtag']);
+    // Each walkthrough Bootstrap is asked to open, as the platforms whose steps it shows
+    globalThis.walkthroughs = [];
+    document.addEventListener('show.bs.modal', ({ target }) => {
+      globalThis.walkthroughs.push([...target.querySelectorAll('.platform-instructions')].filter(($steps) => !$steps.hidden).map(($steps) => $steps.dataset.platform));
+    });
+    await download.default();
+  }, PAGE_CONFIG);
 
-  vm.createContext(window);
-  vm.runInContext(await pageModuleSource(), window, { filename: PAGE_MODULE });
-  const page = window.module.exports.default || window.module.exports;
-  await page({ omega: window.omega, options: {} });
-
-  const fire = (target, event) => {
-    event.currentTarget = target;
-    for (const handler of [...(target.listeners[event.type] || [])]) {
-      handler.call(target, event);
-    }
+  return {
+    ...page,
+    /** Click the Linux card's link to one file. */
+    click: (href) => page.call((modules, to) => { document.querySelector(`[data-download-card][data-platform="linux"] a[href="${to}"]`).click(); }, href),
+    /** What the visitor was counted for, the walkthroughs opened, and the hero's words. */
+    look: () => page.call(({ pixels }) => ({
+      reports: pixels.told.map(([, , name, params]) => ({ name, params })),
+      walkthroughs: globalThis.walkthroughs,
+      hero: document.querySelector('#download-hero [data-hero-label]').textContent,
+    })),
   };
-  const click = async (node) => {
-    const target = wrap(node);
-    const event = {
-      type: 'click',
-      target,
-      button: 0,
-      defaultPrevented: false,
-      stopped: false,
-      preventDefault() { this.defaultPrevented = true; },
-      stopPropagation() { this.stopped = true; },
-      stopImmediatePropagation() { this.stopped = true; },
-    };
-    const chain = [];
-    for (let at = target; at; at = at.parentElement) {
-      chain.push(at);
-    }
-    for (const at of [...chain, document, window]) {
-      fire(at, event);
-      if (event.stopped) {
-        break;
-      }
-    }
-    await settle();
-  };
-
-  await settle();
-  return { $, click, reports, opened, stop: () => timers.forEach((id) => { clearTimeout(id); clearInterval(id); }) };
 }
 
 describe('download-page', () => {
@@ -329,50 +160,6 @@ describe('download-page', () => {
     }
   });
 
-  test('given a click on the Linux main half, the click report names the first format', async (t) => {
-    const page = await standPage((await buildWith(withDownloads)).get('/download'), 'linux');
-    t.after(page.stop);
-
-    const main = cardOf(page.$, 'linux').find('.omega-dl-card__split a[data-download]').not('.dropdown-menu a');
-    assert.strictEqual(main.length, 1, 'the Linux card has a split button main half');
-    await page.click(main[0]);
-
-    const downloads = page.reports.filter((report) => report.name === 'file_download');
-    assert.strictEqual(downloads.length, 1, 'one file_download report');
-    assert.strictEqual(downloads[0].params.download_name, 'Debian package');
-  });
-
-  test('given a click on a store item no walkthrough opens; on an asset item the platform\'s walkthrough opens', async (t) => {
-    const html = (await buildWith(withDownloads)).get('/download');
-    const itemOf = (page, href) => {
-      const item = cardOf(page.$, 'linux').find(`.dropdown-menu a[href="${href}"]`);
-      assert.strictEqual(item.length, 1, `the Linux menu holds ${href}`);
-      return item[0];
-    };
-
-    const store = await standPage(html, 'linux');
-    t.after(store.stop);
-    await store.click(itemOf(store, 'https://snapcraft.io/mini'));
-    assert.strictEqual(store.opened.length, 0, 'the Snap Store item opens no walkthrough');
-
-    const asset = await standPage(html, 'linux');
-    t.after(asset.stop);
-    await asset.click(itemOf(asset, DL('linux-appimage.AppImage')));
-    assert.strictEqual(asset.opened.length, 1, 'the AppImage item opens a walkthrough');
-    const linuxSteps = asset.opened[0].querySelector('.platform-instructions[data-platform="linux"]');
-    assert.strictEqual(linuxSteps && !linuxSteps.hidden, true, 'the walkthrough shows the Linux steps');
-  });
-
-  test('the hero\'s words are the detected platform card\'s main link words, translated with it', async (t) => {
-    // A translated page carries the frontmatter's words in its own language
-    const built = (await buildWith(withDownloads)).get('/download');
-    assert.strictEqual(built.split('Download for Linux').length - 1, 1, 'the Linux main link carries the frontmatter words once');
-    const page = await standPage(built.replace('Download for Linux', 'Télécharger pour Linux'), 'linux');
-    t.after(page.stop);
-
-    assert.strictEqual(page.$('#download-hero [data-hero-label]').text(), 'Télécharger pour Linux', 'the hero reads the Linux main link\'s words');
-  });
-
   test('ONE mobile notify form covers every unshipped store', async () => {
     const pages = await buildWith(withDownloads);
     const download = pages.get('/download');
@@ -385,6 +172,12 @@ describe('download-page', () => {
     // Mobile derives nothing while MAM is parked, so a shipped desktop
     // release never puts a store badge on the mobile band.
     assert.ok(!download.includes('omega-dl-store__badge'), 'no mobile store badge without a mobile fact');
+  });
+
+  test('the notify form\'s email input is named by its aria-label, with no label pointing at it', async () => {
+    const pages = await buildWith(withDownloads);
+
+    assertEmailNamedByAria(pages.get('/download'), '#mobile-email-form');
   });
 
   test('every mobile store unshipped → still exactly one form', async () => {
@@ -502,5 +295,36 @@ describe('download-page', () => {
     for (const source of [download, extension]) {
       assert.ok(!/navigator\.(userAgent|platform)/.test(source), 'no page-local ua sniffing');
     }
+  });
+
+  test('a click on the Linux main half is counted by the first format\'s own name, and opens the Linux steps', async () => {
+    const { click, look } = await standPage((await buildWith(withDownloads)).get('/download'));
+
+    await click(DL('linux-deb.deb'));
+
+    const { reports, walkthroughs } = await look();
+    assert.deepStrictEqual(reports.map(({ name, params }) => [name, params.download_name]), [['file_download', 'Debian package']], 'one file_download report, naming the first format and never the words on the button');
+    assert.deepStrictEqual(walkthroughs, [['linux']], 'and the walkthrough opens on the Linux steps');
+  });
+
+  test('a click on a store item opens no walkthrough; on an asset item the platform\'s walkthrough opens', async () => {
+    const { click, look } = await standPage((await buildWith(withDownloads)).get('/download'));
+
+    await click(SNAP);
+    const store = await look();
+    assert.strictEqual(store.reports.length, 1, 'the Snap Store click is answered');
+    assert.deepStrictEqual(store.walkthroughs, [], 'and opens no walkthrough');
+
+    await click(APPIMAGE);
+    assert.deepStrictEqual((await look()).walkthroughs, [['linux']], 'the AppImage item opens the walkthrough on the Linux steps');
+  });
+
+  test('the hero\'s words are the detected platform card\'s main link words, translated with it', async () => {
+    // A translated page carries the frontmatter's words in its own language
+    const built = (await buildWith(withDownloads)).get('/download');
+    assert.strictEqual(built.split('Download for Linux').length - 1, 1, 'the Linux main link carries the frontmatter words once');
+    const { look } = await standPage(built.replace('Download for Linux', 'Télécharger pour Linux'));
+
+    assert.strictEqual((await look()).hero, 'Télécharger pour Linux', 'the hero reads the Linux main link\'s words');
   });
 });

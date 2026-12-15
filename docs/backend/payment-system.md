@@ -270,19 +270,25 @@ The analytics fire is dropped WHOLE rather than re-resolved without its transiti
 
 ### Subscription Transitions
 
-| Transition | Before → After | File | Email event |
-|---|---|---|---|
-| `payment-refunded` | detected from the event type, not the state diff | `transitions/subscription/payment-refunded.js` | `refunded` |
-| `new-subscription` | basic/null → active paid | `transitions/subscription/new-subscription.js` | `confirmation` |
-| `subscription-winback` | cancelled paid → active paid | `transitions/subscription/subscription-winback.js` | `confirmation` (delegates to `new-subscription.js`) |
-| `checkout-declined` | basic/null → suspended | `transitions/subscription/checkout-declined.js` | none — log only |
-| `checkout-declined` | cancelled paid → suspended (a win-back that declines) | `transitions/subscription/checkout-declined.js` | none — log only |
-| `payment-failed` | active → suspended | `transitions/subscription/payment-failed.js` | `payment-failed` |
-| `payment-recovered` | suspended → active | `transitions/subscription/payment-recovered.js` | `payment-recovered` |
-| `cancellation-requested` | pending=false → pending=true | `transitions/subscription/cancellation-requested.js` | `cancellation-requested` |
-| `cancellation-removed` | pending=true → pending=false, same product, still active | `transitions/subscription/cancellation-removed.js` | none — log only |
-| `subscription-cancelled` | non-cancelled → cancelled | `transitions/subscription/subscription-cancelled.js` | `cancelled` |
-| `plan-changed` | active product A → active product B | `transitions/subscription/plan-changed.js` | `plan-changed` |
+| Transition | Before → After | File | Email event | Analytics event |
+|---|---|---|---|---|
+| `payment-refunded` | detected from the event type, not the state diff | `transitions/subscription/payment-refunded.js` | `refunded` | `refund` |
+| `new-subscription` | basic/null → active paid | `transitions/subscription/new-subscription.js` | `confirmation` | `purchase`, or `trial_start` with a trial |
+| `subscription-winback` | cancelled paid → active paid | `transitions/subscription/subscription-winback.js` | `confirmation` (delegates to `new-subscription.js`) | `purchase` |
+| `checkout-declined` | basic/null → suspended | `transitions/subscription/checkout-declined.js` | none: log only | none |
+| `checkout-declined` | cancelled paid → suspended (a win-back that declines) | `transitions/subscription/checkout-declined.js` | none: log only | none |
+| `payment-failed` | active → suspended | `transitions/subscription/payment-failed.js` | `payment-failed` | `trial_lapse` inside a trial, else none |
+| `payment-recovered` | suspended → active | `transitions/subscription/payment-recovered.js` | `payment-recovered` | `payment_recovered` |
+| `cancellation-requested` | pending=false → pending=true | `transitions/subscription/cancellation-requested.js` | `cancellation-requested` | none |
+| `cancellation-removed` | pending=true → pending=false, same product, still active | `transitions/subscription/cancellation-removed.js` | none: log only | `subscription_uncancel` |
+| `subscription-cancelled` | non-cancelled → cancelled | `transitions/subscription/subscription-cancelled.js` | `cancelled` | `subscription_cancel`, `trial_lapse` inside a trial, none after a reported lapse |
+| `plan-changed` | active product A → active product B | `transitions/subscription/plan-changed.js` | `plan-changed` | `subscription_plan_change` |
+
+- **A payment event with no transition** books `trial_convert` on the first charge after a trial, and `subscription_renew` on any other charge.
+- **Two transitions with an email book nothing on purpose.**
+  - `cancellation-requested`: nothing has ended and no money moved.
+  - `payment-failed` outside a trial: the provider still retries the charge.
+- **The trial check reads the subscription's term, never an invoice amount.** So a real charge taken while the trial term still runs books nothing.
 
 **Order is behavior.** `payment-refunded` is checked first, from the event type alone (a refund may not move the subscription's state at all). The rest are an ordered ladder — most specific first — and the table lists them in that order (`checkout-declined` is reached by two rules, hence two rows). Two placements carry the weight:
 
@@ -863,7 +869,10 @@ It **refuses in production**, and that guard is load-bearing rather than decorat
 
 ## Scenario coverage matrix
 
-Every scenario in [#212](https://github.com/Omega-JS-Stack/omega/issues/212)'s spec, and the file that pins it. `test/` paths are relative to `packages/backend/`; the unit tier is plain-node (no emulator), the journey tier runs the real pipeline against the emulator.
+Every scenario in [#212](https://github.com/Omega-JS-Stack/omega/issues/212)'s spec, and the file that pins it. `test/` paths are relative to `packages/backend/`.
+
+- A `journey-*` suite runs the whole pipeline through the run's own triggers.
+- The other webhook and sweep suites call the real trigger or cron directly, over [a Firestore of the case's own](test-framework.md#a-firestore-of-the-cases-own) on the same emulator.
 
 | # | Scenario | Pinned by |
 |---|---|---|

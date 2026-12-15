@@ -1,33 +1,11 @@
 /**
- * Markdown renderer — deterministic, no AI cost. Walks the `structure` object
- * produced by structure.js and emits a markdown document suitable for pasting
- * into Beehiiv's block editor (one section per `## heading` block, so you can
- * drop ad blocks between dispatches).
+ * Markdown renderer: walks the `structure` object structure.js produced, with no AI,
+ * into a document for Beehiiv's block editor. The rendered HTML is one giant block
+ * there, so each section is a standalone `## heading` block, and an ad can be
+ * dropped between two of them.
  *
- * Why this exists:
- *   - The MJML-rendered HTML is one giant styled block. Pasting it into Beehiiv
- *     defeats the block editor — ads can't be inserted between sections.
- *   - Markdown gives Beehiiv (and any future provider) a clean per-section
- *     structure that maps to native blocks.
- *
- * Why programmatic, not AI:
- *   - Cost: zero. Layout never changes between issues for a given template.
- *   - Determinism: same `structure` → same markdown. Easy to test.
- *   - SSOT: the AI-authored `structure` is the source of truth; markdown and
- *     HTML are two views of the same data.
- *
- * Template-awareness:
- *   - `clean`/`editorial` use the classic shape (intro + sections[]).
- *   - `field-report` uses dispatches[] with kickers, bylines, dataPoints.
- *   - The renderer reads `structure._meta.template` (set by structure.js) to
- *     pick the body strategy; falls back to "classic sections" if absent.
- *
- * Sections render as standalone blocks so each can be pasted independently:
- *   - heading (## ...)
- *   - image (markdown ![alt](url) — only if image URL is present)
- *   - body
- *   - CTA as a markdown link on its own line
- *   - horizontal rule between sections (---)
+ * `structure._meta.template` picks the body shape: `field-report` reads dispatches[],
+ * every other template the classic sections[].
  */
 
 /**

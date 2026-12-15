@@ -50,10 +50,12 @@ function formatDay(ms) {
  * Resolve the rolling-date anchor (UTC-midnight ms). Precedence: explicit
  * option > OMEGA_SAMPLE_ANCHOR env (the harness determinism pin) > today.
  * @param {string} [explicit] - YYYY-MM-DD
+ * @param {object} [options]
+ * @param {object} [options.env] - the environment holding the pin (default: process.env)
  * @returns {number}
  */
-function resolveAnchor(explicit) {
-  const value = explicit || process.env.OMEGA_SAMPLE_ANCHOR;
+function resolveAnchor(explicit, { env = process.env } = {}) {
+  const value = explicit || env.OMEGA_SAMPLE_ANCHOR;
   if (!value) {
     const now = new Date();
     return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
@@ -75,14 +77,10 @@ function shiftDay(value, anchorMs) {
 }
 
 /**
- * Roll one corpus file: date-prefixed filenames shift (posts — Eleventy reads
- * page.date from the prefix), `date: YYYY-MM-DD` lines inside the frontmatter
- * block shift (updates), a generated-content header comment lands inside
- * the frontmatter (inert in YAML, never rendered), and the `generated: true`
- * marker lands with it — the RENDER-visible half (#208), which templates key
- * the TEST badge off so filler can never be mistaken for the brand's own
- * writing on screen. It rides the generator, never the corpus files, so every
- * sample document carries it and no fixture can forget to.
+ * Roll one corpus file: the filename's date prefix and the frontmatter's `date:`
+ * lines shift, and a header comment plus `generated: true` land in the
+ * frontmatter. Templates key the TEST badge off that marker; it comes from here,
+ * never the corpus files, so no sample document can miss it.
  * @param {string} name - corpus filename
  * @param {string} content - corpus file content
  * @param {number} anchorMs
@@ -127,16 +125,12 @@ function generateSampleSet(defaultsDir, set, anchorMs) {
 }
 
 /**
- * Does the consumer have any file of their own in a collection dir?
- * Recursive — Jekyll-style year subfolders (_posts/2024/…) count. Dotfiles
- * don't.
+ * Does the consumer have any file of their own in a collection dir? Year
+ * subfolders (_posts/2024/…) count, dotfiles don't.
  *
- * Reads through the captured-read helper as a RESCAN capture (#200 Lane B):
- * the collection dirs are where the brand's real content lands, so they must
- * never become config-reset targets — the answer is re-scanned and the sample
- * injection gate consults it at render time. Config-time callers wrap this in
- * `reads.rescan(...)` (src/decisions.js); the boot-phase caller
- * (reconcileSampleContent) runs outside a capture scope and records nothing.
+ * A config-time caller must wrap this in `reads.rescan(...)` (src/decisions.js):
+ * the collection dirs hold the brand's real content, so they must never become
+ * config-reset targets.
  * @param {string} consumerDir
  * @param {string} collectionDir - collection folder name ('_posts', '_team')
  * @returns {boolean}
@@ -157,21 +151,20 @@ function hasOwnContent(consumerDir, collectionDir) {
 }
 
 /**
- * Materialize the generated sets under `<targetRoot>/.omega/sample-content/` —
- * the gitignored test path (spec §8). Idempotent: each active collection is
- * rebuilt wholesale, collections the consumer owns are removed, and the tree
- * carries a self-`.gitignore` so it can never be committed regardless of the
- * target's own ignore rules. Never mixed with real brand content.
+ * Materialize the generated sets under `<targetRoot>/.omega/sample-content/`.
+ * Idempotent: each active collection is rebuilt wholesale, and collections the
+ * consumer owns are removed. The tree carries its own `.gitignore`, so it can
+ * never be committed whatever the target ignores.
  * @param {object} options
  * @param {string} options.targetRoot - the target root (owns .omega/)
  * @param {string} options.consumerDir - the site src dir (own-content checks)
  * @param {string} options.defaultsDir - the package defaults/ root
- * @param {string} [options.anchor] - YYYY-MM-DD anchor override
+ * @param {string} [options.anchor] - YYYY-MM-DD anchor override; `env` as resolveAnchor takes it
  * @returns {{ root: string, written: string[], removed: string[] }}
  */
 function reconcileSampleContent(options) {
   const root = path.join(options.targetRoot, '.omega', 'sample-content');
-  const anchorMs = resolveAnchor(options.anchor);
+  const anchorMs = resolveAnchor(options.anchor, { env: options.env });
   const written = [];
   const removed = [];
 

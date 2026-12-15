@@ -224,9 +224,9 @@ chart, plus `fraction` on a doughnut).
 
 `chartDefinition(kind, data)` — `'bar'`, `'stacked'`, `'doughnut'`, `'line'` —
 returns the definition `chart` would draw for that kind, without drawing it. A definition is
-renderer-neutral and DOM-free, which is what lets the package's own suite
-(`test/runtime/charts.test.js`) compile all four through `createChartScene` and assert
-real geometry in node. The PAINT still needs a browser: the sandbox e2e lane's
+renderer-neutral: web's own suite (`test/runtime/charts.test.js`) compiles all four
+through `createChartScene` in a real page whose sheet sets the color tokens, and
+asserts the geometry in Node. The PAINT is proved on a built page: the sandbox e2e lane's
 chart case (`brands/sandbox-brand/test/e2e/cross-stack.serial.test.js` → `window.__omega.drawCharts()`)
 fails a chart whose host holds no SVG mark with a non-zero box. An unknown kind
 is a programmer error and throws.

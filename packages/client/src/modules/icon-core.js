@@ -1,40 +1,22 @@
 /**
- * icon-core — the ONE place Font Awesome icon semantics live (C4 cp108).
+ * icon-core: the ONE place Font Awesome icon semantics live
+ * (docs/shared/icons.md).
  *
- * Pure functions, zero runtime assumptions: no DOM, no fs, no transport.
- * Web's build-time inlining pass (@omega.js/web src/inline-icons.js) and
- * @omega.js/desktop's main-process icon server both consume THIS module, so
- * lookup rules and rendered SVG markup can never drift between surfaces
- * again. File reading stays with each consumer (build tags read at build
- * time, desktop main reads at runtime) — this module owns every decision
- * ABOUT the files: valid names/styles, candidate lookup order, the inline
- * root attributes, the package preference order (Pro when the brand
- * supplies it, free floor), and alias mapping from the icon set's own
- * metadata ('search' → 'magnifying-glass').
- *
- * ESM like its siblings. The Node consumers (web's build-time inlining pass,
- * desktop main, the devkit build side) require() it through the package's
- * dist exports, which Node's require(esm) answers with these named exports.
+ * Pure functions: no DOM, no fs, no transport, so web's build-time inlining
+ * pass and desktop's main-process icon server both run THIS module and never
+ * drift. Each consumer reads the files; this module decides everything ABOUT
+ * them. The Node consumers require() this ESM file through the dist exports.
  */
 
-// Icon asset packages, best-first (cp111): a brand that supplies Font
-// Awesome Pro gets it automatically; the free set is the always-present
-// floor (a declared dependency of web + desktop). Pro is NEVER a dependency
-// of any omega package — redistribution is a license violation — each brand
-// brings its own licensed copy (npm token install, or a fontawesome.com
-// download dir via OMEGA_FONTAWESOME_ROOT).
+// Icon asset packages, best-first: Pro when the brand supplies it, over the free
+// set every install has. Pro is NEVER a dependency of any omega package:
+// redistributing it is a license violation, so each brand brings its own copy.
 const PACKAGES = ['@fortawesome/fontawesome-pro', '@fortawesome/fontawesome-free'];
 
-// The ONE emitted directory name, every surface: a site serves it at
-// /assets/icons/<style>/<name>.svg, an extension packs it at
-// assets/icons/… ([#619](https://github.com/Omega-JS-Stack/omega/issues/619)).
-// `icons` and not `fa` because flags ride the same tree as a second
-// namespace, and nothing about the channel is Font Awesome specific. It lives
-// HERE with the rest of the lookup rules — the build side re-exports it
-// (@omega.js/devkit/icons) and every browser transport derives its base from
-// it, so the name can never drift between what a build emits and what a page
-// fetches. (The extension manifest's web_accessible_resources stays a literal:
-// manifest.json is static JSON, read by Chrome, not by us.)
+// The ONE emitted directory name, on every surface: the build side re-exports it
+// and every browser transport derives its base from it. `icons`, not `fa`,
+// because flags ride the same tree. The extension manifest's
+// web_accessible_resources repeats it as a literal, since that file is JSON.
 const ICONS_DIR = 'icons';
 
 // The free set's svgs/ directories. Pro supplies more (light, thin,
@@ -52,10 +34,9 @@ const STYLE_REGEX = /^[a-z][a-z-]*$/;
 const NAME_REGEX = /^[a-z0-9-]+$/;
 
 // Attributes injected on the <svg> root at serve time: icons size to the
-// surrounding font and inherit its color. overflow="visible" mirrors FA's
-// own kit CSS (.svg-inline--fa { overflow: visible }) — FA 7 glyphs may
-// draw OUTSIDE their viewBox (fa-lock's shackle peaks at y=-32 in a
-// 0 0 384 512 box) and the SVG-root default of overflow:hidden clips them.
+// surrounding font and inherit its color. overflow="visible" because a Font
+// Awesome 7 glyph may draw OUTSIDE its viewBox (fa-lock's shackle), and the SVG
+// default clips it.
 const SVG_ATTRIBUTES = [
   ['width', 'width="1em"'],
   ['height', 'height="1em"'],
@@ -100,12 +81,10 @@ function isValidStyle(style) {
 function injectSvgAttributes(svg) {
   if (typeof svg !== 'string' || !svg.includes('<svg')) return svg;
 
-  // No comment survives into the injected markup: Font Awesome ships its
-  // license comment inside every glyph, and that comment's `-->` TERMINATES
-  // any HTML comment the icon happens to sit inside — a commented-out block
-  // carrying an icon (body.html's parked flash-sale banner) rendered on every
-  // page. Attribution stays with the set: the emitted /assets/icons/ files
-  // are copies of the originals, comments intact.
+  // No comment survives into the injected markup: Font Awesome ships a license
+  // comment inside every glyph, and its `-->` TERMINATES any HTML comment the
+  // icon sits inside, so a commented-out block would render. The emitted
+  // /assets/icons/ files keep the comment, and the attribution with it.
   return svg.replace(/<!--[\s\S]*?-->/g, '').replace(/<svg([^>]*)>/, (match, existingAttrs) => {
     const toAdd = SVG_ATTRIBUTES
       .filter(([attr]) => !existingAttrs.includes(`${attr}=`))

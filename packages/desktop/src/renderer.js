@@ -1,19 +1,10 @@
 // The renderer runtime: ONE ready-made `omega` instance per view, built on @omega.js/client.
 // Consumer entry (per view): `import omega from '@omega.js/desktop/renderer'; omega.initialize()`.
-// Reads window.OMEGA_BUILD_JSON.config (the one dist/build.js the view's shell loads, #743),
-// boots the client it extends, then wires the desktop surfaces.
+// Reads window.OMEGA_BUILD_JSON.config (the dist/build.js the view's shell loads), boots the
+// client it extends, then wires the desktop surfaces.
 //
-// Auth bridge:
-//   - On init, asks main "I'm at UID X (or null), are we in sync?" via desktop:auth:sync-request.
-//     If main returns a custom token, this renderer signs in with it (auth.signInWithCustomToken).
-//     If main says "sign out," this renderer signs out.
-//   - Listens for desktop:auth:sign-in-with-token broadcasts (fired when ANY renderer or main signs in)
-//     and signs in with the provided token.
-//   - Listens for desktop:auth:sign-out broadcasts and signs out.
-//   - Pushes every signed-in state's account to main (desktop:auth:account-resolved), which builds
-//     main's `auth.user` from it.
-//
-// Main is the source of truth, renderers reflect.
+// Auth: main is the source of truth for the session and renderers reflect it; only the account
+// crosses the other way. The bridge and its channels: docs/desktop/auth.md.
 
 const { Omega: ClientOmega } = require('@omega.js/client');
 const { WAKEUP_ROUTE } = require('@omega.js/client/modules/request.js');
@@ -59,30 +50,19 @@ class Omega extends ClientOmega {
     // readable from DevTools.
     const config = Object.assign({}, window.OMEGA_BUILD_JSON?.config || {}, overrides || {});
 
-    // The RUNNING environment beats the baked one, exactly as it does in main
-    // ([#925](https://github.com/Omega-JS-Stack/omega/issues/925)). A page has no
-    // `process`, so `isTesting()` here reads `config.environment`, the word the
-    // BUILD was for; the preload does have it and hands it over on the bridge, so a
-    // test lane booting a production artifact gets the same answer in this renderer
-    // that main gives. No second signal: it is the one input, one context removed.
+    // The RUNNING environment beats the baked one, exactly as it does in main. A page has no
+    // `process`, so the preload hands the word over on the bridge, and a test lane booting a
+    // production artifact gets main's answer here too.
     if (this.desktop.environment) {
       config.environment = this.desktop.environment;
     }
 
     this.logger.log('Initializing @omega.js/desktop (renderer)...');
 
-    // `analyticsBridge` is the preload's analytics surface, handed over as config:
-    // a renderer NEVER sends analytics itself. The client forwards every event
-    // through this bridge to main, whose sender owns the one device id
-    // (electron-store, MAC-seeded), the one session id minted per launch, and the
-    // real engagement time ([#411](https://github.com/Omega-JS-Stack/omega/issues/411)).
-    // The client reads this key alone, so nothing but THIS line can bridge it.
-    //
-    // 🚫 The GA Measurement Protocol secret must NEVER be injected into this
-    // config. A second sender in a renderer would split one install into two GA
-    // clients (the #396 class), which is why desktop's config carries the
-    // measurement id alone, and why the client drops any secret handed to a
-    // bridged renderer.
+    // A renderer NEVER sends analytics itself: the client forwards every event through this
+    // bridge to main's one sender, and only THIS key can bridge it. 🚫 The GA Measurement
+    // Protocol secret must NEVER go into this config: a second sender would split one
+    // install into two GA clients.
     await super.initialize(Object.assign({}, config, {
       analyticsBridge: this.desktop.analytics,
     }));
@@ -112,16 +92,10 @@ class Omega extends ClientOmega {
     return this;
   }
 
-  // Declarative theme switching: any element with `data-omega-theme-set="system|light|dark"`
-  // becomes a theme control: clicking it calls main's theme setter (persisted, applied to
-  // every renderer live). The `<html data-bs-theme>` attribute itself is maintained by the
-  // preload's theme applier (src/preload.js); consumers just drop plain buttons:
-  //
-  //   <button data-omega-theme-set="light">Day</button>
-  //   <button data-omega-theme-set="dark">Dusk</button>
-  //   <button data-omega-theme-set="system">Auto</button>
-  //
-  // Delegated on document so controls rendered after initialize still work.
+  // Declarative theme switching: a click on any element with
+  // `data-omega-theme-set="system|light|dark"` calls main's theme setter. The `<html>`
+  // attribute itself is the preload's. Delegated on document, so a control rendered after
+  // initialize works too.
   _wireThemeControls() {
     if (typeof document === 'undefined') {
       return;
@@ -139,20 +113,10 @@ class Omega extends ClientOmega {
     });
   }
 
-  // FontAwesome auto-render: any `<i>` element carrying `fa-*` classes gets the
-  // Font Awesome SVG injected inline, whether present at init, inserted later,
-  // or re-classed via JS at any time (`el.className = 'fa-solid fa-stop'`
-  // re-renders in place). The whole DOM mechanism (class parsing on FA's
-  // family × weight model, MutationObserver, caching, re-render/clear) is
-  // @omega.js/client's icon renderer, started through the instance's `icons`
-  // module, the SAME one web pages run; desktop only supplies the transport
-  // (IPC to main's icon server). Unknown names leave the element empty (marked
-  // data-omega-fa); consumers that want a fallback check `omega.desktop.fontawesome.get()`.
-  //
-  //   <i class="fa-solid fa-rocket me-2"></i>   →   <i …><svg …>…</svg></i>
-  //
-  // Public because a minimal surface that skips initialize() can still enable
-  // it: `omega.enableFontAwesome()` on the imported instance.
+  // FontAwesome auto-render: every `<i class="fa-...">`, now or later, gets its SVG inline.
+  // The DOM half is @omega.js/client's icon renderer; desktop only supplies the transport
+  // (IPC to main's icon server). An unknown name leaves the element empty. Public, because a
+  // surface that skips initialize() can still turn it on.
   enableFontAwesome() {
     if (typeof document === 'undefined') {
       return;
@@ -163,21 +127,10 @@ class Omega extends ClientOmega {
     }, document);
   }
 
-  // Bootstrap tooltips: auto-initialize every `[data-bs-toggle="tooltip"]`
-  // element (Bootstrap's JS + Popper ship inside @omega.js/desktop as a prebuilt bundle,
-  // assets/js/bootstrap.bundle.js; consumers add ZERO setup).
-  // Live-managed via MutationObserver:
-  //   - elements inserted later get their tooltip on arrival
-  //   - `data-bs-title` / `title` changes update the live instance (emptying it
-  //     disposes: no tooltip is a valid state)
-  //   - removed elements have their instance disposed (no orphaned tips)
-  // The full Bootstrap namespace is exposed at `window.bootstrap` (and
-  // `omega.bootstrap`) for manual control: Tooltip, Collapse, Dropdown, etc.
-  // Only tooltips are auto-initialized (Bootstrap 5 makes them opt-in); the other
-  // components' standard data-api works out of the box on Bootstrap markup.
-  //
-  // Gotcha (Bootstrap's own): disabled elements don't fire hover events, so wrap a
-  // disabled control in a <span data-bs-toggle="tooltip"> to tooltip it.
+  // Auto-initialize every `[data-bs-toggle="tooltip"]`, live through a MutationObserver: a
+  // later element gets its tooltip, a title change updates it, a removed element's is
+  // disposed (docs/desktop/tooltips.md). Only tooltips need this: Bootstrap makes them
+  // opt-in, and its other components run off their own data-api.
   _wireTooltips() {
     if (typeof document === 'undefined') {
       return;
@@ -248,14 +201,10 @@ class Omega extends ClientOmega {
             continue;
           }
           if (mutation.attributeName !== 'data-bs-toggle') {
-            // data-bs-original-title is Bootstrap's OWN bookkeeping: the
-            // Tooltip constructor MOVES a plain `title` attribute there.
-            // Without reading it, a title-only host infinite-loops the
-            // renderer: init removes `title` → this handler sees no title →
-            // dispose → dispose RESTORES `title` → re-init → …, a pure
-            // MutationObserver microtask storm that starves the main thread
-            // (found by Somiibo's session-limits boot suite: the settings
-            // page froze solid on one badge).
+            // data-bs-original-title must be read too: the Tooltip constructor
+            // MOVES a plain `title` there. Without it this handler sees no title
+            // and disposes, dispose RESTORES `title`, that re-inits, and the
+            // endless loop freezes the page.
             const title = el.getAttribute('data-bs-title') || el.getAttribute('title') || el.getAttribute('data-bs-original-title');
             if (title) {
               instance.setContent({ '.tooltip-inner': title });
@@ -281,20 +230,10 @@ class Omega extends ClientOmega {
     }
   }
 
-  // Vert auto-bind (ads-system phase 4): every `[data-omega-vert]` element,
-  // present at init or inserted later (MutationObserver, same liveness as the
-  // FontAwesome/tooltip wiring), is handed to the client's verts module,
-  // which owns the WHOLE lifecycle: lazy arming near the viewport, sandboxed
-  // iframe to the resolved in-house source's /omega/verts/serve, origin-validated
-  // postMessage, host-owned rotation + staleness recovery, no-fill collapse.
-  // The type is PINNED to 'house': desktop surfaces never run the AdSense
-  // provider lane (policy: no web context), so even a shared omega.json5 that
-  // carries `advertising.providers.adsense` can only ever take the
-  // house/company inventory here. mount() merges passed options OVER the
-  // element attributes, so the pin is absolute; bound hosts are marked
-  // `data-omega-vert-bound="house"` for observability.
-  //
-  //   <div data-omega-vert data-omega-vert-size="banner"></div>
+  // Vert auto-bind: every `[data-omega-vert]`, now or later, goes to the client's verts
+  // module, which owns the whole lifecycle (docs/desktop/verts.md). The type is PINNED to
+  // 'house': AdSense policy wants a web context, so desktop never runs it, and mount()
+  // merges these options OVER the element's attributes, so nothing unpins it.
   _wireAds() {
     if (this._adsWired || typeof document === 'undefined' || typeof MutationObserver === 'undefined') {
       return;
@@ -340,21 +279,16 @@ class Omega extends ClientOmega {
   async _wireAuthBridge() {
     const { ipc } = this.desktop;
 
-    // The auth click triggers the extension's pages carry, routed to main:
-    // `omega-signin` opens the sign-in flow, `omega-account` the brand's
-    // /account page, both in the user's browser. `omega-signout` is the
-    // client's, and it runs this instance's signOut(): main signs out, and this
-    // window's own sign-out arrives on the broadcast below.
+    // The auth click triggers the extension's pages carry, both opening in the user's
+    // browser. `omega-signout` is the client's: main signs out, and this window's own
+    // sign-out arrives on the broadcast below.
     this.triggers.register('signin', () => ipc.invoke('desktop:auth:open-flow'));
     this.triggers.register('account', () => ipc.invoke('desktop:auth:open-account'));
 
-    // Warm the backend before any of the waits below. This bridge ends in a
-    // sync-request, and main answers it by POSTing `/omega/user/token`, the
-    // app's first backend call, on a function that is cold every time the app
-    // launches. Fire-and-forget and unauthenticated: the backend answers a wakeup
-    // before it loads a route or authenticates
-    // ([#644](https://github.com/Omega-JS-Stack/omega/issues/644)). A context
-    // with no resolvable API base (a dev build with no stack) skips it.
+    // Warm the backend before the waits below: the sync-request ends in main's first backend
+    // call, on a function that is cold at every launch. Fire-and-forget and unauthenticated,
+    // because the backend answers a wakeup before it authenticates. No API base (a dev build
+    // with no stack) is only a warning.
     try {
       this.request(WAKEUP_ROUTE, { wakeup: true });
     } catch (e) {
@@ -382,12 +316,8 @@ class Omega extends ClientOmega {
       }
     });
 
-    // The client's FULL auth cycle already runs: each state
-    // change fetches the Firestore account and lands one `User`, which the
-    // data-omega-bind bindings read. Every signed-in state's account is pushed
-    // to main (desktop:auth:account-resolved): main can't run Firestore, so this
-    // is how its `auth.user` learns the REAL account (browser contexts
-    // resolve, the authority caches). Main uid-guards the push.
+    // Every signed-in state's account is pushed to main: main can't run Firestore, so this is
+    // how its `auth.user` learns the REAL account. Main uid-guards the push.
     let lastUser = null;
 
     const push = async (user) => {

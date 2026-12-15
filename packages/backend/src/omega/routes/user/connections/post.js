@@ -123,12 +123,9 @@ async function processTokenize({ ctx, data }) {
     return ctx.respond('Invalid OAuth session', { code: 400 });
   }
 
-  // The session is SINGLE-USE, so it is spent here — the moment the CSRF token
-  // has been validated and before anything can fail. Deleting it on the success
-  // path alone left the verifier (and the CSRF token) behind on every other
-  // exit — a failed exchange, a rejected identity check, a missing
-  // refresh_token — for the same code to be replayed against
-  // ([#771](https://github.com/Omega-JS-Stack/omega/issues/771)).
+  // The session is SINGLE-USE, so it is spent here, before anything can fail: deleting it
+  // on the success path alone would leave the verifier and the CSRF token behind for a
+  // replay after every other exit
   await usageDocRef.update({
     [`connections.${stateData.provider}`]: FieldValue.delete(),
   });
@@ -186,12 +183,9 @@ async function processTokenize({ ctx, data }) {
     throw new Error(`Connection provider ${stateData.provider}.js answered an identity with no string id — that is what a connection is matched on`);
   }
 
-  // ONE account per provider identity, and the check belongs HERE rather than
-  // in every provider ([#791](https://github.com/Omega-JS-Stack/omega/issues/791)):
-  // the copies each matched the CONNECTING user's own document too, so
-  // reconnecting — to widen a scope, or after a failed refresh left the record —
-  // told the owner their account belonged to somebody else. The path is a
-  // FieldPath because the id is a map key now, and an id may carry a `.`
+  // ONE account per provider identity, checked HERE and never in a provider. The
+  // connecting user's own document is not a match: reconnecting, to widen a scope, is
+  // allowed. The path is a FieldPath because the id is a map key and may carry a `.`
   const matches = await admin.firestore().collection('users')
     .where(new FieldPath('connections', stateData.provider, identity.id, 'identity', 'id'), '==', identity.id)
     .get();
@@ -240,12 +234,9 @@ async function processTokenize({ ctx, data }) {
 
   ctx.log('Connections tokenize complete');
 
-  // The destination the authorize leg was asked for, back out of the state
-  // ([#784](https://github.com/Omega-JS-Stack/omega/issues/784)): the callback
-  // page has no other way of knowing it — the browser left for the provider in
-  // between. It was validated as a path when it was accepted, and the state is
-  // ours (AES-256-GCM, our key), so what comes out is what went in. The page
-  // re-checks it anyway before it navigates
+  // The destination the authorize leg was asked for, back out of the state: the callback
+  // page has no other way of knowing it. It was validated as a path when accepted, and the
+  // state is encrypted with our key, so what comes out is what went in
   return ctx.respond({
     success: true,
     ...(stateData.returnUrl ? { returnUrl: stateData.returnUrl } : {}),

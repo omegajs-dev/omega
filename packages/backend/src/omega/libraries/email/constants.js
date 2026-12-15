@@ -6,14 +6,10 @@
  */
 const { emailProvider } = require('@omega.js/config/email-providers');
 
-// Template shortcut map — callers use readable paths instead of SendGrid IDs
-// Paths mirror the email website structure: {category}/{subcategory}/{name}
-// Unsubscribe-group (ASM) KEYS — the SSOT for which groups exist. The ids are
-// per SendGrid ACCOUNT, so they are NOT code: the manager's campaigns service
-// provisions the groups by name and writes each id into config at
-// marketing.campaigns.providers.sendgrid.groups.<key>, which prepare.js reads
-// at send time. A hardcoded id here belonged to whoever's account created it
-// ([#649](https://github.com/Omega-JS-Stack/omega/issues/649)).
+// Unsubscribe-group (ASM) KEYS: the SSOT for which groups exist. The ids are per
+// SendGrid ACCOUNT, so never hardcode one: the manager's campaigns service writes
+// each into config at marketing.campaigns.providers.sendgrid.groups.<key>, which
+// prepare.js reads at send time.
 const GROUP_KEYS = ['orders', 'hello', 'account', 'marketing', 'security', 'newsletter', 'internal'];
 
 // The group every send falls back to when its sender category names none
@@ -325,10 +321,8 @@ function safeUrl(value) {
   }
 
   // Clients ignore whitespace, control characters AND zero-width/format characters
-  // inside the scheme, so a tab or a zero-width space inside `java...script:` still
-  // leaves a live javascript: URL — strip all three classes before matching. \p{Cf}
-  // is the class covering the invisible ones (ZWSP/ZWNJ/ZWJ, word joiner, bidi
-  // marks, soft hyphen, BOM).
+  // (\p{Cf}) inside the scheme, so a tab or a zero-width space inside `java...script:`
+  // still leaves a live javascript: URL. Strip all three classes before matching.
   const match = raw.replace(/[\s\p{Cc}\p{Cf}]/gu, '').match(/^[a-z][a-z0-9+.-]*:/i);
   const scheme = match ? match[0].toLowerCase() : '';
 

@@ -14,6 +14,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
+// A call that missed its `env` reaches no real `claude` or `gh`, and no real ~/.omega
+require('../lib/machine-floor.js');
+
 const buildCommand = require('../../src/commands/build.js');
 const cleanCommand = require('../../src/commands/clean.js');
 

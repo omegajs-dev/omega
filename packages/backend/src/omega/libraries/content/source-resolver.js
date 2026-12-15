@@ -1,26 +1,12 @@
 /**
- * Shared content-source resolution for blog + newsletter pipelines.
+ * Shared content-source resolution: the blog-auto-publisher and the newsletter
+ * generator both pick their sources through resolveSources().
  *
- * Both blog-auto-publisher and newsletter-generator resolve their sources
- * through the SAME function — resolveSources(). It:
- *   - Picks random source(s) from the entry's sources array (never anything
- *     outside the array)
- *   - Resolves each pick to a concrete item ($feed: article, $parent source,
- *     $brand seed, URL content, or text seed)
- *   - Checks Firestore (content-sources collection) so used items are never
- *     re-picked, and a session-used set so the same item is never returned
- *     twice in one call
- *   - Falls back on failure following a strict type hierarchy:
- *       $feed   → other items in the same feed → other $feed sources
- *                 → $parent (if listed) → give up
- *       $parent → other unused parent items → give up
- *       $brand  → pick-only; NOTHING ever falls back to $brand
- *       URL/text→ pick-only; no fallback in or out
- *   - Leaves marking-as-used to the CALLER (trackContentSource) so sources
- *     are only marked used after the content that used them actually
- *     generated/published successfully
+ * NOTHING ever falls back to $brand. The type fallback hierarchy and the Firestore
+ * dedupe: docs/backend/ghostii.md.
  *
- * This module is the single source of truth for all of that.
+ * Marking a source used is the CALLER's (trackContentSource), and only AFTER the
+ * content that used it generated or published.
  */
 const crypto = require('crypto');
 const fetch = require('wonderful-fetch');
@@ -77,9 +63,8 @@ const PROMPT = `
 // ── Resolver state ───────────────────────────────────────────────────
 
 /**
- * Create the per-call resolver state. Caches parsed feeds and the parent
- * pool so a single resolveSources() call never fetches the same feed or
- * the parent endpoint twice.
+ * Create the per-call resolver state. Caches parsed feeds and the parent pool, so
+ * one resolveSources() call never fetches either twice.
  *
  * @param {object} args
  * @param {string[]} args.sources - The entry's source pool ($feed:/$parent/$brand/URL/text)
@@ -214,11 +199,9 @@ async function loadParentPool(state) {
   for (const category of categoriesToFetch) {
     const query = {
       limit: PARENT_SOURCES_PER_CATEGORY,
-      // Mixed-fleet wire: $parent points at the PARENT brand's backend, whose
-      // generation we don't control. New-stack parents read the
-      // omega-admin-key header (sent below); older parents read exactly
-      // this query field. DUAL-SEND until every parent runs the new stack,
-      // then delete this field — never "fix" unilaterally.
+      // Mixed-fleet wire: an older PARENT backend reads exactly this query field, a
+      // new-stack one the omega-admin-key header below. DUAL-SEND until every parent
+      // runs the new stack, then delete this field; never "fix" unilaterally.
       backendManagerKey: env.get('OMEGA_ADMIN_KEY'),
     };
 
@@ -408,16 +391,8 @@ async function resolvePick(state, source) {
 // ── Main entry: resolve N sources from a pool ────────────────────────
 
 /**
- * Resolve `count` sources from the entry's source pool.
- *
- * Each pick starts with a RANDOM source from the pool, then follows the
- * type fallback hierarchy (see module doc). Returns however many sources
- * could be resolved (may be fewer than count when pools are exhausted).
- *
- * The caller is responsible for marking returned sources as used via
- * trackContentSource(resolved.trackingData) AFTER the content that used
- * them succeeds.
- *
+ * Resolve `count` sources from the entry's pool, or fewer when the pools run dry. The
+ * caller marks each used through trackContentSource(resolved.trackingData).
  * @param {object} args
  * @param {string[]} args.sources - The entry's source pool
  * @param {number} [args.count=1] - How many resolved sources to return

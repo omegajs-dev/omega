@@ -59,6 +59,7 @@ Per-window keys:
 |---|---|---|---|
 | `view` | `main` | `<name>` | Folder under `src/views/`. Loads `dist/views/<view>/index.html`. |
 | `width` / `height` | 1024 / 720 | 800 / 600 | Initial size (overridden by saved bounds if `persistBounds: true`). |
+| `x` / `y` | unset | unset | Initial position, used only when both are set. Unset, the OS centers the window. Saved bounds win when `persistBounds` is on. |
 | `minWidth` / `minHeight` | 400 / 300 | 400 / 300 | |
 | `show` | `true` | `true` | Auto-show on `ready-to-show`. `false` keeps the window hidden until `omega.windows.show()`. |
 | `hideOnClose` | `true` | `false` | Discord-style: X click hides instead of closes. See "Hide-on-close" below. |

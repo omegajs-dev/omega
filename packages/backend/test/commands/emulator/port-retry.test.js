@@ -2,7 +2,8 @@
  * Test: a port taken between the allocator's probe and firebase-tools' bind bumps and retries ONCE, on a throwaway
  * project far from the classic ports. A port the failed boot names is proven against the real firebase-tools; a boot
  * that names none needs Firestore to lose its port at one exact moment, so a stand-in `firebase` script dies for it.
- * Node's own EADDRINUSE wording is parse-level only: firebase-tools' pre-bind check always reports first.
+ * Node's own EADDRINUSE wording is parse-level only: firebase-tools' pre-bind check always reports first. The last
+ * case boots the same project on an env of the command's own, and nothing of it reaches the process's.
  */
 const fs = require('fs');
 const net = require('net');
@@ -17,8 +18,7 @@ const { addressInUsePort } = require('../../../dist/cli/commands/emulator-lost-p
 const { isPortFree, CLASSIC_PORTS } = require('../../../dist/vendor/config/index.js');
 const { readProcessRow } = require('../../../dist/vendor/devkit/process-tree.js');
 require('../../../dist/vendor/devkit/test/temp-home.js');
-const { describe, test, mkTmp, withEnv, happensWithin, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
-const { portEnvNow } = require('../../lib/_backend-target.js');
+const { describe, test, mkTmp, ownEnv, changedEnvNames, happensWithin, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 const frameworkPackage = require('../../../package.json');
 
 // The names the allocator moves, then the ones firebase-tools binds on its own. Every one is declared, because
@@ -93,9 +93,10 @@ async function makeProject({ databaseRules } = {}) {
  * The emulator command over a throwaway project, its log captured. The machine-wide orphan reap stays out: it
  * signals every orphaned emulator-family process on this machine, whoever started it.
  * @param {string} projectDir - The throwaway project.
+ * @param {object} env - The env it runs on, which the boot publishes its ports into.
  */
-function bootCommand(projectDir) {
-  const command = new EmulatorCommand({ firebaseProjectPath: projectDir, argv: { https: false, seed: false }, options: {} });
+function bootCommand(projectDir, env) {
+  const command = new EmulatorCommand({ firebaseProjectPath: projectDir, argv: { https: false, seed: false }, options: {}, env });
   const lines = [];
 
   command.log = (message) => lines.push(String(message));
@@ -194,12 +195,13 @@ async function stillHeld(t, ports) {
  * never sweeps the classic hub and storage ports. Storage is not one of the emulators the boot starts.
  * @param {object} project - From makeProject.
  * @param {Function} fn - Runs with `{ command, lines }` while the hold stands.
+ * @param {object} [env] - The command's env, one of its own by default.
  */
-async function withBumpedBoot(project, fn) {
+async function withBumpedBoot(project, fn, env = ownEnv()) {
   const storage = await listen(project.ports.storage);
 
   try {
-    return await withEnv(portEnvNow(project.ports), () => fn(bootCommand(project.projectDir)));
+    return await fn(bootCommand(project.projectDir, env));
   } finally {
     await release([storage]);
   }
@@ -215,6 +217,26 @@ while [ ! -e "$here/lost" ]; do sleep 0.05; done
 echo 'firestore: Fatal error occurred: Firestore Emulator has exited with code: 1, stopping all running emulators'
 exit 1
 `;
+
+// A firebase that notes how it was run beside itself and comes up at once; a `--version` probe is no run.
+const NOTING_FIREBASE = `#!/bin/sh
+[ "$1" = "--version" ] && exit 0
+echo "$*" >> "$(dirname "$0")/ran"
+echo 'All emulators ready!'
+exec sleep 60
+`;
+
+/**
+ * `script` as the `firebase` an env finds first on its PATH.
+ * @param {string} script - The stand-in's source.
+ * @returns {{bin: string, env: object}} The folder it sits in, and an env of its own that finds it.
+ */
+function standInFirebase(script) {
+  const bin = mkTmp('omega-retry-bin-');
+  jetpack.file(path.join(bin, 'firebase'), { content: script, mode: '755' });
+
+  return { bin, env: ownEnv({ PATH: `${bin}${path.delimiter}${process.env.PATH}` }) };
+}
 
 /** The boot's rejection, or null when it came up. */
 async function bootFailure(command) {
@@ -350,10 +372,9 @@ describe('emulator boot bumps and retries once when a port is taken mid-bind', (
 
   test('a-boot-that-names-no-port-is-retried-when-a-stranger-holds-one-of-its-ports', async (t) => {
     const project = await makeProject();
-    const bin = mkTmp('omega-retry-bin-');
-    jetpack.file(path.join(bin, 'firebase'), { content: LOSING_FIREBASE, mode: '755' });
+    const { bin, env } = standInFirebase(LOSING_FIREBASE);
 
-    await withEnv({ PATH: `${bin}${path.delimiter}${process.env.PATH}` }, () => withBumpedBoot(project, async ({ command, lines }) => {
+    await withBumpedBoot(project, async ({ command, lines }) => {
       const boot = command.startEmulators({ https: false });
       boot.catch(() => {});
       await t.waitFor(() => assert.ok(jetpack.exists(path.join(bin, 'booted')), lines.join('\n')), { timeout: SPAWN_TIMEOUT });
@@ -370,7 +391,7 @@ describe('emulator boot bumps and retries once when a port is taken mid-bind', (
       } finally {
         await stack.shutdown();
       }
-    }));
+    }, env);
   });
 
   test('a-close-from-an-attempt-no-longer-in-charge-leaves-the-published-files-alone', async () => {
@@ -454,5 +475,27 @@ describe('emulator boot bumps and retries once when a port is taken mid-bind', (
     const portFree = await isPortFree(port);
     assert.ok(portFree, 'its port reads free');
     assert.ok(!lines.join('\n').includes('still closing'), 'and was never reported as held');
+  });
+});
+
+describe('an emulator boot runs on the env its command was built with', () => {
+  test('its-ports-are-published-there-and-the-firebase-on-its-path-is-the-one-run', async () => {
+    const project = await makeProject();
+    const { bin, env } = standInFirebase(NOTING_FIREBASE);
+    const before = { ...process.env };
+
+    await withBumpedBoot(project, async ({ command }) => {
+      const stack = await command.startEmulators({ https: false });
+
+      try {
+        const { auth, hosting } = project.ports;
+
+        assert.match(jetpack.read(path.join(bin, 'ran')) || '', /^emulators:start .*\n$/, 'one boot, by the stand-in');
+        assert.deepStrictEqual([env.OMEGA_AUTH_PORT, env.OMEGA_HOSTING_PORT], [String(auth), String(hosting)]);
+        assert.deepStrictEqual(changedEnvNames(before), [], 'the process\'s own env is as it was');
+      } finally {
+        await stack.shutdown();
+      }
+    }, env);
   });
 });

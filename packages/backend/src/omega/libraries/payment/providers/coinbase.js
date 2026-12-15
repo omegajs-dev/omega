@@ -1,6 +1,6 @@
 const powertools = require('node-powertools');
 const fetchFailure = require('../fetch-failure.js');
-const env = require('../../env.js');
+const { envReader, instanceEnv } = require('../../env.js');
 const assertLicensedPayments = require('../license.js');
 
 // Coinbase Commerce API. One base URL — there is no sandbox host: test charges
@@ -26,8 +26,8 @@ const STATUS_MAP = {
   CANCELED: 'failed',
 };
 
-// Cached API key
-let cachedApiKey = null;
+// The API key of each env object, read on its first init()
+const cachedApiKeys = new WeakMap();
 
 /**
  * Coinbase Commerce shared library
@@ -41,26 +41,28 @@ let cachedApiKey = null;
 const Coinbase = {
   /**
    * Initialize or return the Coinbase Commerce API key
+   * @param {object} [options]
+   * @param {object} [options.env] - The env object the key is read from (default `process.env`)
    * @returns {string} API key
    */
-  init() {
-    // A keyless deploy runs no live payments (#320) — before the key, and before
+  init({ env = process.env } = {}) {
+    // A keyless deploy runs no live payments: asked before the key, and before
     // the cache below can hand one back
-    assertLicensedPayments('Coinbase Commerce');
+    assertLicensedPayments('Coinbase Commerce', { env });
 
-    if (cachedApiKey) {
-      return cachedApiKey;
+    if (cachedApiKeys.has(env)) {
+      return cachedApiKeys.get(env);
     }
 
-    const apiKey = env.get('COINBASE_COMMERCE_API_KEY');
+    const apiKey = envReader({ env }).get('COINBASE_COMMERCE_API_KEY');
 
     if (!apiKey) {
       throw new Error('COINBASE_COMMERCE_API_KEY environment variable is required');
     }
 
-    cachedApiKey = apiKey;
+    cachedApiKeys.set(env, apiKey);
 
-    return cachedApiKey;
+    return apiKey;
   },
 
   /**
@@ -69,11 +71,12 @@ const Coinbase = {
    * resource comes back wrapped in a `data` key
    *
    * @param {string} endpoint - API path (e.g. '/charges/8f783fa6-…')
-   * @param {object} options - { method, body (object, JSON-encoded), headers }
+   * @param {object} [options] - { method, body (object, JSON-encoded), headers }
+   * @param {object} [options.env] - The env object init() reads the key from (default `process.env`)
    * @returns {Promise<object>} Parsed JSON response
    */
-  async request(endpoint, options = {}) {
-    const apiKey = this.init();
+  async request(endpoint, { env = process.env, ...options } = {}) {
+    const apiKey = this.init({ env });
 
     const fetchOptions = {
       method: options.method || 'GET',
@@ -119,13 +122,13 @@ const Coinbase = {
    *
    * @param {string} resourceType - 'charge' (the only kind Coinbase Commerce has)
    * @param {string} resourceId - Charge id or code (the endpoint takes either)
-   * @param {object} context - Additional context (unused; kept for the interface)
+   * @param {object} context - Additional context ({ ctx }: the ctx's instance names the env)
    * @returns {object} Full charge object
    */
   async fetchResource(resourceType, resourceId, context) {
     try {
       if (resourceType === 'charge') {
-        const result = await this.request(`/charges/${resourceId}`);
+        const result = await this.request(`/charges/${resourceId}`, { env: instanceEnv(context?.ctx?.omega) });
 
         return result.data || result;
       }
@@ -169,19 +172,11 @@ const Coinbase = {
   },
 
   /**
-   * What a Coinbase Commerce refund moved — nothing, ever.
+   * What a Coinbase Commerce refund moved: nothing, ever. It has no refund API and no
+   * refund event, so this is unreachable (docs/backend/payment-system.md § Refunds).
    *
-   * Coinbase Commerce has no refund API and publishes no refund event: returning
-   * crypto is a manual transfer a merchant makes from the dashboard, and no
-   * record of it is ever attached to the charge. So no coinbase event can be a
-   * refund, and this is unreachable by construction — the webhook parser
-   * categorizes no refund at all, and the refund route refuses a crypto order
-   * before it loads a provider ([../refund-policy.js](../refund-policy.js)).
-   *
-   * It answers rather than throws because the caller is the webhook pipeline: an
-   * exception here would fail and redeliver an event forever. It records NO
-   * amount rather than the payload's, which is the same answer every provider
-   * gives for an event naming no refund record.
+   * It answers rather than throws because the caller is the webhook pipeline, where
+   * an exception sends the event back through the retry ladder for nothing.
    *
    * @param {object} resource - The charge the caller had in hand
    * @param {object} [options] - { eventType, ctx }

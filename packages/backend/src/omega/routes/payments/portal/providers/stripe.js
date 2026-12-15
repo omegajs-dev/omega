@@ -3,9 +3,10 @@
  * Creates a Stripe Billing Portal session with cancellation disabled.
  * The portal config is lazily created and cached per cold start.
  */
+const { instanceEnv } = require('../../../../libraries/env.js');
 
-// Cached portal configuration ID (no cancellation allowed)
-let portalConfigId = null;
+// The portal configuration ID of each Stripe client (no cancellation allowed)
+const portalConfigIds = new WeakMap();
 
 module.exports = {
   /**
@@ -20,13 +21,13 @@ module.exports = {
    */
   async createPortalSession({ uid, email, returnUrl, ctx }) {
     const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
-    const stripe = StripeLib.init();
+    const stripe = StripeLib.init({ env: instanceEnv(ctx.omega) });
 
     // Resolve the Stripe customer for this user
     const customer = await StripeLib.resolveCustomer(uid, email, ctx);
 
     // Lazily create and cache a portal configuration with cancellation disabled
-    if (!portalConfigId) {
+    if (!portalConfigIds.has(stripe)) {
       const config = await stripe.billingPortal.configurations.create({
         business_profile: {
           headline: 'Manage your subscription',
@@ -39,14 +40,14 @@ module.exports = {
         },
       });
 
-      portalConfigId = config.id;
-      ctx.log(`Created Stripe portal config: ${portalConfigId}`);
+      portalConfigIds.set(stripe, config.id);
+      ctx.log(`Created Stripe portal config: ${config.id}`);
     }
 
     // Build session params
     const sessionParams = {
       customer: customer.id,
-      configuration: portalConfigId,
+      configuration: portalConfigIds.get(stripe),
     };
 
     if (returnUrl) {

@@ -45,11 +45,10 @@ const cssRules = (css) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match)
 // still raises for everyone else, so it never counts as cancelled here.
 const withoutReducedMotion = (css) => css.replace(/@media \(prefers-reduced-motion: reduce\) \{.*?\n\}/gs, '');
 
-// What a selector's transform ACTUALLY resolves to: an opt-out cancels a raise
-// by re-declaring it flat, so the winning rule paints. `html .x:hover` is the
-// same target as `.x:hover`, one specificity step up — the step core css needs,
-// since its legacy utilities land after every theme. Everything else settles on
-// source order, which is how the theme outranks the sheets above it.
+// What a selector's transform ACTUALLY resolves to, since an opt-out cancels a
+// raise by re-declaring it flat. `html .x:hover` is the same target as `.x:hover`
+// one specificity step up, which core css needs because its legacy utilities land
+// after every theme. Everything else settles on source order.
 const hoverTransforms = (css) => {
   const painted = new Map();
   for (const rule of cssRules(withoutReducedMotion(css))) {

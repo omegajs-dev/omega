@@ -3,11 +3,10 @@
  * nothing else; the user record and the trigger context sit one level down at
  * `debug`: silent on a normal run, one `OMEGA_DEBUG=1` away.
  *
- * Pure: the log seam is `ctx` itself, so a recorder in its place reads every line
- * the handler writes with no emulator, no admin SDK and no ports. The only other
- * stand-ins are the Firestore/Usage doubles the handlers reach for AFTER the line
- * under test. `beforeCreate`'s rate-limit lines still name the client IP, the
- * limiter's KEY, not the user's identity; the headline is asserted whole.
+ * The handlers run on a real instance and ctx, whose every line is kept, over a project
+ * of the case's own on the emulator, `beforeCreate`'s usage counter too, whose lines
+ * still name the client IP: the limiter's KEY, not the user's identity. The headline is
+ * asserted whole.
  */
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const beforeCreate = loadHandler(require.resolve('../../../dist/omega/events/auth/before-create.js'));
@@ -15,6 +14,8 @@ const beforeSignIn = loadHandler(require.resolve('../../../dist/omega/events/aut
 const onDelete = loadHandler(require.resolve('../../../dist/omega/events/auth/on-delete.js'));
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { ownFirestore } = require('../../lib/_own-firestore.js');
+const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
 
 const UID = '_test-657-uid';
 const EMAIL = 'leaky.person@omegajs-test.dev';
@@ -50,15 +51,18 @@ const EVENT_CONTEXT = {
   resource: { service: 'firebaseauth.googleapis.com' },
 };
 
-// The log seam: every level the handlers write to, recorded verbatim.
-function createRecorder() {
-  const calls = { log: [], debug: [], error: [] };
-  const record = (level) => (...args) => calls[level].push(args);
+/**
+ * An invocation of a trigger on a real instance, over a project of the case's own holding `docs`.
+ * `written()` is every line so far, by level, its arguments as the handler passed them.
+ */
+async function invocation(docs) {
+  const own = await ownFirestore({ docs });
+  // The fixture has no hooks/auth/*.js, so the consumer hook lookup is a no-op
+  const omega = ownOmega({ admin: own.admin });
+  const { ctx, calls } = ownContext(omega);
+  const at = (level) => calls.filter((call) => call.level === level).map(({ args }) => args);
 
-  return {
-    calls: calls,
-    ctx: { log: record('log'), debug: record('debug'), error: record('error') },
-  };
+  return { own, omega, ctx, written: () => ({ log: at('log'), debug: at('debug'), error: at('error') }) };
 }
 
 // A call as one string, the way it lands in Cloud Logging.
@@ -66,47 +70,34 @@ function render(args) {
   return args.map((arg) => (typeof arg === 'string' ? arg : JSON.stringify(arg))).join(' ');
 }
 
-// No hooks/auth/*.js under this dir, so the consumer hook lookup is a no-op.
-const OMEGA = { cwd: __dirname, config: { auth: { signup: { maxPerIpPerDay: 2 } } } };
-
 async function runBeforeCreate() {
-  const { calls, ctx } = createRecorder();
+  const { own, omega, ctx, written } = await invocation();
 
-  // The rate limiter is the handler's real path: only the usage counter is a
-  // double (configure/forKey/consume, the calls the gate makes).
-  const counter = {
-    configure: () => counter,
-    forKey: () => counter,
-    consume: async () => ({ used: 1, left: 1, day: { used: 1, left: 1 } }),
-  };
-  const omega = { ...OMEGA, firebase: { functions: {} } };
+  await beforeCreate({ ctx, omega, user: USER, context: AUTH_CONTEXT });
 
-  ctx.usage = counter;
+  assert.strictEqual((await own.read(`usage/${IP}`)).signups.daily, 1, 'the handler ran past its headline: the signup is counted');
 
-  await beforeCreate({ ctx: ctx, omega: omega, user: USER, context: AUTH_CONTEXT });
-
-  return calls;
+  return written();
 }
 
 async function runBeforeSignIn() {
-  const { calls, ctx } = createRecorder();
-  const admin = { firestore: () => ({ doc: () => ({ set: async () => undefined }) }) };
+  const { own, omega, ctx, written } = await invocation();
 
-  await beforeSignIn({ ctx: ctx, omega: { ...OMEGA, firebase: { admin } }, user: USER, context: AUTH_CONTEXT });
+  await beforeSignIn({ ctx, omega, user: USER, context: AUTH_CONTEXT });
 
-  return calls;
+  assert.strictEqual((await own.read(`users/${UID}`)).activity.geolocation.ip, IP, 'the handler ran past its headline: the sign-in is stored');
+
+  return written();
 }
 
 async function runOnDelete() {
-  const { calls, ctx } = createRecorder();
-
   // No user doc, so the handler writes its headline and returns before the
   // delete, the marketing removal and the conversion.
-  const admin = { firestore: () => ({ doc: () => ({ get: async () => ({ exists: false }) }) }) };
+  const { omega, ctx, written } = await invocation();
 
-  await onDelete({ ctx: ctx, omega: { ...OMEGA, firebase: { admin } }, user: USER, context: EVENT_CONTEXT });
+  await onDelete({ ctx, omega, user: USER, context: EVENT_CONTEXT });
 
-  return calls;
+  return written();
 }
 
 // What the marketing library answers `remove()` with: one entry per enabled
@@ -120,25 +111,17 @@ const MARKETING_RESULT = {
 // delete, the marketing removal and the conversion. The marketing removal is
 // fire-and-forget, so the caller drains the microtask queue before reading.
 async function runOnDeleteWithDoc() {
-  const { calls, ctx } = createRecorder();
+  const { own, omega, ctx, written } = await invocation({ [`users/${UID}`]: { auth: { uid: UID, email: EMAIL } } });
 
-  const admin = {
-    firestore: () => ({
-      doc: () => ({
-        get: async () => ({ exists: true, data: () => ({ auth: { uid: UID, email: EMAIL } }) }),
-        delete: async () => undefined,
-      }),
-    }),
-  };
+  // The two providers are clouds
+  ctx.email.remove = async () => MARKETING_RESULT;
 
-  const omega = { ...OMEGA, firebase: { admin } };
-
-  ctx.email = { remove: async () => MARKETING_RESULT };
-
-  await onDelete({ ctx: ctx, omega: omega, user: USER, context: EVENT_CONTEXT });
+  await onDelete({ ctx, omega, user: USER, context: EVENT_CONTEXT });
   await new Promise((resolve) => setImmediate(resolve));
 
-  return calls;
+  assert.strictEqual((await own.all()).size, 0, 'the handler ran past its headline: the document is deleted');
+
+  return written();
 }
 
 // The two claims every trigger makes, asserted the same way for each.

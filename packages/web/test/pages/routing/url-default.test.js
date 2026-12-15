@@ -1,30 +1,23 @@
 /**
  * A page under `src/pages/` with no permalink serves at its file path:
  * `pages/notes.md` is `/notes`, a nested page keeps its folders, and an
- * `index` file serves its folder. The emitted file follows the URL contract
- * exactly as an explicit permalink does (`notes.html` on disk, `page.url`
- * extensionless, no trailing slash), and an explicit permalink still wins.
- * A paginated page serves page 1 at its file path and page N under it
- * (`/chapters`, `/chapters/2`), one flat `.html` per page.
+ * `index` file serves its folder. An explicit permalink still wins, and a paginated
+ * page serves page N under its file path (`/chapters/2`).
  *
- * One mini site holds the static pages and a second the paginated one, so a
- * failure in either never masks the other. Each page prints the `page.url`
- * its template sees: the cases pin both the file written and the URL served.
+ * The static pages and the paginated one live in two mini sites, so a failure in
+ * either never masks the other. Each page prints the `page.url` its template sees:
+ * the cases pin both the file written and the URL served.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, writeTree } = require('@omega.js/web/test');
+const { describe, test, mkTmp, writeTree, ownEnv } = require('@omega.js/web/test');
 
-const { setEnvironment } = require('../../../dist/vendor/config/environment.js');
 const { configureOmega } = require('../../../dist/index.js');
 const { pageUrlFromPath } = require('../../../dist/page-url.js');
 const { BARE } = require('../../lib/build.js');
-const { WEB } = require('../../lib/web-target.js');
 
 const bareData = JSON.parse(fs.readFileSync(path.join(BARE, 'site-data.json'), 'utf8'));
-const NAME = 'page-url-default';
-const OUT = path.join(WEB, '.omega', `${NAME}-out`);
 
 // Each page renders the URL its own template sees.
 const page = (frontmatter) => ['---', ...frontmatter, '---', '<p id="page-url">{{ page.url }}</p>', ''].join('\n');
@@ -55,18 +48,17 @@ function build(site) {
   built[site] = built[site] || (async () => {
     const consumerDir = writeTree(files, 'omega-page-url-');
 
-    setEnvironment('development');
     const Eleventy = require('@11ty/eleventy').default;
-    const out = path.join(OUT, site);
+    const out = mkTmp('omega-page-url-out-');
     const elev = new Eleventy(consumerDir, out, {
       quietMode: true,
       configPath: false,
       config: (eleventyConfig) => {
         eleventyConfig.setUseTemplateCache(false);
         return configureOmega(eleventyConfig, {
+          env: ownEnv({ OMEGA_ENVIRONMENT: 'development' }),
           consumerDir,
           siteData: bareData,
-          farmDir: path.join(WEB, '.omega', `${NAME}-${site}-farm`),
           assetManifest: { js: { pages: {} }, css: { main: '/assets/css/main-TEST.css', pages: {}, layouts: {} } },
         });
       },

@@ -1,30 +1,12 @@
 /**
- * Asset host — uploads newsletter assets (per-section PNGs + the final
- * rendered `newsletter.html`) to the public `itw-creative-works/newsletter-assets`
- * GitHub repo as a single atomic commit.
+ * Asset host: uploads a newsletter's assets to the PUBLIC
+ * `itw-creative-works/newsletter-assets` repo as one atomic commit, on the brand's
+ * own branch, so brands upload at once with no contention. Layout and URLs:
+ * docs/backend/marketing-campaigns.md.
  *
- * Each brand pushes to its own branch (branch name = brandId). This
- * eliminates race conditions — 30+ brands can upload concurrently with
- * zero contention. The `main` branch hosts only the viewer page
- * (index.html on GitHub Pages) for browser-renderable previews.
- *
- * Returns publicly resolvable URLs:
- *   - Image URLs (`raw.githubusercontent.com/{owner}/{repo}/{brandId}/...`):
- *     embedded in the HTML via <img src=...>
- *   - HTML URL (`raw.githubusercontent.com`): download link for manual paste
- *   - Preview URL (`*.github.io/?path=...`): viewer page that fetches and
- *     renders the newsletter HTML in-browser
- *
- * Public-safety guarantees baked in:
- *   - Only accepts PNG buffers for images — verified by magic-byte check
- *   - HTML must be a non-empty string (no buffers, no other types)
- *   - Path validated against a strict allowlist regex per file kind
- *   - Repo owner hardcoded (no env override) so a misconfigured caller
- *     can't redirect uploads elsewhere
- *   - One atomic commit per newsletter (Git Trees API)
- *
- * Pattern lifted from src/manager/routes/admin/post/post.js#commitAll —
- * keep them in sync if the GitHub upload conventions change.
+ * Public, so keep the guards: the PNG magic-byte check, the per-kind path allowlist,
+ * and the hardcoded repo owner (no env override), so a misconfigured caller cannot
+ * send uploads elsewhere.
  */
 const { Octokit } = require('@octokit/rest');
 const env = require('../../../env.js');
@@ -54,29 +36,15 @@ const SUMMARY_PATH_REGEX  = /^content\/[A-Za-z0-9_-]+\/summary\.md$/;
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 /**
- * Upload newsletter assets (PNGs + optional HTML) as a single atomic commit.
- *
+ * Upload newsletter assets as a single atomic commit; at least one asset is required.
  * @param {object} args
- * @param {Array<{png: Buffer}>} [args.images] - section images (only `png` is used).
- *                                                Optional — pass an empty array or omit if
- *                                                you only want to upload the HTML (rare).
- * @param {string} [args.html] - The final rendered newsletter HTML. Uploaded as
- *                                `content/{campaignId}/newsletter.html`.
- * @param {string} [args.markdown] - Programmatic markdown view of the newsletter.
- *                                    Uploaded as `content/{campaignId}/newsletter.md`.
- * @param {string} [args.summary] - Short editorial recap (2-3 sentences). Uploaded
- *                                   as `content/{campaignId}/summary.md`.
+ * @param {Array<{png: Buffer}>} [args.images] - section images (only `png` is used)
+ * @param {string} [args.html] - newsletter.html; `args.markdown` and `args.summary` are the .md files
  * @param {string} args.brandId - lowercase brand slug (e.g. 'somiibo')
- * @param {string} args.campaignId - Consumer-side `marketing-campaigns/{id}` Firestore doc ID.
- *                                   Folder names use this verbatim — stable forever.
- * @param {string} [args.subject] - Newsletter subject. Embedded in the commit message so
- *                                  `git log` reads as a human-browseable history.
- * @param {string} [args.commitMessage] - Full override of the default commit message
- * @param {string} [args.cdnBase] - CDN base URL (e.g. 'https://cdn.itwcreativeworks.com/newsletters').
- *                                  When provided and USE_CDN_URLS is true, asset URLs use this
- *                                  instead of raw.githubusercontent.com.
- * @param {string} [args.token] - GitHub token (defaults to env.get('GH_TOKEN'))
- * @param {object} [args.ctx] - logger
+ * @param {string} args.campaignId - the `marketing-campaigns/{id}` doc ID, the folder name forever
+ * @param {string} [args.subject] - for the commit message, which `args.commitMessage` overrides whole
+ * @param {string} [args.cdnBase] - replaces raw.githubusercontent.com in URLs when USE_CDN_URLS is on
+ * @param {string} [args.token] - GitHub token (defaults to env.get('GH_TOKEN')); `args.ctx` is the logger
  * @returns {Promise<{ urls: string[], paths: string[], htmlUrl?: string, htmlPath?: string, previewUrl?: string, folderUrl: string, commitSha: string }>}
  */
 async function uploadAssets({ images, html, markdown, summary, brandId, campaignId, subject, commitMessage, cdnBase, token, ctx }) {

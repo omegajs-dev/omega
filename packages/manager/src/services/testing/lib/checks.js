@@ -1,16 +1,10 @@
 /**
- * Health-check implementations for the testing service — omega-manager's
- * target-checks helpers rebuilt for brand monorepos. Local checks read the
+ * Health-check implementations for the testing service. Local checks read the
  * repo; live checks fetch the deployed site/API and shell out to npm/gh.
  *
- * Every check records into a shared recorder whose results shape matches
- * RunSummary's drill-down: passed = [name], warned = [{ name, warning }],
- * failed = [{ name, error }]. Dim notes and dry-run "would" lines are
- * display-only — they never enter the results.
- *
- * Injection seams (all via context.options — they ride runManage options so
- * the full-loop tests stay network-free): options.fetch, options.exec,
- * options.retryDelayMs.
+ * Every check records into a shared recorder whose shape RunSummary's drill-down
+ * reads: passed = [name], warned = [{ name, warning }], failed = [{ name, error }].
+ * Dim notes and dry-run "would" lines never enter the results.
  */
 
 const fs = require('node:fs');
@@ -24,6 +18,7 @@ const { recordDeploy, readDeployRecord } = require('@omega.js/devkit/deploy-reco
 const { resolvePackageRealDir } = require('@omega.js/devkit/local');
 
 const MAX_RETRIES = 3;
+const RETRY_DELAY_MS = 1000;
 const MAX_FILES_SHOWN = 10;
 
 // Mirrors @omega.js/backend: the API sits at apiAddress (api.<host> on an owned
@@ -92,11 +87,11 @@ function defaultExec(command, options = {}) {
 }
 
 /**
- * Fetch with retry — retries network errors AND non-2xx/3xx statuses with a
- * linear backoff (delayMs, 2×delayMs, …), returning the last response either
- * way. Success (2xx/3xx) returns immediately.
+ * Fetch with retry: retries network errors AND non-2xx/3xx statuses with a
+ * linear backoff (1 s, 2 s), returning the last response either way. Success
+ * (2xx/3xx) returns immediately.
  *
- * @param {Object} ctx - Check context ({ fetchImpl, retryDelayMs })
+ * @param {Object} ctx - Check context ({ fetchImpl })
  * @param {string} url - URL to fetch
  * @returns {Object} - { response, duration } or { error } after all retries
  */
@@ -119,7 +114,7 @@ async function fetchWithRetry(ctx, url) {
     }
 
     if (attempt < MAX_RETRIES) {
-      await new Promise((resolve) => setTimeout(resolve, ctx.retryDelayMs * attempt));
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS * attempt));
     }
   }
 

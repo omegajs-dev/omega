@@ -6,10 +6,9 @@
 # functions/ manifest joined in) and keeps its own walk.
 
 # omega_scope <file_path>
-# Walks up from the file to the nearest package.json, stopping at the git root
-# (past it is somebody else's project), and succeeds only when that manifest IS
-# or DEPENDS ON an @omega.js/* package. Returns 1 on no manifest, no jq, or
-# unparseable JSON — the fail-open answer for a hook.
+# Succeeds only when the nearest package.json up to the git root IS or DEPENDS ON
+# an @omega.js/* package. Returns 1 on no manifest, no jq, or unparseable JSON,
+# the fail-open answer for a hook.
 omega_scope() {
   local file_path="$1"
   [ -n "$file_path" ] || return 1

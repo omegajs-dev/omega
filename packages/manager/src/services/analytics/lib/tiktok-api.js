@@ -1,36 +1,19 @@
 /**
- * TikTok Business API client (v1.3) — the advertiser account's pixels.
- * Named-method surface over fetch, normalized to the same { id, name } shape
- * as the Meta client so one provisioning flow drives both
- * (lib/pixel-provision.js). TikTok's "pixel code" IS the public pixel id the
- * frontends embed, so it fills the `id` slot.
+ * TikTok Business API client (v1.3): the advertiser account's pixels, in the
+ * same { id, name } shape as the Meta client. TikTok's "pixel code" IS the
+ * public pixel id, so it fills the `id` slot.
  *
- * Auth: TIKTOK_ACCESS_TOKEN in the brand .env (the `Access-Token` header) —
- * the long-lived token the portal authorization mints (#448, lib/tiktok-auth.js),
- * the same key @omega.js/backend's Events API sender reads. The exchange that
- * MINTS it lives here too, as a free function: it is the one call that runs
- * without a token, so it can never be a method on the authenticated client.
+ * The exchange that MINTS the token is a free function here: it runs without a
+ * token, so it can never be a method on the authenticated client.
  *
- * SCAFFOLD (#417, Ian 2026-08-21): the endpoints below are the documented
- * v1.3 pixel shapes, never yet exercised against the live API — Ian's TikTok
- * app is not provisioned, so no brand carries the token and the ensure step
- * cannot reach this client. Treat a first live run as the proving run.
+ * SCAFFOLD: the endpoints are the documented v1.3 shapes, never yet run against
+ * the live API. Treat a first live run as the proving run.
  */
 const API_BASE = 'https://business-api.tiktok.com/open_api/v1.3';
 // Where a developer app (and so its app id) is created — the page the setup
 // walks to when a brand has no `analytics.providers.tiktok.appId` yet (#635).
 const TIKTOK_APPS_URL = 'https://business-api.tiktok.com/portal/apps';
 
-/**
- * The app's own page in the developer portal. Its Basic Information shows the
- * "Advertiser authorization URL" TikTok built for the app (app id, state, and
- * the redirect URI configured ON the app), so the setup opens THIS page and the
- * human clicks that link there (Ian 2026-08-27): the redirect URI is the app's
- * setting, never brand config, and manage never asks for it.
- *
- * @param {string} appId - The TikTok developer app id (public config).
- * @returns {string} The app page URL.
- */
 // The portal's authorization endpoint — what the app page's "Advertiser
 // authorization URL" starts with. Only used to check a pasted URL is that link.
 const TIKTOK_AUTH_BASE = 'https://business-api.tiktok.com/portal/auth';
@@ -70,6 +53,16 @@ function parseAuthCode(pasted) {
   }
 }
 
+/**
+ * The app's own page in the developer portal. Its Basic Information shows the
+ * "Advertiser authorization URL" TikTok built for the app (app id, state, and
+ * the redirect URI configured ON the app), so the setup opens THIS page and the
+ * human clicks that link there: the redirect URI is the app's setting, never
+ * brand config, and manage never asks for it.
+ *
+ * @param {string} appId - The TikTok developer app id (public config).
+ * @returns {string} The app page URL.
+ */
 function TIKTOK_APP_URL(appId) {
   return `${TIKTOK_APPS_URL}/${encodeURIComponent(appId)}`;
 }
@@ -109,7 +102,8 @@ async function exchangeAuthCode({ appId, secret, authCode }, fetchImpl = fetch) 
 
 class TikTokBusinessAPI {
   constructor(options = {}) {
-    this.accessToken = options.accessToken || process.env.TIKTOK_ACCESS_TOKEN;
+    const { env = process.env } = options;
+    this.accessToken = options.accessToken || env.TIKTOK_ACCESS_TOKEN;
   }
 
   async makeRequest(endpoint, options = {}) {

@@ -1,35 +1,28 @@
 /**
  * Test: the package's main export, the Omega instance, and what initialize()
- * leaves on it
- *
- * The consumer contract is one line and one export:
+ * leaves on it. A consumer never writes `new`: the export IS the instance.
  *
  *   const omega = require('@omega.js/backend'); omega.initialize({ ... });
  *   module.exports = omega.functions;
  *
- * so what this file pins is exactly what a consumer leans on: the main export
- * IS the instance (a consumer never writes `new`), initialize() is synchronous
- * and hands the instance back, the instance carries the core and the process
- * services, `User` mints its ids with the backend's generators once booted,
- * and the request pipeline is one ordered list of named steps.
- *
- * Every boot is a FRESH `new Omega()` against the bundled fixture (with
- * `runnerHost`, as the runner boots), never the singleton, so the file runs
- * with or without an emulator and never disturbs the runner's instance. The
- * one full boot (no `runnerHost`) signs in with a generated service account
- * under its own app name, so it never touches the runner's default app.
+ * Every boot is a FRESH `new Omega()` against the bundled fixture, never the
+ * singleton, so it never disturbs the runner's instance. The one full boot (no
+ * `runnerHost`) signs in with a generated service account under its own app
+ * name, so it never touches the runner's default app.
  */
 const crypto = require('node:crypto');
 const path = require('node:path');
+const util = require('node:util');
 const jetpack = require('fs-jetpack');
 const omega = require('../../dist/omega/index.js');
+const Context = require('../../dist/omega/context.js');
 const pipeline = require('../../dist/omega/pipeline.js');
 const { User } = require('../../dist/omega/helpers/account.js');
 const { bootOmega, FIXTURE_DIR } = require('../lib/_boot-omega.js');
+const { serveOnce } = require('../lib/_handler-cases.js');
 const { readRegistry } = require('../../dist/vendor/config/index.js');
-const { takeScratchHome } = require('../../dist/vendor/devkit/test/scratch-home.js');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, withEnv } = require('@omega.js/backend/test');
+const { describe, test, mkTmp, ownEnv, writeTree } = require('@omega.js/backend/test');
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const RANDOM_ID_8 = /^[A-Za-z0-9]{8}$/;
@@ -50,11 +43,11 @@ const LOCAL_SCRIPT_ENV = {
 let booted = null;
 const fresh = () => (booted = booted || bootOmega());
 
-// Boot a fresh instance the way bootOmega does, with these options laid over its own.
-function bootWith(overrides) {
+// Boot a fresh instance the way bootOmega does, on the same `{ env }`, with these options laid over its own.
+function bootWith(overrides, options) {
   const instance = new omega.Omega();
-  instance.initialize = (options) => omega.Omega.prototype.initialize.call(instance, { ...options, ...overrides });
-  return bootOmega(instance);
+  instance.initialize = (given) => omega.Omega.prototype.initialize.call(instance, { ...given, ...overrides });
+  return bootOmega(instance, options);
 }
 
 // The boot a local script gets: no runnerHost, signed in with a generated service account.
@@ -68,7 +61,7 @@ function bootFull(dir) {
   const serviceAccountPath = path.join(dir, 'service-account.json');
   jetpack.write(serviceAccountPath, { project_id: projectId, private_key: privateKey, client_email: `boot@${projectId}.iam.gserviceaccount.com` });
 
-  return withEnv(LOCAL_SCRIPT_ENV, () => bootWith({ runnerHost: false, serviceAccountPath, uniqueAppName: FULL_BOOT_APP }));
+  return bootWith({ runnerHost: false, serviceAccountPath, uniqueAppName: FULL_BOOT_APP }, { env: ownEnv(LOCAL_SCRIPT_ENV) });
 }
 
 describe('the Omega instance: the export, initialize(), the members, the generators, the pipeline', () => {
@@ -83,7 +76,8 @@ describe('the Omega instance: the export, initialize(), the members, the generat
     const instance = new omega.Omega();
     const returned = bootOmega(instance);
 
-    assert.strictEqual(returned, instance, 'initialize() hands the same instance back');
+    // Compared as a boolean: a failed compare of an instance prints the env it runs on
+    assert.strictEqual(returned === instance, true, 'initialize() hands the same instance back');
     assert.strictEqual(typeof returned.then, 'undefined', 'and not a promise: Firebase reads the exports at module load');
   });
 
@@ -126,24 +120,33 @@ describe('the Omega instance: the export, initialize(), the members, the generat
     }
   });
 
-  test('a-boot-records-the-project-in-the-brand-list-and-never-the-framework-templates', async (t) => {
-    t.after(takeScratchHome());
+  test('a-boot-records-the-project-in-the-brand-list-and-never-the-framework-templates', async () => {
+    const env = ownEnv({ OMEGA_HOME: mkTmp('omega-instance-home-') });
 
-    bootOmega();
-    const registry = readRegistry();
+    bootOmega(undefined, { env });
+    const registry = readRegistry({ env });
 
     assert.deepStrictEqual(Object.keys(registry), ['omega-backend-fixture'], 'the project\'s line, and no `my-app` line for the framework\'s templates');
     assert.strictEqual(registry['omega-backend-fixture'].root, FIXTURE_DIR, 'the project\'s line points at the project');
   });
 
-  test('a-boot-in-the-function-scan-records-no-brand', async (t) => {
-    t.after(takeScratchHome());
+  test('a-boot-in-the-function-scan-records-no-brand', async () => {
+    const env = ownEnv({ OMEGA_HOME: mkTmp('omega-instance-home-'), FUNCTIONS_CONTROL_API: 'true' });
 
-    await withEnv({ FUNCTIONS_CONTROL_API: 'true' }, () => {
-      bootOmega();
+    bootOmega(undefined, { env });
 
-      assert.deepStrictEqual(Object.keys(readRegistry()), [], 'the scan lists functions and records no brand line');
-    });
+    assert.deepStrictEqual(Object.keys(readRegistry({ env })), [], 'the scan lists functions and records no brand line');
+  });
+
+  test('a-printed-instance-or-ctx-never-shows-the-env-it-runs-on', async () => {
+    const MARKER = 'marker-only-the-env-holds';
+    const instance = bootOmega(undefined, { env: ownEnv({ GH_TOKEN: MARKER }) });
+    const prints = (value) => util.inspect(value, { depth: Infinity, maxArrayLength: null, maxStringLength: null }).includes(MARKER);
+
+    // Booleans alone: a failure must not print what this case guards
+    assert.strictEqual(instance.env.get('GH_TOKEN') === MARKER, true, 'the instance runs on that env');
+    assert.strictEqual(prints(instance), false, 'a printed instance holds no env value');
+    assert.strictEqual(prints(new Context(instance, {}, { functionName: 'printed' })), false, 'nor does a printed ctx');
   });
 
   test('each-service-has-one-name-on-the-instance-and-no-alias', async () => {
@@ -160,27 +163,32 @@ describe('the Omega instance: the export, initialize(), the members, the generat
     assert.strictEqual(typeof instance.require, 'function');
   });
 
-  test('routes-run-hands-the-payload-req-and-res-to-the-pipeline', async () => {
+  test('routes-run-answers-the-payload-req-on-its-res-through-the-pipeline', async () => {
+    const instance = fresh();
+    const routesDir = writeTree({
+      'items/get.js': 'export default async ({ ctx, omega, data }) => ctx.respond({ brand: omega.config.brand.id, path: ctx.request.path, data });\n',
+    }, 'omega-instance-routes-');
+    const serve = (options) => serveOnce((req, res) => instance.routes.run('items', { req, res }, { routesDir, ...options }), '/items?size=3');
+
+    const answer = await serve({ validate: false });
+
+    assert.strictEqual(answer.status, 200, `the route answers on the payload's res: ${answer.text}`);
+    assert.deepStrictEqual(JSON.parse(answer.text), {
+      brand: instance.config.brand.id,
+      path: '/items',
+      data: { size: '3' },
+    }, 'the named route ran on this instance, with the payload\'s req');
+
+    // The options are the pipeline's: left on, `validate` wants the schema this route never had
+    const validated = await serve();
+
+    assert.notStrictEqual(validated.status, 200, 'without the option the same request is refused');
+    assert.match(validated.text, /Unable to resolve schema items/, 'by the step the option turns off');
+  });
+
+  test('routes-run-without-both-req-and-res-throws-by-name', () => {
     const instance = fresh();
     const req = { path: '/items' };
-    const res = {};
-    const original = pipeline.run;
-    let received = null;
-
-    // The pipeline module is the one the instance calls through, so its run
-    // is swapped for the call only and restored after
-    pipeline.run = (...args) => { received = args; return 'piped'; };
-
-    try {
-      const returned = instance.routes.run('items', { req, res }, { validate: false });
-
-      assert.strictEqual(returned, 'piped', 'the pipeline\'s answer comes back');
-      assert.deepStrictEqual(received, [instance, 'items', req, res, { validate: false }], 'the instance, the name, the payload\'s req and res, the options');
-      assert.strictEqual(received[2], req, 'the same req');
-      assert.strictEqual(received[3], res, 'the same res');
-    } finally {
-      pipeline.run = original;
-    }
 
     assert.throws(() => instance.routes.run('items', { req }), { message: /omega\.routes\.run\('items', \{ req, res \}\) needs both req and res/ }, 'a missing res throws by name');
     assert.throws(() => instance.routes.run('items'), { message: /needs both req and res/ }, 'and so does a missing payload');

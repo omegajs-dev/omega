@@ -15,14 +15,10 @@ const package = build.getPackage('main');
 const project = build.getPackage('project');
 const projectRoot = build.getRootPath('project');
 
-// Resolve the .env cascade from the project root (shell > app > brand > company)
-// and derive the signing paths the brand's signing tree implies. gulp is its own
-// PROCESS (npm start invokes it with no CLI above it), so it asks the same
-// wrapper the CLI asks and gets the same answer
-// ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)). The load has to
-// precede the log tee (the tee reads the env it populates), so what it derived
-// is REPORTED below instead: the derived lines are what a CI signing failure is
-// diagnosed from, and they belong in build.log.
+// gulp is its own PROCESS (npm start invokes it with no CLI above it), so it
+// loads the env through the CLI's own wrapper. The load must precede the log tee,
+// which reads that env, so what it derived is REPORTED below: a CI signing
+// failure is diagnosed from those lines in build.log.
 const { loadDesktopEnv, reportSigningEnv } = require('../utils/load-env.js');
 const signingEnv = loadDesktopEnv(projectRoot);
 
@@ -83,11 +79,8 @@ exports['hook:build:post']  = makeHookTask('build/post');
 exports['hook:release:pre'] = makeHookTask('release/pre');
 exports['hook:release:post'] = makeHookTask('release/post');
 
-// Build pipeline: hook:build:pre → defaults → distribute → (sass | bundle | html in parallel)
-// → audit → build-config → hook:build:post.
-// build-config generates dist/electron-builder.yml entirely from @omega.js/desktop defaults +
-// config/omega.json5 (no consumer-shipped electron-builder.yml). Mode-dependent
-// injections (e.g. LSUIElement for tray-only) happen here. Must run BEFORE package/release.
+// Build pipeline. build-config generates dist/electron-builder.yml, so this must
+// run BEFORE package/release.
 exports.build = series(
   exports['hook:build:pre'],
   exports.defaults,

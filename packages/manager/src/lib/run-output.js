@@ -1,21 +1,10 @@
 /**
- * Per-run output — the ONLY thing a manage run writes into `.omega/`:
+ * Per-run output: `.omega/runs/{ts}.json`, one run's transient counts, flags and
+ * errors, for post-mortem debugging.
  *
- *   config/omega.json5      → every provisioned fact (ids, slugs, zones,
- *                             confirmation flags), comment-preserving
- *   .env                    → every secret the run resolves (never config —
- *                             the loader hard-fails secret-shaped keys)
- *   .omega/runs/{ts}.json   → this run's transient output (counts, status
- *                             flags, errors), for post-mortem debugging
- *
- * The old third bucket — the durable cache of derived data `.omega/state.json`
- * carried — is RETIRED ([#434](https://github.com/Omega-JS-Stack/omega/issues/434)):
- * every fact it held either re-derives from the platform on each idempotent
- * ensure, or has an authoritative home in config/.env. The FILE lives on as
- * the per-machine RECORD home ([#479](https://github.com/Omega-JS-Stack/omega/issues/479))
- * — deploy stamps under its `deploy` section, written by
- * `@omega.js/devkit/deploy-record` and by nothing here. `.omega/` is
- * gitignored (the workspace service ensures the entry).
+ * No fact belongs here: a provisioned one lands in config/omega.json5, a secret
+ * in .env, and a derived one is re-read from its platform. `.omega/state.json`
+ * is `@omega.js/devkit/deploy-record`'s, written by nothing here.
  */
 
 const { join } = require('node:path');

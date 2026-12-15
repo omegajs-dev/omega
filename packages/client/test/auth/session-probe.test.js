@@ -1,215 +1,111 @@
+/**
+ * The session probe: a forced token refresh at a moment of doubt, since Firebase
+ * only checks at page load and the hourly refresh. Three codes alone say the
+ * session is over and sign out (SESSION_OVER_CODES in modules/auth.js); a bad
+ * connection, a throttle and any other error keep the user.
+ *
+ * A real account is signed in on the suite's own Auth emulator, which answers the
+ * refresh itself wherever it can; a verdict it never gives is staged on that one call.
+ */
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
-require('../lib/setup.js');
-const { registerHooks } = require('node:module');
-const { createOmega, clearStorage, disposeOmega } = require('../lib/helpers.js');
+const path = require('node:path');
+const { describe, test, before, after, SPAWN_TIMEOUT } = require('../lib/door.js');
+const { startFirebase, onEmulator, handOn, TOKEN } = require('../lib/emulator.js');
 
-const beforeEachHook = clearStorage;
+const modules = { auth: path.join(__dirname, '..', 'lib', 'page', 'auth.js') };
 
-describe('auth-probe', () => {
-  before(() => createOmega());
-  after(() => disposeOmega());
+// The Auth server's refusal, as it writes one.
+const refusal = (message, status = 400) => ({ status, json: { error: { code: status, message } } });
 
-  // Firebase learns a session died at page load and at the hourly refresh
-  // and at no other moment, so a revoked, disabled or deleted account keeps an
-  // open tab signed in. The probe is the forced token refresh at a moment of
-  // doubt: an auth error means the session is gone (sign out, and the policy
-  // listener redirects off the onAuthStateChanged emission), a network error
-  // keeps the user, because a bad connection never signs anyone out.
-  {
-    let Auth;
+// What the probe answers on a page, and what it leaves of the session.
+const probe = (call) => call(async ({ omega }) => {
+  const answer = await omega.auth.probeSession();
+  return { answer, uid: omega.firebaseAuth.currentUser?.uid ?? null };
+});
 
-    const USER = { uid: 'user-1', email: 'user@test.com', emailVerified: true, metadata: {}, providerData: [] };
+describe('auth-probe', onEmulator(), () => {
+  let firebase;
 
-    // `getIdToken` and `signOut` both import firebase/auth lazily, so the seam is
-    // the module resolution itself: a synchronous hook swaps that ONE specifier for
-    // a stub reading `globalThis.__omegaAuth`, scoped to this file's own process.
-    const AUTH_STUB_URL = 'omega-test-stub:firebase-auth';
+  before(async () => { firebase = await startFirebase('session-probe'); });
+  after(() => firebase?.stop());
 
-    const stubAuthModule = () => registerHooks({
-      resolve(specifier, context, nextResolve) {
-        if (specifier === 'firebase/auth') {
-          return { url: AUTH_STUB_URL, shortCircuit: true };
-        }
+  /** A page with an account of the case's own signed in, its token refresh answered by <token> when named. */
+  async function signedIn(token) {
+    const account = await firebase.account();
+    const opened = await firebase.page({ modules, routes: token && { [TOKEN]: token } });
+    await opened.call(({ omega, auth }, given) => auth.signIn(omega, given), account);
+    return { ...opened, account, refreshes: () => opened.requests(TOKEN).length };
+  }
 
-        return nextResolve(specifier, context);
-      },
-      load(url, context, nextLoad) {
-        if (url === AUTH_STUB_URL) {
-          return {
-            format: 'module',
-            shortCircuit: true,
-            source: `export const getIdToken = (...args) => globalThis.__omegaAuth.getIdToken(...args);
-                   export const signOut = (...args) => globalThis.__omegaAuth.signOut(...args);`,
-          };
-        }
+  test('Auth Module: the session probe > should report the session alive when the refresh succeeds, on a FORCED refresh', async () => {
+    const { call, account, refreshes } = await signedIn();
+    assert.strictEqual(refreshes(), 0, 'the sign-in left a token an hour from its end');
+    assert.deepStrictEqual(await probe(call), { answer: 'alive', uid: account.uid });
+    assert.strictEqual(refreshes(), 1, 'and the probe asks the server anyway, since a cached token proves nothing');
+  });
 
-        return nextLoad(url, context);
-      },
-    });
-
-    // Minimal Omega stand-in, plus the record of every stubbed firebase/auth
-    // call the probe makes.
-    function createHarness({ user = USER, refresh } = {}) {
-      const calls = { getIdToken: [], signOut: 0 };
-
-      globalThis.__omegaAuth = {
-        getIdToken: async (target, force) => {
-          calls.getIdToken.push({ uid: target.uid, force });
-          return refresh();
-        },
-        signOut: async () => {
-          calls.signOut++;
-          omega.firebaseAuth.currentUser = null;
-          return true;
-        },
-      };
-
-      const omega = {
-        config: {},
-        firebaseAuth: { currentUser: user },
-        // Firebase is configured (the app exists), and Firestore loads through the loader
-        firebaseApp: {},
-        loadFirebaseFirestore: async () => ({}),
-        _resolveFirebaseConfig: () => ({ apiKey: 'test-api-key' }),
-        bindings: { update: () => {} },
-        storage: { set: () => {}, get: () => ({}) },
-      };
-
-      return { auth: new Auth(omega), omega, calls };
-    }
-
-    const authError = (code) => Object.assign(new Error(`Firebase: Error (${code}).`), { code });
-
-    // Flush the microtask queue so the lazy `import('firebase/auth')` inside
-    // getIdToken has landed and the stub has really been called
-    const flush = () => new Promise((resolve) => setImmediate(resolve));
-
-    let beforeHookRun;
-    const beforeHook = () => (beforeHookRun ||= Promise.resolve().then(() => (async () => {
-      Auth = (await import('../../src/modules/auth.js')).default;
-      // Registered here, not at load: hooks route every later require through the
-      // ESM loader, and the shared helpers' Omega import pulls in CJS that will
-      // not survive the trip.
-      stubAuthModule();
-    })()));
-
-    const beforeEachHook2 = () => {
-      delete globalThis.__omegaAuth;
-    };
-
-    test('Auth Module: the session probe > should sign out and report the session gone on an expired token', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      beforeEachHook2();
-      const { auth, calls } = createHarness({ refresh: () => { throw authError('auth/user-token-expired'); } });
-
-      assert.strictEqual(await auth.probeSession(), 'gone');
-      assert.strictEqual(calls.signOut, 1, 'the onAuthStateChanged emission is what drives the policy listener');
-      assert.strictEqual(calls.getIdToken[0].force, true, 'the probe is a FORCED refresh, since a cached token proves nothing');
-    });
-
-    test('Auth Module: the session probe > should sign out on every other non-network auth error', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      beforeEachHook2();
-      for (const code of ['auth/user-disabled', 'auth/invalid-refresh-token']) {
-        const { auth, calls } = createHarness({ refresh: () => { throw authError(code); } });
-
-        assert.strictEqual(await auth.probeSession(), 'gone', code);
-        assert.strictEqual(calls.signOut, 1, code);
-      }
-    });
-
-    test('Auth Module: the session probe > should KEEP the user on a network failure, because a bad connection is not a dead session', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      beforeEachHook2();
-      const { auth, calls, omega } = createHarness({ refresh: () => { throw authError('auth/network-request-failed'); } });
-
-      assert.strictEqual(await auth.probeSession(), 'unknown');
-      assert.strictEqual(calls.signOut, 0);
-      assert.strictEqual(omega.firebaseAuth.currentUser, USER, 'the user survives the "Backend starting" window');
-    });
-
-    test('Auth Module: the session probe > should KEEP the user on auth/too-many-requests, a throttle and not a verdict on the session', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      beforeEachHook2();
-      const { auth, calls, omega } = createHarness({ refresh: () => { throw authError('auth/too-many-requests'); } });
-
-      assert.strictEqual(await auth.probeSession(), 'unknown');
-      assert.strictEqual(calls.signOut, 0);
-      assert.strictEqual(omega.firebaseAuth.currentUser, USER, 'a rate limit clears on its own; the session did not die');
-    });
-
-    test('Auth Module: the session probe > should KEEP the user on auth/internal-error, which is the Auth server failing and not answering', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      beforeEachHook2();
-      const { auth, calls, omega } = createHarness({ refresh: () => { throw authError('auth/internal-error'); } });
-
-      assert.strictEqual(await auth.probeSession(), 'unknown');
-      assert.strictEqual(calls.signOut, 0);
-      assert.strictEqual(omega.firebaseAuth.currentUser, USER, 'a server-side failure is no verdict on this session');
-    });
-
-    test('Auth Module: the session probe > should keep the user on an error carrying no auth code', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      beforeEachHook2();
-      const { auth, calls } = createHarness({ refresh: () => { throw new Error('something else broke'); } });
-
-      assert.strictEqual(await auth.probeSession(), 'unknown');
-      assert.strictEqual(calls.signOut, 0);
-    });
-
-    test('Auth Module: the session probe > should report the session alive when the refresh succeeds', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      beforeEachHook2();
-      const { auth, calls } = createHarness({ refresh: () => 'fresh-id-token' });
-
-      assert.strictEqual(await auth.probeSession(), 'alive');
-      assert.strictEqual(calls.signOut, 0);
-      assert.strictEqual(calls.getIdToken.length, 1);
-    });
-
-    test('Auth Module: the session probe > should coalesce concurrent probes into ONE refresh', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      beforeEachHook2();
-      let settleRefresh;
-      const { auth, calls } = createHarness({ refresh: () => new Promise((resolve) => { settleRefresh = resolve; }) });
-
-      const first = auth.probeSession();
-      const second = auth.probeSession();
-
-      await flush();
-      settleRefresh('fresh-id-token');
-      const results = await Promise.all([first, second]);
-
-      assert.strictEqual(calls.getIdToken.length, 1, 'one probe in flight per Auth instance');
-      assert.deepStrictEqual(results, ['alive', 'alive'], 'every caller during it gets the same answer');
-
-      // And the slot is cleared, so the NEXT moment of doubt probes again
-      const third = auth.probeSession();
-      await flush();
-      settleRefresh('fresh-id-token');
-
-      assert.strictEqual(await third, 'alive');
-      assert.strictEqual(calls.getIdToken.length, 2);
-    });
-
-    test('Auth Module: the session probe > should no-op on a signed-out client', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      beforeEachHook2();
-      const { auth, calls } = createHarness({ user: null, refresh: () => { throw new Error('must not be called'); } });
-
-      assert.strictEqual(await auth.probeSession(), 'signed-out');
-      assert.strictEqual(calls.getIdToken.length, 0);
-      assert.strictEqual(calls.signOut, 0);
+  // The emulator expires no session and calls a deleted account's token invalid, where Google names the account
+  for (const [named, verdict] of [['an expired or revoked token', 'TOKEN_EXPIRED'], ['an account Google no longer finds', 'USER_NOT_FOUND']]) {
+    test(`Auth Module: the session probe > should sign out and report the session gone on ${named}`, async (t) => {
+      const { call } = await signedIn(refusal(verdict));
+      assert.deepStrictEqual(await probe(call), { answer: 'gone', uid: null });
+      await t.waitFor(async () => assert.strictEqual(
+        await call(({ omega }) => omega.auth.user.authenticated), false, 'the onAuthStateChanged emission is what drives the policy listener',
+      ), { timeout: SPAWN_TIMEOUT });
     });
   }
+
+  for (const [named, end] of [['a disabled account', 'disable'], ['a deleted account, its refresh token invalid', 'remove']]) {
+    test(`Auth Module: the session probe > should sign out on ${named}`, async () => {
+      const { call, account } = await signedIn();
+      await firebase[end](account.uid);
+      assert.deepStrictEqual(await probe(call), { answer: 'gone', uid: null });
+    });
+  }
+
+  for (const [named, answer] of [
+    ['a network failure, because a bad connection is not a dead session', { abort: true }],
+    ['auth/too-many-requests, a throttle and not a verdict on the session', refusal('TOO_MANY_ATTEMPTS_TRY_LATER')],
+    ['auth/internal-error, which is the Auth server failing and not answering', refusal('INTERNAL_ERROR', 500)],
+    // The SDK makes a code of whatever text it has no name for, so no list of these is whole
+    ['a server fault, its code made from the fault\'s own words', refusal('Internal error encountered.', 500)],
+    ['an Auth server that is down', refusal('The service is currently unavailable.', 503)],
+    ['a key and a project that do not match, a fault of the page\'s config', refusal('PROJECT_NUMBER_MISMATCH')],
+  ]) {
+    test(`Auth Module: the session probe > should KEEP the user on ${named}`, async () => {
+      const { call, account, refreshes } = await signedIn(answer);
+      assert.deepStrictEqual(await probe(call), { answer: 'unknown', uid: account.uid });
+      assert.strictEqual(refreshes(), 1);
+    });
+  }
+
+  test('Auth Module: the session probe > should keep the user on an error carrying no auth code', async () => {
+    const { call, account } = await signedIn();
+    // The SDK gives every error of its own a code, so this one is put in its place.
+    await call(({ omega }) => { omega.auth.getIdToken = async () => { throw new Error('something else broke'); }; });
+    assert.deepStrictEqual(await probe(call), { answer: 'unknown', uid: account.uid });
+  });
+
+  test('Auth Module: the session probe > should coalesce concurrent probes into ONE refresh', async (t) => {
+    let answer;
+    const gate = new Promise((resolve) => { answer = resolve; });
+    const { call, refreshes } = await signedIn(async (request) => { await gate; return handOn(request); });
+
+    const both = call(({ omega }) => Promise.all([omega.auth.probeSession(), omega.auth.probeSession()]));
+    await t.waitFor(() => assert.strictEqual(refreshes(), 1), { timeout: SPAWN_TIMEOUT });
+    answer();
+
+    assert.deepStrictEqual(await both, ['alive', 'alive'], 'every caller during it gets the same answer');
+    assert.strictEqual(refreshes(), 1, 'one probe in flight per Auth instance');
+
+    // And the slot is cleared, so the NEXT moment of doubt probes again
+    assert.strictEqual((await probe(call)).answer, 'alive');
+    assert.strictEqual(refreshes(), 2);
+  });
+
+  test('Auth Module: the session probe > should no-op on a signed-out client', async () => {
+    const { call, requests } = await firebase.page();
+    assert.deepStrictEqual(await probe(call), { answer: 'signed-out', uid: null });
+    assert.deepStrictEqual(requests(TOKEN), []);
+  });
 });

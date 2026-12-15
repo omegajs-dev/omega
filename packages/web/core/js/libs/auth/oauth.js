@@ -18,21 +18,13 @@ const logger = createLogger('auth:oauth');
 const REDIRECT_PENDING_KEY = 'omega:authRedirectPending';
 
 /**
- * Popup or redirect? Redirect is the default (it survives strict popup
- * blockers and mobile webviews), with two cases that MUST use the popup:
+ * Popup or redirect? Redirect is the default (it survives strict popup blockers
+ * and mobile webviews). Two cases MUST use the popup: `?authPopup=true`, the
+ * manual override, and an iframe, where a top-level redirect is not ours to make.
  *
- *   - `?authPopup=true` — the manual override
- *   - inside an iframe — a top-level redirect is not ours to make
- *
- * Development is NOT one of them any more (#156). It used to be: the Firebase
- * emulator's OAuth handler hands the credential back through sessionStorage on
- * the origin it is served from, and on the emulator's own port that origin is a
- * third party to the site, so browser storage partitioning gave the SDK's
- * helper iframe an empty partition and getRedirectResult() resolved null
- * forever. `omega dev` now proxies the emulator under the SITE origin — the
- * same same-origin trick production gets from the self-hosted /__/auth/*
- * helpers — so the redirect leg comes home in dev too, and dev runs the flow
- * users actually run.
+ * Development needs no popup: `omega dev` proxies the auth emulator under the
+ * SITE origin. On the emulator's own port, storage partitioning would make
+ * getRedirectResult() resolve null forever.
  */
 export function shouldUseAuthPopup() {
   return new URL(window.location.href).searchParams.get('authPopup') === 'true'
@@ -70,24 +62,19 @@ function takePendingRedirect() {
 export async function reverseAccidentalSignup(ctx, newUser) {
   logger.warn('Reversing accidental signup from /signin (new Google account created with no consent on record)');
 
-  // SYNCHRONOUSLY flag the reversal so the auth-state-change listener in
-  // core/auth.js short-circuits its policy-based redirect for this user.
-  // Without this, Firebase's redirect-result-success path triggers an auth
-  // state change with user=<the-about-to-be-deleted-account> BEFORE we
-  // finish .delete() + signOut(), and the listener redirects to /account
-  // (or returnUrl) before the user ever sees the inline error.
-  // Cleared in the finally block after signOut() has fired the followup
-  // auth-state-change with user=null.
+  // SYNCHRONOUSLY flag the reversal, or the listener in core/auth.js sees the
+  // account about to be deleted and redirects before the user reads the inline
+  // error. Cleared in the finally block, after signOut() has fired the follow-up
+  // state change.
   window.__OMEGA_REVERSING_SIGNUP = true;
 
   try {
     await newUser.delete();
   } catch (e) {
-    // Best-effort. A delete that fails (network/token issue) leaves a live account
-    // with no consent on record, and nothing about the account says so later — so
-    // the uid is marked HERE, in the only place that knows: libs/auth/orphan.js
-    // retries the delete at auth-ready on a later visit, and signs the user out if
-    // that fails too ([#703](https://github.com/Omega-JS-Stack/omega/issues/703)).
+    // A failed delete leaves a live account with no consent on record, and nothing
+    // about the account says so later, so the uid is marked HERE, in the only place
+    // that knows. libs/auth/orphan.js retries the delete on a later visit, and
+    // signs the user out if that fails too.
     logger.error('Failed to delete accidental account:', e);
     markOrphanedAccount(newUser.uid);
     omega.sentry.captureException(new Error('Failed to reverse accidental signup', { cause: e }));
@@ -135,10 +122,9 @@ export async function handleRedirectResult(ctx) {
   let simulateRedirect = null;
 
   /* @dev-only:start */
-  // The dev palette's OAuth-redirect simulation (#342). The read AND the fake
-  // result live inside the block, so a production build carries neither — it
-  // used to carry both, which let a visitor drive the post-redirect path on the
-  // live site. Stays null in production, so every branch below is dead there.
+  // The dev palette's OAuth-redirect simulation. The read AND the fake result must
+  // stay inside the block, or a visitor could drive the post-redirect path on the
+  // live site.
   if (omega.isDevelopment()) {
     simulateRedirect = url.searchParams.get('_dev_simulateRedirect');
   }
@@ -158,11 +144,10 @@ export async function handleRedirectResult(ctx) {
   /* @dev-only:end */
 
   try {
-    // INSIDE the try: getRedirectResult is the call that rejects when the
-    // server refused the signup (a blocking-function rate limit comes back as
-    // a 503 / `auth/error-code:-47`). Resolved outside, that rejection escaped
-    // past the caller's un-caught await and the person was left with a form
-    // disabled behind spinners and no message at all (#701).
+    // INSIDE the try: getRedirectResult rejects when the server refused the signup
+    // (a rate limit comes back as `auth/error-code:-47`). Outside it, nothing
+    // would catch that, and the form would stay disabled behind its spinners with
+    // no message at all.
     if (!simulateRedirect) {
       const { getAuth, getRedirectResult, getAdditionalUserInfo } = await import('@firebase/auth');
       const auth = getAuth();

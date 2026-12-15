@@ -1,32 +1,12 @@
 /**
- * Built-output link resolution ([#430](https://github.com/Omega-JS-Stack/omega/issues/430)):
- * every internal `href`/`src` a built page emits must land on something the
- * same build wrote.
+ * Built-output link resolution: every internal `href`/`src` a built page emits
+ * must land on something the same build wrote. The URL contract and the per-page
+ * exceptions: docs/web/test-framework.md § The internal link check.
  *
- * This is the question nothing on either side was asking. A brand's nav and
- * footer could keep pointing at seven social shortlink pages that had stopped
- * being generated, and every smoke check stayed green because a link is just a
- * string until someone resolves it. The consumer prototype that caught it is
- * retired here: the guard belongs to `omega test`, for every brand, so no brand
- * has to grow its own copy.
- *
- * THE URL CONTRACT is omega's flat, extensionless one: `/foo` is served by
- * `foo.html` or `foo/index.html`, an asset path is the file itself, and a
- * relative value resolves against its emitting page's directory. That contract
- * is the only thing this module knows; WHERE a page's output lives is the
- * caller's, through the `resolves`/`dirOf` seam:
- *
- *   - `omega test` walks a real `dist/` — `resolves` is a filesystem check, so
- *     assets are checked as-is (see `distResolves`).
- *   - the framework's own default-page guard (#427) scans a fixture build's
- *     in-memory pages, where the emitted URL set IS the resolution table and no
- *     asset tree exists to check against.
- *
- * EXCEPTIONS are per SOURCE PAGE, never global: a brand declares that `admin.html`
- * may link at `/admin/notifications/new`, and any OTHER page linking there still
- * fails. Each declared exception carries its own expiry — `applyExceptions`
- * reports one that has started resolving, because an exception left standing
- * over a fixed link is a mask over the next regression at that URL.
+ * WHERE a page's output lives is the caller's, through the `resolves`/`dirOf`
+ * seam: `omega test` checks a real `dist/` on disk, while the framework's own
+ * default-page guard scans a fixture build's in-memory pages, whose URL set IS
+ * the resolution table.
  */
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -36,14 +16,10 @@ const { readBuildPathPrefix, stripPathPrefix } = require('./path-prefix.js');
 // Anything with a scheme (https:, mailto:, tel:, data:, javascript:, a brand's
 // own app protocol), a protocol-relative host, or a bare fragment leaves the site.
 const EXTERNAL = /^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|\/\/|#)/;
-// EVERY attribute, in document order — not just the linking ones (#601). A
-// scan that hunts `href=` alone has no idea where an attribute value ends, so
-// an `href=` written INSIDE another attribute's value read as a link the page
-// emits: a brand hands JSON to client JS in a data attribute, the minifier
-// emits it single-quoted with the inner `\"` decoded, and ` href=\"` matched
-// as a bare value of `\` (three dead links across 130+ studymonkey pages).
-// Matching every attribute means the quote that OPENED a value is the quote
-// that closes it, and the whole value is consumed before the next match.
+// EVERY attribute, in document order, not just the linking ones: a scan that
+// hunts `href=` alone reads an `href=` INSIDE another attribute's value (JSON in
+// a data attribute) as a link. Matching them all consumes each whole value, so
+// the quote that opened it is the one that closes it.
 const LINK_ATTR = /\s([a-zA-Z_:][a-zA-Z0-9_:.-]*)=(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g;
 
 // One whole opening tag by name. A quoted value may hold a raw `>` (the minifier
@@ -65,11 +41,9 @@ const HTML_OUTPUT = /(?:^|\/)[^/.]+$|\.html$/;
 // section gallery prints a variant's args that way). Real anchors live outside.
 const CODE_DISPLAY = /<pre\b[^>]*>[\s\S]*?<\/pre>/gi;
 
-// The brand's declared exceptions, relative to the target root. A flat map —
-// source page → the links it is allowed to leave unresolved — because the list
-// is data a human maintains and shrinks, not config the merge chain layers.
-// json5 like every other consumer surface (#490): an exception is a last
-// resort, so the reason it exists lives beside it, in a comment.
+// The brand's declared exceptions, relative to the target root: data a human
+// maintains and shrinks, not config the merge chain layers. json5 so the reason
+// each exception exists lives beside it, in a comment.
 const EXCEPTIONS_FILE = path.join('config', 'link-exceptions.json5');
 const LEGACY_EXCEPTIONS_FILE = path.join('config', 'link-exceptions.json');
 
@@ -203,11 +177,8 @@ function applyExceptions(unresolved, exceptions) {
  * the state every brand should be in; a malformed one is a hard error, never a
  * silently empty map (that would turn the guard off).
  *
- * One list per CHECK ([#468](https://github.com/Omega-JS-Stack/omega/issues/468)),
- * and the historical array is the link list — `"admin.html": ["/admin/new"]`
- * means exactly what it meant when the link check was the only one. `true` in
- * place of a list excuses the whole check on that page, which is how a check
- * whose finding IS the page (a sitemap orphan) is declared.
+ * One list per CHECK; a bare array is the link check's. `true` in place of a list
+ * excuses the whole check on that page, for a check whose finding IS the page.
  *
  * @param {string} targetRoot - the consumer project root
  * @returns {Object<string, Object<string, string[]|true>>} page → its declared lists, by check

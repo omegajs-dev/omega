@@ -1,20 +1,13 @@
 /**
  * Test: a brand TIGHTENS a framework rule by writing an ordinary match block.
  *
- * Firestore ORs `allow` across sibling match blocks, so a brand's own
- * `match /users/{uid}` can only ever WIDEN access. Merge-by-match is the
- * answer: the compiler folds a brand block into the framework block with the
- * same canonicalized path, ANDing the brand's condition onto every op both
- * declare. The v2 hooks (`protectedFields()`, `canWriteUser()`) are gone.
- *
- * The proof is StudyMonkey's case: `users/{uid}.xp` (an XP bank the backend
- * awards transactionally) must be un-writable by a signed-in client once the
- * brand protects it — while a brand that writes nothing keeps today's exact
- * behaviour.
+ * Firestore ORs `allow` across sibling match blocks, so a separate brand block
+ * could only ever WIDEN access. The compiler folds a brand block into the
+ * framework block with the same canonicalized path, ANDing the brand's
+ * condition onto every op both declare.
  *
  * Each case compiles its own ruleset and loads it into its OWN emulator
- * project, so every behaviour is proven against the real Firestore rules
- * engine in one run.
+ * project, so it is proven against the real Firestore rules engine.
  */
 const { assertSucceeds, assertFails } = require('@firebase/rules-unit-testing');
 const { compiledWith, environment } = require('../lib/_environment.js');

@@ -1,25 +1,13 @@
 /**
- * git-auth: how a GitHub token reaches `git` for ONE push, and how it is kept
- * out of everything that prints ([#883](https://github.com/Omega-JS-Stack/omega/issues/883)).
+ * git-auth: how a GitHub token reaches `git` for ONE push, and how it is kept out
+ * of everything that prints.
  *
- * Two lanes push to a repo the checkout is not authenticated for: the snapshot
- * push of `deploy-snapshot.js` and the web deploy's gh-pages push. Both need
- * the same three facts, and both used to spell them themselves, which is how a
- * credential ends up in an argv in one of them and not the other:
- *
- *   - the credential NEVER enters argv or a url. A push url carrying a token is
- *     readable by every other process on the machine, is printed by git's own
- *     error output, and rides the message `execFileSync` throws (which carries
- *     the whole argv) straight into a CI log, outside Actions' masking. It
- *     travels in the config ENV of that one child process instead, which lives
- *     exactly as long as the push and lands on no disk;
- *   - the header is the BASIC form (`x-access-token:<token>`, base64), the one
- *     the checkout action uses: the git endpoints are not the REST API and
- *     ignore a bearer header, so the push falls back to a username prompt
- *     (proven on the first playground push, [#872](https://github.com/Omega-JS-Stack/omega/issues/872));
- *   - a failure is rethrown SCRUBBED, in both the raw form and the base64 the
- *     header carries, so no lane can print what it was careful not to pass:
- *     `scrubbedFailure` is that rethrow, and `scrubToken` the scrub inside it.
+ *   - The credential NEVER enters argv or a url: other processes read both, git
+ *     prints them, and the error `execFileSync` throws carries the whole argv
+ *     into a CI log. It travels in the config ENV of that one child process.
+ *   - The header is the BASIC form (`x-access-token:<token>`, base64): the git
+ *     endpoints ignore a bearer header and fall back to a username prompt.
+ *   - A failure is rethrown SCRUBBED, of the raw token and of its base64.
  */
 
 // The one config entry either lane sets: git applies `http.<url>.extraheader`

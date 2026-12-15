@@ -48,11 +48,9 @@ class Omega {
     this.config = null;
     this.logger = new LoggerLite('main');
 
-    // Quit-vs-hide gating. The window-manager `close` handler checks `_allowQuit` /
-    // `_isQuitting` before deciding whether to actually close (=quit) or to swallow
-    // the event and just hide the window. Set true via `omega.quit({ force: true })`,
-    // by `app.on('before-quit')` (any user-initiated quit), and by the auto-updater
-    // when it's about to call `quitAndInstall()`.
+    // Quit-vs-hide gating: the window-manager's `close` handler only hides the window
+    // unless one of these is true. `_allowQuit` is a forced quit or an update install,
+    // `_isQuitting` any quit `before-quit` saw.
     this._allowQuit  = false;
     this._isQuitting = false;
 
@@ -144,14 +142,10 @@ class Omega {
     this._bootGuard.start();
     this._bootGuard.step('config');
 
-    // Accept either an already-RESOLVED config object, a string path to a consumer
-    // project dir, or nothing. Default resolution order (when called with no arg):
-    //   1. OMEGA_BUILD_JSON.config: injected at build time by the bundle task's esbuild `define`. This is
-    //      authoritative in packaged apps because config/omega.json5 is inside the asar and
-    //      not loadable from disk. It's the RESOLVED config (build.getConfig() output:
-    //      shared sections + targets.desktop overlaid) snapshotted at build time.
-    //   2. <appRoot>/config/omega.json5: resolved via @omega.js/config for dev mode where
-    //      @omega.js/desktop is loaded directly (unbundled). appRoot = the consumer project dir.
+    // An already-RESOLVED config object, a path to a consumer project dir, or nothing. With
+    // nothing, the baked OMEGA_BUILD_JSON.config comes first (in a packaged app
+    // config/omega.json5 is inside the asar, not loadable from disk), then
+    // <appRoot>/config/omega.json5 for an unbundled dev load.
     if (typeof consumerConfig === 'string') {
       consumerConfig = loadResolvedConfig(consumerConfig);
     } else if (!consumerConfig) {
@@ -167,17 +161,10 @@ class Omega {
     this.config = consumerConfig || {};
     this._options = options || {};
 
-    // The environment's ONE input is the `OMEGA_ENVIRONMENT` variable
-    // ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)), and a lane
-    // that named one is NEVER overridden here
-    // ([#925](https://github.com/Omega-JS-Stack/omega/issues/925)). The baked word
-    // is the FALLBACK, for the one case with no parent lane to inherit from: a
-    // packaged app, where this is the input every later read answers (the
-    // context-free ones, like test-stealth's, included). A dev boot inherits the
-    // word from the gulp lane that spawned this electron, and the test lanes spawn
-    // their child with `testing` while booting a PRODUCTION artifact, so writing
-    // the baked word over theirs turned every isTesting() gate in a booted app
-    // silently off.
+    // A lane that named OMEGA_ENVIRONMENT is NEVER overridden here: the test lanes boot a
+    // PRODUCTION artifact with `testing`, and the baked word over theirs would turn every
+    // isTesting() gate silently off. The baked word is the fallback for a packaged app,
+    // which has no parent lane.
     if (!process.env[ENVIRONMENT_VAR] && this.config.environment) {
       setEnvironment(this.config.environment);
     }
@@ -261,41 +248,26 @@ class Omega {
     this.startup._electron = electron || null;
     this.startup.applyEarly();
 
-    // 1a. Test stealth: suppress app-level activation on macOS. Launching a regular-
-    //     policy app activates it (menu bar + keyboard focus switch away from whatever
-    //     the developer is typing in) even though stealth windows surface via
-    //     showInactive() (see lib/window-manager.js). The accessory policy (the same
-    //     switch app.dock.hide() flips, and what LSUIElement bakes for packaged
-    //     hidden-mode apps) keeps the test process from ever activating; windows still
-    //     render normally. Must run before app ready: activation happens when the app
-    //     finishes launching. OMEGA_TEST_SHOW=1 restores normal activation along with
-    //     visible windows.
+    // 1a. Test stealth: app.dock.hide() flips the accessory policy, so a launching test app
+    //     never takes the keyboard focus. Must run BEFORE app ready: activation happens
+    //     when the app finishes launching.
     if (process.platform === 'darwin' && require('./utils/test-stealth.js')(this)) {
       app.dock.hide();
       this.logger.log('test stealth: app activation suppressed (dock hidden / accessory policy), launch will not steal focus');
     }
 
-    // 1a-ii. Test stealth for EVERY BrowserWindow, including RAW ones created with
-    //        `new BrowserWindow()` that never pass through lib/window-manager (e.g.
-    //        a consumer's automation popup). Window-manager stealths only its own
-    //        named windows via _surface(); this hook closes the gap so no window
-    //        can flash or steal focus during a test run. The predicate is evaluated
-    //        PER WINDOW so OMEGA_TEST_SHOW=1 keeps working even when flipped mid-run
-    //        (the window-manager suite does exactly that).
+    // 1a-ii. Test stealth for EVERY BrowserWindow, the RAW ones that never pass through
+    //        lib/window-manager included. The predicate is asked PER WINDOW, because a
+    //        suite flips OMEGA_TEST_SHOW mid-run.
     if (this.isTesting()) {
       app.on('browser-window-created', (_event, win) => {
         if (!require('./utils/test-stealth.js')(this)) return;
         require('./utils/stealth-window.js').applyStealth(win);
       });
-      // webContents.focus() is NOT covered by the window stealth above: it's a
-      // different object whose focus() reaches the native window directly,
-      // making the invisible window KEY, so the test app grabs the keyboard from
-      // whatever the developer is typing in (the accessory policy from 1a does
-      // not prevent key-window steals, only launch activation). Consumers call
-      // it legitimately (address-bar focus on tab select, overlay dismiss
-      // hand-back), so no-op it per-contents under the same predicate.
-      // Synthetic input (executeJavaScript, sendInputEvent, CDP) targets a
-      // specific webContents and never depends on OS key status.
+      // webContents.focus() is NOT covered by the window stealth above: it reaches the
+      // native window directly and makes the invisible window KEY, so the test app grabs
+      // the developer's keyboard. A no-op is safe: synthetic input targets a webContents
+      // and never depends on the OS key window.
       app.on('web-contents-created', (_event, wc) => {
         if (!require('./utils/test-stealth.js')(this)) return;
         wc.focus = () => {};
@@ -303,15 +275,10 @@ class Omega {
       this.logger.log('test stealth: every BrowserWindow (raw ones included) surfaces invisible + unfocusable, webContents.focus() suppressed (OMEGA_TEST_SHOW=1 to watch)');
     }
 
-    // 1b. Isolate the userData path per environment. MUST run before
-    //     storage.initialize() because electron-store reads `app.getPath('userData')`
-    //     at construction time.
-    //       production  → <name>                 (untouched)
-    //       development → <name> (Development)   (dev runs never touch installed-app data)
-    //       testing     → <name> (Testing)       (wiped at boot: every test run starts
-    //                                             from a clean slate; post-run state stays
-    //                                             on disk for inspection until the next run.
-    //                                             Set OMEGA_TEST_KEEP_USERDATA=1 to skip the wipe.)
+    // 1b. Isolate the userData path per environment, so a dev or test run never touches
+    //     installed-app data. MUST run before storage.initialize(): electron-store reads
+    //     the path at construction. The testing one is wiped at BOOT, so a run's state
+    //     stays on disk until the next (OMEGA_TEST_KEEP_USERDATA=1 skips the wipe).
     this._bootGuard.step('user-data');
     if (this.isTesting()) {
       const before = app.getPath('userData');
@@ -442,20 +409,13 @@ class Omega {
     // listen to it and flip user_id automatically.
     this.analytics.initialize(this);
 
-    // 12e. Restart Manager: external guardian app that relaunches us if we crash.
-    // Registers over RM's loopback HTTP protocol (runtime.json advertises the port),
-    // heartbeats every 60s, deregisters on graceful quit, and silently installs RM
-    // when missing (mac zip / win silent NSIS / linux AppImage; RM then self-updates
-    // via its own @omega.js/desktop autoUpdater). Skips itself when this app IS restart-manager, in
-    // dev (unless OMEGA_RESTART_MANAGER_DEV=1), or when restartManager.enabled=false.
-    // See docs/desktop/restart-manager.md.
+    // 12e. Restart Manager: the external guardian app that relaunches us if we crash. It
+    // is installed silently when missing. When it skips itself, and why:
+    // docs/desktop/restart-manager.md § Bail conditions.
     this.restartManager.initialize(this);
 
-    // 13. Initialize the windows lib: registers app-level handlers (window-all-closed, etc.)
-    //     but does NOT create any windows. Consumers are responsible for calling
-    //     `omega.windows.create('main')` (or any other named window) from their main.js
-    //     when they want to surface UI. This makes hidden / agent-app patterns trivial:
-    //     just don't call create() until something (tray click, deep link, IPC) warrants it.
+    // 13. The windows lib registers app-level handlers but does NOT create any window: the
+    //     consumer's main.js calls `omega.windows.create('main')` when it wants UI.
     this.windows.initialize(this);
 
     this._initialized = true;

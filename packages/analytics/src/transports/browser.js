@@ -1,20 +1,11 @@
 /**
- * The browser transport — executes descriptors against the page's own pixel
- * globals, absorbing the guard semantics of
- * [#306](https://github.com/Omega-JS-Stack/omega/issues/306).
+ * The browser transport: executes descriptors against the page's own pixel globals.
  *
- * `gtag`, `fbq` and `ttq` are page-level snippets, and an ad blocker does not
- * stub them: it keeps them from ever being defined, so a BARE call throws a
- * ReferenceError. Every one of these calls sits in front of the thing the
- * customer just pressed, so that throw takes the action with it (the bug
- * [#283](https://github.com/Omega-JS-Stack/omega/issues/283) fixed inside the
- * billing card, found again in 19 other files).
- *
- * `typeof` against an undeclared name is the one check that does not throw, and
- * every provider is checked on its own: blockers are per-list, so a page that
- * lost Meta still counts Google. A missing or blocked global is a SILENT no-op,
- * never a throw — the return value is the only trace, so the facade's dev log
- * can tell "delivered" from "blocked" without anything reaching a visitor.
+ * An ad blocker keeps `gtag`, `fbq` and `ttq` from ever being defined, so a BARE call
+ * throws a ReferenceError and takes the customer's action with it. `typeof` against an
+ * undeclared name is the one check that does not throw, and every provider is checked on
+ * its own: a page that lost Meta still counts Google. A blocked global is a SILENT
+ * no-op, and the return value is its only trace.
  */
 
 // Google Analytics 4 — one command function; the event command is 'event'.
@@ -27,13 +18,9 @@ function sendGoogle(descriptor) {
   return true;
 }
 
-// Facebook Pixel — one command function; the kind picks the command, which is
-// the whole point of the catalog's standard/custom distinction.
-//
-// A descriptor carrying an `eventId` is one half of a conversion whose other
-// half fires server-side: the Pixel's fourth argument is where its `eventID`
-// goes, and Meta deduplicates on the (event_name, event_id) PAIR. It is passed
-// only when there is one — an `{ eventID: undefined }` option object reads to
+// Facebook Pixel: the kind picks the command. The fourth argument carries `eventID`, the
+// dedupe id shared with the server half, and Meta deduplicates on the (event_name,
+// event_id) PAIR. It is passed only when there is one: `{ eventID: undefined }` reads to
 // the Pixel as an id we tried and failed to send.
 function sendMeta(descriptor) {
   if (typeof fbq !== 'function') {
@@ -51,15 +38,10 @@ function sendMeta(descriptor) {
   return true;
 }
 
-// TikTok Pixel — an object of methods, so the method gets its own check. Its
-// dedupe key is `event_id` in the third argument (the Events API half sends the
-// same string).
-//
-// A descriptor carrying a `method` is the signal TikTok manages ITSELF rather
-// than exposing as a trackable name: the page view, whose documented surface is
-// `ttq.page()` and nothing else ([#409](https://github.com/Omega-JS-Stack/omega/issues/409)).
-// It takes no name and no payload — the pixel reads the page — and a build that
-// does not have the method is the same silent no-op a blocked global is (#306).
+// TikTok Pixel: an object of methods, so the method gets its own check. Its dedupe key is
+// `event_id` in the third argument. A descriptor carrying a `method` is the signal TikTok
+// manages ITSELF, the page view (`ttq.page()`): it takes no name and no payload, because
+// the pixel reads the page.
 function sendTikTok(descriptor) {
   if (typeof ttq === 'undefined') {
     return false;

@@ -1,21 +1,12 @@
 /**
- * The font metric reader (#768): the five numbers a metric-matched fallback
- * face is built from, read straight out of a font FILE.
+ * The font metric reader: the five numbers a metric-matched fallback face is
+ * built from, read out of a font FILE (WOFF2, bare sfnt or collection) with no
+ * dependency. A WOFF2 is a header, a table directory, then ONE brotli stream
+ * holding the tables in directory order.
  *
- *   unitsPerEm, ascent, descent, lineGap, avgCharWidth
- *
- * It reads a WOFF2 (what every theme vendors) and a bare sfnt / collection
- * (what a system family on the build machine is) with NO dependency: a WOFF2
- * is a header, a table directory, then ONE brotli stream holding the tables in
- * directory order, so node's own `zlib.brotliDecompressSync` plus the
- * directory parse below reaches every table exactly. Nothing here decodes a
- * glyph OUTLINE, only `head`, `hhea`, `OS/2`, `cmap` and the advance widths
- * in `hmtx`, which is why one file covers what a font library would.
- *
- * Which ascent/descent: `OS/2`'s sTypo* values when the face sets fsSelection
- * bit 7 (USE_TYPO_METRICS), the bit whose whole meaning is "use these", else
- * `hhea`'s. That is what a browser does, so the overrides computed from these
- * numbers describe the box the browser will actually lay out.
+ * Ascent/descent are `OS/2`'s sTypo* values when the face sets fsSelection bit 7
+ * (USE_TYPO_METRICS), else `hhea`'s: what a browser does, so the overrides
+ * describe the box it will really lay out.
  */
 
 // Libraries
@@ -58,21 +49,10 @@ const USE_TYPO_METRICS = 0x80; // fsSelection bit 7
 const CMAP_PLATFORM_UNICODE = 0;
 const CMAP_PLATFORM_WINDOWS = 3;
 
-// The width sample: ordinary English prose, MEASURED per font as the mean
-// advance over its characters. It is the honest way to ask the one question
-// size-adjust answers: "how much wider does this family set the same text?"
-//
-// OS/2's own xAvgCharWidth is NOT that number and cannot be compared across
-// families. The spec redefined it (version 0-1: an English-weighted average of
-// the lowercase letters; version 3+: the arithmetic mean of every non-zero
-// advance), and a vendor restating the table version does not restate the
-// value: Arial's file says version 3 and still carries 904, its 1990s
-// lowercase figure, while its measured mean advance over this sample is 891.
-// So a ratio of two xAvgCharWidth fields compares two different quantities:
-// off OS/2, classy's Newsreader fallback would size-adjust to 123.5% of
-// Georgia when the text it sets measures 91.2% of Georgia's width, and Inter's
-// would be 145.0% of Arial instead of 106.9%. Measuring both sides here keeps
-// ONE definition on both ends of every ratio.
+// The width sample: ordinary English prose, MEASURED per font as the mean advance
+// over its characters. Never swap in OS/2's own xAvgCharWidth: its definition
+// changed between table versions and vendors did not restate the value, so a
+// ratio of two compares different quantities (docs/web/index.md).
 const WIDTH_SAMPLE = 'the sun rose over the quiet harbor, and a small boat set out with the morning tide';
 
 /**
@@ -377,17 +357,10 @@ function readUIntBase128(buffer, offset) {
   throw new Error('font file: malformed UIntBase128');
 }
 
-// The system side of every ratio. A build machine cannot read the font a
-// VISITOR falls back to, so these are checked in, MEASURED, never typed from
-// memory: each row is `readFontMetricsFile()` run on 2026-09-02 against the
-// macOS 15 (Darwin 25.6) system file named beside it, so a re-measure
-// reproduces them exactly. The two collections are read at font 0, whose
-// vertical metrics match the published Helvetica (1577/-471/0) and Helvetica
-// Neue (952/-213/28) values, which is the cross-check that font 0 is the regular.
-//
-// Keys are lowercase (a css font stack writes a family name however it likes),
-// and each row carries the family's canonical spelling for the generated
-// `local()` to name.
+// The system side of every ratio, checked in because a build machine cannot read
+// the font a VISITOR falls back to. MEASURED, never typed from memory: each row is
+// `readFontMetricsFile()` on the macOS 15 system file named beside it. Keys are
+// lowercase; `family` is the spelling the generated `local()` names.
 const SYSTEM_FONT_METRICS = {
   // /System/Library/Fonts/Supplemental/Arial.ttf
   arial: { family: 'Arial', unitsPerEm: 2048, ascent: 1854, descent: -434, lineGap: 67, avgCharWidth: 891.317 },

@@ -1,17 +1,12 @@
 /**
  * Newsletter template fixture tests.
  *
- * Renders each template against hand-built structures covering edge cases
- * (no citations, no sponsorships, no images, missing CTA, very long subject,
- * empty/partial sections, missing template-specific fields) and asserts on
- * the rendered HTML so we catch layout regressions WITHOUT paying for AI runs.
+ * Renders each template against hand-built structures and their edge cases, so a
+ * rendering regression shows WITHOUT paying for an AI run. No network, no Firebase.
  *
- * No AI calls, no network, no Firebase — pure shape/snapshot assertions.
- *
- * Each template owns its own content schema (see classic-schema.js,
- * field-report.js) so the fixtures here are per-template: the "classic"
- * fixture covers clean + editorial; the "field-report" fixture covers
- * field-report.
+ * Each template owns its own content schema (classic-schema.js, field-report.js), so
+ * the fixtures are per schema: "classic" covers clean and editorial, "field-report"
+ * covers field-report.
  */
 const { renderNewsletter } = require('../../../dist/omega/libraries/email/generators/lib/mjml-template.js');
 const { listNewsletterTemplates: listTemplates, resolveNewsletterTemplate: resolveTemplate } = require('../../../dist/omega/libraries/email/generators/lib/templates/index.js');

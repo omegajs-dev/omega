@@ -8,15 +8,14 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/web/test');
+const { describe, test, mkTmp } = require('@omega.js/web/test');
 const { emitIcons } = require('../../dist/vendor/devkit/icons.js');
 const { LANGUAGE_NAMES } = require('../../dist/vendor/devkit/translate/index.js');
 
 const { emitLanguageFlags, FALLBACK_FLAG } = require('../../dist/language-flags.js');
 const { PATHS } = require('../../dist/paths.js');
-const { WEB } = require('../lib/web-target.js');
 
-const OUT = path.join(WEB, '.omega', 'language-flags-test-out');
+const OUT = mkTmp('omega-language-flags-');
 const FALLBACK = path.join(PATHS.core, 'icons', 'flags', FALLBACK_FLAG);
 
 /** Emit the icon set (flags included) into a clean output dir. */
@@ -104,8 +103,7 @@ describe('language-flags', () => {
   });
 
   test('an output with no emitted icon set is a no-op, not a crash', () => {
-    const empty = path.join(WEB, '.omega', 'language-flags-test-empty');
-    fs.rmSync(empty, { recursive: true, force: true });
+    const empty = path.join(mkTmp('omega-language-flags-'), 'never-built');
 
     assert.deepStrictEqual(emitLanguageFlags({ outDir: empty }).files, 0, 'nothing to alias');
   });

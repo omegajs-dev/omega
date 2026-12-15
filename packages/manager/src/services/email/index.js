@@ -41,16 +41,14 @@ module.exports.run = createServiceRunner({
     }
 
     // Operator credentials first — create-on-missing needs them before the
-    // id resolution. Tests inject fakes via context.replyifyDb/-AuthAdmin.
-    let db = context.replyifyDb;
-    let authAdmin = context.replyifyAuthAdmin;
-    if (!db) {
-      const envPath = process.env.REPLYIFY_SERVICE_ACCOUNT;
-      if (envPath) {
-        const serviceAccount = loadServiceAccount(envPath, context.brandRoot);
-        db = new FirestoreREST(serviceAccount);
-        authAdmin = createAuthAdmin(serviceAccount);
-      }
+    // id resolution.
+    const { env = process.env } = context.options || {};
+    let db;
+    let authAdmin;
+    if (env.REPLYIFY_SERVICE_ACCOUNT) {
+      const serviceAccount = loadServiceAccount(env.REPLYIFY_SERVICE_ACCOUNT, context.brandRoot);
+      db = new FirestoreREST(serviceAccount);
+      authAdmin = createAuthAdmin(serviceAccount);
     }
 
     const brand = context.brandConfig.brand || {};
@@ -60,7 +58,7 @@ module.exports.run = createServiceRunner({
     // 2b create-on-missing: operator SA + a template donor → a missing agent
     // means MINT the brand's own (product user + doc), write the id back,
     // and let the ensures below converge it in this same run.
-    if (!agentId && db && authAdmin && config?.templateAgentId && brand.contact?.email) {
+    if (!agentId && db && config?.templateAgentId && brand.contact?.email) {
       const created = await createProductAsset({
         db,
         authAdmin,
@@ -72,6 +70,7 @@ module.exports.run = createServiceRunner({
           domain: new URL(brand.url || 'https://invalid.test').hostname,
           brand,
           dryRun,
+          env,
         }),
         dryRun,
         log: (line) => console.log(`      ${line}`),
@@ -103,7 +102,7 @@ module.exports.run = createServiceRunner({
     }
 
     if (!db) {
-      if (process.env.REPLYIFY_API_KEY) {
+      if (env.REPLYIFY_API_KEY) {
         return {
           skip: true,
           reason: 'REPLYIFY_API_KEY recognized, but product-API management is not wired yet — use the operator SA (REPLYIFY_SERVICE_ACCOUNT) or the dashboard',
@@ -115,7 +114,7 @@ module.exports.run = createServiceRunner({
       // which retires the ask for good.
       const gate = await requestServiceInput(context, serviceInputSpec('email'));
       if (gate) return gate;
-      db = new FirestoreREST(loadServiceAccount(process.env.REPLYIFY_SERVICE_ACCOUNT, context.brandRoot));
+      db = new FirestoreREST(loadServiceAccount(env.REPLYIFY_SERVICE_ACCOUNT, context.brandRoot));
     }
 
     return { db, agentId };

@@ -16,6 +16,7 @@ const http = require('node:http');
 const https = require('node:https');
 const { isDeepStrictEqual } = require('node:util');
 const { spawn } = require('node:child_process');
+const jetpack = require('fs-jetpack');
 const { afterExit } = require('./boot-child.js');
 const { scrubCredentialEnv } = require('./credential-scrub.js');
 const { targetOfType } = require('./target-of-type.js');
@@ -168,7 +169,6 @@ class JourneyRun {
     this.log = options.log || console.log;
     fs.mkdirSync(this.logDir, { recursive: true });
 
-    this.temp = null;
     this.tempRoot = null;
     this.brandRoot = null;
     this.devStack = null; // live `omega dev` handle
@@ -184,8 +184,7 @@ class JourneyRun {
     if (!spec.origin) {
       throw new Error('spec.origin is required: the repo a "Use this template" copy has as its origin');
     }
-    this.temp = makeTempDir('omega-journey-');
-    this.tempRoot = this.temp.path();
+    this.tempRoot = makeTempDir('omega-journey-').path();
     this.brandRoot = path.join(this.tempRoot, spec.id);
 
     await this.runToExit('clone', 'git', ['clone', '--depth', '1', TEMPLATE_URL, this.brandRoot],
@@ -423,9 +422,9 @@ class JourneyRun {
       await this.devStack.stop().catch(() => {});
       this.devStack = null;
     }
-    if (this.temp && this.complete && !this.keep) {
-      this.temp.remove();
-    } else if (this.temp) {
+    if (this.tempRoot && this.complete && !this.keep) {
+      jetpack.remove(this.tempRoot);
+    } else if (this.tempRoot) {
       this.log(`\n  brand kept for inspection: ${this.brandRoot}`);
     }
     if (live) await this.assertNoOrphans();

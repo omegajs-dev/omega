@@ -1,22 +1,14 @@
 /**
  * POST /marketing/webhook?provider=sendgrid|beehiiv&key=<OMEGA_WEBHOOK_KEY>
  *
- * Receives cross-provider unsubscribe webhooks (SendGrid + Beehiiv) and:
- *   1. Authenticates via ?key= query param (OMEGA_WEBHOOK_KEY env)
- *   2. Optionally rejects mismatched brand via ?brand= filter
- *   3. Loads the matching provider module from ./providers/{provider}.js
- *   4. Parses the webhook payload into one or more normalized events
- *   5. For each supported event: dispatch to the provider's handler
- *   6. Returns 200 immediately so the provider doesn't retry
+ * Receives the unsubscribe webhooks of SendGrid and Beehiiv. Each module in
+ * ./providers defines:
+ *   - parseWebhook(req): Array<{ eventId, eventType, email, timestamp, raw, ... }>
+ *   - isSupported(parsed): true if this parsed event should be processed
+ *   - handleEvent({ omega, ctx, parsed }): the work for one event
  *
- * Each provider module defines:
- *   - parseWebhook(req)   — returns Array<{ eventId, eventType, email, timestamp, raw, ... }>
- *   - isSupported(parsed) — returns true if this parsed event should be processed
- *   - handleEvent(ctx)    — does the work for one event (user doc + cross-provider sync)
- *
- * No idempotency ledger: every supported handler (revoke consent + cross-provider
- * remove) is naturally idempotent — re-processing a provider retry produces the same
- * end state with no extra side effects, so duplicate suppression buys nothing.
+ * No idempotency ledger: a handler only revokes consent and removes the contact, so a
+ * provider's retry ends in the same state.
  */
 import path from 'path';
 import loadProvider from '../../../libraries/load-provider.js';

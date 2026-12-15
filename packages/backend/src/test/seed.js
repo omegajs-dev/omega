@@ -134,16 +134,10 @@ async function seed({ admin, domain, config, hooks, quiet }) {
   await step('Wiping emulator + deleting test users', () => testAccounts.deleteTestUsers(admin));
   logLn(chalk.green('✓'));
 
-  // 2. Ensure meta/stats has a baseline `users` counter (required for user
-  // count increments + the admin stats route). MUST run AFTER the wipe: the
-  // flush recursively deletes every collection (including meta/stats), and the
-  // deleted `notifications` docs fire on-write triggers that merge
-  // `{ notifications: increment(-1) }` back into meta/stats — racing ahead of
-  // this seed and re-creating the doc with NO `users` field. That's why this
-  // is a MERGE write that always runs (never create-if-missing): it lands the
-  // `users` baseline without clobbering whatever `notifications` value those
-  // triggers write. A create-if-missing seed was exactly the bug that made the
-  // admin stats tests flaky.
+  // 2. Ensure meta/stats has a baseline `users` counter. AFTER the wipe, and always a MERGE
+  // write, never create-if-missing: the wiped `notifications` docs fire triggers that can
+  // re-create meta/stats first, with NO `users` field, and this must not clobber the
+  // `notifications` value they write.
   log(chalk.gray('  Ensuring meta/stats doc exists... '));
   await admin.firestore().doc('meta/stats').set({
     users: { total: 0 },
@@ -160,20 +154,17 @@ async function seed({ admin, domain, config, hooks, quiet }) {
   }
   logLn(chalk.green(`✓ (${result.created} created)`));
 
-  // 4. Stand up the personas' purchase records. Creating an account writes a user
-  // doc and nothing else, so a persona seeded with a bought subscription arrives
-  // naming a `payments-orders` doc that does not exist — the same fixtures the dev
-  // reset route re-seeds per persona (routes/test/reset-account), from the same
-  // definitions — a project's own `test/_init.js` personas included.
+  // 4. Stand up the personas' purchase records. Creating an account writes a user doc and
+  // nothing else, so a persona seeded with a bought subscription names a `payments-orders`
+  // doc that does not exist yet. The dev reset route (routes/test/reset-account) seeds the
+  // same fixtures.
   log(chalk.gray('  Seeding persona order fixtures... '));
   const orderIds = await testAccounts.seedOrderFixtures(admin, config, extraAccounts);
   logLn(chalk.green(`✓ (${orderIds.length} orders)`));
 
-  // 5. Stand up the personas' active sessions. A session is the one part of an
-  // account that does not live on its user doc — it is a Realtime Database
-  // record an app writes while it is signed in — so account creation leaves
-  // even a full persona signed in nowhere, and the account page's security
-  // panel shows a customer with a single device forever.
+  // 5. Stand up the personas' active sessions. A session is a Realtime Database record an
+  // app writes while it is signed in, never part of the user doc, so account creation
+  // leaves even a full persona signed in nowhere.
   log(chalk.gray('  Seeding persona session fixtures... '));
   const sessionIds = await testAccounts.seedSessionFixtures(admin, extraAccounts);
   logLn(chalk.green(`✓ (${sessionIds.length} sessions)`));

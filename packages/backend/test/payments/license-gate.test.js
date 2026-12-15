@@ -14,7 +14,10 @@ const Chargebee = require('../../dist/omega/libraries/payment/providers/chargebe
 const Coinbase = require('../../dist/omega/libraries/payment/providers/coinbase.js');
 const Test = require('../../dist/omega/libraries/payment/providers/test.js');
 const assert = require('node:assert/strict');
-const { describe, test, withEnv } = require('@omega.js/backend/test');
+const { describe, test, applyEnv, ownEnv } = require('@omega.js/backend/test');
+
+// This file's process is a keyless deploy's. A case about another verdict hands the library an env of its own.
+applyEnv({ OMEGA_LICENSE_STATUS: 'keyless' });
 
 const REAL_PROVIDERS = [['stripe', Stripe], ['paypal', PayPal], ['chargebee', Chargebee], ['coinbase', Coinbase]];
 // Each real provider's credential in the env: a case meaning "no key" clears them, whatever the brand holds.
@@ -33,41 +36,37 @@ async function throwsFrom(fn, why) {
 
 describe('The deployed license verdict gates live payment processing', () => {
   test('a-keyless-deploy-refuses-every-real-provider', async () => {
-    await withEnv({ OMEGA_LICENSE_STATUS: 'keyless' }, async () => {
-      for (const [name, library] of REAL_PROVIDERS) {
-        const error = await throwsFrom(() => library.init(), `${name} must refuse to initialize on a keyless deploy`);
+    for (const [name, library] of REAL_PROVIDERS) {
+      const error = await throwsFrom(() => library.init(), `${name} must refuse to initialize on a keyless deploy`);
 
-        assert.strictEqual(error.name, 'UnlicensedPaymentsError', `${name} refuses for the license, not for credentials`);
-        assert.strictEqual(error.code, 500, 'a misconfigured server, never the caller\'s input');
-        assert.match(error.message, /OMEGA_LICENSE_KEY/, 'the refusal names the key that fixes it');
-        assert.match(error.message, /omegajs\.dev/, 'and where the license comes from');
-      }
-    });
+      assert.strictEqual(error.name, 'UnlicensedPaymentsError', `${name} refuses for the license, not for credentials`);
+      assert.strictEqual(error.code, 500, 'a misconfigured server, never the caller\'s input');
+      assert.match(error.message, /OMEGA_LICENSE_KEY/, 'the refusal names the key that fixes it');
+      assert.match(error.message, /omegajs\.dev/, 'and where the license comes from');
+    }
   });
 
   // "Payments gated" MEANS test mode keeps working: the test provider is the
   // whole of test mode, so the gate must not touch it.
   test('the-test-provider-is-never-gated', async () => {
-    await withEnv({ OMEGA_LICENSE_STATUS: 'keyless' }, async () => {
-      assert.strictEqual(Test.init(), null, 'the test provider initializes on a keyless deploy like always');
-    });
+    assert.strictEqual(Test.init(), null, 'the test provider initializes on a keyless deploy like always');
   });
 
   // Absent is the local shape: only a deploy writes the status. Each init is
   // then blocked by its OWN missing input: a credential in the env, or a key
   // in config/omega.json5 the offline fixture leaves null.
   test('licensed-and-absent-both-leave-init-exactly-as-it-was', async () => {
-    for (const status of ['licensed', undefined]) {
-      const noKeys = Object.fromEntries(PROVIDER_KEYS.map((key) => [key, undefined]));
+    const absent = ownEnv([...PROVIDER_KEYS, 'OMEGA_LICENSE_STATUS']);
 
-      await withEnv({ ...noKeys, OMEGA_LICENSE_STATUS: status }, async () => {
-        for (const [name, library] of REAL_PROVIDERS) {
-          const error = await throwsFrom(() => library.init(), `${name} still needs its credentials`);
+    for (const env of [{ ...absent, OMEGA_LICENSE_STATUS: 'licensed' }, absent]) {
+      const status = env.OMEGA_LICENSE_STATUS;
 
-          assert.notStrictEqual(error.name, 'UnlicensedPaymentsError', `${name} must not be license-gated when status is ${status}`);
-          assert.match(error.message, /environment variables? (is|are) required|is required in config\/omega\.json5/, `${name} fails for its own missing input, got: ${error.message}`);
-        }
-      });
+      for (const [name, library] of REAL_PROVIDERS) {
+        const error = await throwsFrom(() => library.init({ env }), `${name} still needs its credentials`);
+
+        assert.notStrictEqual(error.name, 'UnlicensedPaymentsError', `${name} must not be license-gated when status is ${status}`);
+        assert.match(error.message, /environment variables? (is|are) required|is required in config\/omega\.json5/, `${name} fails for its own missing input, got: ${error.message}`);
+      }
     }
   });
 });

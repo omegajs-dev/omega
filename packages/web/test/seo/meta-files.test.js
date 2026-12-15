@@ -15,7 +15,7 @@ const {
   describe, test, before, mkTmp,
 } = require('@omega.js/web/test');
 const { buildSite, buildWith, miniData, BARE, MINI } = require('../lib/build.js');
-const { WEB } = require('../lib/web-target.js');
+const { ownSite } = require('../lib/own-site.js');
 
 const bareData = JSON.parse(fs.readFileSync(path.join(BARE, 'site-data.json'), 'utf8'));
 
@@ -139,9 +139,7 @@ describe('meta-files', () => {
   // rule engine.js applies (DEV_ONLY_URL_RE). A bare `/test` prefix silently ate
   // every brand page whose URL merely starts with those five characters.
   test('sitemap + llms.txt + pages.json: /testimonials ships, /test does not (segment, not prefix)', async () => {
-    const consumerDir = path.join(WEB, '.omega', 'meta-files-segment-src');
-    fs.rmSync(consumerDir, { recursive: true, force: true });
-    fs.cpSync(BARE, consumerDir, { recursive: true });
+    const consumerDir = ownSite(BARE);
     fs.writeFileSync(path.join(consumerDir, 'pages', 'testimonials.html'), [
       '---',
       'layout: frontend/core/base',
@@ -153,22 +151,18 @@ describe('meta-files', () => {
       '',
     ].join('\n'));
 
-    try {
-      const built = await buildSite(consumerDir, bareData, {}, 'meta-files-segment');
-      assert.ok(built.get('/testimonials'), 'the brand page builds');
+    const built = await buildSite(consumerDir, bareData, {}, 'meta-files-segment');
+    assert.ok(built.get('/testimonials'), 'the brand page builds');
 
-      assert.ok(built.get('/sitemap.xml').includes(`<loc>${bareData.url}/testimonials</loc>`), 'sitemap lists it');
-      assert.ok(built.get('/llms.txt').includes(`(${bareData.url}/testimonials)`), 'llms.txt lists it');
-      assert.ok(JSON.parse(built.get('/pages.json')).some((entry) => entry.url === `${bareData.url}/testimonials`), 'pages.json indexes it');
+    assert.ok(built.get('/sitemap.xml').includes(`<loc>${bareData.url}/testimonials</loc>`), 'sitemap lists it');
+    assert.ok(built.get('/llms.txt').includes(`(${bareData.url}/testimonials)`), 'llms.txt lists it');
+    assert.ok(JSON.parse(built.get('/pages.json')).some((entry) => entry.url === `${bareData.url}/testimonials`), 'pages.json indexes it');
 
-      // …and the dev surface it was mistaken for is still out of all three.
-      assert.ok(built.get('/test'), 'the framework dev index builds in a dev build');
-      assert.ok(!built.get('/sitemap.xml').includes(`<loc>${bareData.url}/test</loc>`), '/test itself stays out of the sitemap');
-      assert.ok(!built.get('/llms.txt').includes(`(${bareData.url}/test)`), 'and out of llms.txt');
-      assert.ok(!JSON.parse(built.get('/pages.json')).some((entry) => entry.url === `${bareData.url}/test`), 'and out of pages.json');
-    } finally {
-      fs.rmSync(consumerDir, { recursive: true, force: true });
-    }
+    // …and the dev surface it was mistaken for is still out of all three.
+    assert.ok(built.get('/test'), 'the framework dev index builds in a dev build');
+    assert.ok(!built.get('/sitemap.xml').includes(`<loc>${bareData.url}/test</loc>`), '/test itself stays out of the sitemap');
+    assert.ok(!built.get('/llms.txt').includes(`(${bareData.url}/test)`), 'and out of llms.txt');
+    assert.ok(!JSON.parse(built.get('/pages.json')).some((entry) => entry.url === `${bareData.url}/test`), 'and out of pages.json');
   });
 
   test('ads.txt: renders the configured AdSense client with the ca- prefix stripped', () => {
@@ -305,12 +299,8 @@ describe('meta-files', () => {
   // One flag, every file: the Posts walk keeps no rule list of its own, so a post
   // the brand takes OUT of the machine files with `meta.index: false` (the same key
   // every other page writes) is never still handed to an LLM.
-
-  // Inside the package, not os.tmpdir; see the index-posture consumer test.
   test('llms.txt: a post with `meta.index: false` is out of llms.txt, the sitemap and pages.json', async () => {
-    const consumerDir = path.join(WEB, '.omega', 'meta-files-post-excluded-src');
-    fs.rmSync(consumerDir, { recursive: true, force: true });
-    fs.cpSync(MINI, consumerDir, { recursive: true });
+    const consumerDir = ownSite(MINI);
     fs.writeFileSync(path.join(consumerDir, '_posts', '2024', '2024-03-01-excluded-post.md'), [
       '---',
       'layout: blueprint/blog/post',
@@ -327,22 +317,18 @@ describe('meta-files', () => {
       '',
     ].join('\n'));
 
-    try {
-      const built = await buildSite(consumerDir, miniData, {}, 'meta-files-post-excluded');
-      const excluded = `${miniData.url}/blog/excluded-post`;
-      const kept = `${miniData.url}/blog/first-post`;
-      assert.ok(built.get('/blog/excluded-post'), `the post itself still builds: ${[...built.keys()].filter((url) => url.startsWith('/blog/')).join(', ')}`);
+    const built = await buildSite(consumerDir, miniData, {}, 'meta-files-post-excluded');
+    const excluded = `${miniData.url}/blog/excluded-post`;
+    const kept = `${miniData.url}/blog/first-post`;
+    assert.ok(built.get('/blog/excluded-post'), `the post itself still builds: ${[...built.keys()].filter((url) => url.startsWith('/blog/')).join(', ')}`);
 
-      const llms = built.get('/llms.txt');
-      assert.ok(llms.includes(`(${kept})`), 'a normal post is still listed under Posts');
-      assert.ok(!llms.includes(`(${excluded})`), 'the excluded post is not handed to an LLM');
+    const llms = built.get('/llms.txt');
+    assert.ok(llms.includes(`(${kept})`), 'a normal post is still listed under Posts');
+    assert.ok(!llms.includes(`(${excluded})`), 'the excluded post is not handed to an LLM');
 
-      // The two files that already honored the flag, as the parity proof.
-      assert.ok(!built.get('/sitemap.xml').includes(`<loc>${excluded}</loc>`), 'and it stays out of the sitemap');
-      assert.ok(!JSON.parse(built.get('/pages.json')).some((entry) => entry.url === excluded), 'and out of pages.json');
-    } finally {
-      fs.rmSync(consumerDir, { recursive: true, force: true });
-    }
+    // The two files that already honored the flag, as the parity proof.
+    assert.ok(!built.get('/sitemap.xml').includes(`<loc>${excluded}</loc>`), 'and it stays out of the sitemap');
+    assert.ok(!JSON.parse(built.get('/pages.json')).some((entry) => entry.url === excluded), 'and out of pages.json');
   });
 
   test('llms.txt: a consumer file at the same URL wins (default-page shadowing)', async () => {

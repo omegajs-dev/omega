@@ -35,11 +35,9 @@ const PAGE = `<!DOCTYPE html>
   </body>
 </html>`;
 
-// the inline-script regex matched the prose `<script src>` inside an
-// ordinary head comment and ran to the NEXT `</script>`, so the comment's own
-// `-->` landed inside the extracted span and the minifier ate everything up to
-// the following comment's close, placeholder included. Every tag between the
-// two comments (charset, the motion stamp, the preconnects) vanished silently.
+// The prose `<script src>` inside an ordinary head comment is the trap: an
+// extraction regex runs from it to the NEXT `</script>`, swallows the comment's
+// own `-->`, and the minifier then eats every tag up to the next comment's close.
 const COMMENTED_HEAD = `<!DOCTYPE html>
 <html lang="en">
   <head>

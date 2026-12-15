@@ -17,7 +17,7 @@ const TASK = path.join(EXTENSION, 'dist', 'gulp', 'tasks', 'publish.js');
 const CONFIG = `{
   brand: { id: 'fixture', name: 'Fixture', url: 'https://fixture.example.com' },
   repo: { provider: 'github', owner: 'Fixture-Org' },
-  targets: { extension: { type: 'extension', listings: { chrome: { id: 'chrome-item-id' }, firefox: { id: 'extension@fixture.example.com' } } } },
+  targets: { extension: { type: 'extension', listings: { chrome: { id: 'chrome-item-id', publisher: 'chrome-publisher-id' }, firefox: { id: 'extension@fixture.example.com' } } } },
 }`;
 
 // The stores this run uploads to, the two whose upload is a command, and their fixture keys.
@@ -45,11 +45,12 @@ const GH = `#!/bin/sh
 echo "$*" >> "$TARGET/gh-ran"
 `;
 
-// One store's upload: it is done once the store answered.
+// One store's upload, by its tool's name without the version: it is done once the store answered.
 const NPX = `#!/bin/sh
-: > "$TARGET/held-$1"
+tool="\${1%@*}"
+: > "$TARGET/held-$tool"
 while [ ! -e "$TARGET/answer" ]; do sleep 0.05; done
-: > "$TARGET/uploaded-$1"
+: > "$TARGET/uploaded-$tool"
 `;
 
 const UPLOADERS = ['chrome-webstore-upload-cli', 'web-ext'];

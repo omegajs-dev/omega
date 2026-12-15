@@ -3,7 +3,7 @@
 // HTTP server standing in for {projectId}.firebaseapp.com.
 const assert = require('node:assert/strict');
 const {
-  describe, test, mkTmp, withEnv, freePort,
+  describe, test, mkTmp, ownEnv, freePort,
 } = require('@omega.js/web/test');
 const crypto = require('node:crypto');
 const http = require('node:http');
@@ -39,17 +39,18 @@ describe('firebase-auth-helpers', () => {
     assert.strictEqual(result.skipped, 'demo-project');
   });
 
-  test('firebase-auth-helpers: OMEGA_SKIP_FIREBASE_AUTH=true skips with a loud warning', () => withEnv({ OMEGA_SKIP_FIREBASE_AUTH: 'true' }, async () => {
+  test('firebase-auth-helpers: OMEGA_SKIP_FIREBASE_AUTH=true skips with a loud warning', async () => {
     const warnings = [];
     const siteData = { cloud: { config: { projectId: 'real-proj' } } };
     const result = await fetchFirebaseAuthHelpers({
+      env: ownEnv({ OMEGA_SKIP_FIREBASE_AUTH: 'true' }),
       siteData,
       outDir: tmpOut(),
       logger: { log: () => {}, warn: (message) => warnings.push(message) },
     });
     assert.strictEqual(result.skipped, 'env');
     assert.match(warnings.join('\n'), /sign-in redirects will 404/);
-  }));
+  });
 
   test('firebase-auth-helpers: fetches all six helper files into /__/ and stamps the iframe cache breaker', async () => {
     const served = [];

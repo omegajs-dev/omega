@@ -17,6 +17,7 @@ module.exports = async (options) => {
       brand: options.brand,
       days: options.days,
       dryRun: options.dryRun,
+      env: options.env,
     });
   } catch (error) {
     console.error(`${chalk.red('❌ Error')}${chalk.dim(`: ${error.message}`)}`);

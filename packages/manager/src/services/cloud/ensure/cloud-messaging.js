@@ -2,15 +2,10 @@
  * Ensure Firebase Cloud Messaging is ready: the FCM API is enabled and a
  * VAPID key pair (web push) is on hand.
  *
- * There is no public API for Web Push certificates — missing keys print the
- * console URL and, in an interactive terminal, prompt to paste both back
- * (length-validated; omega-manager's auto-open of the console is dropped —
- * the URL is printed and clickable). Non-interactive runs warn and move on.
- *
- * The halves go to their own homes (#434): the PUBLIC key to
- * `cloud.messaging.vapidKey` in omega.json5 (it ships to every browser — the
- * client reads it from there), the PRIVATE key to VAPID_PRIVATE_KEY in the
- * gitignored brand .env.
+ * There is no public API for Web Push certificates, so a terminal run asks for
+ * both keys from the console and any other run warns. The PUBLIC key goes to
+ * `cloud.messaging.vapidKey` in omega.json5, since it ships to every browser; the
+ * PRIVATE one to VAPID_PRIVATE_KEY in the gitignored brand .env.
  */
 const chalk = require('chalk').default;
 const { input, pressEnterToOpen } = require('@omega.js/devkit/prompt');
@@ -23,6 +18,7 @@ const VAPID_PRIVATE_ENV = 'VAPID_PRIVATE_KEY';
 
 module.exports = async function ensureCloudMessaging(context) {
   const { firebaseApi: api, brandConfig, brandRoot, projectId, options = {} } = context;
+  const { env = process.env } = options;
 
   // === FCM API ===
   const fcmEnabled = await api.isServiceEnabled(projectId, 'fcm.googleapis.com');
@@ -45,7 +41,7 @@ module.exports = async function ensureCloudMessaging(context) {
   // === VAPID key pair (config + .env — no API to create or read them) ===
   const existingPublicKey = brandConfig.cloud?.messaging?.vapidKey;
 
-  if (existingPublicKey && process.env[VAPID_PRIVATE_ENV]) {
+  if (existingPublicKey && env[VAPID_PRIVATE_ENV]) {
     console.log(`      ${chalk.green('✓')} VAPID key pair exists ${chalk.dim(`(${existingPublicKey.substring(0, 20)}...)`)}`);
     return {};
   }
@@ -64,10 +60,11 @@ module.exports = async function ensureCloudMessaging(context) {
     );
   }
 
-  await pressEnterToOpen(consoleUrl, 'the Cloud Messaging settings');
+  await pressEnterToOpen(consoleUrl, 'the Cloud Messaging settings', { env });
 
   const vapidPublicKey = await input({
     message: '    VAPID public key:',
+    env,
     validate: (value) => {
       if (!value?.trim()) {
         return 'Required — copy the Key pair value from the Firebase Console';
@@ -81,6 +78,7 @@ module.exports = async function ensureCloudMessaging(context) {
 
   const vapidPrivateKey = await input({
     message: '    VAPID private key:',
+    env,
     validate: (value) => {
       if (!value?.trim()) {
         return 'Required — click the ⋮ menu next to the key pair to reveal it';
@@ -97,7 +95,7 @@ module.exports = async function ensureCloudMessaging(context) {
 
   writeBrandConfig(context, { [VAPID_PUBLIC_PATH]: vapidPublicKey.trim() });
   writeEnvValue(brandRoot, VAPID_PRIVATE_ENV, vapidPrivateKey.trim());
-  process.env[VAPID_PRIVATE_ENV] = vapidPrivateKey.trim();
+  env[VAPID_PRIVATE_ENV] = vapidPrivateKey.trim();
 
   console.log(`      ${chalk.green('✓')} VAPID key pair saved ${chalk.dim(`(${VAPID_PUBLIC_PATH} + .env ${VAPID_PRIVATE_ENV})`)}`);
 

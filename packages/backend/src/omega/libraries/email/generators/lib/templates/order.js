@@ -1,15 +1,6 @@
 /**
- * Order email template — handles ALL order event types in one file.
- *
- * Event type comes from data.content.event (e.g. 'confirmation', 'payment-failed', 'cancelled').
- *
- * Sections:
- *   _header()      — emoji + title + subtitle
- *   _summary()     — product/price/discount/total table
- *   _details()     — date, provider, frequency, account
- *   _explanation() — conditional paragraphs (trial, promo, cancellation, etc.)
- *   _ctaButton()   — dashboard/billing/pricing CTA
- *   _helpText()    — "Questions? Contact support"
+ * Order email template: ALL order event types in one file. The type comes from
+ * data.content.event (e.g. 'confirmation', 'payment-failed', 'cancelled').
  */
 const { skeleton, logo, cardWrapper, signoff, footer, escape } = require('./base.js');
 const { resolveTheme, safeUrl } = require('./shared-campaign.js');
@@ -142,11 +133,8 @@ function _summary(event, order, data, theme) {
   const rows = [];
 
   if (product.name) {
-    // Both kinds name WHAT WAS BOUGHT, and differ only in the line under it.
-    // A one-time receipt used to label its single row `Order #<id>` — the id
-    // the header already prints two lines above — so the one thing a receipt
-    // exists to state, the product, appeared nowhere in the email
-    // ([#668](https://github.com/Omega-JS-Stack/omega/issues/668)).
+    // Both kinds name WHAT WAS BOUGHT, the one thing a receipt exists to state, and
+    // differ only in the line under it. The order id is the header's.
     const sublabel = isSubscription ? `Billed ${escape(payment.frequency || '')}` : 'One-time purchase';
     const label = `<strong>${escape(brandName)} ${escape(product.name)}</strong><br/><span style="color: #888; font-size: 13px;">${sublabel}</span>`;
     const price = payment.price != null ? `<strong>$${payment.price}</strong>` : '';
@@ -253,11 +241,10 @@ function _explanation(event, order, data, brand) {
       break;
 
     case 'payment-failed':
-      // A one-time buyer has no subscription to keep accruing and no payment
-      // method on file to update — telling them otherwise describes somebody
-      // else's account. Both twins send this same event (transitions/one-time/
-      // purchase-failed.js delegates to the subscription one), so the ORDER's
-      // type is what decides which of them the mail is for.
+      // A one-time buyer has no subscription to keep accruing and no payment method on
+      // file to update. Both transitions send this same event (one-time/
+      // purchase-failed.js delegates to the subscription one), so the ORDER's type
+      // decides which copy they get.
       if (order.type === 'subscription') {
         html = `<p style="color: #718096;">Your payment method was declined. Your access has been suspended, but your subscription is <strong>not cancelled</strong> &mdash; charges will continue to accrue.</p>
         <p style="color: #718096;">Please update your payment method to restore access.</p>`;

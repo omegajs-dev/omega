@@ -3,28 +3,25 @@
  * class, with the generators the backend's LIVE user service installs) must
  * reproduce resolveAccount() byte-for-byte.
  *
- * Method:
- * - requires @omega.js/backend's actual src/omega/services/user.js from
- *   packages/backend and lets it install User.generators (a live comparison,
- *   not a snapshot: if the backend's generators change, this fails)
- * - freezes time (node:test mock timers, Date API) so both sides compute
- *   identical $now/$nowUNIX values
- * - $randomId is deterministic on both sides (the backend asks its utilities
- *   for it, handed a fixed one here; the account side injects the same value)
- * - $uuid and $apiKey are the backend's own (uuid v4 / uid-generator, not
- *   injectable): those two fields are format-asserted, then replaced with
- *   sentinels on both sides before the byte comparison
- * - deepStrictEqual for diffs + JSON.stringify equality for key-order parity
+ * It is a live comparison, not a snapshot: the backend's real user.js installs the
+ * generators, so a change there fails here. $randomId is fixed on both sides. $uuid,
+ * $apiKey and the stamps of the moment are not injectable in the backend, so each is
+ * checked, then replaced with a sentinel before the byte comparison.
+ * JSON.stringify equality holds key-order parity beside deepStrictEqual.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after, mock } = require('@omega.js/devkit/test');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 const path = require('path');
 
 const UserService = require(path.join(__dirname, '..', '..', 'backend', 'src', 'omega', 'services', 'user.js'));
 const { User, resolveAccount, resolveSubscription } = require('../src/index.js');
+const { nameWrittenStamps } = require('./lib/written-stamps.js');
 
-const FIXED_NOW_MS = 1783300000000; // 2026-07-06T01:06:40.000Z
-const FIXED_NOW_UNIX = Math.floor(FIXED_NOW_MS / 1000);
+// A stored date `seconds` from the moment this file loads
+const fromNow = (seconds) => {
+  const timestampUNIX = Math.floor(Date.now() / 1000) + seconds;
+  return { timestamp: new Date(timestampUNIX * 1000).toISOString(), timestampUNIX };
+};
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const API_KEY_RE = /^[A-Za-z0-9]{40,50}$/; // uid-generator, 256-bit base62
@@ -95,7 +92,7 @@ const FIXTURES = {
       status: 'active',
       trial: {
         claimed: true,
-        expires: { timestamp: '2026-07-07T01:06:40.000Z', timestampUNIX: FIXED_NOW_UNIX + 86400 },
+        expires: fromNow(86400),
       },
     },
   },
@@ -106,11 +103,11 @@ const FIXTURES = {
       status: 'active',
       trial: {
         claimed: true,
-        expires: { timestamp: '2026-07-05T01:06:40.000Z', timestampUNIX: FIXED_NOW_UNIX - 86400 },
+        expires: fromNow(-86400),
       },
       cancellation: {
         pending: true,
-        date: { timestamp: '2026-07-05T00:00:00.000Z', timestampUNIX: FIXED_NOW_UNIX - 90000 },
+        date: fromNow(-90000),
       },
     },
   },
@@ -176,21 +173,16 @@ describe('golden-master', () => {
   // ─── Byte-parity: resolveAccount vs the backend's new User() ───
 
   for (const [name, fixture] of Object.entries(FIXTURES)) {
-    test(`golden master: ${name}`, (t) => {
-      mock.timers.enable({ apis: ['Date'], now: FIXED_NOW_MS });
-      t.after(() => mock.timers.reset());
-
-      const bem = normalizeBem(bemDocument(clone(fixture)), fixture);
-      const ours = resolveAccount(clone(fixture), { generators: SENTINEL_GENERATORS });
+    test(`golden master: ${name}`, () => {
+      const started = Date.now();
+      const bem = nameWrittenStamps(normalizeBem(bemDocument(clone(fixture)), fixture), started);
+      const ours = nameWrittenStamps(resolveAccount(clone(fixture), { generators: SENTINEL_GENERATORS }), started);
 
       assert.deepStrictEqual(ours, bem);
       assert.strictEqual(JSON.stringify(ours), JSON.stringify(bem), 'key order must match too');
     });
 
-    test(`golden master (subscription getters): ${name}`, (t) => {
-      mock.timers.enable({ apis: ['Date'], now: FIXED_NOW_MS });
-      t.after(() => mock.timers.reset());
-
+    test(`golden master (subscription getters): ${name}`, () => {
       const bem = new User(clone(fixture));
       const ours = resolveAccount(clone(fixture), { generators: SENTINEL_GENERATORS });
 
@@ -199,22 +191,17 @@ describe('golden-master', () => {
   }
 
   // No document at all: new User()
-  test('golden master: no settings at all', (t) => {
-    mock.timers.enable({ apis: ['Date'], now: FIXED_NOW_MS });
-    t.after(() => mock.timers.reset());
-
-    const bem = normalizeBem(new User().toJSON(), undefined);
-    const ours = resolveAccount(undefined, { generators: SENTINEL_GENERATORS });
+  test('golden master: no settings at all', () => {
+    const started = Date.now();
+    const bem = nameWrittenStamps(normalizeBem(new User().toJSON(), undefined), started);
+    const ours = nameWrittenStamps(resolveAccount(undefined, { generators: SENTINEL_GENERATORS }), started);
 
     assert.deepStrictEqual(ours, bem);
     assert.strictEqual(JSON.stringify(ours), JSON.stringify(bem));
   });
 
   // resolveSubscription reads a User instance the way it reads the plain document
-  test('golden master: resolveSubscription reads a User instance', (t) => {
-    mock.timers.enable({ apis: ['Date'], now: FIXED_NOW_MS });
-    t.after(() => mock.timers.reset());
-
+  test('golden master: resolveSubscription reads a User instance', () => {
     const user = new User(clone(FIXTURES['paid premium (everPaid)']));
 
     assert.deepStrictEqual(resolveSubscription(user), subscriptionOf(user));

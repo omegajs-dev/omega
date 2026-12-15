@@ -16,6 +16,7 @@ const chargebeeIntent = require('../../../../dist/omega/routes/payments/intent/p
 const discountCodes = require('../../../../dist/omega/libraries/payment/discount-codes.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator } = require('@omega.js/backend/test');
+const { ownContext } = require('../../../lib/_own-omega.js');
 
 const UID = '_test-intent-coupon-uid';
 const ORDER_ID = '2424-6868-1212';
@@ -39,11 +40,7 @@ const PRODUCT = {
  * builders read the brand's currency off its resolved config.
  */
 function buildCtx(omega) {
-  return {
-    omega,
-    log: () => {},
-    user: { auth: { email: `${UID}@example.com` } },
-  };
+  return ownContext(omega, {}, { user: { auth: { uid: UID, email: `${UID}@example.com` } } }).ctx;
 }
 
 function expectedCurrency(config) {

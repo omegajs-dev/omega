@@ -20,21 +20,15 @@ module.exports = async function dispatchDeploy(ctx, octokit, data) {
 
   const owner = data.githubUser;
   const repo = data.githubRepo;
-  // The post landed in the brand's SOURCE monorepo, where every target's CI is
-  // composed under a per-target name (#265), so the workflow this dispatches
-  // is the one the post's own web target owns (#887). devkit owns that naming
-  // rule; nothing here restates it. The backend holds the target NAME and no
-  // checkout to resolve a path against, so it asks the name-taking form.
+  // The post landed in the brand's SOURCE monorepo, where every target's CI has a
+  // per-target name, and devkit owns that naming rule. The backend holds the target
+  // NAME and no checkout, so it asks the name-taking form.
   const workflow = composedWorkflowNameFor(data.target, WORKFLOW);
 
   try {
-    // The DEPLOY branch, never the default one (#919): CI only ever builds
-    // `omega-deploy` (#915), which is where the last local deploy left the
-    // framework tarballs, the rewritten manifests and the lockfile. A dispatch
-    // of the default branch would install `file:` specs that name folders the
-    // runner does not have. The branch name and the branch-exists read are both
-    // the publish lib's, so the routes that WRITE the branch and the one that
-    // dispatches it can never disagree about whether it is there.
+    // The DEPLOY branch, never the default one: it holds the framework tarballs, the
+    // rewritten manifests and the lockfile from the last local deploy. The default
+    // branch's `file:` specs name folders the runner does not have.
     if (!await deployBranchHead({ octokit, owner, repo })) {
       // No fallback to building the default branch: a green run of the wrong
       // tree is worse than a post that waits for a deploy.

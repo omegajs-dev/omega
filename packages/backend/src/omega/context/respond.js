@@ -1,17 +1,12 @@
 /**
- * Context response door — the ONE home of the wire contract.
- *
- * - respond(payload, options): the only sender. Objects go as JSON, 3xx codes
- *   redirect, Error payloads (or 4xx/5xx codes) take the error path. Every
- *   response carries the omega-properties header (code, tag, usage, schema).
+ * Context response door, the ONE home of the wire contract.
+ * - respond(payload, options): the only sender. An Error payload or a 4xx/5xx code
+ *   takes the error path; every response carries the omega-properties header.
  * - redirect(url, options): respond() with a 302 default.
- * - report(error, options): decorate + log + capture WITHOUT sending — the
- *   error factory for throw/reject sites and res-less triggers. Returns the
- *   decorated Error.
- *
- * Sentry rule (cp263, replaces the per-call options.sentry/options.log dance):
- * server-fault errors (code >= 500) capture to Sentry automatically; client
- * faults (4xx) never do. No per-call flags.
+ * - report(error, options): decorate + log + capture WITHOUT sending, for a throw
+ *   site or a res-less trigger. Returns the decorated Error.
+ * A server fault (code >= 500) captures to Sentry by itself, a client fault (4xx)
+ * never does, and no call passes a flag for it.
  */
 
 const { redactResponseForLog } = require('../helpers/log-redaction.js');

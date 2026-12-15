@@ -1,18 +1,11 @@
 /**
- * social-pages.js — the shortlink redirect page a brand gets per entry of the
- * `socials` config block (legacy UJM's per-social redirect pages):
- *  1. the config read: the string form is a handle, the object form adds a
- *     redirect target that WINS over the derived profile URL, and a shape the
- *     brand fat-fingered is an error (a silently dropped entry is a 404 on a
- *     link the footer prints site-wide)
- *  2. an entry with nothing to point at — an empty placeholder handle, a
- *     platform with no known URL pattern — generates no page instead
- *  3. through the real engine: one page per entry at /<platform>, on the
- *     redirect module, out of the sitemap, and a consumer page at that
- *     permalink takes the URL over exactly like any default page
- *  4. every OTHER socials consumer is untouched by the object form: the
- *     JSON-LD sameAs list and the twitter meta still read profile URLs and
- *     handles, string entries and object entries alike
+ * social-pages.js: the shortlink redirect page a brand gets per entry of the
+ * `socials` config block, as a config read and through the real engine.
+ *
+ * A misspelled shape must be an ERROR, because a silently dropped entry is a 404 on
+ * a link the footer prints site-wide; an entry with nothing to point at generates
+ * no page instead. The object form must leave every OTHER socials consumer alone
+ * (the JSON-LD sameAs list, the twitter meta).
  */
 const assert = require('node:assert/strict');
 const { describe, test, before } = require('@omega.js/web/test');

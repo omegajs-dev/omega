@@ -1,33 +1,17 @@
 /**
- * live-page — the primitives a page that REFRESHES ITSELF needs, ported from
- * the workkit tower's page runtime.
+ * live-page: the primitives a page that REFRESHES ITSELF needs.
+ * - `swap(host, markup)` writes ONLY when the markup changed, so a tick never
+ *   drops the focus, the scroll or an open `details`.
+ * - `loading(message)` is the first paint, so a slow feed never looks empty.
+ * - `createFeedPoller(options)` owns the feed table. A refresh that fails keeps
+ *   the last good answer on screen, marked stale with the reason.
  *
- * A live page is polled: it re-reads its feeds on a timer and re-renders with
- * the answers. The naive shape of that — write the whole body on every tick —
- * repaints identical markup ten times a minute, which blinks the cards, drops
- * the scroll position inside a scrolling strip and closes whatever `details`
- * was open. And before the first answer arrives the same render draws an empty
- * region, so a slow feed looks like an empty one.
- *
- * Three primitives, one rule each:
- *   - `swap(host, markup)` writes ONLY when the markup differs from what was
- *     written last, so an unchanged section is left alone — DOM, focus, scroll
- *     and all.
- *   - `loading(message)` is what a section shows while its feed has never
- *     answered: a first paint says which read it is waiting on, never a blank.
- *   - `createFeedPoller(options)` owns the declared feed table, the in-flight
- *     count and the keep-last-good rule — a refresh that fails leaves the last
- *     good answer on screen, marked stale with the reason.
- *
- * Transport-free, like `icon-renderer` and `motion`: nothing here fetches. The
- * poller takes its fetcher as an ARGUMENT — an `omega.request`-shaped function
- * (resolves with the body, throws an Error carrying `.code`) — so the embedding
- * page passes `omega.request` and a non-singleton context (desktop main, the
- * extension service worker) passes its own `createRequest(...)` instance, the
- * same seam `request.js` already offers.
+ * Nothing here fetches: the poller takes an `omega.request`-shaped function
+ * (resolves with the body, throws an Error carrying `.code`) as an ARGUMENT.
  */
 
 import Utilities from './utilities.js';
+import { pageDocument } from './dom.js';
 
 // Escaping is utilities' job, never this module's. The helpers are pure — they
 // touch no Omega instance state, so a standalone Utilities is the whole dependency.
@@ -54,15 +38,12 @@ export function loading(message) {
 /**
  * Write markup into a host, but only when it is not already there.
  *
- * The comparison is against what swap itself last wrote, held in a WeakMap, and
- * NOT against `host.innerHTML` — the browser re-serializes what it parses
- * (attribute order, entities, void tags), so reading it back never matches the
- * string that produced it and every tick would count as a change.
+ * It compares with what swap itself last wrote, NEVER with `host.innerHTML`: the
+ * browser re-serializes what it parses, so every tick would count as a change.
  *
  * @param {{innerHTML: string}} host - the element to draw into
  * @param {string} markup - what the render produced this time
- * @returns {boolean} true when the DOM was written, false when it was left
- *   alone — the caller's post-draw work (charts, listeners) hangs off this
+ * @returns {boolean} true when the DOM was written, for the caller's post-draw work
  */
 export function swap(host, markup) {
   if (written.get(host) === markup) {
@@ -107,7 +88,7 @@ export function createFeedPoller(options) {
   // The hidden-tab rule needs a document to read: a poller running where there
   // is none (the extension service worker the fetcher seam exists for) has no
   // tab that can be covered, and just keeps its cadence.
-  const { doc: page = typeof document !== 'undefined' ? document : null } = options;
+  const { doc: page = pageDocument() } = options;
 
   // The fetcher throws; a feed result never does. Every way a read can let a
   // page down lands in the same four-key shape, told apart by status and reason.
@@ -164,15 +145,10 @@ export function createFeedPoller(options) {
     timers = [];
   };
 
-  // A covered TAB reads nothing. Polling a page nobody is looking at spends the
-  // device's battery and the backend's quota on answers that are thrown away,
-  // so the intervals are cleared while the page is hidden and re-armed when it
-  // comes back — with ONE immediate read, because whatever is on screen is as
-  // old as the time the tab spent covered.
-  //
-  // `document.hidden` on purpose, and never focus: a visible-but-unfocused
-  // window is still being WATCHED — a board on a second monitor is the case
-  // this module exists for — and keeps its cadence.
+  // A covered TAB reads nothing, and gets ONE immediate read when it comes back,
+  // since what it shows is as old as the time it spent covered. `hidden` on
+  // purpose, never focus: an unfocused window on a second monitor is still being
+  // WATCHED and keeps its cadence.
   const onVisibilityChange = () => {
     if (!started) {
       return;

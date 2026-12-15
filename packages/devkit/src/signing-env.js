@@ -1,33 +1,12 @@
 /**
- * The signing paths, derived ONCE
- * ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)).
+ * The signing paths, derived ONCE: CSC_LINK and APPLE_API_KEY name FILES in the
+ * signing tree, so nobody types them into a `.env`. An explicit env value always
+ * wins, then the COMPANY tree, then the BRAND's own; with none, the key stays unset
+ * and electron-builder's Keychain discovery is the default.
  *
- * CSC_LINK and APPLE_API_KEY name FILES, and the files live in the signing
- * tree: `<company or brand root>/.omega/certificates/apple/`, company tier
- * first (`@omega.js/devkit/signing-tree`, #892). Nobody types those paths into
- * a `.env`, so every reader used to derive them for itself: the build did, the
- * secrets publish did, and validate-certs did NOT, which is how a deploy stopped
- * on `Found .p12 in config/certs/ but CSC_LINK env var is not set` while the
- * build beside it signed fine. One rule, one home: the desktop env load calls
- * this, and the build, validate-certs and the secrets publish all read the env
- * it populated.
- *
- * The lookup order this function IS (the four rungs the desktop signing lookup
- * always had):
- *   1. an explicit env value wins, always: nothing here overwrites a set key;
- *   2. the COMPANY tree, when the brand names one (`company: { id }`, #677);
- *   3. the BRAND's own tree;
- *   4. nothing set, which leaves electron-builder's Keychain identity
- *      discovery as the default a tree-less machine keeps getting.
- *
- * A file that exists and cannot be USED is a PROBLEM, never a silent skip: a
- * `.p12` the password does not open would fail the build outright, so it is
- * reported and the key stays unset. Nothing here logs or throws; the caller
- * speaks.
- *
- * There is no provisioning profile: Developer ID direct distribution needs
- * none (the certificates walk requests none for those types, #891), so nothing
- * derives one.
+ * A file that exists and cannot be USED (a `.p12` the password does not open) is a
+ * PROBLEM, never a silent skip. Nothing here logs or throws; the caller speaks. No
+ * provisioning profile is derived: Developer ID distribution needs none.
  */
 const { execFileSync } = require('node:child_process');
 const { join } = require('node:path');
@@ -41,27 +20,23 @@ const CERT_REL = join('certificates', 'DEVELOPER_ID_APPLICATION_G2.p12');
 const authKeyRel = (keyId) => `AuthKey_${keyId}.p8`;
 
 /**
- * Does this password actually open the container?
- *
- * Two openssl families answer differently: OpenSSL 3 needs `-legacy` to read
- * the legacy-format containers the manager exports (macOS `security import`
- * needs that format), while stock macOS /usr/bin/openssl is LibreSSL, which
- * rejects the `-legacy` FLAG but reads legacy containers natively. A flag
- * rejection is retried without it; only a real password/container failure
- * counts as "does not open".
+ * Does this password actually open the container? OpenSSL 3 needs `-legacy` for the
+ * containers the manager exports; stock macOS openssl is LibreSSL, which rejects the
+ * FLAG but reads them natively, so a rejected flag is retried without it.
  *
  * @param {string} p12Path - Path to the .p12.
  * @param {string} password - Candidate password.
- * @returns {{ opens: boolean, tooling?: string }} - tooling set when openssl
- *   itself was unavailable/unusable, so the caller can say so instead of
- *   blaming the password.
+ * @param {object} [options]
+ * @param {object} [options.env] - The environment openssl runs in and is found on (default: process.env).
+ * @returns {{ opens: boolean, tooling?: string }} - tooling set when openssl itself was
+ *   unavailable, so the caller can say so instead of blaming the password.
  */
-function opensWith(p12Path, password) {
+function opensWith(p12Path, password, { env = process.env } = {}) {
   // Password rides an env var, never argv, never a shell string.
   const run = (args) => execFileSync(
     'openssl',
     ['pkcs12', ...args, '-in', p12Path, '-nokeys', '-noout', '-passin', 'env:OMEGA_P12_PASSWORD'],
-    { stdio: 'pipe', env: { ...process.env, OMEGA_P12_PASSWORD: password } },
+    { stdio: 'pipe', env: { ...env, OMEGA_P12_PASSWORD: password } },
   );
 
   try {
@@ -94,16 +69,18 @@ function isSet(value) {
 }
 
 /**
- * Derive the signing paths this target's tree implies. MUTATES `env`.
+ * Derive the signing paths this target's tree implies. MUTATES `values`.
  *
  * @param {object} input
- * @param {object} input.env - The env map to derive into (the process env).
+ * @param {object} input.env - The environment the tree is resolved and openssl is run in.
+ * @param {object} [input.values] - The map to read and derive into (default: `env` itself); the
+ *   secrets publish hands the target's composed values, which hold no `PATH`.
  * @param {string} input.targetDir - The target root; its brand names the tree.
  * @returns {{ derived: Array<{ key: string, value: string }>, problems: Array<{ key: string, reason: string }> }}
  *   `derived` is what was written (absolute tree paths); `problems` are files
  *   that exist and cannot be used. Both empty outside a brand.
  */
-function deriveSigningEnv({ env, targetDir }) {
+function deriveSigningEnv({ env, values = env, targetDir }) {
   const derived = [];
   const problems = [];
 
@@ -113,24 +90,24 @@ function deriveSigningEnv({ env, targetDir }) {
     return { derived, problems };
   }
 
-  const tree = signingTree({ brandRoot });
+  const tree = signingTree({ brandRoot, env });
 
   // CSC_LINK: the Developer ID Application certificate.
-  if (!isSet(env.CSC_LINK)) {
+  if (!isSet(values.CSC_LINK)) {
     const found = tree.find(CERT_REL);
 
     if (found) {
-      if (!isSet(env.CSC_KEY_PASSWORD)) {
+      if (!isSet(values.CSC_KEY_PASSWORD)) {
         problems.push({ key: 'CSC_LINK', reason: `${found.path} is there but CSC_KEY_PASSWORD is unset, so it cannot be opened` });
       } else {
-        const check = opensWith(found.path, env.CSC_KEY_PASSWORD);
+        const check = opensWith(found.path, values.CSC_KEY_PASSWORD, { env });
 
         if (check.tooling) {
           problems.push({ key: 'CSC_LINK', reason: `${check.tooling}, so ${found.path} cannot be verified` });
         } else if (!check.opens) {
           problems.push({ key: 'CSC_LINK', reason: `CSC_KEY_PASSWORD does not open ${found.path}` });
         } else {
-          env.CSC_LINK = found.path;
+          values.CSC_LINK = found.path;
           derived.push({ key: 'CSC_LINK', value: found.path });
         }
       }
@@ -139,11 +116,11 @@ function deriveSigningEnv({ env, targetDir }) {
 
   // APPLE_API_KEY: the App Store Connect key, whose FILENAME carries the id,
   // so an unset APPLE_API_KEY_ID means there is no path to look for.
-  if (!isSet(env.APPLE_API_KEY) && isSet(env.APPLE_API_KEY_ID)) {
-    const found = tree.find(authKeyRel(env.APPLE_API_KEY_ID.trim()));
+  if (!isSet(values.APPLE_API_KEY) && isSet(values.APPLE_API_KEY_ID)) {
+    const found = tree.find(authKeyRel(values.APPLE_API_KEY_ID.trim()));
 
     if (found) {
-      env.APPLE_API_KEY = found.path;
+      values.APPLE_API_KEY = found.path;
       derived.push({ key: 'APPLE_API_KEY', value: found.path });
     }
   }
@@ -156,22 +133,23 @@ function deriveSigningEnv({ env, targetDir }) {
  * the line a refusal names instead of asking an operator to paste a path.
  *
  * @param {object} input
- * @param {object} input.env - The env map (APPLE_API_KEY_ID names the AuthKey file).
+ * @param {object} input.env - The environment, as deriveSigningEnv takes it.
+ * @param {object} [input.values] - The map whose APPLE_API_KEY_ID names the AuthKey file (default: `env` itself).
  * @param {string} input.targetDir - The target root.
  * @returns {Array<{ key: string, paths: string[] }>} Absolute candidate paths,
  *   company tier first. Empty outside a brand.
  */
-function signingPathCandidates({ env, targetDir }) {
+function signingPathCandidates({ env, values = env, targetDir }) {
   const brandRoot = findBrandRoot(targetDir);
   if (!brandRoot) {
     return [];
   }
 
-  const { readDirs } = signingTree({ brandRoot });
+  const { readDirs } = signingTree({ brandRoot, env });
 
   return [
     { key: 'CSC_LINK', rel: CERT_REL },
-    { key: 'APPLE_API_KEY', rel: isSet(env.APPLE_API_KEY_ID) ? authKeyRel(env.APPLE_API_KEY_ID.trim()) : null },
+    { key: 'APPLE_API_KEY', rel: isSet(values.APPLE_API_KEY_ID) ? authKeyRel(values.APPLE_API_KEY_ID.trim()) : null },
   ]
     .filter((candidate) => candidate.rel)
     .map(({ key, rel }) => ({ key, paths: readDirs.map((dir) => join(dir, rel)) }));

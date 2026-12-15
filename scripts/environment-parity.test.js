@@ -35,12 +35,12 @@ describe('environment-parity', () => {
       assert.strictEqual(web[name], shared[name], `@omega.js/web re-exports the shared ${name}()`);
     }
 
-    // The backend's Omega class forwards each to the shared module; it cannot be
-    // instantiated without firebase-admin and a resolved project, so that surface
-    // is pinned at its definition site.
+    // The backend's Omega class forwards each to the shared module, on the env its
+    // instance was booted with; it cannot be instantiated without firebase-admin and
+    // a resolved project, so that surface is pinned at its definition site.
     const backend = fs.readFileSync(path.join(PACKAGES_DIR, 'backend', 'src', 'omega', 'index.js'), 'utf8');
     for (const name of CALLS) {
-      assert.match(backend, new RegExp(`\\n  ${name}\\(\\) \\{\\n    return environment\\.${name}\\(\\);`), `@omega.js/backend's Omega forwards ${name}() to the shared module`);
+      assert.match(backend, new RegExp(`\\n  ${name}\\(\\) \\{\\n    return environment\\.${name}\\(\\{ env: instanceEnv\\(this\\) \\}\\);`), `@omega.js/backend's Omega forwards ${name}() to the shared module`);
     }
   });
 });

@@ -57,42 +57,23 @@ function resolveElectron(projectRoot) {
 }
 
 /**
- * The ENV lane's watcher (#681): every layer of the `.env` chain — company,
- * brand, this target — and each layer's `.env.<environment>` overlay. A change
- * reloads the cascade into process.env, and the log line names the FILE, never
- * a value. Resolution and watching live in @omega.js/devkit/env-watch, shared
- * with the web and extension dev lanes; this binds desktop's own target name.
- *
- * PRE-WIRING on desktop — it has NO consumer yet, and saying otherwise would be
- * a lie. Two reasons, both structural:
- *   1. The dev pipeline is `series(build, serve)` (gulp/main.js) — a ONE-SHOT
- *      build that has already finished before this arms. Desktop runs no
- *      watch+rebuild lane, so there is no "next rebuild" to read a new value.
- *   2. `start()` spawns electron with a `childEnv` SNAPSHOT of process.env, so
- *      a later reload in this gulp process cannot reach the running app.
- * It stays wired because it is the shared devkit bind and it costs one unref'd
- * watch; it becomes real the day desktop grows a watch+rebuild lane. Until
- * then, do not claim desktop in the reload-lane docs.
- *
- * Scope even once that lands (the shared contract): a NEW key AND an EDITED
- * value both land on the next rebuild, and a key dropped from the file is
- * dropped from the process — `reloadEnv` re-reads what a file layer owns
- * ([#724](https://github.com/Omega-JS-Stack/omega/issues/724)). A SHELL-set
- * value still wins over every file, whatever the file now says.
- *
- * `serve` is where it arms because it is the dev lane's only long-running task
- * — the build/package/publish series never include it, so a one-shot build
- * never opens a watch it would have to close.
+ * devkit's `.env` watcher, bound to this target. It has NO consumer on desktop:
+ * the dev build is ONE-SHOT and done before this arms, and electron gets a
+ * SNAPSHOT of process.env, so a reload never reaches the running app. It becomes
+ * real the day desktop grows a watch+rebuild lane; until then, do not claim
+ * desktop in the reload-lane docs.
  * @param {string} root - the target root
  * @param {object} [options]
  * @param {string} [options.environment] - the environment whose overlay counts
+ * @param {object} [options.env] - the environment reloaded (default: process.env)
  * @returns {{ inputs: Array<{ layer: string, path: string }>, close: function }}
  */
-function watchEnvSources(root, options) {
+function watchEnvSources(root, { environment, env } = {}) {
   return watchEnvChain({
     projectDir: root,
     target: 'desktop',
-    environment: options && options.environment,
+    environment,
+    env,
     log: (line) => logger.log(line),
   });
 }
@@ -137,10 +118,8 @@ function start(ports, done) {
   // return the npm stub inside the target → crash at app.setName.
   delete childEnv.ELECTRON_RUN_AS_NODE;
 
-  // Pipe stdio (instead of 'inherit') so our parent-process attach-log-file tee can capture
-  // electron's stdout/stderr too. We forward each chunk to process.stdout/stderr.write, which
-  // is the function the tee already wraps.
-  //
+  // stdio is piped, never 'inherit', so the attach-log-file tee captures electron's output too:
+  // each chunk goes through process.stdout/stderr.write, which the tee wraps.
   // In this command's process group (build-pipeline.js says why); a stop ends the app, then this process.
   const stop = exitOnStop(() => ended);
   const { child, closed } = startProgram(electronBin, electronArgs, {

@@ -6,7 +6,7 @@
  * bindings read from the brand environment beside the `plain_text` ones.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, mkTmp, withEnv, applyEnv, escapeRegex } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv, applyEnv, escapeRegex } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 const { recordBrand } = require('@omega.js/config');
@@ -18,7 +18,7 @@ const { ZONE, brandConfig, fakeApi, handlerContext } = require('../../lib/edge-f
 const ensureWorkers = require('../../../src/services/edge/ensure/workers.js');
 
 // Tests must never see a real token from the shell environment
-after(applyEnv({ CLOUDFLARE_TOKEN: undefined }));
+applyEnv({ CLOUDFLARE_TOKEN: undefined });
 
 const SECRET_KEY = 'WORKKIT_APP_PRIVATE_KEY';
 const BRAND_PROXY = "export default { fetch() { return new Response('brand'); } }";
@@ -48,8 +48,8 @@ function configWith(worker) {
 }
 
 /** A handler context whose brand root holds `workers/<file>` for each entry. */
-function contextWith(config, api, brandWorkers = {}) {
-  const context = handlerContext(config, api);
+function contextWith(config, api, brandWorkers = {}, options = {}) {
+  const context = handlerContext(config, api, { options });
   for (const [file, content] of Object.entries(brandWorkers)) {
     jetpack.write(join(context.brandRoot, 'workers', file), content);
   }
@@ -129,33 +129,32 @@ describe('edge-workers', () => {
   });
 
   test('workers: secrets-ride-as-secret_text-bindings-beside-env-plain_text', async () => {
-    await withEnv({ [SECRET_KEY]: 'pem-base64' }, async () => {
-      const api = workerApi('token-service');
-      const config = configWith({
-        name: 'token-service', script: 'token-service.js', env: { MODE: 'live' }, secrets: [SECRET_KEY],
-      });
-
-      await ensureWorkers(contextWith(config, api, { 'token-service.js': TOKEN_SERVICE }));
-
-      const call = upload(api, 'token-service');
-      assert.ok(call, 'the step uploaded the script');
-      const metadata = JSON.parse(call.form.get('metadata'));
-      assert.strictEqual(metadata.main_module, 'index.js');
-      assert.deepStrictEqual(metadata.bindings, [
-        { type: 'plain_text', name: 'FUNCTIONS_REGION', text: 'us-central1' },
-        { type: 'plain_text', name: 'MODE', text: 'live' },
-        { type: 'secret_text', name: SECRET_KEY, text: 'pem-base64' },
-      ]);
-      assert.strictEqual(await call.form.get('index.js').text(), TOKEN_SERVICE);
+    const api = workerApi('token-service');
+    const config = configWith({
+      name: 'token-service', script: 'token-service.js', env: { MODE: 'live' }, secrets: [SECRET_KEY],
     });
+    const env = ownEnv({ [SECRET_KEY]: 'pem-base64' });
+
+    await ensureWorkers(contextWith(config, api, { 'token-service.js': TOKEN_SERVICE }, { env }));
+
+    const call = upload(api, 'token-service');
+    assert.ok(call, 'the step uploaded the script');
+    const metadata = JSON.parse(call.form.get('metadata'));
+    assert.strictEqual(metadata.main_module, 'index.js');
+    assert.deepStrictEqual(metadata.bindings, [
+      { type: 'plain_text', name: 'FUNCTIONS_REGION', text: 'us-central1' },
+      { type: 'plain_text', name: 'MODE', text: 'live' },
+      { type: 'secret_text', name: SECRET_KEY, text: 'pem-base64' },
+    ]);
+    assert.strictEqual(await call.form.get('index.js').text(), TOKEN_SERVICE);
   });
 
-  test('workers: a-listed-secret-with-no-value-rejects-naming-the-key', async (t) => {
-    t.after(applyEnv({ [SECRET_KEY]: undefined }));
+  test('workers: a-listed-secret-with-no-value-rejects-naming-the-key', async () => {
     const api = workerApi('token-service');
     const config = configWith({ name: 'token-service', script: 'token-service.js', secrets: [SECRET_KEY] });
+    const context = contextWith(config, api, { 'token-service.js': TOKEN_SERVICE }, { env: ownEnv([SECRET_KEY]) });
 
-    await assert.rejects(ensureWorkers(contextWith(config, api, { 'token-service.js': TOKEN_SERVICE })), { message: /Worker token-service: secret WORKKIT_APP_PRIVATE_KEY is not set in the brand \.env/ });
+    await assert.rejects(ensureWorkers(context), { message: /Worker token-service: secret WORKKIT_APP_PRIVATE_KEY is not set in the brand \.env/ });
     assert.deepStrictEqual(api.calls, [], 'no request was sent');
   });
 });

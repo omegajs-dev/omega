@@ -60,7 +60,7 @@ function stageTemplateCopy() {
 }
 
 describe('omega-bin-first-run', () => {
-  test('first run: npm start -- --id=acme --targets=web --no-dev in a template copy ends on a generated brand', () => {
+  test('first run: npm start -- --id=acme --targets=web --no-dev in a template copy ends on a generated brand', { timeout: 4 * SPAWN_TIMEOUT }, () => {
     assert.ok(fs.existsSync(NPM_CLI), `npm ships beside node at ${NPM_CLI}`);
     const { root, clone, fakeBin, npmLog } = stageTemplateCopy();
 

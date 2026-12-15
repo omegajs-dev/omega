@@ -1,20 +1,12 @@
 /**
- * Monorepo watch orchestrator — `npm start` at the repo root.
+ * Monorepo watch orchestrator: `npm start` at the repo root. Runs every package's
+ * `prepare:watch` (src→dist) CONCURRENTLY. A package without one serves src/
+ * directly, so it needs no watch.
  *
- * Runs every package's `prepare:watch` (src→dist rebuild-on-change)
- * CONCURRENTLY with per-package output prefixes. Only packages that build a
- * dist need one (discovered from each package.json, never hardcoded); the rest
- * serve src/ directly, so file:-linked consumers see those edits live with no
- * watch at all.
+ * Single-instance: takes the devkit watch lock (.omega/dev-watch.lock), so a second
+ * `npm start`, or an `omega dev --local` session spawning the watch, exits cleanly.
  *
- * Single-instance: takes the devkit watch lock (.omega/dev-watch.lock) so a
- * second `npm start` — or an `omega dev --local` session spawning the watch —
- * exits cleanly instead of double-watching.
- *
- * The whole watcher — its own lines and every child watch's output, which
- * already flows through console.log/error here — tees to
- * `.temp/logs/watch-all.log` (#197), so "is the watcher alive, did it respawn,
- * what did it rebuild" is a grep instead of a restart.
+ * The whole watcher tees to `.temp/logs/watch-all.log`: grep it, never restart to look.
  */
 
 // Libraries

@@ -1,22 +1,13 @@
 /**
- * Test: payment transition detection
- * Unit tests for detectSubscriptionTransition() — a pure function over the
- * before/after unified subscription plus the webhook's event type.
+ * Test: payment transition detection, pure functions over the before/after unified
+ * subscription and the webhook's event type.
  *
- * Covers the two things the event type alone decides:
- *   1. Refund detection, which must know EVERY provider's refund event string
- *      (the strings are pinned against each provider's own webhook parser here,
- *      so a parser that renames one fails this test instead of silently dropping
- *      the customer's refund email)
- *   2. Refund idempotency — a webhook doc that already completed once must not
- *      dispatch payment-refunded (and its email) a second time
- *   3. The one-time side of the same question — detectOneTimeTransition() reads
- *      the event type alone, so EVERY one-time transition needs that same
- *      idempotency guard, not just the refund
- *
- * And the state rules, where ORDER inside the array is the behavior: each rule
- * added here is proved to fire AND proved not to shadow the rule it sits in
- * front of.
+ *   1. Refund detection must know EVERY provider's refund event string. They are pinned
+ *      against each provider's own parser, so a rename fails here instead of silently
+ *      dropping the customer's refund email.
+ *   2. A webhook doc that already completed must not dispatch a second time: the refund,
+ *      and EVERY one-time transition, since those read the event type alone.
+ *   3. State rules run in array ORDER, so each is proved to fire AND not to shadow the next.
  */
 const fs = require('fs');
 const path = require('path');

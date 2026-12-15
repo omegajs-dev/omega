@@ -22,17 +22,10 @@ const WORKFLOW_OWNED_KEYS = ['GH_TOKEN', 'CLOUDFLARE_TOKEN', 'NODE_VERSION', 'NO
 // generated region is always a valid, self-explaining line of YAML.
 const EMPTY_BLOCK = '# (no CI-delivered keys for this target: the next omega verb regenerates this block)';
 
-// What a target's generated workflow carries in the runner env, per target.
-//
-// The default is the CI half: `ci` plus `bake` (a bake is injected before it is
-// baked), because those artifacts carry their values inside themselves and
-// never read an env file.
-//
-// The BACKEND is the one target whose deployed artifact ships a composed `.env`
-// and whose deploy now runs on a runner
-// ([#872](https://github.com/Omega-JS-Stack/omega/issues/872)): the runner has
-// no brand checkout to compose that file from, so its workflow WRITES the .env
-// from the runner env, which puts every `env` delivery on the runner too.
+// What a target's generated workflow carries in the runner env. The default is `ci` plus
+// `bake` (a bake is injected before it is baked). The BACKEND adds `env`: its artifact
+// ships a composed `.env`, and the runner has no brand checkout to compose one from, so
+// the workflow WRITES that file from the runner env.
 const WORKFLOW_MODES = {
   backend: ['env', 'ci', 'bake'],
 };
@@ -56,18 +49,15 @@ function customDeliveryMode(target) {
 }
 
 /**
- * The delivered names a target receives in the given modes, sorted and
- * deduplicated.
- *
- * The publicAtRest gate lives here, so EVERY lane that walks a baking entry
- * refuses it: a `secret: true` key with no `publicAtRest` declaration can
- * never reach a shipped artifact, not through a bake list and not through the
- * workflow injection its bake implies.
+ * The delivered names a target receives in the given modes, sorted and deduplicated.
+ * The publicAtRest gate lives here, so EVERY lane that walks a baking entry refuses a
+ * `secret: true` key that does not declare it.
  *
  * @param {string} target - Target name ('web', 'backend', 'desktop', …).
  * @param {string[]} modes - The delivery modes to collect.
  * @param {object[]} schema - Env schema entries.
  * @returns {string[]} Delivered env var names.
+ * @throws {Error} When a bake carries a secret with no `publicAtRest`.
  */
 function deliveredNames(target, modes, schema) {
   const names = new Set();
@@ -95,32 +85,16 @@ function deliveredNames(target, modes, schema) {
 const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /**
- * The ONE delivered key set (#835, #876): the schema's named deliveries for
- * this target in these modes, plus what only the target's COMPOSED production
- * values can name.
- *
- * Every list in this file derives from here, so the workflow block, the
- * published secrets and the backend's `.env` key list are three renderings of
- * one set rather than three sets that have to agree.
- *
- * A composed key is added when it is a `match` family member this target
- * delivers in these modes, or when the schema does not know it at all and the
- * target's custom mode is one of them. It is NOT added when the schema names
- * it: the walk above already ruled on every fixed name, so a `machineLocal`
- * path and a key whose only delivery here is the local `.env` stay home
- * exactly as they did before a composed set existed. A WORKFLOW_OWNED name is
- * never taken from a composed set either: those belong to the template, and
- * neither is a `GITHUB_`-prefixed name, which GitHub refuses as a secret. A
- * composed name GitHub could not hold as a secret at all throws, naming the key
- * and the rule.
- *
+ * The ONE delivered key set every list in this file derives from: the schema's named
+ * deliveries, plus the composed keys the schema cannot name (a `match` family member, a
+ * custom key). What a composed set never adds: docs/shared/config.md § The env schema.
  * @param {string} target - Target name ('web', 'backend', …).
  * @param {string[]} modes - The delivery modes to collect.
  * @param {object} [options]
  * @param {object[]} [options.schema] - Env schema entries (default: the real schema).
- * @param {Object<string, string>} [options.values] - The target's composed
- *   production values (names are read, values never are).
+ * @param {Object<string, string>} [options.values] - Composed production values; only names are read.
  * @returns {string[]} Delivered env var names, sorted.
+ * @throws {Error} When a composed name is not one GitHub can hold as a secret.
  */
 function deliveredKeys(target, modes, { schema = ENV_SCHEMA, values = null } = {}) {
   const names = new Set(deliveredNames(target, modes, schema));
@@ -144,11 +118,9 @@ function deliveredKeys(target, modes, { schema = ENV_SCHEMA, values = null } = {
 
     if (!modes.includes(customMode)) continue;
     if (WORKFLOW_OWNED_KEYS.includes(key)) continue;
-    // GitHub REFUSES an Actions secret whose name starts with GITHUB_ (the
-    // prefix is the runner's own), so publishing one would fail the deploy
-    // precheck outright. A brand .env carrying GITHUB_TOKEN is a plausible
-    // typo for GH_TOKEN, and the workflow reads its own `secrets.GITHUB_TOKEN`
-    // either way.
+    // GitHub REFUSES an Actions secret whose name starts with GITHUB_ (the prefix is the
+    // runner's own), so publishing one would fail the deploy precheck. A brand .env
+    // carrying GITHUB_TOKEN is a plausible typo for GH_TOKEN.
     if (key.startsWith('GITHUB_')) continue;
     // dotenv reads `[\w.-]+` as a key, so a brand `.env` can carry a name
     // GitHub's secret API refuses outright (`ACME.WEBHOOK`). Delivering it
@@ -178,15 +150,9 @@ function workflowSecretKeys(target, { schema = ENV_SCHEMA, values = null } = {})
 
 /**
  * The keys a target's RUNTIME reads from the `.env` its artifact ships with:
- * every `env` delivery, and ONLY those. Backend is the only target with one
- * today, and the one caller is its generated workflow, which writes that file
- * on the runner from the secrets the block above injects (#872).
- *
- * A `ci` key is deliberately not here: it reaches the deploy PROCESS through
- * the runner env (the deploy credential, the license key the verdict is checked
- * with) and the shipped artifact must never carry it. The mode list below is
- * the whole of that exclusion, and `artifactEnvValues` applies the same rule to
- * the other writer of a backend `.env`, the stage's composer.
+ * every `env` delivery, and ONLY those. A `ci` key (the deploy credential, the license
+ * key) is deliberately not here: the shipped artifact must never carry it.
+ * `artifactEnvValues` applies the same rule to the stage's composer.
  *
  * @param {string} target - Target name.
  * @param {object} [options]
@@ -200,15 +166,8 @@ function envFileKeys(target, { schema = ENV_SCHEMA, values = null } = {}) {
 /**
  * Composed env values, narrowed to what a target's shipped artifact may carry:
  * everything the composer resolved, minus every key the schema delivers to this
- * target as `ci` ([#872](https://github.com/Omega-JS-Stack/omega/issues/872)).
- *
- * The two sets differ on purpose. `composeTargetEnv` (env.js) resolves a value
- * for EVERY key a target claims, because the secrets publisher needs the `ci`
- * values too: a repo secret the workflow injects has to be valued from the same
- * cascade as everything else. The `.env` written INTO an artifact is the
- * narrower half, and this is the filter that says so, from the same declaration
- * `envFileKeys` reads. A pattern family and a target-layer key have no `ci`
- * delivery to match, so they pass through untouched.
+ * target as `ci`. `composeTargetEnv` (env.js) resolves the `ci` values too, because the
+ * secrets publisher needs them, so the `.env` written INTO an artifact is narrowed here.
  *
  * @param {string} target - Target name.
  * @param {Object<string, string>} values - The composed values.
@@ -279,16 +238,9 @@ function renderSecretsBlock(target, { schema = ENV_SCHEMA, indent = '  ', values
 
 /**
  * The KEY NAMES a workflow writes its target's `.env` from, as a JSON array
- * ready to drop into the template's writer step (#872).
- *
- * NAMES only, never `KEY="$KEY"` lines: the writer is a node one-liner that
- * reads each name out of the runner env and serializes the file through
- * `serializeEnv` (env.js), the documented SSOT for every `.env` writeback. The
- * step this replaced pasted values into a shell heredoc, where a value carrying
- * a NEWLINE split its own line and everything after it parsed as a key of its
- * own (verified: a `K="$K"` heredoc with a multi-line value yields the injected
- * key), and a quote or a backslash left the file malformed. No shell ever sees
- * a value now.
+ * ready to drop into the template's writer step. NAMES only, never `KEY="$KEY"` lines:
+ * in a shell heredoc a value carrying a NEWLINE injects a key of its own, so the step
+ * reads each name out of the runner env and writes through `serializeEnv` (env.js).
  *
  * @param {string} target - Target name.
  * @param {object} [options]

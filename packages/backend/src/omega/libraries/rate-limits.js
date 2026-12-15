@@ -1,11 +1,9 @@
 /**
  * Framework anti-abuse gate limits (SSOT)
  *
- * These are EXPLICIT limits on the framework's own public routes, never plan
- * features a brand prices in its `features` catalog ([#647](https://github.com/Omega-JS-Stack/omega/issues/647)).
- * The per-IP signup cap is the one gate a brand tunes, so it keeps its own
- * config key (`targets.backend.auth.signup.maxPerIpPerDay`) instead of a
- * constant here.
+ * Limits on the framework's own public routes, never plan features a brand prices
+ * in its `features` catalog. The per-IP signup cap is not here: a brand tunes it
+ * with its own config key (`targets.backend.auth.signup.maxPerIpPerDay`).
  *
  * Used by:
  * - routes/marketing/contact/post.js (per-IP subscribe gate)

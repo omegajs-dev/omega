@@ -1,26 +1,12 @@
 /**
- * triggers — the ONE click-trigger registry every OMEGA surface shares
- * ([#16](https://github.com/Omega-JS-Stack/omega/issues/16)).
- *
- * A trigger is markup wiring: a class on an element means "clicking this runs
- * that action", with no per-page JS. Before this module every surface rolled
- * its own delegated `document` click listener with its own naming convention
- * (`.auth-signout-btn` in client, `.auth-signin-btn` in extension,
- * `.uj-password-toggle` in web, twice). Now there is exactly ONE listener and
- * exactly one naming rule:
+ * triggers: the ONE click-trigger registry every OMEGA surface shares, behind one
+ * `document` listener (docs/client/index.md).
  *
  *   omega.triggers.register('signout', handler)  →  the class is `omega-signout`
  *
- * The class is ALWAYS `omega-<name>` — callers never spell it, so it can never
- * drift. A click anywhere inside a trigger element counts (closest()), which is
- * what makes icon-only and label-wrapped buttons work.
- *
- * Who registers what: the client registers the GENERIC actions (sign-out), and
- * each surface registers its own (extension: sign-in opens its auth page; web:
- * the password eye). Registration is what arms the listener, so a surface can
- * register before or after `omega.initialize()` — order never matters.
- *
- * Sibling of `motion` and `icon-renderer`: transport-free, DOM-only, and inert
+ * Callers never spell the class. A click anywhere inside a trigger counts
+ * (closest()), so icon-only buttons work. The client registers the GENERIC
+ * actions and each surface its own, before or after `omega.initialize()`. Inert
  * where there is no document (desktop main, the extension service worker).
  */
 

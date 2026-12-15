@@ -1,67 +1,13 @@
 /**
- * Canonical schema for config/omega.json5 — pure data, no logic.
+ * Canonical schema for config/omega.json5: pure data, no logic. An entry:
+ *   { path, type, required, min, max, match, enum, itemEnum, default, materialize, open, description }
+ * `itemEnum` lists an ARRAY's allowed members, `type` may be a union ('string|boolean'),
+ * and `description` is what a brand reads as the comment in its own file.
  *
- * Entry format:
- *
- *   {
- *     path:        'brand.id',            // dot-path into the RESOLVED config
- *     type:        'string' | 'boolean' | 'number' | 'integer' | 'array' | 'object',
- *     required:    true | false | (config) => bool,
- *     min:         Number,                // only checked when value present + number
- *     max:         Number,                // only checked when value present + number
- *     match:       RegExp,                // only checked when value present + string
- *     enum:        [...],                 // only checked when value present
- *     itemEnum:    [...],                 // an ARRAY value's allowed members
- *     default:     <value>,               // the framework answer — see below
- *     description: 'What the field drives.',
- *   }
- *
- * configSections() below derives the per-target list of top-level sections
- * this schema declares ([#607](https://github.com/Omega-JS-Stack/omega/issues/607)):
- * a page's frontmatter overrides config keys under a `config:` parent, and
- * that list is BOTH halves of the rule — a section restated bare is a build
- * error, and a key under `config:` that is not a section is one too. Page
- * machinery (`meta`, `schema`, `layout`, `permalink`) is not config and has
- * no home here: `meta` in particular lives in page frontmatter alone, its
- * site-wide default being brand.name / brand.description (the head's
- * fallback), so the config section it briefly had is registered RETIRED.
- *
- * `default:` is the ONE home of every config default
- * ([#478](https://github.com/Omega-JS-Stack/omega/issues/478)): defaults.js
- * builds the merge chain's LOWEST layer from these entries, and the manage
- * walk materializes any missing block into the brand's omega.json5 with this
- * description as its guiding comment. A key with no sane framework answer —
- * owner decisions, tri-states that mean "ask", ids the services provision,
- * anything secret-shaped — carries NO `default:` and is never materialized.
- *
- * `materialize: false` is the one exception to that second sentence
- * ([#793](https://github.com/Omega-JS-Stack/omega/issues/793)): the rule's
- * `default:` still resolves (every reader sees it) but is never WRITTEN into a
- * brand file. It is for framework facts a brand may override and rarely does —
- * presentation the framework owns, like the packaged connection cards — where a
- * copy in every brand config would drift from the framework it came from.
- *
- * The other standing exclusion is the PRESENCE GATE (#425), which means the
- * sections a service reads presence from: `monitoring.providers.sentry` is the
- * brand's pick of Sentry, so those SDK knobs carry NO default and keep their
- * home in @omega.js/monitoring, and `advertising` is the brand's pick of ads
- * (#527 — the adsense `client` id is the ONE switch, and a materialized
- * advertising block would switch the web build's automatic vert placements on
- * for a brand that configured none). Blocks whose services gate on `enabled`
- * instead (cloudflare, searchConsole, slapform, chatsy, replyify)
- * DO carry the default that states the polarity (`enabled: true`, read
- * `!== false`), because presence there picks nothing. Role-level switches
- * beside any providers block (`monitoring.enabled`,
- * `marketing.campaigns.enabled`) always may. The gating doctrine those three
- * cases come from lives in docs/shared/config.md.
- *
- * Rules run against the RESOLVED config for a target — target-section keys
- * are overlaid at the top level by loadConfig() (targets.desktop.platforms
- * validates as `platforms`), which is also how any shared key inside a
- * target entry overrides the shared value.
- *
- * SHARED_SCHEMA always applies; TARGET_SCHEMAS[target] adds that target's
- * refinements, seeded from real brand configs, never from guesses.
+ * Rules run against the RESOLVED config, so targets.desktop.platforms validates as
+ * `platforms`. Never give a `default:` to a section whose PRESENCE switches a service on
+ * (monitoring.providers.sentry, advertising, repo): it would turn it on for every brand.
+ * The rules: docs/shared/config.md § Defaults & self-healing and § Validation.
  */
 
 // Rule sets kept in their own files, one concern each.
@@ -70,35 +16,28 @@ const { CLIENT_RULES } = require('./schema-client.js');
 const { CLOUD_CONFIG_RULES } = require('./schema-cloud.js');
 const { DOMAIN_RULES } = require('./schema-domain.js');
 const { EDGE_RULES } = require('./schema-edge.js');
+const { LISTING_RULES } = require('./schema-listings.js');
 const { OVERRIDE_RULES } = require('./schema-overrides.js');
 const { WINDOWS_SIGNING_STRATEGIES, WINDOWS_CLOUD_PROVIDERS } = require('./windows-signing.js');
 const { TARGET_TYPE_ROWS } = require('./target-types.js');
 
-// The durations a winback coupon can be built for on every provider that
-// supports the offer (#268). Stripe's third option ('repeating') needs a
-// duration_in_months beside it, which is provider surface nothing here asks
-// for. It lives HERE, with the rule that enumerates it, so winback.js can
-// derive its offer defaults from this schema without a require cycle;
-// winback.js re-exports it, so every existing import keeps working.
+// The durations a winback coupon can be built for on every provider that supports the
+// offer. Stripe's 'repeating' needs a duration_in_months nothing here asks for. It lives
+// HERE, with the rule that enumerates it, so winback.js can derive from this schema
+// without a require cycle; winback.js re-exports it.
 const WINBACK_DURATIONS = ['once', 'forever'];
 
-// Where a brand hosts its SOURCE, and where a web target is SERVED from
-// ([#883](https://github.com/Omega-JS-Stack/omega/issues/883)). One value each
-// today: a second provider is a new entry here plus that provider's own helper,
-// never a reshape of the config. They live HERE, with the rules that enumerate
-// them, so repo.js can derive without a require cycle (the WINBACK_DURATIONS
-// pattern above); repo.js re-exports both, and every reader takes them there.
+// Where a brand hosts its SOURCE, and where a web target is SERVED from. A second
+// provider is a new entry here plus that provider's own helper, never a reshape of the
+// config. They live HERE to avoid a require cycle (the WINBACK_DURATIONS pattern above);
+// repo.js re-exports both, and every reader takes them there.
 const REPO_PROVIDERS = ['github'];
 const HOSTING_PROVIDERS = ['github'];
 
-// The category slugs addons.mozilla.org accepts on a listing (its live set on
-// 2026-09-11). AMO has no utilities or productivity slug, so the framework
-// default is `alerts-updates`, the most generic one that is not `other`
-// ([#884](https://github.com/Omega-JS-Stack/omega/issues/884)). It lives HERE,
-// with the rule that enumerates it (the WINBACK_DURATIONS pattern above), and
-// @omega.js/extension's Firefox lane takes the SAME list from this package when
-// it writes a first publish's `--amo-metadata` file: a slug AMO does not know
-// fails in the build instead of at the store.
+// The category slugs addons.mozilla.org accepts on a listing. AMO has no utilities or
+// productivity slug, so the framework default is `alerts-updates`, the most generic one
+// that is not `other`. @omega.js/extension's Firefox lane takes the SAME list, so a slug
+// AMO does not know fails in the build instead of at the store.
 const AMO_CATEGORIES = ['alerts-updates', 'appearance', 'bookmarks', 'download-management', 'feeds-news-blogging', 'games-entertainment', 'language-support', 'photos-music-videos', 'privacy-security', 'search-tools', 'shopping', 'social-communication', 'tabs', 'web-development', 'other'];
 
 // Canonical target TYPES: the frameworks a `targets.<name>.type` may name
@@ -106,11 +45,9 @@ const AMO_CATEGORIES = ['alerts-updates', 'appearance', 'bookmarks', 'download-m
 // object = "this brand enables a target by that name".
 const TARGETS = TARGET_TYPE_ROWS.map((row) => row.id);
 
-// A brand also runs targets no framework owns — a Render API, a worker, a
-// script (#603). Those declare `type: 'custom'` like any other target
-// (`targets.api: { type: 'custom' }`), and their verbs come entirely from the
-// target's own package.json scripts; the manager is the one that runs them
-// (docs/manager/index.md).
+// A brand also runs targets no framework owns (a Render API, a worker, a script). Those
+// declare `type: 'custom'`, and their verbs come entirely from the target's own
+// package.json scripts, which the manager runs (docs/manager/index.md).
 const CUSTOM_TARGET_TYPE = 'custom';
 
 /**
@@ -123,12 +60,10 @@ function isCustomTargetEntry(entry) {
   return entry?.type === CUSTOM_TARGET_TYPE;
 }
 
-// What SHAPE the backend target deploys as (#584). Not to be confused with the
-// custom TARGET above: that is a target no framework owns; this is the
-// @omega.js/backend target itself, running its Express app on `PORT` for a
-// container host (Render & co) instead of exporting Cloud Functions. Same
-// framework, same auth middleware, same helpers — a different artifact, and
-// with it no Functions deploy and no emulator lane.
+// What SHAPE the backend target deploys as. Not to be confused with the custom TARGET
+// above: this is the @omega.js/backend target itself, running its Express app on `PORT`
+// for a container host instead of exporting Cloud Functions, and with it no Functions
+// deploy and no emulator lane.
 const BACKEND_PROJECT_TYPES = ['firebase', 'custom'];
 
 /**
@@ -147,11 +82,9 @@ function backendProjectType(entry) {
   return entry?.projectType === 'custom' ? 'custom' : 'firebase';
 }
 
-// The page routes a brand translates when it says nothing
-// ([#858](https://github.com/Omega-JS-Stack/omega/issues/858), Ian 2026-09-13):
-// the whole site except the blog. Named here, beside the rule that defaults to
-// it, because the web build's matcher reads the same constant rather than
-// keeping a second copy of the framework's answer.
+// The page routes a brand translates when it says nothing: the whole site except the
+// blog. Named here, beside the rule that defaults to it, because the web build's matcher
+// reads the same constant.
 const TRANSLATION_INCLUDE_DEFAULT = ['**', '!blog/**'];
 
 // The machine-owned top-level sections identical in every omega.json5 —
@@ -160,26 +93,10 @@ const TRANSLATION_INCLUDE_DEFAULT = ['**', '!blog/**'];
 // shared section; `theme` is project-owned but shared-shaped.)
 const SHARED_SECTIONS = ['brand', 'cloud', 'repo', 'edge', 'captcha', 'search', 'forms', 'inbound', 'analytics', 'advertising', 'features', 'payment', 'monitoring', 'connections', 'theme', 'translation'];
 
-// Which config sections a BROWSER may see, and how much of each: the ONE
-// declaration behind clientConfig() ([#894](https://github.com/Omega-JS-Stack/omega/issues/894)).
-// Every browser surface bakes its artifact through that function (web's page
-// chrome, desktop's renderer bundle, every extension bundle), so a value goes
-// public by gaining a row HERE, never by a per-framework list. The flag is
-// per SECTION, at the granularity the section's public half needs:
-//
-//   `client: true`        the whole section rides (its keys are public by design:
-//                         secrets never live in omega.json5, and the validator
-//                         hard-fails a secret-shaped key anywhere in the file)
-//   `client: [paths]`     only these sub-paths ride, for a section whose other
-//                         keys are provisioning-only (nothing secret, nothing a
-//                         runtime reads)
-//   no row                the browser never sees it: cloud/GCP provisioning,
-//                         the account admins, the repo and edge plumbing, every
-//                         build-only section (platforms, purgecss, collections…)
-//
-// A new section defaults to INVISIBLE, which fails as a missing feature rather
-// than a leak. The build FACTS a surface composes beside these sections
-// (runtime, version, dev, …) are client-config.js's own list.
+// Which config sections a BROWSER may see: the ONE declaration behind clientConfig(), so a
+// value goes public by gaining a row HERE, never by a per-framework list. `true` ships the
+// whole section, an array only those sub-paths, and no row means the browser never sees
+// it. The contract: docs/shared/config.md § The browser subset.
 const CLIENT_SECTIONS = {
   advertising: true,
   analytics: true,
@@ -221,11 +138,9 @@ const SHARED_SCHEMA = [
     description: "This TARGET's own public URL, and the one key a target entry may set at the top level. A target whose name is not its type derives it from the name (`admin: { type: 'web' }` → https://admin.<host of brand.url>; docs/shared/config.md → Targets); an entry's own `url` overrides it for a custom host. `brand.url` stays the BRAND's url, which is what brand-level facts (authDomain, the persona domain) read.",
   },
 
-  // ── the target's own type (#886) ─────────────────────────────────────────
-  // Declared ONCE, here: every target entry carries it, whatever its
-  // framework, and a copy per TARGET_SCHEMAS would be four copies of one
-  // contract ([#911](https://github.com/Omega-JS-Stack/omega/issues/911)). It
-  // is target-entry machinery like `url`, so it names no config SECTION.
+  // ── the target's own type ────────────────────────────────────────────────
+  // Declared ONCE, here, because every target entry carries it, whatever its framework.
+  // It is target-entry machinery like `url`, so it names no config SECTION.
   {
     path:        'type',
     type:        'string',
@@ -685,20 +600,14 @@ const SHARED_SCHEMA = [
     path:        'connections',
     type:        'object',
     required:    false,
-    // RESOLUTION-ONLY ([#793](https://github.com/Omega-JS-Stack/omega/issues/793)):
-    // this default is framework PRESENTATION, never an owner decision, so it
-    // resolves into every read and is never written into a brand's omega.json5 —
-    // five copied provider blocks in every brand config would drift from the
-    // framework they came from. A brand overrides any key it wants; the rest
-    // keeps tracking the framework.
+    // RESOLUTION-ONLY: this default is framework PRESENTATION, never an owner decision, so
+    // it resolves into every read and is never written into a brand's omega.json5, where
+    // five copied provider blocks would drift from the framework they came from.
     materialize: false,
-    // The five providers @omega.js/backend ships a module for, each with what
-    // the account page's card DRAWS ([#793](https://github.com/Omega-JS-Stack/omega/issues/793)):
-    // the framework owns the presentation so a brand's entry is one line, and
-    // the ordinary merge chain lets a brand overwrite any of it. `enabled` is
-    // false here because a packaged provider still needs its
-    // CONNECTIONS_<PROVIDER>_CLIENT_ID pair before a card could connect
-    // anything — turning one on is the brand's act.
+    // The five providers @omega.js/backend ships a module for, each with what the account
+    // page's card DRAWS. `enabled` is false because a packaged provider still needs its
+    // CONNECTIONS_<PROVIDER>_CLIENT_ID pair before a card could connect anything: turning
+    // one on is the brand's act.
     default: {
       google: {
         enabled: false,
@@ -739,11 +648,10 @@ const SHARED_SCHEMA = [
     description: "Per-provider user-connection settings, keyed by provider name (`connections: { twitch: {…} }`), public values only, never client secrets (those are the CONNECTIONS_<PROVIDER>_CLIENT_ID/_SECRET env pair). The set of providers is OPEN (a brand ships its own as `src/connections/<name>.js`), so the section stays free-form; the keys every entry may carry are `enabled` (the packaged providers default to false, so set it true to offer one; a brand's own provider is on unless this is false), `max` (a positive whole number, default 1: the most accounts of this provider one user may link, the default a brand's own provider reads too), `scope` (an array that wins over the provider module's default), `name` and `logo` (what the account page's card draws; the CONFIG is the only card list, and `logo` is the name of a mark @omega.js/web ships in core/logos/brandmarks/original, rendered inline, or a full URL rendered as an img), and `description` (the line under the card's title). The five packaged providers carry all three by default, so enabling one is one line. docs/backend/connections.md",
   },
 
-  // ── repo (where the brand hosts its source; #883) ───────────────────────
-  // Two keys, and block PRESENCE is the switch, exactly as a target's key
-  // presence enables that target. Every repo NAME derives from
-  // `<brand.id>-<role>` (#809), and visibility is the brand root package.json's
-  // `private` field, so neither is configurable here.
+  // ── repo (where the brand hosts its source) ─────────────────────────────
+  // Two keys, and block PRESENCE is the switch. Every repo NAME derives from
+  // `<brand.id>-<role>`, and visibility is the brand root package.json's `private` field,
+  // so neither is configurable here.
   {
     path:        'repo',
     type:        'object',
@@ -752,12 +660,9 @@ const SHARED_SCHEMA = [
   },
   {
     path:        'repo.provider',
-    // NO `default:`, by the presence-gate exclusion (docs/shared/config.md,
-    // Defaults & self-healing): the BLOCK's presence is what enables the repo
-    // service, so a resolved `repo: { provider: 'github' }` would say a brand
-    // hosts its source somewhere when it declared nothing. The value a missing
-    // provider reads is repo.js's DEFAULT_REPO_PROVIDER, beside the derivation
-    // that reads it.
+    // NO `default:`: the BLOCK's presence is what enables the repo service, so a resolved
+    // `repo: { provider: 'github' }` would say a brand hosts its source somewhere when it
+    // declared nothing. A missing provider reads repo.js's DEFAULT_REPO_PROVIDER.
     type:        'string',
     required:    false,
     enum:        REPO_PROVIDERS,
@@ -995,7 +900,7 @@ const SHARED_SCHEMA = [
     path:        'publishing.enabled',
     type:        'boolean',
     required:    false,
-    description: "The manage walk's ship-credential gate: the `publishing` service asks for every developer key and listing id the brand's declared formats need (`targets.<name>.platforms.<platform>.formats`). `false` is the permanent opt-out the gate's Disable lands; absence means ask, and no default is materialized. Dropping ONE store is the declaration's job (`platforms.<store>.formats.store: false`), never this switch.",
+    description: "The manage walk's ship-credential gate: the `publishing` service asks for every developer key and listing value the brand's declared formats need (`targets.<name>.platforms.<platform>.formats`). `false` is the permanent opt-out the gate's Disable lands; absence means ask, and no default is materialized. Dropping ONE store is the declaration's job (`platforms.<store>.formats.store: false`), never this switch.",
   },
 
   // ── devlog (role: commit-digest publishing; provider-discriminated) ──────
@@ -1029,11 +934,9 @@ const SHARED_SCHEMA = [
   },
 
   // ── reviews ──────────────────────────────────────────────────────────────
-  // reviews … dataRequest are brand-level sections the manager reads UNFOLDED
-  // (#277): a website-only brand has no targets.backend to hold them, and
-  // adding one purely as a config home would falsely enable the target. A
-  // targets.backend block still overrides any of them: that comes free from
-  // the merge chain.
+  // reviews … dataRequest are brand-level sections the manager reads UNFOLDED: a
+  // website-only brand has no targets.backend to hold them, and adding one as a config
+  // home would falsely enable the target. A targets.backend block still overrides any.
   {
     path:        'reviews',
     type:        'object',
@@ -1041,11 +944,9 @@ const SHARED_SCHEMA = [
     description: 'Review-collection settings (enabled, sites).',
   },
 
-  // ── marketing (two roles: campaigns + newsletter, provider-keyed, #425) ──
-  // Enumerated field by field (#425): the section used to validate as one
-  // opaque object, so a typo in a list id or a publication id read as nothing
-  // and the sync silently landed contacts in the wrong place. The section entry
-  // stays too — it is one of the shared keys #277 types at brand level.
+  // ── marketing (two roles: campaigns + newsletter, provider-keyed) ────────
+  // Enumerated field by field: as one opaque object, a typo in a list id or a publication
+  // id reads as nothing and the sync silently lands contacts in the wrong place.
   {
     path:        'marketing',
     type:        'object',
@@ -1151,10 +1052,9 @@ const SHARED_SCHEMA = [
   },
 
   // ── directory ────────────────────────────────────────────────────────────
-  // The same brand-level family (#277): the manager's directory service reads
-  // these unfolded. PUBLIC FACTS ONLY — the entry is pushed into the parent
-  // project's world-readable `brands` collection, so the validator's
-  // secret-shape guard is the hard floor here (#246).
+  // The same brand-level family as reviews, read unfolded. PUBLIC FACTS ONLY: the entry is
+  // pushed into the parent project's world-readable `brands` collection, so the
+  // validator's secret-shape guard is the hard floor here.
   {
     path:        'directory',
     type:        'object',
@@ -1449,13 +1349,10 @@ const TARGET_SCHEMAS = {
       required:    false,
       description: "Where @omega.js/client's auth session is kept in the main process: `safeStorage` (the default, the OS keychain through Electron safeStorage), `none` (in-memory, the explicit opt-out), or the name of a strategy the consumer registered before `initialize()`. A test run is always `none`, whatever this says.",
     },
-    // ── the shipping declaration (#867) ──────────────────────────────────
-    // The SAME shape the extension target declares below: presence is the
-    // switch, every platform and every format defaults ON, and the only thing
-    // that drops one is a literal `false` (the `certificates: false` idiom).
-    // Per-format settings live INSIDE the format. The vocabulary is the
-    // client's (mac, windows, linux), and @omega.js/config's platforms.js is
-    // the format table every reader derives from.
+    // ── the shipping declaration ─────────────────────────────────────────
+    // The SAME shape the extension target declares below: every platform and format
+    // defaults ON, and only a literal `false` drops one. The format table every reader
+    // derives from is platforms.js: docs/shared/config.md § The shipping declaration.
     {
       path:        'platforms',
       type:        'object',
@@ -1754,7 +1651,7 @@ const TARGET_SCHEMAS = {
       path:        'platforms.chrome.formats.store',
       type:        'object|boolean',
       required:    false,
-      description: 'The Chrome Web Store publish. Needs the CHROME_* API credentials plus `listings.chrome.id` (the walk asks for both).',
+      description: 'The Chrome Web Store publish. Needs the CHROME_* API credentials plus `listings.chrome.id` and `listings.chrome.publisher` (the walk asks for all of them).',
     },
     {
       path:        'platforms.firefox',
@@ -1819,102 +1716,7 @@ const TARGET_SCHEMAS = {
       default:     ['alerts-updates'],
       description: "The AMO categories a FIRST Firefox publish lists the add-on under: addons.mozilla.org requires them on a new listing, and the Firefox lane writes them into the `--amo-metadata` file it hands `web-ext sign`. Slugs come from AMO's own set; the default is `alerts-updates`, the most generic one that is not `other`. Chrome and Edge pick their category in their own dashboards.",
     },
-    {
-      path:        'listings.chrome.id',
-      type:        'string',
-      required:    false,
-      description: 'The Chrome Web Store ITEM ID the publish uploads to, the 32-letter id in the listing URL. Public by design, so it lives here and not in .env; the manage walk asks for it.',
-    },
-    {
-      path:        'listings.chrome.url',
-      type:        'string',
-      required:    false,
-      match:       /^https?:\/\//,
-      description: "Chrome Web Store listing URL. Feeds site.targets.extension.listings.chrome, the /extension page's button and its /extension/chrome shortlink.",
-    },
-    {
-      path:        'listings.chrome.state',
-      type:        'string',
-      required:    false,
-      description: 'Listing state note (e.g. live, pending review). Display-safe, informational only.',
-    },
-    {
-      path:        'listings.firefox.id',
-      type:        'string',
-      required:    false,
-      description: "The addons.mozilla.org ADD-ON ID, which IS the manifest's browser_specific_settings.gecko.id (AMO uses it as the add-on guid). Declared here it is authoritative: the firefox package writes it into the manifest. A brand that declares none gets the derived id pinned here by the extension's local scaffold, never by a publish.",
-    },
-    {
-      path:        'listings.firefox.url',
-      type:        'string',
-      required:    false,
-      match:       /^https?:\/\//,
-      description: 'Firefox Add-ons (AMO) listing URL. Feeds site.targets.extension.listings.firefox.',
-    },
-    {
-      path:        'listings.firefox.state',
-      type:        'string',
-      required:    false,
-      description: 'Listing state note (e.g. live, pending review). Display-safe, informational only.',
-    },
-    {
-      path:        'listings.edge.id',
-      type:        'string',
-      required:    false,
-      description: 'The Microsoft Edge Partner Center PRODUCT ID (a GUID) the publish uploads to. Public by design, so it lives here and not in .env; the manage walk asks for it.',
-    },
-    {
-      path:        'listings.edge.url',
-      type:        'string',
-      required:    false,
-      match:       /^https?:\/\//,
-      description: 'Microsoft Edge Add-ons listing URL. Feeds site.targets.extension.listings.edge.',
-    },
-    {
-      path:        'listings.edge.state',
-      type:        'string',
-      required:    false,
-      description: 'Listing state note (e.g. live, pending review). Display-safe, informational only.',
-    },
-    {
-      path:        'listings.opera.url',
-      type:        'string',
-      required:    false,
-      match:       /^https?:\/\//,
-      description: 'Opera Add-ons listing URL. Feeds site.targets.extension.listings.opera.',
-    },
-    {
-      path:        'listings.opera.state',
-      type:        'string',
-      required:    false,
-      description: 'Listing state note (e.g. live, pending review). Display-safe, informational only.',
-    },
-    {
-      path:        'listings.safari.url',
-      type:        'string',
-      required:    false,
-      match:       /^https?:\/\//,
-      description: 'App Store (Safari extension) listing URL. Feeds site.targets.extension.listings.safari.',
-    },
-    {
-      path:        'listings.safari.state',
-      type:        'string',
-      required:    false,
-      description: 'Listing state note (e.g. live, pending review). Display-safe, informational only.',
-    },
-    {
-      path:        'listings.brave.url',
-      type:        'string',
-      required:    false,
-      match:       /^https?:\/\//,
-      description: 'Brave listing URL (Chrome Web Store serves Brave). Feeds site.targets.extension.listings.brave.',
-    },
-    {
-      path:        'listings.brave.state',
-      type:        'string',
-      required:    false,
-      description: 'Listing state note (e.g. live, pending review). Display-safe, informational only.',
-    },
+    ...LISTING_RULES,
   ],
 
   // RESERVED — MAM is parked for a separate overhaul; schema slot only.

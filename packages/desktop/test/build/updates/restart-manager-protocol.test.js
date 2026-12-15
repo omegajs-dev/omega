@@ -21,10 +21,10 @@ describe('restart-manager protocol SSOT (build)', () => {
   }));
 
   test('resolveSharedRoot: default under appData, OMEGA_RM_ROOT override wins', step(() => {
-    const def = protocol.resolveSharedRoot('/x/appData', {});
+    const def = protocol.resolveSharedRoot('/x/appData', { env: {} });
     assert.strictEqual(def, path.join('/x/appData', 'restart-manager'));
 
-    const overridden = protocol.resolveSharedRoot('/x/appData', { OMEGA_RM_ROOT: '/tmp/rm-isolated' });
+    const overridden = protocol.resolveSharedRoot('/x/appData', { env: { OMEGA_RM_ROOT: '/tmp/rm-isolated' } });
     assert.strictEqual(overridden, '/tmp/rm-isolated');
   }));
 
@@ -42,9 +42,9 @@ describe('restart-manager protocol SSOT (build)', () => {
 
     // Windows: the NSIS per-user install location (self-updatable by
     // electron-updater): NOT the shared root.
-    const win = protocol.getInstalledAppPath(root, 'win32', { LOCALAPPDATA: 'C:\\Users\\x\\AppData\\Local' });
+    const win = protocol.getInstalledAppPath(root, 'win32', { env: { LOCALAPPDATA: 'C:\\Users\\x\\AppData\\Local' } });
     assert.strictEqual(win, path.join('C:\\Users\\x\\AppData\\Local', 'Programs', 'Restart Manager', 'Restart Manager.exe'));
-    assert.throws(() => protocol.getInstalledAppPath(root, 'win32', {}));
+    assert.throws(() => protocol.getInstalledAppPath(root, 'win32', { env: {} }));
     assert.throws(() => protocol.getInstalledAppPath(root, 'freebsd'));
   }));
 

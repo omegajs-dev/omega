@@ -1,17 +1,12 @@
 /**
- * Test: POST /payments/refund — refunding a ONE-TIME purchase.
+ * Test: POST /payments/refund, refunding a ONE-TIME purchase.
  *
- * The route was subscription-shaped end to end: it read the caller's
- * `user.subscription` and rejected anybody without a paid one, so a one-time
- * purchase — which never touches the user doc at all — could not be refunded
- * through it. A one-time refund names its subject in the request instead: the
+ * A one-time purchase never touches the user doc, so the request names its subject: the
  * `payments-orders` doc of the purchase.
  *
- * The guards are the point of this suite, so it calls the handler DIRECTLY: each
- * case gets exactly the order doc it is about, without minting a persona per
- * permutation. The one valid order deliberately carries an unknown provider —
- * reaching "Unknown provider" proves the request got PAST every guard without
- * anything external being touched.
+ * The handler is called DIRECTLY, so each case gets exactly the order doc it is about.
+ * The one valid order carries an unknown provider on purpose: reaching "Unknown
+ * provider" proves the request got PAST every guard with nothing external touched.
  */
 const { buildUser, callHandler } = require('../../../lib/_route-harness.js');
 

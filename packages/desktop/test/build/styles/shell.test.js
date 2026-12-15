@@ -46,28 +46,9 @@ describe('omega shell: vendored core mechanics + entry wiring', () => {
     assert.ok(renderer.includes('this.shell = createShell(this);'), `expected ${JSON.stringify(renderer)} to include ${JSON.stringify('this.shell = createShell(this);')}`);
   }));
 
-  // The same function object the renderer calls, and it builds the shell API
-  // off the instance's storage (an inert API when the page carries no shell)
-  test('createShell(omega) returns the shell API off the instance it is handed', step(() => {
-    const { createShell } = require(path.join(PACKAGE_ROOT, 'dist', 'assets', 'js', 'core', 'app-shell.js'));
-    // createShell reads the global document, with no seam to hand it a copy.
-    const savedDocument = globalThis.document;
-    globalThis.document = { querySelector: () => null };
-    try {
-      const shell = createShell({ storage: { get: () => null, set: () => {} } });
-      for (const name of ['isCollapsed', 'isOpen', 'setCollapsed', 'setOpen', 'toggleCollapsed', 'toggleOpen']) {
-        assert.strictEqual(typeof shell[name], 'function');
-      }
-      assert.strictEqual(shell.isCollapsed(), false);
-    } finally {
-      if (savedDocument === undefined) delete globalThis.document;
-      else globalThis.document = savedDocument;
-    }
-  }));
-
   // Renderer code imports vendored core modules by this alias. That it
-  // RESOLVES is proved downstream, in the boot layer (the fixture consumer
-  // imports app-shell through it and the built bundle is asserted there).
+  // RESOLVES, and the API createShell builds off the instance, are proved in the
+  // boot layer, in the fixture's real window (boot/consumer-app-boots.test.js).
   test('renderer bundles declare the vendored core assets alias', step(() => {
     const task = fs.readFileSync(path.join(PACKAGE_ROOT, 'dist', 'gulp', 'tasks', 'bundle.js'), 'utf8');
     assert.ok(task.includes("'__main_assets__'"), `expected ${JSON.stringify(task)} to include ${JSON.stringify("'__main_assets__'")}`);

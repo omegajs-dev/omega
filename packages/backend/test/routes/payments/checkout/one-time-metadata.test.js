@@ -1,20 +1,17 @@
 /**
- * Test: POST /payments/intent — what a one-time checkout stamps on the charge.
+ * Test: POST /payments/intent, what a one-time checkout stamps on the charge.
  *
- * A one-time Checkout Session carries the productId in its OWN metadata, but the
- * charge Stripe creates behind it only inherits `payment_intent_data.metadata` —
- * which carried uid and orderId alone. So the refund of that purchase arrived as
- * a charge that could not say what was bought, at the provider or anywhere the
- * charge is read on its own.
+ * The charge Stripe creates behind a Checkout Session inherits only
+ * `payment_intent_data.metadata`, never the session's OWN metadata. The productId has to
+ * be in both, or a refund arrives as a charge that cannot say what was bought.
  *
- * The SDK is the one thing stubbed: creating a session needs a live Stripe
- * account. The price lookup, the customer resolution and the session params
- * themselves are the real code paths.
+ * Only the SDK is stubbed: creating a session needs a live Stripe account.
  */
 const StripeLib = require('../../../../dist/omega/libraries/payment/providers/stripe.js');
 const stripeIntent = require('../../../../dist/omega/routes/payments/intent/providers/stripe.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { ownOmega, ownContext } = require('../../../lib/_own-omega.js');
 
 const UID = '_test-intent-metadata-uid';
 const ORDER_ID = '1212-3434-5656';
@@ -60,13 +57,6 @@ function sdkCapturing(captured) {
   };
 }
 
-function buildCtx() {
-  return {
-    log: () => {},
-    user: { auth: { email: `${UID}@example.com` } },
-  };
-}
-
 async function createOneTimeIntent() {
   const captured = {};
 
@@ -80,7 +70,7 @@ async function createOneTimeIntent() {
     discount: null,
     confirmationUrl: 'https://example.com/success',
     cancelUrl: 'https://example.com/cancel',
-    ctx: buildCtx(),
+    ctx: ownContext(ownOmega(), {}, { user: { auth: { uid: UID, email: `${UID}@example.com` } } }).ctx,
   }));
 
   return captured.params;

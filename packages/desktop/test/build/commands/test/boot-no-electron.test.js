@@ -5,7 +5,7 @@
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {
-  describe, test, before, writeLinkedTree, verbEnv, runTestVerb, fileBlock, VERB_TIMEOUT,
+  describe, test, before, writeLinkedTree, verbEnv, runTestVerb, fileBlock, VERB_TIMEOUT, VERB_CASE_TIMEOUT,
 } = require('@omega.js/desktop/test');
 
 const PKG = path.join(__dirname, '..', '..', '..', '..');
@@ -50,7 +50,7 @@ describe('boot files on a target with no Electron', () => {
 
   before(async () => {
     run = await runTestVerb(CLI, noElectronTarget(), ['test/boot'], { env: verbEnv({ CI: 'true', NO_COLOR: '1' }), timeout: VERB_TIMEOUT });
-  }, { timeout: VERB_TIMEOUT });
+  }, { timeout: VERB_CASE_TIMEOUT });
 
   // The skip line of <name> in <file>'s block, or undefined.
   const skipLine = (file, name) => fileBlock(run.output, file).split('\n').find((each) => each.trim().startsWith(`⊘ ${name}:`));

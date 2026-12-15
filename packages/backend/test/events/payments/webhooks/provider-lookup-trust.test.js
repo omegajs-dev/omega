@@ -1,29 +1,13 @@
 /**
  * Test: the pipeline trusts the provider's lookup, never the caller's object
  *
- * A webhook body is whatever the caller posted. When the provider lookup failed,
- * `fetchResource()` handed that body back as the resource and the pipeline wrote
- * real subscription state and real conversions from it — unverified data driving
- * the books.
+ * A webhook body is whatever the caller posted, so nothing is ever written off it:
+ * - **not found**: the event is REFUSED and completed, so it is not redelivered forever.
+ * - **unreachable** (a timeout, a 5xx): the event DEFERS, marked failed for the retry
+ *   sweep to re-pend.
  *
- * The provider's own answer is now the only trusted source, and a lookup that
- * cannot be answered splits two ways:
- *
- * - **not found** — the provider affirmatively does not have the resource. The
- *   event is REFUSED and acknowledged (completed, so it is not redelivered
- *   forever), and nothing is written.
- * - **unreachable** — a timeout or a 5xx. The event DEFERS: the doc is marked
- *   failed and the retry sweep re-pends it, which is this pipeline's redelivery.
- *   Still nothing is written off the payload.
- *
- * Stripe is the provider under test because it ships the affirmative not-found
- * signal every provider is classified against (`resource_missing` / 404). The SDK
- * is the ONE thing stubbed — it is the transport boundary, and retrieving a
- * subscription needs a live Stripe account. Everything inward runs for real: the
- * library, the trigger, the transformers, the writes.
- *
- * Plain-node control-flow test (no emulator, no network): the real trigger module
- * runs against the shared in-memory Firestore stand-in (_webhook-harness.js).
+ * The real trigger runs on the emulator (_webhook-harness.js), with only the Stripe SDK
+ * stubbed. Stripe, because it gives an affirmative not-found (`resource_missing` / 404).
  */
 const { runTrigger, subscriptionPayload } = require('../../../lib/_webhook-harness.js');
 const Stripe = require('../../../../dist/omega/libraries/payment/providers/stripe.js');

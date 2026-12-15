@@ -7,7 +7,7 @@
 const path = require('path');
 const fs   = require('fs');
 const assert = require('node:assert/strict');
-const { describe, test, steps, withEnv, stubModule } = require('@omega.js/extension/test');
+const { describe, test, steps, ownEnv, changedEnvNames, stubModule } = require('@omega.js/extension/test');
 const { projectScripts } = require('../../../dist/vendor/devkit/verb-scripts.js');
 
 const SRC          = path.join(__dirname, '..', '..', '..', 'dist');
@@ -35,10 +35,8 @@ function freshCli() {
   return require(CLI_PATH);
 }
 
-// OMEGA_ENVIRONMENT rides the list because it is the ONE environment input and
-// src/build.js WRITES it at load from the lane, so clearing the build-mode flag
-// without it leaves the previous lane's word in the process for the next suite.
-const CLEARED = { OMEGA_ENVIRONMENT: undefined, OMEGA_BUILD_MODE: undefined };
+// An env naming no lane: neither the environment nor the build-mode flag.
+const noLane = () => ownEnv(['OMEGA_ENVIRONMENT', 'OMEGA_BUILD_MODE']);
 
 describe('build verb: the CLI owns the pipeline and its build-mode flag', () => {
   const step = steps();
@@ -77,12 +75,15 @@ describe('build verb: the CLI owns the pipeline and its build-mode flag', () => 
     assert.deepStrictEqual(plan.steps.map((s) => (s.task ? `${s.type}:${s.task}` : s.type)), ['clean', 'gulp:build']);
   }));
 
-  test('runPlan sets the env flag and runs the steps in order', step(async () => {
+  test('runPlan sets the flag on the env it is given, never on process.env, and runs the steps in order', step(async () => {
     const log = [];
-    await withEnv(CLEARED, async () => {
-      await build.runPlan(build.plan({}), {}, recorder(log));
-      assert.strictEqual(process.env.OMEGA_BUILD_MODE, 'true');
-    });
+    const env = noLane();
+    const before = { ...process.env };
+
+    await build.runPlan(build.plan({}), { env }, recorder(log));
+
+    assert.strictEqual(env.OMEGA_BUILD_MODE, 'true');
+    assert.deepStrictEqual(changedEnvNames(before), []);
     assert.deepStrictEqual(log, ['clean', 'gulp:build']);
   }));
 
@@ -90,10 +91,8 @@ describe('build verb: the CLI owns the pipeline and its build-mode flag', () => 
     const lanes = [];
     const runners = { clean: () => {}, gulp: (options, step) => { lanes.push([step.task, ...step.args]); } };
 
-    await withEnv(CLEARED, async () => {
-      await build.runPlan(build.plan({ 'cached-only': true, cachedOnly: true }), {}, runners);
-      await build.runPlan(build.plan({}), {}, runners);
-    });
+    await build.runPlan(build.plan({ 'cached-only': true, cachedOnly: true }), { env: noLane() }, runners);
+    await build.runPlan(build.plan({}), { env: noLane() }, runners);
 
     // The translate task reads the flag off the gulp lane's own command line
     assert.deepStrictEqual(lanes, [['build', '--cached-only'], ['build']]);

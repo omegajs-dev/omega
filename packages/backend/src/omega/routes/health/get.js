@@ -1,4 +1,5 @@
 import path from 'path';
+import { instanceEnv } from '../../libraries/env.js';
 import { readTestMode, applyEnvFromFile } from '../../../test/utils/test-mode-file.js';
 
 /**
@@ -12,29 +13,28 @@ import { readTestMode, applyEnvFromFile } from '../../../test/utils/test-mode-fi
  * has zero exceptions ([#238](https://github.com/Omega-JS-Stack/omega/issues/238)).
  */
 export default async ({ ctx, omega }) => {
+  const env = instanceEnv(omega);
 
-  // Belt-and-suspenders freshness check: re-read the test-mode file before
-  // reporting `testExtendedMode`. fs.watch installed in omega.initialize() usually
-  // catches changes within ~50ms, but this handler hits the disk directly to
-  // guarantee the runner sees the actual current value even if the watcher
-  // missed an event. ~1ms cost on a debug endpoint.
+  // Re-read the test-mode file before reporting `testExtendedMode`: the fs.watch
+  // omega.initialize() installs can miss an event, and the runner must see the
+  // value as it is now.
   try {
     const projectDir = path.dirname(omega.cwd);
     const data = readTestMode(projectDir);
-    applyEnvFromFile(data);
+    applyEnvFromFile(data, { env });
   } catch (e) {
-    // Non-fatal — if the file can't be read, fall through to whatever
-    // process.env already has.
+    // Non-fatal: if the file can't be read, fall through to whatever
+    // the instance's env already has.
   }
 
   const response = {
     status: 'healthy',
     timestamp: new Date().toISOString(),
     environment: ctx.meta?.environment || 'unknown',
-    projectId: omega.config?.cloud?.config?.projectId || process.env.GCLOUD_PROJECT || 'unknown',
+    projectId: omega.config?.cloud?.config?.projectId || env.GCLOUD_PROJECT || 'unknown',
     version: omega.package?.version || 'unknown',
     backendVersion: omega.version || 'unknown',
-    testExtendedMode: !!process.env.TEST_EXTENDED_MODE,
+    testExtendedMode: !!env.TEST_EXTENDED_MODE,
   };
 
   ctx.log('Health check', response);

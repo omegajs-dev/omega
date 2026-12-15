@@ -85,11 +85,9 @@ async function processAuthorize(context) {
     uid: targetUid,
     csrf: csrfToken,
     ts: Date.now(),
-    // Where the callback page lands when this connect comes back
-    // ([#784](https://github.com/Omega-JS-Stack/omega/issues/784)). It rides the
-    // ENCRYPTED state because that is the only thing that survives the trip out
-    // to the provider and back, and the key stays absent when no returnUrl was
-    // passed — the page's own default is what answers then
+    // Where the callback page lands when this connect comes back. It rides the ENCRYPTED
+    // state because only that survives the trip to the provider and back; absent, the
+    // page's own default answers
     ...(data.returnUrl ? { returnUrl: data.returnUrl } : {}),
   };
 

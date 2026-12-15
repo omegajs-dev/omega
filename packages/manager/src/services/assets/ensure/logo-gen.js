@@ -1,15 +1,10 @@
 /**
- * Generate the wordmark and combomark SVGs from the brandmark + brand
- * name + brand.font — text rendered as path outlines via opentype.js, so
- * the output SVGs are self-contained. Generation is missing-only: an
- * existing (possibly hand-tuned) wordmark or combomark is never
+ * Generate the wordmark and combomark SVGs from the brandmark, the brand name and
+ * `brand.font`. Missing-only: an existing, possibly hand-tuned file is never
  * overwritten.
  *
- * `brand.font` names a font file (without extension) resolved from the
- * brand repo's `assets/fonts/` or the system font dirs. No font
- * configured → nothing to generate with, noted and moved past (a brand
- * with hand-made logo files never needs one). Configured but not found →
- * error, the config intent failed.
+ * No `brand.font` is fine, since a brand with hand-made logos never needs one. A
+ * font that is configured but not found is an error: the config intent failed.
  */
 const { join } = require('node:path');
 const chalk = require('chalk').default;

@@ -5,17 +5,18 @@
 require('../../../../dist/vendor/devkit/test/temp-home.js');
 const path    = require('path');
 const fs      = require('fs');
-const os      = require('os');
 const assert = require('node:assert/strict');
-const { describe, test, steps, withEnv } = require('@omega.js/desktop/test');
+const { describe, test, steps, mkTmp, ownEnv } = require('@omega.js/desktop/test');
 const { ENV_FILE } = require('../../../../dist/vendor/devkit/env-file.js');
+const { recordTools, NO_RECORDED_TOOLS } = require('../../../../dist/vendor/devkit/test/recorded-tools.js');
+const { inProject } = require('../../../lib/_in-project.js');
 const { WINDOWS_SIGNING_STRATEGIES, WINDOWS_CLOUD_PROVIDERS } = require('../../../../dist/vendor/config/index.js');
 
 // Helper: stage a consumer dir with config/omega.json5 containing the given
 // platforms.windows.signing.strategy (under targets.desktop in the raw file). Returns the
-// abs path to the temp dir; caller is responsible for chdir'ing into it and cleaning up.
+// abs path to the temp dir; caller is responsible for chdir'ing into it.
 function stageStrategyConfig({ strategy, cloudProvider }) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-sign-'));
+  const tmp = mkTmp('desktop-sign-');
   fs.mkdirSync(path.join(tmp, 'config'), { recursive: true });
   const signing = { strategy };
   if (cloudProvider) signing.cloud = { provider: cloudProvider };
@@ -28,66 +29,59 @@ function stageStrategyConfig({ strategy, cloudProvider }) {
 
 // Helper: stage a brand monorepo with one desktop target, so the seed-mode walk
 // (config/omega.json5 at the root, the target under targets/) sees a real brand.
-// Returns { brandRoot, targetDir }.
+// Returns the target's folder.
 function stageBrand(config) {
-  const brandRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-brand-'));
+  const brandRoot = mkTmp('desktop-brand-');
   const targetDir = path.join(brandRoot, 'targets', 'desktop');
   fs.mkdirSync(path.join(brandRoot, 'config'), { recursive: true });
   fs.mkdirSync(targetDir, { recursive: true });
   fs.writeFileSync(path.join(brandRoot, 'config', 'omega.json5'), JSON.stringify(config));
-  return { brandRoot, targetDir };
+  return targetDir;
+}
+
+/**
+ * Provision the releases repo from a staged brand's desktop target, on an env whose `gh` is a stand-in.
+ * @param {object} config - The brand's config, written to disk
+ * @param {object} [answers] - What that `gh` answers, as `recordTools` takes it
+ * @returns {Promise<{ran: string[], said: string}>} Each `gh` call, and every line logged
+ */
+async function provision(config, answers = {}) {
+  const { env, ran } = recordTools({ gh: answers });
+  const lines = [];
+  const note = (line) => lines.push(line);
+  await inProject(stageBrand(config), ({ provisionReleaseRepos }) => provisionReleaseRepos({ log: note, warn: note, env }), 'commands/lib/deploy-precheck.js', { env });
+  return { ran: ran(), said: lines.join('\n') };
 }
 
 describe('release pipeline: package / release / sign-windows / notarize hook', () => {
   const step = steps();
 
-  test('deploy-precheck: provisions <owner>/<brand.id>-releases PUBLIC through the devkit ensureRepo', step(async () => {
-    const { provisionReleaseRepos } = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands', 'lib', 'deploy-precheck.js'));
-    const calls = [];
-    const lines = [];
+  test('deploy-precheck: provisions <owner>/<brand.id>-releases PUBLIC through the devkit ensureRepo', { skip: NO_RECORDED_TOOLS }, step(async () => {
+    const { ran, said } = await provision({
+      brand: { id: 'acme' },
+      repo: { provider: 'github', owner: 'Acme-Org' },
+      targets: { desktop: { type: 'desktop' } },
+    }, { 'api repos/Acme-Org/acme-releases': { status: 1, stderr: 'gh: Not Found (HTTP 404)' } });
 
-    await provisionReleaseRepos({
-      log: (line) => lines.push(line),
-      warn: (line) => lines.push(line),
-      config: { brand: { id: 'omega-playground' }, repo: { provider: 'github', owner: 'Omega-JS-Stack' }, releases: {} },
-      // The ONE github boundary: `gh` with an argv array, so the
-      // create is readable here exactly as it runs.
-      execFn: (file, args) => {
-        calls.push({ file, args });
-        if (args[0] === 'api') throw new Error('gh api failed: 404 Not Found');
-        return '';
-      },
-    });
-
-    const create = calls.find((call) => call.args[0] === 'repo');
-    assert.strictEqual(create.file, 'gh');
-    assert.deepStrictEqual(create.args.slice(0, 4), ['repo', 'create', 'Omega-JS-Stack/omega-playground-releases', '--public']);
+    const create = ran.find((call) => call.startsWith('gh repo '));
+    assert.ok(create.startsWith('gh repo create Acme-Org/acme-releases --public '), create);
     // A release needs a tag and a tag needs a commit: this is the one repo
     // that is created WITH one.
-    assert.ok(create.args.includes('--add-readme'), `expected ${JSON.stringify(create.args)} to include ${JSON.stringify('--add-readme')}`);
-    const said = lines.join('\n');
-    assert.ok(said.includes('Omega-JS-Stack/omega-playground-releases'), `expected ${JSON.stringify(said)} to include ${JSON.stringify('Omega-JS-Stack/omega-playground-releases')}`);
+    assert.ok(create.endsWith(' --add-readme'), create);
+    assert.ok(said.includes('created Acme-Org/acme-releases'), said);
   }));
 
   test('deploy-precheck: a config that names no owner warns and creates nothing', step(async () => {
-    const { provisionReleaseRepos } = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands', 'lib', 'deploy-precheck.js'));
-    const lines = [];
+    const { ran, said } = await provision({ brand: { id: 'acme' }, targets: { desktop: { type: 'desktop' } } });
 
-    await provisionReleaseRepos({
-      log: (line) => lines.push(line),
-      warn: (line) => lines.push(line),
-      config: { brand: { id: 'acme' }, releases: {} },
-      execFn: () => { throw new Error('gh must not run'); },
-    });
-
-    const said = lines.join('\n');
+    assert.deepStrictEqual(ran, []);
     assert.ok(said.includes('repo.owner'), `expected ${JSON.stringify(said)} to include ${JSON.stringify('repo.owner')}`);
     assert.ok(said.includes('Set repo.owner and brand.id in config/omega.json5: the releases repo is <brand.id>-releases under that owner.'), `expected ${JSON.stringify(said)} to include ${JSON.stringify('Set repo.owner and brand.id in config/omega.json5: the releases repo is <brand.id>-releases under that owner.')}`);
   }));
 
   test('finalize-release: --publish flips the release in the config\'s releases repo', step(async () => {
     const finalizeRelease = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands', 'finalize-release.js'));
-    const { brandRoot, targetDir } = stageBrand({
+    const targetDir = stageBrand({
       brand: { id: 'acme' },
       repo: { provider: 'github', owner: 'Acme-Org' },
       targets: { desktop: { type: 'desktop', releases: {} } },
@@ -115,10 +109,9 @@ describe('release pipeline: package / release / sign-windows / notarize hook', (
     const cwd = process.cwd();
     process.chdir(targetDir);
     try {
-      await withEnv({ GH_TOKEN: 'ghp_test_fake_token_for_unit_test' }, () => finalizeRelease({ publish: true, octokit }));
+      await finalizeRelease({ publish: true, octokit, env: ownEnv({ GH_TOKEN: 'ghp_test_fake_token_for_unit_test' }) });
     } finally {
       process.chdir(cwd);
-      fs.rmSync(brandRoot, { recursive: true, force: true });
     }
 
     // v<version> in the brand's ONE releases repo: the same address the build
@@ -158,22 +151,18 @@ describe('release pipeline: package / release / sign-windows / notarize hook', (
     // world runs it in a fresh node whose environment is that world alone.
     const script = `require(${JSON.stringify(signWindowsPath)})({ smoke: true }).then(() => null, (error) => error.message)
           .then((threw) => process.stdout.write('\\nSMOKE_RESULT' + JSON.stringify({ threw })));`;
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-runner-home-'));
+    const home = mkTmp('desktop-runner-home-');
 
-    try {
-      for (const [world, values] of Object.entries(worlds)) {
-        const env = { ...process.env, ...values, OMEGA_RUNNER_HOME: home };
-        for (const key of Object.keys(signing)) if (!(key in values)) delete env[key];
-        const stdout = await new Promise((resolve, reject) => {
-          execFile(process.execPath, ['-e', script], { env }, (error, out) => (error ? reject(error) : resolve(out)));
-        });
-        const { threw } = JSON.parse(stdout.split('\nSMOKE_RESULT').pop());
-        assert.ok(threw.includes('Windows-only'), `${world} set`);
-        assert.doesNotMatch(threw, /WIN_EV_TOKEN_PATH|WIN_CSC_KEY_PASSWORD|SIGNTOOL_PATH/, `${world} set`);
-        assert.strictEqual(fs.existsSync(path.join(home, ENV_FILE)), false, `${world} set: a runner settings file`);
-      }
-    } finally {
-      fs.rmSync(home, { recursive: true, force: true });
+    for (const [world, values] of Object.entries(worlds)) {
+      const env = { ...process.env, ...values, OMEGA_RUNNER_HOME: home };
+      for (const key of Object.keys(signing)) if (!(key in values)) delete env[key];
+      const stdout = await new Promise((resolve, reject) => {
+        execFile(process.execPath, ['-e', script], { env }, (error, out) => (error ? reject(error) : resolve(out)));
+      });
+      const { threw } = JSON.parse(stdout.split('\nSMOKE_RESULT').pop());
+      assert.ok(threw.includes('Windows-only'), `${world} set`);
+      assert.doesNotMatch(threw, /WIN_EV_TOKEN_PATH|WIN_CSC_KEY_PASSWORD|SIGNTOOL_PATH/, `${world} set`);
+      assert.strictEqual(fs.existsSync(path.join(home, ENV_FILE)), false, `${world} set: a runner settings file`);
     }
   }));
 
@@ -222,7 +211,6 @@ describe('release pipeline: package / release / sign-windows / notarize hook', (
       assert.ok(threw.message.includes(supported), `expected ${JSON.stringify(threw.message)} to include ${JSON.stringify(supported)}`);
     } finally {
       process.chdir(origCwd);
-      fs.rmSync(tmp, { recursive: true, force: true });
     }
   }));
 
@@ -249,7 +237,6 @@ describe('release pipeline: package / release / sign-windows / notarize hook', (
       assert.ok(!threw.message.includes('sign-providers'), `expected ${JSON.stringify(threw.message)} not to include ${JSON.stringify('sign-providers')}`);
     } finally {
       process.chdir(origCwd);
-      fs.rmSync(tmp, { recursive: true, force: true });
     }
   }));
 
@@ -273,7 +260,6 @@ describe('release pipeline: package / release / sign-windows / notarize hook', (
       assert.match(threw.message, /no provider set/);
     } finally {
       process.chdir(origCwd);
-      fs.rmSync(tmp, { recursive: true, force: true });
     }
   }));
 
@@ -299,7 +285,6 @@ describe('release pipeline: package / release / sign-windows / notarize hook', (
       assert.ok(threw.message.includes(supported), `expected ${JSON.stringify(threw.message)} to include ${JSON.stringify(supported)}`);
     } finally {
       process.chdir(origCwd);
-      fs.rmSync(tmp, { recursive: true, force: true });
     }
   }));
 
@@ -332,12 +317,10 @@ describe('release pipeline: package / release / sign-windows / notarize hook', (
   // framework ships, so credentials it cannot find stop the build.
   test('notarize hook: THROWS when the API key env vars are missing', step(async () => {
     const notarize = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'hooks', 'notarize.js'));
-    await withEnv(['APPLE_API_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER'], async () => {
-      await assert.rejects(async () => notarize({
-        electronPlatformName: 'darwin',
-        appOutDir: '/tmp',
-        packager: { appInfo: { productFilename: 'test' } },
-      }), { message: /APPLE_API_KEY, APPLE_API_KEY_ID and APPLE_API_ISSUER are required/ });
-    });
+    await assert.rejects(async () => notarize({
+      electronPlatformName: 'darwin',
+      appOutDir: '/tmp',
+      packager: { appInfo: { productFilename: 'test' } },
+    }, { env: ownEnv(['APPLE_API_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER']) }), { message: /APPLE_API_KEY, APPLE_API_KEY_ID and APPLE_API_ISSUER are required/ });
   }));
 });

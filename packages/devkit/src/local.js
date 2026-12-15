@@ -1,24 +1,12 @@
 /**
- * Local-development linking for the OMEGA monorepo (master plan §8).
+ * Local-development linking for the OMEGA monorepo: the single home for every
+ * "work against the local framework source" mechanic, in four parts.
+ * - finding: the monorepo, a project's install root, its targets and their packages
+ * - linking: linkLocalPackages() and its inverse, restoreRegistrySpecs()
+ * - watching: the monorepo's src→dist watch, its lock and vendor propagation
+ * - freshness: ensureFreshLocalDist() / freshnessBoot(), the dist check at CLI boot
  *
- * The single home for every "work against the local framework source" mechanic:
- * - resolveMonorepoRoot()  — find the Omega monorepo on this machine
- * - findInstallRoot(): walk up from a cwd to the folder a project installs from
- * - discoverTargets()      — list the brand's target directories
- * - frameworkPackagesOf()  — which @omega.js packages a target depends on
- * - linkLocalPackages()    — file:-install those from the monorepo (idempotent)
- * - startMonorepoWatch()   — spawn the monorepo's src→dist watch (`npm start`)
- * - acquireWatchLock() / releaseWatchLock() — single-instance guard for the watch
- * - startVendorPropagation() — re-prepare dist-building frameworks when a
- *   vendored shared package (the vendor tool's VENDORABLE_PACKAGES) changes
- * - ensureFreshLocalDist() / freshnessBoot() — check a locally-linked
- *   framework's dist (and its @omega.js/* runtime deps') at CLI boot: a link
- *   into the monorepo is read-only and stops the boot loudly, any other local
- *   checkout is rebuilt and the invocation re-execs once
- *
- * Consumers: `omega dev --local` (@omega.js/web), @omega.js/manager's
- * brand-root `omega i local` / `omega i live` (src/commands/install.js), and the
- * monorepo's own scripts/watch-all.js (lock helpers + vendor propagation).
+ * Contract: docs/shared/local-dev.md.
  */
 
 // Libraries
@@ -52,18 +40,18 @@ const WATCH_LOG_HEADER = /^# omega log — \S+ — pid=(\d+)$/;
 const WATCH_LOG_POLL_MS = 200;
 
 /**
- * Resolve the Omega monorepo root on this machine.
- *
- * Order: OMEGA_MONOREPO env override → self-location (walk up from this file's
- * REAL path — covers the workspace copy at <root>/packages/devkit/src, copies
- * vendored into a linked framework's dist/vendor/devkit, and consumers living
- * inside the monorepo; a registry install outside it finds no root and falls
- * through) → the conventional clone location.
+ * Resolve the Omega monorepo root on this machine. Order: OMEGA_MONOREPO env override →
+ * self-location (walk up from this file's REAL path: covers the workspace copy at
+ * <root>/packages/devkit/src, copies vendored into a linked framework's dist/vendor/devkit,
+ * and consumers living inside the monorepo; a registry install outside it finds no root
+ * and falls through) → the conventional clone location.
+ * @param {object} [options]
+ * @param {object} [options.env] - The environment holding the override (default: process.env).
  * @returns {string} Absolute monorepo root path.
  * @throws {Error} When no candidate is a valid monorepo root.
  */
-function resolveMonorepoRoot() {
-  const fromEnv = process.env.OMEGA_MONOREPO;
+function resolveMonorepoRoot({ env = process.env } = {}) {
+  const fromEnv = env.OMEGA_MONOREPO;
   if (fromEnv) {
     if (!isMonorepoRoot(fromEnv)) {
       throw new Error(`OMEGA_MONOREPO is set but is not the Omega monorepo root: ${fromEnv}`);
@@ -235,18 +223,18 @@ function relativeSpecPath(fromDir, target) {
 }
 
 /**
- * Regenerate the install root's OWN lockfile after a flip (#938): inside the
+ * Regenerate the install root's OWN lockfile after a flip: inside the
  * omega monorepo the tree install climbs to the monorepo root and writes that
  * lockfile, so the brand's would stay stale. Loaded here rather than at the top:
  * this module runs at every CLI boot (freshnessBoot), and the lockfile read
  * pulls in @omega.js/config, which the boot has no use for.
  * @param {string} installRoot - The brand root (or standalone target).
- * @param {object} [logger] - Logger with log (silent when omitted).
+ * @param {object} options - `logger` (`log`, silent when omitted), and `env`, what npm runs in.
  * @returns {Promise<void>}
  */
-function regenerateBrandLockfile(installRoot, logger) {
+function regenerateBrandLockfile(installRoot, { logger, env }) {
   const { regenerateLockfile } = require('./lockfile.js');
-  return regenerateLockfile({ root: installRoot, log: logger ? (line) => logger.log(line) : undefined });
+  return regenerateLockfile({ root: installRoot, log: logger ? (line) => logger.log(line) : undefined, env });
 }
 
 /**
@@ -299,31 +287,19 @@ function brandLockfileStale(installRoot) {
 }
 
 /**
- * file:-install a brand's @omega.js dependencies from the local monorepo.
- *
- * Tree-wide by construction: npm resolves the WHOLE workspace tree on any
- * install anchored in a brand monorepo, so linking one target while a SIBLING
- * target still carries an unpublished registry spec (`@omega.js/backend: *`)
- * 404s before anything links (the cp194 wizard-rehearsal catch — only
- * reachable in a brand OUTSIDE the omega monorepo, the real consumer
- * topology). Every target's @omega.js specs are therefore flipped to file:
- * first (dev/prod placement preserved — the entry is edited in place), then
- * ONE `npm install` materializes the links for the whole tree. Standalone
- * targets degenerate to themselves.
- *
- * Idempotent: dependencies already resolving to the monorepo copy AND
- * already declaring its file: spec are skipped, and when nothing needs
- * linking no install runs. An install is followed by the brand's OWN
- * lockfile regeneration (#938).
- * @param {object} options
+ * file:-install a brand's @omega.js dependencies from the local monorepo, idempotent.
+ * Tree-wide: npm resolves the WHOLE workspace tree on any install, so a SIBLING
+ * target's unpublished registry spec would 404 before anything links. Every spec
+ * flips first, then ONE install runs, then the brand's OWN lockfile regenerates.
+ * @param {object} options - Beside the keys below, `logger` (log/warn, silent when omitted).
  * @param {string} options.dir - Target directory to link from (any target in the brand).
  * @param {string} options.monorepoRoot - Monorepo root path.
- * @param {object} [options.logger] - Logger with log/warn (silent when omitted).
  * @param {boolean} [options.dryRun] - Plan only, write and install nothing.
+ * @param {object} [options.env] - The environment npm runs in and is found on (default: process.env).
  * @returns {Promise<Array<{name: string, dir: string, target: string, action: 'link'|'skip'|'missing'}>>}
  */
 async function linkLocalPackages(options) {
-  const { dir, monorepoRoot, logger, dryRun } = options;
+  const { dir, monorepoRoot, logger, dryRun, env = process.env } = options;
   const actions = [];
 
   const installRoot = findInstallRoot(dir);
@@ -378,7 +354,7 @@ async function linkLocalPackages(options) {
 
   if (installNeeded && !dryRun) {
     try {
-      await safeInstall('npm install', { log: true, config: { cwd: installRoot } });
+      await safeInstall('npm install', { log: true, config: { cwd: installRoot }, env });
     } catch (error) {
       for (const [manifestPath, contents] of manifestBackups) {
         fs.writeFileSync(manifestPath, contents);
@@ -390,37 +366,24 @@ async function linkLocalPackages(options) {
     // Outside the rollback: the install succeeded, so the manifests and the
     // tree already agree, and restoring the manifests now would split them.
     // A failed regeneration puts the lock back itself and throws as what it is.
-    await regenerateBrandLockfile(installRoot, logger);
+    await regenerateBrandLockfile(installRoot, { logger, env });
   }
 
   return actions;
 }
 
 /**
- * Flip a brand tree's @omega.js `file:` specs back to registry specs — the
- * publish-day inverse of linkLocalPackages(). Every file:-spec'd entry in
- * every target manifest becomes the EXACT `<version>` of the CURRENTLY LINKED
- * copy (read from the file: target's own package.json — no monorepo lookup, no
- * registry call, so it works on any machine), then ONE `npm install`
- * re-resolves the tree from the registry. Exact, never a caret (#794): the
- * @omega.js family ships lockstep, so a caret here would let one target float
- * ahead of its siblings on the next release and put two copies of
- * @omega.js/client in one brand. An explicit `range` still wins verbatim — the
- * caller owns that string. Idempotent: registry-spec'd entries are untouched;
- * nothing to flip → no install. Same transactional manifest restore as the
- * linker when the install fails. Either way the brand's OWN lockfile ends up
- * agreeing with the manifests (#938): pruned before the install and
- * regenerated after it, and regenerated alone when nothing flipped but the lock
- * still disagrees. Every run but a dryRun ends on assertRegistryTree() (#862).
- * @param {object} options
+ * The inverse of linkLocalPackages(): flip a brand tree's @omega.js `file:` specs
+ * to the EXACT version of the linked copy, then ONE `npm install`. Never a caret:
+ * the family ships lockstep, and one target floating ahead would put two copies of
+ * @omega.js/client in one brand. A failed install restores the manifests.
+ * @param {object} options - `logger`, `dryRun` and `env`, as linkLocalPackages takes them, and:
  * @param {string} options.dir - Any directory inside the brand.
- * @param {object} [options.logger] - Logger with log/warn (silent when omitted).
- * @param {boolean} [options.dryRun] - Plan only, write and install nothing.
  * @param {string} [options.range] - Explicit spec for every flipped entry, used verbatim (e.g. '0.1.0').
  * @returns {Promise<Array<{name: string, dir: string, spec: string, action: 'flip'|'skip'|'unresolvable'}>>}
  */
 async function restoreRegistrySpecs(options) {
-  const { dir, logger, dryRun, range } = options;
+  const { dir, logger, dryRun, range, env = process.env } = options;
   const actions = [];
 
   const installRoot = findInstallRoot(dir);
@@ -477,7 +440,7 @@ async function restoreRegistrySpecs(options) {
       // satisfies the flipped spec, in the lock and in node_modules' hidden lock.
       pruneBrandLockfile(installRoot, logger);
       fs.rmSync(path.join(installRoot, 'node_modules', '.package-lock.json'), { force: true });
-      await safeInstall('npm install', { log: true, config: { cwd: installRoot } });
+      await safeInstall('npm install', { log: true, config: { cwd: installRoot }, env });
     } catch (error) {
       for (const [manifestPath, contents] of manifestBackups) {
         fs.writeFileSync(manifestPath, contents);
@@ -489,12 +452,12 @@ async function restoreRegistrySpecs(options) {
 
     // Outside the rollback, as in linkLocalPackages: the flipped manifests and
     // the installed tree agree, so only the lock is left to heal.
-    await regenerateBrandLockfile(installRoot, logger);
+    await regenerateBrandLockfile(installRoot, { logger, env });
   } else if (brandLockfileStale(installRoot)) {
     // Nothing to flip, but the lock still disagrees (the specs were flipped
     // before the lock was ever regenerated): this verb is the fix the deploy's
     // lockfile gate names, so it heals the lock here too (#938).
-    await regenerateBrandLockfile(installRoot, logger);
+    await regenerateBrandLockfile(installRoot, { logger, env });
   }
 
   // Every run, not only after an install: a brand already on registry specs
@@ -622,13 +585,10 @@ const WATCH_READY_TIMEOUT_MS = 120000;
  * Readiness tracker for the monorepo watch's initial prepare, fed the watch's
  * own stdout lines.
  *
- * The watch announces its roster (`Watching N packages (src→dist): ...`) and
- * every package prints `'prepare-package': Ready for changes!` behind its
- * `[name]` prefix once its first src→dist pass has landed — so "every dist is
- * written" is exactly "N distinct prefixes have reported"
- * ([#670](https://github.com/Omega-JS-Stack/omega/issues/670)). A package
- * repeats that line on every later rebuild, so DISTINCT prefixes are counted:
- * one chatty package can never stand in for one still preparing.
+ * The watch announces its roster of N packages, and each prints a ready line
+ * behind its `[name]` prefix once its first pass has landed. It repeats that line
+ * on every later rebuild, so DISTINCT prefixes are counted: one chatty package can
+ * never stand in for one still preparing.
  * @returns {{push: function, isReady: function, pending: function}} push(line)
  *   consumes one stdout line; pending() names the roster entries yet to report.
  */
@@ -665,24 +625,11 @@ function createWatchReadyTracker() {
 }
 
 /**
- * Readiness for a watch this process did NOT start
- * ([#622](https://github.com/Omega-JS-Stack/omega/issues/622)).
- *
- * A boot that reuses a running watch has no child stdout to read, and skipping
- * the gate is what let a leg require a framework dist mid-purge: the watch may
- * be seconds old with its initial prepare still landing, or a vendor
- * propagation pass may be re-preparing every framework right now. Both are
- * readable from OUTSIDE the watch — its tee'd log (`.temp/logs/watch-all.log`)
- * fed through the same tracker the fresh branch uses, plus the propagation
- * marker — so the wait costs a long-idle watch nothing (every package has
- * already printed its ready line) and holds a boot only while something is
- * genuinely in flight.
- *
- * The log is only believed when its header pid IS the lock owner's: watch-all
- * truncates the file at launch, so a header naming anyone else is a log this
- * watch never wrote and there is nothing to gate on. Same three outcomes as the
- * fresh branch, and it never rejects: 'ready', 'exit' (the watch died while we
- * waited — nothing is coming) or 'timeout' after WATCH_READY_TIMEOUT_MS.
+ * Readiness for a watch this process did NOT start: its first prepare, or a vendor
+ * propagation pass, may be purging a dist right now. With no child stdout to read,
+ * both are read from outside: its tee'd log and the propagation marker. The log is
+ * believed only when its header pid IS the lock owner's. Never rejects: 'exit' is
+ * a watch that died while we waited, 'timeout' is WATCH_READY_TIMEOUT_MS.
  * @param {object} options
  * @param {string} options.monorepoRoot - Monorepo root path.
  * @param {number} options.pid - The running watch's pid (the lock owner).
@@ -762,12 +709,10 @@ function awaitRunningWatchReady(options) {
     // out from under it.
     const poll = setInterval(() => {
       drain();
-      // Checked BEFORE the verdict: a relaunched log clears the header, and
-      // until the new one names a pid there is nothing to judge (truncate and
-      // header write are two steps). Once it names a pid that is NOT the one
-      // this boot waits on, every line in the file belongs to a different
-      // watch — unreadable state, so the gate settles the way it does for a
-      // watch that died, rather than settling 'ready' off another's lines.
+      // Checked BEFORE the verdict: once the header names another pid, every line
+      // belongs to a different watch, so the gate settles as for a watch that died,
+      // never 'ready' off another's lines. No pid yet is nothing to judge: a
+      // relaunch truncates the log and writes its header in two steps.
       if (headerPid !== null && headerPid !== pid) {
         watchLogger.warn(`Watch (pid ${pid}) no longer owns its log (now written by pid ${headerPid}) — continuing anyway`);
         finish('exit');
@@ -809,14 +754,14 @@ function awaitRunningWatchReady(options) {
  * and `ready`, for a caller that loads them, is that pass's end: 'ready' once every package reported,
  * 'exit' for a watch that ended first, 'timeout' after WATCH_READY_TIMEOUT_MS, the stragglers named.
  * It never rejects, and a watch found running answers the same three from its log.
- * @param {object} options
- * @param {string} options.monorepoRoot - Monorepo root path.
+ * @param {object} options - `monorepoRoot`, its path, beside:
  * @param {object} [options.logger] - Logger with log (silent when omitted).
  * @param {object} [options.stop] - The command's hearStop.
+ * @param {object} [options.env] - The environment npm runs in and is found on (default: process.env).
  * @returns {{alreadyRunning: boolean, pid: number|null, child: object|null, ready: Promise<'ready'|'exit'|'timeout'>}}
  */
 function startMonorepoWatch(options) {
-  const { monorepoRoot, logger, stop } = options;
+  const { monorepoRoot, logger, stop, env = process.env } = options;
 
   const livePid = readLiveWatchPid(monorepoRoot);
   if (livePid) {
@@ -824,7 +769,7 @@ function startMonorepoWatch(options) {
     return { alreadyRunning: true, pid: livePid, child: null, ready: awaitRunningWatchReady({ monorepoRoot, pid: livePid, logger }) };
   }
 
-  const { child, closed } = startProgram('npm', ['start'], { cwd: monorepoRoot, stdio: ['ignore', 'pipe', 'pipe'], ownGroup: true, stop });
+  const { child, closed } = startProgram('npm', ['start'], { cwd: monorepoRoot, stdio: ['ignore', 'pipe', 'pipe'], ownGroup: true, stop, env });
   // Forwarded child output keeps its OWN identity — these lines come from the
   // monorepo watch, not from whatever command spawned it, so they stamp
   // `[@omega.js/<host>:watch]` instead of borrowing the caller's logger (#12).
@@ -890,35 +835,15 @@ function startMonorepoWatch(options) {
 }
 
 /**
- * Propagate vendored shared-package edits to the frameworks that embed them:
- * watch each vendorable package's src/ and re-run `npm run prepare` in the
- * dependents that actually vendor a changed package. A framework's own
- * prepare:watch only sees its OWN src, while the devkit/config/account copies
- * inside its dist/vendor/* refresh only on a full prepare — without this, a
- * shared-package edit strands every dist-running framework on stale vendored
- * code until a manual rebuild.
- *
- * Each pass is SCOPED (a dependent whose dist/vendor lacks every changed
- * package is skipped; a dependent with no vendor tree yet always runs — first
- * build) and CONCURRENT (independent prepares, no ordering contract). Edits
- * inside the debounce window fold into one pass; edits landing mid-pass queue
- * exactly one follow-up pass. A dependent's prepare failing is logged and
- * never stops the rest of the pass.
- *
- * A running pass holds `.omega/vendor-propagation.lock` (pid inside) for its
- * whole life, so a brand booting on these dists can wait it out instead of
- * requiring a framework mid-purge
- * ([#622](https://github.com/Omega-JS-Stack/omega/issues/622)).
- * @param {object} options
+ * Re-run `npm run prepare` in the dependents that vendor a changed shared package:
+ * their own prepare:watch sees only their OWN src, so a shared edit would strand
+ * them on stale vendored code. A failed prepare is logged and stops nothing.
+ * @param {object} options - `log` (silent when omitted) and `debounceMs`, the quiet window before a pass (default 400).
  * @param {string} options.packagesDir - The monorepo's packages/ directory.
  * @param {string[]} options.packages - Vendorable package dir names to watch (missing src/ dirs are skipped).
  * @param {Array<{name: string, dir: string}>} options.dependents - Packages eligible for re-prepare.
  * @param {function} [options.runPrepare] - (dependent) => Promise; defaults to spawning `npm run prepare` in dependent.dir.
- * @param {function} [options.log] - Line logger (silent when omitted).
- * @param {number} [options.debounceMs] - Quiet window before a pass (default 400).
- * @returns {{watched: string[], poke: function, close: function}} poke(name)
- *   injects a change event without the fs (test seam — the fs watchers call
- *   the same path).
+ * @returns {{watched: string[], poke: function, close: function}} poke(name) injects a change without the fs (test seam).
  */
 function startVendorPropagation(options) {
   const { packagesDir, packages, dependents, log = () => {}, debounceMs = 400 } = options;
@@ -963,12 +888,10 @@ function startVendorPropagation(options) {
   const pass = async () => {
     try {
       running = true;
-      // A pass DELETES each dependent's dist before recopying it, so a target
-      // booting into one requires a half-purged framework (#622). The marker
-      // says "a purge is in flight" to anything that gates on it (a brand
-      // boot's readiness wait) — pid-stamped, so a watch killed mid-pass
-      // leaves nothing a later boot honors. Held INSIDE the try so the finally
-      // owns the whole lifecycle: no throw can leave the flag or the marker up.
+      // A pass DELETES each dependent's dist before recopying it: the marker tells
+      // a booting brand to wait, and its pid means a watch killed mid-pass leaves
+      // nothing a later boot honors. Held INSIDE the try, so no throw can leave the
+      // flag or the marker up.
       holdMarker();
       do {
         pending = false;
@@ -1061,20 +984,16 @@ const FRESHNESS_VENDORABLES = ['devkit', 'config', 'account', 'template-kit', 'a
 // Directory names the freshness scan never descends into.
 const FRESHNESS_SKIP_DIRS = new Set(['node_modules', '.temp', 'dist']);
 
-// Dist paths prepare legitimately generates with no src counterpart, so their
-// presence is never "a src file was deleted": the vendor hook's module copies
-// (dist/vendor/**). Nothing else — vendor-docs writes to the package ROOT
-// docs/ and prepare-package rewrites the ROOT package.json, so a dist/docs or
-// dist/package.json IS a leftover. A host's declared `omega.vendorAssets`
-// destinations join the set per package (see allowedDistExtras) — that is how
-// desktop/extension end up with a dist/assets tree the web package owns.
+// Dist paths prepare generates with no src counterpart, so their presence is never
+// "a src file was deleted": the vendor hook's copies (dist/vendor/**) and nothing
+// else, so a dist/docs or dist/package.json IS a leftover. A host's declared
+// `omega.vendorAssets` destinations join per package (see allowedDistExtras).
 const DIST_EXTRAS = ['vendor'];
 
-// The one dist subtree the orphan scan skips entirely: a package's self-tests
-// SEED runtime state into dist/test/fixtures/ (backend writes its fixture
-// project's firestore.rules and service-account.json there). Nothing in it can
-// shadow a consumer require, and the exemption survives a crashed run where a
-// teardown would not (#352). Files there WITH a src counterpart still age.
+// The one dist subtree the orphan scan skips entirely: a package's self-tests SEED
+// runtime state into it (backend's fixture project). Nothing in it can shadow a
+// consumer require, and the exemption survives a crashed run where a teardown would
+// not. Files there WITH a src counterpart still age.
 const DIST_FIXTURE_STATE = 'test/fixtures/';
 
 // The per-package heal mutex (mkdir-as-mutex, owner pid inside) — .omega/ is
@@ -1216,18 +1135,9 @@ function allowedDistExtras(pkg) {
 }
 
 /**
- * Per-file staleness evidence for a locally-linked package's dist.
- *
- * A whole-tree newest-mtime compare is not enough: prepare's after-hook writes
- * into dist too (vendored modules, declared assets), so ANY dist write
- * after a src edit made the tree read "fresh" while individual dist files were
- * stale or missing outright (the 2026-08-05 incident). Evidence instead: every
- * src file must exist at its mapped dist path with an mtime at least as new, no
- * dist file may lack a src counterpart (a deleted source) unless prepare
- * generates it, and — inside the monorepo — each embedded dist/vendor/<name>
- * copy must be newer than that private package's src, and each declared
- * `omega.vendorAssets` destination newer than the sibling package's source it
- * was copied from (both kinds of copy only refresh on a full prepare).
+ * Per-file staleness evidence for a locally-linked package's dist. Never a
+ * whole-tree newest-mtime compare: prepare's after-hook writes into dist too, so one
+ * such write would read "fresh" over stale files.
  * @param {object} options
  * @param {string} options.srcDir - The package's src directory.
  * @param {string} options.distDir - The package's dist directory.
@@ -1272,13 +1182,10 @@ function distStaleReason(options) {
       }
     }
 
-    // The declared assets the orphan scan above exempts: that exemption stopped
-    // the false "deleted source" hits, but it left the destinations with NO
-    // freshness question at all, so an edit to web's core/ or themes/ never made
-    // desktop/extension stale and a watcher-down boot served the old copy
-    // (#199). The source is a monorepo sibling package (the vendor hook copies
-    // it verbatim, no build step), so the inMonorepo guard skips the loop on a
-    // published install — where there is no sibling to compare against.
+    // The declared assets the orphan scan above exempts need their own freshness
+    // question, or an edit to web's core/ or themes/ would never make desktop or
+    // extension stale. Only in the monorepo: a published install has no sibling
+    // package to compare against.
     for (const entry of (pkg && pkg.omega && pkg.omega.vendorAssets) || []) {
       if (!entry || !entry.package || !entry.from || !entry.to) {
         continue; // Malformed — the vendor hook is the one that fails on it
@@ -1571,17 +1478,11 @@ function healFailedMessage(result) {
 }
 
 /**
- * Leave the #350 prepare gate wired on a package this process just prepared
- * ([#870](https://github.com/Omega-JS-Stack/omega/issues/870)). prepare-package
- * rewrites `scripts.prepare` to its own UNGUARDED string on the way through, and
- * a heal that left it there hands a consumer install the door back. The prepare
- * script restores it in a `finally`, so this is the net for the case a finally
- * cannot reach: a prepare killed outright, or one that never ran the gate at all.
- * The guard is loaded from the devkit BESIDE the prepared package, the same hop
- * the gated script's own relative require makes, and its path is built at runtime
- * rather than written as a literal specifier, because devkit's vendored copies
- * carry `src/` only and a relative require of `tools/` would send the vendor walk
- * outside the module root.
+ * Leave the prepare gate wired on a package this process just prepared:
+ * prepare-package rewrites `scripts.prepare` to its own UNGUARDED string, and the
+ * prepare script's `finally` cannot restore it when the prepare is killed outright.
+ * The guard's path is built at runtime, never a literal specifier: devkit's vendored
+ * copies carry `src/` only, so a require of `tools/` would break the vendor walk.
  * @param {object} options
  * @param {string} options.monorepoRoot - The monorepo containing the package.
  * @param {string} options.packageDir - The package that was prepared.
@@ -1604,20 +1505,20 @@ function keepPrepareGuarded(options) {
  * ('stale-linked', after a short grace for a copy in flight), and with the watch down a rebuild
  * that fails is 'heal-failed': nothing else will land one. A plain checkout's is 'rebuild-failed',
  * and the boot goes on. A stop during the rebuild throws stopError's.
- * @param {{packageName: string, fromDir?: string}} options - The package, and where to resolve it from (the cwd).
+ * @param {{packageName: string, fromDir?: string, env?: object}} options - The package, where to resolve it
+ *   from (the cwd), and the environment its switches are read from and a rebuild runs in (process.env).
  * @returns {Promise<{status: 'skipped'|'reexec-guard'|'registry'|'not-buildable'|'fresh'|'rebuilt'|'stale-linked'|'rebuild-failed'|'heal-failed', by?: 'self'|'watch'|'peer', packageName: string, dir?: string, reason?: string, failure?: string, monorepoRoot?: string}>}
- *   Every HEALED outcome is 'rebuilt' — `by` only says who built it — because
- *   whoever built it, this process booted from the pre-heal dist and must
- *   re-exec.
+ *   Every HEALED outcome is 'rebuilt', whoever `by` says built it: this process booted from the
+ *   pre-heal dist and must re-exec.
  */
 async function ensureFreshLocalDist(options) {
-  const { packageName, fromDir = process.cwd() } = options;
+  const { packageName, fromDir = process.cwd(), env = process.env } = options;
 
   // Env seams: test/CI hatch, and the loop guard freshnessBoot sets on re-exec
-  if (process.env.OMEGA_SKIP_FRESHNESS) {
+  if (env.OMEGA_SKIP_FRESHNESS) {
     return { status: 'skipped', packageName };
   }
-  if (process.env.OMEGA_FRESH_REEXEC) {
+  if (env.OMEGA_FRESH_REEXEC) {
     return { status: 'reexec-guard', packageName };
   }
 
@@ -1686,7 +1587,7 @@ async function ensureFreshLocalDist(options) {
     console.error(`omega: local ${packageName} dist is stale (${reason}) — rebuilding…`);
     // The rebuild's output goes to stderr, so a `--reporter=json` stdout stays one document.
     const { code, stopped } = await startProgram('npm', ['run', 'prepare'], {
-      cwd: realDir,
+      cwd: realDir, env,
       stdio: ['inherit', 2, 'inherit'],
       shell: process.platform === 'win32',
     }).closed.catch((error) => ({ code: error.message, stopped: null }));
@@ -1726,19 +1627,10 @@ async function ensureFreshLocalDist(options) {
 
 /**
  * The ordered list of packages ONE boot checks: the CLI host plus every
- * `@omega.js/*` RUNTIME dependency reachable from it through local checkouts.
- *
- * The host alone is not enough: web's bundle carries `@omega.js/client`'s dist
- * verbatim, so a boot that heals web and stops there still serves the browser a
- * stale client (#198). devDependencies are never walked — nothing a consumer
- * RUNS comes from them. A dep that resolves into node_modules (registry
- * install) or nowhere stays on the list — ensureFreshLocalDist classifies it —
- * but its own deps do not, because there is no local source under it to go
- * stale. Each dep resolves from ITS depender's real dir, so the walk follows
- * the actual node_modules chain rather than guessing a layout.
- *
- * Order is post-order — DEPS FIRST, host LAST — so a host prepare that consumes
- * a dep's artifacts (vendored copies, bundled dists) sees the freshened ones.
+ * `@omega.js/*` RUNTIME dependency reachable from it through local checkouts
+ * (web's bundle carries `@omega.js/client`'s dist verbatim). A registry install
+ * stays on the list but its own deps do not: no local source under it can go stale.
+ * DEPS FIRST, host LAST, so a host prepare sees the freshened artifacts.
  * @param {object} options
  * @param {string} options.packageName - The CLI host package.
  * @param {string} [options.fromDir] - Resolution origin (default process.cwd()).
@@ -1786,7 +1678,7 @@ let freshnessBootRan = false;
  * @param {object} options - Same as ensureFreshLocalDist (packageName = the host).
  * @returns {Promise<{status: string, by?: string, packageName: string, dir?: string}>} The host's result.
  */
-async function freshnessBoot(options) {
+async function freshnessBoot({ env = process.env, ...options }) {
   if (isReadOnlyVerb(process.argv[2])) {
     return { status: 'read-only', packageName: options.packageName };
   }
@@ -1801,7 +1693,7 @@ async function freshnessBoot(options) {
   let healed = false;
   for (const entry of freshnessCheckList(options)) {
     // A stop during a rebuild ends the command here: no verb runs on a half-built dist
-    const entryResult = await ensureFreshLocalDist(entry).catch((error) => {
+    const entryResult = await ensureFreshLocalDist({ ...entry, env }).catch((error) => {
       if (error.stopped) process.exit(error.exitCode);
       throw error;
     });
@@ -1825,7 +1717,7 @@ async function freshnessBoot(options) {
 
   return startProgram(process.execPath, process.argv.slice(1), {
     stdio: 'inherit',
-    env: Object.assign({}, process.env, { OMEGA_FRESH_REEXEC: '1' }),
+    env: { ...env, OMEGA_FRESH_REEXEC: '1' },
   }).closed.then(({ code }) => process.exit(code));
 }
 
@@ -1835,12 +1727,13 @@ async function freshnessBoot(options) {
  * per package directory, deps first. Nothing is started again, since no lane has loaded this code yet,
  * so the re-exec guard is lifted for the pass. A 'stale-linked' or 'heal-failed' package is printed
  * and returned, for the caller to stop the boot on before any lane starts.
- * @param {{hosts?: Array<{packageName: string, fromDir: string}>}} options - Per lane, its framework and where it resolves from.
+ * @param {{hosts?: Array<{packageName: string, fromDir: string}>, env?: object}} options - Per lane, its framework and where
+ *   it resolves from; and `env`, as ensureFreshLocalDist takes it, which the guard is lifted on.
  * @returns {Promise<{checked: object[], healed: string[], staleLinked: object[], healFailed: object[], failed: string[]}>}
  *   Every result in check order, then the packages by outcome; `failed` are the plain checkouts that went on.
  */
 async function freshnessSweep(options) {
-  const { hosts = [] } = options;
+  const { hosts = [], env = process.env } = options;
 
   const entries = [];
   const seen = new Set();
@@ -1858,17 +1751,17 @@ async function freshnessSweep(options) {
     }
   }
 
-  const priorReexec = process.env.OMEGA_FRESH_REEXEC;
-  delete process.env.OMEGA_FRESH_REEXEC;
+  const priorReexec = env.OMEGA_FRESH_REEXEC;
+  delete env.OMEGA_FRESH_REEXEC;
 
   const checked = [];
   try {
     for (const entry of entries) {
-      checked.push(await ensureFreshLocalDist(entry));
+      checked.push(await ensureFreshLocalDist({ ...entry, env }));
     }
   } finally {
     if (priorReexec !== undefined) {
-      process.env.OMEGA_FRESH_REEXEC = priorReexec;
+      env.OMEGA_FRESH_REEXEC = priorReexec;
     }
   }
 

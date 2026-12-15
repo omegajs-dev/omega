@@ -1,19 +1,10 @@
 /**
- * SVG illustrator — AI authors per-section SVG illustrations, rasterized to PNG.
+ * SVG illustrator: the AI authors one SVG per section, rasterized to PNG. The default
+ * model is a Codex one because SVG is structured markup, which that family is tuned
+ * for; `newsletterConfig.provider.svg` picks another provider.
  *
- * Each section in a newsletter gets one illustration. Default provider is
- * OpenAI Codex (gpt-5.3-codex) — markup/code-specialized GPT-5 variant tuned
- * for structured output. SVG is just structured markup, so Codex is the right
- * fit. Anthropic is supported as a fallback provider.
- *
- * Output is both the raw SVG string (for debugging) and a rasterized PNG buffer
- * (for embedding). Local file persistence is the caller's responsibility — this
- * module returns buffers only.
- *
- * Provider-specific default models:
- *   openai → gpt-5.3-codex  (Codex family is markup/code-specialized; SVG is
- *                            structured markup. ~$0.005-0.015/image.)
- *   anthropic → claude-opus (Claude is good at artistic SVG.)
+ * Answers the raw SVG string (for debugging) and the PNG buffer (for embedding), and
+ * writes no file: that is the caller's.
  */
 const { Resvg } = require('@resvg/resvg-js');
 const { emptyTokens, addTokens } = require('../../../ai/tokens.js');

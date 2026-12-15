@@ -17,8 +17,10 @@ const jetpack = require('fs-jetpack');
 
 const { collectTargetSecrets, publishTargetSecrets } = require('../../../dist/vendor/devkit/target-secrets.js');
 const { serviceAccountSecret } = require('../../../dist/vendor/devkit/target-seams.js');
-const { deployPrecheck, STEPS } = require('../../../dist/cli/utils/deploy-precheck.js');
-require('../../../dist/vendor/devkit/test/temp-home.js');
+const { deployPrecheck } = require('../../../dist/cli/utils/deploy-precheck.js');
+const { CI_FLAGS } = require('../../../dist/vendor/devkit/ci.js');
+const { recordTools, NO_RECORDED_TOOLS } = require('../../../dist/vendor/devkit/test/recorded-tools.js');
+const { OMEGA_HOME } = require('../../../dist/vendor/devkit/test/temp-home.js');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/backend/test');
 
@@ -32,6 +34,17 @@ const quiet = { log() {}, warn() {}, error() {} };
 const REQUIRED_ENV = 'OMEGA_WEBHOOK_KEY="fixture-webhook"\n'
   + 'OMEGA_NAMESPACE="0f9d7a4e-0000-4000-8000-000000000000"\n'
   + 'UNSUBSCRIBE_HMAC_KEY="fixture-unsubscribe-hmac"\n';
+
+/**
+ * recordTools' stand-in tools on a laptop's env, whatever runs this suite: a runner publishes nothing.
+ * `answers` is what that `gh` answers.
+ */
+function laptopTools(answers = {}) {
+  const { env, ran } = recordTools({ firebase: {}, gcloud: {}, gh: answers });
+
+  for (const flag of CI_FLAGS) delete env[flag];
+  return { env, ran };
+}
 
 /** A brand root (config/omega.json5) with a targets/backend target under it. */
 function seedBrand({ brandEnv, owner } = {}) {
@@ -50,20 +63,25 @@ function seedBrand({ brandEnv, owner } = {}) {
 }
 
 /**
- * Publish from a real checkout of the brand's own SOURCE repo, `gh` injected,
- * returning the recorded `gh` calls. The fixture carries no package.json, so
- * the brand root the origin gate reads is the target dir itself: the
- * checkout goes THERE, with the origin the config derives.
+ * Make the target a real checkout of the brand's own SOURCE repo. The fixture
+ * carries no package.json, so the brand root the origin gate reads is the target
+ * dir itself: the checkout goes THERE, with the origin the config derives.
  */
-function publish(targetDir, gh) {
+function checkOut(targetDir) {
   execFileSync('git', ['-C', targetDir, 'init', '-q']);
   execFileSync('git', ['-C', targetDir, 'remote', 'add', 'origin', 'git@github.com:acme/fixture-omega.git']);
+}
+
+/** Publish from a real checkout, `gh` injected, returning the recorded `gh` calls. */
+function publish(targetDir, gh) {
+  checkOut(targetDir);
 
   return publishTargetSecrets({
     targetDir,
     target: 'backend',
     logger: quiet,
-    env: {},
+    // Nothing exported but the scratch home: the publish loads the config, which records the brand there.
+    env: { OMEGA_HOME },
     execFn: (file, args, options) => { gh.push({ file, args, input: (options || {}).input }); return ''; },
   });
 }
@@ -152,36 +170,48 @@ describe('backend secrets: the composed env plus the service-account FILE', () =
 
   // The same opt-out name web, desktop and the extension honor, and on
   // backend it skips the precheck too.
-  test('no-secrets-skips-the-whole-precheck', async () => {
-    const { root, targetDir } = seedBrand({ owner: 'acme', brandEnv: 'OMEGA_ADMIN_KEY="brand-admin"\n' });
-    const ran = [];
+  test('no-secrets-skips-the-whole-precheck', { skip: NO_RECORDED_TOOLS }, async () => {
+    const { root, targetDir } = seedBrand({ owner: 'acme', brandEnv: `OMEGA_ADMIN_KEY="brand-admin"\n${REQUIRED_ENV}` });
+    checkOut(targetDir);
+    const { env, ran } = laptopTools();
 
     try {
-      const skipped = await deployPrecheck({
-        projectDir: targetDir,
-        options: { secrets: false },
-        logger: quiet,
-        steps: [{ name: 'push-secrets', run: () => ran.push('push-secrets') }],
-      });
+      const skipped = await deployPrecheck({ projectDir: targetDir, options: { secrets: false }, logger: quiet, env });
 
       assert.deepStrictEqual(skipped, { skipped: 'opt-out' });
-      assert.deepStrictEqual(ran, [], 'no step runs, so a deploy needs no gh auth at all');
+      assert.deepStrictEqual(ran(), [], 'no step runs, so a deploy needs no gh auth at all');
 
-      const withSecrets = await deployPrecheck({
-        projectDir: targetDir,
-        options: {},
-        logger: quiet,
-        steps: [{ name: 'push-secrets', run: () => ran.push('push-secrets') }],
-      });
+      const withSecrets = await deployPrecheck({ projectDir: targetDir, options: {}, logger: quiet, env });
 
-      assert.deepStrictEqual(withSecrets, { ran: ['push-secrets'] }, 'and the default still publishes');
-      assert.deepStrictEqual(ran, ['push-secrets']);
+      assert.deepStrictEqual(withSecrets, { ran: ['verify-deploy-roles', 'push-secrets'] }, 'the default runs both, the cheap read before the publish');
+      assert.ok(ran().includes('gh secret set OMEGA_ADMIN_KEY --repo acme/fixture-omega'), `and publishes, got: ${ran().join(' | ')}`);
+    } finally {
+      jetpack.remove(root);
+    }
+  });
 
-      // The real list, so the bind itself is pinned and not just the runner.
-      assert.deepStrictEqual(STEPS.map((step) => step.name), ['verify-deploy-roles', 'push-secrets']);
-      // FATAL on all four frameworks: the runner deploys with what
-      // this step sends, so a refused or half publish stops the deploy.
-      assert.strictEqual(STEPS.find((step) => step.name === 'push-secrets').fatal, true);
+  // FATAL on all four frameworks: the runner deploys with what this step
+  // sends, so a refused or half publish stops the deploy.
+  test('one-refused-secret-stops-the-deploy-naming-the-key-and-ghs-reason', { skip: NO_RECORDED_TOOLS }, async () => {
+    const { root, targetDir } = seedBrand({ owner: 'acme', brandEnv: `OMEGA_ADMIN_KEY="brand-admin"\n${REQUIRED_ENV}` });
+    checkOut(targetDir);
+    const { env } = laptopTools({ 'secret set OMEGA_ADMIN_KEY': { status: 1, stderr: 'HTTP 403: no access' } });
+
+    try {
+      await assert.rejects(deployPrecheck({ projectDir: targetDir, options: {}, logger: quiet, env }), { message: 'push-secrets failed during the deploy precheck: OMEGA_ADMIN_KEY: HTTP 403: no access' });
+    } finally {
+      jetpack.remove(root);
+    }
+  });
+
+  test('a-refused-publish-stops-the-deploy', { skip: NO_RECORDED_TOOLS }, async () => {
+    const { root, targetDir } = seedBrand({ owner: 'acme', brandEnv: 'OMEGA_ADMIN_KEY="brand-admin"\n' });
+    checkOut(targetDir);
+    const { env, ran } = laptopTools();
+
+    try {
+      await assert.rejects(deployPrecheck({ projectDir: targetDir, options: {}, logger: quiet, env }), { message: /push-secrets failed during the deploy precheck: .*secret\(s\) this brand's config requires are empty/ });
+      assert.deepStrictEqual(ran(), [], 'and nothing was sent');
     } finally {
       jetpack.remove(root);
     }

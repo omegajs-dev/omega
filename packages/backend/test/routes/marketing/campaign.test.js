@@ -85,6 +85,50 @@ describe('Marketing campaign (POST create + send)', () => {
     assert.strictEqual(response.data.providers, null, 'Future campaign should not have provider results');
   });
 
+  test('captured-push-campaign-is-sent', { skip: process.env.TEST_EXTENDED_MODE
+    ? 'TEST_EXTENDED_MODE sends for real'
+    : false }, async () => {
+    const { firestore, http } = await emulator();
+    const owner = 'campaign-route-push-owner';
+
+    for (const token of ['campaign-route-push-a', 'campaign-route-push-b']) {
+      await firestore.set(`notifications/${token}`, { token, owner, tags: [] });
+    }
+
+    const response = await http.as('admin').post('omega/marketing/campaign', {
+      name: 'Captured Push Campaign',
+      subject: 'The emulator captures it',
+      type: 'push',
+      sendAt: 'now',
+      filters: { owner },
+    });
+
+    assertSuccess(response, 'Push campaign creation should succeed');
+
+    const doc = await firestore.get(`marketing-campaigns/${response.data.id}`);
+
+    assert.strictEqual(doc.results.push.captured, 2, 'Each of the owner\'s tokens is captured');
+    assert.strictEqual(doc.status, 'sent', 'A captured push campaign is a success');
+  });
+
+  test('push-campaign-that-reached-nobody-is-failed', async () => {
+    const { firestore, http } = await emulator();
+    const response = await http.as('admin').post('omega/marketing/campaign', {
+      name: 'Push Campaign To Nobody',
+      subject: 'Its owner has no token',
+      type: 'push',
+      sendAt: 'now',
+      filters: { owner: 'campaign-route-push-no-token-owner' },
+    });
+
+    assertSuccess(response, 'Push campaign creation should succeed');
+
+    const doc = await firestore.get(`marketing-campaigns/${response.data.id}`);
+
+    assert.strictEqual(doc.status, 'failed', 'The stored campaign is failed');
+    assert.strictEqual(response.data.status, 'failed', 'and the answer says the same');
+  });
+
   test('campaign-rejects-raw-content-html', async () => {
     const http = (await emulator()).http.as('admin');
     // The raw-HTML passthrough is internal-caller only: an admin (or the MCP

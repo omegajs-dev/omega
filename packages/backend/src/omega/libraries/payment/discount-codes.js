@@ -1,14 +1,10 @@
 /**
- * Discount codes — SSOT for all promo codes
- *
- * Each code maps to a discount definition. A code is EITHER percent-based or
- * amount-based — the two shapes Stripe's coupons come in:
- *   - percent: Percentage off (1-100) — Stripe's `percent_off`
- *   - amount: Flat dollars off — Stripe's `amount_off` (which is CENTS on
- *     Stripe's side; every builder converts)
+ * Discount codes: the SSOT for all promo codes. A code is EITHER percent-based or
+ * amount-based, the two shapes Stripe's coupons come in:
+ *   - percent: Percentage off (1-100), Stripe's `percent_off`
+ *   - amount: Flat DOLLARS off; Stripe's `amount_off` is CENTS, so every builder converts
  *   - duration: 'once' (first payment only)
- *   - eligible: Optional function (user) => boolean. If present, the code is only
- *     valid for users who pass this check. Receives the raw user doc or User instance.
+ *   - eligible: Optional (user) => boolean, given a raw user doc or a User instance.
  *     If omitted, the code is valid for everyone.
  */
 const { User } = require('../../helpers/account.js');
@@ -85,14 +81,10 @@ function validate(code, user) {
     }
   }
 
-  // The result carries the ONE shape the code has — everything downstream reads a
-  // validate() RESULT and never the table, so an amount code that reported no
-  // amount would quietly charge full price everywhere. The absent shape is
-  // OMITTED, never set to undefined: `POST /payments/intent` writes this object
-  // into payments-intents/{orderId}, and firebase-admin refuses a document
-  // carrying an undefined value — synchronously, after the provider has already
-  // created the real checkout session
-  // ([#239](https://github.com/Omega-JS-Stack/omega/issues/239)).
+  // The result carries the ONE shape the code has; everything downstream reads this,
+  // never the table. The absent shape is OMITTED, never undefined: the intent route
+  // writes this object to Firestore, which refuses an undefined value, after the
+  // provider has already created the real checkout session.
   return {
     valid: true,
     code: normalized,
@@ -105,12 +97,9 @@ function validate(code, user) {
 /**
  * Which shape a discount can be QUOTED as, or null for neither.
  *
- * A code in the table always declares exactly one shape, so a fresh validate()
- * result always answers 'percent' or 'amount' — the providers branch on that
- * directly. A discount read back off a STORED order is the case this exists for:
- * one written before the amount field existed is `valid` and carries no shape at
- * all, and a reader that assumed one would throw on it
- * ([#239](https://github.com/Omega-JS-Stack/omega/issues/239)).
+ * A fresh valid result always has one. A discount read back off an old STORED order
+ * is the case this exists for: it can be `valid` and carry no shape at all, and a
+ * reader that assumed one would throw on it.
  *
  * @param {object} [discount] - A validate() result, a stored order's discount, or null
  * @returns {'percent'|'amount'|null}

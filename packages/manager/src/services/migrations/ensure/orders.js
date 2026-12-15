@@ -1,17 +1,10 @@
 /**
- * Orders collection migration — converges `payments-orders` documents to the
- * current attribution shape.
+ * Orders collection migration: folds the legacy `attribution.utm` blob of a
+ * `payments-orders` doc into `attribution.first` and `attribution.last`. A doc
+ * still holding the blob sends no campaign data on a server conversion.
  *
- * An order copies the checkout context off its payments-intents doc verbatim,
- * so orders written before #384 still carry the legacy `attribution.utm` blob
- * and resolve to no campaign data at all on a server conversion send.
- *
- * Fixes:
- * - Folds legacy `attribution.utm` → `attribution.first` + `attribution.last`
- *
- * No schema validation: an order's shape is owned by the payments webhook
- * pipeline (provider payloads, refunds, discounts) — this migration touches
- * attribution only and has no business declaring the rest.
+ * No schema validation on purpose: the payments webhook pipeline owns an order's
+ * shape, and this migration touches attribution only.
  */
 const { runMigration } = require('../lib/migration-runner.js');
 const { createAttributionFoldFix } = require('../lib/attribution-touch.js');

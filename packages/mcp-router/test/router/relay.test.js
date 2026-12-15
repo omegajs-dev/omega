@@ -18,7 +18,7 @@ const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
 
 const registry = require('../../src/lib/registry.js');
-const { BUNDLED_ONLY, writeOverlay } = require('../lib/helpers.js');
+const { BUNDLED_ONLY, writeOverlay, routerEnv } = require('../lib/helpers.js');
 
 const ECHO_SERVER = path.join(__dirname, '..', 'fixtures', 'echo-server.js');
 const ROUTER = path.join(__dirname, '..', '..', 'src', 'router.js');
@@ -67,7 +67,7 @@ describe('router', () => {
     await client.connect(new StdioClientTransport({
       command: process.execPath,
       args: [ROUTER],
-      env: { ...process.env, MCP_ROUTER_SERVERS_DIR: overlayDir },
+      env: routerEnv(overlayDir),
       stderr: 'ignore',
     }));
   });

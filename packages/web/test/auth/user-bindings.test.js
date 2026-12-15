@@ -1,43 +1,34 @@
 /**
  * The account's ONE bindings root is `auth.user`, a live `User` from
- * @omega.js/account.
- * A User is always truthy, so "signed in" is `auth.user.authenticated`, and the
- * sign-in identity lives on `auth.user.profile`.
+ * @omega.js/account. A User is always truthy, so "signed in" is
+ * `auth.user.authenticated`, and the sign-in identity is `auth.user.profile`.
  *
- * These pins run the REAL built markup through the REAL client bindings over a
- * real User: the account page shows the profile's name and avatar, the app
- * sidebar keeps its signed-in block hidden for the signed-out User, and the
- * first-paint script in core/_includes/core/foot.html reads the STORED User
- * document and matches the exact binding strings the nav ships. Node has no
- * DOM, so the bound elements are parsed out of the page into the minimum
- * surface the bindings module touches.
+ * These pins run the REAL built markup in a page, under the client's own bindings
+ * and the chrome's own first-paint script, over a real User.
  */
 const assert = require('node:assert/strict');
-const { describe, test, loadModule } = require('@omega.js/web/test');
+const { describe, test, casePage } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
+const cheerio = require('cheerio');
 const { User } = require('../../dist/vendor/account/index.js');
 
 const { buildWith, buildSite, miniData } = require('../lib/build.js');
 
 const SELECTOR_FIXTURE = path.join(__dirname, '..', 'fixtures', 'selector-site');
+const ACCOUNT = path.join(__dirname, '..', 'lib', 'page', 'account.js');
 
-const SIGNED_IN = () => new User({}, {
+const ADA = {
   uid: 'u1',
   email: 'ada@brand.test',
   displayName: 'Ada Lovelace',
   photoURL: 'https://img.brand.test/ada.png',
-});
+};
 
-let bundling = null;
-
-// The client's REAL bindings module, loaded once
-function bindingsModule() {
-  bundling ||= loadModule(require.resolve('@omega.js/client/modules/bindings.js')).then((bindings) => bindings.default);
-
-  return bundling;
-}
+const SIGNED_IN_ONLY = '[data-omega-bind="@show auth.user.authenticated"]';
+const SIGNED_OUT_ONLY = '[data-omega-bind="@hide auth.user.authenticated"]';
+const NAME = '[data-omega-bind="@text auth.user.profile.displayName"]';
+const AVATAR = '[data-omega-bind="@attr src auth.user.profile.photoURL"]';
 
 let pagesBuilding = null;
 
@@ -48,91 +39,51 @@ function miniPages() {
   return pagesBuilding;
 }
 
-/** One bound element: the attributes it opened with, and what the bindings write. */
-class BoundElement {
-  constructor(attributes) {
-    this.attributes = attributes;
-    this.textContent = '';
-    this.classList = { add: () => {}, remove: () => {} };
-    this.style = { setProperty: () => {}, removeProperty: () => {} };
-  }
+/** The part of a built page at `selector`, with every file it would load left out. */
+function markup(html, selector) {
+  const $ = cheerio.load(html);
+  const $part = $(selector).first();
+  assert.strictEqual($part.length, 1, `the page holds ${selector}`);
+  $part.find('script[src], link, iframe, video, source').remove();
+  $part.find('img').removeAttr('src').removeAttr('srcset');
 
-  getAttribute(name) {
-    return name in this.attributes ? this.attributes[name] : null;
-  }
-
-  setAttribute(name, value) {
-    this.attributes[name] = String(value);
-  }
-
-  removeAttribute(name) {
-    delete this.attributes[name];
-  }
-
-  get hidden() {
-    return 'hidden' in this.attributes;
-  }
-}
-
-/** Every element in `html` that carries a data-omega-bind, in document order. */
-function boundElements(html) {
-  const elements = [];
-
-  for (const [, attributeText] of html.matchAll(/<[a-zA-Z][\w-]*(\s[^>]*data-omega-bind="[^"]*"[^>]*)>/g)) {
-    const attributes = {};
-
-    for (const [, name, value] of attributeText.matchAll(/([\w:-]+)(?:="([^"]*)")?/g)) {
-      attributes[name] = value === undefined ? '' : value;
-    }
-
-    elements.push(new BoundElement(attributes));
-  }
-
-  return elements;
-}
-
-/** Run the real bindings over `html` with `auth.user` set to `user`; hand back the elements. */
-async function bind(html, user) {
-  const Bindings = await bindingsModule();
-  const elements = boundElements(html);
-
-  globalThis.document = { querySelectorAll: () => elements };
-  new Bindings({}).update({ auth: { user } });
-  delete globalThis.document;
-
-  return elements;
-}
-
-/** The first element bound with exactly `binding`. */
-function boundWith(elements, binding) {
-  const element = elements.find((candidate) => candidate.attributes['data-omega-bind'] === binding);
-  assert.ok(element, `the page carries an element bound with "${binding}"`);
-
-  return element;
+  return $.html($part);
 }
 
 /**
- * Run the built page's first-paint nav script over its own nav, with `stored`
- * as the client's `_manager` storage blob. Hands back the two nav elements.
+ * Put a page's markup on screen and bind `auth.user` to each identity in turn,
+ * null for nobody; answers what each `read` selector's first element shows after each.
  */
-function runFirstPaint(page, stored) {
-  const start = page.indexOf('<!-- Script to quickly handle nav user state -->');
-  assert.ok(start > -1, 'the page carries the first-paint nav script');
-  const source = page.slice(page.indexOf('<script', start), page.indexOf('</script>', start));
-  const script = source.slice(source.indexOf('>') + 1);
+async function bind(html, identities, read) {
+  const { load, call } = await casePage({ html, routes: { 'GET https://img.brand.test/ada.png': { body: '' } } });
+  await load({ account: ACCOUNT });
 
-  const elements = boundElements(page);
+  return call(({ omega, account }, users, selectors) => users.map((identity) => {
+    omega.bindings.update({ auth: { user: account.userOf({}, identity) } });
+    return selectors.map((selector) => {
+      const $element = document.querySelector(selector);
+      return { hidden: $element.hidden, text: $element.textContent, src: $element.getAttribute('src') };
+    });
+  }), identities, read);
+}
 
-  vm.runInNewContext(script, {
-    localStorage: { getItem: (key) => (key === '_manager' ? JSON.stringify(stored) : null) },
-    document: { querySelectorAll: () => elements },
-    console,
-  });
+/**
+ * Load the built page's nav and its first-paint script, with `stored` as the
+ * client's `_manager` storage blob; answers which of the two nav halves is hidden.
+ */
+async function firstPaint(page, stored) {
+  const $ = cheerio.load(page);
+  const script = $('script:not([src])').toArray().map((element) => $(element).html()).find((text) => text.includes('Process binds'));
+  assert.ok(script, 'the page carries the first-paint nav script');
 
-  return {
-    signedInOnly: boundWith(elements, '@show auth.user.authenticated'),
-    signedOutOnly: boundWith(elements, '@hide auth.user.authenticated'),
-  };
+  const { call, page: tab } = await casePage({ html: `${markup(page, `:has(> ${SIGNED_IN_ONLY}):has(> ${SIGNED_OUT_ONLY})`)}<script>${script}</script>` });
+  await call((loaded, blob) => { localStorage.setItem('_manager', JSON.stringify(blob)); }, JSON.parse(JSON.stringify(stored)));
+  await tab.reload();
+
+  return call((loaded, shown, hidden) => ({
+    signedInOnly: document.querySelector(shown).hidden,
+    signedOutOnly: document.querySelector(hidden).hidden,
+  }), SIGNED_IN_ONLY, SIGNED_OUT_ONLY);
 }
 
 describe('user-bindings', () => {
@@ -142,14 +93,10 @@ describe('user-bindings', () => {
     assert.ok(page, 'account page built');
 
     // The profile card's own markup: the nav's account dropdown binds the same paths
-    const opens = page.indexOf('<form id="profile-form"');
-    assert.ok(opens > -1, 'the profile form rendered');
-    const profile = page.slice(opens, page.indexOf('</form>', opens));
+    const [[name, avatar]] = await bind(markup(page, '#profile-form'), [ADA], [NAME, AVATAR]);
 
-    const elements = await bind(profile, SIGNED_IN());
-
-    assert.strictEqual(boundWith(elements, '@text auth.user.profile.displayName').textContent, 'Ada Lovelace');
-    assert.strictEqual(boundWith(elements, '@attr src auth.user.profile.photoURL').getAttribute('src'), 'https://img.brand.test/ada.png');
+    assert.strictEqual(name.text, 'Ada Lovelace');
+    assert.strictEqual(avatar.src, 'https://img.brand.test/ada.png');
   });
 
   test('the app sidebar hides its signed-in block for the signed-out User', async () => {
@@ -158,15 +105,11 @@ describe('user-bindings', () => {
     const app = pages.get('/app');
     assert.ok(app, 'app surface built');
 
-    const opens = app.indexOf('<aside class="omega-shell__sidebar"');
-    const sidebar = app.slice(opens, app.indexOf('</aside>', opens));
+    const [[signedOut], [signedIn, name]] = await bind(markup(app, 'aside.omega-shell__sidebar'), [null, ADA], [SIGNED_IN_ONLY, NAME]);
 
-    const signedOut = await bind(sidebar, new User());
-    assert.strictEqual(boundWith(signedOut, '@show auth.user.authenticated').hidden, true, 'a User is always truthy: only `authenticated` says signed in');
-
-    const signedIn = await bind(sidebar, SIGNED_IN());
-    assert.strictEqual(boundWith(signedIn, '@show auth.user.authenticated').hidden, false, 'the signed-in block shows for a signed-in User');
-    assert.strictEqual(boundWith(signedIn, '@text auth.user.profile.displayName').textContent, 'Ada Lovelace');
+    assert.strictEqual(signedOut.hidden, true, 'a User is always truthy: only `authenticated` says signed in');
+    assert.strictEqual(signedIn.hidden, false, 'the signed-in block shows for a signed-in User');
+    assert.strictEqual(name.text, 'Ada Lovelace');
   });
 
   test('the first-paint nav script reads the stored User and flips the nav before boot', async () => {
@@ -175,12 +118,14 @@ describe('user-bindings', () => {
     assert.ok(page, 'home page built');
 
     // The client stores its auth state as-is, and a User serializes to its document
-    const signedIn = runFirstPaint(page, { auth: { user: SIGNED_IN(), denied: false } });
-    assert.strictEqual(signedIn.signedInOnly.hidden, false, 'the account dropdown shows for a stored signed-in User');
-    assert.strictEqual(signedIn.signedOutOnly.hidden, true, 'and the sign-up button hides');
+    assert.deepStrictEqual(await firstPaint(page, { auth: { user: new User({}, ADA), denied: false } }), {
+      signedInOnly: false,
+      signedOutOnly: true,
+    }, 'the account dropdown shows for a stored signed-in User, and the sign-up button hides');
 
-    const signedOut = runFirstPaint(page, { auth: { user: new User(), denied: false } });
-    assert.strictEqual(signedOut.signedInOnly.hidden, true, 'a stored signed-out User leaves the dropdown hidden');
-    assert.strictEqual(signedOut.signedOutOnly.hidden, false, 'and the sign-up button showing');
+    assert.deepStrictEqual(await firstPaint(page, { auth: { user: new User(), denied: false } }), {
+      signedInOnly: true,
+      signedOutOnly: false,
+    }, 'a stored signed-out User leaves the dropdown hidden, and the sign-up button showing');
   });
 });

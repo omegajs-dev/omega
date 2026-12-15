@@ -6,245 +6,64 @@
  * `ready`, and navigation is asynchronous, so a resolved one would put a clickable
  * Connect back before the provider's page appears.
  *
- * The REAL FormManager runs here, since what is pinned is the submit handler and the
- * state machine together. Only the client SINGLETON is stubbed; the document is
- * hand-rolled with the markup the base theme's connection-card include renders.
+ * The real section and the real FormManager run over the real card in a page, since
+ * what is pinned is the submit handler and the state machine together. The provider's
+ * address is a dead one, so the page stays where the assertions can read it.
  */
 const assert = require('node:assert/strict');
-const { describe, test, loadModule } = require('@omega.js/web/test');
-const { setTimeout: delay } = require('node:timers/promises');
-const path = require('node:path');
-const { User } = require('../../../../dist/vendor/account/index.js');
-const { CORE_DIR } = require('../../../lib/web-target.js');
-
-// The section, loaded the way the site bundles it: the page's aliases, the real
-// FormManager, and the runtime answering with the case's client.
-const CONNECTIONS_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'dashboard', 'account', 'sections', 'connections.js');
+const { describe, test, SPAWN_TIMEOUT } = require('@omega.js/web/test');
+const { connectionsPage } = require('../../../lib/account-page.js');
 
 const PROVIDER = 'twitch';
-const AUTHORIZE_URL = 'https://id.twitch.tv/oauth2/authorize?x=1';
+const AUTHORIZE_URL = 'https://id.twitch.tv/oauth2/authorize';
 const CONNECTIONS_CONFIG = {
   [PROVIDER]: { enabled: true, name: 'Twitch', logo: 'twitch', description: 'Connect your Twitch account' },
 };
 
-
-/** One compound selector against one element: tags, classes, `[attr="value"]`. */
-function matchesToken(element, token) {
-  if (token.startsWith('#')) {
-    return element.id === token.slice(1);
-  }
-
-  if (token.startsWith('.')) {
-    return element.classes.has(token.slice(1));
-  }
-
-  if (token.startsWith('[')) {
-    const [, name, , value] = token.match(/^\[([^\]=]+)(="([^"]*)")?\]$/);
-    const actual = name in element.attributes ? element.attributes[name] : element[name];
-
-    return value === undefined ? actual !== undefined && actual !== null : `${actual}` === value;
-  }
-
-  return element.tag === token;
-}
-
-/** Every selector FormManager and the section use is a comma-separated list. */
-function matchesSelector(element, selector) {
-  return selector.split(',').some((part) => {
-    return part.trim().split(/(?=[.#[])/).every((token) => matchesToken(element, token));
+/** The account page with one provider to connect, and the form as a visitor sees it. */
+async function bootConnections(t) {
+  const { call, requests } = await connectionsPage(CONNECTIONS_CONFIG, {
+    routes: {
+      'GET /omega/user/connections': { json: { url: `${AUTHORIZE_URL}?x=1` } },
+      [AUTHORIZE_URL]: { abort: true },
+    },
   });
-}
 
-/** An element with the surface the section and FormManager reach for. */
-function makeElement(tag, attributes = {}) {
-  const classes = new Set((attributes.class || '').split(' ').filter(Boolean));
-  const listeners = {};
-
-  const element = {
-    tag,
-    classes,
-    attributes: { ...attributes },
-    id: attributes.id || '',
-    name: attributes.name || '',
-    type: attributes.type || '',
-    value: attributes.value || '',
-    // The markup the include renders for a button: what FormManager saves
-    // before it writes the spinner, and restores after.
-    innerHTML: attributes.innerHTML || '',
-    textContent: '',
-    disabled: false,
-    isConnected: true,
-    children: [],
-    dataset: {},
-    style: {},
-    classList: {
-      add: (name) => classes.add(name),
-      remove: (name) => classes.delete(name),
-      contains: (name) => classes.has(name),
-    },
-    getAttribute: (name) => (name in element.attributes ? element.attributes[name] : null),
-    setAttribute: (name, value) => { element.attributes[name] = value; },
-    hasAttribute: (name) => name in element.attributes,
-    matches: (selector) => matchesSelector(element, selector),
-    querySelector: (selector) => element.children.find((child) => matchesSelector(child, selector)) || null,
-    querySelectorAll: (selector) => element.children.filter((child) => matchesSelector(child, selector)),
-    addEventListener: (type, handler) => { (listeners[type] ||= []).push(handler); },
-    dispatchEvent: (event) => { (listeners[event.type] || []).forEach((handler) => handler(event)); },
-    appendChild: (child) => element.children.push(child),
-    focus: () => {},
-    scrollIntoView: () => {},
-    reset: () => {},
-  };
-
-  return element;
-}
-
-/**
- * The account page as the base theme renders it for one provider: the section's
- * three list elements, the card, and the connection form with the two submit
- * buttons the include draws.
- */
-function makeDocument() {
-  const elements = {};
-
-  const add = (tag, attributes) => {
-    const element = makeElement(tag, attributes);
-
-    if (element.id) {
-      elements[element.id] = element;
-    }
-
-    return element;
-  };
-
-  add('div', { id: 'connections-list' });
-  add('div', { id: 'connections-loading' });
-  add('div', { id: 'connections-empty', class: 'd-none' });
-  add('div', { id: `connection-${PROVIDER}`, class: 'd-none' });
-  add('small', { id: `${PROVIDER}-connection-status` });
-  add('small', { id: `${PROVIDER}-connection-description` });
-
-  const $form = add('form', { id: `connection-form-${PROVIDER}`, novalidate: '', 'data-form-state': 'initializing' });
-
-  $form.children.push(
-    makeElement('input', { type: 'hidden', name: 'provider', value: PROVIDER }),
-    makeElement('button', {
-      type: 'submit',
-      'data-action': 'connect',
-      class: 'btn btn-sm btn-adaptive',
-      innerHTML: '<i class="fa-solid fa-link fa-sm"></i><span class="button-text">Connect</span>',
-    }),
-    makeElement('button', {
-      type: 'submit',
-      'data-action': 'disconnect',
-      class: 'btn btn-sm btn-outline-danger d-none',
-      innerHTML: '<i class="fa-solid fa-unlink fa-sm"></i><span class="button-text">Disconnect</span>',
-    }),
-  );
-
-  const all = () => [...Object.values(elements), ...$form.children];
-
-  globalThis.document = {
-    readyState: 'complete',
-    getElementById: (id) => elements[id] || null,
-    querySelector: (selector) => all().find((element) => matchesSelector(element, selector)) || null,
-    querySelectorAll: (selector) => all().filter((element) => matchesSelector(element, selector)),
-    createElement: (tag) => makeElement(tag),
-    addEventListener: () => {},
-  };
-
-  return { elements, $form };
-}
-
-/** A beat long enough for every microtask the submit path chains to settle. */
-function tick() {
-  return delay(0);
-}
-
-/**
- * Boot the REAL section over the hand-rolled card, with an authorize answer
- * waiting, and hand back the form, its Connect button, and the location the
- * page assigned.
- */
-async function bootConnections() {
-  const { $form } = makeDocument();
-  const windowListeners = {};
-
-  // A plain settable stand-in for location: the assignment is the assertion,
-  // and node has nothing to navigate
-  const location = {
-    search: '',
-    origin: 'https://brand.test',
-    href: 'https://brand.test/dashboard/account',
-  };
-
-  globalThis.window = {
-    location,
-    addEventListener: (type, handler) => { (windowListeners[type] ||= []).push(handler); },
-    removeEventListener: () => {},
-  };
-
-  globalThis.navigator = { userAgent: 'node', language: 'en-US' };
-  const omega = {
-    getApiUrl: () => 'https://api.test',
-    utilities: {
-      escapeHTML: (value) => `${value}`,
-      getDevice: () => 'desktop',
-      showNotification: () => {},
-    },
-    request: async () => ({ url: AUTHORIZE_URL }),
-  };
-
-  const section = await loadModule(CONNECTIONS_ENTRY, { omega });
-
-  await section.init();
-  await section.loadData(new User({}, { uid: 'u1' }), CONNECTIONS_CONFIG);
+  const form = () => call((modules, id) => {
+    const $form = document.getElementById(`connection-form-${id}`);
+    const $connect = $form.querySelector('button[data-action="connect"]');
+    return { state: $form.dataset.formState, disabled: $connect.disabled, label: $connect.textContent.trim() };
+  }, PROVIDER);
 
   // The form arms itself behind the client's dom ready promise
-  await tick();
+  await t.waitFor(async () => assert.deepStrictEqual(await form(), { state: 'ready', disabled: false, label: 'Connect' }, 'the card starts with a clickable Connect'), { timeout: SPAWN_TIMEOUT });
 
-  const $connect = $form.querySelector('button[data-action="connect"]');
-
-  return {
-    $form,
-    $connect,
-    location,
-    /** What the browser does to the page: the visitor clicked Connect. */
-    submit: async () => {
-      $form.dispatchEvent({ type: 'submit', submitter: $connect, preventDefault: () => {} });
-      await tick();
-      await tick();
-    },
-    /** The page coming back out of the back-forward cache. */
-    restore: async () => {
-      (windowListeners.pageshow || []).forEach((handler) => handler({ type: 'pageshow', persisted: true }));
-      await tick();
-    },
+  /** The visitor clicks Connect, and the page sets off for the provider. */
+  const connect = async () => {
+    await call((modules, id) => { document.querySelector(`#connection-form-${id} button[data-action="connect"]`).click(); }, PROVIDER);
+    await t.waitFor(() => assert.deepStrictEqual(requests(AUTHORIZE_URL).map(({ query }) => query), [{ x: '1' }], 'the click sent the visitor to the provider'), { timeout: SPAWN_TIMEOUT });
   };
+
+  return { call, form, connect };
 }
 
 describe('connections-connect-state', () => {
-  test('the Connect button stays disabled while the browser is leaving for the provider', async () => {
-    const { $form, $connect, location, submit } = await bootConnections();
+  test('the Connect button stays disabled while the browser is leaving for the provider', async (t) => {
+    const { form, connect } = await bootConnections(t);
 
-    assert.strictEqual($form.getAttribute('data-form-state'), 'ready', 'the card starts with a clickable Connect');
+    await connect();
 
-    await submit();
-
-    assert.strictEqual(location.href, AUTHORIZE_URL, 'the click sent the visitor to the provider');
-    assert.strictEqual($form.getAttribute('data-form-state'), 'submitting', 'and the form is still submitting, because the page is on its way out');
-    assert.strictEqual($connect.disabled, true, 'so the button cannot be clicked a second time');
-    assert.ok($connect.innerHTML.includes('Connecting...'), `and it still says what is happening: ${$connect.innerHTML}`);
+    assert.deepStrictEqual(await form(), { state: 'submitting', disabled: true, label: 'Connecting...' }, 'the form is still submitting, because the page is on its way out: the button cannot be clicked a second time, and it still says what is happening');
   });
 
-  test('the back button lands on a usable form', async () => {
-    const { $form, $connect, submit, restore } = await bootConnections();
+  test('the back button lands on a usable form', async (t) => {
+    const { call, form, connect } = await bootConnections(t);
 
-    await submit();
-    await restore();
+    await connect();
+    // Chrome keeps no page in its back-forward cache while a driver is attached,
+    // so the event it would restore the page with is fired by hand.
+    await call(() => { window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); });
 
-    assert.strictEqual($form.getAttribute('data-form-state'), 'ready', 'a page restored from the back-forward cache resets the form FormManager left submitting');
-    assert.strictEqual($connect.disabled, false, 'the button is clickable again');
-    assert.ok($connect.innerHTML.includes('>Connect<'), `and it says Connect again: ${$connect.innerHTML}`);
+    assert.deepStrictEqual(await form(), { state: 'ready', disabled: false, label: 'Connect' }, 'a page restored from the back-forward cache resets the form FormManager left submitting: clickable again, and it says Connect again');
   });
 });

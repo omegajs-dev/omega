@@ -3,14 +3,11 @@
  *
  * The handler is delegated off `document`, so the alerts in
  * `core/_includes/core/body.html` stay pure markup and an alert injected after
- * boot is dismissible too.
- *
- * Browser code behind a bundler alias, so the harness drives the REAL file
- * through esbuild over a hand-rolled document that holds only what the handler
- * touches (node has no DOM and web pulls in no jsdom).
+ * boot is dismissible too. Each case arms it in a page of its own and presses
+ * the real control.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, loadModule } = require('@omega.js/web/test');
+const { describe, test, casePage } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const { CORE_DIR } = require('../lib/web-target.js');
@@ -18,129 +15,41 @@ const { CORE_DIR } = require('../lib/web-target.js');
 const ENTRY = path.join(CORE_DIR, 'js', 'libs', 'alert-dismiss.js');
 const BODY_INCLUDE = path.join(CORE_DIR, '_includes', 'core', 'body.html');
 
-/** The minimum element the handler walks: classes, a parent chain, `hidden`. */
-function makeElement(tagName, className = '') {
-  const classes = new Set(String(className).split(/\s+/).filter(Boolean));
+/** One alert, shaped like the ones body.html ships: a close button, and a body with a link. */
+const alertMarkup = (variant) => `
+  <div id="${variant}" class="main-alert main-alert-top main-alert-fixed main-alert-${variant} bg-danger">
+    <button class="main-alert-close">×</button>
+    <div>Trouble: <a href="#${variant}-help">click here</a></div>
+  </div>`;
 
-  const element = {
-    tagName,
-    parent: null,
-    children: [],
-    hidden: false,
-    classList: {
-      contains: (name) => classes.has(name),
-      add: (...names) => names.forEach((name) => classes.add(name)),
-      remove: (...names) => names.forEach((name) => classes.delete(name)),
-    },
-    appendChild: (node) => {
-      node.parent = element;
-      element.children.push(node);
-      return node;
-    },
-    // Class selectors only — that is all the handler asks for.
-    closest: (selector) => {
-      const names = selector.split(',').map((part) => part.trim().replace(/^\./, ''));
-      let node = element;
-
-      while (node) {
-        if (names.some((name) => node.classList.contains(name))) {
-          return node;
-        }
-        node = node.parent;
-      }
-
-      return null;
-    },
-  };
-
-  return element;
-}
-
-/** One alert, shaped like the ones body.html ships: a close button and a body. */
-function makeAlert(variant) {
-  const alert = makeElement('div', `main-alert main-alert-top main-alert-fixed main-alert-${variant} bg-danger`);
-  const close = makeElement('button', 'main-alert-close');
-  const body = makeElement('div');
-  const link = makeElement('a');
-
-  alert.appendChild(close);
-  alert.appendChild(body);
-  body.appendChild(link);
-
-  return { alert, close, link };
-}
-
-/** The minimum document the handler binds to, plus a way to click on it. */
-function makeDocument() {
-  const listeners = {};
+/**
+ * A page showing these alerts, the handler armed before they are in it.
+ * @param {string[]} variants
+ * @returns {Promise<{press: Function, seen: Function}>} `press(selector)` is a
+ *   visitor's click, `seen()` which alerts are hidden, whether the last click
+ *   was prevented and where the page's address now points
+ */
+async function alertPage(...variants) {
+  const { load, call, page } = await casePage();
+  await load({ alerts: ENTRY });
+  await call(({ alerts }, html) => {
+    alerts.setupAlertDismiss();
+    // On the window, so it hears each click after the handler on the document has.
+    window.addEventListener('click', (event) => { window.lastPrevented = event.defaultPrevented; });
+    document.body.innerHTML = html;
+  }, variants.map(alertMarkup).join(''));
 
   return {
-    listeners,
-    addEventListener: (type, handler) => { (listeners[type] ||= []).push(handler); },
-    click: (target) => {
-      const event = {
-        target,
-        defaultPrevented: false,
-        preventDefault: () => { event.defaultPrevented = true; },
-      };
-
-      (listeners.click || []).forEach((handler) => handler(event));
-
-      return event;
-    },
+    press: (selector) => page.click(selector),
+    seen: () => call(() => ({
+      hidden: Object.fromEntries([...document.querySelectorAll('.main-alert')].map((alert) => [alert.id, alert.hidden])),
+      prevented: window.lastPrevented,
+      hash: window.location.hash,
+    })),
   };
-}
-
-/** Arm the real handler over one fresh document. */
-async function boot() {
-  const doc = makeDocument();
-  globalThis.document = doc;
-
-  (await loadModule(ENTRY)).setupAlertDismiss();
-
-  return doc;
 }
 
 describe('alert-dismiss', () => {
-  after(() => {
-    delete globalThis.document;
-  });
-
-  test('pressing the close button hides its own alert', async () => {
-    const doc = await boot();
-    const outdated = makeAlert('outdated');
-
-    const event = doc.click(outdated.close);
-
-    assert.strictEqual(outdated.alert.hidden, true, 'the alert the button sits in is hidden');
-    assert.strictEqual(event.defaultPrevented, true, 'the dismiss owns the click');
-  });
-
-  test('only the nearest alert closes: a second banner stays up', async () => {
-    // Two alerts can be on screen at once (an outdated browser AND a failed
-    // payment method), and dismissing one is not an answer about the other.
-    const doc = await boot();
-    const outdated = makeAlert('outdated');
-    const suspended = makeAlert('suspended');
-
-    doc.click(suspended.close);
-
-    assert.strictEqual(suspended.alert.hidden, true, 'the pressed alert closes');
-    assert.strictEqual(outdated.alert.hidden, false, 'the other one is untouched');
-  });
-
-  test('a click elsewhere in the alert leaves it open', async () => {
-    // The alerts carry links ("click here to update your browser"): a click on
-    // the message is not a dismiss, and must keep its default navigation.
-    const doc = await boot();
-    const outdated = makeAlert('outdated');
-
-    const event = doc.click(outdated.link);
-
-    assert.strictEqual(outdated.alert.hidden, false, 'the message is not a dismiss target');
-    assert.strictEqual(event.defaultPrevented, false, 'the link still navigates');
-  });
-
   test('the shipped alerts carry the class the handler listens for', () => {
     // The handler is markup wiring, so the markup is half the contract: every
     // alert body.html ships must reach it.
@@ -150,5 +59,38 @@ describe('alert-dismiss', () => {
 
     assert.ok(alerts.length > 0, 'body.html ships alerts');
     assert.strictEqual(closes.length, alerts.length, 'every shipped alert has a real close button the handler can find');
+  });
+
+  test('pressing the close button hides its own alert', async () => {
+    const { press, seen } = await alertPage('outdated');
+
+    await press('#outdated .main-alert-close');
+
+    const { hidden, prevented } = await seen();
+    assert.deepStrictEqual(hidden, { outdated: true }, 'the alert the button sits in is hidden');
+    assert.strictEqual(prevented, true, 'the dismiss owns the click');
+  });
+
+  test('only the nearest alert closes: a second banner stays up', async () => {
+    // Two alerts can be on screen at once (an outdated browser AND a failed
+    // payment method), and dismissing one is not an answer about the other.
+    const { press, seen } = await alertPage('outdated', 'suspended');
+
+    await press('#suspended .main-alert-close');
+
+    assert.deepStrictEqual((await seen()).hidden, { outdated: false, suspended: true }, 'the pressed alert closes and the other one is untouched');
+  });
+
+  test('a click elsewhere in the alert leaves it open', async () => {
+    // The alerts carry links ("click here to update your browser"): a click on
+    // the message is not a dismiss, and must keep its default navigation.
+    const { press, seen } = await alertPage('outdated');
+
+    await press('#outdated a');
+
+    const { hidden, prevented, hash } = await seen();
+    assert.deepStrictEqual(hidden, { outdated: false }, 'the message is not a dismiss target');
+    assert.strictEqual(prevented, false, 'the click keeps its default');
+    assert.strictEqual(hash, '#outdated-help', 'and the link navigates');
   });
 });

@@ -1,22 +1,13 @@
 /**
- * The WEBSITE role (#883): one `<brand.id>-<target name>` repo per web target
- * GitHub hosts, holding the BUILT site only, with Pages serving it at the
- * target's url.
+ * The WEBSITE role: one `<brand.id>-<target name>` repo per web target GitHub
+ * hosts, holding the BUILT site only, with Pages serving it.
  *
- * The built site used to force-push a `gh-pages` branch onto the brand's
- * SOURCE monorepo, which made a private brand impossible on a free org: Pages
- * on a private repo is a paid feature, so the source had to go public for the
- * site to serve. Splitting the roles ends that trade. The site repo carries no
- * source, so it is public whenever it has to be, and the monorepo stays at
- * whatever the brand's own package.json says.
+ * Its visibility is NOT the brand's: Pages on a private repo is a paid feature,
+ * so a private brand on a free org gets a PUBLIC site repo, which carries no
+ * source, instead of having to publish the monorepo.
  *
- * Visibility here is therefore NOT the brand's visibility: a private brand on
- * a PAID org gets a private site repo (Pages serves it), and a private brand
- * on a free org gets a public one, because the only other way to serve the
- * site is to publish the source. The plan line says which and why, every run.
- *
- * Pages itself is configured after the branch exists, which the first deploy
- * pushes: a fresh repo reports pending and the next walk finishes the job.
+ * Pages is configured once the branch exists, which the first deploy pushes: a
+ * fresh repo reports pending and the next walk finishes the job.
  */
 const chalk = require('chalk').default;
 const { targetsOfType, hostingProvider, websiteRepo, targetUrl, pagesHost } = require('@omega.js/config');

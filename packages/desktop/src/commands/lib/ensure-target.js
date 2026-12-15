@@ -1,35 +1,13 @@
 /**
- * ensure-target — the LOCAL, idempotent scaffold every verb runs
- * ([#675](https://github.com/Omega-JS-Stack/omega/issues/675)).
+ * ensure-target: the LOCAL, idempotent scaffold every verb runs first, so each
+ * verb heals the tree on the way past. Every write is copy-if-missing,
+ * marker-merge or write-if-changed.
  *
- * `omega setup` used to own this half and nothing ran it for you, so a target
- * drifted until someone remembered the command per target. It is retired: the
- * "write it if missing" steps live here and build/package/publish/test/deploy
- * all call it first, so every verb heals the tree on the way past.
+ * The manifest edits go first, so they land before anything that can throw.
+ * .nvmrc is only SEEDED here: the postinstall sync-nvmrc script keeps it current.
  *
- * What it guarantees, in this order:
- *
- *   package.json      the omega verb scripts, `private`, and the electron main
- *                     entry — pure manifest edits, so they land before anything
- *                     that can throw
- *   .nvmrc            SEEDED from the framework's pinned Electron runtime when
- *                     the file is missing; the postinstall sync-nvmrc script is
- *                     the one live reader of the Electron releases feed and
- *                     keeps it current from there (one writer per fact)
- *   node version      a WARNING when the running major is not the pin
- *   peer dependencies installed when missing or behind (a satisfied target
- *                     installs nothing)
- *   defaults tree     src/defaults/** — copy-if-missing, marker merges for
- *                     .env/.gitignore, workflows re-rendered
- *   AGENTS.md         standalone only, through devkit's one builder
- *   locality          a WARNING when the framework is a `file:` link
- *   dependency nudge  a WARNING per bare require under hooks/ the target
- *                     never declared (docs/shared/local-dev.md)
- *
- * Everything here is copy-if-missing, marker-merge or write-if-changed. What
- * needs the network is NOT here — cert validation, repo provisioning, secret
- * publication and the framework freshness check are `omega deploy` prechecks
- * (deploy-precheck.js).
+ * What needs the remote side is NOT here: certs, repos, secrets and the
+ * framework freshness check are `omega deploy` prechecks (deploy-precheck.js).
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
@@ -127,8 +105,9 @@ function checkNodeVersion(projectDir, requiredMajor, warn) {
  *
  * @param {string} projectDir - The target root.
  * @param {object} log - `{ log, warn, error }` handed to the engine.
+ * @param {object} [options] - `env`, the environment the target's keys are composed in (default: process.env).
  */
-async function copyDefaults(projectDir, engineLogger) {
+async function copyDefaults(projectDir, engineLogger, { env } = {}) {
   projectDir = projectDir || build.getRootPath('project');
   engineLogger = engineLogger || logger;
 
@@ -139,40 +118,28 @@ async function copyDefaults(projectDir, engineLogger) {
     return;
   }
 
-  // Template substitution context — `{{ versions.node }}` etc. resolved at scaffold time.
-  // Source of truth is @omega.js/desktop's pinned `omega.nodeRuntime` (the Electron-bundled
-  // Node major; consumers' .nvmrc additionally self-syncs from the live Electron feed via
-  // scripts/sync-nvmrc.js). `engines.node` is deliberately NOT used here — it's the honest
-  // dev floor (`>=24`), not a renderable version.
-  // `githubSecrets` is the build workflow's env block, GENERATED from the env
-  // schema ([#627](https://github.com/Omega-JS-Stack/omega/issues/627)): one
-  // `KEY: ${{ secrets.KEY }}` line per key the schema delivers to desktop, at
-  // the token's two-space indent. The yml rule below re-renders on every verb,
-  // so the block tracks the schema like the node version tracks the pin.
-  // The composed half (#835): the brand's PRODUCTION values name the keys the
-  // schema cannot, which on desktop is the consumer's own `.env` lines. NAMES
-  // only ever reach the workflow file; no value is rendered anywhere.
+  // `versions.node` is the pinned `omega.nodeRuntime`, never `engines.node`,
+  // which is a dev floor (`>=24`) and not a renderable version. `githubSecrets`
+  // is generated from the env schema plus the keys the brand's own PRODUCTION
+  // env names: only NAMES reach the workflow file, no value is rendered.
   const { composeTargetEnv } = require('@omega.js/config');
-  const { values: composed } = composeTargetEnv({ targetDir: projectDir, target: 'desktop', environment: 'production' });
+  const { values: composed } = composeTargetEnv({ targetDir: projectDir, target: 'desktop', environment: 'production', env });
 
   const templateContext = {
     versions: { ...(package.engines || {}), node: package.omega.nodeRuntime },
     githubSecrets: renderSecretsBlock('desktop', { indent: '  ', values: composed }),
   };
 
-  // Scaffolding runs through the shared devkit engine (vendored at prepare time).
-  // Engine built-ins cover @omega.js/desktop's structural rules: `_.` renames (`_.gitignore` → `.gitignore`),
-  // archive-dir skips (`_mas/` reference plists ship in the package, never to
-  // consumers — `_`-prefixed FILENAMES like `test/_init.js` still copy), and
-  // write-only-if-changed.
+  // The shared devkit engine renames `_.` files (`_.gitignore` → `.gitignore`)
+  // and skips archive dirs: the `_mas/` reference plists ship in the package,
+  // never to consumers. `_`-prefixed FILENAMES like `test/_init.js` still copy.
   const { applyDefaults } = require('@omega.js/devkit/defaults-engine');
   const { renderTokens } = require('@omega.js/devkit/tokens');
 
-  // Layer-aware config (cp121c/cp122d): brand targets carry NO local-layer
-  // omega.json5 — the brand file's `targets.*` is the per-target home, and
-  // the local file is the STANDALONE escape hatch only. Inside a brand
-  // monorepo the template's config must not scaffold at all (the old
-  // targets-only seed kept resurrecting deleted local files on every run).
+  // A brand target carries NO local omega.json5: the brand file's `targets.*` is
+  // its home, and the local file is for a STANDALONE project only. So inside a
+  // brand monorepo the template's config must not scaffold at all, or a deleted
+  // local file comes back on every run.
   const { resolveSeedMode } = require('@omega.js/config');
   const seed = resolveSeedMode(projectDir);
   const isBrandTarget = !seed.standalone;
@@ -184,13 +151,10 @@ async function copyDefaults(projectDir, engineLogger) {
       // Consumers own their files — never overwrite what exists.
       '**/*': { overwrite: false },
       ...(isBrandTarget ? { 'config/omega.json5': { skip: true } } : {}),
-      // Marker-section merges: framework owns the Default section, consumer owns
-      // everything below the Custom marker. Every verb keeps the framework
-      // section live-synced without clobbering the consumer's values.
-      // The target-root .env is NOT scaffolded ([#678](https://github.com/Omega-JS-Stack/omega/issues/678)):
-      // the brand root's .env is the one file humans and the manager edit, a
-      // target .env is an optional per-key override a HUMAN writes, and no
-      // machine writes a target .env — so the template is gone.
+      // Marker-section merge: the framework owns the Default section, the
+      // consumer everything below the Custom marker. The target-root .env is NOT
+      // scaffolded: it is an optional per-key override a HUMAN writes, and no
+      // machine ever writes one.
       '_.gitignore': { mergeLines: true, template: templateContext },
       // The one TRACKED file under config/certs/ ([#913](https://github.com/Omega-JS-Stack/omega/issues/913)),
       // and framework-owned like the workflow YAMLs: it explains where signing
@@ -212,22 +176,16 @@ async function copyDefaults(projectDir, engineLogger) {
       // renderer is tolerant — GitHub Actions' `${{ secrets.X }}` survives — and
       // the engine skips the write when the rendered content is byte-identical.
       '**/*.{yml,yaml}': { overwrite: true, template: templateContext },
-      // CI (#265): GitHub runs workflows from the REPO ROOT only, so a per-target
-      // .github/workflows/ in a brand monorepo can never fire — the #627 secrets
-      // block was rendering into a file Actions would never execute. It is
-      // composed into the brand root below instead, scoped to this target's
-      // path, exactly as web and the extension do. Last-match-wins over the yml
-      // rule above; a STANDALONE target (its own git root) keeps its own copy.
+      // GitHub runs workflows from the REPO ROOT only, so a per-target
+      // .github/workflows/ in a brand monorepo can never fire: it is composed
+      // into the brand root below instead. A STANDALONE target (its own git
+      // root) keeps its own copy. Last-match-wins over the yml rule above.
       ...(isBrandTarget ? { '.github/**/*': { skip: true } } : {}),
     },
-    // The firewall step and the workspace flag are devkit's, rendered wherever
-    // a workflow is WRITTEN ([#872](https://github.com/Omega-JS-Stack/omega/issues/872),
-    // [#898](https://github.com/Omega-JS-Stack/omega/issues/898)): the brand
-    // lane gets both inside composeWorkflow below, a STANDALONE target here, on
-    // the copy this engine writes. The action, its pin and the flag live in ONE
-    // place, so none of the four templates restates them. A standalone target
-    // is its own repo root and declares no workspaces, so the flag renders to
-    // nothing here.
+    // The firewall step and the workspace flag are devkit's, rendered wherever a
+    // workflow is WRITTEN: a brand target gets both in composeTargetWorkflows
+    // below, a STANDALONE one here, where the flag renders to nothing (it is its
+    // own repo root and declares no workspaces).
     transform: (contents) => renderInstallWorkspace(renderInstallFirewall(contents)),
     logger: engineLogger,
   });
@@ -254,20 +212,9 @@ async function copyDefaults(projectDir, engineLogger) {
 }
 
 /**
- * Remove the sibling `config/certs/.gitignore` left over from the era when
- * `config/certs/` was ignored whole
- * ([#913](https://github.com/Omega-JS-Stack/omega/issues/913)). The directory's
- * README is the one tracked explanation of where signing material really lives,
- * and a nested ignore file of `*` + `!.gitignore` beats the parent file, so it
- * keeps hiding the README on a target scaffolded before the new rules. The
- * parent's own retired `config/certs/` line needs no healing: the marker merge
- * drops it with the rest of the framework block
- * ([#926](https://github.com/Omega-JS-Stack/omega/issues/926)). A copy an
- * EARLIER run already moved into the consumer's Custom section is the
- * consumer's by that rule and is left alone.
- *
- * The sibling is framework-written and known byte for byte, so only that exact
- * shape is removed. Anything a consumer wrote stays.
+ * Remove the retired `config/certs/.gitignore`: a nested ignore file beats the
+ * parent's, so it keeps hiding the directory's tracked README. Only the exact
+ * shape the framework wrote is removed; anything a consumer wrote stays.
  *
  * @param {string} projectDir - The target root.
  * @param {object} engineLogger - `{ log, warn }`.
@@ -306,6 +253,7 @@ function checkLocality(projectDir) {
  * @param {string} [options.projectDir] - The target root (default: cwd).
  * @param {function} [options.log] - Line logger (silent by default).
  * @param {function} [options.warn] - Warning logger (silent by default).
+ * @param {object} [options.env] - The environment the installs run in (default: process.env).
  * @returns {Promise<{ written: string[], merged: string[], changed: string[] }>}
  *   Target-relative paths per outcome — empty on a no-op run.
  */
@@ -314,13 +262,13 @@ async function ensureTarget(options) {
   const projectDir = options.projectDir || build.getRootPath('project');
   const log = options.log || (() => {});
   const warn = options.warn || (() => {});
+  const { env = process.env } = options;
   const result = { written: [], merged: [], changed: [] };
 
-  // The framework's own tree is not a consumer target. Running the framework's
-  // suite from packages/desktop puts the framework at the cwd, and a verb that
-  // scaffolds unconditionally would install its own peer deps into itself and
-  // scatter the consumer defaults through the package. Refuse, quietly: this is
-  // a normal state, not a broken one.
+  // The framework's own tree is not a consumer target: scaffolding it would
+  // install its peer deps into itself and scatter the consumer defaults through
+  // the package. Refused quietly, because the framework's own suite runs from
+  // packages/desktop and that is a normal state.
   if (readProject(projectDir).name === package.name) {
     return result;
   }
@@ -340,9 +288,9 @@ async function ensureTarget(options) {
   ensureNvmrc(projectDir, requiredMajor, result);
   checkNodeVersion(projectDir, requiredMajor, warn);
 
-  await ensurePeerDependencies({ projectDir, package, log, warn });
+  await ensurePeerDependencies({ projectDir, package, log, warn, env });
 
-  const applied = await copyDefaults(projectDir, { log: () => {}, warn, error: warn });
+  const applied = await copyDefaults(projectDir, { log: () => {}, warn, error: warn }, { env });
   if (applied) {
     result.written.push(...applied.written);
     result.merged.push(...applied.merged);

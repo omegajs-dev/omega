@@ -42,7 +42,7 @@ function hasContent(object) {
 /**
  * Load the target files every check reads onto `main`.
  *
- * @param {object} main - The CLI's Main instance (firebaseProjectPath).
+ * @param {object} main - The CLI's Main instance (firebaseProjectPath, and `env`, process.env unless given).
  * @returns {object} The same main, for chaining.
  */
 function loadFiles(main) {
@@ -56,14 +56,12 @@ function loadFiles(main) {
   // read {}.
   main.remoteconfigJSON = loadJSON(`${main.firebaseProjectPath}/remoteconfig.template.json`);
   main.projectPackage = main.package;
-  // Resolved through @omega.js/config (local ← brand root, no framework-defaults
-  // layer). Throws on secrets/parse errors (the checks ARE the audit — hard
-  // failures are correct here). The omega-config check validates the resolved
-  // config against the shared schema (friction #5). A brand target carries no
-  // file of its own — the brand root's config resolves alone.
+  // Throws on a secret or a parse error: the checks ARE the audit, so a hard
+  // failure is right here. A brand target carries no file of its own, and the
+  // brand root's config resolves alone.
   main.omegaConfigJSON = (omegaConfig.hasOmegaConfig(main.firebaseProjectPath)
     || omegaConfig.findBrandRoot(main.firebaseProjectPath))
-    ? omegaConfig.loadConfig(main.firebaseProjectPath, 'backend').config
+    ? omegaConfig.loadConfig(main.firebaseProjectPath, 'backend', { env: main.env }).config
     : {};
   main.gitignore = jetpack.read(`${main.firebaseProjectPath}/.gitignore`) || '';
 

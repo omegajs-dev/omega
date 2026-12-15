@@ -1,14 +1,9 @@
 /**
- * the ONE icon system: native Font Awesome markup everywhere, inlined
- * at build, upgraded at runtime.
- *
- * The build half. `inlineIcons` is a post-render pass over the finished HTML,
- * so it is unit-testable the way cachebreak-html.js is, plus one real
+ * The build half of the ONE icon system: `inlineIcons` as a unit, plus one real
  * mini-site build proving the transform is wired into the Eleventy lane.
  *
- * The load-bearing property: the markup this pass emits is BYTE-IDENTICAL to
- * what @omega.js/client's icon-renderer would have produced in the browser —
- * same `data-omega-fa` stamp, same injected SVG root attributes — so build
+ * The load-bearing property: the markup this pass emits is BYTE-IDENTICAL to what
+ * @omega.js/client's icon-renderer would have produced in the browser, so build
  * and runtime can never render the same icon two different ways.
  */
 const assert = require('node:assert/strict');

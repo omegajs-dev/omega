@@ -1,15 +1,11 @@
 /**
- * Brand-backend calls made AS a managed user — password verification plus
- * the two @omega.js/backend endpoints the account service drives after auth changes:
- * POST /user/signup (completes the signup flow: welcome email, marketing
- * lists, contact inference) and PUT /marketing/contact (pushes the contact
- * to every marketing provider in one call).
+ * Brand-backend calls made AS a managed user: password verification, plus the
+ * signup and marketing-contact endpoints the account service drives.
  *
- * Auth model: mint a custom token with the Admin credentials, exchange it
- * for an ID token at the public Firebase Auth REST API (needs the web
- * apiKey from firebase state), then call the backend as that user. Methods
- * throw on failure; the handler downgrades failures to warnings because
- * the backend may simply not be deployed yet on a fresh brand.
+ * A custom token minted with the admin credentials is exchanged for an ID token
+ * (which needs the web apiKey), then the backend is called as that user.
+ * Signup and sync throw on failure, and the handler downgrades that to a
+ * warning: a fresh brand's backend may simply not be deployed yet.
  */
 const AUTH_API_BASE = 'https://identitytoolkit.googleapis.com/v1';
 

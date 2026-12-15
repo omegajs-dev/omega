@@ -82,24 +82,15 @@ function getOperationHandler(serviceDir, operationName, type) {
 }
 
 /**
- * Split a handler return into the within-run carry vs transient output.
+ * A handler returns nothing, or an object with these keys and no other: any
+ * other top-level key throws, so nothing leaks into the carry by accident.
  *
- * STRICT contract — handler returns MUST be one of:
- *   - undefined / null                              → no-op
- *   - { state: {...} }                              → carry only (this run's serviceData, never a file)
- *   - { output: {...} }                             → transient only (lands in .omega/runs/{ts}.json)
- *   - { state, output }                             → both
- *   - { status, error?, reason?, state?, output? }  → status/error/reason are metadata, allowed alongside state/output
- *
- * Any other top-level key throws. This prevents accidental data leakage into
- * the carry via an "everything dumps to serviceData" pattern.
- *
- * `state` is the LATER-OPERATIONS channel and nothing more (#434 retired the
- * .omega/state.json cache): a value a following operation in the same service needs
- * (the zone id, the bundle id, the Sentry project map). A fact that must
- * OUTLIVE the run belongs in config/omega.json5 via lib/config-write.js — or
- * in the brand .env via lib/env-secret.js when it is secret-shaped. Anything
- * else (counts, success/fail flags, "what happened this run") goes to `output`.
+ * - `state`: a value a LATER operation of the same service needs this run (the
+ *   zone id), never a file. A fact that must OUTLIVE the run goes to
+ *   config/omega.json5 (lib/config-write.js), a secret one to the brand .env
+ *   (lib/env-secret.js).
+ * - `output`: counts and flags, for .omega/runs/{ts}.json.
+ * - `status`, `error`, `reason`: metadata about the run.
  */
 const ALLOWED_KEYS = new Set(['state', 'output', 'status', 'error', 'reason']);
 

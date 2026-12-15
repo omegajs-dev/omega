@@ -20,12 +20,10 @@ const { isCountedFeature } = account;
 // called anything and the shape test below is what protects the rest.
 const OVERRIDES_KEY = 'overrides';
 
-// Counters that live on a USER doc with no catalog entry: the framework's own
-// anti-abuse gates, which pass consume() an explicit limit because they are
-// security controls rather than plan features. Only the ids that reach a user
-// document belong here — an anonymous-keyed counter (signups, the public
-// marketing subscribe lane) lives in the `usage` collection this cron deletes
-// wholesale.
+// The framework's own anti-abuse counters, which sit on a USER doc with no catalog
+// entry. Only ids that reach a user document belong here: an anonymous-keyed one
+// (signups, the public subscribe lane) lives in the `usage` collection this cron
+// deletes wholesale.
 const FRAMEWORK_COUNTERS = ['email-preferences'];
 
 /**
@@ -79,12 +77,9 @@ async function clearUnauthenticatedUsage(ctx, omega) {
 async function resetAuthenticated(omega, ctx) {
   const isFirstOfMonth = new Date().getDate() === 1;
 
-  // The field paths to QUERY on. A Firestore query names a field, so the ids
-  // have to be enumerable: every counted feature the catalog defines, plus the
-  // framework's own gates, which count on a user doc with an explicit limit and
-  // carry no catalog entry ([#647](https://github.com/Omega-JS-Stack/omega/issues/647)).
-  // This list decides who is FOUND; it does not decide what is reset — see
-  // below, where every counter-shaped key on the fetched document is cleared.
+  // The field paths to QUERY on: a Firestore query names a field, so the ids must be
+  // enumerable. This list decides who is FOUND, never what is reset: below, every
+  // counter-shaped key on the fetched document is cleared.
   const catalog = omega.config.features || {};
   const features = [
     ...Object.keys(catalog).filter((id) => isCountedFeature(catalog[id])),
@@ -148,13 +143,10 @@ async function resetAuthenticated(omega, ctx) {
   const userIds = Object.keys(usersToReset);
   ctx.log(`authenticated: Found ${userIds.length} users to reset`);
 
-  // Single write per user: reset daily (always) + monthly (on 1st) on EVERY
-  // counter block the document carries, whatever its key. Catalog membership is
-  // deliberately not the test — a counter the catalog never named is still a
-  // counter, and sweeping only the catalog left the framework's own gates
-  // growing forever, which permanently refused a user after five uses.
-  // `usage.overrides` is a map of LIMITS, not counts, so it is skipped: an
-  // admin granted those credits and a reset is not a revoke.
+  // One write per user, on EVERY counter block the document carries. Never test for
+  // catalog membership: the framework's own gates are not in it, and one never reset
+  // refuses a user for good. `usage.overrides` holds LIMITS an admin granted, not
+  // counts, so it is skipped.
   for (const uid of userIds) {
     const { ref, usage } = usersToReset[uid];
 

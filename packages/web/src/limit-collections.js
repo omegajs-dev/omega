@@ -1,17 +1,12 @@
 /**
- * Dev-mode collection limiting (#190) — the successor to
- * jekyll-uj-powertools' limit-collections generator: a brand whose blog runs
- * to thousands of documents samples that collection LOCALLY so the dev build
- * stays fast. Config is `targets.web.dev.limitCollections`
- * ({ posts: 50, randomize: true }).
+ * Dev-mode collection limiting, `targets.web.dev.limitCollections`
+ * ({ posts: 50, randomize: true }): a big collection is sampled LOCALLY so the
+ * dev build stays fast. The sample is picked from the files on disk at configure
+ * time, and a preprocessor drops the rest (an explicit `false` skips the
+ * template), so they cost no page, collection entry or taxonomy term.
  *
- * The sample is chosen from the collection's files on disk at configure time
- * and everything outside it is dropped by a preprocessor (an explicit `false`
- * skips the template), so a limited collection costs nothing at all — no
- * pages, no collection entries, no taxonomy terms. Development builds only:
- * a production build always ships the whole site, and it never samples even
- * when the key is set. The config is still VALIDATED in production, so a
- * typo fails on `omega build` too.
+ * A production build never samples, but it still VALIDATES the config, so a typo
+ * fails `omega build` too.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -20,11 +15,9 @@ const { isProduction } = require('@omega.js/config/environment');
 
 const logger = new Logger('limit-collections');
 
-// The engine's content collections ↔ the consumer dir each one's documents
-// live in, plus the order collections.js lists them in: posts and updates
-// read newest-first, team and alternatives ascend. Dated post filenames sort
-// by date, so a path sort reproduces both orders — first-N keeps the
-// documents the site shows FIRST.
+// The engine's content collections: the consumer dir of each one's documents, and
+// the order collections.js lists them in. Dated filenames sort by date, so a path
+// sort reproduces both orders and first-N keeps what the site shows FIRST.
 const COLLECTIONS = {
   posts: { dir: '_posts', newestFirst: true },
   alternatives: { dir: '_alternatives', newestFirst: false },
@@ -155,12 +148,12 @@ function collectionDocuments(consumerDir, name, collections) {
  * @param {string} options.consumerDir - the consumer site (Eleventy input dir)
  * @param {object} [options.limits] - the raw dev.limitCollections config
  * @param {Array<object>} [options.collections] - the brand's own collections (readCollections' output)
- * @param {string} [options.environment] - the build's environment (#717, read through the one surface) — production never samples
+ * @param {object} [options.env] - the environment object of the build (default: process.env); production never samples
  * @returns {{ dropped: Set<string>, limited: Array<{ name: string, kept: number, total: number }> }|null} null when nothing is limited
  */
 function applyCollectionLimits(eleventyConfig, options) {
   const config = readLimits(options.limits, options.collections);
-  if (!config || !config.entries.length || isProduction()) return null;
+  if (!config || !config.entries.length || isProduction({ env: options.env })) return null;
 
   const dropped = new Set();
   const limited = [];

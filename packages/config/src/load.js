@@ -1,64 +1,13 @@
 /**
- * omega.json5 discovery + loading.
+ * omega.json5 discovery + loading: ONE authored location per project dir,
+ * config/omega.json5, and one merge chain. The chain, the overlays, the target names and
+ * the target layer: docs/shared/config.md § Resolution.
  *
- * ONE authored location per project dir: config/omega.json5. A deployed
- * backend still resolves its staged functions/config/omega.json5 naturally —
- * the runtime's projectDir IS the functions dir (its cwd), so the staged file
- * is that dir's own config/omega.json5. The old second probe location
- * (functions/config under the TARGET root) died with the src/dist pillar: the
- * staged compose output must never read back as an authored local layer, or a
- * brand edit goes stale behind the previous stage.
- *
- * Brand-monorepo hierarchy: when projectDir is a target inside a brand
- * monorepo ({brand}/targets/{target}), the brand root's config/omega.json5 is the
- * brand layer under the target's file, and a brand naming a company
- * (`company: { id }`) inherits that company's own config/omega.json5 underneath
- * that (#677). Resolution for a target:
- *
- *   schema defaults ← framework defaults ← company ← company.<environment> ← brand shared ← brand targets[name] ← brand root config/seo.json5 ← brand.<environment> ← local shared ← local targets[name] ← root config/seo.json5 (no brand layer) ← local.<environment>
- *
- * The bottom layer derives from the schema's own `default:` entries
- * ([#478](https://github.com/Omega-JS-Stack/omega/issues/478)) — the one home
- * of every default. `options.defaults` sits above it for the cases where a
- * framework genuinely differs.
- *
- * The company file layers exactly like the brand file (shared, then its
- * targets[name] entry) minus its `brands` key, which is company plumbing that
- * means nothing inside a brand.
- *
- * Every layer is TWO files, not one
- * ([#856](https://github.com/Omega-JS-Stack/omega/issues/856)): its omega.json5
- * and the `omega.<environment>.json5` overlay beside it, which wins over its
- * OWN base and still loses to the layer above (each file keeping the
- * shared-then-targets[name] split). The environment is envEnvironment()'s
- * answer, exactly the vocabulary the `.env.<environment>` overlays are suffixed
- * with (#586), so ONE word names the config overlay, the env overlay and the
- * runtime's own environment. Only the RUNNING environment's overlay composes,
- * and a missing overlay is nothing. A file named for anything else
- * (`omega.staging.json5`) is not a layer at all, so nothing reads it and there
- * is nothing to warn about. An overlay holds only the OVERRIDES: the validator
- * judges the merged result, never an overlay on its own.
- *
- * Targets are keyed by NAME (#886): the target dir IS the name
- * (targets/community → the `community` entry), and that entry is the target
- * layer of the chain. A standalone project has no such dir, so its name is the
- * single target of that framework's type its own file declares (a deployed
- * backend staged from `api: { type: 'backend' }` is still the `api` target).
- * The caller passes the framework TYPE it runs, and a name declared with a
- * different type fails loud (see targets.js).
- *
- * "shared" = the file minus its `targets` key. A target entry may override
- * ANY shared key — same agnostic deep merge at every step (see merge.js), so
- * a per-surface Sentry DSN or analytics id is just
- * targets.<name>.monitoring.providers.sentry.dsn.
- * Target-section keys land at the TOP LEVEL of the resolved config
- * (targets.desktop.platforms resolves to config.platforms, for a target NAMED desktop); the merged
- * `targets` map itself is kept on the result purely so enabled-target
- * enumeration survives resolution — settings are never read from it.
- *
- * Secrets hard-fail: raw files are scanned BEFORE any merge — a secret in
- * any target section (requested or not) throws. Schema findings come back
- * as `errors` so callers pick their strictness (audit throws, boot warns).
+ * Never probe functions/config or dist/config from the TARGET root: the staged compose
+ * output must not read back as an authored local layer, or a brand edit goes stale behind
+ * the previous stage. The resolved `targets` map is kept only to enumerate the enabled
+ * targets; settings are never read from it. Secrets throw BEFORE any merge, while schema
+ * findings come back as `errors`, so callers pick their strictness.
  */
 
 const fs = require('node:fs');
@@ -219,13 +168,9 @@ function readSeoSidecar(basePath) {
 function findBrandRoot(projectDir) {
   let targetDir = path.resolve(projectDir);
 
-  // A backend's runtime cwd is its functions/ dir (Cloud Functions and the
-  // emulator both boot there), and `omega test` resolves from the staged
-  // dist/ — the target root is one level up from either. Mirrors the
-  // functions/config/omega.json5 entry in CONFIG_LOCATIONS. Without dist/
-  // here the walk looked for targets/ one level too low, so a brand-root .env
-  // never joined the cascade
-  // ([#257](https://github.com/Omega-JS-Stack/omega/issues/257)).
+  // A backend's runtime cwd is its functions/ dir, and `omega test` resolves from the
+  // staged dist/: the target root is one level up from either. Without this the walk looks
+  // for targets/ one level too low, and a brand-root .env never joins the cascade.
   if (TARGET_SUBDIRS.includes(path.basename(targetDir))) {
     targetDir = path.dirname(targetDir);
   }
@@ -278,21 +223,12 @@ function stripCompanyPlumbing(config) {
 }
 
 /**
- * SEARCH upward from any directory to the nearest brand-monorepo root: the
- * first ancestor carrying an omega.json5 that is not itself a TARGET of a brand
- * above it (target rule = findBrandRoot's: directly under a targets/ dir with a
- * brand-level config/omega.json5 one level above — so a brand living inside
- * some larger workspace's targets/ folder still resolves as a brand root).
+ * SEARCH upward from any directory to the nearest brand-monorepo root: the first ancestor
+ * carrying an omega.json5 that is not itself a TARGET of a brand above it. findBrandRoot
+ * only CLASSIFIES one target dir; a standalone project resolves to itself here.
  *
- * Complements findBrandRoot, which CLASSIFIES one target dir (target → its brand,
- * else null): resolveBrandRoot works from anywhere in the tree — the brand
- * root itself, targets/{target}, targets/{target}/functions, or any subdirectory — and a
- * standalone config-carrying project resolves to itself.
- *
- * The walk is BOUNDED at the nearest `.git` (that directory is still checked
- * first — a brand root is normally its own git root): past the repo boundary
- * is somebody else's tree, never this project's brand. The plugin's inject
- * hook bounds its identical walk the same way.
+ * BOUNDED at the nearest `.git` (checked first, since a brand root is normally its own git
+ * root): past it is somebody else's tree. The plugin's inject hook bounds its walk alike.
  *
  * @param {string} startDir - Any directory inside the project tree
  * @returns {string|null} Absolute brand (or standalone-project) root, or null
@@ -308,11 +244,10 @@ function resolveBrandRoot(startDir) {
     // functions/ is ([#299](https://github.com/Omega-JS-Stack/omega/issues/299)).
     if (!TARGET_SUBDIRS.includes(path.basename(dir)) && resolveConfigPath(dir)) {
       const grandparent = path.dirname(path.dirname(dir));
-      // `apps` here is DETECTION, not compatibility: a pre-#443 brand must
-      // resolve to its TRUE root so discovery fails loud with the
-      // targets-rename pointer. Stopping at a config-carrying target dir
-      // would instead load that target AS the brand — and let the migration
-      // itself no-op when run from inside one.
+      // `apps` here is DETECTION, not compatibility: a brand with the old folder name must
+      // resolve to its TRUE root so discovery fails loud with the targets-rename pointer.
+      // Stopping at a config-carrying target dir would load that target AS the brand, and
+      // let the migration itself no-op when run from inside one.
       const parentName = path.basename(path.dirname(dir));
       const isTargetOfBrand = (parentName === 'targets' || parentName === 'apps')
         && fs.existsSync(path.join(grandparent, 'config', FILE_NAME));
@@ -481,10 +416,11 @@ function getEnabledTargets(config) {
  * `cloud.config` under a null id, so no reader anywhere needs a fallback.
  * @param {string} hostRoot - The brand root the company is named from.
  * @param {object} config - The merged config (its `company`, `brand` and `cloud` blocks).
+ * @param {object} options - `env`, the env object the load reads.
  * @returns {{ id: string|null, name: string|null, url: string|null, images: object, credit: boolean, cloud: { config: object }, webhooks: boolean }}
  */
-function companyFacts(hostRoot, config) {
-  return companySection(resolveCompany(hostRoot, config));
+function companyFacts(hostRoot, config, { env }) {
+  return companySection(resolveCompany(hostRoot, config, { env }));
 }
 
 /**
@@ -510,45 +446,28 @@ function fillPagesBrandUrl(config, targets) {
 }
 
 /**
- * Load + resolve a project's omega.json5.
+ * Load + resolve a project's omega.json5. Schema findings come back as `errors`, never thrown.
  * @param {string} projectDir - The project root (target root in a brand monorepo).
- * @param {string} [target] - The framework TYPE this project runs ('web',
- *   'backend', ...). When given, the target sections overlay the shared
- *   namespace. When omitted, the brand + local files merge whole (targets map
- *   included): the shape tools like omega-manager's disperse want.
- * @param {object} [options]
- * @param {object} [options.defaults] - Framework defaults, layered directly on
- *   top of the schema defaults (#478) — only what this framework does differently.
- * @param {string} [options.environment] - The environment this load is FOR (one
- *   of ENV_ENVIRONMENTS): which `omega.<environment>.json5` overlay composes
- *   ([#856](https://github.com/Omega-JS-Stack/omega/issues/856)). Every lane
- *   that produces a PRODUCTION artifact names it, the way stageFunctions()
- *   already names one for the `.env` overlay beside it (#586), because the
- *   ambient answer is the composing machine's and a build from a terminal
- *   resolves `development`. Omitted (a dev boot, a deployed runtime) = the
- *   running environment, envEnvironment().
- * @param {boolean} [options.record] - `false` skips the brand's line in the
- *   machine registry, for a caller that writes nothing (`omega status`).
+ * @param {string} [target] - The framework TYPE this project runs; omitted = a whole merge.
+ * @param {object} [options] - `defaults`: what this framework does differently from the schema.
+ * @param {string} [options.environment] - The overlay's environment. A lane that builds a PRODUCTION
+ *   artifact must name it: the default is this machine's, `development` from a terminal.
+ * @param {boolean} [options.record] - `false` skips the brand's line in the machine registry.
+ * @param {object} [options.env] - Env object for the whole load (defaults to process.env).
  * @returns {{ config: object, errors: string[], warnings: string[], enabled: boolean|null, name: string|null, files: { local: string, brand: string|null, company: string|null } }}
- *   `enabled` = whether the resolved NAME is listed under `targets` (null when
- *   no target was requested); schema `errors` are returned, not thrown; only
- *   secrets and unusable files throw. `warnings` are advisory findings (e.g. >1
- *   backend target); `name` is the target-dir-resolved target name (for a
- *   standalone project, the single declared target of that type, else the type
- *   word; null when no target was requested).
+ *   `enabled` = whether the resolved `name` is listed under `targets`; both null with no target.
  */
 function loadConfig(projectDir, target, options) {
   options = options || {};
+  const { env = process.env } = options;
 
   if (target && !TARGETS.includes(target)) {
     throw new Error(`Unknown target "${target}" — must be one of [${TARGETS.join(', ')}]`);
   }
 
-  // From a TARGET_SUBDIR (functions/, dist/) the local layer is its own
-  // config/omega.json5 (the STAGED compose — the deployed runtime's view).
-  // Before any stage exists, fall back to the target root's authored file one
-  // level up, so a bare emulator/loadConfig from the functions cwd — or a test
-  // run resolving from the not-yet-staged dist/ — sees the same layers the
+  // From a TARGET_SUBDIR (functions/, dist/) the local layer is its own config/omega.json5
+  // (the STAGED compose, the deployed runtime's view). Before any stage exists, fall back
+  // to the target root's authored file one level up, so the load sees the same layers the
   // stage would compose.
   let localPath = resolveConfigPath(projectDir);
   if (!localPath && TARGET_SUBDIRS.includes(path.basename(path.resolve(projectDir)))) {
@@ -570,16 +489,14 @@ function loadConfig(projectDir, target, options) {
   // The company layer comes from the brand's typed `company: { id }` through the
   // ONE resolver (#677), which also answers for a runner that received a
   // generated layer instead of a machine to resolve on.
-  const company = resolveCompany(companyHostRoot(projectDir), brand || local);
+  const company = resolveCompany(companyHostRoot(projectDir), brand || local, { env });
   const companyPath = company.configFile;
 
-  // Each layer's environment overlay (#856), found beside its own base file.
-  // The environment is the one the CALLER named when it named one (a lane that
-  // knows what its artifact is FOR), else this machine's ambient answer, which
-  // is what a dev boot and a deployed runtime both want.
+  // Each layer's environment overlay: the environment the CALLER named, else this
+  // machine's ambient answer, which is what a dev boot and a deployed runtime both want.
   // lazy require: env.js depends on this module (findBrandRoot)
   const { envEnvironment } = require('./env.js');
-  const environment = resolveOverlayEnvironment(options.environment, envEnvironment());
+  const environment = resolveOverlayEnvironment(options.environment, envEnvironment({ env }));
   const { companyOverlay, brandOverlay, localOverlay, brandSeo, localSeo } = resolveLayerFiles({
     companyPath, company: company.config, brandPath, brand, localPath, local, environment,
   });
@@ -632,19 +549,10 @@ function loadConfig(projectDir, target, options) {
 
   const filledBrandUrl = fillPagesBrandUrl(config, targets);
 
-  // The target's own public URL (#588): an entry's explicit `url` already
-  // merged to the top level above, and a bare `community: { type: 'web' }`
-  // derives https://community.<brand host> through the ONE resolver, landing in
-  // that same place, so every reader of the resolved config (site-global's
-  // site.url, the web deploy's host + CNAME) sees THIS target's url and not the
-  // main site's. A target named for its type derives nothing: brand.url IS its
-  // url.
-  //
-  // A brand.url OVERRIDE that reached this target (the entry's own `brand.url`,
-  // the target dir's local layer, a dev layer pointing at localhost) IS the
-  // target url already, never a base to stack the name on: deriving there gave
-  // shop.shop.acme.test and https://admin.localhost:4000. The test is whether
-  // the resolved brand.url still equals the BRAND layer's.
+  // The target's own public URL, derived only while the resolved brand.url still equals the
+  // BRAND layer's. A brand.url OVERRIDE that reached this target IS its url already, never
+  // a base to stack the name on (shop.shop.acme.test, https://admin.localhost:4000).
+  // The rules: docs/shared/config.md § Targets.
   if (target && name !== target && !config.url) {
     // A layer's environment overlay IS that layer's statement of brand.url
     // (#856), so a development brand.url is a brand-layer value like any
@@ -677,13 +585,11 @@ function loadConfig(projectDir, target, options) {
 
   const { errors, warnings } = validateConfig(config, { target });
 
-  // The `company` section is RESOLVED, never typed past its `id` (#677): the
-  // same key the consumer wrote comes back filled, so every reader of a parent
-  // fact (the footer's credit, an email wordmark, the in-house ads api) reads
-  // one shape whether the brand has a company, IS one, or stands alone. Filled
-  // AFTER validation, so a typed name/url/images is still the author's key when
-  // the validator judges it.
-  config.company = companyFacts(companyHostRoot(projectDir), config);
+  // The `company` section comes back filled, so every reader of a parent fact reads one
+  // shape whether the brand has a company, IS one, or stands alone. Filled AFTER
+  // validation, so a typed name/url/images is still the author's key when the validator
+  // judges it.
+  config.company = companyFacts(companyHostRoot(projectDir), config, { env });
 
   // Every brand run writes its own line in the machine registry, which is what
   // makes a sibling brand's `company: { id }` resolvable here without anyone
@@ -694,55 +600,27 @@ function loadConfig(projectDir, target, options) {
       root: companyHostRoot(projectDir),
       name: config.brand && config.brand.name,
       url: config.brand && config.brand.url,
-    });
+    }, { env });
   }
 
   return { config, errors, warnings, enabled, name, files: { local: localPath, brand: brandPath, company: companyPath } };
 }
 
 /**
- * Compose the company+brand+local layers into ONE self-contained config file for
- * a target's deploy upload (friction #31). The runtime's brand walk-up dies at
- * the upload boundary — `firebase deploy` ships only the functions folder —
- * so the staged file must carry the layers above it itself. The target's full
- * interleave (company shared ← company targets[target] ← brand shared ← brand
- * targets[target] ← local shared ← local targets[target]) is frozen into the
- * shared namespace: the deployed
- * runtime's own `deepMerge(defaults, shared, targets[name])` then yields
- * EXACTLY the local resolution. `targets` keeps presence-and-type keys
- * (presence = enabled, and the `type` every entry must declare; every other
- * value is already folded in, so nothing re-applies above the frozen
- * interleave: a raw merged targets map would let a brand-target value beat a
- * local-shared one, flipping the chain).
- * Framework defaults are NOT baked in: the deployed runtime applies its
- * own, so defaults evolve with the shipped package, not the deploy moment.
- *
- * Environment overlays (#856) compose only for an environment the CALLER named:
- * a compose is a BUILD-time op over the authored layers, and the environment an
- * artifact is FOR is the LANE's answer, never the composing machine's (`omega
- * deploy` from a terminal resolves `development`, which would bake a
- * development override into a production upload). So the ambient answer is
- * never read here, and a compose told nothing freezes the base layers alone.
- * The knob is the one stageFunctions() already takes for the `.env` overlay
- * beside it, spelled the same: `options.environment`.
- *
- * The local-layer file is OPTIONAL inside a brand monorepo (same rule as
- * loadConfig since cp121c): a target with no omega.json5 of its own composes
- * from the brand file alone. Standalone projects still require their file.
- *
+ * Compose the company+brand+local layers into ONE self-contained config file for a target's
+ * deploy upload, where no brand walk-up is possible. `targets` keeps only each entry's `type`:
+ * a raw merged map would re-apply a brand-target value above a local-shared one. Framework
+ * defaults are NOT baked in, so they evolve with the shipped package.
  * @param {string} projectDir - Target root or one of its TARGET_SUBDIRS (functions/, dist/).
  * @param {string} target - Canonical target the upload serves ('backend').
- * @param {object} [options]
- * @param {string} [options.environment] - The environment the upload is FOR (one
- *   of ENV_ENVIRONMENTS): which `omega.<environment>.json5` overlay is frozen
- *   into the composed file. Omitted = no overlay at all.
+ * @param {object} [options] - `env`: the env object that names the machine home (default `process.env`).
+ * @param {string} [options.environment] - The overlay the upload is FOR. Omitted = no overlay.
  * @returns {{ config: object, files: { local: string|null, brand: string|null, company: string|null } }}
- *   `files.brand` null = no brand layer above the target (already self-contained);
- *   `files.local` null = the target rides the brand file alone; `files.company`
- *   null = the brand names no company with a tree on this machine.
+ *   A null `files` entry = that layer contributed no file.
  */
 function composeTargetConfig(projectDir, target, options) {
   options = options || {};
+  const { env = process.env } = options;
 
   if (!TARGETS.includes(target)) {
     throw new Error(`Unknown target "${target}" — must be one of [${TARGETS.join(', ')}]`);
@@ -769,7 +647,7 @@ function composeTargetConfig(projectDir, target, options) {
   const local = localPath ? readConfigFile(localPath) : {};
   const brand = brandPath ? readConfigFile(brandPath) : null;
 
-  const company = resolveCompany(companyHostRoot(targetRoot), brand || local);
+  const company = resolveCompany(companyHostRoot(targetRoot), brand || local, { env });
   const companyPath = company.configFile;
 
   // Each layer's overlay for THIS environment and the brand root's seo sidecar,
@@ -810,7 +688,7 @@ function composeTargetConfig(projectDir, target, options) {
   // The resolved company rides the upload like every other layer above it: the
   // deployed runtime has no registry and no company tree, so the facts have to
   // be frozen in here (#677).
-  config.company = companyFacts(companyHostRoot(targetRoot), config);
+  config.company = companyFacts(companyHostRoot(targetRoot), config, { env });
 
   return { config, files: { local: localPath, brand: brandPath, company: companyPath } };
 }

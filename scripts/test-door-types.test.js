@@ -18,7 +18,9 @@ const TSC = path.join(resolvePackageDir('typescript', ROOT), 'bin', 'tsc');
 // The frameworks that publish a test door; devkit, the sixth, ships inside each.
 const FRAMEWORKS = ['backend', 'desktop', 'extension', 'manager', 'web'];
 
-// Every word used as a suite uses it, the five doors each under its own name.
+// Every word used as a suite uses it, the five doors each under its own name. The
+// compiler reads this text and nothing runs it, so its `withEnv` is there for its
+// types and changes no environment.
 const SUITE = `
 web.describe('a suite', () => {
   web.test('a case', async (t) => {

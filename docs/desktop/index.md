@@ -37,6 +37,7 @@ OMEGA Desktop (@omega.js/desktop) is a comprehensive framework for building mode
    - `npx omega test --target=<name> --scope=framework`: run @omega.js/desktop's shipped suites against the target; `--scope=all` runs the target's, then the framework's
    - `npx omega test --target=<name> node_modules/@omega.js/desktop/test/build`: run only the framework suites under that folder, against the target
    - `--filter=<text>` runs only the cases whose name holds the text, in every chosen scope
+   - `--pool=<n>` takes only 1, since each in-app suite file holds the app
    - `npx omega test --target=<name> --extended` (or `TEST_EXTENDED_MODE=true`) opts into tests that hit real external services (Firebase, analytics, update feeds), off by default. `TEST_EXTENDED_MODE` is the shared, unprefixed env var across @omega.js/backend, @omega.js/extension, UJM, and @omega.js/desktop; it propagates to every spawned test environment and prints a warning when on. See [docs/desktop/test-framework.md](test-framework.md#extended-vs-normal-mode).
 
 ### For Framework Development (This Repository)
@@ -211,7 +212,7 @@ Every gulp invocation tees stdout+stderr to `<projectRoot>/logs/dev.log` on `npm
 
 ## CLI
 
-At a brand root, `npx omega <command> --target=<name>`: [docs/manager/brand.md](../manager/brand.md) § Verbs is where every verb runs, and a target folder refuses. A standalone project is its own root and drops the picker. Bare `omega` prints the listing. Every verb runs `ensureTarget()` first: the local scaffold the retired `omega setup` used to own ([#675](https://github.com/Omega-JS-Stack/omega/issues/675)): scripts, `.nvmrc` seed, Node check, peer deps, the defaults tree, the locality warning. It writes no `.env` ([#678](https://github.com/Omega-JS-Stack/omega/issues/678)): the brand root's `.env` is the one file humans and the manager edit, and a target `.env` is an optional per-key override you author yourself. The scripts it syncs spell the verb BARE (`omega build`, never `npx omega`), npm already puts `node_modules/.bin` on the path inside a script; the `npx` form stays canonical for docs and the terminal ([#748](https://github.com/Omega-JS-Stack/omega/issues/748)). The gulp verbs get it from the `defaults` task; `test` and `deploy` call it themselves:
+At a brand root, `npx omega <command> --target=<name>`: [docs/manager/brand.md](../manager/brand.md) § Verbs is where every verb runs, and a target folder refuses. A standalone project is its own root and drops the picker. Bare `omega` prints the listing. Every verb runs `ensureTarget()` first: the local scaffold the retired `omega setup` used to own ([#675](https://github.com/Omega-JS-Stack/omega/issues/675)) ([the list](#what-ensuretarget-guarantees)). It writes no `.env` ([#678](https://github.com/Omega-JS-Stack/omega/issues/678)): the brand root's `.env` is the one file humans and the manager edit, and a target `.env` is an optional per-key override you author yourself. The scripts it syncs spell the verb BARE (`omega build`, never `npx omega`), npm already puts `node_modules/.bin` on the path inside a script; the `npx` form stays canonical for docs and the terminal ([#748](https://github.com/Omega-JS-Stack/omega/issues/748)). The gulp verbs get it from the `defaults` task; `test` and `deploy` call it themselves:
 
 | Command | Description |
 |---|---|
@@ -233,6 +234,23 @@ At a brand root, `npx omega <command> --target=<name>`: [docs/manager/brand.md](
 | `release` | trigger consumer's GH Actions Build & Release workflow, poll-stream logs |
 
 See [docs/desktop/releasing.md](releasing.md) for the end-to-end flow.
+
+### What `ensureTarget()` guarantees
+
+- In this order, and a target that is already whole gets no write:
+  1. **A real target.** The framework's own package is skipped, and a workspace root fails loudly.
+  2. **`package.json`**: the omega scripts, `private: true`, `main` at `dist/main.bundle.js`, and `license: UNLICENSED` when it states none.
+  3. **`.nvmrc`**: written from the framework's pinned Electron runtime when missing.
+  4. **Node version**: a warning when the running major is not that pin.
+  5. **Peer dependencies** (`gulp`, `electron`, `electron-builder`): installed when missing or behind. A major version behind installs nothing and prints the command to run by hand.
+  6. **The defaults tree** (`src/defaults/`): a missing file is copied, and an existing one stays yours.
+     - `.gitignore` and `test/README.md` are merged by section markers.
+     - The workflow files and `config/certs/README.md` are rewritten from the framework's copy.
+     - Inside a brand no `config/omega.json5`, `CHANGELOG.md` or `docs/` lands in the target, and the workflows go to the brand root.
+  7. **`AGENTS.md`**: in a standalone project only.
+  8. **The framework is a dependency of the target**: it fails when `package.json` does not list it.
+  9. **Hook files**: a warning for each package a file under `hooks/` loads that the target never declared.
+- What needs the network beyond that install (certificates, repos, secrets) is an `omega deploy` precheck: [releasing.md](releasing.md).
 
 **The desktop leg of the brand root's `omega migrate`** ([#885](https://github.com/Omega-JS-Stack/omega/issues/885)): this CLI carries no `migrate`. `npx omega migrate --target=<name>` at the brand root runs `@omega.js/desktop/migrate` in-process (`src/commands/lib/migrate.js`). No legacy electron-manager shape converts mechanically yet (the breaking-changes register's by-hand steps cover them), so the leg reports nothing due.
 

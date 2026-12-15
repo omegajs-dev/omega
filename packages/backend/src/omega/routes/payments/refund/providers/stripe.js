@@ -8,11 +8,8 @@
  * Refund amount:
  * - Full refund if the last payment was ≤7 days ago
  * - Prorated refund (based on days remaining in billing period) if >7 days ago
- *
- * After refunding, if the subscription is still active, it is cancelled immediately.
- * Stripe then sends a customer.subscription.deleted webhook which the existing
- * pipeline processes to update Firestore.
  */
+const { instanceEnv } = require('../../../../libraries/env.js');
 const { FULL_REFUND_DAYS } = require('../../../../libraries/payment/refund-policy.js');
 
 module.exports = {
@@ -28,7 +25,7 @@ module.exports = {
    */
   async processRefund({ resourceId, uid, ctx }) {
     const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
-    const stripe = StripeLib.init();
+    const stripe = StripeLib.init({ env: instanceEnv(ctx.omega) });
 
     // 1. Retrieve subscription to get latest_invoice
     const sub = await stripe.subscriptions.retrieve(resourceId);
@@ -113,11 +110,8 @@ module.exports = {
   /**
    * Process a refund for a Stripe ONE-TIME purchase
    *
-   * The order's resource is the checkout session the purchase completed with, and
-   * the payment behind it is what gets refunded. Always FULL: a one-time purchase
-   * buys no billing period, so there is nothing to prorate over
-   * ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
-   *
+   * The payment behind the order's checkout session is refunded, always in FULL: a
+   * one-time purchase buys no billing period to prorate over.
    * @param {object} options
    * @param {string} options.resourceId - Stripe checkout session ID (e.g., 'cs_xxx')
    * @param {string} options.uid - User's UID (for logging)
@@ -127,7 +121,7 @@ module.exports = {
    */
   async processOneTimeRefund({ resourceId, uid, order, ctx }) {
     const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
-    const stripe = StripeLib.init();
+    const stripe = StripeLib.init({ env: instanceEnv(ctx.omega) });
 
     const session = await stripe.checkout.sessions.retrieve(resourceId);
 

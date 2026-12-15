@@ -9,7 +9,7 @@ const path = require('path');
 const fs = require('fs');
 const jetpack = require('fs-jetpack');
 const assert = require('node:assert/strict');
-const { describe, before, after, inApp, applyEnv } = require('@omega.js/desktop/test');
+const { describe, before, after, inApp, applyEnv, ownEnv } = require('@omega.js/desktop/test');
 const { RUN_FACTS_ENV, writeRunFacts } = require('../../../dist/vendor/devkit/test/run-facts.js');
 const { bootFacts } = require('../../../dist/test/runners/boot-app.js');
 const { copyDefaults } = require('../../../dist/commands/lib/ensure-target.js');
@@ -50,17 +50,18 @@ function aboutWorld(parent) {
     }
 
     // A self-test run points the boot at the bundled fixture; this world boots its own project
-    world.restoreEnv = applyEnv({ OMEGA_HOME: home, OMEGA_TEST_BOOT_PROJECT: undefined });
-    await copyDefaults(projectRoot, { log() {}, warn() {}, error() {} });
-    const { boot, done } = await bootFacts(projectRoot);
+    const env = ownEnv({ OMEGA_HOME: home, OMEGA_TEST_BOOT_PROJECT: undefined });
+    await copyDefaults(projectRoot, { log() {}, warn() {}, error() {} }, { env });
+    const { boot, done } = await bootFacts(projectRoot, { env });
     world.done = done;
+    // Fallback: `inApp` reads the run's facts from the process, and each of this file's
+    // worlds names its own for the launch after it.
     world.restoreFacts = applyEnv({ [RUN_FACTS_ENV]: writeRunFacts(world.root, { projectRoot, boot }) });
   });
 
   after(() => {
     if (world.restoreFacts) world.restoreFacts();
     if (world.done) world.done();
-    if (world.restoreEnv) world.restoreEnv();
     if (world.root) fs.rmSync(world.root, { recursive: true, force: true });
   });
 }

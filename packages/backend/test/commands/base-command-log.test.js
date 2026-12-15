@@ -2,17 +2,21 @@
  * Test: every `BaseCommand.log()` line carries `[@omega.js/backend:<verb>]`,
  * and data output (`print`) carries nothing, so `--raw` pipes to `jq`.
  * A REAL verb (`cwd`) runs through the dispatcher, since the verb reaching the
- * tag is the wiring under test. Run (from packages/backend): npm test -- test/commands/base-command-log.test.js
+ * tag is the wiring under test. The last group prints the CLI's own objects: none shows the env it runs on.
+ * Run (from packages/backend): npm test -- test/commands/base-command-log.test.js
  */
 const fs = require('fs');
 const path = require('path');
+const util = require('util');
 const childProcess = require('child_process');
 const jetpack = require('fs-jetpack');
 
 const BuildCommand = require('../../dist/cli/commands/build.js');
 const FirestoreCommand = require('../../dist/cli/commands/firestore.js');
+const { getTests } = require('../../dist/cli/commands/setup-tests/index.js');
+const Main = require('../../dist/cli/index.js');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, captureWrites } = require('@omega.js/backend/test');
+const { describe, test, mkTmp, ownEnv, captureWrites } = require('@omega.js/backend/test');
 
 const RUN = path.join(__dirname, '..', '..', 'dist', 'cli', 'run.js');
 
@@ -77,5 +81,37 @@ describe('BaseCommand.log: every verb line carries [@omega.js/backend:<verb>]', 
     await command.output({ a: 1 }, {});
 
     assert.strictEqual(writes.stdout.join(''), '{\n  "a": 1\n}\n', 'a verb with no output of its own prints indented JSON');
+  });
+
+});
+
+// Booleans and check names alone in here: a failure must not print what these cases guard.
+describe('a printed CLI object never shows the env it runs on', () => {
+  const MARKER = 'marker-only-the-env-holds';
+  const env = ownEnv({ GH_TOKEN: MARKER });
+  const prints = (value) => util.inspect(value, { depth: Infinity, maxArrayLength: null, maxStringLength: null }).includes(MARKER);
+
+  test('a-command-built-with-an-env', () => {
+    const command = new BuildCommand({ argv: { _: ['build'] }, options: {}, env });
+
+    assert.strictEqual(command.env === env, true, 'the command runs on that env');
+    assert.strictEqual(prints(command), false, 'a printed command holds no env value');
+  });
+
+  test('a-setup-check-built-over-a-plain-main-that-carries-an-env', () => {
+    const checks = getTests({ main: { firebaseProjectPath: mkTmp('omega-printed-check-'), env } });
+
+    assert.ok(checks.length > 0, 'the registry built its checks');
+    assert.deepStrictEqual(checks.filter(prints).map((check) => check.constructor.name), [], 'no printed check holds an env value');
+  });
+
+  test('a-main-that-ran-a-verb', async (t) => {
+    const main = new Main();
+
+    captureWrites(t);
+    await main.process(['node', 'script', 'cwd'], { env });
+
+    assert.strictEqual(main.env === env, true, 'the dispatcher runs on that env');
+    assert.strictEqual(prints(main), false, 'a printed Main holds no env value');
   });
 });

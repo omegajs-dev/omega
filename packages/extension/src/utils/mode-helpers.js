@@ -1,29 +1,11 @@
 // Runtime mode helpers: plain functions the context `Omega` classes (src/omega.js,
 // src/page-context.js) and the build-time module (src/build.js) call.
 //
-// The environment half is NOT implemented here any more
-// ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)). It is
-// @omega.js/config's `environment.js`, the ONE module every OMEGA target
-// answers from, and this file only re-exports it beside the extension's own
-// getVersion(). The four framework copies it replaced each carried their own
-// signal list and their own default, and they disagreed with each other.
-//
-// The contract, in full, is the shared module's:
-//   getEnvironment() reads ONE input, the `OMEGA_ENVIRONMENT` variable in
-//   build-time Node and the baked `OMEGA_BUILD_JSON.config.environment` in an
-//   extension context (which has no process.env), and a context with neither
-//   throws by name. Nothing sniffs `manifest.update_url` or NODE_ENV any more:
-//   the build names the environment where it resolves its config (src/build.js's
-//   getConfig) and bakes that same word into every bundle, so what an artifact
-//   WAS BUILT AS is what it answers, wherever it is loaded from.
-//
-//   isDevelopment() / isProduction() / isTesting() DERIVE from it, so they can
-//   never disagree with it and exactly one is true. isProduction() is a real
-//   positive check, never `!isDevelopment()`. Gate "anything non-production"
-//   with `!isProduction()` or `isDevelopment() || isTesting()` intentionally.
-//
-// The shared module requires nothing, so it rides every browser bundle exactly
-// as this file always has.
+// The environment half is only re-exported: @omega.js/config's `environment.js`
+// is the ONE module every OMEGA target answers from. An extension context has no
+// process.env, so it answers what its artifact WAS BUILT AS, wherever it is
+// loaded from. Testing is its own word: gate "anything non-production" with
+// `!isProduction()`. See docs/extension/environment-detection.md.
 const { getEnvironment, isDevelopment, isProduction, isTesting } = require('@omega.js/config/environment');
 
 // `getVersion()` returns the extension's version string.

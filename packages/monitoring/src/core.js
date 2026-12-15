@@ -1,26 +1,12 @@
 /**
- * core — the ONE place error-reporting policy lives (#380).
+ * core: the ONE place error-reporting policy lives: config resolution, the release tag,
+ * the user scrub and the browser bundle filter. The policy: docs/shared/monitoring.md.
  *
- * Pure functions, zero runtime assumptions: no SDK, no `process`, no DOM. The
- * browser bundle imports this file, so an env read here would be a
- * ReferenceError on a web page (esbuild defines only the NODE_ENV key) — every
- * environment signal is passed IN as a gate. `env.js` is the Node/Electron side
- * of that seam.
- *
- * Policy it owns, once for every target:
- *   - config resolution from omega.json5's `monitoring` role section — the
- *     settings live under `monitoring.providers.sentry` (#425) and DSN presence
- *     is the enable signal (no separate `enabled` flag — matches
- *     @omega.js/backend convention: a config block's credentials are its switch)
- *   - the release tag, from the host's own version identity
- *   - user normalization with the email SCRUBBED BY DEFAULT (the uid stays —
- *     it is the join key to the account, and it is not PII on its own)
- *   - the client-side framework-bundle filter: browser events report ONLY when
- *     they come from OUR bundles. User-land page scripts, browser extensions
- *     injecting into the page, and cross-origin "Script error." noise never do.
- *
- * The SDK is never loaded from here. Nothing in this file can turn reporting
- * ON either: it can only say whether a host SHOULD boot one.
+ * Pure functions, zero runtime assumptions: no SDK, no `process`, no DOM. The browser
+ * bundle imports this file, so an env read here would be a ReferenceError on a web page:
+ * every environment signal is passed IN as a gate, and `env.js` is the Node/Electron side
+ * of that seam. Nothing here can turn reporting ON: it only says whether a host SHOULD
+ * boot an SDK.
  */
 
 const DEFAULTS = {
@@ -57,10 +43,8 @@ function providerOptions(section) {
 }
 
 /**
- * Resolve the runtime config and decide whether reporting should boot.
- *
- * Reads omega.json5's `monitoring` role section: the SDK-facing keys come from
- * `monitoring.providers.sentry`, so the resolved options feed init directly.
+ * Resolve the runtime config and decide whether reporting should boot. DSN presence is
+ * the enable signal, and the gates can still refuse.
  *
  * @param {object} section - the `monitoring` config block (target-resolved)
  * @param {object} [gates] - the host's environment signals
@@ -116,14 +100,9 @@ function normalizeUser(user, options) {
 }
 
 /**
- * Build the release tag from the host's own version identity. ONE format on
- * every target (Ian, 2026-08-20): `<brand.id>@<version>` — a Sentry release is
- * comparable across the backend, the desktop app and the browser bundles only
- * when they spell it the same way. The brand id is required config, so a tag
- * missing one is a config hole, not a second format: no id, no tag.
- *
- * The version is the host's own — @omega.js/backend's functions package
- * version, @omega.js/desktop's app version, the browser blob's app version.
+ * Build the release tag from the host's own version identity. ONE format on every target,
+ * `<brand.id>@<version>`, because a Sentry release is comparable across surfaces only when
+ * they spell it the same way. Never a bare version as a fallback: no id, no tag.
  *
  * @param {object} identity - { id, version }
  * @returns {string|undefined} the tag, or undefined when either half is missing

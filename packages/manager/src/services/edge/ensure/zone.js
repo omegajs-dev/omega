@@ -1,21 +1,12 @@
 /**
- * Ensure the zone exists in Cloudflare.
+ * Ensure the zone exists in Cloudflare; for a subdomain project that is the
+ * PARENT zone. Creating it is inert until the registrar's nameservers point at
+ * it, so a pending zone reports them, and a terminal run polls when the registrar
+ * is a manual one.
  *
- * Creates the zone when missing — for subdomain projects that means the
- * PARENT zone (playground.omegajs.dev → creates omegajs.dev): the zone is
- * a prerequisite resource the brand's records live in, and creating it is
- * inert until the registrar's nameservers point at it (which the domain
- * service automates for API registrars, right after this service). A
- * pending zone reports its nameservers; when the registrar is a manual
- * one, interactive runs open its nameserver page and poll until the zone
- * activates. Non-interactive/dry runs just report — a later run picks the
- * zone up once it activates.
- *
- * The resolved id goes two places: `state: { zoneId }` for the later
- * operations in THIS run (they read it via getZoneId), and CONFIG, at
- * `edge.providers.cloudflare.zone` (#434) — the id `omega purge` targets
- * from a build, where no Cloudflare token is in play. The resolved value
- * always wins: a stale hand-set id is drift and gets patched.
+ * The resolved id goes to `state: { zoneId }` for THIS run's later operations and
+ * to config at `edge.providers.cloudflare.zone`, which `omega purge` targets. The
+ * resolved value always wins: a stale hand-set id is drift and gets patched.
  */
 const chalk = require('chalk').default;
 const { openBrowserAndPoll, pollWithSpinner } = require('@omega.js/devkit/flows');
@@ -87,12 +78,14 @@ async function waitForActiveZone(context, zone) {
       check,
       intervalMs: 10000,
       indent: '      ',
+      env: options.env,
     })
     : await pollWithSpinner({
       check,
       intervalMs: 10000,
       message: 'Checking nameservers',
       indent: '      ',
+      env: options.env,
     });
 
   if (result.success) {

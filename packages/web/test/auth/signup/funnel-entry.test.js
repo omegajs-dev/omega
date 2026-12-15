@@ -3,139 +3,96 @@
  * ENGAGEMENT with the form (a keystroke, or a provider button), EXACTLY once per
  * page view, and the neighboring signin form fires nothing.
  *
- * The harness drives the REAL `core/js/libs/auth/forms.js` through esbuild with
- * the client and FormManager stubbed. The analytics facade is stubbed too: the
- * event maps to NO provider, so there is no gtag/fbq/ttq call to observe. The
- * last test holds the canonical call to the real catalog.
+ * The visitor types and presses in the real form. The event maps to NO provider,
+ * so there is no gtag/fbq/ttq call to observe: what is read is each call the page
+ * makes on the real analytics facade. The last case holds it to the catalog.
  */
 const assert = require('node:assert/strict');
-const { describe, test, loadModule } = require('@omega.js/web/test');
+const { describe, test, PAGE_CONFIG } = require('@omega.js/web/test');
 const path = require('node:path');
 const { entryFor } = require('../../../dist/vendor/analytics/catalog.js');
-const { firebaseAuthStub } = require('../../lib/firebase-auth-stub.js');
+const { brandPage } = require('../../lib/brand-page.js');
 const { CORE_DIR } = require('../../lib/web-target.js');
 
-const FORMS_ENTRY = path.join(CORE_DIR, 'js', 'libs', 'auth', 'forms.js');
-
-const STUBS = {
-  // Every canonical event this page fires, in order: the capture the facade's
-  // zero-provider entry leaves nothing else to see.
-  '__main_assets__/js/libs/analytics.js': `
-    export function event(name, params) { globalThis.__omegaEvents.push([name, params]); }
-    export function identify() {}
-    export function reset() {}
-    export function configureAnalytics() {}
-  `,
-  // A stand-in, as in analytics/blocked.test.js. It keeps the one thing this
-  // suite needs: the `$form` the funnel listeners are attached to.
-  '@omega.js/client/modules/form-manager.js': `
-    export class FormManager {
-      constructor() { this.$form = globalThis.__omegaFormElement; }
-      on() {}
-    }
-  `,
-  // The email/oauth paths import it lazily and no test walks there.
-  '@firebase/auth': firebaseAuthStub(),
+const MODULES = {
+  forms: path.join(CORE_DIR, 'js', 'libs', 'auth', 'forms.js'),
+  facade: require.resolve('@omega.js/client/modules/analytics.js'),
 };
 
-/** The `<form>` the auth pages render, recording what got listened for. */
-function makeFormElement() {
-  const listeners = {};
+// The auth pages' form, by the controls a visitor can touch.
+const FORM = `
+  <form id="auth-form">
+    <input type="email" name="email">
+    <button type="submit" data-provider="google.com">Continue with Google</button>
+  </form>`;
+
+/** Wire one of the two auth forms on its page; `events()` is each event fired so far, in order. */
+async function wireForm(initializer) {
+  const { call, page } = await brandPage({ html: FORM, modules: MODULES, config: PAGE_CONFIG });
+  await call(({ forms, facade }, name) => {
+    window.__fired = [];
+    const { event } = facade.analytics;
+    facade.analytics.event = (...args) => {
+      window.__fired.push(args.slice(0, 2));
+      return event(...args);
+    };
+
+    forms[name]({});
+  }, initializer);
 
   return {
-    listeners,
-    addEventListener(type, handler) {
-      (listeners[type] ||= []).push(handler);
-    },
-    querySelectorAll: () => [],
-    /** Hand the form a real browser event the way the browser would. */
-    dispatch(type, domEvent) {
-      (listeners[type] || []).forEach((handler) => handler(domEvent));
-    },
+    events: () => call(() => window.__fired),
+    type: (text) => page.type('[name="email"]', text),
+    press: (selector) => page.click(selector),
   };
-}
-
-/** Typing in a field: the target is inside no provider button. */
-function typing() {
-  return { target: { closest: () => null } };
-}
-
-/** Pressing a provider button: the method rides on the button itself. */
-function providerClick(provider) {
-  return { target: { closest: (selector) => (selector === '[data-provider]' ? { getAttribute: () => provider } : null) } };
-}
-
-/** Wire one of the two auth forms over a fresh DOM, and hand back the form. */
-async function wireForm(initializer) {
-  const $form = makeFormElement();
-
-  globalThis.__omegaEvents = [];
-  globalThis.__omegaFormElement = $form;
-  const omega = {
-    isDevelopment: () => false,
-    storage: { get: (key, fallback) => fallback, set: () => {} },
-    utilities: { showNotification: () => {} },
-  };
-  globalThis.document = {
-    getElementById: () => null,
-    querySelector: () => null,
-    querySelectorAll: () => [],
-  };
-
-  const forms = await loadModule(FORMS_ENTRY, { omega }, { stubs: STUBS });
-
-  forms[initializer]({});
-
-  return { $form, events: globalThis.__omegaEvents };
 }
 
 describe('signup-funnel-entry', () => {
   test('the first keystroke in the signup form counts the funnel entry, once', async () => {
-    const { $form, events } = await wireForm('initializeSignupForm');
+    const { events, type, press } = await wireForm('initializeSignupForm');
 
-    assert.deepStrictEqual(events, [], 'reaching the form is not starting a signup: a bounce would count as one');
+    assert.deepStrictEqual(await events(), [], 'reaching the form is not starting a signup: a bounce would count as one');
 
-    $form.dispatch('input', typing());
+    await type('a');
 
-    assert.deepStrictEqual(events, [['sign_up_started', { method: 'email' }]], 'the first keystroke is the entry');
+    assert.deepStrictEqual(await events(), [['sign_up_started', { method: 'email' }]], 'the first keystroke is the entry');
 
-    // Every later keystroke, and the click that submits: one visitor, one entry.
-    $form.dispatch('input', typing());
-    $form.dispatch('input', typing());
-    $form.dispatch('click', typing());
+    // Every later keystroke, and a click in the form: one visitor, one entry.
+    await type('da');
+    await press('[name="email"]');
 
-    assert.strictEqual(events.length, 1, 'one fire per page view, not one per keystroke');
+    assert.strictEqual((await events()).length, 1, 'one fire per page view, not one per keystroke');
   });
 
   test('pressing a provider button counts the entry under that provider', async () => {
     // The two listeners are what makes a provider signup countable at all: that
     // visitor never types. The method is the button's, not the email default.
-    const { $form, events } = await wireForm('initializeSignupForm');
+    const { events, type, press } = await wireForm('initializeSignupForm');
 
-    $form.dispatch('click', providerClick('google.com'));
+    await press('[data-provider="google.com"]');
 
-    assert.deepStrictEqual(events, [['sign_up_started', { method: 'google.com' }]]);
+    assert.deepStrictEqual(await events(), [['sign_up_started', { method: 'google.com' }]]);
 
-    $form.dispatch('input', typing());
+    await type('a');
 
-    assert.strictEqual(events.length, 1, 'the flag is shared across both listeners');
+    assert.strictEqual((await events()).length, 1, 'the flag is shared across both listeners');
   });
 
   test('the signin form counts no funnel entry: it is not the signup page', async () => {
-    const { $form, events } = await wireForm('initializeSigninForm');
+    const { events, type, press } = await wireForm('initializeSigninForm');
 
-    $form.dispatch('input', typing());
-    $form.dispatch('click', providerClick('google.com'));
+    await type('a');
+    await press('[data-provider="google.com"]');
 
-    assert.deepStrictEqual(events, [], 'a returning user signing in never entered the signup funnel');
+    assert.deepStrictEqual(await events(), [], 'a returning user signing in never entered the signup funnel');
   });
 
   test('the entry speaks the catalog: name and params, not a local invention', async () => {
-    const { $form, events } = await wireForm('initializeSignupForm');
+    const { events, type } = await wireForm('initializeSignupForm');
 
-    $form.dispatch('input', typing());
+    await type('a');
 
-    const [[name, params]] = events;
+    const [[name, params]] = await events();
     const entry = entryFor(name);
 
     assert.ok(entry, `${name} is in the catalog`);

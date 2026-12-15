@@ -53,14 +53,14 @@ class TestCommand extends BaseCommand {
     }
 
     // The verb, its setups and every suite read `testing`; the emulator child is booted for it too
-    setEnvironment('testing');
+    setEnvironment('testing', { env: this.env });
 
     // Tee THIS process to <targetRoot>/logs/test.log: the setup lines, the port
     // summary, the emulator boot, and the runner, whose output flows through this process's streams.
     this.attachVerbLog('test');
 
     // Set before the test-mode file is written below, so the running emulator follows it too
-    if (argv.extended) startExtendedMode((line) => this.logWarning(line), EXTENDED_MODE_LINES);
+    if (argv.extended) startExtendedMode((line) => this.logWarning(line), EXTENDED_MODE_LINES, { env: this.env });
 
     // In the package itself: its own suites, against the sandbox brand's backend target.
     // What its setup linked comes back off however the run ends.
@@ -91,7 +91,7 @@ class TestCommand extends BaseCommand {
     if (argv.lane && !isSelfTest) {
       const own = pathsInto(self.firebaseProjectPath, paths);
       if (own.length > 0) {
-        this.logError(`A --lane=${argv.lane} run starts in @omega.js/backend and takes none of the target's suites: run ${own.map((one) => shownPath(one)).join(' ')} in its own omega test`);
+        this.logError(`A --lane=${argv.lane} run starts in @omega.js/backend and takes none of the target's suites: run ${own.map((one) => shownPath(one, { env: this.env })).join(' ')} in its own omega test`);
         return 1;
       }
     }
@@ -114,6 +114,7 @@ class TestCommand extends BaseCommand {
       paths,
       filter,
       pool: POOL,
+      env: this.env,
       log: (line) => this.log(line),
       error: (line) => this.logError(line),
       prepare: (runs, run) => this.prepareStack(runs, paths, run),

@@ -1,12 +1,9 @@
 // Package the app via electron-builder, using the materialized config at
 // `dist/electron-builder.yml` (produced by gulp/build-config from omega.json5).
-// Consumers never ship an electron-builder.yml — the dist version is the only source of truth.
+// It never publishes (that is release.js): local artifacts under `release/` only.
 //
-// This task does NOT publish — it just produces local artifacts under `release/`.
-// For publishing, see gulp/release.js.
-//
-// Skip Windows code signing during this step on the windows runner if OMEGA_SKIP_WIN_SIGN=true
-// is set — the windows-sign job in CI signs separately.
+// OMEGA_SKIP_WIN_SIGN=true skips Windows code signing here, because the
+// windows-sign job in CI signs separately.
 
 const path    = require('path');
 const jetpack = require('fs-jetpack');

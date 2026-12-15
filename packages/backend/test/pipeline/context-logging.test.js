@@ -1,36 +1,23 @@
 /**
- * Test: Context logging — the ONE identity tag
- * and the local
- * timestamp.
+ * Test: Context logging, the ONE identity tag and the local timestamp.
  *
- * Every ctx line opens with `[@omega.js/backend:<module>]`, where the module
- * segment is the invocation's function name. The invocation id and any log
- * prefix follow the tag.
+ * Every ctx line carries `[@omega.js/backend:<module>]`, the module being the
+ * invocation's function name; the invocation id and any log prefix follow it.
  *
- * In production Cloud Logging stamps every entry, so the tag opens the line with
- * no timestamp bracket. Outside production nothing stamps a plain local run, so a
- * short `[HH:MM:SS]` bracket comes first — both branches are pinned below.
+ * In production Cloud Logging stamps every entry, so the tag opens the line. Nothing
+ * stamps a local run, so there a short `[HH:MM:SS]` bracket comes first.
  *
- * The only stand-in here is `console` itself (the external sink the logger
- * writes to); the ctx is a real one, a real Context.
+ * The only stand-in is `console`, the sink the logger writes to.
  */
 
 const assert = require('node:assert/strict');
-const { describe, test, emulator, withEnv, applyEnv, captureConsole } = require('@omega.js/backend/test');
+const { describe, test, emulator, captureConsole } = require('@omega.js/backend/test');
 const Context = require('../../dist/omega/context.js');
+const { signalEnv, productionEnv } = require('../lib/_signal-env.js');
+const { omegaOn } = require('../lib/_staged-omega.js');
 
 // The console methods a case records, by their raw arguments.
 const RECORDED = ['log', 'error'];
-
-// The environment resolving to production, a deployed run named outright:
-// getEnvironment() reads these live, so the test lane's testing is overwritten
-// and the ambient signals come off.
-const PRODUCTION = {
-  OMEGA_ENVIRONMENT: 'production',
-  ENVIRONMENT: 'production',
-  TERM_PROGRAM: undefined,
-  FUNCTIONS_EMULATOR: undefined,
-};
 
 // [HH:MM:SS] followed by the identity tag.
 const LOCAL_LINE = /^\[\d{2}:\d{2}:\d{2}\] \[@omega\.js\/backend:/;
@@ -66,35 +53,32 @@ describe('ctx.log carries the [@omega.js/backend:<module>] identity tag', () => 
 
   test('in-production-the-tag-stands-alone-no-timestamp-bracket', async (t) => {
     const { omega } = await emulator();
-    const line = withEnv(PRODUCTION, () => {
-      const ctx = new Context(omega, {}, { functionName: 'user-signup' });
+    const ctx = new Context(omegaOn(omega, productionEnv()), {}, { functionName: 'user-signup' });
 
-      assert.strictEqual(ctx.isProduction(), true, 'the production branch was not reached');
+    assert.strictEqual(ctx.isProduction(), true, 'the production branch was not reached');
 
-      const calls = captureConsole(t, RECORDED, { raw: true });
-      ctx.log('Created user');
+    const calls = captureConsole(t, RECORDED, { raw: true });
+    ctx.log('Created user');
 
-      return { prefix: calls.log[0][0], id: ctx.id };
-    });
+    const prefix = calls.log[0][0];
 
     // Cloud Logging stamps the entry; a hand-written time would be a second one.
-    assert.strictEqual(line.prefix, `[@omega.js/backend:user-signup] ${line.id}:`, line.prefix);
-    assert.strictEqual(/^\[\d{2}:\d{2}:\d{2}\]/.test(line.prefix), false, `production line carries a timestamp: ${line.prefix}`);
-    assert.strictEqual(/^\[\d{4}-\d{2}-\d{2}T/.test(line.prefix), false, `production line carries a timestamp: ${line.prefix}`);
+    assert.strictEqual(prefix, `[@omega.js/backend:user-signup] ${ctx.id}:`, prefix);
+    assert.strictEqual(/^\[\d{2}:\d{2}:\d{2}\]/.test(prefix), false, `production line carries a timestamp: ${prefix}`);
+    assert.strictEqual(/^\[\d{4}-\d{2}-\d{2}T/.test(prefix), false, `production line carries a timestamp: ${prefix}`);
   });
 
   test('under-the-emulator-the-line-is-stamped-like-any-local-run', async (t) => {
     const { omega } = await emulator();
     // An emulator run is a DEVELOPMENT lane, and the boot names the input
-    // from exactly that ambient answer. Naming it here is what a real emulator
-    // boot leaves in the process, over the lane's own `testing`, so this does
-    // not duplicate the local-run case.
-    t.after(applyEnv({ FUNCTIONS_EMULATOR: 'true', ENVIRONMENT: undefined, OMEGA_ENVIRONMENT: 'development' }));
-    const ctx = new Context(omega, {}, { functionName: 'user-signup' });
+    // from exactly that ambient answer: no lane's `testing` is on this
+    // instance's env, so this does not duplicate the local-run case.
+    const own = omegaOn(omega, signalEnv({ FUNCTIONS_EMULATOR: 'true' }));
+    const ctx = new Context(own, {}, { functionName: 'user-signup' });
 
     // The emulator's `>` functions prefix carries no time, so emulator lines
     // are stamped exactly like any other non-production run.
-    assert.strictEqual(omega.getEnvironment(), 'development', 'the emulator branch must resolve as development');
+    assert.strictEqual(own.getEnvironment(), 'development', 'the emulator branch must resolve as development');
 
     const calls = captureConsole(t, RECORDED, { raw: true });
     ctx.log('Created user');

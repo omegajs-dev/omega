@@ -198,5 +198,5 @@ async function runInApp(fn, handed, emit) {
 
 // An inliner reaches `runInApp` as a local; only a CommonJS loader has `module`.
 if (typeof module !== 'undefined') {
-  module.exports = { runInApp, caseLimit };
+  module.exports = { runInApp, caseLimit, jsonFault };
 }

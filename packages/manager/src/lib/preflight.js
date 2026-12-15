@@ -68,11 +68,12 @@ function readTokenStore(brandRoot) {
  * @param {object} declaration - REQUIRES row ({ why, scopes, prompted?, gates? })
  * @param {object} brandConfig - Merged brand config
  * @param {object} tokenStore - readTokenStore() result
+ * @param {object} [options] - `env`: the environment checked (default: process.env)
  * @returns {object|null} Finding ({ service, why, missingEnv, missingScopes,
  *   noConsent }) or null when the service's requirements are met (or don't
  *   apply to this brand)
  */
-function checkService(serviceName, declaration, brandConfig, tokenStore) {
+function checkService(serviceName, declaration, brandConfig, tokenStore, { env = process.env } = {}) {
   // `gates: false` inputs are OPTIONAL: the service runs without them, so their
   // absence is not a preflight finding; the operation asks for one in place.
   // describeServiceInputs joins each to its env-schema entry, so the walk
@@ -86,7 +87,7 @@ function checkService(serviceName, declaration, brandConfig, tokenStore) {
     return null;
   }
 
-  const missingEnv = envEntries.filter((entry) => !process.env[entry.name]);
+  const missingEnv = envEntries.filter((entry) => !env[entry.name]);
 
   const requiredScopes = declaration.scopes || [];
   let missingScopes = [];
@@ -234,35 +235,29 @@ function printWalkthrough(findings, gates, tokenStore, strict, company) {
 }
 
 /**
- * Run the preflight over the services about to run.
- *
+ * Run the preflight over the services about to run. `gates` holds only the
+ * services with findings; everything else runs untouched.
  * @param {object} params
  * @param {string[]} params.services - Services this manage run will walk
  * @param {object} params.brandConfig - Merged brand config
  * @param {string} params.brandRoot - Brand monorepo root
- * @param {object} [params.company] - The resolved company (#910), which names
- *   the `.env` tier every fix line sends a shared credential to
- * @param {object} params.options - Run options ({ strict?, dryRun?, … })
- * @param {object} [deps] - Test seams: { requires } replaces the REQUIRES
- *   registry, { canPrompt } the interactivity gate
+ * @param {object} [params.company] - The resolved company, whose `.env` each shared-credential fix line names
+ * @param {object} params.options - Run options ({ strict?, dryRun?, env?, … })
  * @returns {{ findings: object[], gates: Object<string, { action: 'run'|'skip'|'error', reason: string, missingEnv: string[], needsInteractive?: string }> }}
- *   gates only contains entries for services with findings — everything
- *   else runs untouched
  */
-function runPreflight({ services, brandConfig, brandRoot, company = null, options = {} }, deps = {}) {
-  const requires = deps.requires || REQUIRES;
-  const interactive = (deps.canPrompt || canPrompt)(options);
+function runPreflight({ services, brandConfig, brandRoot, company = null, options = {} }) {
+  const interactive = canPrompt(options);
   const strict = Boolean(options.strict);
   const tokenStore = readTokenStore(brandRoot);
 
   const findings = [];
   for (const serviceName of services) {
-    const declaration = requires[serviceName];
+    const declaration = REQUIRES[serviceName];
     if (!declaration) {
       continue;
     }
 
-    const finding = checkService(serviceName, declaration, brandConfig, tokenStore);
+    const finding = checkService(serviceName, declaration, brandConfig, tokenStore, { env: options.env });
     if (finding) {
       findings.push(finding);
     }
@@ -375,25 +370,16 @@ function declaredSpec(targetPath, packageName) {
 }
 
 /**
- * The lockstep gate (#794) — the @omega.js family ships ONE version, so every
- * target's installed framework (and the `@omega.js/client` under it) must be
- * the manager's own version. Run before any service, by `runManage` and by
- * `omega dev` alike: a brand running a backend from one release beside a
- * client from another validates its config with two validators and serves two
- * copies of the runtime, and nothing downstream can tell.
- *
- * What is NOT a mismatch: a target linked with a `file:` spec (the local era —
- * its version is the monorepo's by construction), and a target with nothing
- * installed yet (the install itself is the fix, so it skips with a line).
- *
+ * The lockstep gate: every target's installed framework, and the client under it,
+ * must be the manager's own version, since nothing downstream can tell a mixed
+ * brand. A linked target is exempt (its version is the monorepo's), and one
+ * with nothing installed skips with a line.
  * @param {object} params
  * @param {string} params.brandRoot - Brand monorepo root.
  * @param {Array<{ name, dir, path, target }>} params.targets - Discovered target entries.
  * @param {string} [params.version] - The family version (defaults to the manager's own).
  * @returns {{ checked: object[], mismatched: object[], exempt: object[], skipped: object[], unreadable: object[] }}
- * @throws {Error} ONE refusal (`error.refusal`, so the CLI prints the message
- *   alone) naming every mismatched target and the fix — or, first, every
- *   installed manifest that cannot be read.
+ * @throws {Error} ONE `error.refusal` naming every unreadable manifest, else every mismatched target.
  */
 function assertFamilyVersions({ brandRoot, targets = [], version = FAMILY_VERSION }) {
   const checked = [];

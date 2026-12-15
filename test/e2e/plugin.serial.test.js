@@ -12,10 +12,9 @@
 const assert = require('node:assert/strict');
 const { describe, test, before, after } = require('@omega.js/devkit/test');
 const { e2eSkipReason } = require('@omega.js/devkit/test/e2e-harness');
-const { replaceEnv } = require('@omega.js/devkit/test/replace-env');
+const { makeTempDir } = require('@omega.js/devkit/temp-dir');
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
@@ -71,17 +70,14 @@ function claudeEnv(home) {
   return env;
 }
 
-/** Run a real helper on its own default exec, with this process pointed at one lane machine. */
+/** Run a real helper on its own default exec, from `cwd`, handed one lane machine's env. */
 async function onMachine(home, cwd, helper) {
-  const saved = { cwd: process.cwd(), env: { ...process.env } };
-  const env = claudeEnv(home);
+  const back = process.cwd();
   process.chdir(cwd);
-  replaceEnv(env);
   try {
-    return await helper();
+    return await helper(claudeEnv(home));
   } finally {
-    process.chdir(saved.cwd);
-    replaceEnv(saved.env);
+    process.chdir(back);
   }
 }
 
@@ -162,7 +158,7 @@ async function consumerMachine(name, projects, emptyDir) {
     hasCompletedOnboarding: true,
     projects: Object.fromEntries(projects.map((dir) => [fs.realpathSync(dir), { hasTrustDialogAccepted: true }])),
   });
-  await onMachine(home, emptyDir, () => ensureMachinePlugin({ familyVersion: PROBE_VERSION }));
+  await onMachine(home, emptyDir, (env) => ensureMachinePlugin({ env, familyVersion: PROBE_VERSION }));
 
   const installed = JSON.parse(must('claude', ['plugin', 'list', '--json'], { cwd: emptyDir, env: claudeEnv(home) }));
   if (!installed.some((entry) => entry.id === 'omega@omega' && entry.scope === 'user' && entry.enabled)) {
@@ -173,7 +169,7 @@ async function consumerMachine(name, projects, emptyDir) {
 
 /** The real switch `omega i local` runs, on top of a consumer machine. */
 async function developerMachine(home, monorepoDir, emptyDir) {
-  await onMachine(home, emptyDir, () => ensureLocalDefault({ monorepoRoot: monorepoDir }));
+  await onMachine(home, emptyDir, (env) => ensureLocalDefault({ env, monorepoRoot: monorepoDir }));
 
   // The switch warns instead of throwing, so the lane checks what it left behind
   const records = JSON.parse(must('claude', ['plugin', 'marketplace', 'list', '--json'], { cwd: emptyDir, env: claudeEnv(home) }));
@@ -251,7 +247,7 @@ describe('plugin lane (the plugin-delivery matrix on real Claude Code)', { skip:
 
     // Every machine starts from a fresh config folder
     fs.rmSync(HOMES, { recursive: true, force: true });
-    FIXTURES = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-plugin-lane-')));
+    FIXTURES = makeTempDir('omega-plugin-lane-').path();
     console.log(`\nPlugin lane on ${spawnSync('claude', ['--version'], { encoding: 'utf8' }).stdout.trim()}, config folders in ${path.relative(ROOT, LANE)}/, projects in ${FIXTURES}`);
 
     publishedRepo();

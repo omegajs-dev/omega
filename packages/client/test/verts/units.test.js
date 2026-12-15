@@ -1,1063 +1,643 @@
+/**
+ * verts tests: the fallback ladder's units, mounted in a real page. A house unit
+ * loads its frame from the ad server the case's route stands for, and speaks to
+ * the page as that frame really does; a promo is its own sandboxed document.
+ */
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
-const { makeDocument } = require('../lib/setup.js');
-const { getOmega, TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('../lib/helpers.js');
+const path = require('node:path');
+const { describe, test, before, clientPage, PAGE_CONFIG, SRC, SPAWN_TIMEOUT } = require('../lib/door.js');
+
+const modules = {
+  verts: path.join(SRC, 'modules', 'verts.js'),
+  client: path.join(SRC, 'index.js'),
+  page: path.join(__dirname, '..', 'lib', 'page', 'verts.js'),
+};
+
+const SOURCE = 'https://verts.example.com';
+const SERVE = `${SOURCE}/omega/verts/serve`;
+const PROMO_SITE = 'https://omegajs.dev/';
+const ADSENSE = 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js';
 
 // Config with an in-house source + the RESOLVED company section (the
 // brand types `company: { id }` and the loader fills the rest)
 const ADS_CONFIG = {
-  ...TEST_CONFIG,
+  ...PAGE_CONFIG,
   company: { id: 'parentco', name: 'ParentCo', url: 'https://parentco.example.com', images: {}, cloud: { config: { projectId: 'parentco-prod' } } },
   advertising: {
-    providers: {
-      inhouse: { source: 'https://verts.example.com/' },
-    },
+    providers: { inhouse: { source: `${SOURCE}/` } },
     fallback: 'inhouse',
     tags: ['music', 'audio-tools'],
   },
 };
 
-// The file config with one section left out, for a case that boots its own Omega without it
-const adsConfigWithout = (section) => Object.fromEntries(Object.entries(ADS_CONFIG).filter(([key]) => key !== section));
-
 // An empty advertising block: no source and no fallback, so every ladder ends at the promo
 const NO_SOURCE = { ...ADS_CONFIG, advertising: {} };
-// A minimal host element the module can mount into (the shared setup's
-// createElement mock supplies the iframe side)
-function makeHost() {
-  const styles = {};
-  return {
-    children: [],
-    styles,
-    appendChild(child) { this.children.push(child); },
-    replaceChildren(...nodes) { this.children = nodes; },
-    querySelector: () => null,
-    style: {
-      setProperty: (key, value) => { styles[key] = value; },
-      removeProperty: (key) => { delete styles[key]; },
-    },
-  };
-}
 
-let vertsModule;
+// The ad server's answers: nothing to show, or a frame that posts <messages> to its host.
+const NO_FILL = { status: 204 };
+const says = (...messages) => ({ body: `<script>${messages.map((message) => `parent.postMessage(${JSON.stringify(message)}, '*');`).join('')}</script>` });
+const dimensions = (height) => ({ type: 'omega-vert:set-dimensions', height });
 
-/**
- * A case's own page: a fresh document and a Verts built on it. A case that needs another
- * config passes it with its <t> and gets its own Omega on that page, booted from it;
- * any other case shares the file's instance, which no case changes.
- */
-async function ownPage(t, config) {
-  await clearStorage();
-  const doc = makeDocument();
-  const omega = config ? await ownOmega(t, doc, config) : getOmega();
-  return { doc, omega, verts: new vertsModule.default(omega, doc) };
-}
+// The least a page must wait past for a unit nobody answers.
+const LONG = 60000;
 
-/** An Omega of the case <t>'s own on `doc`, booted from `config`; its version-check timer ends with the case. */
-async function ownOmega(t, doc, config) {
-  const { Omega } = await import('../../src/index.js');
-  const omega = new Omega(doc);
-  t.after(() => clearInterval(omega._versionCheckInterval));
-  await omega.initialize(config);
-  return omega;
-}
+/** A page with one host, its client booted on <config>, the ad server answering <serve>. */
+const vertPage = ({ config = ADS_CONFIG, serve = NO_FILL, routes = {}, html = '<div id="host"></div>', ...options } = {}) => clientPage({
+  ...options, html, modules, config, routes: { [SERVE]: serve, ...routes },
+});
+
+/** Render one house unit into the page's host: what `look` then reads is the host's frame. */
+const renderHouse = (call, options) => call(({ omega, page }, given) => {
+  const { calls, ...callbacks } = page.callbacks();
+  window.heard = page.heard();
+  window.calls = calls;
+  window.unit = omega.verts.renderHouse(page.host(), { ...given, ...callbacks }).unit;
+}, options);
+
+const renderPromo = (call, options) => call(({ omega, page }, given) => {
+  const { calls, ...callbacks } = page.callbacks();
+  window.heard = page.heard();
+  window.calls = calls;
+  window.unit = omega.verts.renderPromo(page.host(), { ...given, ...callbacks }).unit;
+}, options);
+
+/** The host's frame, the callbacks so far, and the unit's own two marks. */
+const look = (call) => call(({ page }) => ({
+  frame: page.frame(),
+  calls: window.calls,
+  heard: window.heard.length,
+  filled: window.unit.filled,
+  destroyed: window.unit.destroyed,
+}));
+
+/** The destination of a promo document's link. */
+const promoLink = (srcdoc) => new URL(/<a class="omega-vert" id="omega-vert" href="([^"]*)"/.exec(srcdoc)[1].replace(/&amp;/g, '&'));
 
 describe('verts', () => {
-  before(() => createOmega());
-  after(() => disposeOmega());
+  let verts;
 
-  {
-    let beforeHookRun;
-    const beforeHook = () => (beforeHookRun ||= Promise.resolve().then(() => (async () => {
-      vertsModule = await import('../../src/modules/verts.js');
-      await getOmega().initialize(ADS_CONFIG);
-    })()));
+  before(async () => { verts = await import('../../src/modules/verts.js'); });
 
-    test('Verts Module > module surface > should hang off the instance as verts', async () => {
-      await beforeHook();
-      await clearStorage();
-      const verts = getOmega().verts;
-      assert.strictEqual(typeof verts.render, 'function');
-      assert.strictEqual(typeof verts.renderHouse, 'function');
-      assert.strictEqual(typeof verts.resolveSource, 'function');
+  test('Verts Module > size + clamp helpers > resolveSizePx resolves presets from the one table', () => {
+    assert.strictEqual(verts.resolveSizePx('banner'), 150);
+    assert.strictEqual(verts.resolveSizePx('leaderboard'), 90);
+    assert.strictEqual(verts.resolveSizePx('rectangle'), 250);
+    assert.strictEqual(verts.resolveSizePx('large-rectangle'), 600);
+    assert.strictEqual(verts.resolveSizePx('skyscraper'), 600);
+  });
+
+  test('Verts Module > size + clamp helpers > resolveSizePx accepts raw px and rejects junk', () => {
+    assert.strictEqual(verts.resolveSizePx('300'), 300);
+    assert.strictEqual(verts.resolveSizePx(''), null);
+    assert.strictEqual(verts.resolveSizePx('huge'), null);
+    assert.strictEqual(verts.resolveSizePx('-5'), null);
+  });
+
+  test('Verts Module > size + clamp helpers > clampHeight clamps to the unit max and the global ceiling', () => {
+    assert.strictEqual(verts.clampHeight(120, 250), 120);
+    assert.strictEqual(verts.clampHeight(9000, 250), 250);
+    assert.strictEqual(verts.clampHeight(99999, null), 1200);
+    assert.strictEqual(verts.clampHeight('nope', 250), null);
+    assert.strictEqual(verts.clampHeight(0, 250), null);
+  });
+
+  test('Verts Module > the terminal promo lane > a short slot drops the pitch line so the copy never overflows', () => {
+    const short = verts.buildPromoDocument(90);
+    const tall = verts.buildPromoDocument(250);
+    assert.ok(!short.includes('full-stack JavaScript framework'));
+    assert.ok(short.includes('Built with OMEGA'));
+    assert.ok(short.includes('omegajs.dev'));
+    assert.ok(tall.includes('full-stack JavaScript framework'));
+  });
+
+  test('Verts Module > the terminal promo lane > carries the resolved theme across the frame boundary, literals either way', () => {
+    const dark = verts.buildPromoDocument(250, 'dark');
+    const unthemed = verts.buildPromoDocument(250);
+
+    assert.ok(dark.includes('<html lang="en" data-theme="dark">'));
+    assert.ok(unthemed.includes('<html lang="en">'), 'no theme follows the OS');
+    assert.ok(unthemed.includes('prefers-color-scheme: dark'));
+    assert.ok(!dark.includes('var(--omega-surface'), 'page tokens do not cross the boundary');
+    assert.ok(dark.includes('#16181d'), 'literal colours only');
+  });
+
+  test('Verts Module > the terminal promo lane > the promo document IS the shared renderer, fed the house promo data', async () => {
+    const { renderVertDocument, OMEGA_ACCENT } = await import('../../src/modules/vert-document.js');
+
+    const promo = verts.buildPromoDocument(250, 'dark', 'https://host.example', '', 0, 'test');
+    const direct = renderVertDocument({
+      id: verts.PROMO_ID,
+      href: verts.promoHref('', 'test'),
+      title: 'Built with OMEGA',
+      description: 'The full-stack JavaScript framework for web, backend, desktop, and extensions.',
+      button: 'Visit omegajs.dev',
+      imageMarkup: promo.match(/<svg[\s\S]*?<\/svg>/)[0],
+      theme: 'dark',
+      height: 250,
+      accent: OMEGA_ACCENT,
+      targetOrigin: 'https://host.example',
     });
 
-    test('Verts Module > size + clamp helpers > resolveSizePx resolves presets from the one table', async () => {
-      await beforeHook();
-      await clearStorage();
-      assert.strictEqual(vertsModule.resolveSizePx('banner'), 150);
-      assert.strictEqual(vertsModule.resolveSizePx('leaderboard'), 90);
-      assert.strictEqual(vertsModule.resolveSizePx('rectangle'), 250);
-      assert.strictEqual(vertsModule.resolveSizePx('large-rectangle'), 600);
-      assert.strictEqual(vertsModule.resolveSizePx('skyscraper'), 600);
+    assert.strictEqual(promo, direct, 'the promo takes the same pipeline a served vert takes');
+  });
+
+  test('Verts Module > the terminal promo lane > wears the media-row look: thumb, copy, hairline, label + cta, content-sized', () => {
+    const doc = verts.buildPromoDocument(250);
+
+    assert.ok(doc.includes('class="omega-vert-row"'), 'the media row');
+    assert.ok(doc.includes('class="omega-vert-thumb"'), 'thumbnail slot');
+    assert.ok(doc.includes('class="omega-vert-rule"'), 'the hairline');
+    assert.ok(doc.includes('class="omega-vert-foot"'), 'the bottom row');
+    assert.ok(doc.includes('<span class="omega-vert-label">Sponsored</span>'), 'the muted sponsored label');
+    assert.ok(doc.includes('<span class="omega-vert-button">Visit omegajs.dev</span>'), 'the accent cta button');
+    assert.ok(doc.includes('#4f46e5'), 'the promo passes the omega indigo accent');
+    assert.ok(!/height: \d+px/.test(doc.replace(/height: 32px|height: 56px|height: 1px/g, '')), 'content-sized: no reserved height is baked into the card');
+  });
+
+  test('Verts Module > click tracking + utm > tags the promo destination with the vert utm set, the slot as utm_content when it is sized', () => {
+    const sized = promoLink(verts.buildPromoDocument(90, '', '*', 'leaderboard', 0, 'test'));
+    assert.strictEqual(sized.origin + sized.pathname, PROMO_SITE);
+    assert.deepStrictEqual(Object.fromEntries(sized.searchParams), {
+      utm_source: 'test', utm_medium: 'omega-vert', utm_campaign: 'omega-promo', utm_content: 'leaderboard',
+    }, 'only the utm set rides along, the host brand id its source');
+
+    const unsized = promoLink(verts.buildPromoDocument(250));
+    assert.strictEqual(unsized.searchParams.get('utm_content'), null);
+    assert.strictEqual(unsized.searchParams.get('utm_medium'), 'omega-vert');
+  });
+
+  test('Verts Module > module surface > should hang off the instance as verts', async () => {
+    const { call } = await vertPage();
+    const names = ['render', 'renderHouse', 'resolveSource'];
+    assert.deepStrictEqual(await call(({ omega }, asked) => asked.filter((name) => typeof omega.verts[name] === 'function'), names), names);
+  });
+
+  test('Verts Module > source resolution > resolves a URL, \'self\' and \'company\' through the api derivation, and nothing else', async () => {
+    const { call } = await vertPage();
+    const resolved = (config, ...sources) => call(async ({ omega }, given, asked) => {
+      await omega.initialize(given);
+      return { api: omega.getApiUrl(), sources: asked.map((source) => omega.verts.resolveSource(source)) };
+    }, config, sources);
+
+    const { api, sources } = await resolved(ADS_CONFIG, null, 'https://other.example.com///', 'self', 'company', 'sideways');
+    assert.ok(api.includes('api.'));
+    assert.deepStrictEqual(sources, [SOURCE, 'https://other.example.com', api, 'https://api.parentco.example.com', null], 'trailing slashes are stripped');
+
+    const onPages = { ...ADS_CONFIG, company: { ...ADS_CONFIG.company, url: 'https://parentco.github.io/parentco-web' } };
+    assert.deepStrictEqual(
+      (await resolved(onPages, 'company')).sources,
+      ['https://us-central1-parentco-prod.cloudfunctions.net/omega_api'],
+      'a company on a default Pages host answers at its project\'s functions address',
+    );
+
+    const { company, ...withoutCompany } = ADS_CONFIG;
+    assert.deepStrictEqual((await resolved(withoutCompany, 'company')).sources, [null], 'no resolved company url');
+    const { advertising, ...withoutAdvertising } = ADS_CONFIG;
+    assert.deepStrictEqual((await resolved(withoutAdvertising, null)).sources, [null], 'nothing configured');
+  });
+
+  test('Verts Module > own page > two instances side by side each read and mount on their own document', async () => {
+    const { call } = await vertPage();
+    const seen = await call(async ({ client }, config) => {
+      const build = async (theme) => {
+        const doc = document.implementation.createHTMLDocument();
+        if (theme) doc.documentElement.setAttribute('data-bs-theme', theme);
+        const omega = new client.Omega(doc);
+        await omega.initialize(config);
+        return omega;
+      };
+      const both = [await build('dark'), await build('')];
+      return both.map(({ doc, verts: engine }) => ({
+        theme: engine.pageTheme(),
+        own: [engine.renderHouse, engine.renderPromo].map((render) => (
+          render.call(engine, doc.createElement('div'), {}).unit.$iframe.ownerDocument === doc
+        )),
+      }));
+    }, ADS_CONFIG);
+
+    assert.deepStrictEqual(seen, [{ theme: 'dark', own: [true, true] }, { theme: '', own: [true, true] }]);
+  });
+
+  test('Verts Module > the ladder (render) > house, a display type with no provider, and an unknown type all land on the house lane', async () => {
+    const { call } = await vertPage();
+    const lanes = await call(async ({ omega }, timeout) => {
+      const ended = [];
+      for (const type of ['house', 'display', 'sideways']) {
+        ended.push((await omega.verts.render(document.createElement('div'), { type, fillTimeout: timeout })).lane);
+      }
+      return ended;
+    }, LONG);
+    assert.deepStrictEqual(lanes, ['house', 'house', 'house']);
+  });
+
+  test('Verts Module > the ladder (render) > no provider + no fallback → the terminal promo lane', async () => {
+    const { call } = await vertPage({ config: { ...ADS_CONFIG, advertising: { providers: {} } } });
+    const seen = await call(async ({ omega, page }) => {
+      const { calls, ...callbacks } = page.callbacks();
+      const { lane } = await omega.verts.render(page.host(), { type: 'display', ...callbacks });
+      return { lane, calls: calls.map(([name]) => name) };
     });
+    assert.deepStrictEqual(seen, { lane: 'promo', calls: ['no-fill', 'promo'] }, 'no-fill still reports first, nothing was sold');
+  });
 
-    test('Verts Module > size + clamp helpers > resolveSizePx accepts raw px and rejects junk', async () => {
-      await beforeHook();
-      await clearStorage();
-      assert.strictEqual(vertsModule.resolveSizePx('300'), 300);
-      assert.strictEqual(vertsModule.resolveSizePx(''), null);
-      assert.strictEqual(vertsModule.resolveSizePx('huge'), null);
-      assert.strictEqual(vertsModule.resolveSizePx('-5'), null);
-    });
-
-    test('Verts Module > size + clamp helpers > clampHeight clamps to the unit max and the global ceiling', async () => {
-      await beforeHook();
-      await clearStorage();
-      assert.strictEqual(vertsModule.clampHeight(120, 250), 120);
-      assert.strictEqual(vertsModule.clampHeight(9000, 250), 250);
-      assert.strictEqual(vertsModule.clampHeight(99999, null), 1200);
-      assert.strictEqual(vertsModule.clampHeight('nope', 250), null);
-      assert.strictEqual(vertsModule.clampHeight(0, 250), null);
-    });
-
-    test('Verts Module > source resolution > full URL passes through with trailing slashes stripped', async () => {
-      await beforeHook();
-      const page = await ownPage();
-      assert.strictEqual(page.verts.resolveSource(), 'https://verts.example.com');
-      assert.strictEqual(page.verts.resolveSource('https://other.example.com///'), 'https://other.example.com');
-    });
-
-    test('Verts Module > source resolution > \'self\' resolves through the brand api-URL derivation', async () => {
-      await beforeHook();
-      const page = await ownPage();
-      const url = page.verts.resolveSource('self');
-      assert.strictEqual(url, getOmega().getApiUrl());
-      assert.ok(url.includes('api.'));
-    });
-
-    test('Verts Module > source resolution > \'company\' resolves the RESOLVED company url through the api derivation', async () => {
-      await beforeHook();
-      const page = await ownPage();
-      assert.strictEqual(page.verts.resolveSource('company'), 'https://api.parentco.example.com');
-    });
-
-    test('Verts Module > source resolution > \'company\' on a default Pages host resolves the company project\'s functions address', async (t) => {
-      await beforeHook();
-      const page = await ownPage(t, { ...ADS_CONFIG, company: { ...ADS_CONFIG.company, url: 'https://parentco.github.io/parentco-web' } });
-      assert.strictEqual(page.verts.resolveSource('company'), 'https://us-central1-parentco-prod.cloudfunctions.net/omega_api');
-    });
-
-    test('Verts Module > source resolution > \'company\' with no resolved company url resolves null', async (t) => {
-      await beforeHook();
-      const page = await ownPage(t, adsConfigWithout('company'));
-      assert.strictEqual(page.verts.resolveSource('company'), null);
-    });
-
-    test('Verts Module > source resolution > unconfigured/unknown sources resolve null', async (t) => {
-      await beforeHook();
-      const page = await ownPage(t, adsConfigWithout('advertising'));
-      assert.strictEqual(page.verts.resolveSource(), null);
-      assert.strictEqual((await ownPage()).verts.resolveSource('sideways'), null, 'an unknown source resolves null on a configured page too');
-    });
-
-    test('Verts Module > own page > two pages built side by side each read their own document', async () => {
-      await beforeHook();
-      const first = await ownPage();
-      const second = await ownPage();
-
-      first.doc.documentElement.setAttribute('data-bs-theme', 'dark');
-
-      assert.strictEqual(first.verts.pageTheme(), 'dark', 'a Verts reads the document it was built on');
-      assert.strictEqual(second.verts.pageTheme(), '', 'and never another page\'s');
-      assert.strictEqual(document.documentElement.getAttribute('data-bs-theme'), null, 'the shared document is untouched');
-    });
-
-    test('Verts Module > the ladder (render) > type \'house\' mounts the fallback lane directly', async (t) => {
-      await beforeHook();
-      const page = await ownPage();
-      const $host = makeHost();
-      const result = await page.verts.render($host, { type: 'house', fillTimeout: 60000 });
-      t.after(() => result.unit.destroy());
-      assert.strictEqual(result.lane, 'house');
-    });
-
-    test('Verts Module > the ladder (render) > no provider configured + fallback: inhouse → the house lane fills in', async (t) => {
-      await beforeHook();
-      const page = await ownPage();
-      const $host = makeHost();
-      const result = await page.verts.render($host, { type: 'display', fillTimeout: 60000 });
-      t.after(() => result.unit.destroy());
-      assert.strictEqual(result.lane, 'house');
-    });
-
-    test('Verts Module > the ladder (render) > no provider + no fallback → the terminal promo lane', async (t) => {
-      await beforeHook();
-      const page = await ownPage(t, { ...ADS_CONFIG, advertising: { providers: {} } });
-      const $host = makeHost();
-      const order = [];
-      const result = await page.verts.render($host, {
-        type: 'display',
-        onNoFill: () => { order.push('no-fill'); },
-        onPromo: () => { order.push('promo'); },
-      });
-      t.after(() => result.unit.destroy());
-      assert.strictEqual(result.lane, 'promo');
-      assert.deepStrictEqual(order, ['no-fill', 'promo'], 'no-fill still reports first, nothing was sold');
-    });
-
-    // The adsense block has ONE switch, the client id: a configured client means
-    // this surface renders units off it. A config still carrying the old split
-    // gates (`units`, a provider-level `enabled`) changes nothing: the lane runs.
-    test('Verts Module > the ladder (render) > a configured client id runs the provider lane: no second gate switches it off', async (t) => {
-      await beforeHook();
-      const page = await ownPage(t, {
+  // The adsense block has ONE switch, the client id: a configured client means
+  // this surface renders units off it. A config still carrying the old split
+  // gates (`units`, a provider-level `enabled`) changes nothing: the lane runs.
+  test('Verts Module > the ladder (render) > a configured client id runs the provider lane: no second gate switches it off', async () => {
+    const { call, requests } = await vertPage({
+      // Google's tag, which fills nothing here
+      routes: { [ADSENSE]: { body: '' } },
+      config: {
         ...ADS_CONFIG,
         advertising: {
           providers: {
             adsense: { client: 'ca-pub-1234567890', displaySlot: '1111111111', units: false, enabled: false },
-            inhouse: { source: 'https://verts.example.com/' },
+            inhouse: { source: `${SOURCE}/` },
           },
           fallback: 'inhouse',
         },
-      });
-      const verts = page.verts;
-      // The one thing a unit test cannot do for real: fetch Google's tag (this case's own Verts holds it)
-      verts._adsenseScript = Promise.resolve({ script: {}, cached: true });
-
-      const $host = makeHost();
-      const result = await verts.render($host, { type: 'display', fillTimeout: 10 });
-      t.after(() => result.unit.destroy());
-
-      assert.strictEqual($host.children.some(($child) => String($child.className || '').includes('adsbygoogle')), true, 'the ad unit is built for every site that names a client id');
-      // Nothing fills a mock <ins>, so the ladder still falls through: the
-      // proof here is that it went THROUGH the provider lane to get there.
-      assert.strictEqual(result.lane, 'house');
+      },
+    });
+    const seen = await call(async ({ omega, page }) => {
+      const added = [];
+      new MutationObserver((records) => records.forEach(({ addedNodes }) => addedNodes.forEach(({ className }) => added.push(className))))
+        .observe(page.host(), { childList: true });
+      const { lane } = await omega.verts.render(page.host(), { type: 'display', fillTimeout: 10 });
+      await page.turn();
+      return { lane, added, left: page.host().querySelectorAll('ins').length };
     });
 
-    test('Verts Module > the ladder (render) > unknown types skip the provider lane and ride the ladder', async (t) => {
-      await beforeHook();
-      const page = await ownPage();
-      const $host = makeHost();
-      const result = await page.verts.render($host, { type: 'sideways', fillTimeout: 60000 });
-      t.after(() => result.unit.destroy());
-      assert.strictEqual(result.lane, 'house');
-    });
-
-    {
-        // A house unit on the case <t>'s own page, torn down when the case ends
-        function mountUnit(t, page, options = {}) {
-          const $host = makeHost();
-          const result = page.verts.renderHouse($host, {
-            source: 'https://verts.example.com',
-            size: 'rectangle',
-            fillTimeout: 60000,
-            ...options,
-          });
-          t.after(() => result.unit.destroy());
-          return { $host, unit: result.unit };
-        }
-
-        test('Verts Module > house unit: message validation > mounts a sandboxed iframe pointed at /omega/verts/serve', async (t) => {
-          await beforeHook();
-          const page = await ownPage();
-          const { $host, unit } = mountUnit(t, page, { vertId: 'vert123', tags: ['dev'] });
-          assert.strictEqual($host.children.length, 1);
-          assert.ok(unit.$iframe.src.startsWith('https://verts.example.com/omega/verts/serve?'));
-          assert.ok(unit.$iframe.src.includes('tags=dev'));
-          assert.ok(unit.$iframe.src.includes('vertId=vert123'));
-          assert.ok(unit.$iframe.src.includes('height=250'));
-          assert.strictEqual($host.styles['max-height'], '250px');
-        });
-
-        test('Verts Module > house unit: message validation > the serve URL carries the host width so the document can stack or tighten', async (t) => {
-          await beforeHook();
-          const page = await ownPage();
-          const $host = makeHost();
-          $host.clientWidth = 344;
-          const result = page.verts.renderHouse($host, {
-            source: 'https://verts.example.com',
-            size: 'rectangle',
-            fillTimeout: 60000,
-          });
-          t.after(() => result.unit.destroy());
-          assert.ok(result.unit.$iframe.src.includes('width=344'));
-        });
-
-        test('Verts Module > house unit: message validation > tags default to advertising.tags when not overridden', async (t) => {
-          await beforeHook();
-          const page = await ownPage();
-          const { unit } = mountUnit(t, page);
-          assert.ok(unit.$iframe.src.includes(encodeURIComponent('music,audio-tools')));
-        });
-
-        test('Verts Module > house unit: message validation > ignores messages from the wrong origin', async (t) => {
-          await beforeHook();
-          const page = await ownPage();
-          const { unit } = mountUnit(t, page);
-          unit.handleMessage({
-            origin: 'https://evil.example.com',
-            data: { type: 'omega-vert:set-dimensions', height: 300 },
-          });
-          assert.strictEqual(unit.filled, false);
-          assert.strictEqual(unit.$iframe.style.height, undefined);
-        });
-
-        test('Verts Module > house unit: message validation > accepts dimensions from the source origin and clamps to the size preset', async (t) => {
-          await beforeHook();
-          const page = await ownPage();
-          const { unit } = mountUnit(t, page);
-          unit.handleMessage({
-            origin: 'https://verts.example.com',
-            data: { type: 'omega-vert:set-dimensions', height: 9000 },
-          });
-          assert.strictEqual(unit.filled, true);
-          assert.strictEqual(unit.$iframe.style.height, '250px');
-        });
-
-        test('Verts Module > house unit: message validation > ignores unusable heights and unknown message types', async (t) => {
-          await beforeHook();
-          const page = await ownPage();
-          const { unit } = mountUnit(t, page);
-          unit.handleMessage({ origin: 'https://verts.example.com', data: { type: 'omega-vert:set-dimensions', height: 'NaN' } });
-          unit.handleMessage({ origin: 'https://verts.example.com', data: { type: 'omega-vert:self-destruct' } });
-          assert.strictEqual(unit.filled, false);
-        });
-
-        test('Verts Module > house unit: message validation > forwards click messages to the onClick callback', async (t) => {
-          await beforeHook();
-          const page = await ownPage();
-          let clicked = null;
-          const { unit } = mountUnit(t, page, { onClick: (detail) => { clicked = detail; } });
-          unit.handleMessage({ origin: 'https://verts.example.com', data: { type: 'omega-vert:click', id: 'vert123' } });
-          assert.deepStrictEqual(clicked, { id: 'vert123' });
-        });
-    }
-
-    test('Verts Module > house unit: no fill > emits onNoFill and hands the host to the promo when no dimensions arrive within the fill timeout', async (t) => {
-      await beforeHook();
-      const page = await ownPage();
-      const $host = makeHost();
-      let noFill = false;
-      const { unit } = page.verts.renderHouse($host, {
-        source: 'https://verts.example.com',
-        size: 'rectangle',
-        fillTimeout: 30,
-        onNoFill: () => { noFill = true; },
-      });
-      // The host's live unit when the case ends: the promo that took over
-      t.after(() => $host.__omegaVertUnit.destroy());
-
-      await t.waitFor(() => assert.strictEqual(noFill, true), { timeout: 2000, interval: 5 });
-      assert.strictEqual(unit.destroyed, true);
-      assert.strictEqual($host.styles.display, undefined, 'the host stays visible');
-      const $promo = $host.children[$host.children.length - 1];
-      assert.strictEqual($promo.className, 'omega-vert-promo');
-      assert.strictEqual($promo.tag, 'iframe');
-      assert.strictEqual($promo.style.height, '250px', 'the promo fills the reserved size');
-    });
-
-    test('Verts Module > house unit: no fill > a filled unit never no-fill collapses', async (t) => {
-      await beforeHook();
-      const page = await ownPage();
-      const $host = makeHost();
-      let noFill = false;
-      // The runner's clock, so the fill timeout passes without real time passing
-      t.mock.timers.enable({ apis: ['setTimeout'] });
-      const { unit } = page.verts.renderHouse($host, {
-        source: 'https://verts.example.com',
-        fillTimeout: 30,
-        onNoFill: () => { noFill = true; },
-      });
-      t.after(() => unit.destroy());
-      unit.handleMessage({ origin: 'https://verts.example.com', data: { type: 'omega-vert:set-dimensions', height: 100 } });
-
-      t.mock.timers.tick(80);
-      assert.strictEqual(noFill, false);
-      assert.strictEqual(unit.destroyed, false);
-    });
-
-    test('Verts Module > house unit: no fill > renderHouse with no resolvable source goes straight to the promo', async (t) => {
-      await beforeHook();
-      const page = await ownPage(t, NO_SOURCE);
-      const $host = makeHost();
-      let noFill = false;
-      const result = page.verts.renderHouse($host, { onNoFill: () => { noFill = true; } });
-      t.after(() => result.unit.destroy());
-      assert.strictEqual(result.lane, 'promo');
-      assert.strictEqual(noFill, true);
-      assert.strictEqual($host.children[0].className, 'omega-vert-promo');
-    });
-
-    {
-        function makeAdElement(attributes = {}) {
-          const $el = makeHost();
-          $el.getAttribute = (name) => attributes[name] ?? null;
-          return $el;
-        }
-
-        test('Verts Module > element binding (data-omega-vert) > parseElementOptions reads the data-omega-vert vocabulary', async () => {
-          await beforeHook();
-          const page = await ownPage();
-          const $el = makeAdElement({
-            'data-omega-vert': 'house',
-            'data-omega-vert-size': 'banner',
-            'data-omega-vert-id': 'promo1',
-            'data-omega-vert-tags': ' dev, news ,',
-          });
-          assert.deepStrictEqual(page.verts.parseElementOptions($el), {
-            type: 'house',
-            size: 'banner',
-            vertId: 'promo1',
-            theme: '',
-            tags: ['dev', 'news'],
-          });
-        });
-
-        test('Verts Module > element binding (data-omega-vert) > parseElementOptions defaults a bare element to a display unit', async () => {
-          await beforeHook();
-          const page = await ownPage();
-          assert.deepStrictEqual(page.verts.parseElementOptions(makeAdElement()), {
-            type: 'display',
-            size: '',
-            vertId: '',
-            theme: '',
-            tags: [],
-          });
-        });
-
-        test('Verts Module > element binding (data-omega-vert) > a unit follows the PAGE theme, and a host pin beats it', async () => {
-          await beforeHook();
-          const page = await ownPage();
-          const verts = page.verts;
-          page.doc.documentElement.setAttribute('data-bs-theme', 'dark');
-
-          assert.strictEqual(verts.pageTheme(), 'dark');
-          assert.strictEqual(verts.parseElementOptions(makeAdElement()).theme, 'dark', 'the page theme reaches the frame');
-          assert.strictEqual(verts.parseElementOptions(makeAdElement({ 'data-omega-vert-theme': 'light' })).theme, 'light', 'a host that pins its own theme keeps it');
-
-          page.doc.documentElement.removeAttribute('data-bs-theme');
-          assert.strictEqual(verts.pageTheme(), '', 'nothing stamped leaves the frame on the OS branch');
-        });
-
-        test('Verts Module > element binding (data-omega-vert) > the page theme rides BOTH lanes: the house serve URL and the promo document', async (t) => {
-          await beforeHook();
-          const page = await ownPage();
-          page.doc.documentElement.setAttribute('data-bs-theme', 'dark');
-
-          const $house = makeAdElement({ 'data-omega-vert': 'house' });
-          const house = await page.verts.mount($house, { fillTimeout: 60000 });
-          t.after(() => house.unit.destroy());
-          assert.strictEqual(house.lane, 'house');
-          assert.ok(house.unit.$iframe.src.includes('theme=dark'), 'the serve URL carries the page theme');
-
-          // A second page with no source (the terminal promo lane), on the same dark theme
-          const promoPage = await ownPage(t, NO_SOURCE);
-          promoPage.doc.documentElement.setAttribute('data-bs-theme', 'dark');
-          const $promo = makeAdElement({ 'data-omega-vert': 'display' });
-          const promo = await promoPage.verts.mount($promo, {});
-          t.after(() => promo.unit.destroy());
-          assert.strictEqual(promo.lane, 'promo');
-          assert.ok(promo.unit.$iframe.srcdoc.includes('<html lang="en" data-theme="dark">'), 'the promo document is stamped dark');
-        });
-
-        test('Verts Module > element binding (data-omega-vert) > a page theme FLIP re-stamps live promo frames, and leaves a pinned host alone', async (t) => {
-          await beforeHook();
-          const page = await ownPage(t, NO_SOURCE); // no source: the terminal promo lane
-          // node has no DOM observer: this stub is the browser's callback wiring,
-          // and an absent global is no property for t.mock to restore
-          const observers = [];
-          const savedObserver = global.MutationObserver;
-          t.after(() => { global.MutationObserver = savedObserver; });
-          global.MutationObserver = class {
-            constructor(callback) { this.callback = callback; observers.push(this); }
-            observe(target, options) { this.target = target; this.options = options; }
-            disconnect() {}
-          };
-
-          page.doc.documentElement.setAttribute('data-bs-theme', 'light');
-          const $free = makeAdElement({ 'data-omega-vert': 'display' });
-          const $pinned = makeAdElement({ 'data-omega-vert': 'display', 'data-omega-vert-theme': 'light' });
-          const free = await page.verts.mount($free, {});
-          t.after(() => free.unit.destroy());
-          const pinned = await page.verts.mount($pinned, {});
-          t.after(() => pinned.unit.destroy());
-          assert.ok(free.unit.$iframe.srcdoc.includes('data-theme="light"'));
-
-          // the user flips the page to dark
-          page.doc.documentElement.setAttribute('data-bs-theme', 'dark');
-          observers.forEach((observer) => observer.callback([]));
-
-          assert.ok(free.unit.$iframe.srcdoc.includes('<html lang="en" data-theme="dark">'), 'the live frame re-stamps, no network');
-          assert.ok(pinned.unit.$iframe.srcdoc.includes('<html lang="en" data-theme="light">'), 'the pinned frame is untouched');
-          assert.strictEqual(observers[0].options.attributeFilter[0], 'data-bs-theme', 'one attribute is watched');
-          assert.strictEqual(observers[0].target, page.doc.documentElement, 'on the page the Verts was built on');
-        });
-
-        test('Verts Module > element binding (data-omega-vert) > mount arms immediately without IntersectionObserver, attributes drive the ladder, and it is idempotent', async (t) => {
-          await beforeHook();
-          const page = await ownPage();
-          const $el = makeAdElement({
-            'data-omega-vert': 'house',
-            'data-omega-vert-size': 'banner',
-            'data-omega-vert-tags': 'dev',
-          });
-          const result = await page.verts.mount($el, { fillTimeout: 60000 });
-          t.after(() => result.unit.destroy());
-          assert.strictEqual(result.lane, 'house');
-          assert.ok(result.unit.$iframe.src.includes('tags=dev'), 'attribute tags ride the serve URL');
-          assert.ok(result.unit.$iframe.src.includes('height=150'), 'attribute size resolves the preset');
-
-          // Second mount is a no-op: the element never double-mounts
-          assert.strictEqual(await page.verts.mount($el, { fillTimeout: 60000 }), null);
-          assert.strictEqual($el.children.length, 1);
-        });
-
-        test('Verts Module > element binding (data-omega-vert) > mount options win over element attributes', async (t) => {
-          await beforeHook();
-          const page = await ownPage();
-          const $el = makeAdElement({ 'data-omega-vert': 'house', 'data-omega-vert-id': 'attr-ad' });
-          const result = await page.verts.mount($el, { vertId: 'opt-ad', fillTimeout: 60000 });
-          t.after(() => result.unit.destroy());
-          assert.ok(result.unit.$iframe.src.includes('vertId=opt-ad'), 'passed option beats the attribute');
-        });
-
-        test('Verts Module > element binding (data-omega-vert) > bind scans [data-omega-vert] under a root and mounts each once', async (t) => {
-          await beforeHook();
-          const page = await ownPage(t, NO_SOURCE); // no source/fallback → straight to the promo, no timers
-          const $a = makeAdElement({ 'data-omega-vert': 'house' });
-          const $b = makeAdElement({ 'data-omega-vert': 'display' });
-          const root = { querySelectorAll: () => [$a, $b] };
-
-          const mounted = page.verts.bind(root);
-          t.after(() => mounted.forEach(($el) => $el.__omegaVertUnit.destroy()));
-          assert.deepStrictEqual(mounted, [$a, $b]);
-
-          // Re-bind mounts nothing new
-          assert.deepStrictEqual(page.verts.bind(root), []);
-
-          await t.waitFor(() => assert.strictEqual($a.children[0]?.className, 'omega-vert-promo', 'the exhausted ladder rendered the promo'), { timeout: 2000, interval: 5 });
-        });
-
-        test('Verts Module > element binding (data-omega-vert) > an armed-but-not-intersecting unit runs NOTHING until it nears the viewport', async (t) => {
-          await beforeHook();
-          const page = await ownPage(t, NO_SOURCE); // exhausted ladder → promo the moment it runs
-
-          let observed = null;
-          let callback = null;
-          // Verts reads the global observer and node has none, so the stub is set and deleted here
-          global.IntersectionObserver = class {
-            constructor(cb) { callback = cb; }
-            observe($el) { observed = $el; }
-            disconnect() { this.disconnected = true; }
-          };
-
-          try {
-            const $el = makeAdElement({ 'data-omega-vert': 'house' });
-            assert.strictEqual(page.verts.mount($el), null, 'lazy mounts return nothing yet');
-            assert.strictEqual(observed, $el, 'the host is observed, not rendered');
-            assert.strictEqual($el.children.length, 0, 'no lane ran, not even the promo');
-
-            // Out of view → still nothing
-            callback([{ isIntersecting: false }]);
-            assert.strictEqual($el.children.length, 0);
-
-            // Near the viewport → the ladder runs and ends at the promo
-            callback([{ isIntersecting: true }]);
-            await t.waitFor(() => assert.strictEqual($el.children[0]?.className, 'omega-vert-promo'), { timeout: 2000, interval: 5 });
-            t.after(() => $el.__omegaVertUnit.destroy());
-          } finally {
-            delete global.IntersectionObserver;
-          }
-        });
-    }
-
-    {
-        // The promo frame is sandboxed without allow-same-origin, so real
-        // messages arrive with origin 'null' and are identified by contentWindow
-        function speak(unit, data, source) {
-          unit.handleMessage({ origin: 'null', source: source || unit.$iframe.contentWindow, data });
-        }
-
-        // A promo unit on the case <t>'s own page, torn down when the case ends
-        function mountPromo(t, page, options = {}) {
-          const $host = makeHost();
-          const result = page.verts.renderPromo($host, options);
-          t.after(() => result.unit.destroy());
-          result.unit.$iframe.contentWindow = { name: 'promo-frame' };
-          return { $host, unit: result.unit, result };
-        }
-
-        test('Verts Module > the terminal promo lane > a narrow tall host reaches the document as width, so the promo stacks', async (t) => {
-          await beforeHook();
-          const page = await ownPage();
-          const $host = makeHost();
-          $host.clientWidth = 200;
-          const result = page.verts.renderPromo($host, { size: 'skyscraper' });
-          t.after(() => result.unit.destroy());
-
-          assert.ok(result.unit.$iframe.srcdoc.includes('flex-direction: column;'), 'the skyscraper promo stacks');
-        });
-
-        test('Verts Module > the terminal promo lane > renders a real sandboxed iframe carrying the promo document, no network', async (t) => {
-          await beforeHook();
-          const page = await ownPage();
-          const { $host, unit, result } = mountPromo(t, page, { size: 'leaderboard' });
-
-          assert.strictEqual(result.lane, 'promo');
-          const $promo = $host.children[0];
-          assert.strictEqual($promo, unit.$iframe);
-          assert.strictEqual($promo.tag, 'iframe');
-          assert.strictEqual($promo.className, 'omega-vert-promo');
-          assert.strictEqual($promo.getAttribute('src'), null, 'never a network src');
-          assert.strictEqual($promo.getAttribute('title'), 'Sponsored');
-          assert.strictEqual($promo.getAttribute('frameborder'), '0');
-          assert.strictEqual($promo.getAttribute('scrolling'), 'no');
-          assert.strictEqual($promo.getAttribute('allowtransparency'), 'true');
-          assert.strictEqual($promo.getAttribute('sandbox'), vertsModule.PROMO_SANDBOX);
-          assert.ok(!vertsModule.PROMO_SANDBOX.includes('allow-same-origin'), 'a srcdoc frame never gets this origin');
-          assert.ok(vertsModule.IFRAME_SANDBOX.includes('allow-same-origin'), 'the house lane keeps its set');
-          assert.strictEqual($promo.style.height, '90px', 'fills the reserved size');
-          assert.strictEqual($host.styles['max-height'], '90px', 'the host is capped like a real unit');
-        });
-
-        test('Verts Module > the terminal promo lane > the srcdoc document is complete, local, and speaks the unit vocabulary', async (t) => {
-          await beforeHook();
-          const page = await ownPage();
-          const { unit } = mountPromo(t, page, { size: 'rectangle' });
-          const doc = unit.$iframe.srcdoc;
-          // The destination is the UTM-tagged promo url, escaped for the attribute
-          const href = vertsModule.promoHref('rectangle', 'test').replace(/&/g, '&amp;');
-
-          assert.ok(doc.startsWith('<!DOCTYPE html>'), 'a complete document');
-          assert.ok(doc.includes('Built with OMEGA'));
-          assert.ok(doc.includes('omegajs.dev'));
-          assert.ok(doc.includes('<svg'), 'the mark is inline svg');
-          assert.ok(doc.includes(`href="${href}"`));
-          assert.ok(doc.includes('target="_blank"'));
-          assert.ok(doc.includes('rel="noopener noreferrer sponsored"'), 'the served unit link contract');
-          assert.ok(doc.includes(vertsModule.MESSAGE_DIMENSIONS), 'reports its height');
-          assert.ok(doc.includes(vertsModule.MESSAGE_CLICK), 'forwards clicks');
-          assert.ok(doc.includes('window.parent.postMessage'));
-          assert.ok(doc.includes(JSON.stringify(global.window.location.origin)), 'messages are aimed at the host origin');
-
-          // The promo link is the ONLY url in the document: nothing loads
-          const urls = doc.match(/(?:src|href)="(https?:[^"]*)"/g) || [];
-          assert.deepStrictEqual(urls, [`href="${href}"`], 'no external asset, no request');
-        });
-
-        test('Verts Module > the terminal promo lane > sizes the frame from an identified dimension message, clamped to the preset', async (t) => {
-          await beforeHook();
-          const page = await ownPage();
-          const { unit } = mountPromo(t, page, { size: 'rectangle' });
-
-          // A report below the preset resizes the frame, proving the handler acts
-          // (the mount already set 250px, so the clamp assertion alone could pass
-          // against a handler that does nothing)
-          speak(unit, { type: vertsModule.MESSAGE_DIMENSIONS, id: vertsModule.PROMO_ID, height: 120 });
-          assert.strictEqual(unit.$iframe.style.height, '120px', 'an in-range report resizes');
-
-          speak(unit, { type: vertsModule.MESSAGE_DIMENSIONS, id: vertsModule.PROMO_ID, height: 9000 });
-          assert.strictEqual(unit.$iframe.style.height, '250px', 'an oversized report clamps to the preset');
-        });
-
-        test('Verts Module > the terminal promo lane > ignores dimension messages from any window that is not its own frame', async (t) => {
-          await beforeHook();
-          const page = await ownPage();
-          const { unit } = mountPromo(t, page, { size: 'rectangle' });
-
-          speak(unit, { type: vertsModule.MESSAGE_DIMENSIONS, height: 120 }, { name: 'other-frame' });
-          unit.handleMessage({ origin: 'null', data: { type: vertsModule.MESSAGE_DIMENSIONS, height: 120 } });
-          assert.strictEqual(unit.$iframe.style.height, '250px', 'the mount height stands');
-        });
-
-        test('Verts Module > the terminal promo lane > forwards the frame click to the host like a served unit does', async (t) => {
-          await beforeHook();
-          const page = await ownPage();
-          const $host = makeHost();
-          let clicked = null;
-          const result = page.verts.renderPromo($host, {
-            size: 'rectangle',
-            onClick: (detail) => { clicked = detail; },
-          });
-          t.after(() => result.unit.destroy());
-          result.unit.$iframe.contentWindow = { name: 'promo-frame' };
-
-          speak(result.unit, { type: vertsModule.MESSAGE_CLICK, id: vertsModule.PROMO_ID });
-          assert.deepStrictEqual(clicked, { id: vertsModule.PROMO_ID });
-
-          // A destroyed unit is inert
-          clicked = null;
-          result.unit.destroy();
-          speak(result.unit, { type: vertsModule.MESSAGE_CLICK, id: vertsModule.PROMO_ID });
-          assert.strictEqual(clicked, null);
-        });
-
-        test('Verts Module > the terminal promo lane > a short slot drops the pitch line so the copy never overflows', async () => {
-          await beforeHook();
-          const page = await ownPage();
-          const short = vertsModule.buildPromo(page.doc, 90).srcdoc;
-          const tall = vertsModule.buildPromo(page.doc, 250).srcdoc;
-          assert.ok(!short.includes('full-stack JavaScript framework'));
-          assert.ok(short.includes('Built with OMEGA'));
-          assert.ok(short.includes('omegajs.dev'));
-          assert.ok(tall.includes('full-stack JavaScript framework'));
-        });
-
-        test('Verts Module > the terminal promo lane > carries the resolved theme across the frame boundary, literals either way', async () => {
-          await beforeHook();
-          const page = await ownPage();
-          const dark = vertsModule.buildPromo(page.doc, 250, 'dark').srcdoc;
-          const unthemed = vertsModule.buildPromo(page.doc, 250).srcdoc;
-
-          assert.ok(dark.includes('<html lang="en" data-theme="dark">'));
-          assert.ok(unthemed.includes('<html lang="en">'), 'no theme follows the OS');
-          assert.ok(unthemed.includes('prefers-color-scheme: dark'));
-          assert.ok(!dark.includes('var(--omega-surface'), 'page tokens do not cross the boundary');
-          assert.ok(dark.includes('#16181d'), 'literal colours only');
-        });
-
-        test('Verts Module > the terminal promo lane > an unsized unit gets the minimum promo height', async (t) => {
-          await beforeHook();
-          const page = await ownPage();
-          const { unit, $host } = mountPromo(t, page, {});
-          assert.strictEqual(unit.$iframe.style.height, '90px');
-          assert.strictEqual($host.styles['max-height'], undefined, 'an unsized host stays uncapped');
-        });
-
-        test('Verts Module > the terminal promo lane > the promo document IS the shared renderer, fed the house promo data', async () => {
-          await beforeHook();
-          await clearStorage();
-          const { renderVertDocument, OMEGA_ACCENT } = await import('../../src/modules/vert-document.js');
-
-          const promo = vertsModule.buildPromoDocument(250, 'dark', 'https://host.example', '', 0, 'test');
-          const direct = renderVertDocument({
-            id: vertsModule.PROMO_ID,
-            href: vertsModule.promoHref('', 'test'),
-            title: 'Built with OMEGA',
-            description: 'The full-stack JavaScript framework for web, backend, desktop, and extensions.',
-            button: 'Visit omegajs.dev',
-            imageMarkup: promo.match(/<svg[\s\S]*?<\/svg>/)[0],
-            theme: 'dark',
-            height: 250,
-            accent: OMEGA_ACCENT,
-            targetOrigin: 'https://host.example',
-          });
-
-          assert.strictEqual(promo, direct, 'the promo takes the same pipeline a served vert takes');
-        });
-
-        test('Verts Module > the terminal promo lane > wears the media-row look: thumb, copy, hairline, label + cta, content-sized', async () => {
-          await beforeHook();
-          const page = await ownPage();
-          const doc = vertsModule.buildPromo(page.doc, 250).srcdoc;
-
-          assert.ok(doc.includes('class="omega-vert-row"'), 'the media row');
-          assert.ok(doc.includes('class="omega-vert-thumb"'), 'thumbnail slot');
-          assert.ok(doc.includes('class="omega-vert-rule"'), 'the hairline');
-          assert.ok(doc.includes('class="omega-vert-foot"'), 'the bottom row');
-          assert.ok(doc.includes('<span class="omega-vert-label">Sponsored</span>'), 'the muted sponsored label');
-          assert.ok(doc.includes('<span class="omega-vert-button">Visit omegajs.dev</span>'), 'the accent cta button');
-          assert.ok(doc.includes('#4f46e5'), 'the promo passes the omega indigo accent');
-          assert.ok(!/height: \d+px/.test(doc.replace(/height: 32px|height: 56px|height: 1px/g, '')), 'content-sized: no reserved height is baked into the card');
-        });
-
-        test('Verts Module > the terminal promo lane > un-hides a host a failed lane left behind and recaps it to its own size', async (t) => {
-          await beforeHook();
-          const page = await ownPage();
-          const $host = makeHost();
-          $host.style.setProperty('display', 'none');
-          $host.style.setProperty('max-height', '600px');
-
-          const result = page.verts.renderPromo($host, { size: 'rectangle' });
-          t.after(() => result.unit.destroy());
-          assert.strictEqual($host.styles.display, undefined);
-          assert.strictEqual($host.styles['max-height'], '250px');
-        });
-    }
-
-    test('Verts Module > house unit: host-owned lifecycle > isStale reflects staleAfter against the last (re)load', async (t) => {
-      await beforeHook();
-      const page = await ownPage();
-      const $host = makeHost();
-      const { unit } = page.verts.renderHouse($host, {
-        source: 'https://verts.example.com',
-        fillTimeout: 60000,
-        staleAfter: 1000 * 60 * 10,
-      });
-      t.after(() => unit.destroy());
-
-      const now = Date.now();
-      unit.lastLoadedAt = now - 1000 * 60 * 11;
-      assert.strictEqual(unit.isStale(now), true);
-      unit.lastLoadedAt = now - 1000 * 60 * 9;
-      assert.strictEqual(unit.isStale(now), false);
-    });
-
-    test('Verts Module > house unit: host-owned lifecycle > recover reloads only a stale, filled unit', async (t) => {
-      await beforeHook();
-      const page = await ownPage();
-      const $host = makeHost();
-      const { unit } = page.verts.renderHouse($host, {
-        source: 'https://verts.example.com',
-        fillTimeout: 60000,
-      });
-      t.after(() => unit.destroy());
-      let reloads = 0;
-      unit.reload = () => { reloads += 1; };
-
-      // Not filled yet → no recovery reload
-      unit.lastLoadedAt = 0;
-      unit.recover();
-      assert.strictEqual(reloads, 0);
-
-      // Filled + stale → reload
-      unit.filled = true;
-      unit.recover();
-      assert.strictEqual(reloads, 1);
-
-      // Filled + fresh → no reload
-      unit.lastLoadedAt = Date.now();
-      unit.recover();
-      assert.strictEqual(reloads, 1);
-    });
-
-    test('Verts Module > house unit: host-owned lifecycle > rotation reloads on the configured interval and stops on destroy', async (t) => {
-      await beforeHook();
-      const page = await ownPage();
-      const $host = makeHost();
-      // The runner's clock: which rotations land is pinned, not how fast a busy machine runs them
-      t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
-      const { unit } = page.verts.renderHouse($host, {
-        source: 'https://verts.example.com',
-        fillTimeout: 60000,
-        rotateInterval: 25,
-      });
-      t.after(() => unit.destroy());
-      let reloads = 0;
-      unit.reload = () => { reloads += 1; };
-
-      t.mock.timers.tick(50);
-      assert.strictEqual(reloads, 2, 'each interval rotates once');
-
-      unit.destroy();
-      t.mock.timers.tick(60);
-      assert.strictEqual(reloads, 2, 'destroy stops rotation');
-    });
-
-    test('Verts Module > house unit: host-owned lifecycle > reload re-arms the fill timer with a fresh cache-busted URL', async (t) => {
-      await beforeHook();
-      const page = await ownPage();
-      const $host = makeHost();
-      // The runner's clock and date, so the cache-buster moves and the fill timer fires on a tick
-      t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
-      const { unit } = page.verts.renderHouse($host, {
-        source: 'https://verts.example.com',
-        fillTimeout: 60000,
-      });
-      // The host's live unit when the case ends: the promo the no-fill hands it to
-      t.after(() => $host.__omegaVertUnit.destroy());
-      unit.filled = true;
-      const firstSrc = unit.$iframe.src;
-
-      t.mock.timers.tick(5);
-      unit.fillTimeout = 30;
-      unit.reload('stale');
-      assert.strictEqual(unit.filled, false, 'reload resets fill state');
-      assert.notStrictEqual(unit.$iframe.src, firstSrc, 'fresh serve URL');
-
-      // The re-armed fill timer tears down an unanswered reload
-      t.mock.timers.tick(30);
-      assert.strictEqual(unit.destroyed, true);
-    });
-
-    // Auto-UTM on the destination + host-side click analytics (no forward page)
-    {
-        // The case's own instance's real analytics, wrapped: every call is recorded AND
-        // passed through to the module's own event() (no stand-in implementation).
-        function recordAnalytics(t, omega, run) {
-          const event = t.mock.method(omega.analytics, 'event');
-          run();
-          return event.mock.calls.map(({ arguments: [name, params] }) => ({ name, params }));
-        }
-
-        function promoHrefOf(html) {
-          const match = html.match(/<a class="omega-vert" id="omega-vert" href="([^"]*)"/);
-          return new URL(match[1].replace(/&amp;/g, '&'));
-        }
-
-        test('Verts Module > click tracking + utm > tags the promo destination with the vert utm set, slot as utm_content', async () => {
-          await beforeHook();
-          const page = await ownPage();
-          const href = promoHrefOf(vertsModule.buildPromo(page.doc, 90, '', 'leaderboard', 0, 'test').srcdoc);
-
-          assert.strictEqual(href.origin + href.pathname, 'https://omegajs.dev/');
-          assert.strictEqual(href.searchParams.get('utm_source'), 'test', 'the host brand id');
-          assert.strictEqual(href.searchParams.get('utm_medium'), 'omega-vert');
-          assert.strictEqual(href.searchParams.get('utm_campaign'), 'omega-promo');
-          assert.strictEqual(href.searchParams.get('utm_content'), 'leaderboard');
-          assert.strictEqual([...href.searchParams.keys()].length, 4, 'only the utm set rides along');
-        });
-
-        test('Verts Module > click tracking + utm > an unsized promo slot carries no utm_content', async () => {
-          await beforeHook();
-          const page = await ownPage();
-          const href = promoHrefOf(vertsModule.buildPromo(page.doc, 250).srcdoc);
-
-          assert.strictEqual(href.searchParams.get('utm_content'), null);
-          assert.strictEqual(href.searchParams.get('utm_medium'), 'omega-vert');
-        });
-
-        test('Verts Module > click tracking + utm > a mounted promo tags utm_source with the HOST brand id, not the host page', async (t) => {
-          await beforeHook();
-          const page = await ownPage();
-          const $host = makeHost();
-          const result = page.verts.renderPromo($host, { size: 'rectangle' });
-          t.after(() => result.unit.destroy());
-          const href = promoHrefOf(result.unit.$iframe.srcdoc);
-
-          assert.strictEqual(href.searchParams.get('utm_source'), 'test', 'the config brand.id');
-        });
-
-        test('Verts Module > click tracking + utm > a brand with no id falls back to the host page hostname', async (t) => {
-          await beforeHook();
-          const page = await ownPage(t, ADS_CONFIG);
-          // The boot fills a default brand id, so this case takes it off its own instance after
-          page.omega.config.brand = { name: 'No Id' };
-
-          const $host = makeHost();
-          const result = page.verts.renderPromo($host, { size: 'rectangle' });
-          t.after(() => result.unit.destroy());
-          const href = promoHrefOf(result.unit.$iframe.srcdoc);
-
-          assert.strictEqual(href.searchParams.get('utm_source'), 'localhost', 'the parent host fallback');
-        });
-
-        test('Verts Module > click tracking + utm > the house serve URL carries the brand id, so the redirect route tags the same source', async (t) => {
-          await beforeHook();
-          const page = await ownPage();
-          const $host = makeHost();
-          const { unit } = page.verts.renderHouse($host, {
-            source: 'https://verts.example.com',
-            fillTimeout: 60000,
-          });
-          t.after(() => unit.destroy());
-
-          const serve = new URL(unit.$iframe.src);
-          assert.strictEqual(serve.searchParams.get('brand'), 'test', 'the config brand.id');
-        });
-
-        test('Verts Module > click tracking + utm > a brand with no id sends no brand param, so the backend falls back to the parent host', async (t) => {
-          await beforeHook();
-          const page = await ownPage(t, ADS_CONFIG);
-          // The boot fills a default brand id, so this case takes it off its own instance after
-          page.omega.config.brand = { name: 'No Id' };
-
-          const $host = makeHost();
-          const { unit } = page.verts.renderHouse($host, {
-            source: 'https://verts.example.com',
-            fillTimeout: 60000,
-          });
-          t.after(() => unit.destroy());
-
-          assert.strictEqual(new URL(unit.$iframe.src).searchParams.get('brand'), null);
-        });
-
-        test('Verts Module > click tracking + utm > the promo click message fires the host-side analytics event', async (t) => {
-          await beforeHook();
-          const page = await ownPage(t, ADS_CONFIG);
-          const $host = makeHost();
-          const result = page.verts.renderPromo($host, { size: 'rectangle' });
-          t.after(() => result.unit.destroy());
-          result.unit.$iframe.contentWindow = { name: 'promo-frame' };
-
-          const calls = recordAnalytics(t, page.omega, () => {
-            result.unit.handleMessage({
-              origin: 'null',
-              source: result.unit.$iframe.contentWindow,
-              data: { type: vertsModule.MESSAGE_CLICK, id: vertsModule.PROMO_ID },
-            });
-          });
-
-          assert.strictEqual(calls.length, 1, 'exactly one event per click');
-          assert.strictEqual(calls[0].name, 'vert_click');
-          assert.deepStrictEqual(calls[0].params, {
-            vert_id: vertsModule.PROMO_ID,
-            vert_lane: 'promo',
-            vert_campaign: 'omega-promo',
-            vert_slot: 'rectangle',
-            vert_source: 'localhost',
-          });
-        });
-
-        test('Verts Module > click tracking + utm > the house click message fires the host-side analytics event', async (t) => {
-          await beforeHook();
-          const page = await ownPage(t, ADS_CONFIG);
-          const $host = makeHost();
-          const { unit } = page.verts.renderHouse($host, {
-            source: 'https://verts.example.com',
-            size: 'banner',
-            fillTimeout: 60000,
-          });
-          t.after(() => unit.destroy());
-
-          const calls = recordAnalytics(t, page.omega, () => {
-            unit.handleMessage({ origin: 'https://verts.example.com', data: { type: vertsModule.MESSAGE_CLICK, id: 'vert123' } });
-          });
-
-          assert.strictEqual(calls.length, 1, 'exactly one event per click');
-          assert.strictEqual(calls[0].name, 'vert_click');
-          assert.deepStrictEqual(calls[0].params, {
-            vert_id: 'vert123',
-            vert_lane: 'house',
-            vert_campaign: 'vert123',
-            vert_slot: 'banner',
-            vert_source: 'localhost',
-          });
-        });
-
-        test('Verts Module > click tracking + utm > a message that is not a click fires nothing', async (t) => {
-          await beforeHook();
-          const page = await ownPage(t, ADS_CONFIG);
-          const $host = makeHost();
-          const { unit } = page.verts.renderHouse($host, {
-            source: 'https://verts.example.com',
-            size: 'banner',
-            fillTimeout: 60000,
-          });
-          t.after(() => unit.destroy());
-
-          const calls = recordAnalytics(t, page.omega, () => {
-            unit.handleMessage({ origin: 'https://verts.example.com', data: { type: vertsModule.MESSAGE_DIMENSIONS, height: 120 } });
-            unit.handleMessage({ origin: 'https://evil.example', data: { type: vertsModule.MESSAGE_CLICK, id: 'vert123' } });
-          });
-
-          assert.strictEqual(calls.length, 0);
-        });
-    }
-
-    // The slot read must resolve the schema's *Slot keys
-    // (advertising.providers.adsense.displaySlot etc.), not a slots.* subobject
-    test('Verts Module > adsense slot wiring > _buildIns wires data-ad-slot from each schema *Slot key', async () => {
-      await beforeHook();
-      const page = await ownPage();
-      const verts = page.verts;
-      const adsense = {
-        client: 'ca-pub-test',
-        displaySlot: '1111111111',
-        inArticleSlot: '2222222222',
-        inFeedSlot: '3333333333',
-        multiplexSlot: '4444444444',
-      };
-      const expected = {
-        display: '1111111111',
-        'in-article': '2222222222',
-        'in-feed': '3333333333',
-        multiplex: '4444444444',
-      };
-      for (const [type, slot] of Object.entries(expected)) {
-        const format = vertsModule.ADSENSE_FORMATS[type];
-        const $ins = verts._buildIns(adsense, type, format, {});
-        assert.strictEqual($ins.getAttribute('data-ad-slot'), slot, `${type} slot`);
-      }
-    });
-
-    test('Verts Module > adsense slot wiring > _buildIns omits data-ad-slot when the slot is not configured', async () => {
-      await beforeHook();
-      const page = await ownPage();
-      const format = vertsModule.ADSENSE_FORMATS.display;
-      const $ins = page.verts._buildIns({ client: 'ca-pub-test' }, 'display', format, {});
-      assert.strictEqual($ins.getAttribute('data-ad-slot'), null);
+    assert.strictEqual(requests(ADSENSE)[0].query.client, 'ca-pub-1234567890');
+    assert.strictEqual(seen.added[0], 'adsbygoogle', 'the ad unit is built for every site that names a client id');
+    // Nothing fills the <ins>, so the ladder still falls through: the
+    // proof here is that it went THROUGH the provider lane to get there.
+    assert.deepStrictEqual([seen.lane, seen.left], ['house', 0]);
+  });
+
+  test('Verts Module > house unit > mounts a sandboxed iframe pointed at /omega/verts/serve, its URL carrying the slot, the host and the brand', async () => {
+    const { call, requests } = await vertPage({ html: '<div id="host" style="width: 344px"></div>' });
+    await renderHouse(call, { size: 'rectangle', vertId: 'vert123', tags: ['dev'], fillTimeout: LONG });
+    const { frame } = await look(call);
+
+    assert.strictEqual(requests(SERVE)[0].url, frame.src, 'the frame really asks for it');
+    const { t, ...query } = requests(SERVE)[0].query;
+    assert.deepStrictEqual(query, { parent: 'brand.test', brand: 'test', tags: 'dev', vertId: 'vert123', height: '250', width: '344' });
+    assert.strictEqual(frame.attributes.sandbox, verts.IFRAME_SANDBOX);
+    assert.strictEqual(await call(({ page }) => page.host().style.maxHeight), '250px');
+  });
+
+  test('Verts Module > house unit > tags default to advertising.tags, and a brand with no id sends no brand param', async () => {
+    const { call } = await vertPage();
+    const query = await call(({ omega, page }, timeout) => {
+      // The boot fills a default brand id, so it is taken off the instance after
+      omega.config.brand = { name: 'No Id' };
+      omega.verts.renderHouse(page.host(), { fillTimeout: timeout });
+      return Object.fromEntries(new URL(page.frame().src).searchParams);
+    }, LONG);
+    assert.strictEqual(query.tags, 'music,audio-tools');
+    assert.strictEqual('brand' in query, false, 'so the backend falls back to the parent host');
+  });
+
+  test('Verts Module > house unit: message validation > sizes the frame to the served card, as its own document reports it', async (t) => {
+    const { renderVertDocument } = await import('../../src/modules/vert-document.js');
+    const { call } = await vertPage({ serve: { body: renderVertDocument({ id: 'vert123', title: 'A vert', button: 'Go', height: 250 }) } });
+    await renderHouse(call, { size: 'rectangle', fillTimeout: LONG });
+
+    await t.waitFor(async () => assert.strictEqual((await look(call)).filled, true), { timeout: SPAWN_TIMEOUT });
+    const { frame, calls } = await look(call);
+    assert.strictEqual(calls[0][0], 'fill');
+    assert.strictEqual(frame.height, `${calls[0][1].height}px`);
+    assert.ok(calls[0][1].height < 250, `the card is content-sized under its slot: ${frame.height}`);
+  });
+
+  test('Verts Module > house unit: message validation > clamps an oversized report to the size preset', async (t) => {
+    const { call } = await vertPage({ serve: says(dimensions(9000)) });
+    await renderHouse(call, { size: 'rectangle', fillTimeout: LONG });
+    await t.waitFor(async () => assert.strictEqual((await look(call)).filled, true), { timeout: SPAWN_TIMEOUT });
+    assert.strictEqual((await look(call)).frame.height, '250px');
+  });
+
+  // Two ways to be another: the unit's own frame sent on to a page of another origin, and
+  // another frame of the host's, from the very origin the unit's ads come from.
+  for (const [named, serve, beside] of [
+    ['the wrong origin', { body: '<script>location.replace("https://evil.example.com/")</script>' }, null],
+    ['a frame that is not its own', NO_FILL, `${SOURCE}/elsewhere`],
+  ]) {
+    test(`Verts Module > house unit: message validation > ignores messages from ${named}`, async (t) => {
+      const speaks = says(dimensions(200), { type: 'omega-vert:click', id: 'vert123' });
+      const { call } = await vertPage({ serve, routes: { 'https://evil.example.com/': speaks, [`${SOURCE}/elsewhere`]: speaks } });
+      await renderHouse(call, { size: 'rectangle', fillTimeout: LONG });
+      if (beside) await call((loaded, src) => document.body.append(Object.assign(document.createElement('iframe'), { src })), beside);
+
+      await t.waitFor(async () => assert.strictEqual((await look(call)).heard, 2), { timeout: SPAWN_TIMEOUT });
+      const { frame, filled, calls } = await look(call);
+      assert.deepStrictEqual([frame.height, filled, calls], ['', false, []]);
     });
   }
+
+  test('Verts Module > house unit: message validation > ignores unusable heights and unknown message types', async (t) => {
+    const { call } = await vertPage({ serve: says(dimensions('NaN'), { type: 'omega-vert:self-destruct' }) });
+    await renderHouse(call, { size: 'rectangle', fillTimeout: LONG });
+    await t.waitFor(async () => assert.strictEqual((await look(call)).heard, 2), { timeout: SPAWN_TIMEOUT });
+    const { frame, filled, calls } = await look(call);
+    assert.deepStrictEqual([frame.height, filled, calls], ['', false, []]);
+  });
+
+  test('Verts Module > click tracking + utm > a house click reaches onClick and fires the host-side analytics event, once, and no other message does', async (t) => {
+    const { call } = await vertPage({ serve: says(dimensions(120), { type: 'omega-vert:click', id: 'vert123' }) });
+    await call(({ omega, page }) => { window.events = page.callsOf(omega.analytics, 'event'); });
+    await renderHouse(call, { size: 'banner', fillTimeout: LONG });
+
+    await t.waitFor(async () => assert.strictEqual((await look(call)).heard, 2), { timeout: SPAWN_TIMEOUT });
+    assert.deepStrictEqual((await look(call)).calls, [['fill', { height: 120 }], ['click', { id: 'vert123' }]]);
+    assert.deepStrictEqual(await call(() => window.events), [['vert_click', {
+      vert_id: 'vert123',
+      vert_lane: 'house',
+      vert_campaign: 'vert123',
+      vert_slot: 'banner',
+      vert_source: 'brand.test',
+    }]]);
+  });
+
+  test('Verts Module > house unit: no fill > emits onNoFill and hands the host to the promo when no dimensions arrive within the fill timeout', async (t) => {
+    const { call } = await vertPage();
+    await renderHouse(call, { size: 'rectangle', fillTimeout: 30 });
+
+    await t.waitFor(async () => assert.strictEqual((await look(call)).destroyed, true), { timeout: SPAWN_TIMEOUT });
+    const { frame, calls } = await look(call);
+    assert.deepStrictEqual(calls.map(([name]) => name), ['no-fill', 'promo']);
+    assert.strictEqual(frame.className, 'omega-vert-promo');
+    assert.strictEqual(await call(({ page }) => getComputedStyle(page.host()).display), 'block', 'the host stays visible');
+  });
+
+  test('Verts Module > house unit: no fill > a filled unit never no-fill collapses', async (t) => {
+    const { call, clock } = await vertPage({ serve: says(dimensions(100)) });
+    await renderHouse(call, { fillTimeout: LONG });
+    await t.waitFor(async () => assert.strictEqual((await look(call)).filled, true), { timeout: SPAWN_TIMEOUT });
+
+    await clock.pause();
+    await clock.advance(LONG * 2);
+    const { calls, destroyed } = await look(call);
+    assert.deepStrictEqual([calls.map(([name]) => name), destroyed], [['fill'], false]);
+  });
+
+  test('Verts Module > house unit: no fill > renderHouse with no resolvable source goes straight to the promo', async () => {
+    const { call } = await vertPage({ config: NO_SOURCE });
+    await renderHouse(call, {});
+    const { frame, calls } = await look(call);
+    assert.deepStrictEqual(calls.map(([name]) => name), ['no-fill', 'promo']);
+    assert.strictEqual(frame.className, 'omega-vert-promo');
+  });
+
+  test('Verts Module > element binding (data-omega-vert) > parseElementOptions reads the data-omega-vert vocabulary, a bare element a display unit', async () => {
+    const { call } = await vertPage({
+      html: '<div id="host"></div><div id="full" data-omega-vert="house" data-omega-vert-size="banner" data-omega-vert-id="promo1" data-omega-vert-tags=" dev, news ,"></div>',
+    });
+    const options = await call(({ omega, page }) => ['#full', '#host'].map((name) => omega.verts.parseElementOptions(page.host(name))));
+    assert.deepStrictEqual(options, [
+      { type: 'house', size: 'banner', vertId: 'promo1', theme: '', tags: ['dev', 'news'] },
+      { type: 'display', size: '', vertId: '', theme: '', tags: [] },
+    ]);
+  });
+
+  const THEMED = '<div id="host" data-omega-vert="house"></div><div id="pinned" data-omega-vert="display" data-omega-vert-theme="light"></div>';
+
+  test('Verts Module > element binding (data-omega-vert) > a unit follows the PAGE theme, and a host pin beats it', async () => {
+    const { call } = await vertPage({ html: `<html data-bs-theme="dark">${THEMED}` });
+    const seen = await call(({ omega, page }) => {
+      const themes = [omega.verts.pageTheme(), ...['#host', '#pinned'].map((name) => omega.verts.parseElementOptions(page.host(name)).theme)];
+      document.documentElement.removeAttribute('data-bs-theme');
+      return [...themes, omega.verts.pageTheme()];
+    });
+    assert.deepStrictEqual(seen, ['dark', 'dark', 'light', ''], 'nothing stamped leaves the frame on the OS branch');
+  });
+
+  test('Verts Module > element binding (data-omega-vert) > the page theme rides the house serve URL', async (t) => {
+    const { call, requests } = await vertPage({ html: `<html data-bs-theme="dark">${THEMED}` });
+    await call(({ omega, page }) => { omega.verts.mount(page.host()); });
+    await t.waitFor(() => assert.strictEqual(requests(SERVE).length, 1), { timeout: SPAWN_TIMEOUT });
+    assert.strictEqual(requests(SERVE)[0].query.theme, 'dark');
+  });
+
+  test('Verts Module > element binding (data-omega-vert) > the page theme stamps the promo, a FLIP re-stamps live promo frames, and a pinned host is left alone', async (t) => {
+    const { call } = await vertPage({ config: NO_SOURCE, html: `<html data-bs-theme="light">${THEMED}` });
+    const themes = () => call(({ page }) => ['#host', '#pinned'].map((name) => /<html lang="en" data-theme="(\w+)">/.exec(page.frame(page.host(name))?.srcdoc)?.[1]));
+    await call(({ omega }) => { omega.verts.bind(); });
+    await t.waitFor(async () => assert.deepStrictEqual(await themes(), ['light', 'light']), { timeout: SPAWN_TIMEOUT });
+
+    // the user flips the page to dark
+    await call(() => { document.documentElement.setAttribute('data-bs-theme', 'dark'); });
+    await t.waitFor(async () => assert.deepStrictEqual(await themes(), ['dark', 'light']), { timeout: SPAWN_TIMEOUT });
+  });
+
+  test('Verts Module > element binding (data-omega-vert) > mount arms immediately without IntersectionObserver, attributes drive the ladder, options win, and it is idempotent', async () => {
+    const { call } = await vertPage({
+      html: '<div id="host" data-omega-vert="house" data-omega-vert-size="banner" data-omega-vert-tags="dev" data-omega-vert-id="attr-ad"></div>',
+    });
+    const seen = await call(async ({ omega, page }, timeout) => {
+      // A browser with no observer of its own
+      delete window.IntersectionObserver;
+      const { lane } = await omega.verts.mount(page.host(), { vertId: 'opt-ad', fillTimeout: timeout });
+      const again = await omega.verts.mount(page.host(), { fillTimeout: timeout });
+      const { tags, height, vertId } = Object.fromEntries(new URL(page.frame().src).searchParams);
+      return { lane, again, query: { tags, height, vertId }, frames: page.host().children.length };
+    }, LONG);
+    assert.deepStrictEqual(seen, { lane: 'house', again: null, query: { tags: 'dev', height: '150', vertId: 'opt-ad' }, frames: 1 });
+  });
+
+  test('Verts Module > element binding (data-omega-vert) > bind scans [data-omega-vert] under a root and mounts each once', async (t) => {
+    const { call } = await vertPage({ config: NO_SOURCE, html: `<main>${THEMED}</main><div id="outside" data-omega-vert="house"></div>` });
+    const bound = await call(({ omega }) => [1, 2].map(() => omega.verts.bind(document.querySelector('main')).map(({ id }) => id)));
+    assert.deepStrictEqual(bound, [['host', 'pinned'], []], 'a re-bind mounts nothing new');
+
+    const frames = () => call(({ page }) => ['#host', '#pinned', '#outside'].map((name) => page.frame(page.host(name))?.className ?? null));
+    await t.waitFor(async () => assert.deepStrictEqual(
+      await frames(), ['omega-vert-promo', 'omega-vert-promo', null], 'the exhausted ladder rendered the promo',
+    ), { timeout: SPAWN_TIMEOUT });
+  });
+
+  test('Verts Module > element binding (data-omega-vert) > an armed-but-not-intersecting unit runs NOTHING until it nears the viewport', async (t) => {
+    const { call } = await vertPage({ config: NO_SOURCE, html: '<div style="height: 5000px"></div><div id="host" data-omega-vert="house"></div>' });
+    const armed = await call(async ({ omega, page }) => {
+      const answer = omega.verts.mount(page.host());
+      await page.drawn();
+      return { answer, frame: page.frame() };
+    });
+    assert.deepStrictEqual(armed, { answer: null, frame: null }, 'no lane ran, not even the promo');
+
+    // Near the viewport → the ladder runs and ends at the promo
+    await call(({ page }) => window.scrollTo(0, page.host().offsetTop - window.innerHeight - 100));
+    await t.waitFor(async () => assert.strictEqual(await call(({ page }) => page.frame()?.className), 'omega-vert-promo'), { timeout: SPAWN_TIMEOUT });
+  });
+
+  test('Verts Module > the terminal promo lane > renders a real sandboxed iframe carrying the whole promo document, with no network', async (t) => {
+    const { call, requests } = await vertPage();
+    await renderPromo(call, { size: 'leaderboard' });
+    const { frame } = await look(call);
+
+    const { srcdoc, style, ...attributes } = frame.attributes;
+    assert.deepStrictEqual(attributes, {
+      class: 'omega-vert-promo', sandbox: verts.PROMO_SANDBOX, frameborder: '0', scrolling: 'no', allowtransparency: 'true', title: 'Sponsored',
+    }, 'never a network src');
+    assert.ok(!verts.PROMO_SANDBOX.includes('allow-same-origin'), 'a srcdoc frame never gets this origin');
+    assert.ok(verts.IFRAME_SANDBOX.includes('allow-same-origin'), 'the house lane keeps its set');
+    assert.strictEqual(await call(({ page }) => page.host().style.maxHeight), '90px', 'the host is capped like a real unit');
+
+    const width = await call(({ page }) => page.host().clientWidth);
+    assert.strictEqual(srcdoc, verts.buildPromoDocument(90, '', 'https://brand.test', 'leaderboard', width, 'test'), 'messages aimed at the host origin');
+    // The promo link is the ONLY url in the document: nothing loads
+    const href = verts.promoHref('leaderboard', 'test').replace(/&/g, '&amp;');
+    assert.deepStrictEqual(srcdoc.match(/(?:src|href)="(https?:[^"]*)"/g), [`href="${href}"`]);
+    assert.ok(srcdoc.includes('target="_blank" rel="noopener noreferrer sponsored"'), 'the served unit link contract');
+    await t.waitFor(async () => assert.ok((await look(call)).heard > 0, 'the frame has loaded and spoken'), { timeout: SPAWN_TIMEOUT });
+    assert.deepStrictEqual(requests(), []);
+  });
+
+  test('Verts Module > the terminal promo lane > a narrow tall host reaches the document as width, so the promo stacks', async () => {
+    const { call } = await vertPage({ html: '<div id="host" style="width: 200px"></div>' });
+    await renderPromo(call, { size: 'skyscraper' });
+    assert.ok((await look(call)).frame.srcdoc.includes('flex-direction: column;'));
+  });
+
+  test('Verts Module > the terminal promo lane > sizes the frame from its own report, clamped to the preset, and ignores every other window', async (t) => {
+    const { call, page } = await vertPage({ routes: { 'https://other.example.com/': says(dimensions(40)) } });
+    await renderPromo(call, { size: 'rectangle' });
+    const height = async () => (await look(call)).frame.height;
+    const speak = (value) => page.frames().at(1).evaluate((message) => parent.postMessage(message, '*'), dimensions(value));
+
+    await t.waitFor(async () => assert.notStrictEqual(await height(), '250px', 'the card is shorter than the size it was mounted at'), { timeout: SPAWN_TIMEOUT });
+    await speak(120);
+    await t.waitFor(async () => assert.strictEqual(await height(), '120px', 'an in-range report resizes'), { timeout: SPAWN_TIMEOUT });
+    await speak(9000);
+    await t.waitFor(async () => assert.strictEqual(await height(), '250px', 'an oversized report clamps to the preset'), { timeout: SPAWN_TIMEOUT });
+
+    const { heard } = await look(call);
+    await call((loaded, message) => {
+      window.postMessage(message, '*');
+      document.body.append(Object.assign(document.createElement('iframe'), { src: 'https://other.example.com/' }));
+    }, dimensions(40));
+    await t.waitFor(async () => assert.strictEqual((await look(call)).heard, heard + 2), { timeout: SPAWN_TIMEOUT });
+    assert.strictEqual(await height(), '250px', 'neither the page itself nor another frame sizes it');
+  });
+
+  test('Verts Module > the terminal promo lane > a click opens the tagged site, reaches onClick and fires the host-side event, and a destroyed unit is inert', async (t) => {
+    const { call, page, requests } = await vertPage({ routes: { [PROMO_SITE]: { body: 'OMEGA' } } });
+    await call(({ omega, page: helpers }) => { window.events = helpers.callsOf(omega.analytics, 'event'); });
+    await renderPromo(call, { size: 'rectangle' });
+    const clicks = async () => (await look(call)).calls.filter(([name]) => name === 'click');
+
+    await page.frames().at(1).click('#omega-vert');
+    await t.waitFor(async () => assert.deepStrictEqual(await clicks(), [['click', { id: verts.PROMO_ID }]]), { timeout: SPAWN_TIMEOUT });
+    await t.waitFor(() => assert.strictEqual(requests(PROMO_SITE).length, 1), { timeout: SPAWN_TIMEOUT });
+    assert.deepStrictEqual(requests(PROMO_SITE)[0].query, {
+      utm_source: 'test', utm_medium: 'omega-vert', utm_campaign: 'omega-promo', utm_content: 'rectangle',
+    }, 'the source is the HOST brand id, not the host page');
+    assert.deepStrictEqual(await call(() => window.events), [['vert_click', {
+      vert_id: verts.PROMO_ID,
+      vert_lane: 'promo',
+      vert_campaign: 'omega-promo',
+      vert_slot: 'rectangle',
+      vert_source: 'brand.test',
+    }]], 'exactly one event per click');
+
+    const { heard } = await look(call);
+    await call(() => window.unit.destroy());
+    await page.frames().at(1).evaluate((message) => parent.postMessage(message, '*'), { type: verts.MESSAGE_CLICK, id: verts.PROMO_ID });
+    await t.waitFor(async () => assert.strictEqual((await look(call)).heard, heard + 1), { timeout: SPAWN_TIMEOUT });
+    assert.strictEqual((await clicks()).length, 1);
+  });
+
+  test('Verts Module > the terminal promo lane > an unsized unit gets the minimum promo height, and un-hides a host a failed lane left behind', async () => {
+    const { call } = await vertPage({ html: '<div id="host" style="display: none; max-height: 600px"></div>' });
+    const styles = (options) => call(({ omega, page }, given) => {
+      omega.verts.renderPromo(page.host(), given);
+      const { display, maxHeight } = page.host().style;
+      return { display, maxHeight, height: page.frame().height };
+    }, options);
+
+    assert.deepStrictEqual(await styles({}), { display: '', maxHeight: '', height: '90px' }, 'an unsized host stays uncapped');
+    assert.deepStrictEqual(await styles({ size: 'rectangle' }), { display: '', maxHeight: '250px', height: '250px' }, 'a sized one is recapped to its own size');
+  });
+
+  test('Verts Module > click tracking + utm > a brand with no id falls back to the host page hostname', async () => {
+    const { call } = await vertPage();
+    const srcdoc = await call(({ omega, page }) => {
+      // The boot fills a default brand id, so it is taken off the instance after
+      omega.config.brand = { name: 'No Id' };
+      omega.verts.renderPromo(page.host(), { size: 'rectangle' });
+      return page.frame().srcdoc;
+    });
+    assert.strictEqual(promoLink(srcdoc).searchParams.get('utm_source'), 'brand.test');
+  });
+
+  // The moments a unit recovers at: the network, or the tab, coming back.
+  test('Verts Module > house unit: host-owned lifecycle > recover reloads only a stale, filled unit, past staleAfter since its last load', async (t) => {
+    const { call, clock } = await vertPage({ serve: says(dimensions(100)) });
+    await renderHouse(call, { fillTimeout: LONG, staleAfter: 600000 });
+    await t.waitFor(async () => assert.strictEqual((await look(call)).filled, true), { timeout: SPAWN_TIMEOUT });
+    await clock.pause();
+    await call(({ page }) => { window.reloads = page.callsOf(window.unit, 'reload'); });
+    // The network comes back twice in one turn: a reload leaves the unit unfilled, so the second finds nothing to recover
+    const recovered = () => call(() => {
+      const stale = window.unit.isStale();
+      window.dispatchEvent(new Event('online'));
+      window.dispatchEvent(new Event('online'));
+      return { stale, reloads: window.reloads.length };
+    });
+
+    await clock.advance(540000);
+    assert.deepStrictEqual(await recovered(), { stale: false, reloads: 0 });
+    await clock.advance(120000);
+    assert.deepStrictEqual(await recovered(), { stale: true, reloads: 1 });
+  });
+
+  test('Verts Module > house unit: host-owned lifecycle > rotation reloads on the configured interval and stops on destroy', async () => {
+    const { call, clock } = await vertPage();
+    await clock.pause();
+    await renderHouse(call, { fillTimeout: 3600000, rotateInterval: 60000 });
+    await call(({ page }) => { window.reloads = page.callsOf(window.unit, 'reload'); });
+    const reloads = () => call(() => window.reloads);
+
+    await clock.advance(150000);
+    assert.deepStrictEqual(await reloads(), [['rotate'], ['rotate']], 'each interval rotates once');
+    await call(() => window.unit.destroy());
+    await clock.advance(300000);
+    assert.strictEqual((await reloads()).length, 2, 'destroy stops rotation');
+  });
+
+  test('Verts Module > house unit: host-owned lifecycle > reload re-arms the fill timer with a fresh cache-busted URL', async (t) => {
+    let answer = says(dimensions(100));
+    const { call, clock } = await vertPage({ serve: () => answer });
+    await renderHouse(call, { fillTimeout: LONG });
+    await t.waitFor(async () => assert.strictEqual((await look(call)).filled, true), { timeout: SPAWN_TIMEOUT });
+    const { frame: first } = await look(call);
+
+    answer = NO_FILL;
+    await clock.pause();
+    await clock.advance(1000);
+    await call(() => window.unit.reload('stale'));
+    const { frame: second, filled } = await look(call);
+    assert.strictEqual(filled, false, 'reload resets fill state');
+    assert.notStrictEqual(second.src, first.src, 'fresh serve URL');
+
+    // The re-armed fill timer tears down an unanswered reload
+    await clock.advance(LONG - 5000);
+    assert.strictEqual((await look(call)).destroyed, false);
+    await clock.advance(10000);
+    assert.strictEqual((await look(call)).destroyed, true);
+  });
+
+  // The slot read must resolve the schema's *Slot keys
+  // (advertising.providers.adsense.displaySlot etc.), not a slots.* subobject
+  test('Verts Module > adsense slot wiring > _buildIns wires data-ad-slot from each schema *Slot key, and omits it when none is configured', async () => {
+    const { call } = await vertPage();
+    const slots = (adsense) => call(({ omega, verts: engine }, given) => Object.fromEntries(
+      Object.entries(engine.ADSENSE_FORMATS).map(([type, format]) => [type, omega.verts._buildIns(given, type, format, {}).getAttribute('data-ad-slot')]),
+    ), { client: 'ca-pub-test', ...adsense });
+
+    assert.deepStrictEqual(await slots({
+      displaySlot: '1111111111', inArticleSlot: '2222222222', inFeedSlot: '3333333333', multiplexSlot: '4444444444',
+    }), { display: '1111111111', 'in-article': '2222222222', 'in-feed': '3333333333', multiplex: '4444444444' });
+    assert.deepStrictEqual(await slots({}), { display: null, 'in-article': null, 'in-feed': null, multiplex: null });
+  });
 });

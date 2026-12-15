@@ -1,18 +1,10 @@
 /**
- * The disposable-email-domain dataset — a committed SEED plus a gitignored refresh CACHE.
- *
+ * The disposable-email-domain dataset: a committed SEED plus a gitignored refresh CACHE.
  * Source: https://github.com/disposable-email-domains/disposable-email-domains
- * (curated, low false-positive rate)
  *
- * The contract (issue #68):
- * - `data/disposable-domains.json` is the SEED: committed, and only ever written
- *   by the deliberate `promote()` step. Refreshes never touch it, so a suite run
- *   or a prepare build can no longer dirty the git tree.
- * - `refresh()` fetches the upstream list and writes ONLY to the gitignored cache
- *   at `<package>/.cache/email/disposable-domains.json`.
- * - `load()` reads the cache when it is present and parseable, else the seed.
- *   No network, no cache, offline clone — the seed always answers.
- * - `promote()` copies cache → seed when the committed baseline should advance.
+ * Only the deliberate `promote()` ever writes the seed: `refresh()` writes the cache
+ * alone, so a suite run or a prepare build never dirties the git tree. With no
+ * usable cache, the seed always answers.
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');

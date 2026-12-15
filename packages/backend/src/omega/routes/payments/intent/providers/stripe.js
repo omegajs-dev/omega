@@ -2,12 +2,13 @@
  * Stripe intent provider
  * Creates Stripe Checkout Sessions for subscription and one-time purchases
  */
+const { instanceEnv } = require('../../../../libraries/env.js');
+
 module.exports = {
   /**
    * Create a Stripe Checkout Session
    *
-   * @param {object} options
-   * @param {string} options.uid - User's UID
+   * @param {object} options - Also the user's `uid`, our `orderId`, the validated `discount` and the request's `ctx`
    * @param {object} options.product - Full product object from config
    * @param {string} options.productId - Product ID from config (e.g., 'premium')
    * @param {string} options.frequency - 'monthly' or 'annually' (subscriptions only)
@@ -19,12 +20,13 @@ module.exports = {
   async createIntent({ uid, orderId, product, productId, frequency, trial, discount, confirmationUrl, cancelUrl, ctx }) {
     // Initialize Stripe SDK
     const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
-    const stripe = StripeLib.init();
+    const env = instanceEnv(ctx.omega);
+    const stripe = StripeLib.init({ env });
 
     const productType = product.type || 'subscription';
 
     // Resolve the Stripe price ID at runtime (fetches active prices from Stripe product)
-    const priceId = await StripeLib.resolvePriceId(product, productType, frequency);
+    const priceId = await StripeLib.resolvePriceId(product, productType, frequency, { env });
 
     // Resolve or create Stripe customer (keyed by uid in metadata)
     const email = ctx?.user?.auth?.email || null;

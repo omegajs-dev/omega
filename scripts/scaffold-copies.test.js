@@ -7,7 +7,7 @@
  * target owns the Custom section. A tracked copy whose Default section drifts
  * from its source was edited by hand, and fails here.
  *
- * Run: node --test scripts/scaffold-copies.test.js
+ * Run: npm test -- scripts/scaffold-copies.test.js
  */
 const assert = require('node:assert/strict');
 const { describe, test, trackedFiles } = require('@omega.js/devkit/test');

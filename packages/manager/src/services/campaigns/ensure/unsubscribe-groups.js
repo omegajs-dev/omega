@@ -2,17 +2,10 @@
  * Ensure the SendGrid unsubscribe groups (ASM) @omega.js/backend sends through
  * exist, and land their ids in config.
  *
- * The KEYS come from @omega.js/backend's email SSOT — its send path names a
- * group by key — and the recipient-facing name + description of each live
- * HERE, the provider side. Groups are matched by NAME, never by id: ASM ids
- * are per SendGrid ACCOUNT, so sibling brands sharing one account converge on
- * the same seven groups and land the same ids.
- *
- * Each resolved id is written into omega.json5 at
- * marketing.campaigns.providers.sendgrid.groups.<key>, its ONE authoritative
- * home (comment-preserving) — @omega.js/backend reads it there and fails loudly
- * at send time when one is missing
- * ([#649](https://github.com/Omega-JS-Stack/omega/issues/649)).
+ * The KEYS come from @omega.js/backend, whose send path names a group by key; the
+ * recipient-facing names live HERE. Groups are matched by NAME, never by id: ids
+ * are per SendGrid ACCOUNT, so brands sharing one land the same ids. The backend
+ * reads them from config and fails loudly at send time when one is missing.
  */
 const chalk = require('chalk').default;
 const { BACKEND_GROUP_KEYS } = require('../../../lib/backend-marketing.js');

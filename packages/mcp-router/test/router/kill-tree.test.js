@@ -22,7 +22,7 @@ const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio
 
 const { readProcessTable } = require('@omega.js/devkit/process-tree');
 const { captureTree, sameProcess } = require('../../src/lib/kill-tree.js');
-const { writeOverlay } = require('../lib/helpers.js');
+const { writeOverlay, routerEnv } = require('../lib/helpers.js');
 
 const TREE_SERVER = path.join(__dirname, '..', 'fixtures', 'tree-server.js');
 const DEEP_TREE_SERVER = path.join(__dirname, '..', 'fixtures', 'deep-tree-server.js');
@@ -96,7 +96,7 @@ describe('kill-tree', () => {
     await client.connect(new StdioClientTransport({
       command: process.execPath,
       args: [ROUTER],
-      env: { ...process.env, MCP_ROUTER_SERVERS_DIR: overlayDir },
+      env: routerEnv(overlayDir),
       stderr: 'ignore',
     }));
   });
@@ -159,7 +159,7 @@ describe('kill-tree', () => {
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [ROUTER],
-      env: { ...process.env, MCP_ROUTER_SERVERS_DIR: overlayDir, PATH: `${root}${path.delimiter}${process.env.PATH}` },
+      env: routerEnv(overlayDir, { PATH: `${root}${path.delimiter}${process.env.PATH}` }),
       stderr: 'pipe',
     });
     let stderr = '';

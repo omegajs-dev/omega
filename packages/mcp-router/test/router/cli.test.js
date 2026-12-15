@@ -6,11 +6,16 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, applyEnv } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const { run } = require('../../src/cli.js');
+const { routerEnv } = require('../lib/helpers.js');
+
+// The process names an overlay of this file's own, so a command that misses the one
+// it was handed never reads or writes the machine's real one.
+applyEnv({ MCP_ROUTER_SERVERS_DIR: mkTmp('mcp-router-cli-process-') });
 
 const ECHO_SERVER = path.join(__dirname, '..', 'fixtures', 'echo-server.js');
 
@@ -24,7 +29,7 @@ const BUNDLED = {
 /**
  * Fixture layers plus captured output.
  *
- * @returns {object} `{ bundledDir, overlayDir, out, err, lines, errors }`
+ * @returns {object} `{ bundledDir, overlayDir, env, out, err, lines, errors }`
  */
 function harness() {
   const root = mkTmp('mcp-router-cli-');
@@ -38,7 +43,9 @@ function harness() {
 
   const lines = [];
   const errors = [];
-  return { bundledDir, overlayDir, lines, errors, out: (line) => lines.push(line), err: (line) => errors.push(line) };
+  return {
+    bundledDir, overlayDir, env: routerEnv(overlayDir), lines, errors, out: (line) => lines.push(line), err: (line) => errors.push(line),
+  };
 }
 
 const overlayOf = (context, name) => JSON.parse(fs.readFileSync(path.join(context.overlayDir, name, 'config.json'), 'utf8'));

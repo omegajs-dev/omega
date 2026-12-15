@@ -6,15 +6,16 @@
  * line and must not throw: the handlers run fire-and-forget, so a TypeError here
  * silently costs the customer their confirmation email. The totals go through
  * applyToAmount() for every shape, so `totalToday` is what was actually charged.
- * The REAL transition modules run; only the email door (`ctx.email`) is swapped,
- * on the test ctx alone, so nothing reaches the real provider or the runner's omega.
+ * The REAL transition modules run on a real instance, and each email through the real
+ * mailer, up to the capture a testing run has for SendGrid.
  */
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const newSubscription = loadHandler(require.resolve('../../../dist/omega/events/firestore/payments-webhooks/transitions/subscription/new-subscription.js'));
 const purchaseCompleted = loadHandler(require.resolve('../../../dist/omega/events/firestore/payments-webhooks/transitions/one-time/purchase-completed.js'));
 const discountCodes = require('../../../dist/omega/libraries/payment/discount-codes.js');
 const assert = require('node:assert/strict');
-const { describe, test, emulator } = require('@omega.js/backend/test');
+const { describe, test } = require('@omega.js/backend/test');
+const { ownMailer } = require('../../lib/_own-omega.js');
 
 const PRICE = 49.99;
 const UID = '_test-transition-promo';
@@ -25,74 +26,50 @@ const LEGACY_SHAPELESS_DISCOUNT = { valid: true, code: 'LEGACYCODE', duration: '
 
 const USER_DOC = { auth: { uid: UID, email: `${UID}@example.com` } };
 
-/**
- * A ctx on the real omega with ONLY the email door swapped, so the
- * transition's own `sendOrderEmail()` path runs for real up to the send.
- */
-function buildCtx(omega, captured) {
+/** Run a transition over `context`; answers the `_computed` its email carried and every error line. */
+async function runTransition(transition, context) {
+  const { ctx, calls, sent, statuses } = ownMailer();
+
+  await transition({ before: {}, uid: UID, userDoc: USER_DOC, ctx, ...context });
+  await statuses();
+
   return {
-    omega: omega,
-    email: {
-      send: async (payload) => {
-        captured.sent = payload;
-        return { status: 'captured' };
-      },
-    },
-    log: () => {},
-    error: (message) => captured.errors.push(message),
+    computed: sent[0]?.data?.content?._computed,
+    errors: calls.filter(({ level }) => level === 'error').map(({ line }) => line),
   };
 }
 
-async function runSubscription(omega, discount, { isTrial = false } = {}) {
-  const captured = { errors: [] };
-  const order = {
-    id: 'ORD-PROMO-SUB',
-    type: 'subscription',
-    discount: discount,
-    unified: { product: { id: 'premium', name: 'Premium' }, payment: { price: PRICE, frequency: 'monthly' } },
-  };
-
-  await newSubscription({
-    before: {},
+function runSubscription(discount, { isTrial = false } = {}) {
+  return runTransition(newSubscription, {
     after: {
       product: { id: 'premium', name: 'Premium' },
       payment: { frequency: 'monthly' },
       trial: { claimed: isTrial },
     },
-    order,
-    uid: UID,
-    userDoc: USER_DOC,
-    ctx: buildCtx(omega, captured),
+    order: {
+      id: 'ORD-PROMO-SUB',
+      type: 'subscription',
+      discount: discount,
+      unified: { product: { id: 'premium', name: 'Premium' }, payment: { price: PRICE, frequency: 'monthly' } },
+    },
   });
-
-  return { computed: captured.sent?.data?.content?._computed, captured };
 }
 
-async function runOneTime(omega, discount) {
-  const captured = { errors: [] };
-  const order = {
-    id: 'ORD-PROMO-ONE',
-    type: 'one-time',
-    discount: discount,
-    unified: { product: { id: 'credits-100', name: '100 Credits' }, payment: { price: PRICE } },
-  };
-
-  await purchaseCompleted({
-    before: {},
+function runOneTime(discount) {
+  return runTransition(purchaseCompleted, {
     after: { product: { id: 'credits-100', name: '100 Credits' }, payment: { price: PRICE, resourceId: 'ch_test_promo' } },
-    order,
-    uid: UID,
-    userDoc: USER_DOC,
-    ctx: buildCtx(omega, captured),
+    order: {
+      id: 'ORD-PROMO-ONE',
+      type: 'one-time',
+      discount: discount,
+      unified: { product: { id: 'credits-100', name: '100 Credits' }, payment: { price: PRICE } },
+    },
   });
-
-  return { computed: captured.sent?.data?.content?._computed, captured };
 }
 
 describe('Order-confirmation transitions: promo line + totals per discount shape', () => {
   test('a-percent-code-renders-a-percent-line', async () => {
-    const { omega } = await emulator();
-    const { computed } = await runSubscription(omega, discountCodes.validate('WELCOME15'));
+    const { computed } = await runSubscription(discountCodes.validate('WELCOME15'));
 
     assert.ok(computed, 'The transition should have composed the email');
     assert.strictEqual(computed.promoCode, 'WELCOME15', 'The line names the code');
@@ -104,8 +81,7 @@ describe('Order-confirmation transitions: promo line + totals per discount shape
   });
 
   test('an-amount-code-renders-a-money-line-and-the-discounted-total', async () => {
-    const { omega } = await emulator();
-    const { computed } = await runSubscription(omega, discountCodes.validate('WELCOME10OFF'));
+    const { computed } = await runSubscription(discountCodes.validate('WELCOME10OFF'));
 
     assert.strictEqual(computed.promoCode, 'WELCOME10OFF', 'The line names the code');
     assert.strictEqual(computed.promoAmount, '10.00', 'A flat-dollar code quotes its dollars');
@@ -115,46 +91,42 @@ describe('Order-confirmation transitions: promo line + totals per discount shape
   });
 
   test('a-discount-with-neither-shape-renders-no-promo-line-and-does-not-throw', async () => {
-    const { omega } = await emulator();
     // An order written before the amount field existed. The handler is
     // dispatched fire-and-forget, so a throw here costs the email silently.
-    const { computed, captured } = await runSubscription(omega, LEGACY_SHAPELESS_DISCOUNT);
+    const { computed, errors } = await runSubscription(LEGACY_SHAPELESS_DISCOUNT);
 
     assert.ok(computed, 'The email should still be composed');
     assert.strictEqual('promoCode' in computed, false, 'A shapeless discount renders no promo line');
     assert.strictEqual('promoPercent' in computed, false, 'Nothing to quote as a percentage');
     assert.strictEqual('promoAmount' in computed, false, 'Nothing to quote as an amount');
     assert.strictEqual(computed.totalToday, '49.99', 'With no usable discount the full price stands');
-    assert.deepStrictEqual(captured.errors, [], 'The transition should log no error');
+    assert.deepStrictEqual(errors, [], 'The transition, its email rendered whole, should log no error');
   });
 
   test('a-trial-still-charges-nothing-today', async () => {
-    const { omega } = await emulator();
-    const { computed } = await runSubscription(omega, discountCodes.validate('WELCOME10OFF'), { isTrial: true });
+    const { computed } = await runSubscription(discountCodes.validate('WELCOME10OFF'), { isTrial: true });
 
     assert.strictEqual(computed.totalToday, '0.00', 'A trial charges nothing today');
     assert.strictEqual(computed.firstChargeAmount, '39.99', 'The first real charge is still the discounted one');
   });
 
   test('the-one-time-transition-behaves-the-same-for-every-shape', async () => {
-    const { omega } = await emulator();
-    const percent = await runOneTime(omega, discountCodes.validate('FLASH20'));
+    const percent = await runOneTime(discountCodes.validate('FLASH20'));
     assert.strictEqual(percent.computed.promoPercent, 20, 'A percent code quotes its percent');
     assert.strictEqual(percent.computed.totalToday, '39.99', '20% off 49.99 is 39.99');
 
-    const amount = await runOneTime(omega, discountCodes.validate('WELCOME10OFF'));
+    const amount = await runOneTime(discountCodes.validate('WELCOME10OFF'));
     assert.strictEqual(amount.computed.promoAmount, '10.00', 'A flat-dollar code quotes its dollars');
     assert.strictEqual(amount.computed.totalToday, '39.99', '$10 off 49.99 is 39.99');
 
-    const shapeless = await runOneTime(omega, LEGACY_SHAPELESS_DISCOUNT);
+    const shapeless = await runOneTime(LEGACY_SHAPELESS_DISCOUNT);
     assert.strictEqual('promoCode' in shapeless.computed, false, 'A shapeless discount renders no promo line');
     assert.strictEqual(shapeless.computed.totalToday, '49.99', 'The full price stands');
-    assert.deepStrictEqual(shapeless.captured.errors, [], 'The transition should log no error');
+    assert.deepStrictEqual(shapeless.errors, [], 'The transition, its email rendered whole, should log no error');
   });
 
   test('no-discount-at-all-is-unchanged', async () => {
-    const { omega } = await emulator();
-    const { computed } = await runSubscription(omega, null);
+    const { computed } = await runSubscription(null);
 
     assert.strictEqual('promoCode' in computed, false, 'No code, no promo line');
     assert.strictEqual(computed.totalToday, '49.99', 'The customer pays the list price');

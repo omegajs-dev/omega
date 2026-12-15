@@ -2,7 +2,9 @@
  * POST /marketing/contact - Add marketing contact
  * Public endpoint to subscribe to newsletter, with admin options
  */
+import { isCapturing } from '../../../libraries/capture-gate.js';
 import recaptcha from '../../../libraries/recaptcha.js';
+import { instanceEnv } from '../../../libraries/env.js';
 import { validate as validateEmail, ALL_CHECKS } from '../../../libraries/email/validation.js';
 import { inferContact } from '../../../libraries/infer-contact.js';
 import rateLimits from '../../../libraries/rate-limits.js';
@@ -12,6 +14,7 @@ const { MARKETING_RATE_LIMIT } = rateLimits;
 export default async ({ ctx, data, analytics }) => {
 
   const isAdmin = ctx.user.roles?.admin;
+  const env = instanceEnv(ctx.omega);
 
   // Extract parameters
   const email = (data.email || '').trim().toLowerCase();
@@ -24,7 +27,7 @@ export default async ({ ctx, data, analytics }) => {
   const skipValidation = isAdmin ? data.skipValidation : false;
 
   // Email validation — run free checks before reCAPTCHA/rate limit
-  const shouldCallExternalAPIs = !ctx.isTesting() || process.env.TEST_EXTENDED_MODE;
+  const shouldCallExternalAPIs = !isCapturing(ctx);
 
   // skipValidation (admin-only) reduces to just format + disposable
   // Admin gets full checks including mailbox verification when external APIs are enabled
@@ -32,7 +35,7 @@ export default async ({ ctx, data, analytics }) => {
     ? ['format']
     : (isAdmin && shouldCallExternalAPIs ? ALL_CHECKS : undefined);
 
-  const validation = await validateEmail(email, { checks });
+  const validation = await validateEmail(email, { checks, env });
 
   if (!validation.valid) {
     // For public requests, return generic success to prevent email enumeration
@@ -66,26 +69,19 @@ export default async ({ ctx, data, analytics }) => {
 
   // Public access protection (after validation so we don't waste reCAPTCHA on garbage)
   if (!isAdmin) {
-    // Verify reCAPTCHA (skip during automated tests). verify() owns the
-    // whole decision: no RECAPTCHA_SECRET_KEY configured → pass (unkeyed
-    // brands are a sanctioned population — cp257: keys are optional and
-    // per-brand); secret + missing/bad token → fail. No pre-check here — an
-    // empty-token 403 before verify() would permanently reject every
-    // subscribe from a brand that never configured reCAPTCHA.
+    // Verify reCAPTCHA (skip during automated tests). Never pre-check the token here:
+    // verify() passes a brand with no RECAPTCHA_SECRET_KEY, the key being optional,
+    // and an empty-token 403 ahead of it would reject all of that brand's subscribes.
     if (!ctx.isTesting()) {
-      const recaptchaValid = await recaptcha.verify(data['g-recaptcha-response']);
+      const recaptchaValid = await recaptcha.verify(data['g-recaptcha-response'], { env });
       if (!recaptchaValid) {
         return ctx.respond('Request could not be verified', { code: 403 });
       }
     }
 
-    // Rate limit — consume() is check, count and write in ONE call and throws
-    // the 429 itself ([#647](https://github.com/Omega-JS-Stack/omega/issues/647)).
-    // An EXPLICIT limit: this is a framework anti-abuse gate on a public route,
-    // not a plan feature a brand prices in its features catalog.
-    // Counted per CALLER IP: this lane is public, so an EXPLICIT keyed counter
-    // is the honest one — a signed-in subscriber and a stranger cost the brand
-    // the same, and forKey() can never move a signed-in user's own counters.
+    // Rate limit: an anti-abuse gate with an explicit limit, not a plan feature.
+    // Counted per CALLER IP because the lane is public, and forKey() never moves a
+    // signed-in user's own counters.
     try {
       await ctx.usage.forKey(ctx.request.geolocation.ip).consume('marketing-subscribe', 1, { limit: MARKETING_RATE_LIMIT });
     } catch (e) {
@@ -103,7 +99,7 @@ export default async ({ ctx, data, analytics }) => {
   let nameInferred = null;
   let company = '';
   if (!firstName && !lastName) {
-    nameInferred = await inferContact(email, ctx);
+    nameInferred = await inferContact(email, ctx, { env });
     firstName = nameInferred.firstName;
     lastName = nameInferred.lastName;
     company = nameInferred.company;

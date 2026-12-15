@@ -8,7 +8,7 @@
  * The Functions side is the backend and every family package it carries, as a
  * runtime dependency or a vendored internal, and whatever those carry at runtime.
  *
- * Run: node --test scripts/engines-floor.test.js
+ * Run: npm test -- scripts/engines-floor.test.js
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');

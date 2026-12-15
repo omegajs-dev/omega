@@ -94,11 +94,10 @@ function clearConsentError() {
 // Read the consent checkboxes and stash to storage. Survives the post-signup redirect
 // the same way attribution does. @omega.js/backend's /user/signup route picks it up via sendUserSignupMetadata.
 function captureSignupConsent(data) {
-  // A deliberate signup voids any orphan marker this browser holds
-  // ([#703](https://github.com/Omega-JS-Stack/omega/issues/703)): the failed-delete
-  // backstop deletes a marked account at auth-ready, and somebody agreeing to the
-  // terms for the account they are about to sign into must never meet it. Cleared
-  // BEFORE the Firebase call, like the stash below.
+  // A deliberate signup voids any orphan marker this browser holds: the backstop
+  // (orphan.js) deletes a marked account at auth-ready, and somebody agreeing to
+  // the terms must never meet it. Cleared BEFORE the Firebase call, like the
+  // stash below.
   clearOrphanMarkers();
 
   const legalLabel = document.querySelector('label[for="consent-legal"]')?.innerText?.trim() || null;

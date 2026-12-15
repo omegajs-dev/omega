@@ -1,32 +1,13 @@
 /**
- * Brand-monorepo loading — resolve the brand root from any cwd inside it,
- * load config/omega.json5 through @omega.js/config (whole-file merge, manager
- * defaults as the lowest layer), enumerate enabled targets, and discover the
- * target dirs under targets/.
+ * Brand loading: the brand root from any cwd inside it, its config through
+ * @omega.js/config, and the target dirs under targets/.
  *
- * This replaces omega-manager's .brands/{id}/config.json + buildBrandConfig()
- * pair: in the brand-monorepo world the brand's own omega.json5 IS the single
- * source of user choices — the manager reads the same file every framework
- * reads, no mirror to disperse.
- *
- * Target dir → target mapping (#886), first match wins:
- *   1. The BRAND declares the dir's name: `targets.<name>.type` is the
- *      framework that runs there (the name is the folder, the type is the
- *      framework, so targets/community with `{ type: 'web' }` is a web target).
- *   2. The dir's own config/omega.json5 declares a target under `targets`,
- *      the standalone-target case where no brand file names it.
- * Unmapped dirs surface as workspace-service warnings, never silent skips.
- *
- * A CUSTOM target (#603) is neither: the brand config declares it
- * (`targets.<name>: { type: 'custom' }`) and its dir carries no framework. It
- * is marked `custom: true` with `target` left NULL, which is what makes every
- * framework service's `filter((entry) => entry.target)` skip it for free —
- * only the ONE op that must see it (the workspace service) reads the flag.
- *
- * A backend entry also carries `projectType` (#584) — 'firebase' (Cloud
- * Functions) or 'custom' (the same backend as its own server on a container
- * host). That is a framework target either way; the mode only decides which
- * verbs its framework can serve (framework-bin.js).
+ * A dir maps to the framework its brand declares (`targets.<name>.type`), else
+ * to the one its own config/omega.json5 declares. An unmapped dir surfaces as a
+ * workspace-service warning, never a silent skip. A CUSTOM target leaves
+ * `target` NULL on purpose, so every framework service's
+ * `filter((entry) => entry.target)` skips it (docs/manager/index.md § Custom
+ * targets).
  */
 
 const fs = require('node:fs');
@@ -61,18 +42,14 @@ function readDeclaredTargets(targetPath) {
 }
 
 /**
- * Discover the targets under {brandRoot}/targets.
- *
- * A brand still carrying `apps/` fails LOUDLY here (#443): the old shape is
- * not a brand with zero targets, it is a brand that never ran the one-time
- * rename, and walking it as empty would quietly do the wrong thing in every
- * service downstream. The fix is a migration, run once, by hand — nothing
- * heals it inside a run.
+ * Discover the targets under {brandRoot}/targets. A brand still carrying
+ * `apps/` fails LOUDLY: walked as a brand with zero targets it would quietly do
+ * the wrong thing in every service, and only the one-time migration fixes it.
  *
  * @param {string} brandRoot - Absolute brand-monorepo root
  * @returns {Array<{ name, dir, path, target, projectType, declaredTargets }>} -
  *   One entry per target directory; `target` is null when unmapped (workspace
- *   warns), and `projectType` rides the backend entry only (#584).
+ *   warns), and `projectType` rides the backend entry only.
  * @throws {Error} when the brand is still on the old `apps/` shape (its `code` is APPS_SHAPE)
  */
 function discoverTargets(brandRoot) {
@@ -155,29 +132,15 @@ function discoverTargets(brandRoot) {
 }
 
 /**
- * Load a brand monorepo: config (manager defaults ← [company ←] brand file,
- * whole-file merge with `{ domain }` templating applied), enabled targets,
- * discovered target dirs.
- *
- * The COMPANY layer is @omega.js/config's, not ours (#83/#677): loadConfig
- * resolves the brand's own `company: { id }` and folds the company tree's
- * config between the defaults and the brand file. The manager keeps it only as
- * PROVENANCE: runManage hangs the company TREE and its layer on the loaded
- * brand as `companyRoot`/`companyConfig` for services that ask "did this come
- * from the company?" — never as a second fold.
- *
- * Config load failures (parse error, secret-shaped keys, legacy targets
- * array) do NOT throw here — they land in `configError` so the workspace
- * service reports them through the normal status flow.
- *
+ * Load a brand: its merged config, enabled targets and target dirs. loadConfig
+ * folds the COMPANY layer, so never fold it again here. A config that fails to
+ * load does NOT throw: it lands in `configError`, which the workspace service reports.
  * @param {string} brandRoot - Absolute brand-monorepo root
  * @param {object} [options]
- * @param {string} [options.environment] - The environment whose overlay
- *   composes ([#856](https://github.com/Omega-JS-Stack/omega/issues/856)): a
- *   lane producing a PRODUCTION artifact names it, and everything else reads
- *   the running environment.
- * @param {boolean} [options.record] - `false` skips the machine registry line
- *   loadConfig writes (a read-only caller).
+ * @param {string} [options.environment] - The overlay to compose: a lane producing a
+ *   PRODUCTION artifact names it, and everything else reads the running environment.
+ * @param {boolean} [options.record] - `false` skips the machine registry line (a read-only caller).
+ * @param {object} [options.env] - The environment the whole load reads (default: process.env).
  * @returns {{ root, id, config, configError, configErrors, enabledTargets, targets, files }}
  */
 function loadBrand(brandRoot, options = {}) {
@@ -185,7 +148,7 @@ function loadBrand(brandRoot, options = {}) {
   let configError = null;
 
   try {
-    loaded = loadConfig(brandRoot, undefined, { defaults: DEFAULTS, environment: options.environment, record: options.record });
+    loaded = loadConfig(brandRoot, undefined, { defaults: DEFAULTS, environment: options.environment, record: options.record, env: options.env });
   } catch (error) {
     configError = error.message;
   }

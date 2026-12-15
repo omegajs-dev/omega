@@ -29,13 +29,13 @@ const MAX_STALE_FILES = 10;
  * value, the empty string included, is a name: unset, it fails the item before
  * any API call.
  */
-function resolveToken(item) {
+function resolveToken(item, { env }) {
   const variable = item.author?.tokenEnv;
   if (variable === undefined) {
     return null;
   }
 
-  const value = process.env[variable];
+  const value = env[variable];
   if (!value) {
     throw new Error(`seo item ${item.name}: author.tokenEnv names ${variable}, which is not set in .env`);
   }
@@ -214,7 +214,7 @@ async function reconcileItem(api, slug, owner, item, brandConfig, token, dryRun)
 
 module.exports = async (context) => {
   const { seoApi: api, seoContent: content, brandConfig } = context;
-  const dryRun = context.options?.dryRun || false;
+  const { dryRun = false, env = process.env } = context.options || {};
 
   const defaultOwner = repoBlock(brandConfig)?.owner;
   const results = [];
@@ -234,7 +234,7 @@ module.exports = async (context) => {
     console.log(`      [${i + 1}/${content.length}] ${chalk.cyan(slug)}`);
 
     try {
-      const token = resolveToken(item);
+      const token = resolveToken(item, { env });
       const status = await reconcileItem(api, slug, owner, item, brandConfig, token, dryRun);
       console.log(`        ${chalk.green('✓')} ${status}`);
       results.push({ repo: slug, status });

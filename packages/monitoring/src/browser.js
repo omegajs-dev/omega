@@ -60,14 +60,10 @@ const SENSITIVE_AUTH_PARAMS = ['authPrivateKey', 'authCustomToken'];
 const SCRUB_BASE = 'https://scrub.invalid';
 
 /**
- * Drop the credential params from a url string. The SDK reads the address bar
- * in two places we cannot reach from a catch block — the navigation breadcrumb
- * it records around `history.replaceState`, and the request url `httpContext`
- * attaches at capture time — so the scrub belongs on this seam, once, rather
- * than in every lane that handles a key.
- *
- * A url carrying none of them comes back untouched (never re-serialized), and a
- * same-origin breadcrumb url stays relative, the way the SDK recorded it.
+ * Drop the credential params from a url string. The SDK reads the address bar in two
+ * places we cannot reach from a catch block (the navigation breadcrumb and the request
+ * url), so the scrub belongs on this seam, once. A url carrying none of them comes back
+ * untouched, and a same-origin breadcrumb url stays relative.
  *
  * @param {string} url - an absolute or root-relative url
  * @returns {string} the url without the credential params
@@ -103,11 +99,9 @@ function scrubAuthParams(url) {
 /**
  * Build the @sentry/browser init options: integrations plus the one beforeSend
  * that decides what leaves the page.
- *
  * @param {object} params
  * @param {object} params.Sentry - the imported @sentry/browser module
- * @param {object} [params.config] - the resolved Sentry settings for this surface
- *   (the build maps `monitoring.providers.sentry` into the client's `sentry.config`)
+ * @param {object} [params.config] - this surface's `monitoring.providers.sentry` settings
  * @param {string} [params.release] - the host's release tag (core.releaseTag)
  * @param {string} [params.environment]
  * @param {() => object} [params.getUser] - the signed-in user, read per event

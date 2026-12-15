@@ -6,7 +6,7 @@
  * keep their functions here, so each must be exactly the rows that say so: a
  * row without its reader, or a reader without a row, fails here.
  *
- * Plain node: the delivery runs on a recording ctx outside production, so the
+ * Plain node: the delivery runs on a real instance outside production, so the
  * walk resolves every body and nothing reaches a platform.
  */
 const conversions = require('../../dist/omega/libraries/analytics/conversions.js');
@@ -14,7 +14,11 @@ const matchData = require('../../dist/omega/libraries/analytics/match-data.js');
 const signup = require('../../dist/omega/libraries/analytics/signup.js');
 const { ANALYTICS_PROVIDERS, analyticsProvider } = require('../../dist/vendor/config/index.js');
 const assert = require('node:assert/strict');
-const { describe, test, withEnv } = require('@omega.js/backend/test');
+const { describe, test, applyEnv } = require('@omega.js/backend/test');
+const { ownOmega, ownContext } = require('../lib/_own-omega.js');
+
+// A configured brand: without a token a sender answers before the walk reaches its body.
+applyEnv({ META_ACCESS_TOKEN: '_test-meta-token', TIKTOK_ACCESS_TOKEN: '_test-tiktok-token' });
 
 const UID = '_test-provider-registry-uid';
 const EVENT_ID = 'purchase._test-provider-registry';
@@ -64,19 +68,26 @@ function ids(predicate) {
  * `lines` collects `{ method, text }` per logged line; `production` picks the environment.
  */
 function deliverFull(providers, { lines = [], production = false } = {}) {
-  const recorder = (method) => (...args) => lines.push({ method: method, text: args.map((arg) => String(arg)).join(' ') });
+  const omega = ownOmega({
+    config: { analytics: { providers: { meta: { id: '_TEST_META_PIXEL' }, tiktok: { id: '_TEST_TIKTOK_PIXEL' } } } },
+    env: production ? { OMEGA_ENVIRONMENT: 'production', GCLOUD_PROJECT: undefined } : {},
+  });
+  const { ctx, calls } = ownContext(omega);
 
-  // A configured brand: without a token a sender answers before the walk reaches its body
-  return withEnv({ META_ACCESS_TOKEN: '_test-meta-token', TIKTOK_ACCESS_TOKEN: '_test-tiktok-token' }, () => conversions.deliverConversion({
+  const results = conversions.deliverConversion({
     event: 'purchase',
     params: { transaction_id: '_test-registry-order', value: 9.99, currency: 'USD', items: [{ item_id: 'premium', price: 9.99, quantity: 1 }] },
     providers: providers,
     attribution: matchData.buildAttributionContext(FULL_ATTRIBUTION),
     identity: IDENTITY,
     eventId: EVENT_ID,
-    ctx: { log: recorder('log'), error: recorder('error'), warn: recorder('warn'), isProduction: () => production, isDevelopment: () => !production },
-    omega: { config: { analytics: { providers: { meta: { id: '_TEST_META_PIXEL' }, tiktok: { id: '_TEST_TIKTOK_PIXEL' } } } } },
-  }));
+    ctx,
+    omega,
+  });
+
+  lines.push(...calls.map(({ level, line }) => ({ method: level, text: line })));
+
+  return results;
 }
 
 describe('Analytics provider rows: the server senders, the match blocks and the signup fire', () => {

@@ -32,7 +32,7 @@ function stageConsumer() {
   return tmp;
 }
 
-/** A brand root with a targets/desktop target under it. */
+/** A brand root with a targets/desktop target under it: answers the target's folder. */
 function tmpBrand(brandEnv) {
   const brand = mkTmp('desktop-brand-');
   jetpack.write(path.join(brand, 'config', 'omega.json5'), '{ brand: { id: "b" } }');
@@ -41,36 +41,32 @@ function tmpBrand(brandEnv) {
   const target = path.join(brand, 'targets', 'desktop');
   fs.mkdirSync(target, { recursive: true });
 
-  return { brand, target };
+  return target;
 }
 
 describe('env delivery: the workflow block, the bake list, and the secrets publish from ONE schema', () => {
   test('the build workflow renders the schema block: every CI key, no hand list, no token left', async () => {
     const tmp = stageConsumer();
 
-    try {
-      await ensureTarget({ projectDir: tmp });
-      const workflow = jetpack.read(path.join(tmp, '.github', 'workflows', 'build.yml'));
+    await ensureTarget({ projectDir: tmp });
+    const workflow = jetpack.read(path.join(tmp, '.github', 'workflows', 'build.yml'));
 
-      assert.ok(!workflow.includes('{{ githubSecrets }}'), `expected ${JSON.stringify(workflow)} not to include ${JSON.stringify('{{ githubSecrets }}')}`);
-      const block = `  ${renderSecretsBlock('desktop', { indent: '  ' })}\n`;
-      assert.ok(workflow.includes(block), `expected ${JSON.stringify(workflow)} to include ${JSON.stringify(block)}`);
+    assert.ok(!workflow.includes('{{ githubSecrets }}'), `expected ${JSON.stringify(workflow)} not to include ${JSON.stringify('{{ githubSecrets }}')}`);
+    const block = `  ${renderSecretsBlock('desktop', { indent: '  ' })}\n`;
+    assert.ok(workflow.includes(block), `expected ${JSON.stringify(workflow)} to include ${JSON.stringify(block)}`);
 
-      for (const key of publishSecretKeys('desktop').filter((k) => !WORKFLOW_OWNED_KEYS.includes(k))) {
-        // Once each: the workflow-level env is the ONE place a secret is
-        // named, so a job or step never restates one.
-        assert.strictEqual(workflow.split(`${key}: \${{ secrets.${key} }}`).length - 1, 1);
-      }
-
-      // The two DELIBERATE step-level overrides: the mac signing assets are
-      // decoded to files, so those two names are paths there. Each is gated on
-      // its secret existing: an empty secret reads as UNSET after the sanitize
-      // pass, so a brand with no cert builds unsigned.
-      assert.ok(workflow.includes("CSC_LINK:         ${{ secrets.CSC_LINK != '' && 'config/certs/dev-id.p12' || '' }}"), `expected ${JSON.stringify(workflow)} to include ${JSON.stringify("CSC_LINK:         ${{ secrets.CSC_LINK != '' && 'config/certs/dev-id.p12' || '' }}")}`);
-      assert.ok(workflow.includes("APPLE_API_KEY:    ${{ secrets.APPLE_API_KEY != '' && 'config/certs/AuthKey.p8' || '' }}"), `expected ${JSON.stringify(workflow)} to include ${JSON.stringify("APPLE_API_KEY:    ${{ secrets.APPLE_API_KEY != '' && 'config/certs/AuthKey.p8' || '' }}")}`);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
+    for (const key of publishSecretKeys('desktop').filter((k) => !WORKFLOW_OWNED_KEYS.includes(k))) {
+      // Once each: the workflow-level env is the ONE place a secret is
+      // named, so a job or step never restates one.
+      assert.strictEqual(workflow.split(`${key}: \${{ secrets.${key} }}`).length - 1, 1);
     }
+
+    // The two DELIBERATE step-level overrides: the mac signing assets are
+    // decoded to files, so those two names are paths there. Each is gated on
+    // its secret existing: an empty secret reads as UNSET after the sanitize
+    // pass, so a brand with no cert builds unsigned.
+    assert.ok(workflow.includes("CSC_LINK:         ${{ secrets.CSC_LINK != '' && 'config/certs/dev-id.p12' || '' }}"), `expected ${JSON.stringify(workflow)} to include ${JSON.stringify("CSC_LINK:         ${{ secrets.CSC_LINK != '' && 'config/certs/dev-id.p12' || '' }}")}`);
+    assert.ok(workflow.includes("APPLE_API_KEY:    ${{ secrets.APPLE_API_KEY != '' && 'config/certs/AuthKey.p8' || '' }}"), `expected ${JSON.stringify(workflow)} to include ${JSON.stringify("APPLE_API_KEY:    ${{ secrets.APPLE_API_KEY != '' && 'config/certs/AuthKey.p8' || '' }}")}`);
   });
 
   test('the bundle bake is exactly the schema\'s bake list, valued from the build env', () => {
@@ -128,7 +124,7 @@ describe('env delivery: the workflow block, the bake list, and the secrets publi
   });
 
   test('the secrets publish sends the schema DELIVERY set: a key CI never reads stays home', () => {
-    const { brand, target } = tmpBrand([
+    const target = tmpBrand([
       'GH_TOKEN=brand-token',
       'APPLE_TEAM_ID=BRANDTEAM',
       'GOOGLE_ANALYTICS_SECRET_DESKTOP=desktop-stream',
@@ -137,17 +133,13 @@ describe('env delivery: the workflow block, the bake list, and the secrets publi
       '',
     ].join('\n'));
 
-    try {
-      const values = composeTargetEnv({ targetDir: target, target: 'desktop', environment: 'production' }).values;
-      const keys = Object.keys(collectTargetSecrets({ targetDir: target, target: 'desktop' }));
+    const values = composeTargetEnv({ targetDir: target, target: 'desktop', environment: 'production' }).values;
+    const keys = Object.keys(collectTargetSecrets({ targetDir: target, target: 'desktop' }));
 
-      // OMEGA_ADMIN_KEY is the backend's and stays home; MY_CUSTOM_THING is
-      // a key the schema never declared, so it is the CONSUMER's own and
-      // travels to every target.
-      assert.deepStrictEqual(keys.sort(), ['APPLE_TEAM_ID', 'GH_TOKEN', 'GOOGLE_ANALYTICS_SECRET', 'MY_CUSTOM_THING']);
-      assert.strictEqual(keys.every((key) => publishSecretKeys('desktop', { values }).includes(key)), true);
-    } finally {
-      fs.rmSync(brand, { recursive: true, force: true });
-    }
+    // OMEGA_ADMIN_KEY is the backend's and stays home; MY_CUSTOM_THING is
+    // a key the schema never declared, so it is the CONSUMER's own and
+    // travels to every target.
+    assert.deepStrictEqual(keys.sort(), ['APPLE_TEAM_ID', 'GH_TOKEN', 'GOOGLE_ANALYTICS_SECRET', 'MY_CUSTOM_THING']);
+    assert.strictEqual(keys.every((key) => publishSecretKeys('desktop', { values }).includes(key)), true);
   });
 });

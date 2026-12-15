@@ -15,7 +15,7 @@ class FirebaseAuthTest extends BaseTest {
 
   async run() {
     try {
-      await powertools.execute('firebase projects:list', { log: false });
+      await powertools.execute('firebase projects:list', { log: false, config: { env: this.env } });
       return true;
     } catch (error) {
       return 'warn';

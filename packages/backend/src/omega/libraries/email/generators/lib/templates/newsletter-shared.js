@@ -1,33 +1,12 @@
 /**
  * Shared building blocks for newsletter templates.
  *
- * Architecture (rev 2):
+ * The shell is OPINIONATED: it renders the top and end sponsorships, the citations
+ * and the footer with the CAN-SPAM address from the envelope, in a fixed order, so a
+ * template cannot forget them. The 'middle' sponsorships are the template's own to
+ * place. A template owns its header, hero, body and signoff, plus its CSS.
  *
- *   shell({ ...envelope }, { header, hero, body, signoff, extraStyles, extraAttributes })
- *
- * The shell is OPINIONATED — it always renders the cross-cutting concerns
- * (top sponsorships, middle sponsorships, end sponsorships, citations, footer
- * with CAN-SPAM address) automatically from the envelope object. Templates
- * physically cannot forget them.
- *
- * Templates only own:
- *   - header: brand wordmark / masthead / whatever sits above the body
- *   - hero:   optional cover treatment (subject as headline + eyebrow, etc.)
- *   - body:   the section content — the main editorial
- *   - signoff: the closing sign-off ("Best, the Team")
- *   - extraStyles / extraAttributes: per-template CSS + mj-attributes overrides
- *
- * Everything else lives here and is rendered in a fixed, predictable order so
- * any new template gets working citations + sponsorships + footer-with-address
- * for free.
- *
- * Theme tokens:
- *   theme.spacing.gutter      — horizontal padding inside the card (default 32px)
- *   theme.spacing.sectionGap  — vertical gap between sections (default 24px)
- *   theme.spacing.ruleColor   — hairline divider color (default #e8e8ec)
- *   theme.primaryColor, secondaryColor, accentColor, font — the usual
- *
- * Templates may override theme.spacing per-build for their own look.
+ * A template may override the theme.spacing tokens per build (resolveTheme()).
  */
 const MarkdownIt = require('markdown-it');
 
@@ -123,31 +102,14 @@ function resolveTheme(theme, overrides) {
 // ---------- Top-level shell (opinionated envelope) ----------
 
 /**
- * Render the complete <mjml> document. Always includes the cross-cutting
- * concerns (sponsorships, citations, footer) — templates can't forget them.
+ * Render the complete <mjml> document.
  *
- * @param {object} envelope - data common to every newsletter
- * @param {object} envelope.structure - {subject, preheader, citations}
- * @param {object} envelope.theme
- * @param {string} envelope.brandName
- * @param {string} envelope.brandUrl
- * @param {string} envelope.brandAddress - formatted address string (or empty)
- * @param {Array}  envelope.sponsorships
- * @param {Date}   [envelope.now]
- *
- * @param {object} slots - template-provided content
- * @param {string} [slots.header]  - brand header / masthead HTML
- * @param {string} [slots.hero]    - optional cover headline / preamble HTML
- * @param {string} [slots.body]    - section content HTML (the main editorial)
- * @param {string} [slots.signoff] - closing sign-off HTML
- *
- * @param {object} [config] - template-specific shell configuration
- * @param {string} [config.width]                — body width (default 600px)
- * @param {string} [config.extraAttributes]      — extra <mj-attributes>
- * @param {string} [config.extraStyles]          — extra CSS for <mj-style>
- * @param {object} [config.sponsorshipStyle]     — passed to sponsorship rendering
- * @param {object} [config.citationsStyle]       — passed to citations rendering
- * @param {object} [config.footerStyle]          — passed to footer rendering
+ * @param {object} envelope - Data common to every newsletter: { structure, theme,
+ *   brandName, brandUrl, brandAddress, sponsorships, now }
+ * @param {object} slots - The template's own markup: { header, hero, body, signoff }
+ * @param {object} [config] - { width, extraAttributes, extraStyles, footerOverride }, and the
+ *   options of each shell block: { sponsorshipStyle, citationsStyle, footerStyle }
+ * @returns {string} The MJML source.
  */
 function shell(envelope, slots, config) {
   const { structure, theme, brandName, brandUrl, brandAddress, sponsorships, now } = envelope;
@@ -342,20 +304,12 @@ function signoffBlock({ signoff, theme, padding, background }) {
 }
 
 /**
- * Standard footer. "You're receiving this..." + brand link + physical postal
- * address (CAN-SPAM compliance — the address is the load-bearing requirement;
- * the unsubscribe mechanism is provided by the sending platform).
+ * Standard footer: "You're receiving this...", the brand link, and the physical
+ * postal address CAN-SPAM requires.
  *
- * Unsubscribe handling: Beehiiv automatically appends its own CAN-SPAM-compliant
- * footer (with a working unsubscribe link tied to the subscriber's record) on
- * every email it sends. SendGrid does the same via list-unsubscribe headers
- * and template-level unsubscribe blocks. We do NOT render our own unsubscribe
- * link here because:
- *   1. It would point to ${brandUrl}/unsubscribe, which isn't wired to anything.
- *   2. Two unsubscribe links in the same email (ours + the platform's) is
- *      confusing and worse for compliance signal.
- *
- * Always renders. The shell calls this unconditionally.
+ * It renders NO unsubscribe link on purpose: the sending platform appends its own,
+ * tied to the subscriber's record, and two in one email confuse the reader and the
+ * compliance signal.
  */
 function footerBlock({ brandName, brandUrl, theme, padding, background, address, extraLine, topRule, linkStyle }) {
   const accent = background || theme.accentColor;

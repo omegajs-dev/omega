@@ -1,26 +1,11 @@
 /**
- * Claude Code provider — calls Claude over plain HTTPS using a Claude Code /
- * Claude Pro/Max OAuth token (NOT API credits).
+ * Claude Code provider: calls Claude over plain HTTPS (no `claude` binary) with a
+ * Claude Pro/Max OAuth token, so usage bills that subscription, not API credits,
+ * under the subscription's rate limits.
  *
- * Unlike the Anthropic provider (which authenticates with an x-api-key and bills
- * API credits), this provider sends the OAuth token as `Authorization: Bearer ...`
- * plus the `anthropic-beta: oauth-2025-04-20` header, so usage bills against the
- * Claude subscription tied to the token.
- *
- * Token resolution (first match wins):
- *   1. explicit key passed to the constructor / options.apiKey
- *   2. omega config: config.claude_code.oauth_token
- *   3. env.get('CLAUDE_CODE_OAUTH_TOKEN')  (from `claude setup-token`)
- *
- * This is pure HTTPS — no `claude` binary, no subprocess — so it runs in Cloud
- * Functions / CI / anywhere Node runs. It is subject to the token's subscription
- * rate limits (not API-tier limits).
- *
- * The OAuth token is minted with `claude setup-token` (valid ~1 year). When it
- * expires (requests 401), re-mint and update the CLAUDE_CODE_OAUTH_TOKEN secret.
- * NOTE: the Bearer/beta subscription path is undocumented and may change.
- *
- * Returns the same { content, output, tokens, raw } shape as the other providers.
+ * The token comes from `claude setup-token` and lasts about a year: when requests
+ * 401, re-mint it and update the CLAUDE_CODE_OAUTH_TOKEN secret. The Bearer/beta
+ * path is undocumented and may change (docs/backend/ai-library.md).
  */
 const _ = require('lodash');
 const JSON5 = require('json5');

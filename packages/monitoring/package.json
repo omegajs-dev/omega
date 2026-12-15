@@ -23,6 +23,8 @@
   },
   "devDependencies": {
     "@omega.js/devkit": "*",
+    "@sentry/browser": "^10.57.0",
+    "esbuild": "^0.28.2",
     "workkit-core": "^0.119.0"
   },
   "engines": {

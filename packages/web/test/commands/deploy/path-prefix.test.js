@@ -12,9 +12,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, mkTmp, ownEnv } = require('@omega.js/web/test');
 
-const { deployPathPrefix, targetPathPrefix } = require('../../../dist/commands/deploy.js');
+const { buildDirectPlan, deployPathPrefix, targetPathPrefix } = require('../../../dist/commands/deploy.js');
 const { resolvePathPrefix } = require('../../../dist/path-prefix.js');
 const { scaffoldDefaults } = require('../../../dist/scaffold.js');
 const { WEB } = require('../../lib/web-target.js');
@@ -35,26 +35,33 @@ function tmpTarget(config) {
 const TARGETS = { targets: { web: { type: 'web' } } };
 const STANDALONE = mkTmp('omega-prefix-standalone-');
 
+// An env that names no prefix and no repo but what `vars` says, whatever the
+// machine's shell holds.
+const envOf = (vars) => ownEnv({ OMEGA_PATH_PREFIX: undefined, GITHUB_REPOSITORY: undefined, ...vars });
+
+/** The prefix a deploy of the standalone project derives from `config` and `vars`. */
+const prefixOf = (config, vars) => deployPathPrefix(config, { env: envOf(vars), cwd: STANDALONE });
+
 describe('deploy-path-prefix', () => {
   test('brand.url set → the domain root: a CNAME cannot carry a path', () => {
-    assert.strictEqual(deployPathPrefix({ brand: { id: 'b', url: 'https://omegajs.dev' }, repo: { owner: 'Org' }, ...TARGETS }, {}, STANDALONE), '/');
-    assert.strictEqual(deployPathPrefix({ brand: { id: 'b', url: 'http://www.example.com/landing' } }, {}, STANDALONE), '/');
+    assert.strictEqual(prefixOf({ brand: { id: 'b', url: 'https://omegajs.dev' }, repo: { owner: 'Org' }, ...TARGETS }), '/');
+    assert.strictEqual(prefixOf({ brand: { id: 'b', url: 'http://www.example.com/landing' } }), '/');
   });
 
   test('brand.url unset → the Pages project address, named by the WEBSITE repo', () => {
-    assert.strictEqual(deployPathPrefix({ repo: { owner: 'Org' }, brand: { id: 'b' }, ...TARGETS }, {}, STANDALONE), '/b-web/');
-    assert.strictEqual(deployPathPrefix({ repo: { owner: 'Org' }, brand: { id: 'my-brand' }, ...TARGETS }, {}, STANDALONE), '/my-brand-web/', 'the same repo the direct plan pushes to');
-    assert.strictEqual(deployPathPrefix({ brand: { id: 'b' }, ...TARGETS }, {}, STANDALONE), '/', 'no owner, no repo to name a path with: the domain root');
+    assert.strictEqual(prefixOf({ repo: { owner: 'Org' }, brand: { id: 'b' }, ...TARGETS }), '/b-web/');
+    assert.strictEqual(prefixOf({ repo: { owner: 'Org' }, brand: { id: 'my-brand' }, ...TARGETS }), '/my-brand-web/', 'the same repo the direct plan pushes to');
+    assert.strictEqual(prefixOf({ brand: { id: 'b' }, ...TARGETS }), '/', 'no owner, no repo to name a path with: the domain root');
   });
 
   // A *.github.io brand.url is the PROJECT ADDRESS, not a custom domain:
   // the path it carries is the mount, so following the deploy's advice cannot
   // move the build to the domain root.
   test('a *.github.io brand.url names its own mount: the path it carries IS the base path', () => {
-    assert.strictEqual(deployPathPrefix({ brand: { url: 'https://owner.github.io/workkit' } }, {}, STANDALONE), '/workkit/');
-    assert.strictEqual(deployPathPrefix({ brand: { id: 'b', url: 'https://owner.github.io/workkit/' }, repo: { owner: 'Org' }, ...TARGETS }, {}, STANDALONE), '/workkit/', 'the URL names the mount, not the repo');
-    assert.strictEqual(deployPathPrefix({ brand: { id: 'b', url: 'https://owner.github.io' }, repo: { owner: 'Org' }, ...TARGETS }, {}, STANDALONE), '/b-web/', 'a bare Pages host names no project: the website repo does');
-    assert.strictEqual(deployPathPrefix({ brand: { url: 'https://owner.github.io/workkit' } }, { OMEGA_PATH_PREFIX: '/other' }, STANDALONE), '/other', 'an explicit export still wins');
+    assert.strictEqual(prefixOf({ brand: { url: 'https://owner.github.io/workkit' } }), '/workkit/');
+    assert.strictEqual(prefixOf({ brand: { id: 'b', url: 'https://owner.github.io/workkit/' }, repo: { owner: 'Org' }, ...TARGETS }), '/workkit/', 'the URL names the mount, not the repo');
+    assert.strictEqual(prefixOf({ brand: { id: 'b', url: 'https://owner.github.io' }, repo: { owner: 'Org' }, ...TARGETS }), '/b-web/', 'a bare Pages host names no project: the website repo does');
+    assert.strictEqual(prefixOf({ brand: { url: 'https://owner.github.io/workkit' } }, { OMEGA_PATH_PREFIX: '/other' }), '/other', 'an explicit export still wins');
   });
 
   // GITHUB_REPOSITORY names the repo the RUN checked out (the source monorepo),
@@ -62,43 +69,46 @@ describe('deploy-path-prefix', () => {
   // mount: a run that read it would mount the build under the source repo's
   // name and 404 every asset.
   test('GITHUB_REPOSITORY names the source repo, so it names nothing here', () => {
-    assert.strictEqual(deployPathPrefix({ brand: { id: 'b' }, ...TARGETS }, { GITHUB_REPOSITORY: 'Omega-JS-Stack/b-omega' }, STANDALONE), '/');
-    assert.strictEqual(deployPathPrefix({ repo: { owner: 'Org' }, brand: { id: 'b' }, ...TARGETS }, { GITHUB_REPOSITORY: 'Omega-JS-Stack/b-omega' }, STANDALONE), '/b-web/', 'the website repo names it instead');
-    assert.strictEqual(deployPathPrefix({ ...TARGETS }, {}, STANDALONE), '/', 'nothing to derive → the domain root, the default prefix');
+    assert.strictEqual(prefixOf({ brand: { id: 'b' }, ...TARGETS }, { GITHUB_REPOSITORY: 'Omega-JS-Stack/b-omega' }), '/');
+    assert.strictEqual(prefixOf({ repo: { owner: 'Org' }, brand: { id: 'b' }, ...TARGETS }, { GITHUB_REPOSITORY: 'Omega-JS-Stack/b-omega' }), '/b-web/', 'the website repo names it instead');
+    assert.strictEqual(prefixOf({ ...TARGETS }), '/', 'nothing to derive → the domain root, the default prefix');
   });
 
   test('an explicitly exported OMEGA_PATH_PREFIX wins the autofill; a blank one is unset', () => {
     const project = { repo: { owner: 'Org' }, brand: { id: 'b' }, ...TARGETS };
-    assert.strictEqual(deployPathPrefix(project, { OMEGA_PATH_PREFIX: '/workkit' }, STANDALONE), '/workkit', 'the publisher value wins');
-    assert.strictEqual(deployPathPrefix({ brand: { url: 'https://omegajs.dev' } }, { OMEGA_PATH_PREFIX: '/workkit' }, STANDALONE), '/workkit');
-    assert.strictEqual(deployPathPrefix(project, { OMEGA_PATH_PREFIX: '/' }, STANDALONE), '/', 'an explicit root is a value, not an absence');
-    assert.strictEqual(deployPathPrefix(project, { OMEGA_PATH_PREFIX: '   ' }, STANDALONE), '/b-web/', 'blank is unset: an empty Actions secret must not suppress the autofill');
-    assert.strictEqual(deployPathPrefix(project, {}, STANDALONE), '/b-web/');
+    assert.strictEqual(prefixOf(project, { OMEGA_PATH_PREFIX: '/workkit' }), '/workkit', 'the publisher value wins');
+    assert.strictEqual(prefixOf({ brand: { url: 'https://omegajs.dev' } }, { OMEGA_PATH_PREFIX: '/workkit' }), '/workkit');
+    assert.strictEqual(prefixOf(project, { OMEGA_PATH_PREFIX: '/' }), '/', 'an explicit root is a value, not an absence');
+    assert.strictEqual(prefixOf(project, { OMEGA_PATH_PREFIX: '   ' }), '/b-web/', 'blank is unset: an empty Actions secret must not suppress the autofill');
+    assert.strictEqual(prefixOf(project), '/b-web/');
   });
 
   test('the value normalizes through resolvePathPrefix, the ONE normalizer', () => {
-    assert.strictEqual(deployPathPrefix({ repo: { owner: 'Org' }, brand: { id: '  spaced  ' }, ...TARGETS }, {}, STANDALONE), '/spaced-web/');
+    assert.strictEqual(prefixOf({ repo: { owner: 'Org' }, brand: { id: '  spaced  ' }, ...TARGETS }), '/spaced-web/');
 
     // What the build receives is what resolvePathPrefix normalizes: the two agree exactly.
-    const derived = deployPathPrefix({ repo: { owner: 'Org' }, brand: { id: 'site' }, ...TARGETS }, {}, STANDALONE);
+    const derived = prefixOf({ repo: { owner: 'Org' }, brand: { id: 'site' }, ...TARGETS });
     assert.strictEqual(resolvePathPrefix(derived), '/site-web', 'the build mounts the site under /site-web');
-    assert.strictEqual(resolvePathPrefix(deployPathPrefix({ brand: { url: 'https://omegajs.dev' } }, {}, STANDALONE)), '', 'a domain-root deploy runs no prefix pass at all');
+    assert.strictEqual(resolvePathPrefix(prefixOf({ brand: { url: 'https://omegajs.dev' } })), '', 'a domain-root deploy runs no prefix pass at all');
   });
 
   test('targetPathPrefix: the target-dir entry point loads the composed config (the CI lane calls this)', () => {
     const project = tmpTarget("{ brand: { id: 'acme', name: 'Acme' }, repo: { owner: 'Acme-Org' }, targets: { web: { type: 'web' } } }\n");
-    assert.strictEqual(targetPathPrefix(project, {}), '/acme-web/', 'no brand.url → the project address of the website repo');
+    assert.strictEqual(targetPathPrefix(project, { env: envOf() }), '/acme-web/', 'no brand.url → the project address of the website repo');
 
     const domain = tmpTarget("{ brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' }, targets: { web: { type: 'web' } } }\n");
-    assert.strictEqual(targetPathPrefix(domain, {}), '/', 'brand.url → the domain root');
-    assert.strictEqual(targetPathPrefix(domain, { OMEGA_PATH_PREFIX: '/workkit' }), '/workkit', 'explicit still wins');
+    assert.strictEqual(targetPathPrefix(domain, { env: envOf() }), '/', 'brand.url → the domain root');
+    assert.strictEqual(targetPathPrefix(domain, { env: envOf({ OMEGA_PATH_PREFIX: '/workkit' }) }), '/workkit', 'explicit still wins');
   });
 
   test('the --direct lane sets the variable around the build it runs itself', () => {
-    const source = fs.readFileSync(path.join(WEB, 'dist', 'commands', 'deploy.js'), 'utf8');
     // The plan carries the derived value: the address it publishes to and
     // the path the build mounts under come from the one derivation
-    assert.match(source, /pathPrefix = deployPathPrefix\(config, env, cwd\)/, 'the plan derives it');
+    const project = { repo: { owner: 'Org' }, brand: { id: 'b' }, ...TARGETS };
+    const planned = (vars) => buildDirectPlan(project, { env: envOf(vars), cwd: STANDALONE }).pathPrefix;
+    assert.deepStrictEqual([planned(), planned({ OMEGA_PATH_PREFIX: '/workkit' })], ['/b-web/', '/workkit'], 'the plan derives it');
+
+    const source = fs.readFileSync(path.join(WEB, 'dist', 'commands', 'deploy.js'), 'utf8');
     assert.match(source, /OMEGA_PATH_PREFIX: plan\.pathPrefix/, 'the direct build env carries the plan value');
     assert.match(source, /npm run build -- --cached-only[\s\S]{0,120}env[,:} ]/, 'that env reaches the build exec');
   });
@@ -126,7 +136,7 @@ describe('deploy-path-prefix', () => {
   test('targetPathPrefix: a fatal config finding is a refusal, never a base path', () => {
     const broken = tmpTarget("{ brand: { id: 'acme', name: 'Acme' }, payment: { processors: { stripe: {} } }, targets: { web: { type: 'web' } } }\n");
 
-    assert.throws(() => targetPathPrefix(broken, {}), { message: /config\/omega\.json5 is invalid:[\s\S]*payment\.processors\.stripe is not a key the schema declares/ });
-    assert.throws(() => targetPathPrefix(broken, { OMEGA_PATH_PREFIX: '/workkit' }), { message: /payment\.processors\.stripe is not a key the schema declares/ }, 'an explicit prefix does not buy a broken config a pass: the build refuses it anyway');
+    assert.throws(() => targetPathPrefix(broken, { env: envOf() }), { message: /config\/omega\.json5 is invalid:[\s\S]*payment\.processors\.stripe is not a key the schema declares/ });
+    assert.throws(() => targetPathPrefix(broken, { env: envOf({ OMEGA_PATH_PREFIX: '/workkit' }) }), { message: /payment\.processors\.stripe is not a key the schema declares/ }, 'an explicit prefix does not buy a broken config a pass: the build refuses it anyway');
   });
 });

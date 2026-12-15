@@ -6,7 +6,7 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -58,6 +58,8 @@ describe('bundled-configs', () => {
 
   test('the launcher upstreams point at scripts this package ships, via the reserved placeholder', () => {
     const { resolveSpawn } = require('../../src/lib/env.js');
+    // A .env of the case's own, absent, so it never opens the machine's real one.
+    const env = ownEnv({ MCP_ROUTER_ENV_FILE: path.join(mkTmp('mcp-router-bundled-'), '.env') });
     for (const [name, script] of [['chrome-devtools-extension', 'launch-cft.js'], ['omega-extension', 'launch-omega-extension.js']]) {
       const upstream = registry.loadUpstream(name, BUNDLED_ONLY);
       assert.strictEqual(upstream.command, 'node');
@@ -65,7 +67,7 @@ describe('bundled-configs', () => {
       const [root, folder, file] = upstream.args[0].split('/');
       assert.deepStrictEqual([root, file], ['${MCP_ROUTER_ROOT}', script]);
       assert.ok(require('../../package.json').files.includes(`${folder}/`), `${script} lives in ${folder}/, which never publishes`);
-      assert.strictEqual(fs.existsSync(resolveSpawn(upstream).args[0]), true, `${script} is not on disk`);
+      assert.strictEqual(fs.existsSync(resolveSpawn(upstream, {}, { env }).args[0]), true, `${script} is not on disk`);
     }
   });
 

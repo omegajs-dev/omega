@@ -19,7 +19,7 @@ const h1s = (html) => html.match(/<h1[\s>]/g) || [];
 
 /**
  * Build a throwaway consumer whose pages ride frontend/core/minimal.
- * @param {string} name - namespace for the caller's .omega output dirs
+ * @param {string} name - the build's name
  * @param {object} pages - page filename → file contents
  * @returns {Promise<Map<string, string>>} url → rendered content
  */

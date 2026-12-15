@@ -1,148 +1,75 @@
+/**
+ * The moments of doubt the boot wires beside the auth state listener: the tab
+ * coming back into view, and the network coming back. The third, a 401, is the
+ * request layer's onUnauthorized dep (runtime/request.test.js).
+ *
+ * The tab is really covered by another and the network really taken away, over an
+ * account signed in on the suite's own Auth emulator.
+ */
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
-const { makeDocument } = require('../lib/setup.js');
-const { registerHooks } = require('node:module');
-const { getOmega, TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('../lib/helpers.js');
+const path = require('node:path');
+const { describe, test, before, after, SPAWN_TIMEOUT } = require('../lib/door.js');
+const { startFirebase, onEmulator, TOKEN } = require('../lib/emulator.js');
 
-const beforeEachHook = clearStorage;
+const modules = { auth: path.join(__dirname, '..', 'lib', 'page', 'auth.js') };
 
-describe('session-moments', () => {
-  // The suite's own page: its tab flips never reach the shared document. The
-  // instance wires its moments once at boot, so the page is the suite's, not each case's.
-  before(() => createOmega(makeDocument()));
-  after(() => disposeOmega());
+describe('session-moments', onEmulator(), () => {
+  let firebase;
 
-  // the probe is only worth having if something ASKS it. The boot wires the
-  // two free moments of doubt (the tab coming back into view, and the network
-  // coming back) beside the auth state listener, so web, desktop and extension
-  // get them from the one place. The third moment, a 401, is the request layer's
-  // onUnauthorized dep (request.test.js).
-  {
-    const USER = { uid: 'user-1', email: 'user@test.com', emailVerified: true, metadata: {}, providerData: [] };
+  before(async () => { firebase = await startFirebase('session-moments'); });
+  after(() => firebase?.stop());
 
-    // Booting Firebase is what registers the moments, so the SDK is the seam:
-    // the four lazily-imported specifiers resolve to stubs reading
-    // `globalThis.__omegaFirebase`. Nothing else in this file imports them.
-    const STUB_URLS = {
-      'firebase/app': 'omega-test-stub:firebase-app',
-      'firebase/auth': 'omega-test-stub:firebase-auth',
-      'firebase/firestore': 'omega-test-stub:firebase-firestore',
-      'firebase/messaging': 'omega-test-stub:firebase-messaging',
-    };
+  /** A signed-in page that keeps each tab and network event it hears, and each probe it makes. */
+  async function signedIn() {
+    const account = await firebase.account();
+    const opened = await firebase.page({ modules });
+    await opened.call(async ({ omega, auth }, given) => {
+      await auth.signIn(omega, given);
+      window.probes = auth.callsOf(omega.auth, 'probeSession');
+      window.heard = [];
+      document.addEventListener('visibilitychange', () => window.heard.push(document.visibilityState));
+      for (const name of ['offline', 'online']) window.addEventListener(name, () => window.heard.push(name));
+    }, account);
 
-    const STUB_SOURCES = {
-      'omega-test-stub:firebase-app': `export const initializeApp = () => globalThis.__omegaFirebase.app;
-                                     export const getApp = () => globalThis.__omegaFirebase.app;
-                                     export const getApps = () => [];`,
-      'omega-test-stub:firebase-auth': `export const getAuth = () => globalThis.__omegaFirebase.auth;
-                                      export const onAuthStateChanged = (auth, callback) => { globalThis.__omegaFirebase.authCallbacks.push(callback); return () => {}; };
-                                      export const getIdToken = (...args) => globalThis.__omegaFirebase.getIdToken(...args);
-                                      export const signOut = (...args) => globalThis.__omegaFirebase.signOut(...args);`,
-      'omega-test-stub:firebase-firestore': `export const initializeFirestore = () => ({});`,
-      'omega-test-stub:firebase-messaging': `export const getMessaging = () => ({});`,
-    };
-
-    const stubFirebaseModules = () => registerHooks({
-      resolve(specifier, context, nextResolve) {
-        if (STUB_URLS[specifier]) {
-          return { url: STUB_URLS[specifier], shortCircuit: true };
-        }
-
-        return nextResolve(specifier, context);
+    return {
+      ...opened,
+      account,
+      refreshes: () => opened.requests(TOKEN).length,
+      // What the page heard and how often it probed, once it has heard <event>.
+      afterHearing: async (t, event) => {
+        await t.waitFor(async () => assert.ok(await opened.call((loaded, name) => window.heard.includes(name), event), event), { timeout: SPAWN_TIMEOUT });
+        return opened.call(() => ({ heard: window.heard, probes: window.probes.length }));
       },
-      load(url, context, nextLoad) {
-        if (STUB_SOURCES[url]) {
-          return { format: 'module', shortCircuit: true, source: STUB_SOURCES[url] };
-        }
-
-        return nextLoad(url, context);
-      },
-    });
-
-    // Every call the probe makes to the stubbed SDK
-    const calls = { getIdToken: [], signOut: 0 };
-
-    // Flush the microtask queue so the probe's lazy `import('firebase/auth')`
-    // has landed and the stub has really been called
-    const flush = () => new Promise((resolve) => setImmediate(resolve));
-
-    const listeners = (target, type) => (target === 'document' ? getOmega().doc.listeners : global.__omegaListeners.window)[type] || [];
-
-    // What a dispatched event does: every registered handler runs. The version
-    // check owns an `online` listener of its own, so firing the whole set is
-    // also the honest way to prove exactly ONE of them probes.
-    const dispatch = (target, type) => listeners(target, type).forEach((handler) => handler());
-
-    let beforeHookRun;
-    const beforeHook = () => (beforeHookRun ||= Promise.resolve().then(() => (async () => {
-      // Registered here, not at load: hooks route every later require through the
-      // ESM loader, and the helpers' Omega import pulls in CJS that will not
-      // survive the trip.
-      stubFirebaseModules();
-
-      globalThis.__omegaFirebase = {
-        app: { name: '[DEFAULT]' },
-        auth: { currentUser: null },
-        authCallbacks: [],
-        getIdToken: async (user, force) => {
-          calls.getIdToken.push({ uid: user.uid, force });
-          throw Object.assign(new Error('Firebase: Error (auth/user-token-expired).'), { code: 'auth/user-token-expired' });
-        },
-        signOut: async () => {
-          calls.signOut++;
-          globalThis.__omegaFirebase.auth.currentUser = null;
-          return true;
-        },
-      };
-
-      // A config the SDK can actually boot: apiKey is what gates _initializeFirebase
-      await getOmega().initialize({
-        ...TEST_CONFIG,
-        firebase: { app: { enabled: true, config: { apiKey: 'test-api-key', projectId: 'test-project' } } },
-      });
-    })()));
-
-    const beforeEachHook2 = () => {
-      calls.getIdToken = [];
-      calls.signOut = 0;
-      globalThis.__omegaFirebase.auth.currentUser = USER;
     };
-
-    test('Omega: the session probe\'s moments of doubt > should register visibilitychange on the document and online on the window', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      beforeEachHook2();
-      assert.strictEqual(listeners('document', 'visibilitychange').length, 1, 'ONE registration per Omega instance');
-      assert.ok(listeners('window', 'online').length >= 1, 'the network coming back is the second moment');
-    });
-
-    test('Omega: the session probe\'s moments of doubt > should probe when the tab comes back into view, and not while it is hidden', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      beforeEachHook2();
-      getOmega().doc.visibilityState = 'hidden';
-      dispatch('document', 'visibilitychange');
-      await flush();
-      assert.strictEqual(calls.getIdToken.length, 0, 'a tab going away asks nothing');
-
-      getOmega().doc.visibilityState = 'visible';
-      dispatch('document', 'visibilitychange');
-      await flush();
-
-      assert.strictEqual(calls.getIdToken.length, 1, 'the tab coming back re-asks the Auth server');
-      assert.strictEqual(calls.getIdToken[0].force, true, 'and it is the FORCED refresh');
-      assert.strictEqual(calls.signOut, 1, 'a revoked session signs out, and the emission drives the policy listener');
-    });
-
-    test('Omega: the session probe\'s moments of doubt > should probe when the network comes back', async () => {
-      await beforeHook();
-      await beforeEachHook();
-      beforeEachHook2();
-      dispatch('window', 'online');
-      await flush();
-
-      assert.strictEqual(calls.getIdToken.length, 1, 'exactly one of the online listeners is the probe');
-      assert.strictEqual(calls.signOut, 1);
-    });
   }
+
+  test('Omega: the session probe\'s moments of doubt > should probe when the tab comes back into view, and not while it is hidden', async (t) => {
+    const { call, page, account, refreshes, afterHearing } = await signedIn();
+    await firebase.disable(account.uid);
+
+    const cover = await page.browserContext().newPage();
+    await cover.bringToFront();
+    assert.deepStrictEqual(await afterHearing(t, 'hidden'), { heard: ['hidden'], probes: 0 }, 'a tab going away asks nothing');
+    assert.strictEqual(refreshes(), 0);
+
+    await page.bringToFront();
+    assert.deepStrictEqual(await afterHearing(t, 'visible'), { heard: ['hidden', 'visible'], probes: 1 });
+    await t.waitFor(async () => assert.strictEqual(
+      await call(({ omega }) => omega.auth.user.authenticated), false, 'a revoked session signs out, and the emission drives the policy listener',
+    ), { timeout: SPAWN_TIMEOUT });
+    assert.strictEqual(refreshes(), 1, 'the tab coming back re-asks the Auth server');
+  });
+
+  test('Omega: the session probe\'s moments of doubt > should probe when the network comes back, ONCE however often the instance booted', async (t) => {
+    const { call, page, account, refreshes, afterHearing } = await signedIn();
+    await call(async ({ omega }, config) => { await omega.initialize(config); }, firebase.config);
+    await firebase.disable(account.uid);
+
+    await page.setOfflineMode(true);
+    assert.deepStrictEqual(await afterHearing(t, 'offline'), { heard: ['offline'], probes: 0 }, 'a network going away asks nothing');
+    await page.setOfflineMode(false);
+    assert.deepStrictEqual(await afterHearing(t, 'online'), { heard: ['offline', 'online'], probes: 1 }, 'ONE registration per Omega instance');
+    await t.waitFor(async () => assert.strictEqual(await call(({ omega }) => omega.auth.user.authenticated), false), { timeout: SPAWN_TIMEOUT });
+    assert.strictEqual(refreshes(), 1);
+  });
 });

@@ -13,6 +13,7 @@ const Anthropic = require('../../dist/omega/libraries/ai/providers/anthropic.js'
 const OpenAI = require('../../dist/omega/libraries/ai/providers/openai.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { ownOmega, ownContext } = require('../lib/_own-omega.js');
 
 const WEATHER_TOOL = {
   name: 'get_weather',
@@ -30,16 +31,12 @@ const SYSTEM = 'You are a weather ctx. Use the get_weather tool to answer weathe
 const QUESTION = 'What is the weather in Paris right now?';
 const TOOL_RESULT = '{"temperature":"21C","conditions":"sunny"}';
 
-// Minimal ctx context for direct provider construction — live tests
-// bypass ctx.ai to pin provider behavior precisely
+// A real request's ctx for direct provider construction: live tests bypass
+// ctx.ai to pin provider behavior precisely
 function directAssistant() {
-  return {
-    log: () => {},
-    error: () => {},
-    report: (message) => new Error(message),
-    user: { auth: { uid: 'backend-ai-live-test' } },
-    request: { geolocation: { ip: '127.0.0.1' } },
-  };
+  const req = { method: 'POST', headers: {}, query: {}, body: {} };
+
+  return ownContext(ownOmega(), { req }, { user: { auth: { uid: 'backend-ai-live-test' } } }).ctx;
 }
 
 function skipReason(keys) {

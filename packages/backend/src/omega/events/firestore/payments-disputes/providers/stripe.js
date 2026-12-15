@@ -1,22 +1,14 @@
 const moment = require('moment');
 
 const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
+const { instanceEnv } = require('../../../../libraries/env.js');
 
 /**
- * Stripe dispute provider
+ * Stripe dispute provider: searchAndMatch(alert, ctx) finds the charge,
+ * processDispute(match, alert, ctx) acts on it.
  *
- * Implements the dispute provider interface for Stripe:
- *   - searchAndMatch(alert, ctx) → match | null
- *   - processDispute(match, alert, ctx) → result
- *
- * Match strategy: search charges by amount + date range, then confirm card last4.
- * If alert.chargeId is provided (alert.updated events), verify it directly — otherwise
- * fall back to the charge search. Both paths go through the same resolveMatchFromCharge()
- * so the returned match shape is always identical.
- *
- * We use charges.search() rather than invoices.search() because Stripe invoices can have
- * a null charge field even when paid (payment applied via credit/balance), making invoice
- * search unreliable. Charges always have payment_method_details.card.last4.
+ * Search charges, never invoices: a paid invoice can carry a null charge field (paid
+ * from credit or balance), while a charge always carries the card's last4.
  */
 
 /**
@@ -30,7 +22,7 @@ const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
  * @returns {object|null} Match details or null
  */
 async function searchAndMatch(alert, ctx) {
-  const stripe = StripeLib.init();
+  const stripe = StripeLib.init({ env: instanceEnv(ctx.omega) });
 
   // If Chargeblast already gave us the charge ID, verify it directly
   if (alert.chargeId && alert.chargeId.startsWith('ch_')) {
@@ -106,7 +98,7 @@ async function searchAndMatch(alert, ctx) {
  * @returns {object} Result with statuses
  */
 async function processDispute(match, alert, ctx) {
-  const stripe = StripeLib.init();
+  const stripe = StripeLib.init({ env: instanceEnv(ctx.omega) });
 
   const amountCents = Math.round(alert.amount * 100);
   const result = {

@@ -271,10 +271,12 @@ class Notifications {
 
         // Extract notification data - handle both payload.notification and payload.data formats
         const notificationData = payload.notification || payload.data || {};
-        const { title, body, icon, badge, image, click_action, url, tag } = notificationData;
+        const { title, body, icon, badge, image, tag } = notificationData;
 
-        // Determine the click URL (prioritize click_action, then url, then data.url)
-        const clickUrl = click_action || url || payload.data?.click_action || payload.data?.url;
+        // Not the worker's order, notification first: a page's Firebase hands a notification's click_action on only as fcmOptions.link
+        const clickUrl = payload.data?.click_action
+          || payload.data?.url
+          || payload.fcmOptions?.link;
 
         // Show notification if we have at least a title
         if (title) {

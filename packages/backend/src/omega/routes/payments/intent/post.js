@@ -3,6 +3,7 @@ import loadProvider from '../../../libraries/load-provider.js';
 import powertools from 'node-powertools';
 import OrderId from '../../../libraries/payment/order-id.js';
 import recaptcha from '../../../libraries/recaptcha.js';
+import { instanceEnv } from '../../../libraries/env.js';
 import discountCodes from '../../../libraries/payment/discount-codes.js';
 import registry from '../../../libraries/payment/providers/index.js';
 import { hasAuthUser } from '../../../libraries/auth-user.js';
@@ -24,17 +25,10 @@ export default async ({ ctx, omega, user, data }) => {
     return ctx.respond('Authentication required', { code: 401 });
   }
 
-  // A purchaser has to BE a user of this project: an auth user AND the user doc a
-  // signup creates behind it. The pair only ever comes apart for a uid that lives
-  // in ANOTHER project (a local QA checkout run against the emulator) or an
-  // account deleted mid-session — and a checkout begun without it ends as a
-  // webhook with nowhere to write, which the pipeline then refuses on its own
-  // ([#399](https://github.com/Omega-JS-Stack/omega/issues/399)). Refusing HERE
-  // means no provider session, no intent doc, and no half-written account.
-  //
-  // The DOC half is defense in depth on the token lane — authenticate() only calls
-  // a JWT caller authenticated once it has read their user doc — and the live gate
-  // on the omega-admin-key lane, which authenticates carrying no user at all.
+  // A purchaser has to BE a user of this project: an auth user AND a user doc. A
+  // checkout begun without either ends as a webhook with nowhere to write, so refuse
+  // before a provider session exists. The omega-admin-key lane authenticates with no
+  // user at all, so this is its only gate.
   const missing = await findMissingPurchaser(admin, user.auth.uid);
 
   if (missing) {
@@ -42,15 +36,12 @@ export default async ({ ctx, omega, user, data }) => {
     return ctx.respond('Your account could not be verified. Please sign out, sign back in, and try again.', { code: 403 });
   }
 
-  // Verify reCAPTCHA (skip during automated tests). verify() owns the whole
-  // decision: no RECAPTCHA_SECRET_KEY configured → pass (unkeyed brands are a
-  // sanctioned population; cp257: keys are optional and per-brand); secret +
-  // missing/bad token → fail. No pre-check here: an empty-token 403 before
-  // verify() would permanently reject every checkout from a brand that never
-  // configured reCAPTCHA. Same shape as routes/marketing/contact/post.js.
+  // Verify reCAPTCHA (skip during automated tests). Never pre-check the token here:
+  // verify() passes a brand with no RECAPTCHA_SECRET_KEY, the key being optional,
+  // and an empty-token 403 ahead of it would reject all of that brand's checkouts.
   if (!ctx.isTesting()) {
     const recaptchaToken = data.verification?.['g-recaptcha-response'];
-    const recaptchaValid = await recaptcha.verify(recaptchaToken);
+    const recaptchaValid = await recaptcha.verify(recaptchaToken, { env: instanceEnv(omega) });
     if (!recaptchaValid) {
       return ctx.respond('Request could not be verified', { code: 403 });
     }
@@ -130,11 +121,8 @@ export default async ({ ctx, omega, user, data }) => {
       }
     }
   } else {
-    // One-time purchases don't use trial or frequency. `once` is what a
-    // one-time buy bills on, and it is written here rather than taken from the
-    // caller: a checkout that asked for `annually` on a one-time product put
-    // that word on the intent doc, the provider call and the confirmation URL
-    // alike ([#668](https://github.com/Omega-JS-Stack/omega/issues/668)).
+    // Written here, never taken from the caller: an `annually` asked for on a one-time
+    // product would reach the intent doc, the provider call and the confirmation URL
     trial = false;
     frequency = 'once';
   }
@@ -223,12 +211,9 @@ export default async ({ ctx, omega, user, data }) => {
   } catch (e) {
     await discardIntent({ intentRef, created, orderId, provider, ctx });
 
-    // A REFUSAL the framework itself wrote is the one thing said out loud: a
-    // discount code that covers the whole price leaves nothing for PayPal or
-    // Coinbase to charge, and that is the buyer's own code and price to hear
-    // rather than a fault to hide (`chargeableAmount()` in
-    // libraries/payment/discount-codes.js codes it 400,
-    // [#786](https://github.com/Omega-JS-Stack/omega/issues/786)).
+    // A REFUSAL the framework itself wrote is the one thing said out loud: a discount
+    // code that covers the whole price, on a provider that cannot charge $0
+    // (`chargeableAmount()` in libraries/payment/discount-codes.js codes it 400)
     if (e.code === 400) {
       return ctx.respond(e.message, { code: 400 });
     }
@@ -250,16 +235,10 @@ export default async ({ ctx, omega, user, data }) => {
 
   ctx.log(`Updated payments-intents/${orderId}: intentId=${result.id}`);
 
-  // Tell the abandoned-cart sweep this shopper is mid-checkout. Asking for a
-  // provider session is the loudest "buying it right now" the backend ever
-  // hears, and the cart's reminder clock was otherwise set once, when the page
-  // opened, and never moved — so a shopper still working through the checkout
-  // was mailed about the cart they were paying for
-  // ([#655](https://github.com/Omega-JS-Stack/omega/issues/655)).
-  //
-  // Fire-and-forget, and an `update` on purpose: a checkout reached without the
-  // page's cart tracker (an unauthenticated page load, a direct link) has no
-  // cart, and this must never CREATE one the sweep would then chase.
+  // Tell the abandoned-cart sweep this shopper is mid-checkout, so it never mails them
+  // about the cart they are paying for. Fire-and-forget, and an `update` on purpose: a
+  // checkout reached without the page's cart tracker has no cart, and this must never
+  // CREATE one the sweep would then chase.
   admin.firestore().doc(`${CART_COLLECTION}/${uid}`).update({ lastActivityAt: nowUNIX })
     .then(() => ctx.log(`Updated ${CART_COLLECTION}/${uid}: lastActivityAt=${nowUNIX}`))
     .catch((e) => {
@@ -273,11 +252,9 @@ export default async ({ ctx, omega, user, data }) => {
     id: result.id,
     orderId: orderId,
     url: result.url,
-    // What the server actually RECEIVED to match this conversion with — key
-    // NAMES only, never a value ([#577](https://github.com/Omega-JS-Stack/omega/issues/577)).
-    // The dev palette reads the browser's side of the same question off the
-    // document; this is the only way to see which of those cookies survived the
-    // trip, which is exactly where a blocked pixel shows up.
+    // What the server RECEIVED to match this conversion with: key NAMES only, never a
+    // value. It is the dev palette's only way to see which of the browser's cookies
+    // survived the trip, which is where a blocked pixel shows up.
     attribution: {
       cookies: Object.keys(attribution?.cookies || {}),
     },

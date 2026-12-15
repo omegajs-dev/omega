@@ -13,10 +13,10 @@
 const assert = require('node:assert/strict');
 const path = require('path');
 const { createRequire } = require('module');
-const { describe, test, after, steps } = require('@omega.js/devkit/test');
+const { describe, test, after, steps, applyEnv } = require('@omega.js/devkit/test');
 const { e2eSkipReason, E2E_CASE_TIMEOUT } = require('@omega.js/devkit/test/e2e-harness');
 
-const { startPlaygroundEmulator, stopPlaygroundEmulator, playgroundProjectId } = require('./_emulator');
+const { startPlaygroundEmulator, stopPlaygroundEmulator, playgroundProjectId, EMULATOR_CASE_TIMEOUT } = require('./_emulator');
 const { signInPersona } = require('../../scripts/roster-persona');
 
 const ROOT = path.join(__dirname, '..', '..');
@@ -34,7 +34,7 @@ describe('auth-token e2e (desktop/extension custom-token round trip)', { skip: e
     await stopPlaygroundEmulator(state.emulator);
   });
 
-  test('playground emulator boots (auth, functions, hosting) and seeds its personas', { timeout: E2E_CASE_TIMEOUT }, step(async () => {
+  test('playground emulator boots (auth, functions, hosting) and seeds its personas', { timeout: EMULATOR_CASE_TIMEOUT }, step(async () => {
     const { child, ports } = await startPlaygroundEmulator({ logDir: LOG_DIR });
     state.emulator = child;
     state.ports = ports;
@@ -60,12 +60,14 @@ describe('auth-token e2e (desktop/extension custom-token round trip)', { skip: e
     // under test, and the real mode/url helpers it resolves its URL with. In
     // the testing environment getApiUrl() maps to the local hosting emulator
     // via the resolved-port env channel.
-    process.env.OMEGA_ENVIRONMENT = 'testing';
-    process.env.OMEGA_HOSTING_PORT = String(ports.hosting);
-    // A testing main process points its own Firebase Auth at the auth emulator on
-    // this same channel (it never reaches real auth from here).
-    process.env.OMEGA_AUTH_PORT = String(ports.auth);
-    delete process.env.OMEGA_HTTPS_PORT;
+    applyEnv({
+      OMEGA_ENVIRONMENT: 'testing',
+      OMEGA_HOSTING_PORT: String(ports.hosting),
+      // A testing main process points its own Firebase Auth at the auth emulator on
+      // this same channel (it never reaches real auth from here).
+      OMEGA_AUTH_PORT: String(ports.auth),
+      OMEGA_HTTPS_PORT: undefined,
+    });
 
     const desktopRequire = createRequire(path.join(ROOT, 'packages', 'desktop', 'package.json'));
     const auth = desktopRequire(path.join(DESKTOP_SRC, 'lib', 'auth.js'));

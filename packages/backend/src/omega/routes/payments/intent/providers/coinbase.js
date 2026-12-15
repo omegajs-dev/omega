@@ -8,15 +8,14 @@
  * is refused here rather than half-sold — the checkout hides the crypto button
  * on a plan for the same reason.
  */
+const { instanceEnv } = require('../../../../libraries/env.js');
 const { chargeableAmount } = require('../../../../libraries/payment/discount-codes.js');
 
 module.exports = {
   /**
    * Create a Coinbase Commerce payment intent (a hosted charge)
    *
-   * @param {object} options
-   * @param {string} options.uid - User's UID
-   * @param {string} options.orderId - Internal order ID
+   * @param {object} options - Also the user's `uid` and our `orderId`
    * @param {object} options.product - Full product object from config
    * @param {string} options.productId - Product ID from config (e.g., 'launch-kit')
    * @param {object} options.discount - Validated discount result, or null
@@ -44,14 +43,9 @@ module.exports = {
       throw new Error(`No one-time price configured for ${product.id}`);
     }
 
-    // The charge is a FIXED price we compute, so a validated coupon has to come
-    // off here: a real provider applies it on its own hosted page, and Coinbase
-    // has no coupon object at all. Leaving it out would charge the full amount
-    // in crypto while the confirmation page — which discounts the same way, in
-    // routes/payments/intent/post.js — reported the discounted one. A code that
-    // covers the whole price is refused by that same helper before this charge
-    // is ever created: Coinbase Commerce does not take a $0.00 one
-    // ([#786](https://github.com/Omega-JS-Stack/omega/issues/786)).
+    // Coinbase has no coupon object, so a validated coupon has to come off the price
+    // here, or the buyer pays in full while the confirmation page quotes the discounted
+    // amount. A code that covers the whole price is refused: no $0.00 charge exists.
     const amount = chargeableAmount(listPrice, discount, { provider: 'coinbase' });
 
     const brandName = ctx.omega?.config?.brand?.name || product.name || productId;
@@ -73,6 +67,7 @@ module.exports = {
     };
 
     const result = await CoinbaseLib.request('/charges', {
+      env: instanceEnv(ctx.omega),
       method: 'POST',
       body: chargeParams,
     });

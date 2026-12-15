@@ -120,11 +120,9 @@ async function translateBatch(ctx, batch, attempt) {
       return translateBatch(ctx, batch, attempt + 1);
     }
 
-    // A batch a model MERGES is deterministic (#523): the playground's
-    // ship-the-docs page came back 25-for-26 on all six attempts, in two
-    // languages — re-asking the same array can only fail the same way. Halving
-    // it separates whatever pair collapsed, and each half is asked in full,
-    // so nothing is guessed at and the page stops shipping untranslated.
+    // A model that MERGES two strings of a batch does it every time, so re-asking
+    // the same array fails the same way. Halving it separates the pair, and each
+    // half is asked in full, so nothing is guessed at.
     if (e.alignment && batch.length > 1) {
       return splitBatch(ctx, batch);
     }

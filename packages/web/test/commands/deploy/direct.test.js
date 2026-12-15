@@ -12,7 +12,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {
-  describe, test, mkTmp, applyEnv,
+  describe, test, mkTmp, ownEnv,
 } = require('@omega.js/web/test');
 
 const { buildDirectPlan, pushDist } = require('../../../dist/commands/deploy.js');
@@ -24,7 +24,8 @@ const { pagesHost } = require('../../../dist/vendor/config/index.js');
 
 // The target NAME is the one thing a plan reads off the filesystem (the
 // target's folder inside its brand), so every plan below runs from a real one.
-// An empty env keeps the machine this runs on out of it.
+// An env naming no prefix and no repo keeps the machine this runs on out of it.
+const NO_ADDRESS = ownEnv(['OMEGA_PATH_PREFIX', 'GITHUB_REPOSITORY']);
 const BRAND_ROOT = mkTmp('omega-plan-brand-');
 fs.mkdirSync(path.join(BRAND_ROOT, 'config'), { recursive: true });
 fs.writeFileSync(path.join(BRAND_ROOT, 'config', 'omega.json5'), '{ brand: { id: "b", name: "B" }, targets: { web: { type: "web" }, admin: { type: "web" } } }');
@@ -32,8 +33,8 @@ for (const name of ['web', 'admin']) {
   fs.mkdirSync(path.join(BRAND_ROOT, 'targets', name), { recursive: true });
 }
 
-/** Plan options for a target of this brand: its dir names it, its env is empty. */
-const inTarget = (name) => ({ env: {}, cwd: path.join(BRAND_ROOT, 'targets', name) });
+/** Plan options for a target of this brand: its dir names it, its env says nothing. */
+const inTarget = (name) => ({ env: NO_ADDRESS, cwd: path.join(BRAND_ROOT, 'targets', name) });
 
 const WEB_TARGET = inTarget('web');
 const TARGETS = { web: { type: 'web' }, admin: { type: 'web' } };
@@ -218,7 +219,7 @@ describe('deploy-direct', () => {
   test('direct plan: a config that names no owner REFUSES, and no ambient repo can stand in', () => {
     const message = (() => {
       try {
-        buildDirectPlan({ brand: { id: 'b', url: 'https://x.y' }, targets: TARGETS }, { env: { GITHUB_REPOSITORY: 'Acme/site' }, cwd: WEB_TARGET.cwd });
+        buildDirectPlan({ brand: { id: 'b', url: 'https://x.y' }, targets: TARGETS }, { env: ownEnv({ GITHUB_REPOSITORY: 'Acme/site' }), cwd: WEB_TARGET.cwd });
         return '';
       } catch (error) {
         return error.message;
@@ -277,7 +278,7 @@ describe('deploy-direct', () => {
       const targetDir = path.join(root, 'targets', dir);
       const { config, errors } = loadConfig(targetDir, 'web');
       assert.deepStrictEqual(errors, [], `${dir} config is valid`);
-      return { plan: buildDirectPlan(config, { env: {}, cwd: targetDir }), config };
+      return { plan: buildDirectPlan(config, { env: NO_ADDRESS, cwd: targetDir }), config };
     };
 
     const admin = planFor('admin');
@@ -334,9 +335,9 @@ describe('deploy-direct', () => {
     fs.writeFileSync(path.join(dir, 'config', 'omega.development.json5'), "{ theme: { id: 'classy' } }");
     fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'acme-website', private: true }));
 
-    t.after(applyEnv({ OMEGA_ENVIRONMENT: undefined, ENVIRONMENT: 'development' }));
+    const env = ownEnv({ OMEGA_ENVIRONMENT: undefined, ENVIRONMENT: 'development' });
     process.chdir(dir);
 
-    await assert.rejects(require('../../../dist/commands/deploy.js')({ direct: true, dryRun: true }), { message: /config\/omega\.json5 is invalid:[\s\S]*payment\.processors\.stripe is not a key the schema declares/ }, 'the production overlay is a layer of the deploy config, so its retired key refuses the lane');
+    await assert.rejects(require('../../../dist/commands/deploy.js')({ direct: true, dryRun: true, env }), { message: /config\/omega\.json5 is invalid:[\s\S]*payment\.processors\.stripe is not a key the schema declares/ }, 'the production overlay is a layer of the deploy config, so its retired key refuses the lane');
   });
 });

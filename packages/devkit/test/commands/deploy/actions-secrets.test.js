@@ -5,6 +5,7 @@
  * missing or signed out, and per-key failure isolation.
  */
 const { describe, test } = require('@omega.js/devkit/test');
+const { recordTools, NO_RECORDED_TOOLS } = require('@omega.js/devkit/test/recorded-tools');
 const assert = require('node:assert/strict');
 
 const actionsSecrets = require('../../../src/actions-secrets.js');
@@ -111,6 +112,33 @@ describe('actions-secrets', () => {
     assert.deepStrictEqual(result.published, ['GOOD', 'ALSO_GOOD']);
     assert.deepStrictEqual(result.failed.map((f) => f.key), ['BAD']);
     assert.match(result.failed[0].message, /403/);
+  });
+
+  test('publishActionsSecrets: a refused key carries gh\'s own reason, never a piece of its value', { skip: NO_RECORDED_TOOLS }, () => {
+    const { env, ran } = recordTools({
+      gh: {
+        'secret set REFUSED': { status: 1, stderr: 'failed to set secret "REFUSED": HTTP 403: Resource not accessible by personal access token\nmore\n' },
+        'secret set ECHOED': { status: 1, stderr: 'cannot read "line two of the key\n' },
+        'secret set SHORT': { status: 1, stderr: 'bad value: pin\n' },
+      },
+    });
+    const told = [];
+
+    const { published, failed } = publishActionsSecrets({
+      repo: 'acme/site',
+      secrets: { REFUSED: 'ghp_supersecret', ECHOED: 'line one\nline two of the key, and more', SHORT: 'pin', GOOD: 'fine' },
+      logger: { ...quiet, error: (line) => told.push(line) },
+      env,
+    });
+
+    assert.deepStrictEqual(published, ['GOOD']);
+    assert.deepStrictEqual(failed, [
+      { key: 'REFUSED', message: 'failed to set secret "REFUSED": HTTP 403: Resource not accessible by personal access token' },
+      { key: 'ECHOED', message: 'Command failed: gh secret set ECHOED --repo acme/site' },
+      { key: 'SHORT', message: 'Command failed: gh secret set SHORT --repo acme/site' },
+    ]);
+    assert.deepStrictEqual(told, failed.map(({ key, message }) => `Failed to publish secret ${key}: ${message}`));
+    assert.strictEqual(ran().length, 5, 'every key is tried after the sign-in check');
   });
 
   test('publishActionsSecrets: an empty map is a no-op — gh is never even probed', () => {

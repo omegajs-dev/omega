@@ -1,23 +1,13 @@
 /**
- * env-watch — the `.env` chain as a WATCH INPUT for the dev lanes
- * ([#681](https://github.com/Omega-JS-Stack/omega/issues/681)).
+ * env-watch: the `.env` chain as a WATCH INPUT for the web, desktop and extension
+ * dev lanes. The backend's stage watch has its own (stage-functions.js).
  *
- * The backend's stage watch has treated the cascade as an input since #678: an
- * edit to the brand root's `.env` re-stages `dist/.env` and the running
- * emulator picks it up (`envWatchInputs`,
- * packages/backend/src/cli/utils/stage-functions.js). Web, desktop and
- * extension read the cascade once at CLI/gulp boot and never noticed an edit —
- * one target live-reloaded env, three did not. This is that same resolution for
- * the three process.env lanes.
+ * Every layer is watched (company, brand, target), each as TWO files, its `.env`
+ * and the `.env.<environment>` overlay that wins over it. DIRECTORIES are
+ * watched, not the files: an editor's save replaces the inode, which a file watch
+ * does not survive, and a layer's `.env` may not exist yet.
  *
- * Every layer of the chain is watched — company ← brand ← target — and each
- * layer is TWO files, its `.env` and the `.env.<environment>` overlay that wins
- * over it (#586), exactly the set `loadEnv` reads. DIRECTORIES are watched, not
- * the files: an editor's save replaces the inode (a file watch does not survive
- * it), and a layer's `.env` may not exist yet.
- *
- * Values NEVER reach a log line — a `.env` is all secrets, so the one line a
- * reload prints names the FILE that changed.
+ * Values NEVER reach a log line: a reload names the FILE that changed.
  */
 
 const fs = require('node:fs');
@@ -30,22 +20,18 @@ const DEBOUNCE_MS = 250;
 
 /**
  * The `.env` files a dev watcher treats as inputs, weakest layer first: each
- * layer of the chain and the `.env.<environment>` overlay that wins over it.
- * Existence is not checked here — a layer's file can appear mid-session.
- *
- * Named for the CHAIN it resolves, because the backend's stage watch has its
- * own `envWatchInputs` (stage-functions.js) with a different contract — brand
- * and company only, no overlays, no target layer
- * ([#723](https://github.com/Omega-JS-Stack/omega/issues/723)).
- *
+ * layer of the chain and the overlay that wins over it. Existence is not checked
+ * here: a layer's file can appear mid-session. Not the backend's `envWatchInputs`,
+ * which is brand and company only.
  * @param {string} projectDir - The target root (its .env is the local layer).
  * @param {object} [options]
  * @param {string} [options.environment] - The environment whose overlay counts
  *   (defaults to the running one, the same answer loadEnv resolves).
+ * @param {object} [options.env] - What names the running one and the machine's brand registry (default: process.env).
  * @returns {Array<{ layer: 'company'|'brand'|'target', path: string }>} Absolute paths.
  */
-function envChainWatchInputs(projectDir, { environment = envEnvironment() } = {}) {
-  const chain = resolveEnvChain(projectDir);
+function envChainWatchInputs(projectDir, { env = process.env, environment = envEnvironment({ env }) } = {}) {
+  const chain = resolveEnvChain(projectDir, { env });
 
   return [
     ...envLayerFiles(chain.company, environment).map((file) => ({ layer: 'company', path: file })),
@@ -55,38 +41,23 @@ function envChainWatchInputs(projectDir, { environment = envEnvironment() } = {}
 }
 
 /**
- * Watch the whole `.env` chain and reload the cascade into process.env on a
- * change, so the NEXT rebuild reads the new values.
- *
- * SCOPE, exactly: a NEW key AND an EDITED value both land on that next rebuild,
- * and a key dropped from the file is dropped from the process — what a file
- * layer owns, the reload re-reads. A SHELL-set value always wins, whatever any
- * file now says ([#724](https://github.com/Omega-JS-Stack/omega/issues/724)).
- *
- * One `fs.watch` per DIRECTORY (a standalone brand's layers can share one),
- * filtered to the file names that directory contributes — a sibling file's
- * churn never reloads anything. A directory that does not exist is skipped, the
- * same rule the backend's stage watch applies.
- *
- * The reload is `reloadEnv`, which keeps the cascade's own precedence: the shell
- * wins over every file, and a strictly stronger layer wins over a weaker one.
- *
- * @param {object} options
+ * Watch the whole `.env` chain and reload the cascade into `env` on a change, so the
+ * NEXT rebuild reads the new values: added, edited and dropped keys alike. A SHELL-set
+ * value always wins. A directory that does not exist is skipped.
+ * @param {object} options - Beside the keys below, `env`, the environment reloaded (default: process.env).
  * @param {string} options.projectDir - The target root.
- * @param {string} [options.target] - Target name ('web', 'desktop', 'extension')
- *   — delivers the schema's `deliverAs` renames, exactly as the boot load did.
- * @param {string} [options.environment] - The environment whose overlay is an
- *   input (defaults to the running one).
+ * @param {string} [options.target] - Target name, which delivers the schema's `deliverAs` renames.
+ * @param {string} [options.environment] - The environment whose overlay is an input (default: the running one).
  * @param {function} [options.log] - Line logger (silent by default).
  * @param {number} [options.debounceMs]
  * @returns {{ inputs: Array<{ layer: string, path: string }>, close: function }}
  */
 function watchEnvChain(options) {
-  const projectDir = options.projectDir;
-  const environment = options.environment || envEnvironment();
+  const { projectDir, env = process.env } = options;
+  const environment = options.environment || envEnvironment({ env });
   const log = options.log || (() => {});
   const debounceMs = options.debounceMs || DEBOUNCE_MS;
-  const inputs = envChainWatchInputs(projectDir, { environment });
+  const inputs = envChainWatchInputs(projectDir, { env, environment });
 
   // dir → the file names that dir contributes to the chain
   const byDir = new Map();
@@ -107,7 +78,7 @@ function watchEnvChain(options) {
 
       clearTimeout(timer);
       timer = setTimeout(() => {
-        reloadEnv(projectDir, { target: options.target, environment });
+        reloadEnv(projectDir, { target: options.target, env, environment });
         log(`Reloaded the .env cascade — ${path.join(dir, filename)} changed`);
       }, debounceMs);
     });

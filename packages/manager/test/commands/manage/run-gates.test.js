@@ -3,7 +3,7 @@
 // pass-through), needsInteractiveSkip (the warned step-aside).
 
 const assert = require('node:assert/strict');
-const { describe, test, withEnv, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, ownEnv, captureConsole } = require('@omega.js/devkit/test');
 const { withStreams } = require('@omega.js/devkit/test/prompt-streams');
 const { canPrompt, dryRunPlan, needsInteractiveSkip } = require('../../../src/lib/run-gates.js');
 
@@ -22,9 +22,8 @@ describe('run-gates', () => {
 
   test('canPrompt: OMEGA_NON_INTERACTIVE=1 forces false on a TTY — the one headless switch', () => {
     withStreams(true, () => {
-      assert.strictEqual(canPrompt({}), true, 'TTY baseline');
-      withEnv({ OMEGA_NON_INTERACTIVE: '1' }, () => assert.strictEqual(canPrompt({}), false));
-      assert.strictEqual(canPrompt({}), true, 'restored after env cleared');
+      assert.strictEqual(canPrompt({ env: ownEnv({ OMEGA_NON_INTERACTIVE: '1' }) }), false);
+      assert.strictEqual(canPrompt({ env: ownEnv(['OMEGA_NON_INTERACTIVE']) }), true, 'TTY baseline');
     });
   });
 

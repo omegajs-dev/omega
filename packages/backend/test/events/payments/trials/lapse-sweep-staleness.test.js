@@ -5,19 +5,25 @@
  * an EQUAL stamp must count as newer; and a bare read then a separate `set` would
  * clobber a webhook landing between them, so both sit in one transaction.
  *
- * No emulator: it cannot land a contending write inside another client's
- * transaction on demand. The in-memory stand-in models Firestore's contract
- * (versioned reads, staged writes, a re-run when a read document changed). The
- * happy paths are the emulator suite's (lapse-sweep.test.js).
+ * The real sweep runs over a project of the case's own on the emulator, whose lock
+ * on a document a transaction read is the real one. A case only picks the instant
+ * the webhook's write goes out. The happy paths are lapse-sweep.test.js's.
  */
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const sweep = loadHandler(require.resolve('../../../../dist/omega/events/cron/daily/trial-lapse-sweep.js'));
 const { isNewerThanSweep } = require('../../../../dist/omega/events/cron/helpers/trial-lapse-sweep.js');
-const { buildAdmin, CONFIG } = require('../../../lib/_webhook-harness.js');
+const { CONFIG } = require('../../../lib/_webhook-harness.js');
+const { ownFirestore } = require('../../../lib/_own-firestore.js');
+const { ownOmega, ownContext } = require('../../../lib/_own-omega.js');
+const { aroundReads } =require('../../../lib/_firestore-faults.js');
 const assert = require('node:assert/strict');
+const { setTimeout: sleep } = require('node:timers/promises');
 const { describe, test } = require('@omega.js/backend/test');
 
 const DAY = 24 * 60 * 60;
+
+// How long the sweep is held for a webhook's write to land: ample with no lock in its way
+const LANDS_WITHIN_MS = 500;
 
 const UID = '_test-sweep-staleness-uid';
 const RESOURCE_ID = '_test-sweep-staleness-sub';
@@ -49,33 +55,37 @@ function candidate(extraSubscription = {}) {
 }
 
 /**
- * Run the real sweep against the in-memory stand-in
- *
- * @param {object} options
- * @param {object} options.user - The seeded users/{uid} document
- * @param {function|null} options.onRead - The contention seam
- * @returns {Promise<{ store: Map, logs: string[] }>}
+ * What the webhook pipeline writes when it converts the trial itself: the term
+ * moved out past the trial end, and the write is stamped.
  */
-async function runSweep({ user, onRead = null } = {}) {
-  const { admin, store } = buildAdmin({
-    seed: { [`users/${UID}`]: user },
-    authUids: [UID],
-    onRead: onRead,
-  });
+function convertTrial(admin) {
+  return admin.firestore().doc(`users/${UID}`).set({
+    subscription: {
+      status: 'active',
+      product: { id: 'premium', name: 'Premium' },
+      expires: stamp(Math.floor(Date.now() / 1000) + 25 * DAY),
+      payment: { updatedBy: { date: stamp(Math.floor(Date.now() / 1000) + 5) } },
+    },
+  }, { merge: true });
+}
 
-  const logs = [];
-  const omega = { config: CONFIG, firebase: { admin } };
-  const ctx = {
-    omega,
-    isTesting: () => true,
-    log: (...args) => logs.push(args.join(' ')),
-    warn: (...args) => logs.push(args.join(' ')),
-    error: (...args) => logs.push(args.join(' ')),
-  };
+/**
+ * Run the real sweep over one candidate in a project of the case's own
+ *
+ * @param {function} [hooksFor] - Given the admin, the `aroundReads` hooks of the sweep's own re-read
+ * @returns {Promise<{ read: function, logs: string[] }>} `read` answers the user document as it stands
+ */
+async function runSweep(hooksFor) {
+  const own = await ownFirestore({ docs: { [`users/${UID}`]: candidate() }, authUids: [UID] });
+
+  if (hooksFor) aroundReads(own.admin, hooksFor(own.admin));
+
+  const omega = ownOmega({ config: CONFIG, admin: own.admin });
+  const { ctx, logs } = ownContext(omega);
 
   await sweep({ omega, ctx, context: {} });
 
-  return { store, logs };
+  return { read: () => own.read(`users/${UID}`), logs };
 }
 
 describe('Trial-lapse sweep: the staleness guard and its write are one transaction', () => {
@@ -91,49 +101,54 @@ describe('Trial-lapse sweep: the staleness guard and its write are one transacti
   });
 
   test('an-uncontended-candidate-still-lapses', async () => {
-    const { store } = await runSweep({ user: candidate() });
-    const swept = store.get(`users/${UID}`);
+    const { read } = await runSweep();
+    const swept = await read();
 
     assert.strictEqual(swept.subscription.trial.outcome, 'lapsed', 'the provider has no such subscription, so the trial lapsed');
     assert.strictEqual(swept.subscription.status, 'cancelled', 'a lapsed trial ends cancelled');
     assert.strictEqual(swept.subscription.product.id, 'basic', 'a lapsed trial ends on basic');
   });
 
-  test('a-webhook-landing-between-the-guard-and-the-write-is-never-clobbered', async () => {
-    // The window the transaction closes: the sweep re-reads a candidate that is
-    // still a candidate, and the provider's own trial-end webhook commits before
-    // the sweep's write goes out. Written THROUGH the stand-in, so the document
-    // version moves and the transaction is genuinely contended.
-    let contended = false;
+  test('a-webhook-landing-before-the-re-read-is-what-the-guard-skips-on', async () => {
+    // The sweep picked its candidates, and the provider's own trial-end webhook
+    // commits while it asks the provider: the re-read is what sees it.
+    let landed = false;
 
-    const { store, logs } = await runSweep({
-      user: candidate(),
-      onRead: (path, { write }) => {
-        if (contended || path !== `users/${UID}`) {
-          return;
-        }
-
-        contended = true;
-
-        // What the webhook pipeline writes when it converts the trial itself:
-        // the term moved out past the trial end, and the write is stamped.
-        write(path, {
-          subscription: {
-            status: 'active',
-            product: { id: 'premium', name: 'Premium' },
-            expires: stamp(Math.floor(Date.now() / 1000) + 25 * DAY),
-            payment: { updatedBy: { date: stamp(Math.floor(Date.now() / 1000) + 5) } },
-          },
-        }, { merge: true });
+    const { read, logs } = await runSweep((admin) => ({
+      before: async (path) => {
+        if (landed || path !== `users/${UID}`) return;
+        landed = true;
+        await convertTrial(admin);
       },
-    });
+    }));
+    const swept = await read();
 
-    const swept = store.get(`users/${UID}`);
-
-    assert.ok(contended, 'the contending write must actually have run, otherwise this proves nothing');
+    assert.ok(landed, 'the contending write must actually have run, otherwise this proves nothing');
     assert.strictEqual(swept.subscription.status, 'active', 'the webhook\'s state survives: the subscriber is still active');
     assert.strictEqual(swept.subscription.product.id, 'premium', 'the webhook\'s product survives: the sweep did not reset it to basic');
     assert.strictEqual(swept.subscription.trial.outcome, undefined, 'and no lapse was stamped over it');
-    assert.ok(logs.some((line) => line.includes('a newer subscription write landed')), `the re-run must SAY it skipped on staleness, got: ${logs.join(' | ')}`);
+    assert.ok(logs.some((line) => line.includes('a newer subscription write landed')), `the sweep must SAY it skipped on staleness, got: ${logs.join(' | ')}`);
+  });
+
+  test('a-webhook-landing-between-the-guard-and-the-write-is-never-clobbered', async () => {
+    // The window the transaction closes: the webhook's write goes out after the
+    // re-read and before the sweep's own. The transaction's lock holds it back
+    // until the sweep commits; with no transaction it would land first and lose.
+    let webhook = null;
+
+    const { read } = await runSweep((admin) => ({
+      after: async (path) => {
+        if (webhook || path !== `users/${UID}`) return;
+        webhook = convertTrial(admin);
+        await Promise.race([webhook, sleep(LANDS_WITHIN_MS)]);
+      },
+    }));
+
+    assert.ok(webhook, 'the contending write must actually have run, otherwise this proves nothing');
+    await webhook;
+    const swept = await read();
+
+    assert.strictEqual(swept.subscription.status, 'active', 'the webhook\'s state survives: the subscriber is still active');
+    assert.strictEqual(swept.subscription.product.id, 'premium', 'the webhook\'s product survives: the sweep did not reset it to basic');
   });
 });

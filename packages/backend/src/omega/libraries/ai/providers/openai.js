@@ -256,12 +256,9 @@ const MODEL_TABLE = {
       json: false,
     },
   },
-  // Codex family — code/markup-specialized GPT-5 variants. Best for structured
-  // output tasks (SVG, JSON, code), agentic loops. All support reasoning tokens
-  // (low/medium/high/xhigh) and structured outputs.
-  //
+  // Codex family: code/markup-specialized GPT-5 variants, best for structured
+  // output (SVG, JSON, code) and agentic loops.
   // Pricing source: https://developers.openai.com/api/docs/models/<id>
-  // Verified: 2026-05-14
   'gpt-5.3-codex': {
     input: 1.75,
     output: 14.00,
@@ -386,32 +383,14 @@ OpenAI.prototype.request = function (options) {
     // Reasons
     options.reasoning = options.reasoning || undefined;
 
-    // Tools — nested, opt-in. `tools.list` is an array of tool definitions (built-in
-    // hosted tools like `{ type: 'web_search' }`, OR custom function tools like
-    // `{ type: 'function', name, parameters }`); `tools.choice` maps to `tool_choice`
-    // (`auto` | `required` | `none` | a specific tool). When omitted/empty, no tools
-    // are sent and behavior is identical to a plain request.
+    // Tools, opt-in: `tools.list` holds hosted tools (`{ type: 'web_search' }`) or
+    // function tools (`{ type: 'function', name, parameters }`); `tools.choice` maps
+    // to `tool_choice` (`auto` | `required` | `none` | a specific tool).
     options.tools = options.tools || undefined;
 
-    // Format prompt
-    //
-    // Accepts two forms:
-    //
-    //   1) Object form (legacy / single-role):
-    //        prompt: { path|content, settings }
-    //      Auto-wrapped to a single 'system'-role segment per the OpenAI Model
-    //      Spec — unlabeled prompts represent the platform's authoritative
-    //      instruction.
-    //
-    //   2) Array form (multi-role):
-    //        prompt: [
-    //          { role: 'system',    path|content, settings },
-    //          { role: 'developer', path|content, settings },
-    //          ...
-    //        ]
-    //      Each segment becomes its own message with the declared role. Order
-    //      is preserved. Valid roles: 'system', 'developer', 'user',
-    //      'assistant'. Segments default to 'system' if role is omitted.
+    // Format prompt: one object, or an array with one segment per role, each sent as
+    // its own message in order. No role means 'system', since the OpenAI Model Spec
+    // reads an unlabeled prompt as the platform's authoritative instruction.
     options.prompt = normalizePrompt(options.prompt);
 
     // Format message
@@ -441,11 +420,9 @@ OpenAI.prototype.request = function (options) {
     _log('Starting', options);
 
 
-    // Direct-messages mode: when a unified messages[] array is passed (incl.
-    // ctx toolCalls turns + role:'tool' results), it IS the full
-    // conversation — prompt/message/history are ignored and the array maps
-    // straight to the Responses API input (see formatMessages). The last user
-    // turn's text still feeds moderation.
+    // Direct-messages mode: a unified messages[] array IS the full conversation, so
+    // prompt/message/history are ignored and it maps straight to the Responses API
+    // input (see formatMessages). The last user turn's text still feeds moderation.
     const useMessages = Array.isArray(options.messages) && options.messages.length > 0;
 
     // Load prompt segments (one entry per role) and the user message
@@ -480,18 +457,8 @@ OpenAI.prototype.request = function (options) {
     if (options.moderate && !(useMessages && !message)) {
       moderation = await makeRequest('moderations', options, self, promptSegments, message, user, _log)
       .then(async (r) => {
-        // {
-        //   id: 'modr-8205',
-        //   model: 'omni-moderation-latest',
-        //   results: [
-        //     {
-        //       flagged: false,
-        //       categories: [Object],
-        //       category_scores: [Object],
-        //       category_applied_input_types: [Object]
-        //     }
-        //   ]
-        // }
+        // { id, model, results: [{ flagged, categories, category_scores,
+        //   category_applied_input_types }] }
 
         // Log
         _log('Moderated', r);
@@ -514,12 +481,7 @@ OpenAI.prototype.request = function (options) {
 }
 
 /**
- * Generate an image via OpenAI's image API (gpt-image-2 by default).
- *
- * Returns the raw bytes — caller decides what to do with them (upload to a CDN,
- * embed as a data URL, write to disk, etc.). gpt-image-* always returns base64,
- * so there's no URL-fetch round trip.
- *
+ * Generate an image via OpenAI's image API. gpt-image-* always answers base64, never a URL.
  * @param {object} options
  * @param {string}  options.prompt           - The image description (required)
  * @param {string} [options.model]           - Image model (default gpt-image-2)
@@ -527,10 +489,8 @@ OpenAI.prototype.request = function (options) {
  * @param {string} [options.quality]         - low | medium | high | auto (default medium)
  * @param {string} [options.background]      - transparent | opaque | auto
  * @param {number} [options.n]               - How many images (default 1)
- * @param {number} [options.timeout]         - ms (default 300000 — image gen is slow)
- * @param {boolean}[options.log]
- * @returns {Promise<{buffer: Buffer, b64: string, mime: string, revisedPrompt: string|null, model: string, size: string, quality: string, raw: object}>}
- *          (or an array of those when n > 1)
+ * @param {number} [options.timeout]         - ms (default 300000: image gen is slow); `options.log` traces the call
+ * @returns {Promise<{buffer, b64, mime, revisedPrompt, model, size, quality, raw}>} An array of those when n > 1
  */
 OpenAI.prototype.image = function (options) {
   const self = this;
@@ -956,57 +916,9 @@ function attemptRequest(options, self, promptSegments, message, user, moderation
   // Request
   makeRequest('responses', options, self, promptSegments, message, user, _log)
   .then((r) => {
-    // Example
-    // {
-    //   id: 'resp_68734dd2e6148199956fb6ef63a72b13095b79119b6129af',
-    //   object: 'response',
-    //   created_at: 1752387027,
-    //   status: 'completed',
-    //   background: false,
-    //   error: null,
-    //   incomplete_details: null,
-    //   instructions: null,
-    //   max_output_tokens: 1024,
-    //   max_tool_calls: null,
-    //   model: 'gpt-4o-2024-08-06',
-    //   output: [
-    //     {
-    //       id: 'msg_6872127d078081989822de29fea13a1b07e3a2c4abdba0ba',
-    //       type: 'message',
-    //       status: 'completed',
-    //       content: [
-    //         {
-    //           type: 'output_text,
-    //           annotations: [],
-    //           logprobs: [],
-    //           text: 'Hi!'
-    //         }
-    //       ],
-    //       role: 'assistant'
-    //     }
-    //   ],
-    //   parallel_tool_calls: true,
-    //   previous_response_id: null,
-    //   reasoning: { effort: null, summary: null },
-    //   service_tier: 'default',
-    //   store: true,
-    //   temperature: 0.7,
-    //   text: { format: { type: 'text' } },
-    //   tool_choice: 'auto',
-    //   tools: [],
-    //   top_logprobs: 0,
-    //   top_p: 1,
-    //   truncation: 'disabled',
-    //   usage: {
-    //     input_tokens: 32,
-    //     input_tokens_details: { cached_tokens: 0 },
-    //     output_tokens: 3,
-    //     output_tokens_details: { reasoning_tokens: 0 },
-    //     total_tokens: 35
-    //   },
-    //   user: '127.0.0.1',
-    //   metadata: {}
-    // }
+    // { status, incomplete_details,
+    //   output: [{ type: 'message', role, content: [{ type: 'output_text', text, annotations }] }],
+    //   usage: { input_tokens, input_tokens_details: { cached_tokens }, output_tokens } }
 
     // Get output
     const output = r.output;
@@ -1155,12 +1067,9 @@ function makeRequest(mode, options, self, promptSegments, message, user, _log) {
         request.body.reasoning = reasoning;
       }
 
-      // Only include tools if `tools.list` is a non-empty array. Normalized
-      // function tools ({ name, description, parameters }) get the Responses
-      // `type: 'function'` envelope; hosted tools (web_search, code_interpreter)
-      // pass verbatim. When present, the response output may contain tool-call
-      // items alongside the message — function_call items are extracted into
-      // the normalized `toolCalls` return field.
+      // Normalized function tools ({ name, description, parameters }) get the
+      // Responses `type: 'function'` envelope; hosted tools (web_search,
+      // code_interpreter) pass verbatim.
       if (Array.isArray(options.tools?.list) && options.tools.list.length) {
         request.body.tools = options.tools.list.map(normalizeToolEntry);
 

@@ -5,11 +5,15 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, withEnv } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, applyEnv, ownEnv } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const registry = require('../../src/lib/registry.js');
+
+// The process names an overlay of this file's own, so a call that misses the one it
+// was handed never reads or writes the machine's real one.
+applyEnv({ MCP_ROUTER_SERVERS_DIR: mkTmp('mcp-router-registry-process-') });
 
 /**
  * Build a pair of layer dirs from plain objects.
@@ -136,9 +140,20 @@ describe('registry', () => {
     assert.deepStrictEqual(Object.keys(registry.loadUpstreams(layers)), ['alpha']);
   });
 
-  test('the default layers are the package servers dir and the overlay env seam', () => withEnv({ MCP_ROUTER_SERVERS_DIR: '/tmp/some-overlay' }, () => {
-    const layers = registry.layers();
+  test('the default layers are the package servers dir and the overlay the user\'s setting names', () => {
+    const layers = registry.layers({ env: ownEnv({ MCP_ROUTER_SERVERS_DIR: '/tmp/some-overlay' }) });
     assert.strictEqual(layers.bundledDir, path.join(__dirname, '..', '..', 'servers'));
     assert.strictEqual(layers.overlayDir, '/tmp/some-overlay');
-  }));
+  });
+
+  // What the CLI and the router's refresh call: the env names the overlay they
+  // read, and the one they write.
+  test('a read and a write on an env land in the overlay that env names', () => {
+    const { overlayDir, bundledDir } = fixture({ alpha: DEFAULT });
+    const options = { bundledDir, env: ownEnv({ MCP_ROUTER_SERVERS_DIR: overlayDir }) };
+
+    registry.patchOverlayEntry('alpha', { enabled: false }, options);
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(overlayDir, 'alpha', 'config.json'), 'utf8')), { enabled: false });
+    assert.strictEqual(registry.loadUpstream('alpha', options).enabled_on_disk, false);
+  });
 });

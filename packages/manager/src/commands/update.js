@@ -1,27 +1,13 @@
 /**
- * `omega update` at a brand root — fan the dependency-freshness verb out over
- * the brand's targets (cp251's deploy fan-out shape: same target discovery, same
- * --target= picker, same flag forwarding), each target reporting/installing
- * through its OWN framework's `omega update` (all of them the one devkit
- * implementation — npu-outdated semantics, 7-day release-age quarantine,
- * file: specs skipped).
+ * `omega update` at a brand root: every target through its own framework's
+ * `omega update`. A failing target never blocks the rest; any failure exits 1.
  *
- *   omega update                        → install the safe set per target
- *   omega update --dry-run              → every target, report only
- *   omega update --target=backend       → one target (target key or dir name)
- *   omega update --major                → include breaking jumps
+ * An unpicked run ends on the BRAND ROOT's `@omega.js/manager` pin: without it
+ * the lockstep gate would refuse a manager-behind brand for good. That leg runs
+ * devkit's update in-process (a bin spawned here would dispatch straight back)
+ * and names that one package, so the brand's own root tooling is never touched.
  *
- * Unlike deploy, targets are INDEPENDENT here — a failing target never blocks the
- * rest (no --continue-on-error needed); any failure still exits 1.
- *
- * The BRAND ROOT is the last leg of an unpicked run (#794): its shell manifest
- * holds exactly one thing of ours, the `@omega.js/manager` pin, and without it
- * a manager-behind brand could never self-heal — the lockstep gate would refuse
- * every verb and the fix it names would move every target except the one that
- * was wrong. That leg runs the same devkit implementation in-process (there is
- * no framework bin to spawn at the root: it would dispatch straight back here)
- * and is scoped to that one package by name, so a brand's own root tooling is
- * never touched. `--target=` names TARGETS, so a picked run skips the root.
+ * Flags and the release-age rule: docs/shared/updates.md.
  */
 const path = require('node:path');
 const chalk = require('chalk').default;
@@ -44,6 +30,7 @@ const ROOT_PACKAGE = '@omega.js/manager';
 module.exports = async (options = {}) => {
   assertPickerFlags(options);
 
+  const { env } = options;
   const brandRoot = resolveBrandRoot(process.cwd());
   if (!brandRoot) {
     console.error(chalk.red(`✗ Not inside a brand monorepo (no config/omega.json5 up the tree): run it at a brand root, with --${PICKER_FLAG}=<name> to pick targets.`));
@@ -52,7 +39,7 @@ module.exports = async (options = {}) => {
 
   // Tee the whole fan-out to <brandRoot>/logs/update.log (#623) — which target
   // was checked, what it reported, what installed.
-  attachLogFile(path.join(brandRoot, 'logs', 'update.log'));
+  attachLogFile(path.join(brandRoot, 'logs', 'update.log'), { env });
 
   const targets = discoverTargets(brandRoot).filter((entry) => entry.target);
   const { selected } = selectTargets({ targets, target: options[PICKER_FLAG] });
@@ -87,7 +74,7 @@ module.exports = async (options = {}) => {
     }
 
     console.log(chalk.cyan(`${`\n─── ${label} ${chalk.dim(`(${target.name})`)} — omega update ${forwarded.join(' ')}`.trimEnd()} ───`));
-    const result = await runCommand(process.execPath, [binPath, 'update', ...forwarded], entry.path);
+    const result = await runCommand(process.execPath, [binPath, 'update', ...forwarded], entry.path, undefined, { env });
     if (result.stopped) return result.code;
     summary.push({ name: entry.name, ok: result.success, detail: result.error });
   }
@@ -107,6 +94,7 @@ module.exports = async (options = {}) => {
         major: options.major,
         minAge: options.minAge ?? options['min-age'],
         forceFresh: options.forceFresh || options['force-fresh'],
+        env,
       });
       summary.push({ name: 'brand root', ok: true });
     } catch (error) {

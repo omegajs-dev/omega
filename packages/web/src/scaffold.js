@@ -42,32 +42,24 @@ const FILE_MAP = {
  * @param {string} options.outputDir - consumer project root
  * @param {string} [options.defaultsDir] - override the scaffold tree root (tests)
  * @param {object} [options.logger] - `{ log, warn, error }` passed to the engine
+ * @param {object} [options.env] - the environment the workflow's key list is composed in (default: process.env)
  * @returns {{ written: string[], merged: string[], skipped: string[] }}
  */
 function scaffoldDefaults(options) {
   options = options || {};
 
-  // Layer-aware seed (dogfood friction #1, cp121c): inside a brand monorepo
-  // the target carries NO local-layer omega.json5 — the brand file's `targets.*` is
-  // the per-target home and that file is the STANDALONE escape hatch only,
-  // so the template must not scaffold there (the full template's placeholder
-  // brand id/name would shadow the brand root, and the old targets-only seed
-  // kept resurrecting a file the target deliberately omits —
-  // [#298](https://github.com/Omega-JS-Stack/omega/issues/298)). Standalone
-  // consumers keep the full template + JSON5 merge.
+  // Layer-aware seed: inside a brand monorepo the template must not scaffold a
+  // local omega.json5, whose placeholder brand id/name would shadow the brand
+  // root's. The brand file's `targets.*` is the per-target home there; a
+  // standalone consumer keeps the full template + JSON5 merge.
   const fileMap = { ...FILE_MAP };
   const logger = options.logger || console;
 
-  // The CI workflow's secrets env block is GENERATED (#189, #627): the env
-  // schema's web delivery set, rendered into the template's
-  // `{{ githubSecrets }}` token by @omega.js/config's ONE renderer — the same
-  // list `omega deploy` publishes as repo secrets. `overwrite: true` means
-  // every setup re-renders it, so the block heals like every other scaffolded
-  // default.
-  // The composed half (#835): the brand's PRODUCTION values name the keys the
-  // schema cannot, which on web is the consumer's own `.env` lines. NAMES only
-  // ever reach the workflow file; no value is rendered anywhere.
-  const { values: composed } = composeTargetEnv({ targetDir: options.outputDir, target: 'web', environment: 'production' });
+  // The CI workflow's secrets env block is GENERATED on every run, the same list
+  // `omega deploy` publishes as repo secrets: the env schema's web set plus the
+  // consumer's own production `.env` keys. NAMES only ever reach the workflow
+  // file; no value is rendered anywhere.
+  const { values: composed } = composeTargetEnv({ targetDir: options.outputDir, target: 'web', environment: 'production', env: options.env });
   const workflow = FILE_MAP['.github/workflows/build.yml'];
   const workflowTokens = {
     ...workflow.template,
@@ -95,14 +87,10 @@ function scaffoldDefaults(options) {
     defaultsDir,
     outputDir: options.outputDir,
     fileMap,
-    // The firewall step and the workspace flag are devkit's, rendered wherever
-    // a workflow is WRITTEN ([#872](https://github.com/Omega-JS-Stack/omega/issues/872),
-    // [#898](https://github.com/Omega-JS-Stack/omega/issues/898)): the brand
-    // lane gets both inside composeWorkflow below, and a STANDALONE target gets
-    // them here, on the copy the scaffold engine writes. The action, its pin
-    // and the flag live in ONE place, so no template restates them. A
-    // standalone target is its own repo root and declares no workspaces, so the
-    // flag renders to nothing here.
+    // The firewall step and the workspace flag are devkit's, so no template
+    // restates them. A STANDALONE target gets them here; the brand lane gets them
+    // inside composeTargetWorkflows below. A standalone target declares no workspaces,
+    // so the flag renders to nothing here.
     transform: (contents) => renderInstallWorkspace(renderInstallFirewall(contents)),
     logger: options.logger,
   });

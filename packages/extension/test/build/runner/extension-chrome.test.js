@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {
-  describe, test, before, mkTmp, alive, marked, fileBlock, VERB_TIMEOUT,
+  describe, test, before, mkTmp, alive, marked, fileBlock, VERB_TIMEOUT, VERB_CASE_TIMEOUT,
 } = require('@omega.js/extension/test');
 const { launchChrome } = require('../../../dist/test/runners/helpers.js');
 const { extensionTarget, runVerb } = require('../../lib/_extension-target.js');
@@ -74,7 +74,7 @@ describe('extension() on a built target', () => {
     }, { built: true });
     run = await runVerb(dir, ['test/chrome-passes.test.js', 'test/chrome-fails.test.js', 'test/chrome-front.test.js'], { env: { [RECORD_ENV]: record }, timeout: VERB_TIMEOUT });
     records = fs.existsSync(record) ? fs.readFileSync(record, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
-  }, { timeout: VERB_TIMEOUT });
+  }, { timeout: VERB_CASE_TIMEOUT });
 
   const pidsOf = (file) => records.filter((entry) => entry.file === file).map((entry) => entry.pid);
 

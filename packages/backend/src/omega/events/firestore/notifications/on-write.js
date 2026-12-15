@@ -82,22 +82,8 @@ export default async ({ ctx, omega, context, change }) => {
 
 /**
  * Fire the canonical subscribe/unsubscribe conversion (non-blocking).
- *
- * The handler used to call `Analytics(...).event()` with hyphenated
- * names of its own — `notification-subscribe` / `notification-unsubscribe` —
- * which appear in no catalog, so no other surface could ever say the same
- * thing. Going through `deliverConversion` buys the three things that raw call
- * had none of: the catalog's name, the consent gate, and the per-provider walk
- * (GA4 only here — no ad platform maps a push subscription, and the catalog
- * says so rather than the caller inventing one).
- *
- * THE DEDUPE ID IS `<event>.<token>`. The doc id IS the push token, and it is
- * the only stable key this doc has: `owner` is null on an anonymous subscribe,
- * so a uid-derived id would collapse every anonymous device onto one id.
- *
- * Fire-and-forget, like every other call site: a subscription is already
- * written when this runs, and an ad platform must never fail a doc write.
- *
+ * The dedupe id is `<event>.<token>`: `owner` is null on an anonymous subscribe, so an
+ * id from the uid would collapse every anonymous device onto one.
  * @param {object} options
  * @param {object} options.omega - The Omega instance.
  * @param {object} options.ctx - The event context.

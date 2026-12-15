@@ -59,7 +59,7 @@ config package's own function.
 consumer's `src/index.js` is the same in both. An explicit `projectType` option overrides it.
 - **Firebase Functions** (`projectType: 'firebase'`, the default): Cloud Functions with Firebase triggers
 - **Custom Server** (`projectType: 'custom'`): the same routes, schemas, request pipeline and
-  services (the framework's routes under `/omega/`, a consumer's at their own path), served by the Express app on `process.env.PORT` (`src/omega/server.js`,
+  services (the framework's routes under `/omega/`, a consumer's at their own path), served by the Express app on the env's `PORT` (`src/omega/server.js`,
   `omega.server`) for a container host. `firebase-functions` is never loaded
   (`omega.firebase.functions` is `null`); `firebase-admin` still is. The Firebase-only CLI verbs (`deploy`, `serve`, `emulator`, `test`) refuse and
   name their replacement lane — `src/cli/utils/project-type.js` is the one home of that list.

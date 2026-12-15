@@ -3,23 +3,12 @@ import loadProvider from '../../../libraries/load-provider.js';
 
 /**
  * POST /payments/plan
- * Moves the authenticated user's LIVE subscription to a different plan — another
- * product, another billing frequency, or both — without cancelling and
- * re-subscribing. Delegates to the provider (e.g., Stripe) to swap the price on
- * the existing subscription. The resulting webhook triggers the Firestore pipeline
- * which updates subscription state and fires the plan-changed transition handler.
- * This route writes no subscription state of its own, exactly like cancel.
- * Requires authentication.
+ * Moves the authenticated user's LIVE subscription to another product and/or billing
+ * frequency (docs/backend/payment-system.md § POST /payments/plan). The route writes no
+ * subscription state: the provider swaps the price and its webhook drives the pipeline.
  *
- * Cross-provider and CAPABILITY-GATED: a provider that can move a live
- * subscription exports switchPlan(), one that cannot simply lacks the export, and
- * the route refuses before dispatch rather than letting the caller discover it as
- * a provider error ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
- *
- * A switch NEVER grants, resets, or extends a trial (Ian 2026-08-14,
- * [#237](https://github.com/Omega-JS-Stack/omega/issues/237)): a mid-trial switch
- * carries the trial over — same original end date, new plan. The route writes no
- * state, so each provider's switchPlan() is what preserves it through the swap.
+ * A switch NEVER grants, resets, or extends a trial: a mid-trial switch keeps the
+ * original end date, and each provider's switchPlan() is what preserves it.
  */
 export default async ({ ctx, omega, user, data }) => {
   // Require authentication
@@ -81,17 +70,9 @@ export default async ({ ctx, omega, user, data }) => {
     return ctx.respond(`Product '${productId}' is not sold ${frequency}`, { code: 400 });
   }
 
-  // The switch has to BE a switch: same product at the same frequency is a
-  // no-op, and dispatching one costs a real provider call and a real webhook.
-  // The guard lives HERE and never leans on the client's own filtering — the
-  // modal's filter silently misses when the recorded frequency is absent
-  // ([#236]), and the trial the no-op switch used to end was real.
-  //
-  // An UNRECORDED current frequency refuses the whole product: `'monthly' ===
-  // undefined` is false, so a pair comparison alone would sail the no-op through
-  // to a real provider call — the exact state the QA repro was in. Both cadences
-  // are refused until the backend records one, mirroring the modal's own
-  // conservatism ([#236]).
+  // Same product at the same frequency is a no-op that would still cost a real provider
+  // call and webhook. An UNRECORDED current frequency refuses the whole product: a
+  // pair comparison would read it as a switch. Never lean on the client's filter here.
   const currentProductId = subscription.product?.id;
   const currentFrequency = subscription.payment?.frequency;
 

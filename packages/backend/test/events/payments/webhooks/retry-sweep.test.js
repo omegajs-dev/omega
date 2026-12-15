@@ -1,10 +1,8 @@
 /**
  * Test: a failed webhook is retried by the frequent cron, then dead-lettered
  *
- * The webhook route 200s the provider immediately and the trigger does the work,
- * so a doc the trigger marked `failed` was terminal — a transient fault (a provider
- * API blip, a Firestore write that lost a race) dropped the payment on the floor and
- * nothing ever picked it up again.
+ * The webhook route 200s the provider before the trigger does the work, so the provider
+ * never redelivers a doc the trigger marked `failed`: only this sweep picks it up.
  *
  * Retrying is only safe if reprocessing the same event is safe, which the first two
  * steps prove against the real pipeline before the sweep is exercised at all: the

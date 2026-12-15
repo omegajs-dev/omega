@@ -45,89 +45,52 @@ function reportBuildError(error, callback) {
 }
 
 // Mode flags
-function isBuildMode() {
-  return process.env.OMEGA_BUILD_MODE === 'true';
+function isBuildMode({ env = process.env } = {}) {
+  return env.OMEGA_BUILD_MODE === 'true';
 }
 
-function isPublishMode() {
-  return process.env.OMEGA_IS_PUBLISH === 'true';
+function isPublishMode({ env = process.env } = {}) {
+  return env.OMEGA_IS_PUBLISH === 'true';
 }
 
-function isServerMode() {
-  return process.env.OMEGA_IS_SERVER === 'true';
+function isServerMode({ env = process.env } = {}) {
+  return env.OMEGA_IS_SERVER === 'true';
 }
 
-function actLikeProduction() {
-  return Boolean(isBuildMode() || process.env.OMEGA_AUDIT_FORCE === 'true');
+function actLikeProduction({ env = process.env } = {}) {
+  return Boolean(isBuildMode({ env }) || env.OMEGA_AUDIT_FORCE === 'true');
 }
 
-// The environment is the ONE module's (@omega.js/config's environment.js,
-// [#817](https://github.com/Omega-JS-Stack/omega/issues/817)), reachable from
-// all four @omega.js/desktop entry points (the main / renderer / preload `Omega`
-// classes and this build module) through the same plain functions in
-// utils/mode-helpers.js, so every context resolves it identically. It reads ONE
-// input and never guesses.
-//
-// THIS FILE IS THE NODE LANE'S ONE SETTER, and it runs at load, before any
-// gulp task, verb or getConfig() asks. Two rules, no sniffing:
-//   1. OMEGA_BUILD_MODE is the lane saying it is producing a PRODUCTION
-//      artifact (`omega build` / `package` / `publish` / `release` all set it,
-//      and so does the boot runner's staged build). It WINS over an inherited
-//      variable, so a production build spawned from a test run still bakes
-//      production.
-//   2. Otherwise a lane that already named one keeps it (the test runners spawn
-//      their children with `testing`), and a bare dev boot is `development`.
-// Before #817 a dev boot with no signal answered `production` here, so
-// `npm start` bundled itself as a production artifact, while the extension's
-// copy of the same function answered `development` from the same inputs.
-//
-// The electron app this lane spawns inherits the variable; a PACKAGED app has
-// no parent env, so main.js sets it from the baked config instead (the same
-// word, written into the artifact by the bundle task).
+// The Node lane's ONE environment setter: it runs at load, before any task or
+// getConfig() asks. OMEGA_BUILD_MODE wins over an inherited variable, so a
+// production build spawned from a test run still bakes production. The rules:
+// docs/desktop/environment-detection.md.
 setEnvironment(buildLaneEnvironment(isBuildMode()));
 
-function getMode() {
+function getMode({ env = process.env } = {}) {
   return {
-    build:   isBuildMode(),
-    publish: isPublishMode(),
-    server:  isServerMode(),
-    environment: getEnvironment(),
+    build:   isBuildMode({ env }),
+    publish: isPublishMode({ env }),
+    server:  isServerMode({ env }),
+    environment: getEnvironment({ env }),
   };
 }
 
-// Config: the consumer's config/omega.json5 resolved for the desktop target via
-// @omega.js/config: shared sections (brand, cloud, analytics, payment, monitoring,
-// theme) at the top level, targets.desktop overlaid onto them (so app/platforms/startup/
-// releases/... land at the top level here), and in a brand monorepo the brand root's
-// config merges underneath the target's. Then @omega.js/desktop's derived defaults:
-//   app.appId       ← certificates.providers.apple.bundleIdPrefix + brand.id,
-//                     dashes as dots (`com.example` + `my-app` →
-//                     `com.example.my.app`), the same id the
-//                     certificates service registers (#909). No prefix
-//                     declared → reverse-domain of brand.url
-//                     (`https://foo.example.com` → `com.example.foo`), else
-//                     `app.${brand.id}`: the BRAND owns the identity, never a
-//                     hardcoded company (friction #18)
-//   app.productName ← brand.name if not set
-// These keep the consumer's config minimal: setting `brand: { id: 'foo', name: 'Foo',
-// url: 'https://foo.com' }` is enough; appId/productName flow through automatically.
-function getConfig() {
+// The consumer's config/omega.json5 resolved for the desktop target, then the
+// two derived defaults: app.appId and app.productName. `brand: { id, name, url }`
+// is enough for both; the BRAND owns the identity, never a hardcoded company.
+function getConfig({ env = process.env } = {}) {
   const { hasOmegaConfig, loadConfig, composeBundleId, deriveBundleIdPrefix } = require('@omega.js/config');
 
-  // WHICH environment overlay composes
-  // ([#856](https://github.com/Omega-JS-Stack/omega/issues/856)): a build bakes
-  // a PRODUCTION artifact, so it names production rather than asking the
-  // machine, which answers `development` in a terminal. That decision is now
-  // made ONCE, at the top of this file, and lands in the one input (#817) that
-  // every other read in the process answers from, so the overlay that composes
-  // and the environment the artifact records can never be two different words.
-  // Same rule, same shape, in @omega.js/extension's getConfig.
-  const environment = getEnvironment();
+  // WHICH environment overlay composes: the word set once at the top of this
+  // file, so the overlay that composes and the environment the artifact records
+  // can never be two different words. Same shape in @omega.js/extension's getConfig.
+  const environment = getEnvironment({ env });
 
   // No config at all (fresh dir, non-consumer cwd) → seeded empty shape below; the
   // schema validation in audit/boot reports what's actually missing.
   const cwd = process.cwd();
-  const config = hasOmegaConfig(cwd) ? loadConfig(cwd, 'desktop', { environment }).config : {};
+  const config = hasOmegaConfig(cwd) ? loadConfig(cwd, 'desktop', { environment, env }).config : {};
 
   // The environment rides ON the resolved config as the build fact every OMEGA
   // surface spells the same way ([#896](https://github.com/Omega-JS-Stack/omega/issues/896)),
@@ -140,11 +103,9 @@ function getConfig() {
   config.brand = config.brand || {};
   config.app   = config.app   || {};
   if (!config.app.appId) {
-    // The bundle-id policy is @omega.js/config's ONE derivation (#909): a
-    // config carrying an Apple prefix (its own, or the company layer's) signs
-    // under the very id the certificates service registers. The URL host is
-    // the fallback for a brand that declares no prefix, and a brand whose url
-    // is a code-host repo is why it cannot be the rule.
+    // An Apple prefix wins, so the app signs under the very id the certificates
+    // service registers. The URL host is only the fallback for a brand with no
+    // prefix: a brand whose url is a code-host repo is why it cannot be the rule.
     const prefix = config.certificates?.providers?.apple?.bundleIdPrefix;
     const derived = deriveBundleIdPrefix(config.brand.url || '');
 
@@ -182,17 +143,17 @@ function getRootPath(type) {
 }
 
 // Live reload port
-function getLiveReloadPort() {
-  process.env.OMEGA_LIVERELOAD_PORT = process.env.OMEGA_LIVERELOAD_PORT || 35729;
-  return parseInt(process.env.OMEGA_LIVERELOAD_PORT, 10);
+function getLiveReloadPort({ env = process.env } = {}) {
+  env.OMEGA_LIVERELOAD_PORT = env.OMEGA_LIVERELOAD_PORT || '35729';
+  return parseInt(env.OMEGA_LIVERELOAD_PORT, 10);
 }
 
 // Windows signing strategy. Config-only: `platforms.windows.signing.strategy`
 // (targets.desktop.platforms.windows in the raw omega.json5), defaulted by
 // @omega.js/config's one declaration of the strategy set.
-function getWindowsSignStrategy() {
+function getWindowsSignStrategy({ env = process.env } = {}) {
   const { windowsSigningStrategy } = require('@omega.js/config');
-  return windowsSigningStrategy(getConfig());
+  return windowsSigningStrategy(getConfig({ env }));
 }
 
 // Touch files to trigger a rebuild watcher

@@ -49,8 +49,7 @@ function targetsVerb(prelude, verb) {
 
 /**
  * Run every prelude the verb selects, in list order.
- *
- * @param {object} [options]
+ * @param {object} [options] - Beside the keys below, `env`, handed to every prelude (default: process.env).
  * @param {string} [options.verb] - The verb about to run (the CLI's first positional).
  * @param {string} [options.targetDir] - The invocation's directory (default: cwd).
  * @param {string|null} [options.brandRoot] - The brand root; resolved from `targetDir` when absent.
@@ -59,7 +58,7 @@ function targetsVerb(prelude, verb) {
  * @returns {{ ran: string[] }} The preludes that ran, in the order they ran.
  */
 function runPreludes(options = {}) {
-  const preludes = options.preludes || PRELUDES;
+  const { preludes = PRELUDES, env = process.env } = options;
   const verb = normalizeVerb(options.verb);
   // A verb the verb table marks readOnly leaves every file as it was, and a prelude may write or print
   if (isReadOnlyVerb(verb)) return { ran: [] };
@@ -73,7 +72,7 @@ function runPreludes(options = {}) {
 
   for (const prelude of selected) {
     try {
-      prelude.run({ verb, brandRoot, targetDir, config: options.config });
+      prelude.run({ verb, brandRoot, targetDir, config: options.config, env });
     } catch (error) {
       console.error(`omega: ${error.message}`);
       process.exit(1);

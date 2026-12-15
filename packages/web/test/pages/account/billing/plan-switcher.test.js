@@ -5,26 +5,23 @@
  * The same product at ANOTHER cadence stays selectable, because a cadence
  * switch is a real switch.
  *
- * Same harness as actions.test.js: the REAL module through esbuild,
- * over a document that answers only the ids the plan switcher wires. The
- * modal's `show.bs.modal` handler is invoked exactly as Bootstrap would, and
- * the assertion is the HTML it wrote.
+ * The styles are read off the real compiled sheets. The rest runs the REAL section
+ * in a page over the real modal, under the theme's real Bootstrap and the real
+ * motion engine, clicked as a visitor clicks it.
  */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { describe, test, loadModule } = require('@omega.js/web/test');
+const { describe, test } = require('@omega.js/web/test');
 const sass = require('sass');
-const { User } = require('../../../../dist/vendor/account/index.js');
 const { CORE_DIR, THEMES_DIR } = require('../../../lib/web-target.js');
-const { FORM_MANAGER_STUB } = require('../../../lib/client-stubs.js');
+const { billingPage, paidAccount, MONTH_FROM_NOW } = require('../../../lib/billing-page.js');
 
-const BILLING_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'dashboard', 'account', 'sections', 'billing.js');
 const ACCOUNT_STYLES = path.join(CORE_DIR, 'css', 'pages', 'dashboard', 'account', 'index.scss');
+const SWITCHER_PAGE = path.join(__dirname, '..', '..', '..', 'lib', 'page', 'plan-switcher.js');
 
-// The FEATURES CATALOG: every feature DEFINED once — name, icon,
-// definition, and a `usage` block on the counted ones — in the order every
-// surface renders it.
+// The FEATURES CATALOG: every feature DEFINED once (name, icon, definition,
+// and a `usage` block on the counted ones) in the order every surface renders it.
 const FEATURE_CATALOG = {
   requests: { name: 'API requests', definition: 'Calls you can make to the API each month.', usage: {} },
   seats: { name: 'Team seats', usage: { pace: false } },
@@ -36,8 +33,8 @@ const FEATURE_CATALOG = {
 };
 
 // A catalog shaped exactly like `payment.products`: each product names ONLY its
-// value — a number on a counted feature (-1 unlimited), true/a string on a perk.
-// Premium names FIVE features on purpose — the switcher shows four.
+// value: a number on a counted feature (-1 unlimited), true/a string on a perk.
+// Premium names FIVE features on purpose: the switcher shows four.
 const PAYMENT_CONFIG = {
   currency: 'USD',
   products: [
@@ -60,180 +57,7 @@ const PAYMENT_CONFIG = {
   ],
 };
 
-const HOUR_FROM_NOW = Math.floor(Date.now() / 1000) + 3600;
-
-/** A paid subscription in whatever state the case needs. */
-function paidAccount(subscription) {
-  return new User({
-    subscription: {
-      product: { id: 'premium', name: 'Premium' },
-      status: 'active',
-      payment: { frequency: 'monthly', price: 10, provider: 'stripe' },
-      expires: { timestampUNIX: HOUR_FROM_NOW },
-      ...subscription,
-    },
-  }, { uid: 'u1' });
-}
-
-/**
- * The one element shape the plan switcher touches. Writing innerHTML mints one
- * stand-in node per tooltip trigger in the markup just written, with a stable
- * identity — so the initialize and dispose passes see the SAME nodes a browser
- * would, and a leak across renders is countable. It also mints one stand-in
- * RADIO per input in that markup, which is what a programmatic pick (the
- * pricing page's preselect) reaches for through `querySelectorAll`.
- */
-function makeElement() {
-  let html = '';
-
-  const element = {
-    disabled: false,
-    listeners: {},
-    classes: new Set(),
-    triggers: [],
-    radios: [],
-    get innerHTML() {
-      return html;
-    },
-    set innerHTML(value) {
-      html = value;
-      element.triggers = (value.match(/data-bs-toggle="tooltip"/g) || []).map(() => ({}));
-      element.radios = parseRadios(value, element);
-      element.onWrite?.();
-    },
-    classList: {
-      add: (name) => element.classes.add(name),
-      remove: (name) => element.classes.delete(name),
-      contains: (name) => element.classes.has(name),
-    },
-    addEventListener(event, handler) {
-      (this.listeners[event] ||= []).push(handler);
-    },
-    querySelector: () => null,
-    // The tooltip initializer scans the container it was handed; the preselect
-    // scans it for radios.
-    querySelectorAll: (selector) => {
-      if (selector === '[data-bs-toggle="tooltip"]') return element.triggers;
-      if (selector.includes('input')) return element.radios;
-      return [];
-    },
-  };
-
-  return element;
-}
-
-/**
- * The radios of one just-rendered container, as the DOM would hand them back:
- * checked-ness, disabled-ness and the cadence each one submits, and a
- * dispatchEvent that reaches the container's own listeners the way a bubbled
- * change does.
- *
- * @param {string} html - the markup just written
- * @param {object} element - the container that wrote it
- * @returns {Array<object>} one stand-in per input
- */
-function parseRadios(html, element) {
-  return html.split('<input').slice(1).map((block) => {
-    let checked = /^[^>]*\schecked/.test(block);
-
-    const radio = {
-      value: /value="([^"]+)"/.exec(block)?.[1],
-      dataset: { frequency: /data-frequency="([^"]+)"/.exec(block)?.[1] },
-      disabled: /^[^>]*\sdisabled/.test(block),
-      get checked() {
-        return checked;
-      },
-      // A radio GROUP is exclusive: checking one clears the rest, which is how
-      // the picked cadence is readable at all after a programmatic pick.
-      set checked(value) {
-        checked = value;
-        if (!value) return;
-        (element.radios || []).forEach((other) => {
-          if (other !== radio) other.checked = false;
-        });
-      },
-      dispatchEvent: () => {
-        element.onRadioChange?.(radio);
-        (element.listeners.change || []).forEach((handler) => handler({ target: radio }));
-      },
-    };
-
-    return radio;
-  });
-}
-
-/**
- * Bootstrap's tooltip and modal, as far as this module uses them: one live
- * tooltip instance per element retired by dispose() (`live` is the leak
- * counter), and a modal whose show() fires `show.bs.modal` first — the event
- * that renders the picker — exactly as Bootstrap's own does.
- * @returns {{ Tooltip: Function, Modal: Function, live: Map, shown: Array }}
- */
-function makeBootstrapStub() {
-  const live = new Map();
-  const shown = [];
-
-  class Tooltip {
-    constructor($el) {
-      this.$el = $el;
-      live.set($el, this);
-    }
-
-    static getInstance($el) {
-      return live.get($el) || null;
-    }
-
-    dispose() {
-      live.delete(this.$el);
-    }
-  }
-
-  class Modal {
-    constructor($el) {
-      this.$el = $el;
-    }
-
-    static getOrCreateInstance($el) {
-      return new Modal($el);
-    }
-
-    static getInstance($el) {
-      return new Modal($el);
-    }
-
-    show() {
-      shown.push(this.$el);
-      (this.$el.listeners['show.bs.modal'] || []).forEach((handler) => handler());
-    }
-
-    hide() {}
-  }
-
-  return { Tooltip, Modal, live, shown };
-}
-
-/** The minimum client the section reaches for, plus the motion scans it asks for. */
-function makeClient() {
-  const motionScans = [];
-
-  return {
-    motionScans,
-    // The features catalog rides the client config, beside payment
-    config: { features: FEATURE_CATALOG },
-    // The web layer's programmatic hook into the shared motion engine
-    // (`core/js/core/motion.js` registers it) — the modal hands it the freshly
-    // rendered toggle so the gliding thumb is adopted.
-    library: () => ({ motion: { scan: ($el) => motionScans.push($el) } }),
-    bindings: { update: () => {} },
-    utilities: {
-      showNotification: () => {},
-      escapeHTML: (value) => value,
-    },
-    request: async () => ({}),
-  };
-}
-
-/** The catalog of a brand that sells exactly one plan at exactly one cadence. */
+// The catalog of a brand that sells exactly one plan at exactly one cadence.
 const SINGLE_PLAN_CONFIG = {
   currency: 'USD',
   products: [
@@ -242,240 +66,50 @@ const SINGLE_PLAN_CONFIG = {
   ],
 };
 
-/**
- * A click landing on one part of a card, delivered the way the browser
- * delivers it: the target knows its ancestors, and the card's radio is the
- * card's previous sibling.
- *
- * @param {object} card - the parsed card being clicked
- * @param {string} area - head | features | tooltip | padding
- * @param {object} radio - the stand-in radio for that card
- * @returns {object} the event target
- */
-function clickTarget(card, area, radio) {
-  const $card = { selectors: ['.omega-plan-card'], previousElementSibling: radio, parentElement: null };
-  const $head = { selectors: ['label', '.omega-plan-card__head'], parentElement: $card };
-  const $list = { selectors: ['ul', '.omega-plan-card__features'], parentElement: $card };
-  const $item = { selectors: ['li'], parentElement: $list };
-  const $tip = { selectors: ['[data-bs-toggle="tooltip"]', 'span'], parentElement: $item };
+// What the pricing page's "Switch to this plan" button opens the billing tab with.
+const FROM_PRICING = '?product=pro&frequency=annually';
 
-  const closest = (node, selector) => {
-    for (let $node = node; $node; $node = $node.parentElement) {
-      if ($node.selectors.includes(selector)) return $node;
-    }
-    return null;
-  };
+/** The billing tab on `account`, with the handles that read the modal, flip its toggle and click a card. */
+async function switcherPage(account, payment = PAYMENT_CONFIG, options = {}) {
+  const { call } = await billingPage(account, {
+    payment,
+    config: { features: FEATURE_CATALOG },
+    modules: { switcher: SWITCHER_PAGE },
+    ...options,
+  });
 
-  const target = { head: $head, features: $item, tooltip: $tip, padding: $card }[area];
-  for (const $node of [$card, $head, $list, $item, $tip]) {
-    $node.closest = (selector) => closest($node, selector);
-  }
-
-  return target;
-}
-
-/**
- * The billing page's own window: the URL it was opened at, and the history
- * entry the section may rewrite over it.
- *
- * @param {string} search - the query string the page was loaded with
- * @returns {object} the window stand-in, with `replaced` recording replaceState
- */
-function makeWindow(search) {
-  const window = {
-    replaced: null,
-    location: { pathname: '/dashboard/account', search: search, hash: '#billing' },
-    history: {
-      replaceState: (state, title, url) => {
-        window.replaced = url;
-        const [pathname, query] = url.split('?');
-        window.location.pathname = pathname.split('#')[0];
-        window.location.search = query ? `?${query.split('#')[0]}` : '';
-      },
-    },
-  };
-
-  return window;
-}
-
-/**
- * Open the modal on `account` and hand back what it rendered, plus the handles
- * that flip the cadence toggle and click a card the way a user does.
- *
- * With `options.search`, the modal is NOT opened by hand: the page is loaded at
- * that URL and the section is shown, which is the pricing page's arrival path:
- * whether a modal opened at all is then part of the
- * answer.
- *
- * @param {object} account - the signed-in account
- * @param {object} [config] - the payment catalog to render from
- * @param {object} [options] - { search } to arrive from a pricing-page link
- * @returns {Promise<object>} { cadence, cards, html, confirmDisabled, selection,
- *   liveTooltips, cadenceHidden, modalsShown, url, flip(), clickCard() }
- */
-async function openSwitcher(account, config, options = {}) {
-  const elements = {
-    'change-plan-modal': makeElement(),
-    'change-plan-cadence': makeElement(),
-    'change-plan-options': makeElement(),
-    'change-plan-confirm-btn': makeElement(),
-  };
-
-  // The one radio the document reports as checked — the section reads the
-  // pick back through `input[name="change_plan_option"]:checked`.
-  let $checked = null;
-
-  // A re-render replaces every radio, so the browser's `:checked` query finds
-  // nothing until the next pick — the enabled Confirm goes with them.
-  elements['change-plan-options'].onWrite = () => { $checked = null; };
-  elements['change-plan-options'].onRadioChange = (radio) => { $checked = radio.checked ? radio : $checked; };
-
-  globalThis.document = {
-    getElementById: (id) => elements[id] || null,
-    querySelector: (selector) => (selector.includes(':checked') ? $checked : null),
-    querySelectorAll: () => [],
-    addEventListener: () => {},
-  };
-  const window = makeWindow(options.search || '');
-  globalThis.window = window;
-  const client = makeClient();
-  const bootstrapStub = makeBootstrapStub();
-  globalThis.bootstrap = bootstrapStub;
-
-  const billing = await loadModule(BILLING_ENTRY, { omega: client }, { stubs: FORM_MANAGER_STUB });
-
-  await billing.init();
-  await billing.loadData(account, config || PAYMENT_CONFIG);
-
-  if ('search' in options) {
-    // The account page hands the billing tab its onShow the moment the section
-    // stops being `d-none` — the only moment a modal can open at all.
-    billing.onShow();
-  } else {
-    // What Bootstrap does when the Change button opens the modal
-    elements['change-plan-modal'].listeners['show.bs.modal'].forEach((handler) => handler());
-  }
-
-  // One stand-in radio per rendered card, keyed the way a render keys them:
-  // a cadence flip re-prices every card, so it mints a fresh set.
-  const radios = new Map();
-
-  /** The stand-in radio of one card: what the click handler checks and fires. */
-  function makeRadio(card) {
-    const key = `${card.productId}/${card.frequency}`;
-    if (radios.has(key)) {
-      return radios.get(key);
-    }
-
-    const radio = {
-      disabled: card.disabled,
-      value: card.productId,
-      dataset: { frequency: card.frequency },
-      checked: false,
-      dispatchEvent: () => {
-        if (radio.checked) $checked = radio;
-        (elements['change-plan-options'].listeners.change || []).forEach((handler) => handler());
-      },
-    };
-
-    radios.set(key, radio);
-    return radio;
-  }
-
-  const view = {
-    /** Pick a cadence segment, exactly as a click on it fires. */
-    flip(frequency) {
-      // The cards are rebuilt, so the radio that held the pick is gone with
-      // them — a browser's `:checked` query finds nothing after this.
-      $checked = null;
-      elements['change-plan-cadence'].listeners.change.forEach((handler) => handler({ target: { value: frequency } }));
-      return read();
-    },
-
-    /** Click one part of one plan's card. */
-    clickCard(productId, area) {
-      const card = find(view.cards, productId);
-      const target = clickTarget(card, area, makeRadio(card));
-      elements['change-plan-options'].listeners.click.forEach((handler) => handler({ target: target }));
-      return read();
-    },
-  };
-
-  function read() {
-    view.cadenceHtml = elements['change-plan-cadence'].innerHTML;
-    view.cadence = parseCadence(view.cadenceHtml);
-    view.cadenceHidden = elements['change-plan-cadence'].classList.contains('d-none');
-    view.html = elements['change-plan-options'].innerHTML;
-    view.cards = parseCards(view.html);
-    view.confirmDisabled = elements['change-plan-confirm-btn'].disabled;
-    view.selection = $checked ? { productId: $checked.value, frequency: $checked.dataset.frequency } : null;
-    view.liveTooltips = bootstrapStub.live.size;
-    // The segment actually checked right now — a programmatic pick moves the
-    // PROPERTY, and the toggle's markup (written once per open) keeps saying
-    // whatever it was rendered with.
-    view.cadencePicked = elements['change-plan-cadence'].radios.find((radio) => radio.checked)?.value || null;
-    view.modalsShown = bootstrapStub.shown.length;
-    view.segmentedScans = client.motionScans.map(($el) => $el.innerHTML);
-    view.url = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-    return view;
-  }
-
-  return read();
-}
-
-// The character the section's one entity, `&mdash;`, reads as.
-const MDASH = String.fromCharCode(0x2014);
-
-/** Visible text of a markup fragment (the one entity the section writes). */
-function text(html) {
-  return (html || '').replace(/<[^>]*>/g, ' ').replace(/&mdash;/g, MDASH).replace(/\s+/g, ' ').trim();
-}
-
-/** Read the rendered cadence toggle back as data. */
-function parseCadence(html) {
   return {
-    present: html.includes('omega-billing-toggle'),
-    groupLabel: /aria-label="([^"]+)"/.exec(html)?.[1] || null,
-    segments: html.split('<input').slice(1).map((block) => ({
-      frequency: /value="([^"]+)"/.exec(block)?.[1],
-      checked: /^[^>]*\schecked/.test(block),
-      inputId: /id="([^"]+)"/.exec(block)?.[1],
-      labelFor: /<label[^>]*\sfor="([^"]+)"/.exec(block)?.[1],
-      label: text(/<label[^>]*>([\s\S]*?)<\/label>/.exec(block)?.[1]),
-    })),
+    read: () => call(({ switcher }) => switcher.read()),
+    /** Flip the cadence; `stale` is how many of the tooltips it replaced are still alive. */
+    flip: (cadence) => call(({ switcher }, frequency) => {
+      const stale = switcher.flip(frequency);
+      return { ...switcher.read(), stale };
+    }, cadence),
+    clickCard: (productId, area) => call(async ({ switcher }, id, part) => {
+      await switcher.clickCard(id, part);
+      return switcher.read();
+    }, productId, area),
+    open: () => call(async ({ switcher }) => {
+      await switcher.open();
+      return switcher.read();
+    }),
+    // The account page hands the billing tab its onShow the moment the section
+    // stops being hidden, the only moment a modal can open at all.
+    show: () => call(async ({ billing, switcher }) => {
+      await billing.show();
+      return switcher.read();
+    }),
   };
 }
 
-/** Read the rendered plan cards back as data. */
-function parseCards(html) {
-  return html.split('<div class="omega-plan-option"').slice(1).map((block) => ({
-    productId: /value="([^"]+)"/.exec(block)?.[1],
-    frequency: /data-frequency="([^"]+)"/.exec(block)?.[1],
-    disabled: /<input[^>]*\sdisabled/.test(block),
-    badged: block.includes('Current plan'),
-    greyed: block.includes('omega-plan-card--current'),
-    labelFor: /<label[^>]*\sfor="([^"]+)"/.exec(block)?.[1],
-    inputId: /<input[^>]*\sid="([^"]+)"/.exec(block)?.[1],
-    describedBy: /aria-describedby="([^"]+)"/.exec(block)?.[1] || null,
-    featuresListId: /<ul[^>]*\sid="([^"]+)"/.exec(block)?.[1] || null,
-    price: text(/omega-plan-card__price">([\s\S]*?)<\/label>/.exec(block)?.[1]),
-    checks: (block.match(/fa-check/g) || []).length,
-    // The bullet's own words, with the screen-reader copy of the definition
-    // lifted out (it is asserted on its own below)
-    features: [...block.matchAll(/<li>([\s\S]*?)<\/li>/g)]
-      .map((match) => text(match[1].replace(/<span class="visually-hidden">[\s\S]*?<\/span>/g, ''))),
-    // [name, definition] for every feature carrying a hover explanation
-    hovers: [...block.matchAll(/data-bs-title="([^"]*)"[^>]*>([^<]+)<\/span>/g)]
-      .map((match) => [match[2], match[1]]),
-    // The same explanations, spelled out for assistive tech
-    spokenDefinitions: [...block.matchAll(/<span class="visually-hidden">([\s\S]*?)<\/span>/g)]
-      .map((match) => text(match[1])),
-  }));
+/** The modal, opened off the card's own button. */
+async function openSwitcher(account, payment) {
+  const page = await switcherPage(account, payment);
+
+  return { ...page, view: await page.open() };
 }
 
-function find(cards, productId) {
-  return cards.find((card) => card.productId === productId);
-}
+const find = (view, productId) => view.cards.find((card) => card.productId === productId);
 
 /** Every compiled rule whose selector mentions `needle`, as { selector, body }. */
 function rulesFor(css, needle) {
@@ -487,7 +121,7 @@ function rulesFor(css, needle) {
 // The packaged themes, all three, as the vocabulary guard names them.
 const THEMES = ['classy', 'newsflash', 'neobrutalism'];
 
-// One declaration only that theme's own toggle dressing carries — the classy
+// One declaration only that theme's own toggle dressing carries: the classy
 // FLOOR ships in every main bundle, so "a rule exists" proves nothing.
 const TOGGLE_SKIN = {
   classy: /background:\s*var\(--omega-surface\)/,
@@ -501,7 +135,7 @@ const TOGGLE_SKIN = {
 const BOOTSTRAP_HOVER = '.btn-check + .btn:hover';
 
 /**
- * The class-column of a selector's specificity — classes, attributes and
+ * The class-column of a selector's specificity: classes, attributes and
  * pseudo-classes. Enough for this comparison: every selector involved is plain
  * (no ids, no `:not()`, no elements).
  *
@@ -513,265 +147,6 @@ function classWeight(selector) {
 }
 
 describe('billing-plan-switcher', () => {
-  test('plan switcher: one card per plan, priced at the cadence the toggle is on', async () => {
-    const view = await openSwitcher(paidAccount({}));
-
-    assert.deepStrictEqual(view.cards.map((card) => card.productId), ['premium', 'pro'], 'One card per subscription plan: the one-time product and basic are not switch targets');
-
-    assert.strictEqual(find(view.cards, 'premium').price, '$10.00 / month', 'The card is priced at the toggled cadence');
-    assert.strictEqual(find(view.cards, 'pro').price, '$25.00 / month');
-
-    // Flipping the toggle re-prices every card in place: one card per plan,
-    // never a row per plan × cadence.
-    const annual = view.flip('annually');
-
-    assert.deepStrictEqual(annual.cards.map((card) => card.productId), ['premium', 'pro'], 'Still one card per plan');
-    assert.strictEqual(find(annual.cards, 'premium').price, '$100.00 / year', 'Premium re-prices to its annual price');
-    assert.strictEqual(find(annual.cards, 'pro').price, '$250.00 / year', 'Pro re-prices to its annual price');
-    assert.strictEqual(find(annual.cards, 'premium').frequency, 'annually', 'The card submits the toggled cadence');
-    assert.strictEqual(annual.confirmDisabled, true, 'Re-pricing clears the pick, so there is nothing to confirm');
-  });
-
-  test('plan switcher: the toggle opens on the account\'s own cadence and tags the real annual saving', async () => {
-    const monthly = await openSwitcher(paidAccount({}));
-
-    assert.strictEqual(monthly.cadence.present, true, 'A brand selling both cadences gets the toggle');
-    assert.strictEqual(monthly.cadenceHidden, false, 'and its container is shown');
-    assert.deepStrictEqual(monthly.cadence.segments.map((segment) => segment.frequency), ['monthly', 'annually'], 'Monthly then Annually, the cadences the catalog actually sells');
-    assert.deepStrictEqual(monthly.cadence.segments.map((segment) => segment.checked), [true, false], 'A monthly subscriber opens on Monthly');
-
-    // $100/yr against 12 × $10 is a real 17%: computed from the catalog, never
-    // a decorative number.
-    assert.strictEqual(monthly.cadence.segments[1].label, 'Annually Save 17%', 'The annual segment carries the saving it really offers');
-
-    const annualAccount = await openSwitcher(paidAccount({ payment: { frequency: 'annually', price: 100 } }));
-    assert.deepStrictEqual(annualAccount.cadence.segments.map((segment) => segment.checked), [false, true], 'An annual subscriber opens on Annually');
-
-    // Annual pricing that does not beat twelve months of monthly earns no tag.
-    const noDiscount = await openSwitcher(paidAccount({}), {
-      currency: 'USD',
-      products: [{ id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10, annually: 120 } }],
-    });
-    assert.strictEqual(noDiscount.cadence.segments[1].label, 'Annually', 'No real saving, no Save tag');
-  });
-
-  test('plan switcher: the current plan is greyed out and locked at its own cadence, selectable at the other', async () => {
-    const view = await openSwitcher(paidAccount({}));
-
-    const current = find(view.cards, 'premium');
-    assert.strictEqual(current.disabled, true, 'The plan the account is on must not be selectable');
-    assert.strictEqual(current.badged, true, 'The current plan carries the "Current plan" badge');
-    assert.strictEqual(current.greyed, true, 'and carries the modifier that greys it out, not just another row');
-
-    assert.strictEqual(find(view.cards, 'pro').disabled, false, 'Another product stays selectable');
-
-    // Cadence switching is a supported move: the guard keys on product AND
-    // frequency, exactly like the backend's.
-    const annual = view.flip('annually');
-    assert.strictEqual(find(annual.cards, 'premium').disabled, false, 'The same product at another cadence stays selectable');
-    assert.strictEqual(find(annual.cards, 'premium').badged, false, 'and is not the plan in force');
-  });
-
-  test('plan switcher: an unrecorded frequency locks the current product at BOTH cadences', async () => {
-    // A subscription whose `payment.frequency` was never recorded must not slip
-    // past an exact-pair filter into a Studio → Studio offer: with nothing to
-    // match on, the product id alone decides.
-    const view = await openSwitcher(paidAccount({ payment: { price: 10, provider: 'test' } }));
-
-    assert.strictEqual(view.cadence.segments[0].checked, true, 'With no cadence on record the toggle opens on Monthly');
-    assert.strictEqual(find(view.cards, 'premium').disabled, true, 'No recorded frequency: the monthly card is conservative');
-    assert.strictEqual(find(view.cards, 'premium').badged, true, 'and reads as the current plan');
-    assert.strictEqual(find(view.cards, 'pro').disabled, false, 'Another product is unaffected');
-
-    const annual = view.flip('annually');
-    assert.strictEqual(find(annual.cards, 'premium').disabled, true, 'No recorded frequency: the annual card is conservative too');
-    assert.strictEqual(find(annual.cards, 'premium').badged, true, 'Both cadences of the current product read as the current plan');
-    assert.strictEqual(find(annual.cards, 'pro').disabled, false, 'Another product is unaffected at either cadence');
-  });
-
-  test('plan switcher: features render the pricing page\'s way: green check, catalog value, hover explanation', async () => {
-    const view = await openSwitcher(paidAccount({}));
-
-    const premium = find(view.cards, 'premium');
-
-    // The catalog is the only home of this copy: values resolve from the feature
-    // itself or the product's limits, -1 renders as unlimited, and the list stops
-    // at four bullets even though Premium declares five.
-    assert.deepStrictEqual(premium.features, ['1,000 API requests', '3 Team seats', 'Priority support', 'Unlimited History'], 'Premium shows its first four features, values resolved');
-    assert.strictEqual(premium.checks, premium.features.length, 'Every bullet carries the pricing card\'s green check');
-
-    // The pricing page's mechanism, not a second one: the feature NAME is the
-    // dotted-underlined hover target and the definition is its tooltip title.
-    assert.deepStrictEqual(premium.hovers, [['API requests', 'Calls you can make to the API each month.']], 'The feature with a definition is hoverable; the ones without stay plain text');
-    assert.match(view.html, /text-decoration-underline text-decoration-dotted cursor-help/, 'The hover target is the pricing page\'s dotted-underline affordance');
-
-    // Hover text is hover text: a screen reader gets it in words too.
-    assert.deepStrictEqual(premium.spokenDefinitions, [`${MDASH} Calls you can make to the API each month.`], 'The explanation is programmatically associated, not hover-only');
-
-    // A definition authored on ONE product's copy of a feature explains every
-    // other copy, exactly as the pricing composer backfills them.
-    const pro = find(view.cards, 'pro');
-    assert.deepStrictEqual(pro.features, ['Unlimited API requests'], 'Pro reads its unlimited request limit off the catalog');
-    assert.deepStrictEqual(pro.hovers, [['API requests', 'Calls you can make to the API each month.']], 'Pro\'s copy of the feature inherits the definition authored on Premium');
-  });
-
-  test('plan switcher: the whole card picks it, minus the parts that own their own clicks', async () => {
-    // The card head is a thin strip; the feature list and the padding around it
-    // are most of the card, and must pick it too (worst on touch, where the head
-    // is the hardest part to hit).
-    const view = await openSwitcher(paidAccount({}));
-
-    // A feature's hover explanation belongs to the tooltip: a click there is
-    // someone reading, not choosing.
-    let after = view.clickCard('pro', 'tooltip');
-    assert.strictEqual(after.selection, null, 'Clicking a feature explanation must not pick the card');
-    assert.strictEqual(after.confirmDisabled, true, 'and must not arm Confirm');
-
-    // The label is the browser's own job; picking it up again would fire a
-    // second change event for one click.
-    after = view.clickCard('pro', 'head');
-    assert.strictEqual(after.selection, null, 'The label click stays the browser\'s');
-
-    after = view.clickCard('pro', 'features');
-    assert.deepStrictEqual(after.selection, { productId: 'pro', frequency: 'monthly' }, 'Clicking the feature list picks the card');
-    assert.strictEqual(after.confirmDisabled, false, 'and arms Confirm, exactly as the radio would');
-
-    // The plan in force is locked: its card is not a target either.
-    const locked = view.clickCard('premium', 'features');
-    assert.deepStrictEqual(locked.selection, { productId: 'pro', frequency: 'monthly' }, 'The locked current plan cannot steal the pick');
-  });
-
-  test('plan switcher: a feature value only prints when it says something', async () => {
-    // `true` means "included", which the check already says, and `''` says
-    // nothing either, so neither prints itself ("false Priority support").
-    // `false` is not a promise at all: the tier omits the row.
-    const view = await openSwitcher(paidAccount({}), {
-      currency: 'USD',
-      products: [
-        { id: 'basic', name: 'Basic', type: 'subscription', prices: {} },
-        {
-          id: 'premium',
-          name: 'Premium',
-          type: 'subscription',
-          prices: { monthly: 10, annually: 100 },
-          features: { seats: 0, support: true, sso: false, domain: '' },
-        },
-      ],
-    });
-
-    assert.deepStrictEqual(find(view.cards, 'premium').features, ['0 Team seats', 'Priority support', 'Custom domain'], 'a number prints (zero included), true/empty print nothing of themselves, false omits the row entirely');
-  });
-
-  test('plan switcher: reopening and re-pricing retire the tooltips they replace', async () => {
-    // Bootstrap keeps one instance per element and never learns the element is
-    // gone: without a dispose pass, every cadence flip leaves a full set of
-    // tooltips bound to nodes already gone from the page.
-    const view = await openSwitcher(paidAccount({}));
-    const opened = view.liveTooltips;
-
-    assert.ok(opened > 0, 'the bullets really do carry tooltips');
-    assert.strictEqual(view.flip('annually').liveTooltips, opened, 'a cadence flip replaces the set, it does not add one');
-    assert.strictEqual(view.flip('monthly').liveTooltips, opened, 'and again');
-  });
-
-  test('plan switcher: a one-plan brand says why nothing is pickable, and has no cadence to toggle', async () => {
-    // A brand selling a single plan at a single cadence renders one locked card.
-    // Alone, that is a mystery: the sentence is the explanation, and a toggle
-    // with one side is not a toggle.
-    const view = await openSwitcher(paidAccount({}), SINGLE_PLAN_CONFIG);
-
-    assert.strictEqual(view.cards.length, 1, 'The one plan the brand sells still renders');
-    assert.strictEqual(view.cards[0].disabled, true, 'It is the current plan, so it is not selectable');
-    assert.match(view.html, /no other plans to switch to/i, 'The list carries the sentence that explains the dead end');
-    assert.strictEqual(view.cadence.present, false, 'One cadence on sale: no toggle');
-    assert.strictEqual(view.cadenceHidden, true, 'and the empty container is hidden, so it holds no gap either');
-  });
-
-  test('plan switcher: every card is named and described, the locked one included', async () => {
-    // Accessibility floor: the radio's name comes from its own label (the current
-    // plan's included), and the feature bullets, outside the label because a list
-    // is not phrasing content, are wired with aria-describedby.
-    const view = await openSwitcher(paidAccount({}));
-
-    for (const card of view.cards) {
-      assert.strictEqual(card.labelFor, card.inputId, `${card.productId}: the label must name its own radio`);
-      assert.strictEqual(card.describedBy, card.featuresListId, `${card.productId}: the radio must point at its feature list`);
-      assert.ok(card.features.length > 0, `${card.productId}: the description has content`);
-    }
-
-    const current = find(view.cards, 'premium');
-    assert.strictEqual(current.disabled, true, 'The named-and-described rule covers the locked current plan too');
-    assert.strictEqual(current.badged, true, 'The current plan is marked with TEXT, never colour alone');
-
-    // The toggle is a labelled group of real radios, each named by its own label.
-    assert.strictEqual(view.cadence.groupLabel, 'Billing cadence', 'The cadence control names itself');
-    for (const segment of view.cadence.segments) {
-      assert.strictEqual(segment.labelFor, segment.inputId, `${segment.frequency}: the segment's label names its own radio`);
-    }
-  });
-
-  test('plan switcher: the cadence toggle is the pricing page\'s GLIDING control, adopted the moment it is rendered', async () => {
-    // The gliding thumb is the shared motion engine, driven by
-    // `data-omega-segmented`. Its MutationObserver finds an injected node only
-    // eventually, and the modal renders and opens in the same tick, so the
-    // section hands the engine the container.
-    const view = await openSwitcher(paidAccount({}));
-
-    assert.match(view.cadenceHtml, /data-omega-segmented/, 'the toggle declares itself to the motion engine');
-    assert.strictEqual(view.segmentedScans.length, 1, 'and the section asks the engine to adopt it, once per render');
-    assert.match(view.segmentedScans[0], /omega-billing-toggle/, 'the node handed over is the freshly rendered toggle');
-
-    // A brand with one cadence renders no toggle at all, and asks for nothing.
-    const single = await openSwitcher(paidAccount({}), SINGLE_PLAN_CONFIG);
-    assert.strictEqual(single.segmentedScans.length, 0, 'no toggle, no adoption');
-  });
-
-  test('plan switcher: a pricing-page link opens the modal on the plan it named, armed to confirm', async () => {
-    // The pricing page's "Switch to this plan" button lands a subscriber here,
-    // never in CHECKOUT (a second purchase for a move that is a proration): this
-    // modal, on that plan, at that cadence, one Confirm away.
-    const view = await openSwitcher(paidAccount({}), PAYMENT_CONFIG, { search: '?product=pro&frequency=annually' });
-
-    assert.strictEqual(view.modalsShown, 1, 'the modal opens on arrival: no hunting for the Change button');
-    assert.strictEqual(view.cadencePicked, 'annually', 'the toggle is set to the cadence the link asked for, not the account\'s own');
-    assert.strictEqual(find(view.cards, 'pro').price, '$250.00 / year', 'so every card is priced at that cadence');
-    assert.deepStrictEqual(view.selection, { productId: 'pro', frequency: 'annually' }, 'and the plan the link named is picked, by the same mechanism a card click uses');
-    assert.strictEqual(view.confirmDisabled, false, 'so Confirm is armed the moment the modal appears');
-  });
-
-  test('plan switcher: the plan-switch params are consumed once: a refresh reopens nothing', async () => {
-    // Params that survive the visit reopen the modal on every refresh and on
-    // every back, over a plan the user may have just declined.
-    const view = await openSwitcher(paidAccount({}), PAYMENT_CONFIG, { search: '?product=pro&frequency=annually' });
-
-    assert.strictEqual(view.url, '/dashboard/account#billing', 'the request is struck from the URL, the billing tab is not');
-    assert.strictEqual(window.replaced, '/dashboard/account#billing', 'and it went through history.replaceState: no second navigation');
-
-    // Anything else in the query belongs to somebody else and stays put.
-    const shared = await openSwitcher(paidAccount({}), PAYMENT_CONFIG, { search: '?ref=email&product=pro&frequency=annually' });
-    assert.strictEqual(shared.url, '/dashboard/account?ref=email#billing', 'only the two params it consumed are removed');
-  });
-
-  test('plan switcher: no params, no modal: the billing page opens as itself', async () => {
-    const view = await openSwitcher(paidAccount({}), PAYMENT_CONFIG, { search: '' });
-
-    assert.strictEqual(view.modalsShown, 0, 'a plain visit to the billing tab opens no modal');
-    assert.strictEqual(view.html, '', 'and renders no picker behind it');
-    assert.strictEqual(view.url, '/dashboard/account#billing', 'the URL is left alone');
-  });
-
-  test('plan switcher: a cancelling account lands on the billing tab plainly', async () => {
-    // Change is hidden while a cancellation is scheduled (the backend refuses the
-    // switch outright, `cancellation-pending`), so a link that opened the modal
-    // anyway would offer a move that cannot happen. Undo cancellation is the
-    // button that state owns.
-    const cancelling = paidAccount({ cancellation: { pending: true, date: { timestampUNIX: HOUR_FROM_NOW } } });
-    const view = await openSwitcher(cancelling, PAYMENT_CONFIG, { search: '?product=pro&frequency=annually' });
-
-    assert.strictEqual(view.modalsShown, 0, 'the modal stays shut in the one state that cannot switch');
-    assert.strictEqual(view.url, '/dashboard/account#billing', 'and the request is still consumed, so a refresh changes nothing');
-  });
-
   test('plan switcher: the current card reads DISABLED: a muted well, never the accent highlight', () => {
     // The accent says SELECTED, which is the one thing the plan in force is not:
     // it is the single card a click cannot reach. So it paints the neutral
@@ -892,5 +267,253 @@ describe('billing-plan-switcher', () => {
         assert.deepStrictEqual(rulesFor(compile(pageSheet), '.omega-billing-toggle').map((rule) => rule.selector), [], `${theme}: no toggle rule may be page-scoped: the account page never loads that sheet`);
       }
     }
+  });
+
+  test('plan switcher: one card per plan, priced at the cadence the toggle is on', async () => {
+    const { view, flip } = await openSwitcher(paidAccount());
+
+    assert.deepStrictEqual(view.cards.map((card) => card.productId), ['premium', 'pro'], 'One card per subscription plan: the one-time product and basic are not switch targets');
+    assert.strictEqual(find(view, 'premium').price, '$10.00 / month', 'The card is priced at the toggled cadence');
+    assert.strictEqual(find(view, 'pro').price, '$25.00 / month');
+
+    // Flipping the toggle re-prices every card in place: one card per plan,
+    // never a row per plan and cadence.
+    const annual = await flip('annually');
+
+    assert.deepStrictEqual(annual.cards.map((card) => card.productId), ['premium', 'pro'], 'Still one card per plan');
+    assert.strictEqual(find(annual, 'premium').price, '$100.00 / year', 'Premium re-prices to its annual price');
+    assert.strictEqual(find(annual, 'pro').price, '$250.00 / year', 'Pro re-prices to its annual price');
+    assert.strictEqual(find(annual, 'premium').frequency, 'annually', 'The card submits the toggled cadence');
+    assert.strictEqual(annual.confirmDisabled, true, 'Re-pricing clears the pick, so there is nothing to confirm');
+  });
+
+  test('plan switcher: the toggle opens on the account\'s own cadence and tags the real annual saving', async () => {
+    const { cadence: monthly } = (await openSwitcher(paidAccount())).view;
+
+    assert.strictEqual(monthly.hidden, false, 'A brand selling both cadences gets the toggle');
+    assert.deepStrictEqual(monthly.segments.map((segment) => segment.frequency), ['monthly', 'annually'], 'Monthly then Annually, the cadences the catalog actually sells');
+    assert.deepStrictEqual(monthly.segments.map((segment) => segment.checked), [true, false], 'A monthly subscriber opens on Monthly');
+
+    // $100/yr against 12 x $10 is a real 17%: computed from the catalog, never
+    // a decorative number.
+    assert.strictEqual(monthly.segments[1].label, 'Annually Save 17%', 'The annual segment carries the saving it really offers');
+
+    // Annual pricing that does not beat twelve months of monthly earns no tag.
+    const { cadence: annual } = (await openSwitcher(paidAccount({ payment: { frequency: 'annually', price: 100 } }), {
+      currency: 'USD',
+      products: [{ id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10, annually: 120 } }],
+    })).view;
+    assert.deepStrictEqual(annual.segments.map((segment) => segment.checked), [false, true], 'An annual subscriber opens on Annually');
+    assert.strictEqual(annual.segments[1].label, 'Annually', 'No real saving, no Save tag');
+  });
+
+  test('plan switcher: the current plan is greyed out and locked at its own cadence, selectable at the other', async () => {
+    const { view, flip } = await openSwitcher(paidAccount());
+
+    const current = find(view, 'premium');
+    assert.strictEqual(current.disabled, true, 'The plan the account is on must not be selectable');
+    assert.strictEqual(current.badge, 'Current plan', 'The current plan is marked with TEXT, never colour alone');
+    assert.strictEqual(current.greyed, true, 'and carries the modifier that greys it out, not just another row');
+    assert.strictEqual(find(view, 'pro').disabled, false, 'Another product stays selectable');
+
+    // Cadence switching is a supported move: the guard keys on product AND
+    // frequency, exactly like the backend's.
+    const annual = await flip('annually');
+    assert.strictEqual(find(annual, 'premium').disabled, false, 'The same product at another cadence stays selectable');
+    assert.strictEqual(find(annual, 'premium').badge, null, 'and is not the plan in force');
+  });
+
+  test('plan switcher: an unrecorded frequency locks the current product at BOTH cadences', async () => {
+    // A subscription whose `payment.frequency` was never recorded must not slip
+    // past an exact-pair filter into a Studio to Studio offer: with nothing to
+    // match on, the product id alone decides.
+    const { view, flip } = await openSwitcher(paidAccount({ payment: { price: 10, provider: 'test' } }));
+
+    assert.strictEqual(view.cadence.segments[0].checked, true, 'With no cadence on record the toggle opens on Monthly');
+    assert.strictEqual(find(view, 'premium').disabled, true, 'No recorded frequency: the monthly card is conservative');
+    assert.strictEqual(find(view, 'premium').badge, 'Current plan', 'and reads as the current plan');
+    assert.strictEqual(find(view, 'pro').disabled, false, 'Another product is unaffected');
+
+    const annual = await flip('annually');
+    assert.strictEqual(find(annual, 'premium').disabled, true, 'No recorded frequency: the annual card is conservative too');
+    assert.strictEqual(find(annual, 'premium').badge, 'Current plan', 'Both cadences of the current product read as the current plan');
+    assert.strictEqual(find(annual, 'pro').disabled, false, 'Another product is unaffected at either cadence');
+  });
+
+  test('plan switcher: features render the pricing page\'s way: green check, catalog value, hover explanation', async () => {
+    const { view } = await openSwitcher(paidAccount());
+    const premium = find(view, 'premium');
+
+    // The catalog is the only home of this copy: values resolve from the feature
+    // itself or the product's limits, -1 renders as unlimited, and the list stops
+    // at four bullets even though Premium declares five.
+    assert.deepStrictEqual(premium.features, ['1,000 API requests', '3 Team seats', 'Priority support', 'Unlimited History'], 'Premium shows its first four features, values resolved');
+    assert.strictEqual(premium.checks, premium.features.length, 'Every bullet carries the pricing card\'s green check');
+
+    // The pricing page's mechanism, not a second one: the feature NAME is the
+    // dotted-underlined hover target and the definition is its tooltip title.
+    const hover = { name: 'API requests', title: 'Calls you can make to the API each month.', classes: 'text-decoration-underline text-decoration-dotted cursor-help' };
+    assert.deepStrictEqual(premium.hovers, [hover], 'The feature with a definition is hoverable; the ones without stay plain text');
+
+    // Hover text is hover text: a screen reader gets it in words too.
+    assert.strictEqual(premium.spoken.length, 1, 'one explanation is programmatically associated, not hover-only');
+    assert.match(premium.spoken[0], /Calls you can make to the API each month\.$/);
+
+    // A definition authored on ONE product's copy of a feature explains every
+    // other copy, exactly as the pricing composer backfills them.
+    const pro = find(view, 'pro');
+    assert.deepStrictEqual(pro.features, ['Unlimited API requests'], 'Pro reads its unlimited request limit off the catalog');
+    assert.deepStrictEqual(pro.hovers, [hover],'Pro\'s copy of the feature inherits the definition authored on Premium');
+  });
+
+  test('plan switcher: the whole card picks it, minus the parts that own their own clicks', async () => {
+    // The card head is a thin strip; the feature list and the padding around it
+    // are most of the card, and must pick it too (worst on touch, where the head
+    // is the hardest part to hit).
+    const { clickCard, flip } = await openSwitcher(paidAccount());
+
+    // A feature's hover explanation belongs to the tooltip: a click there is
+    // someone reading, not choosing.
+    const read = await clickCard('pro', 'tooltip');
+    assert.strictEqual(read.selection, null, 'Clicking a feature explanation must not pick the card');
+    assert.strictEqual(read.confirmDisabled, true, 'and must not arm Confirm');
+
+    // The label is the browser's own job; picking it up again would fire a
+    // second change event for one click.
+    const labelled = await clickCard('pro', 'head');
+    assert.deepStrictEqual(labelled.selection, { productId: 'pro', frequency: 'monthly' }, 'The label click picks the card');
+    assert.strictEqual(labelled.changes, 1, 'and stays the browser\'s: one click, one change');
+
+    const annual = await flip('annually');
+    assert.strictEqual(annual.selection, null, 'a re-priced list has no pick');
+
+    const picked = await clickCard('pro', 'features');
+    assert.deepStrictEqual(picked.selection, { productId: 'pro', frequency: 'annually' }, 'Clicking the feature list picks the card');
+    assert.strictEqual(picked.changes, 2, 'announced once, exactly as the radio would');
+    assert.strictEqual(picked.confirmDisabled, false, 'and arms Confirm');
+
+    const padded = await clickCard('premium', 'padding');
+    assert.deepStrictEqual(padded.selection, { productId: 'premium', frequency: 'annually' }, 'and so does the padding around it');
+  });
+
+  test('plan switcher: the locked current plan cannot steal the pick', async () => {
+    const { clickCard } = await openSwitcher(paidAccount());
+
+    await clickCard('pro', 'features');
+
+    assert.deepStrictEqual((await clickCard('premium', 'features')).selection, { productId: 'pro', frequency: 'monthly' }, 'the plan in force is locked: its card is not a target either');
+  });
+
+  test('plan switcher: a feature value only prints when it says something', async () => {
+    // `true` means "included", which the check already says, and `''` says
+    // nothing either, so neither prints itself ("false Priority support").
+    // `false` is not a promise at all: the tier omits the row.
+    const { view } = await openSwitcher(paidAccount(), {
+      currency: 'USD',
+      products: [
+        { id: 'basic', name: 'Basic', type: 'subscription', prices: {} },
+        {
+          id: 'premium',
+          name: 'Premium',
+          type: 'subscription',
+          prices: { monthly: 10, annually: 100 },
+          features: { seats: 0, support: true, sso: false, domain: '' },
+        },
+      ],
+    });
+
+    assert.deepStrictEqual(find(view, 'premium').features, ['0 Team seats', 'Priority support', 'Custom domain'], 'a number prints (zero included), true/empty print nothing of themselves, false omits the row entirely');
+  });
+
+  test('plan switcher: re-pricing retires the tooltips it replaces', async () => {
+    // Bootstrap keeps one instance per element and never learns the element is
+    // gone: without a dispose pass, every cadence flip leaves a full set of
+    // tooltips bound to nodes already gone from the page.
+    const { view, flip } = await openSwitcher(paidAccount());
+    assert.ok(view.tooltips > 0, 'the bullets really do carry tooltips');
+
+    for (const cadence of ['annually', 'monthly']) {
+      const { tooltips, stale } = await flip(cadence);
+
+      assert.strictEqual(tooltips, view.tooltips, `${cadence}: the fresh bullets carry theirs`);
+      assert.strictEqual(stale, 0, `${cadence}: and none of the replaced ones is left alive`);
+    }
+  });
+
+  test('plan switcher: a one-plan brand says why nothing is pickable, and has no cadence to toggle', async () => {
+    // A brand selling a single plan at a single cadence renders one locked card.
+    // Alone, that is a mystery: the sentence is the explanation, and a toggle
+    // with one side is not a toggle.
+    const { view } = await openSwitcher(paidAccount(), SINGLE_PLAN_CONFIG);
+
+    assert.strictEqual(view.cards.length, 1, 'The one plan the brand sells still renders');
+    assert.strictEqual(view.cards[0].disabled, true, 'It is the current plan, so it is not selectable');
+    assert.match(view.text, /no other plans to switch to/i, 'The list carries the sentence that explains the dead end');
+    assert.deepStrictEqual(view.cadence, { hidden: true, label: null, thumbs: 0, segments: [] }, 'One cadence on sale: no toggle, and the empty container is hidden, so it holds no gap either');
+  });
+
+  test('plan switcher: every card is named and described, the locked one included, and the toggle names itself', async () => {
+    // Accessibility floor: the radio's name comes from its own label (the current
+    // plan's included), and the feature bullets, outside the label because a list
+    // is not phrasing content, are wired with aria-describedby.
+    const { view } = await openSwitcher(paidAccount());
+
+    assert.deepStrictEqual(view.cards.map(({ productId, disabled }) => ({ productId, disabled })), [{ productId: 'premium', disabled: true }, { productId: 'pro', disabled: false }]);
+    for (const card of view.cards) {
+      assert.strictEqual(card.named, true, `${card.productId}: the label must name its own radio`);
+      assert.strictEqual(card.described, true, `${card.productId}: the radio must point at its feature list`);
+      assert.ok(card.features.length > 0, `${card.productId}: the description has content`);
+    }
+
+    // The toggle is a labelled group of real radios, each named by its own label.
+    assert.strictEqual(view.cadence.label, 'Billing cadence', 'The cadence control names itself');
+    assert.deepStrictEqual(view.cadence.segments.map(({ label }) => label.split(' ')[0]), ['Monthly', 'Annually'], 'each segment\'s label names its own radio');
+
+    // The gliding thumb is the pricing page's own control: the motion engine adopts
+    // the toggle the modal has just rendered, and gives it exactly one.
+    assert.strictEqual(view.cadence.thumbs, 1, 'the toggle glides like the pricing page\'s');
+  });
+
+  test('plan switcher: a pricing-page link opens the modal on the plan it named, armed to confirm', async () => {
+    // The pricing page's "Switch to this plan" button lands a subscriber here,
+    // never in CHECKOUT (a second purchase for a move that is a proration): this
+    // modal, on that plan, at that cadence, one Confirm away.
+    const page = await switcherPage(paidAccount(), PAYMENT_CONFIG, { search: FROM_PRICING });
+    const view = await page.show();
+
+    assert.strictEqual(view.open, true, 'the modal opens on arrival: no hunting for the Change button');
+    assert.deepStrictEqual(view.cadence.segments.filter(({ checked }) => checked).map(({ frequency }) => frequency), ['annually'], 'the toggle is set to the cadence the link asked for, not the account\'s own');
+    assert.strictEqual(find(view, 'pro').price, '$250.00 / year', 'so every card is priced at that cadence');
+    assert.deepStrictEqual(view.selection, { productId: 'pro', frequency: 'annually' }, 'and the plan the link named is picked, by the same mechanism a card click uses');
+    assert.strictEqual(view.confirmDisabled, false, 'so Confirm is armed the moment the modal appears');
+  });
+
+  test('plan switcher: the plan-switch params are consumed once, and a plain visit opens no modal', async () => {
+    const plain = await (await switcherPage(paidAccount())).show();
+
+    assert.strictEqual(plain.open, false, 'a plain visit to the billing tab opens no modal');
+    assert.deepStrictEqual(plain.cards, [], 'and renders no picker behind it');
+    assert.strictEqual(plain.url, '/dashboard/account#billing', 'the URL is left alone');
+
+    // Params that survive the visit reopen the modal on every refresh and on every
+    // back, over a plan the user may have just declined. Anything else in the query
+    // belongs to somebody else and stays put.
+    const shared = await (await switcherPage(paidAccount(), PAYMENT_CONFIG, { search: `${FROM_PRICING}&ref=email` })).show();
+
+    assert.strictEqual(shared.open, true);
+    assert.strictEqual(shared.url, '/dashboard/account?ref=email#billing', 'only the two params it consumed are struck from the URL');
+    assert.strictEqual(shared.entries, plain.entries, 'in place: no second entry to go back through');
+  });
+
+  test('plan switcher: a cancelling account lands on the billing tab plainly', async () => {
+    // Change is hidden while a cancellation is scheduled (the backend refuses the
+    // switch outright, `cancellation-pending`), so a link that opened the modal
+    // anyway would offer a move that cannot happen. Undo cancellation is the
+    // button that state owns.
+    const cancelling = paidAccount({ cancellation: { pending: true, date: { timestampUNIX: MONTH_FROM_NOW } } });
+    const view = await (await switcherPage(cancelling, PAYMENT_CONFIG, { search: FROM_PRICING })).show();
+
+    assert.strictEqual(view.open, false, 'the modal stays shut in the one state that cannot switch');
+    assert.strictEqual(view.url, '/dashboard/account#billing', 'and the request is still consumed, so a refresh changes nothing');
   });
 });

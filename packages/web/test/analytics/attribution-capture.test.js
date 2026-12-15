@@ -5,91 +5,48 @@
  * `affiliate` keeps its own top-level slot, and a legacy `{ utm }` blob migrates
  * into this shape once, idempotently.
  *
- * The harness drives the REAL file through esbuild with a minimal
- * window/document. Storage is NOT stubbed: the client's real Storage module runs
- * against a Map-backed `window.localStorage`.
+ * Each case is one browser visiting real addresses, so what one visit stored is
+ * what the next one finds.
  */
 const assert = require('node:assert/strict');
-const { describe, test, loadModule } = require('@omega.js/web/test');
-const { setImmediate } = require('node:timers/promises');
+const { describe, test, casePage } = require('@omega.js/web/test');
 const path = require('node:path');
 const { CORE_DIR } = require('../lib/web-target.js');
 
 const CAPTURE_ENTRY = path.join(CORE_DIR, 'js', 'core', 'query-strings.js');
-const STORAGE_ENTRY = require.resolve('@omega.js/client/modules/storage.js');
 
 // The key @omega.js/client's Storage writes its whole blob under.
 const STORAGE_KEY = '_manager';
 
-// The client's Storage, loaded once: every browser below builds on the one class.
-let storageLoading = null;
-
-/** The minimum of localStorage the real Storage module touches. */
-function makeLocalStorage() {
-  const data = new Map();
-
-  return {
-    data,
-    getItem: (key) => (data.has(key) ? data.get(key) : null),
-    setItem: (key, value) => { data.set(key, String(value)); },
-    removeItem: (key) => { data.delete(key); },
-  };
-}
+// The site's pages the visits land on.
+const SITE = Object.fromEntries(['/', '/pricing', '/blog', '/docs'].map((pathname) => [`GET ${pathname}`, { body: '' }]));
 
 /**
- * A browser that keeps its localStorage across visits — the whole point of the
+ * A browser that keeps its localStorage across visits: the whole point of the
  * touch model is what survives from one page load to the next.
  */
 async function makeBrowser(seedAttribution) {
-  const localStorage = makeLocalStorage();
+  // A page of the site's origin that captures nothing, where the seed is stored.
+  const { load, call, page } = await casePage({ url: 'https://brand.test/blank', routes: SITE });
 
   if (seedAttribution) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ attribution: seedAttribution }));
+    await call((loaded, key, attribution) => { localStorage.setItem(key, JSON.stringify({ attribution })); }, STORAGE_KEY, seedAttribution);
   }
 
-  storageLoading ||= loadModule(STORAGE_ENTRY);
-  const Storage = (await storageLoading).default;
+  /** Load one page; returns the attribution blob as persisted afterwards, read off localStorage and not the module. */
+  async function visit({ url, referrer }) {
+    await page.goto(url, { referer: referrer });
+    await load({ capture: CAPTURE_ENTRY });
 
-  // Storage reads window.localStorage on every call, so the global has to exist
-  // before it is constructed AND on every visit below.
-  globalThis.window = { localStorage };
-  const storage = new Storage();
-
-  /** Load one page; returns the attribution blob as persisted afterwards. */
-  async function visit({ url, referrer = '' }) {
-    const parsed = new URL(url);
-
-    globalThis.window = {
-      localStorage,
-      location: {
-        href: url,
-        search: parsed.search,
-        pathname: parsed.pathname,
-        origin: parsed.origin,
-      },
-    };
-
-    globalThis.document = { referrer };
-
-    const omega = {
-      dom: { ready: () => Promise.resolve() },
-      storage: storage,
-    };
-
-    (await loadModule(CAPTURE_ENTRY, { omega })).default({ omega });
-
-    // The module runs behind dom().ready() — let the microtask land.
-    await setImmediate();
-
-    return read();
+    return call(async ({ capture, omega }, key) => {
+      capture.default({ omega });
+      // The module runs behind the same promise, asked for first.
+      await omega.dom.ready();
+      return JSON.parse(localStorage.getItem(key) || '{}').attribution;
+    }, STORAGE_KEY);
   }
 
-  /** The raw persisted attribution — read through localStorage, not the module. */
-  function read() {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}').attribution;
-  }
-
-  return { visit, read };
+  return { visit };
 }
 
 describe('attribution-capture', () => {

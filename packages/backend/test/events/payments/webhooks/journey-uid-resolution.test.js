@@ -2,14 +2,9 @@
  * Test: Payment Journey - UID Resolution Fallback
  * Simulates: paid active subscription → webhook with uid OMITTED from metadata
  *
- * Verifies Fix 1: when a webhook event doesn't carry uid in metadata (like PayPal's
- * PAYMENT.SALE events), the pipeline resolves uid from the fetched resource using
- * library.getUid() and persists it on the webhook doc.
- *
- * Flow:
- * 1. Set up paid subscription via test intent (establishes payments-orders doc with resourceId)
- * 2. Send customer.subscription.updated webhook WITHOUT uid in metadata
- * 3. Verify: webhook completes (not fails), uid resolved, subscription updated
+ * When a webhook event carries no uid in its metadata (like PayPal's PAYMENT.SALE
+ * events), the pipeline resolves it from the fetched resource with library.getUid()
+ * and persists it on the webhook doc.
  *
  * Product-agnostic: resolves the first paid product from config.payment.products
  */

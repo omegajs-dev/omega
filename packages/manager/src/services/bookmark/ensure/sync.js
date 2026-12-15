@@ -1,15 +1,11 @@
 /**
- * Sync the brand's bookmarks to the OMEGA Companion extension.
+ * Sync the brand's bookmarks to the OMEGA Companion extension: start the
+ * WebSocket server the extension connects to, send one OMEGA_BOOKMARK_SYNC
+ * message, and wait for its ack.
  *
- * Starts the WebSocket server the extension auto-connects to (it retries
- * every 5s), sends one OMEGA_BOOKMARK_SYNC message, and waits for the
- * extension's ack. Interactive sessions only — a headless run has no
- * Chrome to talk to, so it skips instead of burning the connect wait.
- * Dry runs print the link groups that would sync without opening the
- * server (and without the gcloud function-log lookup — no live reads).
- *
- * Link sources are config + state; groups with unmet inputs are simply
- * absent (a brand without analytics IDs gets no Analytics folder).
+ * A headless run has no Chrome to talk to, so it skips instead of burning the
+ * connect wait. A dry run prints the link groups and makes no live read. A group
+ * with unmet inputs is simply absent.
  */
 const { execFileSync } = require('node:child_process');
 const chalk = require('chalk').default;
@@ -25,12 +21,12 @@ const CONNECT_TIMEOUT = 10000;
  * links). Shells out to gcloud; any failure (no gcloud, no auth, no
  * project) is just "no function links".
  */
-function getDeployedFunctions(projectId) {
+function getDeployedFunctions(projectId, { env = process.env } = {}) {
   try {
     const output = execFileSync(
       'gcloud',
       ['functions', 'list', `--project=${projectId}`, '--format=value(name)'],
-      { encoding: 'utf-8', stdio: ['pipe', 'pipe', 'ignore'] },
+      { encoding: 'utf-8', stdio: ['pipe', 'pipe', 'ignore'], env },
     );
     return output.trim().split('\n').filter(Boolean);
   } catch {
@@ -153,6 +149,7 @@ function generateLinks(brandConfig, targets = [], extras = {}) {
 
 module.exports = async function ensureSync(context) {
   const { brandConfig, targets, options = {} } = context;
+  const { env = process.env } = options;
 
   const brandId = brandConfig.brand.id;
   const brandName = brandConfig.brand.name || brandId;
@@ -165,14 +162,14 @@ module.exports = async function ensureSync(context) {
     return { output: { sync: { planned: Object.keys(links) } } };
   }
 
-  if (!isInteractive()) {
+  if (!isInteractive({ env })) {
     console.log(chalk.dim('      ⊘ Interactive sessions only — the sync needs a running Chrome with the Omega extension connected'));
     return { output: { sync: { reason: 'non-interactive' } } };
   }
 
   const firebaseProjectId = brandConfig.cloud?.config?.projectId;
   const links = generateLinks(brandConfig, targets, {
-    deployedFunctions: firebaseProjectId ? getDeployedFunctions(firebaseProjectId) : [],
+    deployedFunctions: firebaseProjectId ? getDeployedFunctions(firebaseProjectId, { env }) : [],
   });
 
   const message = {
@@ -181,8 +178,8 @@ module.exports = async function ensureSync(context) {
     links,
   };
 
-  const port = resolveExtensionPort();
-  const connectTimeout = Number(process.env.OMEGA_EXTENSION_TIMEOUT) || CONNECT_TIMEOUT;
+  const port = resolveExtensionPort({ env });
+  const connectTimeout = Number(env.OMEGA_EXTENSION_TIMEOUT) || CONNECT_TIMEOUT;
 
   return new Promise((resolve) => {
     // Loopback only — the extension connects from this machine; binding all

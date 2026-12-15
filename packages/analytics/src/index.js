@@ -1,25 +1,13 @@
 /**
- * @omega.js/analytics — the ONE analytics consumption surface.
+ * @omega.js/analytics: the ONE analytics consumption surface. Client and backend code
+ * alike call `analytics.event('<canonical>', params)`; the host injects the transport.
  *
- * Client code and backend code alike call `analytics.event('<canonical>', params)`
- * ([#328](https://github.com/Omega-JS-Stack/omega/issues/328) §Architecture).
- * What differs underneath — page globals on a browser, the Measurement
- * Protocol and the conversion APIs on a server — is the TRANSPORT, injected by
- * the host and invisible to callers.
+ * One fire walks consent, then the catalog's adapter, then the transport, per provider.
+ * A missing page global is a silent no-op, never a throw at a visitor.
  *
- * One fire walks three steps per provider:
- *   1. consent — a blocked category's providers never even resolve
- *   2. adapter — the catalog mapping, or null when the provider has none
- *   3. transport — the host's seam; a missing global is a silent no-op (#306)
- *
- * In development the whole walk prints as ONE line per fire, which is the job
- * `setupTrackingInterceptors()` did in web core's `libs/dev.js` (they retired
- * with the rewire).
- *
- * Environment is INJECTED, never sniffed — the same seam the rest of the
- * ecosystem uses (`@omega.js/client`'s `config.environment === 'development'`).
- * The default is 'production': an unconfigured runtime must never throw an
- * event-name error at a visitor.
+ * Environment is INJECTED, never sniffed, and defaults to 'production': an unconfigured
+ * runtime must never throw an event-name error at a visitor.
+ * The contract: docs/shared/analytics.md.
  */
 
 const { CATALOG, entryFor } = require('./catalog.js');
@@ -117,20 +105,15 @@ function fire(adapter, canonicalName, params, { eventId, providers }) {
 }
 
 /**
- * Fire a canonical event across every provider that maps it.
- *
- * An unknown name is a PROGRAMMER error — a typo must not silently cost a
- * conversion — so it throws in development and is logged-and-skipped in
- * production, where throwing would take the customer's action with it.
- *
+ * Fire a canonical event across every provider that maps it. An unknown name throws in
+ * development and is logged and skipped in production, where a throw would take the
+ * customer's action with it.
  * @param {string} canonicalName - A name declared in the catalog.
  * @param {object} [params] - The canonical params for that event.
  * @param {object} [options] - The fire's own options.
- * @param {string} [options.eventId] - The platform dedupe id, for an event whose
- *   other half fires server-side. Both halves MUST name the same string.
- * @param {string[]} [options.providers] - Restrict the fire to these providers.
- *   For a `placement: 'both'` event whose halves do not all deduplicate — this
- *   half names the providers it owns. Absent = every provider the catalog maps.
+ * @param {string} [options.eventId] - The dedupe id; both halves MUST name the same string.
+ * @param {string[]} [options.providers] - Only the providers this half of a `both` event
+ *   owns. Absent = every provider the catalog maps.
  * @returns {{ event: string, results: object[] }} One result per provider.
  */
 function event(canonicalName, params = {}, options = {}) {

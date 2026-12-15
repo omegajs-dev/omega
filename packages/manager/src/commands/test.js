@@ -94,16 +94,17 @@ function declaresLane(entry, framework, lane) {
  * @param {string} brandRoot - The brand root
  * @param {string[]} paths - The suite paths to run, from the brand root
  * @param {string|null} filter - The case filter
+ * @param {object} options - `env`, the whole environment the suites run in
  * @returns {Promise<{success: boolean, code?: number, error?: string}>} runCommand's result shape
  */
-async function runBrandLane(brandRoot, paths, filter) {
+async function runBrandLane(brandRoot, paths, filter, { env }) {
   const code = await runScopes({
     scope: 'brand',
     targetRoot: brandRoot,
     frameworkRoot: brandRoot,
     paths: paths.map((each) => path.join(brandRoot, each)),
     filter,
-    env: { [FANOUT_ENV]: '1' },
+    env: { ...env, [FANOUT_ENV]: '1' },
     pool: POOL,
     log: (line) => logger.log(line),
     error: (line) => logger.error(line),
@@ -118,17 +119,18 @@ async function runBrandLane(brandRoot, paths, filter) {
  *
  * @param {object} run - The planned run
  * @param {string|null} filter - The case filter
+ * @param {object} options - `env`, the environment the script runs in
  * @returns {Promise<{success: boolean, code?: number, error?: string, missed: boolean}>} runCommand's result, and whether the filter matched no case there
  */
-async function runBrandScript(run, filter) {
+async function runBrandScript(run, filter, { env }) {
   const scratch = makeTempDir('omega-brand-script-');
   try {
     const files = { [SUMMARY_ENV]: scratch.path('summary'), ...(filter === null ? {} : { [NO_MATCH_ENV]: scratch.path('no-match') }) };
-    const result = await runCommand(run.command, run.args, run.entry.path, { [FANOUT_ENV]: '1', ...files });
+    const result = await runCommand(run.command, run.args, run.entry.path, { [FANOUT_ENV]: '1', ...files }, { env });
     const written = (name) => (fs.existsSync(files[name]) ? fs.readFileSync(files[name], 'utf8') : '');
     // A root run that handed this process files of its own still hears what the script wrote.
     for (const name of Object.keys(files)) {
-      if (process.env[name] && written(name) !== '') fs.appendFileSync(process.env[name], written(name));
+      if (env[name] && written(name) !== '') fs.appendFileSync(env[name], written(name));
     }
     const counts = written(SUMMARY_ENV).split('\n').filter(Boolean).map((line) => JSON.parse(line));
     const matched = counts.some(({ passed, failed }) => passed + failed > 0);
@@ -183,7 +185,8 @@ function readArgs(options) {
   throw error;
 }
 
-module.exports = async (options) => {
+// `env` comes off first: the reader below refuses every name it does not know as a typed flag
+module.exports = async ({ env = process.env, ...options }) => {
   assertPickerFlags(options);
   const { targets: tokens, scope, paths, filter } = readArgs(options);
 
@@ -196,7 +199,7 @@ module.exports = async (options) => {
   // Tee the whole fan-out to <brandRoot>/logs/test.log: which target
   // ran which scope, and the aggregate verdict (each target's own suite output
   // stays in targets/<target>/logs/test.log).
-  attachLogFile(path.join(brandRoot, 'logs', 'test.log'));
+  attachLogFile(path.join(brandRoot, 'logs', 'test.log'), { env });
 
   const lane = options.lane ? String(options.lane) : null;
   const flags = buildForwardedFlags(options);
@@ -359,9 +362,9 @@ module.exports = async (options) => {
     // This target is being ASKED, not chosen: the signal lets its CLI answer a
     // filter that matched none of its cases with a code of its own.
     let result;
-    if (run.suites) result = await runBrandLane(brandRoot, run.suites, filter);
-    else if (run.brandScript) result = await runBrandScript(run, filter);
-    else result = await runCommand(run.command, run.args, run.entry.path, { [FANOUT_ENV]: '1' });
+    if (run.suites) result = await runBrandLane(brandRoot, run.suites, filter, { env });
+    else if (run.brandScript) result = await runBrandScript(run, filter, { env });
+    else result = await runCommand(run.command, run.args, run.entry.path, { [FANOUT_ENV]: '1' }, { env });
 
     if (STOP_CODES.includes(result.code)) return result.code;
 

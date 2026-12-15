@@ -23,7 +23,15 @@ read step is cached to `.omega/cache/cloudflare/{op}.json` as a debugging aid.
 | `rules-security` | Custom firewall rules in `http_request_firewall_custom`. |
 | `speed-scheduled-tests` | The homepage's Speed Test schedule (a create-or-replace POST on the custom Speed API endpoint). |
 | `web-analytics` | Cloudflare Web Analytics, the beacon Cloudflare injects at the edge. It is ACCOUNT-level: the operation lists the account's RUM sites, finds the one for this zone, and makes its `enabled` match `webAnalytics.enabled` (a missing site is created with automatic install only when the key is `true`). A 403 (a token without "Account Settings Write") returns **warned** naming that permission, and the walk goes on; any other error, on the list or a write, fails the walk. |
-| `workers` | Worker scripts + routes from `edge.providers.cloudflare.workers`: `script` names a file in the brand's `workers/` folder, else the company tree's `workers/`, else the service's own `workers/` dir (a name in none fails the walk, naming where it looked); `env` becomes `plain_text` bindings beside the one every worker gets, `FUNCTIONS_REGION` (config's Cloud Functions region), and `secrets[]` names brand `.env` keys sent as `secret_text` bindings (a key with no value fails the walk before any request; values are never logged). A key named here is a brand-root custom `.env` key, and the env delivery sends every custom key to every target's deploy ([config.md's custom-key rule](../shared/config.md#the-env-schema-srcenv-schemajs--581)): the worker's secret also lands in the web and backend deploy secrets, which never read it. Nothing filters it today. `route` supports `{ domain }` templating. Every run re-uploads each worker and the upload replaces its bindings, so a secret set outside omega is dropped unless `secrets[]` names it. Unconfigured workers and routes are removed. |
+| `workers` | Worker scripts + routes from `edge.providers.cloudflare.workers`: `script` names a file in the brand's `workers/` folder, else the company tree's `workers/`, else the service's own `workers/` dir (a name in none fails the walk, naming where it looked); `env` becomes `plain_text` bindings beside the one every worker gets, `FUNCTIONS_REGION` (config's Cloud Functions region), and `secrets[]` names brand `.env` keys sent as `secret_text` bindings (a key with no value fails the walk before any request; values are never logged). A key named here is a brand-root custom `.env` key, and the env delivery sends every custom key to every target's deploy ([config.md's custom-key rule](../shared/config.md#the-env-schema-srcenv-schemajs--581)): the worker's secret also lands in the web and backend deploy secrets, which never read it. Nothing filters it today. `route` supports `{ domain }` templating. Every run re-uploads each worker and the upload replaces its bindings, so a secret set outside omega is dropped unless `secrets[]` names it. What it deletes: [The workers step deletes](#the-workers-step-deletes-what-config-does-not-name). |
+
+### The workers step deletes what config does not name
+
+- Once a brand configures one worker, its `workers` list is the whole desired set, and every run deletes the rest.
+- **Workers: across the whole Cloudflare ACCOUNT**, not only this brand's zone. On an account that several brands or other projects share, their workers are deleted too.
+- **Worker routes: in this brand's zone only.**
+- A brand with no workers configured deletes nothing: the step stops before it reads anything.
+- `omega manage --dry-run` prints each `remove worker` and `remove route` line and deletes nothing. Run it first on a shared account.
 
 ## Config
 
@@ -31,8 +39,8 @@ Everything sits under `edge.providers.cloudflare`:
 
 - `enabled: false` (or `edge.providers: false`, or `edge: false`): the tri-state opt-out; the whole service skips.
 - `zone` — the resolved zone id, written back by the `zone` operation.
-- `dns` — `spf` (`'strict'`/`'soft'`), `dmarcPolicy`, `spfIncludes`, `dmarcReports.{rua,ruf}`,
-  `bimiLogo`, and `records[]` for custom entries such as verification TXTs. The SendGrid
+- `dns` — `spf` (`'strict'`/`'soft'`), `dmarcPolicy`, `spfIncludes` (default
+  `['_spf.google.com', 'sendgrid.net']`, plus the picked mailbox provider's), `dmarcReports.{rua,ruf}`, `bimiLogo`, and `records[]` for custom entries such as verification TXTs. The SendGrid
   domain-auth values are NOT here — they are read live off SendGrid every run
   ([#692](https://github.com/Omega-JS-Stack/omega/issues/692), below).
 - `settings` — the zone-settings map, keyed by Cloudflare's setting IDs exactly.

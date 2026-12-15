@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('node:assert/strict');
-const { describe, test, steps, writeLinkedTree, verbEnv, startTestVerb, VERB_TIMEOUT } = require('@omega.js/desktop/test');
+const { describe, test, steps, writeLinkedTree, verbEnv, startTestVerb, timedOutOutput, VERB_TIMEOUT, VERB_CASE_TIMEOUT } = require('@omega.js/desktop/test');
 const { runTestVerbUnderOuterTee } = require('../../../dist/vendor/devkit/test/run-verb-under-tee.js');
 
 const PKG = path.join(__dirname, '..', '..', '..');
@@ -34,7 +34,7 @@ function markerTarget() {
 }
 
 describe('verb logs: a target run tees to logs/test.log', () => {
-  test('the runner\'s case line lands in logs/test.log, colored on the terminal and ANSI-free in the file', { timeout: VERB_TIMEOUT }, async () => {
+  test('the runner\'s case line lands in logs/test.log, colored on the terminal and ANSI-free in the file', { timeout: VERB_CASE_TIMEOUT }, async () => {
     const dir = markerTarget();
     // verbEnv drops CI, under which the tee declines; NO_COLOR goes too, since the colour is what the file must strip.
     const verb = startTestVerb(CLI, dir, ['test/build/marker.test.js'], { env: verbEnv({ FORCE_COLOR: '1' }, (key) => key === 'NO_COLOR'), timeout: VERB_TIMEOUT });
@@ -43,7 +43,7 @@ describe('verb logs: a target run tees to logs/test.log', () => {
     const logPath = path.join(dir, 'logs', 'test.log');
     const file = fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8') : null;
 
-    assert.strictEqual(timedOut, false, terminal);
+    assert.strictEqual(timedOut, false, timedOutOutput('omega test', VERB_TIMEOUT, terminal));
     assert.strictEqual(status, 0, terminal);
     assert.notStrictEqual(file, null, `no logs/test.log after the run: ${terminal}`);
     assert.ok(file.split('\n').some((line) => line.trim() === `✓ ${MARKER_CASE}`), `expected the case line in ${JSON.stringify(file)}`);

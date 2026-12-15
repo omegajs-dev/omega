@@ -13,11 +13,9 @@ const { dryRunPlan } = require('../../../lib/run-gates.js');
 const { writeBrandConfig } = require('../../../lib/config-write.js');
 const { resolveConfigValue } = require('../../../lib/config-flow.js');
 
-// Sentry platform slugs per target TYPE, validated server-side against the
-// integration-docs index (Project.is_valid_platform), so only ids that exist
-// there work: Electron's is the top-level 'electron', NOT the frontend-UI
-// alias 'javascript-electron' (400 Invalid platform — cp136b, live find).
-// Unlisted target types are not monitored.
+// Sentry platform slugs per target TYPE, which Sentry validates: Electron's is
+// the top-level 'electron', NOT the UI alias 'javascript-electron' (400 Invalid
+// platform). Unlisted target types are not monitored.
 const TARGET_PLATFORMS = {
   web: 'javascript',
   backend: 'node',
@@ -36,11 +34,9 @@ module.exports = async function ensureProjects(context) {
     ? orgs.find((candidate) => candidate.slug === configured)
     : (orgs.length === 1 ? orgs[0] : null);
 
-  // Ambiguous: the token sees several orgs and config names none. That is a
-  // question, not a warning (#635) — the list IS the answer, so ASK it. Zero
-  // orgs offers no choice, and a configured-but-invisible org is a different
-  // problem, so both keep their warn below. The service already gated on its
-  // token, hence `gate: false`.
+  // Several orgs and none in config is a question, so ASK it. Zero orgs offers no
+  // choice, and a configured but invisible org is a different problem: both keep
+  // their warn below. `gate: false`, since the service already gated on its token.
   if (!org && !configured && orgs.length > 0) {
     const picked = await resolveConfigValue(context, {
       path: 'monitoring.providers.sentry.org',

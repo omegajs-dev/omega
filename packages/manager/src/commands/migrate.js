@@ -1,15 +1,12 @@
 /**
  * `omega migrate` at a brand root: the ONE verb that converts a legacy brand.
  * A bare run reports and writes nothing; `--execute` converts; `--target=`
- * narrows the target walk. The config pass judges every authored omega file,
- * the `.env` pass every `.env` the loader reads (names only, never a value),
- * then each selected target runs its own migration (lib/migrate-walk.js); a
- * brand root omega file a leg merged into (or created) is judged again, and
- * the brand config is loaded the way a build loads it. The report ends on the
- * breaking-changes register. A report exits 1 while anything is due or
- * refused; `--execute` exits 1 on a refusal, on a key the strict schema still
- * refuses, or on a config the loader refuses. The rule set, src/migrate/, is
- * the only code that knows an old name.
+ * narrows the target walk. A report exits 1 while anything is due or refused;
+ * `--execute` exits 1 on a refusal, on a key the strict schema still refuses,
+ * or on a config the loader refuses.
+ *
+ * The rule set, src/migrate/, is the only code that knows an old name. The
+ * passes and their order: docs/manager/index.md.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -52,7 +49,7 @@ module.exports = async (options = {}) => {
   rootFiles.forEach((file, index) => {
     if (read(file) !== rootBefore[index]) rejudge(configBlocks, path.relative(brandRoot, file), file, execute);
   });
-  const loadBlocks = [loadBlock(brandRoot, targets)];
+  const loadBlocks = [loadBlock(brandRoot, targets, { env: options.env })];
 
   for (const block of configBlocks) printBlock(block, 'no retired keys: this config is current');
   for (const block of envBlocks) printBlock(block, 'no retired env keys');
@@ -76,9 +73,10 @@ module.exports = async (options = {}) => {
  * and a message a second load repeats (the brand file read again) prints once.
  * @param {string} brandRoot
  * @param {Array<object>} targets - discoverTargets entries.
+ * @param {object} options - `env`, the environment each load reads.
  * @returns {{ heading: string, due: string[], changed: string[], errors: string[] }}
  */
-function loadBlock(brandRoot, targets) {
+function loadBlock(brandRoot, targets, { env }) {
   const seen = new Set();
   const errors = [];
   const add = (where, message) => {
@@ -87,13 +85,13 @@ function loadBlock(brandRoot, targets) {
     errors.push(`${where}: ${message}`);
   };
 
-  const brand = loadBrand(brandRoot);
+  const brand = loadBrand(brandRoot, { env });
   if (brand.configError) add('brand', brand.configError);
   for (const message of brand.configErrors) add('brand', message);
 
   for (const entry of targets.filter((target) => TARGETS.includes(target.target))) {
     try {
-      for (const message of loadConfig(entry.path, entry.target).errors) add(entry.name, message);
+      for (const message of loadConfig(entry.path, entry.target, { env }).errors) add(entry.name, message);
     } catch (error) {
       add(entry.name, error.message);
     }

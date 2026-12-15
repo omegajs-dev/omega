@@ -32,20 +32,10 @@ const RESERVED_OPTIONS = ['bundle', 'metafile', 'minify', 'sourcemap', 'plugins'
 // when it tries to shut down.
 const MODES = ['build', 'watch'];
 
-// The `import.meta.url` a CommonJS bundle keeps
-// ([#906](https://github.com/Omega-JS-Stack/omega/issues/906)). esbuild rewrites
-// `import.meta` to `{}` in `format: 'cjs'` output (its documented limitation:
-// `import.meta` only exists in an ES module), so an ESM-only dependency that
-// opens a require of its own with `createRequire(import.meta.url)`, which
-// yargs-parser and a growing share of the registry do, is handed `undefined`
-// and throws ERR_INVALID_ARG_VALUE the moment the app boots. Node's own answer
-// for a CommonJS file is `pathToFileURL(__filename)`, so that is what the
-// reference becomes.
-//
-// It is a define onto an IDENTIFIER plus a banner declaring it, rather than one
-// define carrying the expression, because esbuild refuses an expression as a
-// define value ("must be an entity name or JS literal"). The banner rides every
-// emitted file, so each answers with its OWN path.
+// esbuild rewrites `import.meta` to `{}` in cjs output, so a dependency calling
+// `createRequire(import.meta.url)` would throw at boot. A define onto an IDENTIFIER
+// plus a banner declaring it, because esbuild refuses an expression as a define
+// value; the banner rides every emitted file, so each answers with its OWN path.
 const IMPORT_META_URL = 'import.meta.url';
 const IMPORT_META_URL_NAME = '__omegaImportMetaUrl';
 const IMPORT_META_URL_SHIM = `var ${IMPORT_META_URL_NAME} = require('url').pathToFileURL(__filename).href;`;
@@ -100,10 +90,11 @@ function frameworkDepsPlugin(frameworkRoot) {
  * rebuilds on every save is exactly where the number is wanted.
  * @param {string} destination - where the build writes (the outdir, or the outfile — the line names it)
  * @param {number} entryCount - how many entries the build was handed
- * @param {boolean} watching - watch mode, where a failed build has no rejection to carry its errors
+ * @param {object} options - `watching`, watch mode, where a failed build has no rejection to carry its
+ *   errors, and `env`, which names the folder the command was typed in
  * @returns {object} the plugin
  */
-function timingPlugin(destination, entryCount, watching) {
+function timingPlugin(destination, entryCount, { watching, env }) {
   let started = 0;
 
   return {
@@ -114,13 +105,11 @@ function timingPlugin(destination, entryCount, watching) {
         const seconds = ((Date.now() - started) / 1000).toFixed(2);
         const label = `${entryCount} ${entryCount === 1 ? 'entry' : 'entries'}`;
         const failed = result.errors.length ? ` — ${result.errors.length} error(s)` : '';
-        logger.log(`${label} → ${shownFile(destination) || destination} in ${seconds}s${failed}`);
+        logger.log(`${label} → ${shownFile(destination, { env }) || destination} in ${seconds}s${failed}`);
 
-        // esbuild's own printer is OFF (see the `logLevel` note below), so this
-        // is where its findings reach a human. Warnings always: they are the
-        // half of the report nothing else carries. Errors only while WATCHING —
-        // a one-shot build rejects with every error already formatted, so
-        // logging them here too would print each one twice.
+        // esbuild's own printer is OFF (`logLevel` below), so this is where its
+        // findings reach a human. Errors only while WATCHING: a one-shot build
+        // rejects with every error formatted, and would print each one twice.
         result.warnings.forEach((warning) => logger.warn(describe(warning)));
         if (watching) result.errors.forEach((error) => logger.error(describe(error)));
       });
@@ -173,10 +162,9 @@ function describe(message) {
  *   naming none gets `BROWSER_TARGET`), `format`, `splitting`, `define`; `plugins` are the
  *   caller's own, composed first. `mode` is the lane, `'build'` (default) or `'watch'`; `dev`
  *   is the OUTPUT rule (no minify, dev blocks kept), defaulting to `mode === 'watch'`, since a
- *   dev lane is not always a watching one (web's `omega dev` is `mode: 'build'`, `dev: true`).
- * @returns {Promise<object>} in `'build'` mode, esbuild's result (metafile on); in `'watch'`
- *   mode, `{ context, dispose }`: the startup build lands after this resolves, so its results
- *   arrive through a caller plugin's `onEnd`.
+ *   dev lane is not always a watching one. `env` (default process.env) never reaches esbuild.
+ * @returns {Promise<object>} in `'build'` mode, esbuild's result (metafile on); in `'watch'` mode, `{ context,
+ *   dispose }`: the startup build lands after this resolves, its results arriving through a plugin's `onEnd`.
  */
 async function bundle(options) {
   const {
@@ -191,6 +179,7 @@ async function bundle(options) {
     dev = mode === 'watch',
     define,
     plugins = [],
+    env = process.env,
     ...passthrough
   } = options || {};
 
@@ -222,22 +211,13 @@ async function bundle(options) {
     // comment, in every mode: production stack traces read the real source.
     sourcemap: true,
     // esbuild's own printer is off and the timing plugin reports its findings
-    // instead, so every framework's build output is ONE voice — the devkit
-    // logger, with the `[@omega.js/<package>:bundle]` tag — rather than a mix
-    // of tagged lines and raw esbuild blocks. Errors still ride the rejection
-    // esbuild throws, fully formatted, so nothing is swallowed.
+    // through the devkit logger instead, so a build prints in one voice. Errors
+    // still ride the rejection esbuild throws, so nothing is swallowed.
     logLevel: 'silent',
-    // The working directory, pinned PER CALL. esbuild's node API snapshots
-    // `process.cwd()` once at MODULE LOAD (`defaultWD` in its lib/main.js) and
-    // sends that snapshot as the working directory of every later build. This
-    // module requires esbuild LAZILY (see the header), so the snapshot is
-    // whatever the cwd happened to be at the process's FIRST bundle() call —
-    // and a caller that builds while chdir'd into a temp project froze a
-    // directory that was then deleted, after which esbuild could resolve NO
-    // entry point at all, absolute ones included ([#777]). Passing it every
-    // time is esbuild's own documented default ("the current working
-    // directory"), actually applied. A caller with a different working
-    // directory in mind still overrides it through the passthrough.
+    // Pinned PER CALL: esbuild snapshots `process.cwd()` once at MODULE LOAD and
+    // sends it with every later build. If that directory is deleted since (a temp
+    // project), esbuild resolves NO entry point at all, absolute ones included.
+    // A caller can still override it through the passthrough.
     absWorkingDir: process.cwd(),
     // The caller's plugins run FIRST — web's boot stub creates the virtual
     // entries the shared hooks then resolve through.
@@ -245,18 +225,15 @@ async function bundle(options) {
       ...plugins,
       frameworkDepsPlugin(frameworkRoot),
       dev ? null : stripDevBlocksPlugin,
-      timingPlugin(outdir || outfile, entryCount, mode === 'watch'),
+      timingPlugin(outdir || outfile, entryCount, { watching: mode === 'watch', env }),
     ].filter(Boolean),
     ...passthrough,
   };
 
-  // The optional options are assigned only when they HAVE a value. esbuild
-  // reads an explicitly-undefined option as absent but REJECTS an explicit null
-  // ("target must be a string") — and null is exactly what an optional lookup
-  // answers when it has no answer: @omega.js/desktop reads its syntax floor off
-  // the pinned Electron binary and hands back `{ node: null }` when the binary
-  // cannot be probed. That is the documented no-floor path, so it must build,
-  // not crash.
+  // Assigned only when they HAVE a value: esbuild reads undefined as absent but
+  // REJECTS an explicit null, which is what an optional lookup hands back when it
+  // has no answer (@omega.js/desktop's syntax floor, when the Electron binary
+  // cannot be probed). That case must build, not crash.
   for (const [key, value] of Object.entries({ outdir, outfile, target, format, splitting, define })) {
     if (value != null) config[key] = value;
   }
@@ -270,18 +247,10 @@ async function bundle(options) {
     return esbuild.build(config);
   }
 
-  // `context.watch()` performs the startup build ITSELF, asynchronously — it
-  // resolves before that build finishes. So there is deliberately no
-  // `rebuild()` here: awaiting one would build the whole graph TWICE on every
-  // watch start, and a first build that fails would throw out of bundle(),
-  // leaving the caller with no watcher and this context leaked (an undisposed
-  // context keeps esbuild's child process, and the host, alive).
-  //
-  // A broken first build is therefore NOT an exception here: it is reported
-  // through esbuild's own channel exactly as every later rebuild's is, the
-  // watcher stays live, and saving the fix rebuilds. A caller that needs the
-  // first build's result (a manifest pass, say) reads it from its own plugin's
-  // `onEnd` — which is the only hook that sees rebuilds too.
+  // `context.watch()` does the startup build ITSELF and resolves before it ends, so
+  // no `rebuild()` here: that would build twice, and a failing first build would
+  // throw and leak this context, which keeps the host alive. A broken first build
+  // is reported like any rebuild's; a caller reads results from a plugin's `onEnd`.
   const context = await esbuild.context(config);
   try {
     await context.watch();

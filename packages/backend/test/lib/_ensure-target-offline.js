@@ -1,10 +1,10 @@
 /**
  * ensureTarget, loaded FRESH under a recording peer installer so it holds the
  * recorder however it requires it: a scaffold case never reaches npm. npm is
- * offline meanwhile, so a missed stub fails instead of downloading.
+ * offline in its env, so a missed stub fails instead of downloading.
  */
 const path = require('path');
-const { applyEnv } = require('@omega.js/backend/test');
+const { ownEnv } = require('@omega.js/backend/test');
 
 const TARGET_DEPENDENCIES = path.join(__dirname, '..', '..', 'dist', 'vendor', 'devkit', 'target-dependencies.js');
 const ENSURE_TARGET = path.join(__dirname, '..', '..', 'dist', 'cli', 'utils', 'ensure-target.js');
@@ -12,7 +12,7 @@ const ENSURE_TARGET = path.join(__dirname, '..', '..', 'dist', 'cli', 'utils', '
 /**
  * Run ensureTarget with the peer install recorded, never performed.
  *
- * @param {object} options - What ensureTarget takes (`projectDir`, `log`).
+ * @param {object} options - What ensureTarget takes (`projectDir`, `log`), its `env` aside.
  * @returns {Promise<{ result: object, peers: object[] }>} Its result, and every peer-install call it made.
  */
 async function ensureTargetOffline(options) {
@@ -21,16 +21,14 @@ async function ensureTargetOffline(options) {
   const peers = [];
 
   module.ensurePeerDependencies = async (input) => { peers.push(input); };
-  const restoreEnv = applyEnv({ npm_config_offline: 'true' });
   delete require.cache[ENSURE_TARGET];
 
   try {
-    const result = await require(ENSURE_TARGET).ensureTarget(options);
+    const result = await require(ENSURE_TARGET).ensureTarget({ ...options, env: ownEnv({ npm_config_offline: 'true' }) });
     return { result, peers };
   } finally {
     module.ensurePeerDependencies = real;
     delete require.cache[ENSURE_TARGET];
-    restoreEnv();
   }
 }
 

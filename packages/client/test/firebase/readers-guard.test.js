@@ -6,13 +6,9 @@
  * fails here without needing a scenario that reaches it.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
-require('../lib/setup.js');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createOmega, clearStorage, disposeOmega } = require('../lib/helpers.js');
-
-const beforeEachHook = clearStorage;
 
 const PACKAGES = path.resolve(__dirname, '..', '..', '..');
 
@@ -49,11 +45,7 @@ function sourceFiles(dir) {
 }
 
 describe('firebase-readers-guard', () => {
-  before(() => createOmega());
-  after(() => disposeOmega());
-
   test('no sync Firebase getter > should find no reader of firebaseFirestore or firebaseMessaging in client, web, desktop or extension source', async () => {
-    await beforeEachHook();
     const offenders = [];
 
     for (const root of ROOTS) {
@@ -72,7 +64,6 @@ describe('firebase-readers-guard', () => {
   });
 
   test('no sync Firebase getter > should carry neither on the instance, only the two loaders', async () => {
-    await beforeEachHook();
     const { Omega } = await import('../../src/index.js');
     const omega = new Omega();
 

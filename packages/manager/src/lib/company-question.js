@@ -36,13 +36,13 @@ function validateCompanyId(value) {
  * Ask it. Callers gate on interactivity themselves (canPrompt) — this is the
  * question, not the decision to ask it.
  *
- * @param {object} [deps] - Test seam: `{ input }` overrides devkit/prompt's.
+ * @param {object} [deps] - `env`, the run's environment; and the test seam `input`, which overrides devkit/prompt's.
  * @returns {Promise<string>} The trimmed answer ('' = standalone).
  */
 async function askCompanyId(deps = {}) {
   const ask = deps.input || input;
 
-  return (await ask({ message: COMPANY_QUESTION, validate: validateCompanyId })).trim();
+  return (await ask({ message: COMPANY_QUESTION, validate: validateCompanyId, env: deps.env })).trim();
 }
 
 module.exports = { askCompanyId, validateCompanyId, COMPANY_QUESTION };

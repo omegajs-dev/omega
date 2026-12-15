@@ -1,18 +1,11 @@
 /**
- * The layered upstream registry — the one view of "what upstreams exist",
- * shared by the router and the CLI.
+ * The layered upstream registry, shared by the router and the CLI: the BUNDLED
+ * defaults in this package's `servers/`, then the user's OVERLAY at
+ * `~/.omega/mcp-router/servers/`. The merge is SHALLOW: an overlay entry's
+ * top-level keys win, so `{"enabled": false}` alone turns a default off.
  *
- * Two layers: the BUNDLED defaults that ship in `servers/` inside this
- * package, then the user's OVERLAY at `~/.omega/mcp-router/servers/`. The
- * merge is SHALLOW and field-level — an overlay entry's top-level keys win
- * over the bundled entry's, so:
- *
- *   {"enabled": false}                     turns a bundled default off
- *   {"args": [...]}                        re-points one field of a default
- *   a full entry under a new name          adds a private upstream
- *
- * Every WRITE lands in the overlay, never in the bundled dir — for a consumer
- * the bundled dir lives inside node_modules, which nothing may edit.
+ * Every WRITE lands in the overlay, never in the bundled dir: for a consumer
+ * that one lives inside node_modules, which nothing may edit.
  */
 
 const fs = require('node:fs');
@@ -25,13 +18,15 @@ const { writeJson } = require('@omega.js/devkit/write-json');
 /**
  * Resolve the two layer directories for a call.
  *
- * @param {object} [options] - `{ bundledDir, overlayDir }` overrides (tests pass fixtures)
+ * @param {object} [options] - `{ bundledDir, overlayDir }` overrides (tests pass fixtures), and
+ *   `env`, the environment an unnamed overlay dir is read from (default: process.env). Every
+ *   function below that takes `options` hands them here, `env` included.
  * @returns {{bundledDir: string, overlayDir: string}} The layers, weakest first
  */
 function layers(options = {}) {
   return {
     bundledDir: options.bundledDir || BUNDLED_SERVERS_DIR,
-    overlayDir: options.overlayDir || overlayServersDir(),
+    overlayDir: options.overlayDir || overlayServersDir({ env: options.env }),
   };
 }
 

@@ -24,18 +24,14 @@ describe('distribute task: the static-image lane', () => {
       },
     });
 
-    try {
-      await inProject(tmp, async (task) => {
-        await task.distribute();
+    await inProject(tmp, async (task) => {
+      await task.distribute();
 
-        const mascot = path.join(tmp, 'dist', 'assets', 'images', 'mascot.png');
-        assert.strictEqual(fs.existsSync(mascot), true);
-        assert.strictEqual(fs.readFileSync(mascot).equals(png), true);
-        assert.strictEqual(fs.existsSync(path.join(tmp, 'dist', 'assets', 'images', 'logo.svg')), true);
-      }, TASK_PATH);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+      const mascot = path.join(tmp, 'dist', 'assets', 'images', 'mascot.png');
+      assert.strictEqual(fs.existsSync(mascot), true);
+      assert.strictEqual(fs.readFileSync(mascot).equals(png), true);
+      assert.strictEqual(fs.existsSync(path.join(tmp, 'dist', 'assets', 'images', 'logo.svg')), true);
+    }, TASK_PATH);
   });
 
   test('the exclusions with an owning task stay excluded (js, scss, views html)', async () => {
@@ -48,18 +44,14 @@ describe('distribute task: the static-image lane', () => {
       },
     });
 
-    try {
-      await inProject(tmp, async (task) => {
-        await task.distribute();
+    await inProject(tmp, async (task) => {
+      await task.distribute();
 
-        assert.strictEqual(fs.existsSync(path.join(tmp, 'dist', 'assets', 'js', 'components', 'popup', 'index.js')), false);
-        assert.strictEqual(fs.existsSync(path.join(tmp, 'dist', 'assets', 'css', 'main.scss')), false);
-        assert.strictEqual(fs.existsSync(path.join(tmp, 'dist', 'views', 'popup', 'index.html')), false);
-        // …and the manifest, which no other task copies, still lands
-        assert.strictEqual(fs.existsSync(path.join(tmp, 'dist', 'manifest.json')), true);
-      }, TASK_PATH);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+      assert.strictEqual(fs.existsSync(path.join(tmp, 'dist', 'assets', 'js', 'components', 'popup', 'index.js')), false);
+      assert.strictEqual(fs.existsSync(path.join(tmp, 'dist', 'assets', 'css', 'main.scss')), false);
+      assert.strictEqual(fs.existsSync(path.join(tmp, 'dist', 'views', 'popup', 'index.html')), false);
+      // …and the manifest, which no other task copies, still lands
+      assert.strictEqual(fs.existsSync(path.join(tmp, 'dist', 'manifest.json')), true);
+    }, TASK_PATH);
   });
 });

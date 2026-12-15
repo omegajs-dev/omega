@@ -38,7 +38,7 @@ class LogsCommand extends BaseCommand {
     const projectId = this.resolveProject();
     if (!projectId) {
       this.logError('Could not resolve project ID.');
-      this.log(chalk.gray(`  Ensure ${shownPath('service-account.json')}, ${shownPath('.firebaserc')}, or GCLOUD_PROJECT exists.`));
+      this.log(chalk.gray(`  Ensure ${shownPath('service-account.json', { env: this.env })}, ${shownPath('.firebaserc', { env: this.env })}, or GCLOUD_PROJECT exists.`));
       return;
     }
 
@@ -83,6 +83,7 @@ class LogsCommand extends BaseCommand {
 
     try {
       const output = execSync(cmd, {
+        env: this.env,
         encoding: 'utf8',
         maxBuffer: 10 * 1024 * 1024, // 10MB
         timeout: 60000,
@@ -162,6 +163,7 @@ class LogsCommand extends BaseCommand {
         ].join(' ');
 
         const output = execSync(cmd, {
+          env: this.env,
           encoding: 'utf8',
           maxBuffer: 10 * 1024 * 1024,
           timeout: 15000,
@@ -340,7 +342,7 @@ class LogsCommand extends BaseCommand {
     }
 
     // Fall back to shared resolver
-    return resolveProjectId(projectDir);
+    return resolveProjectId(projectDir, { env: this.env });
   }
 
   /**
@@ -348,7 +350,7 @@ class LogsCommand extends BaseCommand {
    */
   isGcloudInstalled() {
     try {
-      execSync('gcloud --version', { encoding: 'utf8', stdio: 'pipe' });
+      execSync('gcloud --version', { env: this.env, encoding: 'utf8', stdio: 'pipe' });
       return true;
     } catch (e) {
       return false;

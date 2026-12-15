@@ -10,11 +10,11 @@
  * the behavior here is WHERE the tee opens, not what the fan-out does.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, stubModule } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv, stubModule } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
-const { withoutCI } = require('@omega.js/devkit/test/without-ci');
+const { CI_FLAGS } = require('@omega.js/devkit/ci');
 
 const WALK_MARKER = 'walking the fixture brand';
 
@@ -32,7 +32,7 @@ stubModule(require.resolve('../../src/lib/run-command.js'), { runCommand: async 
 
 // The machine registry is per-machine state: this file's fixtures write into a
 // temp home, never the developer's ~/.omega.
-require('@omega.js/devkit/test/temp-home');
+require('../lib/machine-floor.js');
 
 const manageCommand = require('../../src/commands/manage.js');
 const buildCommand = require('../../src/commands/build.js');
@@ -96,7 +96,7 @@ async function runVerb(command, root, options = {}) {
 
   try {
     process.chdir(root);
-    return await withoutCI(() => command(options));
+    return await command({ ...options, env: ownEnv(CI_FLAGS) });
   } finally {
     restoreTee();
     process.chdir(cwd0);

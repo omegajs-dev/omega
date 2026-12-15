@@ -41,8 +41,8 @@ module.exports = async function ensureGaLink(context) {
   console.log(`      ${chalk.dim('→')} Associate with GA property ${chalk.cyan(propertyId)} on the associations page`);
 
   if (canPrompt(options)) {
-    await pressEnterToOpen(associationsUrl, 'the Search Console associations page');
-    const done = await confirm({ message: `Search Console associated with GA property ${propertyId}?`, default: false });
+    await pressEnterToOpen(associationsUrl, 'the Search Console associations page', { env: options.env });
+    const done = await confirm({ message: `Search Console associated with GA property ${propertyId}?`, default: false, env: options.env });
     if (done) {
       writeBrandConfig(context, { [CONFIG_PATH]: true });
       console.log(`      ${chalk.green('✓')} GA association confirmed`);

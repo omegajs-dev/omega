@@ -1,40 +1,15 @@
 /**
- * Certificates service — Apple signing certificates, bundle IDs, and
- * provisioning profiles for brands with desktop/mobile targets, reconciled
- * via the App Store Connect API.
+ * Certificates service: Apple signing certificates, bundle IDs and provisioning
+ * profiles for brands with a desktop or mobile target.
  *
- * Signing home: ONE Apple account signs everything a company ships, so a
- * brand naming a company (`company: { id }` -> context.companyRoot, the
- * company TREE inside the parent's repo, #677) resolves signing material in
- * TWO tiers (@omega.js/devkit/signing-tree, #892): every READ looks in the
- * company tree first and the brand's own second, and every WRITE lands in the
- * company tree when there is one. A standalone brand keeps it brand-local, and
- * the material simply moves into the company tree when one is born. Layout
- * under the gitignored {companyRoot||brandRoot}/.omega/certificates/apple/:
- *   AuthKey_*.p8                           (App Store Connect API key — the interactive rescue files it from Downloads)
- *   certificates/{TYPE}.cer + .p12         (downloaded/created + exported)
- *   csr/{TYPE}/{private.key,request.csr}   (PRESERVED — the issued cert is paired with this key)
- *   profiles/{BRAND_ID}/{TYPE}/{PLATFORM}.mobileprovision  (per-brand — profiles bind one bundle ID)
- *
- * De-ITW'd from omega-manager: certs lived in the company instance's shared
- * .output/_shared/ tree (one set for all brands) and the bundle-ID prefix
- * was hardcoded to the company — the port keeps everything brand-local and
- * reads certificates.providers.apple.bundleIdPrefix from config. The interactive
- * rescue for portal-only certs is restored and upgraded (Ian 2026-07-14,
- * lib/manual-walkthrough.js): the pipeline stages the CSR itself — legacy
- * sent users to Keychain Access — opens the portal create page Enter-gated,
- * and watches Downloads for the issued .cer; non-interactive runs keep
- * printed guidance + converge-on-rerun. The --force-recreate CLI flag was
- * not ported (delete the local .cer to force a re-download; expired certs
- * recreate automatically).
- *
- * Env (brand .env): APPLE_API_ISSUER, APPLE_API_KEY_ID, APPLE_TEAM_ID
- * required; CSC_KEY_PASSWORD auto-generated + persisted to the brand .env
- * on first real run (never rotate it — that orphans existing .p12 files);
- * APPLE_KEYCHAIN_PASSWORD optional (suppresses macOS keychain prompts).
+ * ONE Apple account signs everything a company ships, so the signing tree has
+ * TWO tiers (@omega.js/devkit/signing-tree): a READ looks in the company tree
+ * first and the brand's own second, and a WRITE lands in the company's when there
+ * is one. Never lose a CSR's private key (it pairs with the issued cert), and
+ * never rotate CSC_KEY_PASSWORD (it orphans every .p12). The tree's layout and
+ * the env keys: docs/manager/certificates.md.
  */
 const { join } = require('node:path');
-const { homedir } = require('node:os');
 const { randomBytes } = require('node:crypto');
 const jetpack = require('fs-jetpack');
 const chalk = require('chalk').default;
@@ -50,6 +25,7 @@ const { canPrompt } = require('../../lib/run-gates.js');
 const { writeEnvValue } = require('../../lib/env-secret.js');
 const { createAppleClient } = require('./lib/apple-api.js');
 const { importP12Files } = require('./lib/keychain.js');
+const { downloadsDir } = require('./lib/manual-walkthrough.js');
 
 const APPSTORE_KEYS_URL = 'https://appstoreconnect.apple.com/access/api';
 
@@ -76,15 +52,11 @@ function findAuthKey(tree) {
 }
 
 /**
- * Generate a random CSC_KEY_PASSWORD and persist it to the signing root's
- * .env (the company TREE for a brand of a company: shared .p12s need the
- * ONE shared password, and the env chain loads the company .env under every
- * brand of that company, else the brand root).
+ * Generate a random CSC_KEY_PASSWORD and persist it to the signing root's .env:
+ * the company's when there is one, since shared .p12s need ONE shared password.
  *
- * .p12 files MUST carry a real password — modern macOS rejects
- * empty-password .p12 in `security import` ("MAC verification failed").
- * The value is meaningless to the user; it just has to stay stable, so it
- * is written back to .env for every future run (and for CI signing).
+ * A .p12 MUST carry a real password, as modern macOS rejects an empty one ("MAC
+ * verification failed"), and it has to stay stable for every later run and CI.
  *
  * @param {string} signingRoot - The signing tree's owning root (its .env is the target)
  * @returns {string} - The generated password
@@ -104,7 +76,8 @@ function ensureCertPassword(signingRoot) {
  * filing it into the signing tree. Non-interactive runs keep the skip +
  * guidance contract.
  */
-async function rescueAuthKey(tree, downloadsDir = join(homedir(), 'Downloads')) {
+async function rescueAuthKey(tree, { env }) {
+  const downloads = downloadsDir({ env });
   const appleDir = tree.writeDir;
   const startedAt = Date.now();
 
@@ -118,16 +91,17 @@ async function rescueAuthKey(tree, downloadsDir = join(homedir(), 'Downloads')) 
     label: 'the App Store Connect API keys page',
     waitMessage: 'Waiting for the AuthKey_*.p8 download',
     intervalMs: 3000,
+    env,
     check: async () => {
-      for (const name of jetpack.list(downloadsDir) || []) {
+      for (const name of jetpack.list(downloads) || []) {
         if (!/^AuthKey_[A-Z0-9]+\.p8$/.test(name)) {
           continue;
         }
-        const modified = jetpack.inspect(join(downloadsDir, name), { times: true })?.modifyTime;
+        const modified = jetpack.inspect(join(downloads, name), { times: true })?.modifyTime;
         if (!modified || modified.getTime() < startedAt) {
           continue;
         }
-        jetpack.move(join(downloadsDir, name), join(appleDir, name));
+        jetpack.move(join(downloads, name), join(appleDir, name));
         return { done: true, result: name };
       }
       return { done: false };
@@ -148,7 +122,7 @@ async function rescueAuthKey(tree, downloadsDir = join(homedir(), 'Downloads')) 
  * a missing .p8 on an interactive run, which gets the download rescue.
  */
 async function resolveAppleSecrets(context, tree, signingRoot) {
-  const dryRun = context.options?.dryRun || false;
+  const { dryRun = false, env = process.env } = context.options || {};
 
   // The shared setup contract (#608): an interactive run walks the App Store
   // Connect keys page and takes the three ids right here; a headless one steps
@@ -158,13 +132,13 @@ async function resolveAppleSecrets(context, tree, signingRoot) {
     return gate;
   }
 
-  const issuerId = process.env.APPLE_API_ISSUER;
-  const keyId = process.env.APPLE_API_KEY_ID;
-  const teamId = process.env.APPLE_TEAM_ID;
+  const issuerId = env.APPLE_API_ISSUER;
+  const keyId = env.APPLE_API_KEY_ID;
+  const teamId = env.APPLE_TEAM_ID;
 
   let privateKeyPath = findAuthKey(tree);
   if (!privateKeyPath && canPrompt(context.options)) {
-    privateKeyPath = await rescueAuthKey(tree, context.downloadsDir);
+    privateKeyPath = await rescueAuthKey(tree, { env });
   }
   if (!privateKeyPath) {
     return {
@@ -173,13 +147,13 @@ async function resolveAppleSecrets(context, tree, signingRoot) {
     };
   }
 
-  let certificatePassword = process.env.CSC_KEY_PASSWORD || '';
+  let certificatePassword = env.CSC_KEY_PASSWORD || '';
   if (!certificatePassword) {
     if (dryRun) {
       console.log(`      ${chalk.cyan('[DRY RUN]')} Would generate CSC_KEY_PASSWORD and save it to the signing root's .env`);
     } else {
       certificatePassword = ensureCertPassword(signingRoot);
-      process.env.CSC_KEY_PASSWORD = certificatePassword;
+      env.CSC_KEY_PASSWORD = certificatePassword;
     }
   }
 
@@ -190,7 +164,7 @@ async function resolveAppleSecrets(context, tree, signingRoot) {
       teamId,
       privateKeyPath,
       certificatePassword,
-      keychainPassword: process.env.APPLE_KEYCHAIN_PASSWORD || null,
+      keychainPassword: env.APPLE_KEYCHAIN_PASSWORD || null,
     },
   };
 }

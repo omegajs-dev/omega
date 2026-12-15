@@ -6,17 +6,16 @@
  * accepts a zero one, so the backend refuses that checkout and the page never
  * offers it. Card checkout stays: Stripe and Chargebee take a real coupon.
  *
- * The harness drives the REAL discount and state modules through esbuild. The
- * terms note and the `@show` bindings are read out of the shipped layout.
+ * Each case runs the REAL discount and state modules in a page of its own. The
+ * `@show` bindings are read out of the shipped layout.
  */
 const assert = require('node:assert/strict');
-const { describe, test, loadModule } = require('@omega.js/web/test');
+const { describe, test } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const path = require('node:path');
-const { User } = require('../../../dist/vendor/account/index.js');
 const { clientConfig } = require('../../../dist/vendor/config/index.js');
+const { checkoutModules } = require('../../lib/checkout-boot.js');
 const { BASE_THEME } = require('../../lib/web-target.js');
-const { DISCOUNT_ENTRY, DISCOUNT_STUBS } = require('../../lib/discount-entry.js');
 
 const CHECKOUT_LAYOUT = path.join(BASE_THEME, '_layouts', 'frontend', 'pages', 'payment', 'checkout.html');
 
@@ -45,8 +44,8 @@ const FULL_PRICE_CODE = { valid: true, code: 'WELCOME10OFF', amount: 10, duratio
 const PARTIAL_CODE = { valid: true, code: 'SAVE10', percent: 10, duration: 'once' };
 
 /**
- * A loaded checkout page for one product: apply codes against a stubbed server
- * answer and read the bindings the buttons would have been drawn from.
+ * A checkout for one product: apply codes the server answers as the case says
+ * and read the bindings the buttons are drawn from.
  *
  * @param {object} product - the catalog product on the page
  * @param {object} [options] - `providers` (the brand's `payment.providers`),
@@ -54,42 +53,29 @@ const PARTIAL_CODE = { valid: true, code: 'SAVE10', percent: 10, duration: 'once
  *   the DISPLAY reads
  */
 async function openCheckout(product, { providers = ALL_PROVIDERS, capabilities = CAPABILITIES, trialEligible = false } = {}) {
-  let answer = { valid: false };
+  const { bindings, applyCode } = await checkoutModules();
+  const opened = await bindings({
+    product, providers, capabilities, trialEligible, frequency: product.type === 'subscription' ? 'monthly' : 'once',
+  });
 
-  globalThis.window = { location: { search: '' } };
-  const omega = {
-    isDevelopment: () => false,
-    getApiUrl: () => 'https://api.test',
-    auth: { user: new User() },
-  };
-  globalThis.__wonderfulFetch = async (url, options = {}) => {
-    return options.response === 'json' ? answer : { ok: true, status: 200, headers: {}, json: async () => answer };
-  };
-
-  const bundle = await loadModule(DISCOUNT_ENTRY, { omega }, { stubs: DISCOUNT_STUBS });
-
-  bundle.state.product = product;
-  bundle.state.frequency = product.type === 'subscription' ? 'monthly' : 'once';
-  bundle.state.providers = providers;
-  bundle.state.capabilities = capabilities;
-  bundle.state.trialEligible = trialEligible;
-
-  return {
-    bindings: () => bundle.buildBindingsState(),
-    async apply(code, serverAnswer) {
-      answer = serverAnswer;
-      await bundle.applyDiscountCode(code, () => {});
-
-      return bundle.buildBindingsState();
-    },
-  };
+  return { opened, apply: async (code, answer) => (await applyCode(code, answer)).bindings };
 }
 
 describe('checkout-zero-total', () => {
+  test('the buttons this flag governs are the ones the layout binds to it', async () => {
+    // The flags below are only real because the shipped buttons are `@show`
+    // bindings on exactly these paths: the seam between this state and the DOM.
+    const layout = fs.readFileSync(CHECKOUT_LAYOUT, 'utf8');
+
+    for (const method of ['paypal', 'crypto']) {
+      assert.ok(layout.includes(`data-omega-bind="@show checkout.paymentMethods.${method}"`), `the ${method} button shows only while checkout.paymentMethods.${method} is true`);
+    }
+  });
+
   test('a code that covers the whole one-time price takes PayPal and crypto away', async () => {
     const page = await openCheckout(CHEAP_ONE_TIME);
 
-    const before = page.bindings();
+    const before = page.opened;
     assert.strictEqual(before.checkout.paymentMethods.paypal, true, 'both are offered at list price');
     assert.strictEqual(before.checkout.paymentMethods.crypto, true, 'including crypto on a one-time buy');
 
@@ -146,7 +132,7 @@ describe('checkout-zero-total', () => {
     // page only quotes a trial once it has one, so it is set here.
     const page = await openCheckout(TRIAL_PLAN, { trialEligible: true });
 
-    const bound = page.bindings();
+    const bound = page.opened;
 
     assert.strictEqual(bound.order.trial.show, true, 'the page really is quoting the trial');
     assert.strictEqual(bound.order.total, '$0.00', 'and nothing at all is due today');
@@ -229,15 +215,5 @@ describe('checkout-zero-total', () => {
     const strict = await openCheckout(CHEAP_ONE_TIME, { capabilities: cardRefuses });
 
     assert.strictEqual((await strict.apply('welcome10off', FULL_PRICE_CODE)).checkout.paymentMethods.card, false, 'the card button follows its row');
-  });
-
-  test('the buttons this flag governs are the ones the layout binds to it', async () => {
-    // The flags above are only real because the shipped buttons are `@show`
-    // bindings on exactly these paths: the seam between this state and the DOM.
-    const layout = fs.readFileSync(CHECKOUT_LAYOUT, 'utf8');
-
-    for (const method of ['paypal', 'crypto']) {
-      assert.ok(layout.includes(`data-omega-bind="@show checkout.paymentMethods.${method}"`), `the ${method} button shows only while checkout.paymentMethods.${method} is true`);
-    }
   });
 });

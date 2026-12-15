@@ -74,14 +74,10 @@ describe('entitlements: mac plist generation', () => {
   test('writeMacEntitlements: writes to dist/config/entitlements.mac.plist', step(() => {
     const { writeMacEntitlements } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'entitlements.js'));
     const tmp = mkTmp('desktop-entitlements-');
-    try {
-      const written = writeMacEntitlements(tmp, { 'com.apple.security.cs.allow-jit': false });
-      assert.strictEqual(written, path.join(tmp, 'config', 'entitlements.mac.plist'));
-      const xml = fs.readFileSync(written, 'utf8');
-      assert.ok(xml.includes('<key>com.apple.security.cs.allow-jit</key>'), `expected ${JSON.stringify(xml)} to include ${JSON.stringify('<key>com.apple.security.cs.allow-jit</key>')}`);
-      assert.ok(xml.includes('<false/>'), `expected ${JSON.stringify(xml)} to include ${JSON.stringify('<false/>')}`);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
+    const written = writeMacEntitlements(tmp, { 'com.apple.security.cs.allow-jit': false });
+    assert.strictEqual(written, path.join(tmp, 'config', 'entitlements.mac.plist'));
+    const xml = fs.readFileSync(written, 'utf8');
+    assert.ok(xml.includes('<key>com.apple.security.cs.allow-jit</key>'), `expected ${JSON.stringify(xml)} to include ${JSON.stringify('<key>com.apple.security.cs.allow-jit</key>')}`);
+    assert.ok(xml.includes('<false/>'), `expected ${JSON.stringify(xml)} to include ${JSON.stringify('<false/>')}`);
   }));
 });

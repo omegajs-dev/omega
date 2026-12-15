@@ -27,29 +27,27 @@ module.exports.run = createServiceRunner({
   setup: async (context) => {
     const logoDir = join(context.brandRoot, LOGO_SOURCES_DIR);
     const brandmarkPath = join(context.brandRoot, BRANDMARK_SOURCE);
+    const { env } = context.options || {};
 
-    // The brandmark is the root of every derived asset — when the brand has
-    // none and MrLogo credentials resolve (the product-service ladder:
-    // operator SA → api key → pasted ID token; setting a credential IS the
-    // consent to spend the API call), generate it. Interactive runs ask for
-    // optional art direction. Dry runs never mint.
+    // The brandmark is the root of every derived asset, so a brand with none gets
+    // one from MrLogo when a credential resolves: setting a credential IS the
+    // consent to spend the API call. A dry run never generates.
     if (!hasLogoSources(context.brandRoot)) {
       if (!context.options?.dryRun) {
         try {
           const auth = await resolveLogoAuth({
             brandConfig: context.brandConfig,
             brandRoot: context.brandRoot,
-            db: context.mrlogoDb,
-            authAdmin: context.mrlogoAuthAdmin,
             log: (line) => console.log(`    ${line}`),
+            env,
           });
 
           if (auth) {
             const direction = canPrompt(context.options)
-              ? (await input({ message: 'Logo prompt (press Enter to skip):', default: '' })).trim()
+              ? (await input({ message: 'Logo prompt (press Enter to skip):', default: '', env })).trim()
               : '';
             await withSpinner('Generating brandmark via MrLogo', () =>
-              generateBrandmark({ brandConfig: context.brandConfig, brandmarkPath, direction, token: auth.token }));
+              generateBrandmark({ brandConfig: context.brandConfig, brandmarkPath, direction, token: auth.token, env }), { env });
           }
         } catch (error) {
           console.log(`    ${chalk.yellow('⚠')} Brandmark generation failed${chalk.dim(`: ${error.message}`)}`);

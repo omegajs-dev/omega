@@ -7,7 +7,7 @@
  * build aliases and same-page anchors are not repo paths, and code spans and
  * fences are not links.
  *
- * Run: node --test scripts/docs-links.test.js
+ * Run: npm test -- scripts/docs-links.test.js
  */
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, trackedFiles } = require('@omega.js/devkit/test');

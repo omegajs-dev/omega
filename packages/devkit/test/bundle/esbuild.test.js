@@ -59,13 +59,10 @@ function reads(file, text) {
   return fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes(text);
 }
 
-// The working-directory snapshot esbuild's node API takes at MODULE LOAD, and
-// reuses for every later build. bundle() loads esbuild lazily, so the snapshot
-// is the cwd of the process's FIRST bundle() call — in @omega.js/extension's
-// self-test that was a chdir'd temp fixture, removed as soon as its suite was
-// done, and every esbuild build after it failed to resolve its entry point,
-// absolute paths included. The scenario needs a FRESH process (the
-// snapshot is taken once), so the child below is the test.
+// esbuild's node API snapshots the working directory at MODULE LOAD, so at the
+// process's FIRST bundle() call, and reuses it for every later build. Once that
+// directory is removed, no entry point resolves, absolute paths included. The
+// snapshot is taken once, so the case needs a FRESH process: the child below.
 const DEAD_CWD_CHILD = `
 const fs = require('node:fs');
 const path = require('node:path');

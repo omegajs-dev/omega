@@ -1,17 +1,12 @@
 /**
  * Push the brand's directory entry to the parent project's Firestore at
- * brands/{brand.id}: identity plus the blocks the brand declares.
+ * brands/{brand.id}: identity plus the blocks the brand declares. An unchanged
+ * config performs zero writes.
  *
- * Diff FIRST — an unchanged config performs zero writes, which is what makes
- * this safe to run on every manage walk.
- *
- * MERGE-write, not replace (the server service's registry is a replace, and
- * the difference is deliberate): the framework owns only its own sections of
- * the entry, so the write masks exactly those. Whatever the hub keeps on the
- * same document — order counts, moderation state, anything ITW's marketplace
- * adds — survives every push, and a section the brand drops from config is
- * still removed, because the mask names every owned section whether or not it
- * has a value this run.
+ * MERGE-write, unlike the server service's replace, on purpose: whatever the hub
+ * keeps on the same document survives every push. A section the brand drops from
+ * config is still removed, because the mask names every section the framework
+ * owns, with a value or not.
  */
 const { isDeepStrictEqual } = require('node:util');
 const chalk = require('chalk').default;
