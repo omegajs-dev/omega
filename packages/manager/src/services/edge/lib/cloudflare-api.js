@@ -6,6 +6,17 @@
 
 const CLOUDFLARE_API_BASE = 'https://api.cloudflare.com/client/v4';
 
+/**
+ * Whether a request failed for a permission the token lacks: Cloudflare
+ * answers that with HTTP 403, or error code 10000.
+ *
+ * @param {Error} error - A `makeRequest` rejection
+ * @returns {boolean}
+ */
+function isForbidden(error) {
+  return error.status === 403 || error.errors?.some((e) => e.code === 10000);
+}
+
 class CloudflareAPI {
   constructor(options = {}) {
     const { env = process.env } = options;
@@ -85,4 +96,4 @@ class CloudflareAPI {
   }
 }
 
-module.exports = { CloudflareAPI };
+module.exports = { CloudflareAPI, isForbidden };

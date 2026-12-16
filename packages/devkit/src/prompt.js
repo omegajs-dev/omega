@@ -120,27 +120,29 @@ function enterToOpenMessage(label = 'this page') {
 }
 
 /**
- * The ONE line printed when no browser could be started, by every step that opens one:
- * plain, after the step's own indent, the address on it so the user can open it.
- * @param {string} url - The address no browser could open.
+ * The ONE line printed when no opener could be started, by every step that opens a
+ * page or a file: plain, after the step's own indent, naming no program, the target
+ * on it so the user can open it.
+ * @param {string} target - The address or file nothing could open.
  */
-function noBrowserMessage(url) {
-  return `(couldn't launch a browser) open it yourself: ${url}`;
+function noOpenerMessage(target) {
+  return `(couldn't open it) open it yourself: ${target}`;
 }
 
 /**
- * Open a page in the browser, or write the noBrowserMessage line when none could start.
- * @param {string} url - The page to open.
+ * Open a page or a file with the system's opener, or write the noOpenerMessage line
+ * when none could start.
+ * @param {string} target - The address or file to open.
  * @param {object} options
  * @param {object} [options.env] - The opener's environment (default: process.env).
  * @param {function(string): void} options.write - Writes one line.
  * @param {string} options.indent - Leads the line.
- * @returns {Promise<boolean>} Whether a browser started.
+ * @returns {Promise<boolean>} Whether an opener started.
  */
-async function openOrPrint(url, { env, write, indent }) {
-  const opened = await opener.openExternal(url, { env });
+async function openOrPrint(target, { env, write, indent }) {
+  const opened = await opener.openExternal(target, { env });
   if (!opened) {
-    write(`${indent}${noBrowserMessage(url)}`);
+    write(`${indent}${noOpenerMessage(target)}`);
   }
   return opened;
 }

@@ -112,10 +112,12 @@ describe('Payment journey: one-time purchase → refund endpoint → purchase-re
         .where('event.type', '==', 'charge.refunded')
         .get();
 
-      const doc = snapshot.docs.map(d => d.data()).find(d => d.status === 'completed' || d.status === 'failed');
+      const doc = snapshot.docs.map(d => ({ ...d.data(), eventId: d.id })).find(d => d.status === 'completed' || d.status === 'failed');
       assert.ok(doc, 'the charge.refunded webhook settles');
       return doc;
     }, { timeout: 15000, interval: 500 });
+
+    state.refundEventId = webhookDoc.eventId;
 
     assert.strictEqual(webhookDoc.status, 'completed', `The refund webhook should complete (error: ${webhookDoc.error || 'none'})`);
     assert.strictEqual(webhookDoc.event.category, 'one-time', 'A refund with no subscription is a one-time event');
@@ -142,6 +144,7 @@ describe('Payment journey: one-time purchase → refund endpoint → purchase-re
     assert.strictEqual(parseFloat(orderDoc.unified.payment.refund.amount), state.price, 'The refunded amount should be recorded on the order');
     assert.strictEqual(orderDoc.unified.payment.refund.currency, 'USD', 'The refunded currency should be recorded');
     assert.ok(orderDoc.unified.payment.refund.date?.timestampUNIX > 0, 'The refund should be dated');
+    assert.deepStrictEqual(orderDoc.unified.payment.updatedBy.event, { name: 'charge.refunded', id: state.refundEventId }, 'The order was last written by the refund event');
 
     // The endpoint's own record is untouched by the webhook that followed it
     assert.strictEqual(orderDoc.requests.refund.reason, 'Bought the wrong thing', 'The refund request should still be on the order');

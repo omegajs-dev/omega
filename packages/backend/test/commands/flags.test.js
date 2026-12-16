@@ -38,7 +38,7 @@ describe('CLI flag declarations: flags never swallow positionals, values never f
   });
 
   test('a-value-less-test-flag-keeps-the-path-after-it', async () => {
-    for (const flag of ['-t', '--test', '--extended', '--continue', '--cached-only']) {
+    for (const flag of ['-t', '--test', '--extended', '--continue']) {
       const argv = parse(['test', flag, 'test/x.test.js']);
       assert.deepStrictEqual(argv._, ['test', 'test/x.test.js'], `${flag} must not swallow the path`);
     }

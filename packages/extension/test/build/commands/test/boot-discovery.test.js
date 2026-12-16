@@ -9,7 +9,8 @@ const assert = require('node:assert/strict');
 const {
   describe, test, before, ownEnv, writeTree, fileBlock, VERB_TIMEOUT, VERB_CASE_TIMEOUT,
 } = require('@omega.js/extension/test');
-const { bootFacts, OFFLINE_ARGS } = require('../../../../dist/test/runners/boot-app.js');
+const { bootFacts } = require('../../../../dist/test/runners/boot-app.js');
+const { OFFLINE_ARGS, chromeArgs } = require('../../../../dist/test/runners/helpers.js');
 const { extensionTarget, runVerb } = require('../../../lib/_extension-target.js');
 
 const JSON5_MANIFEST = `{
@@ -82,6 +83,16 @@ describe('the built extension a run finds', () => {
     assert.ok(args[0].startsWith('--host-resolver-rules='), args[0]);
     assert.deepStrictEqual(args, OFFLINE_ARGS);
     assert.deepStrictEqual(bootFacts(dir, { env: { ...NO_BOOT, TEST_EXTENDED_MODE: 'true' } }).boot.args, []);
+  });
+});
+
+describe('the switches every Chrome of a run launches with', () => {
+  test('a normal run refuses every host but this machine, and an extended run refuses none', () => {
+    const args = chromeArgs(ownEnv(['TEST_EXTENDED_MODE']));
+
+    assert.deepStrictEqual(args, ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost']);
+    assert.deepStrictEqual(args, OFFLINE_ARGS);
+    assert.deepStrictEqual(chromeArgs(ownEnv({ TEST_EXTENDED_MODE: 'true' })), []);
   });
 });
 

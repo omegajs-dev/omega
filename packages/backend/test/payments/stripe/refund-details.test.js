@@ -4,8 +4,7 @@
  * The refund's amount, currency and reason come off Stripe's own record of the
  * charge, never out of the webhook envelope: the one-time refund path already
  * fetched it, and the subscription path (whose fetched resource is the SUBSCRIPTION)
- * reads it back by the charge id the payload names. The id is an identifier, the
- * trust level every lookup starts from; the numbers are Stripe's.
+ * takes the charge placement read, handed over in `records`.
  *
  * The SDK is the one thing stubbed here: retrieving a charge needs a live Stripe
  * account. Everything under test runs for real.
@@ -54,48 +53,39 @@ describe('Stripe getRefundDetails() reads the charge Stripe answered for', () =>
     assert.deepStrictEqual(stripe.called('charges.retrieve'), [], 'A charge already in hand is not fetched again');
   });
 
-  test('looks-the-charge-up-when-the-resource-is-not-one', async () => {
+  test('takes-the-charge-placement-read', async () => {
     // The subscription refund path: the resource is the subscription, which
-    // carries no refund fields at all, so the charge is read back by the id
-    // the envelope names. Stripe lists a charge's refunds only when asked to.
-    const { refunds, ...refunded } = charge(999, 'requested_by_customer');
-    const stripe = stripeAccount({
-      charges: [{ ...refunded, refunds: refunds.data }],
-      invoices: [{
-        id: 'in_test_refund_details',
-        parent: { type: 'subscription_details', subscription_details: { subscription: SUBSCRIPTION_ID, metadata: {} } },
-        payments: [{ status: 'paid', payment: { type: 'payment_intent', payment_intent: INTENT_ID } }],
-      }],
-    });
+    // carries no refund fields at all, so the numbers come off the charge
+    // placement read (with its refunds expanded) and Stripe is not asked again.
+    const stripe = stripeAccount();
     const subscription = { id: SUBSCRIPTION_ID, object: 'subscription', status: 'active' };
+    const records = { charge: charge(999, 'requested_by_customer'), invoice: { id: 'in_test_refund_details', object: 'invoice' } };
     const { ctx } = ownContext(ownOmega());
 
     const details = await withStripe(stripe, () => {
-      return Stripe.getRefundDetails(subscription, { raw: envelope(99999, 'fraudulent'), eventType: 'charge.refunded', resourceType: 'subscription', ctx });
+      return Stripe.getRefundDetails(subscription, { raw: envelope(99999, 'fraudulent'), eventType: 'charge.refunded', resourceType: 'subscription', records, ctx });
     });
 
-    assert.deepStrictEqual([...new Set(stripe.called('charges.retrieve').map((call) => call.args[0]))], [CHARGE_ID], 'By the id the payload names: an identifier, nothing more');
     assert.strictEqual(details.amount, '9.99', 'The amount is Stripe\'s, not the envelope\'s');
-    assert.strictEqual(details.reason, 'requested_by_customer', 'And so is the reason, off the refunds Stripe was asked to list');
+    assert.strictEqual(details.currency, 'USD', 'And so is the currency');
+    assert.strictEqual(details.reason, 'requested_by_customer', 'And the reason, off the refunds placement listed');
+    assert.deepStrictEqual(stripe.calls, [], 'The charge in hand is not read again');
   });
 
-  test('a-failed-charge-lookup-throws-rather-than-answering-with-the-payload', async () => {
-    // An amount that cannot be verified is not written at all. The account
-    // holds no such charge, so Stripe answers it as missing.
+  test('a-subscription-refund-with-no-charge-in-hand-is-a-broken-invariant', async () => {
+    // Only placement makes a Stripe refund a subscription's, and placement read the
+    // charge: a subscription refund without it was never placed, so it throws
+    const stripe = stripeAccount({ charges: [{ ...charge(999, 'requested_by_customer'), refunds: charge(999, 'requested_by_customer').refunds.data }] });
     const { ctx } = ownContext(ownOmega());
-    let threw = null;
 
-    try {
-      await withStripe(stripeAccount(), () => {
-        return Stripe.getRefundDetails({ id: SUBSCRIPTION_ID, object: 'subscription' }, { raw: envelope(99999, 'fraudulent'), eventType: 'charge.refunded', resourceType: 'subscription', ctx });
-      });
-    } catch (e) {
-      threw = e;
-    }
+    await assert.rejects(withStripe(stripe, () => {
+      return Stripe.getRefundDetails({ id: SUBSCRIPTION_ID, object: 'subscription' }, { raw: envelope(99999, 'fraudulent'), eventType: 'charge.refunded', resourceType: 'subscription', records: {}, ctx });
+    }), (e) => {
+      assert.ok(e.message.includes(`subscription ${SUBSCRIPTION_ID} has no refunded charge in hand`), `the invariant names the subscription: ${e.message}`);
+      return true;
+    });
 
-    assert.ok(threw, 'A failed lookup must throw');
-    assert.strictEqual(threw.notFound, true, 'A charge Stripe does not have is a terminal miss, classified by the same seam');
-    assert.strictEqual(threw.resourceType, 'charge', 'The failure names the lookup that missed');
+    assert.deepStrictEqual(stripe.calls, [], 'Stripe is asked for nothing');
   });
 
   test('an-unrefunded-charge-reports-no-amount', async () => {

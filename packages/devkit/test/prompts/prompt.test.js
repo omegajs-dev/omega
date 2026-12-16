@@ -252,6 +252,6 @@ describe('prompt', () => {
     const opened = await prompt.openOrPrint(NO_PAGE, { env: ownEnv({ PATH: mkTmp('devkit-no-opener-') }), write: (line) => lines.push(line), indent: '  ' });
 
     assert.strictEqual(opened, false);
-    assert.deepStrictEqual(lines, [`  (couldn't launch a browser) open it yourself: ${NO_PAGE}`]);
+    assert.deepStrictEqual(lines, [`  (couldn't open it) open it yourself: ${NO_PAGE}`]);
   });
 });

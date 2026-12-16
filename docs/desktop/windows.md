@@ -81,11 +81,16 @@ Per-window keys:
 | **Windows** | `titleBarStyle: 'hidden'` + `titleBarOverlay: { color, symbolColor, height: 36 }` — native min/max/close buttons drawn by the OS |
 | **Linux** | Native frame (full system title bar) |
 
-The page template (`<em>/src/config/page-template.html`, framework-internal — not consumer-overrideable) ships an `.omega-titlebar` div with `-webkit-app-region: drag`. Per-platform spacing is handled by `themes/classy/css/components/_titlebar.scss`, which keys off `html[data-platform]` (set by @omega.js/client during init):
+The page template (`<em>/src/config/page-template.html`, framework-internal, not consumer-overrideable) ships an `.omega-titlebar` strip with `__drag` and `__title` children.
 
-- **mac** → `padding-left: 70px` (clear the traffic lights)
-- **windows** → `padding-right: 140px` (clear the native overlay)
-- **linux** → `display: none` (native frame draws title bar)
+- Desktop's own core stylesheet styles it on every theme: `src/assets/css/core/_titlebar.scss`, loaded by the desktop entry (`omega-desktop.scss`) beside `core/_initialize`, never by a web theme.
+- The strip is `$omega-titlebar-height` tall (`36px !default`, the Windows overlay height the window manager sets).
+- `.omega-titlebar__drag` covers the whole strip with `-webkit-app-region: drag`; `.omega-titlebar__title` sits above it with pointer events off, so a drag on the title still moves the window.
+
+- Per-platform spacing keys off `html[data-platform]` (set by @omega.js/client during init):
+  - **mac** → `padding-left: 70px` (clear the traffic lights)
+  - **windows** → `padding-right: 140px` (clear the native overlay)
+  - **linux** → `display: none` (native frame draws title bar)
 
 Override per-window via `config.windows.<name>.titleBar = 'native'` to opt out and get a full system frame on every platform.
 

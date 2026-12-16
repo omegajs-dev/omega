@@ -1,14 +1,13 @@
 /**
  * The payment-provider migration on a real Firestore emulator: the stored
  * `processor` becomes `provider` at each collection's own path, and every field
- * beside it survives. The suite skips without the firebase CLI or a JVM.
+ * beside it survives. The suite fails without the firebase CLI or a JVM.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
+const { describe, test, before, after, needs } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
-const { onEmulator } = require('@omega.js/devkit/test/firebase-emulator');
 const { startProjects } = require('../../lib/emulator-projects.js');
 const { stageBrand, brandConfig, runService, projectWith } = require('../../lib/migrations-fixtures.js');
 
@@ -39,7 +38,7 @@ const CONVERGED = {
   'payments-orders/order-current': { id: 'order-current', owner: 'uid-current', provider: 'stripe' },
 };
 
-describe('migrations-payment-provider', onEmulator(), () => {
+describe('migrations-payment-provider', { skip: needs('firebase', 'java') }, () => {
   let google;
   before(async () => { google = await startProjects('payment-provider'); });
   after(() => google?.stop());

@@ -7,6 +7,7 @@ const Chargebee = require('../../../dist/omega/libraries/payment/providers/charg
 const FIXTURE_INVOICE = require('../../fixtures/chargebee/invoice-one-time.json');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { assertUnresolvedProduct } = require('../../lib/_unresolved-product.js');
 
 const MOCK_CONFIG = {
   payment: {
@@ -20,8 +21,15 @@ const MOCK_CONFIG = {
   },
 };
 
+/**
+ * A purchase the config sells, transformed: a case that carries no meta_data
+ * names credits-100, since one naming no product is refused (the refusal cases
+ * call the library directly)
+ */
 function toUnifiedOneTime(rawResource, options) {
-  return Chargebee.toUnifiedOneTime(rawResource, { config: MOCK_CONFIG, ...options });
+  const sold = rawResource.meta_data === undefined ? { ...rawResource, meta_data: '{"productId":"credits-100"}' } : rawResource;
+
+  return Chargebee.toUnifiedOneTime(sold, { config: MOCK_CONFIG, ...options });
 }
 
 describe('Chargebee toUnifiedOneTime() transformation', () => {
@@ -56,7 +64,7 @@ describe('Chargebee toUnifiedOneTime() transformation', () => {
   });
 
   test('order-id-from-meta-data', async () => {
-    const result = toUnifiedOneTime({ meta_data: '{"orderId":"1234-5678-9012"}' });
+    const result = toUnifiedOneTime({ meta_data: '{"orderId":"1234-5678-9012","productId":"credits-100"}' });
     assert.strictEqual(result.payment.orderId, '1234-5678-9012', 'orderId from meta_data');
   });
 
@@ -74,9 +82,16 @@ describe('Chargebee toUnifiedOneTime() transformation', () => {
     assert.strictEqual(result.product.name, '100 Credits', 'Product name resolved');
   });
 
-  test('product-unknown-when-no-meta-data', async () => {
-    const result = toUnifiedOneTime({});
-    assert.strictEqual(result.product.id, 'unknown', 'No productId → unknown');
+  test('a-purchase-naming-no-product-is-refused-never-made-unknown', async () => {
+    assertUnresolvedProduct(() => {
+      return Chargebee.toUnifiedOneTime({ id: 'inv_no_product', status: 'paid', meta_data: '{"orderId":"1234-5678-9012"}' }, { config: MOCK_CONFIG });
+    }, { resourceId: 'inv_no_product', named: 'no product' });
+  });
+
+  test('a-purchase-naming-a-product-the-config-lacks-is-refused', async () => {
+    assertUnresolvedProduct(() => {
+      return Chargebee.toUnifiedOneTime({ id: 'inv_unsold', status: 'paid', meta_data: '{"productId":"nonexistent-product"}' }, { config: MOCK_CONFIG });
+    }, { resourceId: 'inv_unsold', named: 'nonexistent-product' });
   });
 
   test('event-metadata-passed-through', async () => {

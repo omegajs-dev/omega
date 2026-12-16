@@ -62,7 +62,7 @@ describe('argv', () => {
   });
 
   test('a path after a test flag that takes no value stays a path, with no flag declared', () => {
-    for (const flag of ['-t', '--test', '--cached-only', '--continue', '--extended']) {
+    for (const flag of ['-t', '--test', '--continue', '--extended']) {
       assert.deepStrictEqual(parseArgv(['test', flag, 'test/x.test.js'])._, ['test', 'test/x.test.js'], flag);
     }
   });

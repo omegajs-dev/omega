@@ -110,7 +110,7 @@ Four more static scans of the same `dist/`, siblings of the link check in every 
 | `meta` | every page ships a non-empty `<title>` **and** `<meta name="description">` | `core/head.html` emits both tags on every page, so a `meta.title` that resolved to nothing ships empty and reads as present to any scan that counts tags. This one reads the value |
 | `fragments` | every in-site `href="/page#id"` and `href="#id"` lands on an element the target page has | a fragment on a page the build never wrote is skipped: that is a dead LINK, and one break must not read as two |
 | `alt` | every `<img>` carries an `alt` attribute | an EMPTY `alt` is the decorative declaration and passes, including the valueless `alt` the minifier collapses it to |
-| `sitemap` | every indexable built page is listed in the emitted `sitemap.xml` | there is exactly ONE opt-out, and the check reads it off dist: a `noindex` page (#564 made noindex and sitemap membership one decision, and the engine stamps the flag on drafts, the `/test` dev surface, `/admin/` and redirect stubs too). A page that must stay out of the sitemap while telling crawlers to index it has no such state any more: make it noindex, or declare `sitemap: true` for it in the exception file. No `sitemap.xml` at all turns the check off |
+| `sitemap` | every indexable built page is listed in the emitted `sitemap.xml` | there is exactly ONE opt-out, and the check reads it off dist: a `noindex` page (#564 made noindex and sitemap membership one decision, and the engine stamps the flag on drafts, the `/test` dev surface, `/admin/` and redirect stubs too, and the translation pass stamps it on the SOURCE page an untranslated pair lands at its translated path, [translation.md](../shared/translation.md#web-omegajsweb)). A page that must stay out of the sitemap while telling crawlers to index it has no such state any more: make it noindex, or declare `sitemap: true` for it in the exception file. No `sitemap.xml` at all turns the check off |
 
 Pages the build **copies** rather than renders are not audited: Firebase's self-hosted OAuth helpers under `/__/` are vendor markup no brand authored or may edit. A mounted project site is read at its own base path, off the `data-omega-path-prefix` stamp its pages carry.
 
@@ -170,7 +170,7 @@ The kit's runner's own rules ([testing.md](../shared/testing.md), the kit's `doc
 - `--lane=<name>` is refused for every name, before the build: web owns no lane runner.
 - `--scope=brand|framework|all` picks the scopes (above); an unknown value is refused naming the three.
 - `--pool=<n>` is how many suite files run at once, handed to the kit: one fewer than the machine's cores when left off.
-- `--cached-only` reaches the build step: a page with no cached translation ships untranslated instead of being translated live.
+- The build step reads only the saved translations, `--extended` or not, and never calls a translation provider: a page with no saved translation ships untranslated, with the cold-cache warning. `--cached-only` is refused by name, like any flag a run does not take.
 - A flag no run takes is refused by name, and nothing runs ([testing.md](../shared/testing.md#the-flags)).
 - At a **brand root** `omega` hands over to `@omega.js/manager`, which runs this target's `npm test`; `npx omega test --target=web` picks it ([docs/shared/testing.md](../shared/testing.md#brand-root-cp94b)).
 

@@ -8,10 +8,10 @@
  * one thing stubbed; the plan the revise is asked for is what is under test.
  */
 const provider = require('../../../dist/omega/routes/payments/plan/providers/paypal.js');
-const PayPal = require('../../../dist/omega/libraries/payment/providers/paypal.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
+const { withPayPalRequest } = require('../../lib/_webhook-harness.js');
 
 const TRIAL_PRODUCT = { id: 'premium', name: 'Premium', type: 'subscription', trial: { days: 7 }, prices: { monthly: 20 }, paypal: { productId: 'PROD-PREMIUM' } };
 const PLAIN_PRODUCT = { id: 'proof-press', name: 'Proof Press', type: 'subscription', prices: { monthly: 5 }, paypal: { productId: 'PROD-PROOF' } };
@@ -39,10 +39,9 @@ const PLANS = {
 
 /** Run a switch against the fixed plan lists and return the plan id the revise asked for */
 async function switchTo(product, subscription) {
-  const realRequest = PayPal.request;
   let revised = null;
 
-  PayPal.request = async (path, options) => {
+  const request = async (path, options) => {
     if (path.includes('/revise')) {
       revised = JSON.parse(options.body).plan_id;
       return {};
@@ -51,11 +50,7 @@ async function switchTo(product, subscription) {
     return { plans: JSON.parse(JSON.stringify(PLANS[productId] || [])) };
   };
 
-  try {
-    await provider.switchPlan({ resourceId: 'I-TEST', uid: '_test-switcher', subscription, product, frequency: 'monthly', ctx: ownContext(ownOmega()).ctx });
-  } finally {
-    PayPal.request = realRequest;
-  }
+  await withPayPalRequest(request, () => provider.switchPlan({ resourceId: 'I-TEST', uid: '_test-switcher', subscription, product, frequency: 'monthly', ctx: ownContext(ownOmega()).ctx }));
 
   return revised;
 }

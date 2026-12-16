@@ -5,7 +5,7 @@
  * the call on from Node and answers what came back; a call to any other address
  * still fails the case. Each case takes accounts of its own.
  */
-const { startEmulator, onEmulator, send, ask, seed } = require('@omega.js/devkit/test/firebase-emulator');
+const { startEmulator, send, ask, seed } = require('@omega.js/devkit/test/firebase-emulator');
 const { clientPage, PAGE_CONFIG } = require('./door.js');
 
 // A brand's rules for its accounts: a signed-in user reads its own document. The one
@@ -120,4 +120,4 @@ async function startFirebase(name) {
   };
 }
 
-module.exports = { startFirebase, onEmulator, handOn, TOKEN, LOOKUP, LISTEN };
+module.exports = { startFirebase, handOn, TOKEN, LOOKUP, LISTEN };

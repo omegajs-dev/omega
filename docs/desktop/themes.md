@@ -134,7 +134,7 @@ Any element with `data-omega-theme-set` becomes a theme switch (wired by the ren
 
 ## Where the themes live
 
-The SSOT is **`@omega.js/web/themes/`** — one theme tree for web, desktop, and extension (the classy triplication is dead). @omega.js/desktop declares `omega.vendorAssets` in its package.json, and every `prepare-package` run copies the resolved web package's `themes/` into `<em>/dist/assets/themes/`. Consumers import via the sass `loadPaths` mechanism — **nothing is ever copied into the consumer's tree**. Desktop-specific theme bits (the `.omega-titlebar` component, the `$min-contrast-ratio` knob) were upstreamed INTO the shared classy rather than kept as a fork.
+The SSOT is **`@omega.js/web/themes/`** — one theme tree for web, desktop, and extension (the classy triplication is dead). @omega.js/desktop declares `omega.vendorAssets` in its package.json, and every `prepare-package` run copies the resolved web package's `themes/` into `<em>/dist/assets/themes/`. Consumers import via the sass `loadPaths` mechanism — **nothing is ever copied into the consumer's tree**. Desktop-specific theme bits (the `$min-contrast-ratio` knob) were upstreamed INTO the shared classy rather than kept as a fork.
 
 ## Updating themes
 

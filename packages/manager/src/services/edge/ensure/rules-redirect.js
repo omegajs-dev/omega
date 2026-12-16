@@ -3,12 +3,12 @@
  *
  * 1. Reads the http_request_dynamic_redirect entrypoint ruleset (or notes it needs creating).
  * 2. Diffs each configured rule by description: creates missing, updates stale, removes
- *    unconfigured ones that carry omega's ref.
+ *    every rule config does not name (an empty list removes them all).
  * 3. POSTs a new ruleset if missing; PUTs the merged ruleset if updating.
  */
 const chalk = require('chalk').default;
 const { cacheRead } = require('../lib/read-cache.js');
-const { fetchRuleset, applyRuleset, getZoneId, zoneGate, ruleRef, ruleBase, pruneRules } = require('../lib/ruleset-helper.js');
+const { fetchRuleset, applyRuleset, getZoneId, zoneGate, pruneRules } = require('../lib/ruleset-helper.js');
 
 module.exports = async function ensureRulesRedirect(context) {
   const { cloudflareApi: api, brandRoot, brandConfig, options = {} } = context;
@@ -23,12 +23,7 @@ module.exports = async function ensureRulesRedirect(context) {
   cacheRead(brandRoot, 'rules-redirect', { count: readCount, ruleset, needsCreate });
 
   // === DIFF ===
-  const redirectRulesConfig = brandConfig?.edge?.providers?.cloudflare?.rules?.redirect;
-  if (!redirectRulesConfig || !Array.isArray(redirectRulesConfig) || redirectRulesConfig.length === 0) {
-    console.log(`      ${chalk.dim('⊘ No changes needed')}`);
-    return;
-  }
-
+  const redirectRulesConfig = brandConfig?.edge?.providers?.cloudflare?.rules?.redirect ?? [];
   const modifiedRules = ruleset?.rules ? [...ruleset.rules] : [];
   let hasChanges = false;
 
@@ -38,8 +33,7 @@ module.exports = async function ensureRulesRedirect(context) {
     const currentRule = ruleIndex >= 0 ? modifiedRules[ruleIndex] : null;
 
     const expectedRule = {
-      ...ruleBase(currentRule, ruleName),
-      ref: ruleRef(ruleName),
+      ...currentRule,
       action: 'redirect',
       action_parameters: {
         from_value: {
@@ -63,8 +57,7 @@ module.exports = async function ensureRulesRedirect(context) {
     const currentParams = currentRule.action_parameters?.from_value || {};
     const expectedParams = expectedRule.action_parameters.from_value;
     const needsUpdate =
-      currentRule.ref !== expectedRule.ref
-      || currentParams.status_code !== expectedParams.status_code
+      currentParams.status_code !== expectedParams.status_code
       || currentParams.preserve_query_string !== expectedParams.preserve_query_string
       || JSON.stringify(currentParams.target_url) !== JSON.stringify(expectedParams.target_url)
       || currentRule.expression !== expectedRule.expression
@@ -80,7 +73,7 @@ module.exports = async function ensureRulesRedirect(context) {
   const pruned = pruneRules(modifiedRules, redirectRulesConfig.map((r) => r.name));
   hasChanges = hasChanges || pruned.removedAny;
 
-  if (!hasChanges && !needsCreate) {
+  if (!hasChanges) {
     console.log(`      ${chalk.dim('⊘ No changes needed')}`);
     return;
   }

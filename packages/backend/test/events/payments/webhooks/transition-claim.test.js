@@ -13,7 +13,7 @@
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const onWrite = loadHandler(require.resolve('../../../../dist/omega/events/firestore/payments-webhooks/on-write.js'));
 const { CLAIM_WINDOW_MS } = require('../../../../dist/omega/events/firestore/payments-webhooks/transitions/index.js');
-const { CONFIG, subscriptionPayload } = require('../../../lib/_webhook-harness.js');
+const { CONFIG, subscriptionPayload, stamp } = require('../../../lib/_webhook-harness.js');
 const { ownFirestore } = require('../../../lib/_own-firestore.js');
 const { ownOmega, ownContext } = require('../../../lib/_own-omega.js');
 const { failWrites, meetAtReads } =require('../../../lib/_firestore-faults.js');
@@ -28,11 +28,6 @@ const CREATED_EVENT = '_test-claim-subscription-created';
 const INVOICE_EVENT = '_test-claim-invoice-succeeded';
 
 const nowUNIX = () => Math.floor(Date.now() / 1000);
-
-/** A `$timestamp` pair from a UNIX second */
-function stamp(unix) {
-  return { timestamp: new Date(unix * 1000).toISOString(), timestampUNIX: unix };
-}
 
 /** A brand-new subscriber, still on basic — what BOTH racing runs read */
 function basicUser() {

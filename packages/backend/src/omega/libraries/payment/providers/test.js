@@ -260,18 +260,15 @@ function buildStripeOneTimeFromOrder(order, resourceId) {
  * e.g., ('plus') → 'prod_plus'
  */
 function resolveStripeProductId(productId, config) {
-  if (!productId || !config?.payment?.products) {
+  if (!productId) {
     return null;
   }
 
-  const product = config.payment.products.find(p => p.id === productId);
+  const product = config?.payment?.products?.find(p => p.id === productId);
 
-  if (!product) {
-    return null;
-  }
-
-  // Real Stripe product ID if configured, otherwise the "_test_<id>" sentinel that the
-  // Stripe resolver recognizes and maps back to the @omega.js/backend product. Lets reconstruction
-  // work in brands without real Stripe (Somiibo uses PayPal, Chargebee, etc.).
-  return product.stripe?.productId || `_test_${product.id}`;
+  // Real Stripe product ID if configured, otherwise the "_test_<id>" sentinel the Stripe
+  // resolver maps back to the @omega.js/backend product, so brands without real Stripe work.
+  // A product id the config does not hold keeps its id the same way, and the resolver's
+  // UNRESOLVED PRODUCT failure names it.
+  return product?.stripe?.productId || `_test_${productId}`;
 }

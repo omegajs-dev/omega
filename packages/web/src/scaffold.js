@@ -11,7 +11,7 @@ const path = require('node:path');
 const { applyDefaults } = require('@omega.js/devkit/defaults-engine');
 const { renderTokens } = require('@omega.js/devkit/tokens');
 const { scaffoldAgentsMd } = require('@omega.js/devkit/agents-md');
-const { composeTargetWorkflows, renderInstallFirewall, renderInstallWorkspace } = require('@omega.js/devkit/ci-workflows');
+const { composeTargetWorkflows, renderStandaloneWorkflow } = require('@omega.js/devkit/ci-workflows');
 const { composeTargetEnv, resolveSeedMode } = require('@omega.js/config');
 const { renderSecretsBlock } = require('@omega.js/config/env-delivery');
 const { PATHS } = require('./paths.js');
@@ -34,6 +34,8 @@ const FILE_MAP = {
   // Ruby-free CI: regenerated every setup so workflow fixes roll out
   '.github/workflows/build.yml': { overwrite: true, template: { versions: { node: NODE_VERSION } } },
   '.nvmrc': { overwrite: true, template: { versions: { node: NODE_VERSION } } },
+  // The walkthrough page is the framework's: a page starts as a copy, `<name>.md`
+  'src/pages/example.md.txt': { overwrite: true },
 };
 
 /**
@@ -87,11 +89,9 @@ function scaffoldDefaults(options) {
     defaultsDir,
     outputDir: options.outputDir,
     fileMap,
-    // The firewall step and the workspace flag are devkit's, so no template
-    // restates them. A STANDALONE target gets them here; the brand lane gets them
-    // inside composeTargetWorkflows below. A standalone target declares no workspaces,
-    // so the flag renders to nothing here.
-    transform: (contents) => renderInstallWorkspace(renderInstallFirewall(contents)),
+    // A STANDALONE target's workflow gets devkit's mark, firewall step and empty
+    // workspace flag here; the brand lane gets its own inside composeTargetWorkflows below.
+    transform: renderStandaloneWorkflow,
     logger: options.logger,
   });
 

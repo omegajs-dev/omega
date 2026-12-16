@@ -1,4 +1,5 @@
 const path = require('path');
+const jetpack = require('fs-jetpack');
 const { defaultExport } = require('@omega.js/devkit/run-consumer-hook');
 const safeCompare = require('../omega/helpers/safe-compare.js');
 
@@ -57,7 +58,6 @@ function loadConsumerTools(cwd) {
     return [];
   }
 
-  const jetpack = require('fs-jetpack');
   const mcpPath = path.join(cwd, 'mcp.js');
 
   if (!jetpack.exists(mcpPath)) {

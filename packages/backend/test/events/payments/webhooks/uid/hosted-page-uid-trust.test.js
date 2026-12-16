@@ -9,8 +9,8 @@
  * The real trigger runs on the emulator (_webhook-harness.js), with only Chargebee's
  * credentials + HTTP call stubbed.
  */
-const { runTrigger } = require('../../../lib/_webhook-harness.js');
-const Chargebee = require('../../../../dist/omega/libraries/payment/providers/chargebee.js');
+const { runTrigger } = require('../../../../lib/_webhook-harness.js');
+const Chargebee = require('../../../../../dist/omega/libraries/payment/providers/chargebee.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -114,7 +114,7 @@ function runHostedPageEvent({ payloadUid, payloadOrderId, inWindow = true, calls
       event_type: 'subscription_changed',
       content: { subscription: { id: SUBSCRIPTION_ID, meta_data: JSON.stringify({ uid: payloadUid, orderId: payloadOrderId }) } },
     },
-    // Both uids are real accounts in this project — what is forged is the CLAIM
+    // Both uids are real accounts in this project; what is forged is the CLAIM
     authUids: [OWNER_UID, FORGED_UID],
   }));
 }

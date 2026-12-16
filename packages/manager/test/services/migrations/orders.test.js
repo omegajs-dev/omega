@@ -1,14 +1,13 @@
 /**
  * The orders and payments-intents migrations on a real Firestore emulator: the
  * legacy attribution blob folds, and nothing else of a payment document moves.
- * The suite skips without the firebase CLI or a JVM.
+ * The suite fails without the firebase CLI or a JVM.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
+const { describe, test, before, after, needs } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
-const { onEmulator } = require('@omega.js/devkit/test/firebase-emulator');
 const { startProjects } = require('../../lib/emulator-projects.js');
 const {
   stageBrand, brandConfig, runService, projectWith, legacyAttribution, foldedTouch, foldedAttribution,
@@ -17,7 +16,7 @@ const {
 /** A payments-orders or payments-intents document carrying an attribution object. */
 const paymentDoc = (id, attribution) => ({ id, owner: 'uid-1', attribution });
 
-describe('migrations-orders', onEmulator(), () => {
+describe('migrations-orders', { skip: needs('firebase', 'java') }, () => {
   let google;
   before(async () => { google = await startProjects('orders'); });
   after(() => google?.stop());

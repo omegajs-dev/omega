@@ -14,7 +14,7 @@ const paypalProvider = require('../../../dist/omega/routes/payments/webhook/prov
 const chargebeeProvider = require('../../../dist/omega/routes/payments/webhook/providers/chargebee.js');
 const stripeProvider = require('../../../dist/omega/routes/payments/webhook/providers/stripe.js');
 const testProvider = require('../../../dist/omega/routes/payments/webhook/providers/test.js');
-const { runTrigger, stripeAccount, withStripe, subscriptionPayload } = require('../../lib/_webhook-harness.js');
+const { runTrigger, stripeAccount, withStripe, subscriptionPayload, paidSubscription, subscriberDocs } = require('../../lib/_webhook-harness.js');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
@@ -870,14 +870,6 @@ describe('The pipeline asks whether a payment was the subscription\'s first', ()
     };
   }
 
-  /** The subscriber's documents, `stored` the subscription as last written */
-  function subscriberDocs(stored) {
-    return {
-      [`users/${UID}`]: { auth: { uid: UID }, subscription: stored },
-      [`payments-orders/${ORDER_ID}`]: { id: ORDER_ID, type: 'subscription', owner: UID, provider: 'stripe', resourceId: SUBSCRIPTION_ID, unified: stored },
-    };
-  }
-
   /** Deliver the paid invoice, Stripe holding `subscription` and answering from `options` */
   function deliver({ subscription, stored, unreachable = [] }) {
     const stripe = stripeAccount({ subscriptions: [subscription], invoices: [{ ...paidInvoice(), payments: [] }], unreachable });
@@ -895,22 +887,15 @@ describe('The pipeline asks whether a payment was the subscription\'s first', ()
         chargeId: INVOICE_ID,
         provider: 'stripe',
         payload: paidInvoice(),
-        seed: subscriberDocs(stored),
+        seed: subscriberDocs({ uid: UID, orderId: ORDER_ID, resourceId: SUBSCRIPTION_ID, subscription: stored }),
       }),
     }));
   }
 
-  const paidSubscription = () => ({
-    product: { id: 'premium', name: 'Premium' },
-    status: 'active',
-    trial: { claimed: false },
-    payment: { provider: 'stripe', resourceId: SUBSCRIPTION_ID, orderId: ORDER_ID, frequency: 'monthly', price: 4.99 },
-  });
-
   test('a subscription that began with a trial converts as today, and the provider is not asked', async () => {
     const nowUNIX = Math.floor(Date.now() / 1000);
     const subscription = { ...subscriptionPayload({ uid: UID, orderId: ORDER_ID, resourceId: SUBSCRIPTION_ID }), trial_start: nowUNIX - 14 * 86400, trial_end: nowUNIX - 60 };
-    const inTrial = { ...paidSubscription(), trial: { claimed: true, expires: { timestampUNIX: nowUNIX - 60 } }, expires: { timestampUNIX: nowUNIX - 60 } };
+    const inTrial = { ...paidSubscription({ resourceId: SUBSCRIPTION_ID, orderId: ORDER_ID }), trial: { claimed: true, expires: { timestampUNIX: nowUNIX - 60 } }, expires: { timestampUNIX: nowUNIX - 60 } };
 
     const { stripe, store } = await deliver({ subscription, stored: inTrial });
 
@@ -921,7 +906,7 @@ describe('The pipeline asks whether a payment was the subscription\'s first', ()
   test('a provider that cannot answer leaves the payment processed, with one warning naming the charge', async () => {
     const { store, calls } = await deliver({
       subscription: subscriptionPayload({ uid: UID, orderId: ORDER_ID, resourceId: SUBSCRIPTION_ID }),
-      stored: paidSubscription(),
+      stored: paidSubscription({ resourceId: SUBSCRIPTION_ID, orderId: ORDER_ID }),
       unreachable: ['invoices.retrieve', 'invoices.list', 'invoicePayments.list'],
     });
 

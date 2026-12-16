@@ -97,6 +97,10 @@ export default async ({ ctx, context, change }) => {
     const isRefund = transitions.REFUND_EVENTS.includes(eventType);
     let refundDetails = null;
 
+    // The provider records placement already read, kept for the run so no later step
+    // reads one again. Never written to the webhook doc.
+    let records = {};
+
     try {
       // Placed by the provider's record before the resource is read, for an event whose
       // payload may not name its subscription; the doc keeps the answer
@@ -104,7 +108,9 @@ export default async ({ ctx, context, change }) => {
         const parsed = { ...dataAfter.event, chargeId };
         const placed = await library.placeEvent(parsed, { raw, ctx });
 
-        if (placed !== parsed) {
+        records = placed.records || {};
+
+        if (wasMoved(parsed, placed)) {
           ({ category, resourceType, resourceId } = placed);
           chargeId = placed.chargeId || null;
 
@@ -114,10 +120,11 @@ export default async ({ ctx, context, change }) => {
         }
       }
 
-      resource = await library.fetchResource(resourceType, resourceId, { admin, ctx, eventType, raw, config: omega.config });
+      resource = recordInHand(records, resourceType, resourceId)
+        || await library.fetchResource(resourceType, resourceId, { admin, ctx, eventType, raw, config: omega.config });
 
       if (isRefund && library.getRefundDetails) {
-        refundDetails = await library.getRefundDetails(resource, { raw, refundId, eventType, resourceType, ctx });
+        refundDetails = await library.getRefundDetails(resource, { raw, refundId, eventType, resourceType, records, ctx });
       }
     } catch (e) {
       // The refund's record belongs to another order: its id came from the payload, and
@@ -250,7 +257,7 @@ export default async ({ ctx, context, change }) => {
       throw new Error(`Unknown event category: ${category}`);
     }
 
-    const { transition, refusal } = await processPaymentEvent({ category, library, resource, resourceType, uid, provider, eventType, eventId, resourceId, chargeId, orderId, now, nowUNIX, webhookReceivedUNIX, previouslyCompleted, ctx, isRefund, refundDetails, claimTicket });
+    const { transition, refusal } = await processPaymentEvent({ category, library, resource, resourceType, uid, provider, eventType, eventId, resourceId, chargeId, records, orderId, now, nowUNIX, webhookReceivedUNIX, previouslyCompleted, ctx, isRefund, refundDetails, claimTicket });
 
     // Mark webhook as completed (include transition name + any refusal for auditing/testing).
     // Both are written on EVERY pass, so a reprocess that now finds its order clears
@@ -358,6 +365,34 @@ function extractRawResource(library, raw) {
 }
 
 /**
+ * Whether placement moved the event: compared by what the webhook doc keeps, never by
+ * identity, since an answer that carries `records` is a new object either way
+ *
+ * @param {object} parsed - The event as the parser left it
+ * @param {object} placed - The library's placeEvent() answer
+ * @returns {boolean}
+ */
+function wasMoved(parsed, placed) {
+  return ['category', 'resourceType', 'resourceId', 'chargeId']
+    .some((key) => (placed[key] || null) !== (parsed[key] || null));
+}
+
+/**
+ * The record placement already read when it is the event's own resource (a one-time
+ * refund's charge, an unplaced invoice), so the lookup is not made twice
+ *
+ * @param {object} records - placeEvent()'s records, keyed by resource type
+ * @param {string} resourceType - The event's resource type
+ * @param {string} resourceId - The event's resource id
+ * @returns {object|null}
+ */
+function recordInHand(records, resourceType, resourceId) {
+  const record = records[resourceType];
+
+  return record?.id === resourceId ? record : null;
+}
+
+/**
  * Resolve the orderId for a webhook that threw before the happy path resolved one
  *
  * @param {object} options
@@ -397,7 +432,7 @@ function resolveOrderIdAfterFailure({ dataAfter, library, ctx }) {
  *   caller stamps back on the event doc: the transition detected, and the refusal
  *   when the pipeline declined to act on the event at all.
  */
-async function processPaymentEvent({ category, library, resource, resourceType, uid, provider, eventType, eventId, resourceId, chargeId, orderId, now, nowUNIX, webhookReceivedUNIX, previouslyCompleted, ctx, isRefund, refundDetails, claimTicket }) {
+async function processPaymentEvent({ category, library, resource, resourceType, uid, provider, eventType, eventId, resourceId, chargeId, records, orderId, now, nowUNIX, webhookReceivedUNIX, previouslyCompleted, ctx, isRefund, refundDetails, claimTicket }) {
   const omega = ctx.omega;
   const admin = omega.firebase.admin;
   const isSubscription = category === 'subscription';
@@ -450,6 +485,26 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
     };
   }
 
+  // A one-time refund's resource is the bare charge: it names no product and no price, so
+  // nothing is derived from it. The refund merges onto the purchase, which keeps both. One
+  // with no purchase to merge onto was refused above.
+  const isOneTimeRefund = !isSubscription && isRefund;
+
+  // Transform raw resource → unified object, before anything is written: a product the
+  // config does not hold throws here, permanently, and leaves the user and the order alone
+  const transformOptions = { config: omega.config, eventName: eventType, eventId: eventId };
+  let unified;
+
+  if (isOneTimeRefund) {
+    const updatedBy = { event: { name: eventType, id: eventId }, date: { timestamp: now, timestampUNIX: nowUNIX } };
+
+    unified = applyRefundToPurchase(existingOrder.unified, { refundDetails, updatedBy, now, nowUNIX });
+  } else {
+    unified = isSubscription
+      ? library.toUnifiedSubscription(resource, transformOptions)
+      : library.toUnifiedOneTime(resource, transformOptions);
+  }
+
   // Auto-fill user name from payment provider if not already set
   if (!userData?.personal?.name?.first) {
     const customerName = await extractCustomerName(resource, resourceType);
@@ -461,12 +516,6 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
     }
   }
 
-  // Transform raw resource → unified object
-  const transformOptions = { config: omega.config, eventName: eventType, eventId: eventId };
-  let unified = isSubscription
-    ? library.toUnifiedSubscription(resource, transformOptions)
-    : library.toUnifiedOneTime(resource, transformOptions);
-
   // Override: immediately suspend on payment denial
   // Providers keep the sub active while retrying, but we revoke access right away.
   // If the retry succeeds (e.g. PAYMENT.SALE.COMPLETED), it will restore active status.
@@ -475,15 +524,6 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
   if (isSubscription && PAYMENT_DENIED_EVENTS.includes(eventType) && unified.status === 'active') {
     ctx.log(`Overriding status to suspended: ${eventType} received but provider still says active`);
     unified.status = 'suspended';
-  }
-
-  // A one-time refund's resource is the bare charge: it names no product and no price, so
-  // re-deriving the order from it would lose both. Merge instead, writing only the
-  // refund outcome. One with no purchase to merge onto was refused above.
-  const isOneTimeRefund = !isSubscription && isRefund;
-
-  if (isOneTimeRefund) {
-    unified = applyRefundToPurchase(existingOrder.unified, unified, { refundDetails, now, nowUNIX });
   }
 
   ctx.log(`Unified ${category}: product=${unified.product.id}, status=${unified.status}`, unified);
@@ -584,7 +624,7 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
   } else {
     // Whether the charge was the subscription's first changes only the report: asked on
     // every run, it never rejects, so it can never fail the payment or the refund
-    const firstCharge = await resolveFirstCharge({ library, category, transitionName, eventType, unified, before, resource, chargeId, provider, ctx });
+    const firstCharge = await resolveFirstCharge({ library, category, transitionName, eventType, unified, before, resource, chargeId, records, provider, ctx });
 
     if (shouldRunHandlers) {
       trackPayment({ category, transitionName, eventType, unified, order, userDoc: userData, refundDetails, before, uid, provider, chargeId, firstCharge, ctx });
@@ -700,9 +740,9 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
   }
 
   // Mark abandoned cart as completed (non-blocking, fire-and-forget)
-  const { default: { COLLECTION } } = await import('../../../libraries/abandoned-cart-config.js');
+  const { default: { COLLECTION, STATUS } } = await import('../../../libraries/abandoned-cart-config.js');
   admin.firestore().doc(`${COLLECTION}/${uid}`).set({
-    status: 'completed',
+    status: STATUS.COMPLETED,
     metadata: {
       updated: {
         timestamp: now,
@@ -726,14 +766,14 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
  * price and its resource; only the outcome changes.
  *
  * @param {object} purchase - The unified one-time object already on the order
- * @param {object} derived - The unified object derived from the refund's own resource
  * @param {object} options
  * @param {object|null} options.refundDetails - The library's { amount, currency, reason }
+ * @param {object} options.updatedBy - The refund event's `{ event: { name, id }, date }`
  * @param {string} options.now - Timestamp string
  * @param {number} options.nowUNIX - Timestamp seconds
  * @returns {object} Unified one-time object
  */
-function applyRefundToPurchase(purchase, derived, { refundDetails, now, nowUNIX }) {
+function applyRefundToPurchase(purchase, { refundDetails, updatedBy, now, nowUNIX }) {
   return {
     ...purchase,
     status: 'refunded',
@@ -748,7 +788,7 @@ function applyRefundToPurchase(purchase, derived, { refundDetails, now, nowUNIX 
           timestampUNIX: nowUNIX,
         },
       },
-      updatedBy: derived.payment?.updatedBy || purchase.payment?.updatedBy || null,
+      updatedBy: updatedBy,
     },
   };
 }

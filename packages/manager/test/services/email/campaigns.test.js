@@ -11,7 +11,7 @@
  * guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test, ownEnv, applyEnv } = require('@omega.js/devkit/test');
+const { describe, test, ownEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
 
 const { OPERATIONS, DEFAULTS } = require('../../../src/config.js');
 const { fieldsFor, segmentsFor, BACKEND_GROUP_KEYS } = require('../../../src/lib/backend-marketing.js');
@@ -257,6 +257,7 @@ function expectedSender(key, address = ADDRESS) {
 const expectedSenders = (keys, address) => keys.map((key) => expectedSender(key, address)).sort((a, b) => a.fromEmail.localeCompare(b.fromEmail));
 
 const { makeBrandRoot, readConfigSource } = require('../../lib/config-fixture.js');
+const { removedNames } = require('../../lib/edge-fixture.js');
 
 // Writeback target — the list op edits config/omega.json5 in the brand root;
 // these comments must survive every service write byte-for-byte.
@@ -986,6 +987,20 @@ describe('campaigns', () => {
 
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(api.callsTo('deleteSegment').map((call) => call.args[0]), ['tmp-own']);
+  });
+
+  test('campaigns: a dry run\'s removed line names this brand\'s leftover segments alone', async (t) => {
+    const api = leftoverAccount([
+      { id: 'tmp-own', name: '__temp_fixture-brand_1765700000001' },
+      { id: 'tmp-other', name: '__temp_other-brand_1765700000002' },
+      { id: 'tmp-prefix', name: '__temp_fixture-brand-eu_1765700000003' },
+    ]);
+    const lines = captureConsole(t);
+
+    await runService(brandConfig(), { sendgrid: api, options: { dryRun: true } });
+
+    assert.deepStrictEqual(api.mutations(), []);
+    assert.deepStrictEqual(removedNames(lines), [['__temp_fixture-brand_1765700000001']]);
   });
 
   test('campaigns: a temp segment name the backend builds is one the sweep takes', async () => {

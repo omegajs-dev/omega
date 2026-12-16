@@ -16,6 +16,7 @@ const FIXTURE_PENDING = require('../../fixtures/coinbase/charge-pending.json');
 const FIXTURE_FAILED = require('../../fixtures/coinbase/charge-failed.json');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { assertUnresolvedProduct } = require('../../lib/_unresolved-product.js');
 
 const MOCK_CONFIG = {
   payment: {
@@ -30,8 +31,15 @@ const CHARGE_CONFIRMED = FIXTURE_CONFIRMED.event.data;
 const CHARGE_PENDING = FIXTURE_PENDING.event.data;
 const CHARGE_FAILED = FIXTURE_FAILED.event.data;
 
+/**
+ * A charge the config sells, transformed: a case that carries no metadata names
+ * launch-kit, since one naming no product is refused (the refusal cases call the
+ * library directly)
+ */
 function toUnifiedOneTime(charge, options) {
-  return Coinbase.toUnifiedOneTime(charge, { config: MOCK_CONFIG, ...options });
+  const sold = charge.metadata === undefined ? { ...charge, metadata: { productId: 'launch-kit' } } : charge;
+
+  return Coinbase.toUnifiedOneTime(sold, { config: MOCK_CONFIG, ...options });
 }
 
 /** A charge whose timeline ends on `status` */
@@ -93,11 +101,16 @@ describe('Coinbase Commerce toUnifiedOneTime() transformation', () => {
     assert.strictEqual(result.payment.price, 49.99);
   });
 
-  test('unknown-product-degrades-without-throwing', async () => {
-    const result = toUnifiedOneTime({ id: 'ch_x', metadata: { productId: 'not-in-catalog' }, timeline: [{ status: 'COMPLETED' }] });
+  test('a-charge-naming-a-product-the-config-lacks-is-refused', async () => {
+    assertUnresolvedProduct(() => {
+      return Coinbase.toUnifiedOneTime({ id: 'ch_unsold', metadata: { productId: 'not-in-catalog' }, timeline: [{ status: 'COMPLETED' }] }, { config: MOCK_CONFIG });
+    }, { resourceId: 'ch_unsold', named: 'not-in-catalog' });
+  });
 
-    assert.strictEqual(result.product.id, 'not-in-catalog');
-    assert.strictEqual(result.payment.price, 0);
+  test('a-charge-naming-no-product-is-refused-never-made-unknown', async () => {
+    assertUnresolvedProduct(() => {
+      return Coinbase.toUnifiedOneTime({ id: 'ch_no_product', metadata: { uid: 'u1', orderId: 'ord-1' }, timeline: [{ status: 'COMPLETED' }] }, { config: MOCK_CONFIG });
+    }, { resourceId: 'ch_no_product', named: 'no product' });
   });
 
   test('carries-the-order-and-the-resource', async () => {

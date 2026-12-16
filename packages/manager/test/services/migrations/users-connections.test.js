@@ -2,13 +2,12 @@
  * The users migration's connections on real Firestore and Auth emulators: the old
  * `oauth2` map moves to `connections`, each record gains its kind and the identity
  * id the connections route matches on, and a provider's one record moves under
- * that id. The suite skips without the firebase CLI or a JVM.
+ * that id. The suite fails without the firebase CLI or a JVM.
  */
 const assert = require('node:assert/strict');
 const { stripVTControlCharacters } = require('node:util');
-const { describe, test, before, after, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, before, after, captureConsole, needs } = require('@omega.js/devkit/test');
 
-const { onEmulator } = require('@omega.js/devkit/test/firebase-emulator');
 const { startProjects } = require('../../lib/emulator-projects.js');
 const { brandConfig, runService, projectWith, convergedUser } = require('../../lib/migrations-fixtures.js');
 
@@ -24,7 +23,7 @@ function userWith({ connections, oauth2 }) {
   return { ...data, ...(connections && { connections }), ...(oauth2 && { oauth2 }) };
 }
 
-describe('migrations-users-connections', onEmulator(), () => {
+describe('migrations-users-connections', { skip: needs('firebase', 'java') }, () => {
   let google;
   before(async () => { google = await startProjects('connections'); });
   after(() => google?.stop());

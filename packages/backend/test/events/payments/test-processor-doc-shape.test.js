@@ -10,7 +10,7 @@
  * Each processor runs over a project of its own on the emulator, where the run's
  * trigger never picks its document up, and that document is the assertion.
  */
-const { CONFIG } = require('../../lib/_webhook-harness.js');
+const { CONFIG, stamp } = require('../../lib/_webhook-harness.js');
 const { ownFirestore } = require('../../lib/_own-firestore.js');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
 
@@ -26,11 +26,6 @@ const RESOURCE_ID = '_test-doc-shape-sub';
 const ORDER_ID = '_test-doc-shape-order';
 
 const DAY = 24 * 60 * 60;
-
-/** A `$timestamp` pair from a UNIX second */
-function stamp(unix) {
-  return { timestamp: new Date(unix * 1000).toISOString(), timestampUNIX: unix };
-}
 
 /** The paid subscription every processor here acts on */
 function subscription() {

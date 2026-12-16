@@ -6,7 +6,7 @@ const fetch = require('wonderful-fetch');
 
 // The tool SSOT — expected counts derive from it so the suite catches drift
 // between the served tools and src without going stale on hardcoded numbers
-const TOOLS = require('../../dist/mcp/tools.js');
+const TOOLS = require('../../dist/mcp/tools/index.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator } = require('@omega.js/backend/test');
 

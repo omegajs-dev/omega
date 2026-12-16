@@ -27,7 +27,8 @@ Fields and segments `@omega.js/backend` does not own are never touched.
 
 - A campaign send makes a temporary segment named `__temp_<brand.id>_<digits>` and deletes it after; one a crashed send leaked is an orphan.
 - The `segments` sweep deletes only this brand's orphans: in the backend's email constants, `tempSegmentPrefix(brandId)` builds the name's start for the send, and `isTempSegmentOf(name, brandId)` (that start, then only digits) is the sweep's test.
-- Another brand's temporary segment, maybe mid-send on a shared account, stays, and a dim `⊘ Left alone` line names it.
+- Another brand's temporary segment, maybe mid-send on a shared account, stays.
+- A dim `− Removing:` line names each of this brand's orphans the sweep deletes, before it deletes them and in a dry run too.
 
 ## Verified senders
 

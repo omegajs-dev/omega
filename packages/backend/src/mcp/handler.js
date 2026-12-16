@@ -11,7 +11,7 @@
 const { Server } = require('@modelcontextprotocol/sdk/server/index.js');
 const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
 const { ListToolsRequestSchema, CallToolRequestSchema } = require('@modelcontextprotocol/sdk/types.js');
-const builtinTools = require('./tools.js');
+const builtinTools = require('./tools/index.js');
 const BEMClient = require('./client.js');
 const Context = require('../omega/context.js');
 const { instanceEnv } = require('../omega/libraries/env.js');

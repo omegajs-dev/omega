@@ -9,7 +9,7 @@
  * Product-agnostic: resolves the first paid product from config.payment.products
  */
 
-const { subscriptionItems } = require('../../../../dist/omega/libraries/payment/providers/test.js');
+const { subscriptionItems } = require('../../../../../dist/omega/libraries/payment/providers/test.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, steps } = require('@omega.js/backend/test');
 describe('Payment journey: webhook without uid → UID resolved from fetched resource', () => {

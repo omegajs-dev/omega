@@ -8,7 +8,7 @@ const path = require('path');
 const { applyDefaults } = require('@omega.js/devkit/defaults-engine');
 const { renderTokens } = require('@omega.js/devkit/tokens');
 const { scaffoldAgentsMd } = require('@omega.js/devkit/agents-md');
-const { composeTargetWorkflows, renderInstallFirewall, renderInstallWorkspace } = require('@omega.js/devkit/ci-workflows');
+const { composeTargetWorkflows, renderStandaloneWorkflow } = require('@omega.js/devkit/ci-workflows');
 const { renderSecretsBlock, renderEnvFileKeys } = require('@omega.js/config/env-delivery');
 // The framework's own manifest: its pinned Cloud Functions runtime is the Node
 // the deploy workflow runs on, the same one `engines.node` carries into the
@@ -85,10 +85,9 @@ function scaffoldDefaults(options) {
     defaultsDir,
     outputDir: options.outputDir,
     fileMap,
-    // The firewall step and the workspace flag are devkit's: the brand lane gets both
-    // inside composeTargetWorkflows below, a STANDALONE target here, where the flag
-    // renders to nothing since it declares no workspaces.
-    transform: (contents) => renderInstallWorkspace(renderInstallFirewall(contents)),
+    // A STANDALONE target's workflow gets devkit's mark, firewall step and empty
+    // workspace flag here; the brand lane gets its own inside composeTargetWorkflows below.
+    transform: renderStandaloneWorkflow,
     logger: options.logger,
   });
 

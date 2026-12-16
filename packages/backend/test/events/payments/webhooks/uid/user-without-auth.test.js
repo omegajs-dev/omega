@@ -8,7 +8,7 @@
  * The real trigger runs on the emulator (_webhook-harness.js), over a project of the run's
  * own whose Auth holds exactly the uids the case names.
  */
-const { runTrigger } = require('../../../lib/_webhook-harness.js');
+const { runTrigger } = require('../../../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -31,7 +31,7 @@ function runSubscriptionCreated({ authUids, seed = {}, reporting = true }) {
   });
 }
 
-/** The user doc of a subscriber who already exists — what an UPDATE lands on */
+/** The user doc of a subscriber who already exists: what an UPDATE lands on */
 function existingUser() {
   return {
     auth: { uid: UID, email: `${UID}@example.com` },

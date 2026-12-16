@@ -4,14 +4,13 @@
  * push into, demo-* no-op), the payload (identity and the blocks the brand
  * declares, repo slugs from @omega.js/config's ONE derivation), the no-op on an
  * unchanged config, the hub-owned fields no push touches, and a dry run that
- * writes nothing. The emulator cases skip without the firebase CLI or a JVM.
+ * writes nothing. The emulator cases fail without the firebase CLI or a JVM.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after, mkTmp, ownEnv } = require('@omega.js/devkit/test');
+const { describe, test, before, after, mkTmp, ownEnv, needs } = require('@omega.js/devkit/test');
 
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../../../src/config.js');
 const service = require('../../../src/services/directory/index.js');
-const { onEmulator } = require('@omega.js/devkit/test/firebase-emulator');
 const { startProjects } = require('../../lib/emulator-projects.js');
 
 const BRAND = { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' };
@@ -119,7 +118,7 @@ describe('directory', () => {
     assert.match(result.reason, /DIRECTORY_SERVICE_ACCOUNT/);
   });
 
-  describe('on the emulator', onEmulator(), () => {
+  describe('on the emulator', { skip: needs('firebase', 'java') }, () => {
     let google;
     before(async () => { google = await startProjects('directory'); });
     after(() => google?.stop());

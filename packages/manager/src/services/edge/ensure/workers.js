@@ -7,8 +7,8 @@
  *
  * A missing script or secret throws before any request. Every upload tags the
  * worker `omega:<brand.id>`; a worker config does not name is removed only when
- * that is its one `omega:` tag, and a route only when it points at a worker
- * config names or one removed this run.
+ * that is its one `omega:` tag. Routes are the zone's whole list: every route
+ * config does not name is removed, and an empty list removes them all.
  */
 const { join } = require('node:path');
 const { FUNCTIONS_REGION } = require('@omega.js/config');
@@ -19,11 +19,26 @@ const { templateObject } = require('../../../config.js');
 const { cacheRead } = require('../lib/read-cache.js');
 const { accountId: resolveAccountId } = require('../lib/account-id.js');
 const { getZoneId, zoneGate } = require('../lib/ruleset-helper.js');
-const { printLeftAlone } = require('../../../lib/left-alone.js');
+const { isForbidden } = require('../lib/cloudflare-api.js');
+const { printRemoved } = require('../../../lib/removed.js');
 const { dryRunPlan } = require('../../../lib/run-gates.js');
+
+const SCRIPTS_READ_DENIED = 'CLOUDFLARE_TOKEN lacks the "Workers Scripts Read" permission (account level), so the workers step cannot read the account\'s workers: add it to the token';
+const ROUTES_READ_DENIED = 'CLOUDFLARE_TOKEN lacks the "Workers Routes Read" permission (zone level), so the workers step cannot read the zone\'s routes: add it to the token';
 
 // The mark a worker carries for each brand that uploaded it
 const brandTag = (brandId) => `omega:${brandId}`;
+
+// A list read whose 403 fails the step naming the permission the token lacks
+async function readList(api, endpoint, deniedMessage) {
+  try {
+    const response = await api.makeRequest(endpoint);
+    return response.result || [];
+  } catch (error) {
+    if (!isForbidden(error)) throw error;
+    throw new Error(deniedMessage);
+  }
+}
 
 // Removable only when this brand's tag is the one omega tag it carries
 function ownedBy(worker, tag) {
@@ -77,12 +92,7 @@ module.exports = async function ensureWorkers(context) {
   const gated = zoneGate(context, 'workers');
   if (gated) return gated;
 
-  // === DIFF config presence first — reads are pointless without any config ===
-  const workersConfig = brandConfig?.edge?.providers?.cloudflare?.workers;
-  if (!workersConfig || workersConfig.length === 0) {
-    console.log(`      ${chalk.dim('⊘ No workers configured')}`);
-    return;
-  }
+  const workersConfig = brandConfig?.edge?.providers?.cloudflare?.workers ?? [];
 
   // Scripts and secrets are local inputs: a missing one fails before any request
   const { env = process.env } = options;
@@ -93,10 +103,8 @@ module.exports = async function ensureWorkers(context) {
 
   // === READ ===
   const accountId = await resolveAccountId(context);
-  const workersResponse = await api.makeRequest(`/accounts/${accountId}/workers/scripts`);
-  const existingWorkers = workersResponse.result || [];
-  const routesResponse = await api.makeRequest(`/zones/${zoneId}/workers/routes`);
-  const existingRoutes = routesResponse.result || [];
+  const existingWorkers = await readList(api, `/accounts/${accountId}/workers/scripts`, SCRIPTS_READ_DENIED);
+  const existingRoutes = await readList(api, `/zones/${zoneId}/workers/routes`, ROUTES_READ_DENIED);
 
   console.log(`      ${chalk.green('✓')} Read ${chalk.dim(`(${existingWorkers.length} items)`)}`);
   cacheRead(brandRoot, 'workers', {
@@ -140,26 +148,17 @@ module.exports = async function ensureWorkers(context) {
     }
   }
 
-  // Stale: a worker config does not name that only this brand tagged, and a
-  // route config does not name that points at a worker config names or removes
+  // Stale: every route config does not name, and a worker config does not
+  // name that only this brand tagged
   const configRoutePatterns = new Set(workersConfig.map((w) => templateObject(w.route, { domain })));
   const configWorkerNames = new Set(workersConfig.map((w) => w.name));
 
-  const unnamedWorkers = existingWorkers.filter((w) => !configWorkerNames.has(w.id));
-  const workersToDelete = unnamedWorkers.filter((w) => ownedBy(w, tag));
-  const routeOwners = new Set([...configWorkerNames, ...workersToDelete.map((w) => w.id)]);
-  const unnamedRoutes = existingRoutes.filter((r) => !configRoutePatterns.has(r.pattern));
-  const routesToDelete = unnamedRoutes.filter((r) => routeOwners.has(r.script));
+  const routesToDelete = existingRoutes.filter((r) => !configRoutePatterns.has(r.pattern));
+  const workersToDelete = existingWorkers.filter((w) => !configWorkerNames.has(w.id) && ownedBy(w, tag));
 
-  for (const route of routesToDelete) {
-    console.log(`      ${chalk.dim('·')} remove route ${chalk.cyan(route.pattern)}`);
-  }
-  for (const worker of workersToDelete) {
-    console.log(`      ${chalk.dim('·')} remove worker ${chalk.cyan(worker.id)}`);
-  }
-  printLeftAlone([
-    ...unnamedWorkers.filter((w) => !workersToDelete.includes(w)).map((w) => `worker ${w.id}`),
-    ...unnamedRoutes.filter((r) => !routesToDelete.includes(r)).map((r) => `route ${r.pattern}`),
+  printRemoved([
+    ...routesToDelete.map((r) => `route ${r.pattern}`),
+    ...workersToDelete.map((w) => `worker ${w.id}`),
   ]);
 
   if (workersToCreate.length === 0 && workersToUpdate.length === 0
@@ -242,7 +241,6 @@ module.exports = async function ensureWorkers(context) {
     try {
       await api.makeRequest(`/zones/${zoneId}/workers/routes/${route.id}`, { method: 'DELETE' });
       output.routesDeleted.push(route.pattern);
-      console.log(`      ${chalk.green('✓')} Removed route: ${chalk.cyan(route.pattern)}`);
     } catch (error) {
       console.error(`      ${chalk.red('✗')} Failed to remove route ${chalk.cyan(route.pattern)}${chalk.dim(`: ${error.message}`)}`);
       output.errors.push({ route: route.pattern, error: error.message });
@@ -254,7 +252,6 @@ module.exports = async function ensureWorkers(context) {
     try {
       await api.makeRequest(`/accounts/${accountId}/workers/scripts/${worker.id}`, { method: 'DELETE' });
       output.workersDeleted.push(worker.id);
-      console.log(`      ${chalk.green('✓')} Removed worker: ${chalk.cyan(worker.id)}`);
     } catch (error) {
       console.error(`      ${chalk.red('✗')} Failed to remove worker ${chalk.cyan(worker.id)}${chalk.dim(`: ${error.message}`)}`);
       output.errors.push({ worker: worker.id, error: error.message });
@@ -263,7 +260,7 @@ module.exports = async function ensureWorkers(context) {
 
   return {
     status: output.errors.length > 0 ? 'warned' : 'success',
-    ...(output.errors.length > 0 ? { reason: `${output.errors.length} worker(s) failed: ${output.errors.map((e) => e.worker).join(', ')}` } : {}),
+    ...(output.errors.length > 0 ? { reason: `${output.errors.length} worker(s) failed: ${output.errors.map((e) => e.worker || e.route).join(', ')}` } : {}),
     output: { workers: output },
   };
 };

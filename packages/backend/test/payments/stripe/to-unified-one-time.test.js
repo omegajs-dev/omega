@@ -11,6 +11,7 @@ const FIXTURE_SESSION = require('../../fixtures/stripe/checkout-session-complete
 const FIXTURE_INVOICE_FAILED = require('../../fixtures/stripe/invoice-payment-failed.json');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { assertUnresolvedProduct } = require('../../lib/_unresolved-product.js');
 
 // Mock config matching the @omega.js/backend template (new flat price structure)
 const MOCK_CONFIG = {
@@ -31,8 +32,15 @@ const MOCK_CONFIG = {
   },
 };
 
+/**
+ * A purchase the config sells, transformed: a case about anything but the
+ * product names credits-100 unless it names its own, since one naming no
+ * product is refused (the refusal cases call the library directly)
+ */
 function toUnifiedOneTime(rawResource, options) {
-  return Stripe.toUnifiedOneTime(rawResource, { config: MOCK_CONFIG, ...options });
+  const sold = { ...rawResource, metadata: { productId: 'credits-100', ...rawResource.metadata } };
+
+  return Stripe.toUnifiedOneTime(sold, { config: MOCK_CONFIG, ...options });
 }
 
 describe('Stripe toUnifiedOneTime() transformation', () => {
@@ -65,22 +73,22 @@ describe('Stripe toUnifiedOneTime() transformation', () => {
     assert.strictEqual(result.product.name, '500 Credits', 'Should have correct name');
   });
 
-  test('product-falls-back-to-unknown-on-missing-metadata', async () => {
-    const result = toUnifiedOneTime({});
-    assert.strictEqual(result.product.id, 'unknown', 'No metadata → unknown');
-    assert.strictEqual(result.product.name, 'Unknown', 'No metadata → Unknown name');
+  test('a-purchase-naming-no-product-is-refused-never-made-unknown', async () => {
+    assertUnresolvedProduct(() => {
+      return Stripe.toUnifiedOneTime({ id: 'cs_no_product', status: 'complete', metadata: { orderId: '1234-5678-9012' } }, { config: MOCK_CONFIG });
+    }, { resourceId: 'cs_no_product', named: 'no product' });
   });
 
-  test('product-falls-back-to-product-id-on-unknown-product', async () => {
-    const result = toUnifiedOneTime({ metadata: { productId: 'nonexistent-product' } });
-    assert.strictEqual(result.product.id, 'nonexistent-product', 'Unknown product → uses ID as-is');
+  test('a-purchase-naming-a-product-the-config-lacks-is-refused', async () => {
+    assertUnresolvedProduct(() => {
+      return Stripe.toUnifiedOneTime({ id: 'cs_unsold', status: 'complete', metadata: { productId: 'nonexistent-product' } }, { config: MOCK_CONFIG });
+    }, { resourceId: 'cs_unsold', named: 'nonexistent-product' });
   });
 
-  test('product-without-config', async () => {
-    const result = Stripe.toUnifiedOneTime({ metadata: { productId: 'credits-100' } }, {});
-    assert.strictEqual(result.product.id, 'credits-100', 'Without config → uses metadata ID');
-    // resolveProductOneTime returns { name: 'Unknown' } when config has no products array
-    assert.strictEqual(result.product.name, 'Unknown', 'Without config → Unknown name');
+  test('a-config-with-no-products-refuses-the-purchase', async () => {
+    assertUnresolvedProduct(() => {
+      return Stripe.toUnifiedOneTime({ id: 'cs_no_catalog', status: 'complete', metadata: { productId: 'credits-100' } }, {});
+    }, { resourceId: 'cs_no_catalog', named: 'credits-100' });
   });
 
   // ─── Payment metadata ───
@@ -112,16 +120,6 @@ describe('Stripe toUnifiedOneTime() transformation', () => {
   test('payment-price-resolves-from-config', async () => {
     const result = toUnifiedOneTime({ metadata: { productId: 'credits-100' } });
     assert.strictEqual(result.payment.price, 9.99, 'Should resolve price from config');
-  });
-
-  test('payment-price-zero-on-unknown-product', async () => {
-    const result = toUnifiedOneTime({ metadata: { productId: 'nonexistent' } });
-    assert.strictEqual(result.payment.price, 0, 'Unknown product → price 0');
-  });
-
-  test('payment-price-zero-when-no-metadata', async () => {
-    const result = toUnifiedOneTime({});
-    assert.strictEqual(result.payment.price, 0, 'No metadata → price 0');
   });
 
   test('payment-event-metadata-passed-through', async () => {
@@ -160,12 +158,12 @@ describe('Stripe toUnifiedOneTime() transformation', () => {
   test('empty-input-gets-safe-defaults', async () => {
     const result = toUnifiedOneTime({});
 
-    assert.strictEqual(result.product.id, 'unknown', 'Empty → unknown product');
+    assert.strictEqual(result.product.id, 'credits-100', 'A purchase naming only its product → that product');
     assert.strictEqual(result.status, 'unknown', 'Empty → unknown status');
     assert.strictEqual(result.payment.provider, 'stripe', 'Empty → still stripe');
     assert.strictEqual(result.payment.orderId, null, 'Empty → null orderId');
     assert.strictEqual(result.payment.resourceId, null, 'Empty → null resourceId');
-    assert.strictEqual(result.payment.price, 0, 'Empty → price 0');
+    assert.strictEqual(result.payment.price, 9.99, 'A purchase naming only its product → its price');
   });
 
   test('no-expires-or-trial-on-one-time', async () => {

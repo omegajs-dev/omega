@@ -223,7 +223,7 @@ Add to `.claude/settings.json`:
 
 | Purpose | File |
 |---------|------|
-| Tool definitions (roles + annotations) | `src/mcp/tools.js` |
+| Tool definitions (roles + annotations), one file per concern | `src/mcp/tools/` (`firestore.js`, `messaging.js`, `users.js`, `marketing.js`, `payments.js`, `posts.js`, `operations.js`), assembled by `src/mcp/tools/index.js` |
 | Shared utilities (auth, filtering, consumer loading) | `src/mcp/utils.js` |
 | HTTP handler (discovery, the caller's role, the protocol) | `src/mcp/handler.js` |
 | OAuth authorize, token, and client registration | `src/mcp/oauth.js` |
@@ -239,7 +239,11 @@ Add to `.claude/settings.json`:
 
 ### Built-in tools (in @omega.js/backend itself)
 
-Add a tool definition to `src/mcp/tools.js` with `name`, `description`, `role`, `method`, `path`, `annotations`, and `inputSchema`. The `path` is the route as served, `/omega/<route>` (e.g. `/omega/admin/firestore`), and the HTTP client calls it untouched.
+- Add a tool definition to its concern's file in `src/mcp/tools/` with `name`, `description`, `role`, `method`, `path`, `annotations`, and `inputSchema`.
+  - The concern files: `firestore.js` (documents), `messaging.js` (email, push), `users.js` (accounts, subscriptions), `marketing.js` (campaigns, contacts), `payments.js` (cancel, refund, portal), `posts.js` (blog posts), `operations.js` (stats, cron, backup, hooks, UUID, health).
+  - `src/mcp/tools/index.js` assembles them into the one list both transports serve.
+  - A module a definition reads is required at the top of its file: `marketing.js` takes `CAMPAIGN_TYPES` from the campaign cron's helper.
+- The `path` is the route as served, `/omega/<route>` (e.g. `/omega/admin/firestore`), and the HTTP client calls it untouched.
 
 ### Consumer tools (in a consumer project)
 

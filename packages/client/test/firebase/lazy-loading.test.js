@@ -8,8 +8,8 @@
  */
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { describe, test, before, after, clientPage, PAGE_CONFIG, SPAWN_TIMEOUT } = require('../lib/door.js');
-const { startFirebase, onEmulator, LISTEN } = require('../lib/emulator.js');
+const { describe, test, before, after, needs, clientPage, PAGE_CONFIG, SPAWN_TIMEOUT } = require('../lib/door.js');
+const { startFirebase, LISTEN } = require('../lib/emulator.js');
 
 const modules = { auth: path.join(__dirname, '..', 'lib', 'page', 'auth.js') };
 
@@ -32,7 +32,7 @@ describe('firebase-lazy', () => {
   });
 });
 
-describe('firebase-lazy, on the emulators', onEmulator(), () => {
+describe('firebase-lazy, on the emulators', { skip: needs('firebase', 'java') }, () => {
   let firebase;
 
   before(async () => { firebase = await startFirebase('lazy-loading'); });

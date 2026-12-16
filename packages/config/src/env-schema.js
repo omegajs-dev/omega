@@ -121,8 +121,8 @@ const ENV_SCHEMA = [
     delivery:    { web: 'ci', backend: 'env' },
     label:       'Cloudflare API token',
     url:         'https://dash.cloudflare.com/profile/api-tokens',
-    hint:        'Create a token with Zone edit on the brand zone, plus Account Settings Write for Web Analytics; the DNS-writing flows and the zone nameserver read both use it',
-    description: 'Cloudflare API token with Zone edit, plus Account Settings Write for the edge service\'s Web Analytics site: the edge service and every DNS-writing flow use it, plus the backend\'s cache-purge calls. The web build workflow\'s post-publish purge step reads it from the runner env, so the publish lane pushes it as a repo secret.',
+    hint:        'Create a token with Zone edit on the brand zone, plus Workers Scripts Read (account level) and Workers Routes Read (zone level), the Edit form of each to write or delete a worker or route, and Account Settings Write for Web Analytics; the DNS-writing flows and the zone nameserver read both use it',
+    description: 'Cloudflare API token with Zone edit, plus "Workers Scripts Read" (account level) and "Workers Routes Read" (zone level) for the edge service\'s workers step, the Edit form of each to write or delete a worker or route, and Account Settings Write for its Web Analytics site: the edge service and every DNS-writing flow use it, plus the backend\'s cache-purge calls. The web build workflow\'s post-publish purge step reads it from the runner env, so the publish lane pushes it as a repo secret.',
   },
   {
     name:        'NAMECHEAP_USERNAME',

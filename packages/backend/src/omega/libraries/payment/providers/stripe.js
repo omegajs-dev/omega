@@ -2,6 +2,7 @@ const powertools = require('node-powertools');
 const { STRIPE_API_VERSION } = require('@omega.js/config');
 const fetchFailure = require('../fetch-failure.js');
 const assertRefundLinkage = require('../refund-linkage.js');
+const { toProduct, productById, unresolvedProduct, resolvePrice } = require('../products.js');
 const { envReader, instanceEnv } = require('../../env.js');
 const assertLicensedPayments = require('../license.js');
 
@@ -165,33 +166,41 @@ const Stripe = {
   /**
    * Place a webhook by Stripe's record, so the endpoint's version never matters: a refunded
    * charge, or a subscription invoice whose `parent` names no subscription, moves onto it.
-   * @returns {Promise<object>} The event, its category, resourceType, resourceId and chargeId settled
+   * A refunded charge is read on every pass, a retry's already-placed one too, by the id
+   * its envelope names. Every record read comes back as `records`, so no later step of
+   * the run reads it again.
+   * @returns {Promise<object>} `{ ...event, records }`: category, resourceType, resourceId and chargeId settled
    */
   async placeEvent(event, { raw, ctx }) {
-    if (event.type === 'charge.refunded' && event.resourceType === 'charge') {
+    if (event.type === 'charge.refunded') {
       const chargeId = refundedChargeId(raw, { fn: 'placeEvent', eventType: event.type });
       const charge = await this.fetchResource('charge', chargeId, { ctx });
+      const invoice = await this.invoiceOfCharge(charge, { ctx });
 
-      return placeOnSubscription(event, await this.invoiceOfCharge(charge, { ctx }));
+      return { ...placeOnSubscription(event, invoice), records: { charge, invoice } };
     }
 
     const billingReason = this.extractResource(raw)?.billing_reason || '';
 
     if (event.resourceType === 'invoice' && billingReason.startsWith('subscription')) {
-      return placeOnSubscription(event, await this.fetchResource('invoice', event.resourceId, { ctx }));
+      const invoice = await this.fetchResource('invoice', event.resourceId, { ctx });
+
+      return { ...placeOnSubscription(event, invoice), records: { invoice } };
     }
 
-    return event;
+    return { ...event, records: {} };
   },
 
   /**
    * Whether a charge (its invoice id) was the subscription's first: the invoice Stripe
-   * billed when the subscription was created. Throws when Stripe cannot answer.
+   * billed when the subscription was created. The invoice placement read is used when it
+   * is that charge; otherwise it is read. Throws when Stripe cannot answer.
    * @returns {Promise<boolean>}
    */
-  async isFirstCharge(subscription, chargeId, { ctx } = {}) {
-    const stripe = this.init({ env: instanceEnv(ctx?.omega) });
-    const invoice = await stripe.invoices.retrieve(chargeId);
+  async isFirstCharge(subscription, chargeId, { records, ctx } = {}) {
+    const invoice = records?.invoice?.id === chargeId
+      ? records.invoice
+      : await this.init({ env: instanceEnv(ctx?.omega) }).invoices.retrieve(chargeId);
 
     return invoice.billing_reason === 'subscription_create';
   },
@@ -200,29 +209,36 @@ const Stripe = {
    * What a Stripe refund actually moved, from Stripe's own record of the charge
    *
    * The envelope gives the charge id only, never an amount: a forged payload could
-   * name any total. The one-time path already fetched the charge; the subscription
-   * path looks it up, and a uid it carries must be this owner's ([../refund-linkage.js](../refund-linkage.js)).
+   * name any total. The one-time path's resource IS the charge; a subscription refund
+   * takes the charge placeEvent() read, and a uid it carries must be this owner's
+   * ([../refund-linkage.js](../refund-linkage.js)).
    *
    * @param {object} resource - The resource already fetched from Stripe (the record the charge must link back to)
-   * @param {object} [options] - { raw, eventType, ctx }: the envelope, for the charge id only
+   * @param {object} [options] - { raw, refundId, eventType, resourceType, records, ctx }: `records.charge` is the charge placement read
    * @returns {Promise<{ amount: string|null, currency: string, reason: string|null }>}
    */
   async getRefundDetails(resource, options = {}) {
-    // The charge the one-time path already fetched IS the answer, and it was
-    // fetched by the event's own resourceId — self-consistent, nothing to link
+    // The charge the one-time path already fetched IS the answer, and it was fetched
+    // by the event's own resourceId: self-consistent, nothing to link
     if (resource?.object === 'charge') {
       return this.toRefundDetails(resource);
     }
 
-    const chargeId = refundedChargeId(options.raw, { fn: 'getRefundDetails', eventType: options.eventType });
-    const charge = await this.fetchResource('charge', chargeId, options);
-    const chargeUid = this.getUid(charge || {});
+    // Only placeEvent() turns a charge.refunded into a subscription refund, and it reads
+    // the charge to do so: a subscription refund with no charge in hand is a broken invariant
+    const charge = options.records?.charge;
+
+    if (!charge) {
+      throw new Error(`stripe getRefundDetails(): subscription ${resource?.id} has no refunded charge in hand. A Stripe subscription refund is only ever placed by placeEvent(), which reads the charge`);
+    }
+
+    const chargeUid = this.getUid(charge);
 
     // The charge is a SECOND record, keyed by an id the payload chose. Placement decides the
     // subscription: placeEvent put this event on the one the charge's own invoice names. A
     // uid the charge carries must still be this owner's
     if (chargeUid) {
-      assertRefundLinkage({ provider: 'stripe', refundType: 'charge', refundId: chargeId, field: 'metadata.uid', found: chargeUid, expected: this.getUid(resource || {}), resourceType: resource?.object || 'resource', resourceId: resource?.id || null, ctx: options.ctx });
+      assertRefundLinkage({ provider: 'stripe', refundType: 'charge', refundId: charge.id, field: 'metadata.uid', found: chargeUid, expected: this.getUid(resource || {}), resourceType: resource?.object || 'resource', resourceId: resource?.id || null, ctx: options.ctx });
     }
 
     return this.toRefundDetails(charge);
@@ -502,7 +518,7 @@ const Stripe = {
 
     // Resolve product + price from config
     const productId = rawResource.metadata?.productId;
-    const product = resolveProductOneTime(productId, config);
+    const product = productById(productId, config, { provider: 'stripe', resourceType: rawResource.object || 'payment', resourceId: rawResource.id });
     const price = resolvePrice(productId, 'once', config);
 
     return {
@@ -696,60 +712,43 @@ function resolveFrequency(raw) {
 
 /**
  * Resolve product by matching the Stripe product ID against config products
- * Returns { id, name } — falls back to basic if no match is found
+ * Returns { id, name }, or throws the unresolved-product failure ([../products.js](../products.js))
  */
 function resolveProduct(raw, config) {
   // Get the Stripe product ID from the subscription
   const stripeProductId = raw.items?.data?.[0]?.price?.product || null;
+  const resource = { provider: 'stripe', resourceType: 'subscription', resourceId: raw.id };
 
   if (!stripeProductId || !config.payment?.products) {
-    return { id: 'basic', name: 'Basic' };
+    throw unresolvedProduct({ ...resource, named: stripeProductId });
   }
 
   // Test-mode sentinel: the test provider synthesizes "_test_<id>" when no real
   // Stripe product is configured. Map it back to the matching @omega.js/backend product so the
   // pipeline can be exercised end-to-end without real Stripe credentials.
   if (typeof stripeProductId === 'string' && stripeProductId.startsWith('_test_')) {
-    const bemId = stripeProductId.slice('_test_'.length);
-    const product = config.payment.products.find((p) => p.id === bemId);
-    if (product) {
-      return { id: product.id, name: product.name || product.id };
+    const product = config.payment.products.find((p) => p.id === stripeProductId.slice('_test_'.length));
+
+    if (!product) {
+      throw unresolvedProduct({ ...resource, named: stripeProductId });
     }
-    return { id: 'basic', name: 'Basic' };
+
+    return toProduct(product);
   }
 
   for (const product of config.payment.products) {
     // Match current product ID
     if (product.stripe?.productId === stripeProductId) {
-      return { id: product.id, name: product.name || product.id };
+      return toProduct(product);
     }
 
     // Match legacy product IDs (pre-migration Stripe products)
     if (product.stripe?.legacyProductIds?.includes(stripeProductId)) {
-      return { id: product.id, name: product.name || product.id };
+      return toProduct(product);
     }
   }
 
-  // No match found
-  return { id: 'basic', name: 'Basic' };
-}
-
-/**
- * Resolve product for one-time payments by matching productId from metadata
- * Returns { id, name } — falls back to 'unknown' if no match is found
- */
-function resolveProductOneTime(productId, config) {
-  if (!productId || !config.payment?.products) {
-    return { id: productId || 'unknown', name: 'Unknown' };
-  }
-
-  const product = config.payment.products.find(p => p.id === productId);
-
-  if (!product) {
-    return { id: productId, name: productId };
-  }
-
-  return { id: product.id, name: product.name || product.id };
+  throw unresolvedProduct({ ...resource, named: stripeProductId });
 }
 
 /**
@@ -785,24 +784,6 @@ function resolveStartDate(raw) {
       ? powertools.timestamp(startDate, { output: 'unix' })
       : EPOCH_ZERO_UNIX,
   };
-}
-
-/**
- * Resolve the display price for a product/frequency from config
- *
- * @param {string} productId - Product ID (e.g., 'premium')
- * @param {string} frequency - 'monthly', 'annually', or 'once'
- * @param {object} config - App config
- * @returns {number} Price amount (e.g., 4.99) or 0
- */
-function resolvePrice(productId, frequency, config) {
-  const product = config.payment?.products?.find(p => p.id === productId);
-
-  if (!product || !product.prices) {
-    return 0;
-  }
-
-  return product.prices[frequency] || 0;
 }
 
 module.exports = Stripe;

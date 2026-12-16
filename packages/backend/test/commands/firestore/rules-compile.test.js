@@ -269,8 +269,8 @@ describe('Compiled Firestore rules: two sources, one artifact, merged by match',
 
     const block = compiled.split('match /payments-carts/{uid} {')[1].split('\n    }')[0];
 
-    assert.match(block, /allow create: if isUser\(uid\)[\s\S]*?'pending';/, 'the untightened op keeps the framework condition alone');
-    assert.match(block, /allow update: if isUser\(uid\)[\s\S]*?'pending' && \(getIncomingData\(\)\.total < 100\);/, 'only the tightened op carries the brand condition');
+    assert.match(block, /allow create: if isUser\(uid\) && isNewCart\(uid\);/, 'the untightened op keeps the framework condition alone');
+    assert.match(block, /allow update: if isUser\(uid\)[\s\S]*?== 'completed' && isNewCart\(uid\)\)\) && \(getIncomingData\(\)\.total < 100\);/, 'only the tightened op carries the brand condition');
   });
 
   // Two brand blocks on the SAME canonical path: the second tightens what the

@@ -102,6 +102,37 @@ const runVerb = (dir, args, timeout = VERB_TIMEOUT, env = {}) => runTestVerb(CLI
 
 const readText = (file) => (fs.existsSync(file) ? stripVTControlCharacters(fs.readFileSync(file, 'utf8')) : null);
 
+// A target translated into es by the chatgpt provider, whose call fails on a missing key, so a call shows in the log.
+const TRANSLATED_CONFIG = `{
+  brand: { id: 'fixture', name: 'Fixture', url: 'https://fixture.example.com', description: 'A fixture brand.' },
+  translation: { languages: ['es'], providers: { chatgpt: {} } },
+  targets: { web: { type: 'web' } },
+}`;
+const CACHE_ONLY_LINE = '--cached-only: cold pages will ship untranslated, not be translated';
+const PROVIDER_FAILED = 'requires OPENAI_API_KEY';
+
+/**
+ * Run `omega test <args>` on a fresh translated target with an empty translations/ and no OpenAI key.
+ * @param {string[]} args - The verb's arguments after `test`
+ * @returns {Promise<{status: number|null, output: string}>}
+ */
+async function runTranslated(args) {
+  const dir = webTarget({ 'config/omega.json5': TRANSLATED_CONFIG });
+  fs.mkdirSync(path.join(dir, 'translations'));
+  return runVerb(dir, args, VERB_TIMEOUT, { OPENAI_API_KEY: undefined });
+}
+
+/**
+ * Assert a translated target's run built cache-only, its cold home warned as untranslated, no page reached the provider, and it passed.
+ * @param {{status: number|null, output: string}} result - The run
+ */
+function assertNoProviderCall(result) {
+  assert.ok(result.output.includes(CACHE_ONLY_LINE), `the build is cache-only\n${result.output}`);
+  assert.ok(result.output.split('\n').some((line) => line.includes('[es] /:') && line.includes('cold')), `the cold home is warned for es\n${result.output}`);
+  assert.ok(!result.output.includes(PROVIDER_FAILED), `no page reached the provider\n${result.output}`);
+  assert.strictEqual(result.status, 0, result.output);
+}
+
 describe('omega test on a web target', () => {
   let green;
 
@@ -159,6 +190,7 @@ describe('omega test on a web target', () => {
       ['--filter home', ['--filter needs a text', '--filter=<text>']],
       ['--filter=home --filter=other', ['--filter is given once']],
       ['--env=x', ['--env is not a flag']],
+      ['--cached-only', ['refuses --cached-only', '--filter=<text>']],
     ];
 
     for (const [arg, names] of refused) {
@@ -275,6 +307,14 @@ describe('omega test on a web target', () => {
     assert.ok(result.output.includes('WARNING: TEST_EXTENDED_MODE IS TRUE'), result.output);
     assert.ok(result.output.includes('Suites call REAL external services instead of skipping them.'), result.output);
     assert.strictEqual(readText(path.join(dir, 'extended-seen.txt')), 'true', result.output);
+  });
+
+  test('a translated target with no saved translation builds cache-only, ships its pages untranslated, calls no provider, and passes', { timeout: VERB_CASE_TIMEOUT }, async () => {
+    assertNoProviderCall(await runTranslated([]));
+  });
+
+  test('--extended leaves the build cache-only: no provider is called, and the run passes', { timeout: VERB_CASE_TIMEOUT }, async () => {
+    assertNoProviderCall(await runTranslated(['--extended']));
   });
 
   test('a project _init.js that throws names the file, runs no case, and exits 1', { timeout: VERB_CASE_TIMEOUT }, async () => {

@@ -15,6 +15,7 @@ const FIXTURE_PAUSED = require('../../fixtures/chargebee/subscription-paused.jso
 const FIXTURE_LEGACY = require('../../fixtures/chargebee/subscription-legacy-plan.json');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { assertUnresolvedProduct } = require('../../lib/_unresolved-product.js');
 
 // Mock config matching the @omega.js/backend template
 const MOCK_CONFIG = {
@@ -41,8 +42,13 @@ const MOCK_CONFIG = {
   },
 };
 
+/**
+ * A subscription the config sells, transformed: a case about anything but the
+ * product gets pro's legacy plan unless it names its own, since one naming no
+ * product is refused (the refusal cases call the library directly)
+ */
 function toUnifiedSubscription(rawSubscription, options) {
-  return Chargebee.toUnifiedSubscription(rawSubscription, { config: MOCK_CONFIG, ...options });
+  return Chargebee.toUnifiedSubscription({ plan_id: 'somiibo-premium-monthly-1', ...rawSubscription }, { config: MOCK_CONFIG, ...options });
 }
 
 describe('Chargebee toUnifiedSubscription() transformation', () => {
@@ -120,24 +126,31 @@ describe('Chargebee toUnifiedSubscription() transformation', () => {
     assert.strictEqual(result.product.id, 'pro', 'Legacy annual plan → pro');
   });
 
-  test('product-falls-back-to-basic-on-unknown', async () => {
-    const result = toUnifiedSubscription({
-      subscription_items: [{ item_price_id: 'unknown-product-monthly' }],
-    });
-    assert.strictEqual(result.product.id, 'basic', 'Unknown item → basic');
+  test('an-unmatched-item-price-and-plan-is-refused-never-made-basic', async () => {
+    assertUnresolvedProduct(() => {
+      return Chargebee.toUnifiedSubscription({
+        id: 'sub_cb_unmatched',
+        status: 'active',
+        subscription_items: [{ item_price_id: 'unknown-product-monthly' }],
+        plan_id: 'unknown-legacy-plan-1',
+      }, { config: MOCK_CONFIG });
+    }, { resourceId: 'sub_cb_unmatched', named: 'unknown-product-monthly' });
   });
 
-  test('product-falls-back-to-basic-on-missing', async () => {
-    const result = toUnifiedSubscription({});
-    assert.strictEqual(result.product.id, 'basic', 'No plan → basic');
+  test('a-subscription-naming-no-product-is-refused', async () => {
+    assertUnresolvedProduct(() => {
+      return Chargebee.toUnifiedSubscription({ id: 'sub_cb_no_product', status: 'active' }, { config: MOCK_CONFIG });
+    }, { resourceId: 'sub_cb_no_product', named: 'no product' });
   });
 
-  test('product-falls-back-to-basic-without-config', async () => {
-    const result = Chargebee.toUnifiedSubscription(
-      { subscription_items: [{ item_price_id: 'somiibo-pro-monthly' }] },
-      {},
-    );
-    assert.strictEqual(result.product.id, 'basic', 'No config → basic');
+  test('a-config-with-no-products-refuses-the-subscription', async () => {
+    assertUnresolvedProduct(() => {
+      return Chargebee.toUnifiedSubscription({
+        id: 'sub_cb_no_catalog',
+        status: 'active',
+        subscription_items: [{ item_price_id: 'somiibo-pro-monthly' }],
+      }, { config: { payment: {} } });
+    }, { resourceId: 'sub_cb_no_catalog', named: 'somiibo-pro-monthly' });
   });
 
   // ─── Frequency resolution ───
@@ -336,7 +349,7 @@ describe('Chargebee toUnifiedSubscription() transformation', () => {
   test('empty-subscription-gets-safe-defaults', async () => {
     const result = toUnifiedSubscription({});
 
-    assert.strictEqual(result.product.id, 'basic', 'Empty → basic product');
+    assert.strictEqual(result.product.id, 'pro', 'A subscription naming only its plan → that plan\'s product');
     assert.strictEqual(result.status, 'cancelled', 'Empty → cancelled (no status field)');
     assert.strictEqual(result.trial.claimed, false, 'Empty → trial not claimed');
     assert.strictEqual(result.cancellation.pending, false, 'Empty → not pending');

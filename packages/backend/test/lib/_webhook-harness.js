@@ -1,14 +1,17 @@
 /**
- * Shared harness for the webhook-pipeline suites: the real payments-webhooks
- * trigger on a real instance (_own-omega.js), run in this process over a Firestore
- * and Auth of the run's own on the emulator (_own-firestore.js), so a case starts from
- * an exact prior state with no persona or payment history behind it, and the deployed
- * trigger never answers the same event first. `_`-prefixed: a helper, never a suite.
+ * Shared harness for the payments suites: the real payments-webhooks trigger on a real
+ * instance (_own-omega.js), run in this process over a Firestore and Auth of the run's own
+ * on the emulator (_own-firestore.js), so a case starts from an exact prior state and the
+ * deployed trigger never answers the same event first. Beside it, the one home of the
+ * provider stand-ins (Stripe, PayPal) and of the documents the payments suites seed.
+ * `_`-prefixed: a helper, never a suite.
  */
 const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const onWrite = loadHandler(require.resolve('../../dist/omega/events/firestore/payments-webhooks/on-write.js'));
 const Stripe = require('../../dist/omega/libraries/payment/providers/stripe.js');
+const PayPal = require('../../dist/omega/libraries/payment/providers/paypal.js');
 const TestLib = require('../../dist/omega/libraries/payment/providers/test.js');
+const stripeWebhook = require('../../dist/omega/routes/payments/webhook/providers/stripe.js');
 const { ownFirestore } = require('./_own-firestore.js');
 const { ownOmega, ownContext } = require('./_own-omega.js');
 const { failWrites } = require('./_firestore-faults.js');
@@ -18,7 +21,7 @@ const CONFIG = {
   payment: {
     products: [
       { id: 'basic', name: 'Basic', type: 'subscription' },
-      { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 4.99 }, stripe: { productId: '_test_premium' } },
+      { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 4.99 }, stripe: { productId: '_test_premium' }, chargebee: { itemId: 'premium' } },
     ],
   },
 };
@@ -199,6 +202,97 @@ async function withStripe(sdk, fn) {
 }
 
 /**
+ * Run fn with the PayPal library's HTTP call replaced by `request`, its own put back after:
+ * the library is one module every suite in the process shares
+ */
+async function withPayPalRequest(request, fn) {
+  const realRequest = PayPal.request;
+
+  PayPal.request = request;
+
+  try {
+    return await fn();
+  } finally {
+    PayPal.request = realRequest;
+  }
+}
+
+/**
+ * A PayPal stand-in that records every endpoint asked for in `calls` and answers from
+ * `responses` (a body, copied, or a function called); any other endpoint throws the
+ * 404 PayPal's client throws, its status in the message only
+ */
+function requestReturning(responses, calls) {
+  return async (endpoint) => {
+    calls.push(endpoint);
+
+    const response = responses[endpoint];
+
+    if (!response) {
+      throw new Error(`PayPal API 404: no stand-in response for ${endpoint}`);
+    }
+
+    return typeof response === 'function' ? response() : structuredClone(response);
+  };
+}
+
+/** A `$timestamp` pair from a UNIX second */
+function stamp(unix) {
+  return { timestamp: new Date(unix * 1000).toISOString(), timestampUNIX: unix };
+}
+
+/**
+ * The subscription a paying subscriber holds as last written: Premium, active, begun with no trial
+ *
+ * @param {object} options - `resourceId`, `orderId`, `provider` (default: stripe)
+ * @returns {object}
+ */
+function paidSubscription({ resourceId, orderId, provider = 'stripe' }) {
+  return {
+    product: { id: 'premium', name: 'Premium' },
+    status: 'active',
+    trial: { claimed: false },
+    payment: { provider: provider, resourceId: resourceId, orderId: orderId, frequency: 'monthly', price: 4.99 },
+  };
+}
+
+/**
+ * The subscriber's documents: the user holding `subscription`, and the order it was bought by
+ *
+ * @param {object} options - `uid`, `orderId`, `resourceId`, `provider` (default: stripe),
+ *   `subscription` as last written (default: paidSubscription())
+ * @returns {object} The documents by path, for a `seed`
+ */
+function subscriberDocs({ uid, orderId, resourceId, provider = 'stripe', subscription = paidSubscription({ resourceId, orderId, provider }) }) {
+  return {
+    [`users/${uid}`]: { auth: { uid: uid }, subscription: subscription },
+    [`payments-orders/${orderId}`]: { id: orderId, type: 'subscription', owner: uid, provider: provider, resourceId: resourceId, unified: subscription },
+  };
+}
+
+/**
+ * A user the trial-lapse sweep selects: still active on Premium, its trial ended at
+ * `expiredUNIX`, no cancellation pending
+ *
+ * @param {string} provider - The provider the subscription is with
+ * @param {string} resourceId - The provider's id for it
+ * @param {number} expiredUNIX - The second the trial ended
+ * @returns {object} The user document
+ */
+function trialCandidate(provider, resourceId, expiredUNIX) {
+  return {
+    subscription: {
+      product: { id: 'premium', name: 'Premium' },
+      status: 'active',
+      expires: stamp(expiredUNIX),
+      trial: { claimed: true, expires: stamp(expiredUNIX) },
+      cancellation: { pending: false, date: stamp(0) },
+      payment: { provider: provider, orderId: null, resourceId: resourceId, frequency: 'monthly', price: 4.99 },
+    },
+  };
+}
+
+/**
  * Run the real trigger over a pending webhook doc, and read back every document it left
  * @param {object} options - The event's `uid`, `orderId`, `resourceId`, `eventId`, `eventType`, `resourceType`, `category`,
  *   `refundId` and `chargeId`, its `provider` (default: the test one), the `seed` documents by path, `authUids` (default: the subscriber)
@@ -257,4 +351,118 @@ async function runTrigger({ uid, orderId, resourceId, eventId, eventType = 'cust
   return { store: await own.all(), logs, calls, captures };
 }
 
-module.exports = { CONFIG, subscriptionPayload, stripeAccount, withStripe, runTrigger };
+/**
+ * A Stripe refund of the suite's own ids: the refunded charge, the subscriber's Stripe
+ * account and documents, a one-time purchase's order, and the delivery of an envelope
+ *
+ * @param {object} ids - `uid`, `orderId`, `subscriptionId`, `invoiceId`, `chargeId`, `intentId`,
+ *   `checkoutId`, `refundId`, `eventId`
+ * @returns {object} `{ refundedCharge, subscriptionAccount, subscriberDocs, oneTimeOrder, deliver }`
+ */
+function stripeRefund(ids) {
+  /** The refunded charge as Stripe holds it, 4.99 back for `reason`: its metadata is the PaymentIntent's, empty on a subscription's charge */
+  function refundedCharge(metadata, reason = 'requested_by_customer') {
+    return {
+      id: ids.chargeId,
+      amount: 499,
+      amount_refunded: 499,
+      currency: 'usd',
+      payment_intent: ids.intentId,
+      metadata: metadata,
+      refunds: [{ id: ids.refundId, amount: 499, currency: 'usd', reason: reason }],
+    };
+  }
+
+  /**
+   * A subscriber's account: the subscription, and its invoice paid by `charge`'s PaymentIntent
+   * @param {object} [options] - `billingReason` of the invoice, `charge` Stripe holds, the rest stripeAccount()'s
+   */
+  function subscriptionAccount({ billingReason = 'subscription_cycle', charge = refundedCharge({}), ...options } = {}) {
+    const nowUNIX = Math.floor(Date.now() / 1000);
+
+    return stripeAccount({
+      subscriptions: [{
+        id: ids.subscriptionId,
+        status: 'active',
+        metadata: { uid: ids.uid, orderId: ids.orderId },
+        cancel_at_period_end: false,
+        start_date: nowUNIX - 40 * 86400,
+        latest_invoice: ids.invoiceId,
+        items: TestLib.subscriptionItems({ product: '_test_premium', interval: 'month', periodStart: nowUNIX - 86400, periodEnd: nowUNIX + 29 * 86400 }),
+      }],
+      invoices: [{
+        id: ids.invoiceId,
+        status: 'paid',
+        billing_reason: billingReason,
+        amount_paid: 499,
+        parent: { type: 'subscription_details', subscription_details: { subscription: ids.subscriptionId, metadata: { uid: ids.uid, orderId: ids.orderId } } },
+        payments: [{ status: 'paid', amount_paid: 499, payment: { type: 'payment_intent', payment_intent: ids.intentId } }],
+      }],
+      charges: [charge],
+      ...options,
+    });
+  }
+
+  /** The order a one-time purchase already wrote */
+  function oneTimeOrder() {
+    return {
+      [`payments-orders/${ids.orderId}`]: {
+        id: ids.orderId,
+        type: 'one-time',
+        owner: ids.uid,
+        productId: 'premium',
+        provider: 'stripe',
+        resourceId: ids.checkoutId,
+        unified: { product: { id: 'premium', name: 'Premium' }, status: 'completed', payment: { provider: 'stripe', orderId: ids.orderId, resourceId: ids.checkoutId, price: 4.99 } },
+      },
+    };
+  }
+
+  /**
+   * Deliver `envelope` the way the webhook route stores it, Stripe answering from `stripe`
+   * @param {object} options - `stripe`, `envelope`, `seed`, `owner` (default: the uid the route parses), `failPath`
+   */
+  function deliver({ stripe, envelope, seed, owner = null, failPath = null }) {
+    const parsed = stripeWebhook.parseWebhook({ body: envelope });
+
+    return withStripe(stripe, () => runTrigger({
+      uid: owner || parsed.uid,
+      orderId: ids.orderId,
+      resourceId: parsed.resourceId,
+      eventId: ids.eventId,
+      eventType: parsed.eventType,
+      resourceType: parsed.resourceType,
+      category: parsed.category,
+      refundId: parsed.refundId || null,
+      chargeId: parsed.chargeId || null,
+      provider: 'stripe',
+      raw: envelope,
+      seed: seed,
+      authUids: [ids.uid],
+      failPath: failPath,
+    }));
+  }
+
+  return {
+    refundedCharge,
+    subscriptionAccount,
+    subscriberDocs: () => subscriberDocs({ uid: ids.uid, orderId: ids.orderId, resourceId: ids.subscriptionId }),
+    oneTimeOrder,
+    deliver,
+  };
+}
+
+module.exports = {
+  CONFIG,
+  subscriptionPayload,
+  stripeAccount,
+  withStripe,
+  withPayPalRequest,
+  requestReturning,
+  stamp,
+  paidSubscription,
+  subscriberDocs,
+  trialCandidate,
+  runTrigger,
+  stripeRefund,
+};

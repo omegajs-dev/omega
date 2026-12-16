@@ -16,6 +16,7 @@ const FIXTURE_CAPTURE_REFUNDED = require('../../fixtures/paypal/capture-refunded
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
+const { withPayPalRequest, requestReturning } = require('../../lib/_webhook-harness.js');
 
 const REFUND_ID = FIXTURE_CAPTURE_REFUNDED.id;
 const V2_ENDPOINT = `/v2/payments/refunds/${REFUND_ID}`;
@@ -24,36 +25,6 @@ const V1_ENDPOINT = `/v1/payments/refund/${REFUND_ID}`;
 // The sale the v1 refund reversed — the resource the pipeline already fetched,
 // carrying the price of the PURCHASE, not of the refund
 const SALE_RESOURCE = { id: 'SALE-OT', state: 'refunded', amount: { total: '49.99', currency: 'USD' } };
-
-/** Run fn with the library's HTTP call replaced by a stand-in, restored afterwards */
-async function withPayPalRequest(request, fn) {
-  const realRequest = PayPal.request;
-
-  PayPal.request = request;
-
-  try {
-    return await fn();
-  } finally {
-    PayPal.request = realRequest;
-  }
-}
-
-/** A stand-in that records every endpoint asked for and answers from `responses` */
-function requestReturning(responses, calls) {
-  return async (endpoint) => {
-    calls.push(endpoint);
-
-    const response = responses[endpoint];
-
-    if (!response) {
-      const error = new Error(`PayPal API 404: no stand-in response for ${endpoint}`);
-      error.statusCode = 404;
-      throw error;
-    }
-
-    return JSON.parse(JSON.stringify(response));
-  };
-}
 
 /** The envelope a refund event arrives in, claiming an inflated total */
 function envelope({ amount }) {

@@ -6,6 +6,7 @@
  * - Token: exchanges the auth code (the admin key, or a Firebase ID token) for an access token
  * - Register: dynamic client registration (RFC 7591)
  */
+const { v4: uuidv4 } = require('uuid');
 const { instanceEnv } = require('../omega/libraries/env.js');
 const { isAdminKey, sendJson } = require('./utils.js');
 
@@ -161,7 +162,6 @@ async function handleToken(req, res, options) {
 
       // Generate an API key if the user doesn't have one
       if (!apiKey) {
-        const { v4: uuidv4 } = require('uuid');
         apiKey = `pk_${uuidv4().replace(/-/g, '')}`;
 
         await admin.firestore().doc(`users/${uid}`).set(
@@ -200,7 +200,6 @@ function handleRegister(req, res) {
   }
 
   const body = req.body || {};
-  const { v4: uuidv4 } = require('uuid');
   const clientId = `mcp_${uuidv4().replace(/-/g, '')}`;
 
   sendJson(res, 201, {

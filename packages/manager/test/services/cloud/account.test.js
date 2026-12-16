@@ -3,10 +3,10 @@
  * emulators, each case in a project of its own, the password channels, the
  * owner's hook files and the custom-token signing real. The brand's deployed
  * backend is a server on this machine that takes the two calls the service makes
- * as a user. The emulator cases skip without the firebase CLI or a JVM.
+ * as a user. The emulator cases fail without the firebase CLI or a JVM.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after, mkTmp, ownEnv } = require('@omega.js/devkit/test');
+const { describe, test, before, after, mkTmp, ownEnv, needs } = require('@omega.js/devkit/test');
 const { mkdirSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { generateKeyPairSync, createVerify } = require('node:crypto');
@@ -19,7 +19,6 @@ const { passwordEnvVar } = require('../../../src/services/account/lib/resolve-pa
 const { createAuthAdmin, CUSTOM_TOKEN_AUD } = require('../../../src/lib/auth-admin.js');
 const { writeEnvValue } = require('../../../src/lib/env-secret.js');
 const service = require('../../../src/services/account/index.js');
-const { onEmulator } = require('@omega.js/devkit/test/firebase-emulator');
 const { startProjects } = require('../../lib/emulator-projects.js');
 const { liveSite } = require('../../lib/live-site.js');
 
@@ -229,7 +228,7 @@ describe('account', () => {
     assert.strictEqual(jetpack.exists(join(root, '.env')), false);
   });
 
-  describe('on the emulators', onEmulator(), () => {
+  describe('on the emulators', { skip: needs('firebase', 'java') }, () => {
     let google;
     before(async () => { google = await startProjects('account'); });
     after(() => google?.stop());

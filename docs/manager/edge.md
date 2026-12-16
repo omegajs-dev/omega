@@ -27,23 +27,27 @@ read step is cached to `.omega/cache/cloudflare/{op}.json` as a debugging aid.
 
 ### What the edge steps delete
 
-- An edge step deletes a thing only when it carries omega's own mark for this brand, or stands at a name this brand's config gives to something else.
-- Anything else on the account or zone stays, whoever made it.
-- **Workers:** each upload tags the worker `omega:<brand.id>`, keeping the tags it already has.
-  - The account's worker list spans every project on the Cloudflare account.
-  - A worker config does not name is deleted only when `omega:<brand.id>` is the one `omega:` tag it carries.
-  - A worker with no tag, another brand's tag, or two brands' tags stays.
-- **Worker routes** (this zone only): a route config does not name is deleted only when it points at a worker config names, or at one this run deletes. A route to any other worker, or to none, stays.
-- **Cache, redirect, configuration, security and response header rules:** each rule omega writes carries `ref: 'omega: <name>'`, Cloudflare's own field for an outside identifier.
-  - A rule config does not name is dropped only when its `ref` starts with `omega: `.
-  - A rule found at a configured name without that `ref` is taken over: written once with the `ref` and without its old `id`, since Cloudflare treats a changed `ref` as a new rule.
-  - Response header rules keep every other rule first, in its order, then config's; a hand-made rule causes no write.
-- **Email forwarding:** omega names its rules `Forward <address>` and `Catch-all`.
-  - A forwarding rule is deleted when it has that name and config does not list its address, or when config sends the same address elsewhere.
-  - A catch-all with another name stays on when config has none.
-- **What stays is said:** each step prints one dim `⊘ Left alone` line naming what it found and kept, in a dry run too, and a dry run's planned counts hold only what would really go.
-- A thing omega made before it marked its work has no mark. One still in config gets the mark on the next run; one taken out of config before that run stays, and the line names it. Delete it by hand in the Cloudflare dashboard.
-- A brand with no workers configured touches no worker: the step stops before it reads anything.
+- **Inside the brand's own zone, config is the whole list.** The zone matches config exactly, and whatever the zone holds that config does not name is removed, hand-made things included.
+  - The zone's things: worker routes; cache, redirect, configuration, security and response header rules; email forwarding rules and the catch-all.
+  - Only an apex brand runs these steps, so the zone is always its own. A subdomain project runs only `zone` and `dns-records` on its parent's zone ([below](#subdomain-projects-use-the-parent-zone)).
+- **What is shared beyond the zone is removed only when it carries this brand's mark.**
+  - **Workers** live on the whole Cloudflare account. Each upload tags the worker `omega:<brand.id>`, keeping the tags it has, and a worker config does not name is deleted only when that is the one `omega:` tag it carries. A worker with no tag, another brand's tag, or two brands' tags stays.
+  - SendGrid's temporary segments and other Google accounts' verification records are the other two shared things ([campaigns.md](campaigns.md), [search.md](search.md)).
+- **Worker routes:** a route config does not name is deleted, whatever worker it points at, or none. A route is deleted before the worker it points at.
+- **Cache, redirect, configuration, security and response header rules** are matched by their name (Cloudflare's `description`) and carry no mark.
+  - A rule config names is updated in place, keeping its `id`; one config does not name is dropped, hand-made or nameless.
+  - A rule an earlier run wrote with an `omega: ` reference (`ref`) keeps it, untouched.
+  - Response header rules: the list written is config's, in config's order, compared whole, so a hand-made rule beside matching ones causes one write that drops it.
+- **Email forwarding:** a rule stays only when it forwards an address config lists (`<from>@<domain>`) to the inbox config gives, and is on.
+  - Every other rule is deleted, whatever its name or action, on or off. A configured address with no such rule gets one, named `Forward <address>`.
+  - A catch-all that is on and that config does not ask for is turned off, whatever its name or action.
+- **An empty list is a list.** A step whose config list is empty or unset removes everything of its kind.
+  - `[]` under `cacheRules` or a `rules` key, an unset `rules.configuration`, an unset or empty `workers`: every rule of that phase, or every route on the zone and every worker only this brand tagged, goes. A missing ruleset with an empty list is not created.
+  - `domain.email.forwarding: false` is none: every forwarding rule goes and the catch-all is turned off. An empty forwarding list is a question not yet answered: it is asked for ([the email asks](#config)), and a run that cannot ask removes nothing.
+  - So the `workers` step reads the account's workers and the zone's routes on every apex brand's walk.
+- **What goes is said:** each step prints one dim `− Removing: <names>` line naming everything it removes, before it writes and in a dry run too, and nothing when nothing goes. A dry run's planned counts hold what would go.
+- **The token reads both worker lists.** A 403 on the account's worker list or the zone's route list fails the `workers` step with one line naming the missing permission ("Workers Scripts Read", account level, or "Workers Routes Read", zone level), and the walk reports it failed.
+- A worker omega uploaded before the tag existed has none. One still in config gets it on the next run; one taken out of config before that run stays on the account: delete it by hand in the Cloudflare dashboard.
 
 ## Config
 
@@ -71,10 +75,13 @@ The schema's defaults hold PLATFORM answers only, resolved but never written int
 (`materialize: false`, docs/shared/config.md); company-specific values (DMARC report
 addresses, the BIMI logo, extra CSP hosts) belong in the company or brand layer.
 
-**Credential**: `CLOUDFLARE_TOKEN` in the brand `.env`, asked for through the shared setup
-contract, with Zone edit on the brand zone plus "Account Settings Write" (the `web-analytics`
-operation's RUM endpoints are account-level). No `brand.url` → the service skips. A `brand.url`
-on a default Pages host (`*.github.io`, the address an unset `brand.url` resolves to,
+**Credential**: `CLOUDFLARE_TOKEN` in the brand `.env`, asked for through the shared setup contract, with:
+
+- Zone edit on the brand zone;
+- "Workers Scripts Read" (account level) and "Workers Routes Read" (zone level) for the `workers` operation's two reads, and the Edit form of each to write or delete a worker or route;
+- "Account Settings Write" (the `web-analytics` operation's RUM endpoints are account-level).
+
+No `brand.url` → the service skips. A `brand.url` on a default Pages host (`*.github.io`, the address an unset `brand.url` resolves to,
 [config.md](../shared/config.md)) skips it too, with `brand.url is the hosting provider's
 default address (<host>): no domain to manage`: an address the host owns is no zone to add.
 Both skip before the token ask.
@@ -91,8 +98,7 @@ pick marks another registry provider's apex MX records as obsolete. When the pic
 routes mail (cloudflare) and `domain.email.forwarding` is empty, `email-routing` asks for the
 first rule: the address to forward (`support`, or `*` for all) and the inbox it goes to,
 landed as one `{ from, to }` entry. Disable at either ask writes `false` at that key and stops
-that ask, and every reader takes `false` as none: no MX or SPF include and no rules, with
-nothing deleted. A headless or dry run never asks: it prints the one line naming the key and
+that ask, and every reader takes `false` as none: no MX or SPF include and no rules. A headless or dry run never asks: it prints the one line naming the key and
 `config/omega.json5`. A subdomain project is never asked, since its parent brand owns the
 apex mail records.
 

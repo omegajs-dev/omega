@@ -8,7 +8,7 @@
  * emulator detached in a group of its own, out of any group signal's reach, so the
  * stop path ends in collectStrayEmulators.
  *
- * The lanes SKIP (never fail) without the firebase CLI or a JVM.
+ * A suite that boots them declares `{ skip: needs('firebase', 'java') }`: a missing tool fails it.
  */
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
@@ -20,7 +20,6 @@ const jetpack = require('fs-jetpack');
 const { mkTmp, run, endTree } = require('workkit-core/test');
 const { freePort } = require('./free-port.js');
 const { encodeFields } = require('../firestore-values.js');
-const { missingMachineTools, machineToolLine } = require('../machine-tools.js');
 const { endProcesses } = require('../process-tree.js');
 
 const LOG_TAG = '[@omega.js/devkit:test:emulator]';
@@ -29,18 +28,6 @@ const READY_TIMEOUT_MS = Number(process.env.OMEGA_EMULATOR_READY_TIMEOUT || 1800
 const HARD_KILL_AFTER_MS = 15000;
 const COLLECT_LOOKUP_TIMEOUT_MS = 5000;
 const COLLECT_GRACE_MS = 2000;
-
-// ─── Tool availability ───────────────────────────────────────────────────────
-
-/**
- * The options of a `describe` or case that needs the emulators: a `skip` naming the missing
- * tool, else nothing. `skip` is ABSENT when it can run, since node marks `skip: null` as skipped.
- * @returns {{ skip?: string }}
- */
-function onEmulator() {
-  const misses = missingMachineTools([{ name: 'backend', type: 'backend' }]);
-  return misses.length > 0 ? { skip: misses.map(machineToolLine).join('; ') } : {};
-}
 
 // ─── Calls ───────────────────────────────────────────────────────────────────
 
@@ -335,4 +322,4 @@ async function boot({ projectId, prefix }) {
   return { firestorePort, authPort, documentsUrl, dir, stop };
 }
 
-module.exports = { collectStrayEmulators, onEmulator, startEmulator, stopProcessGroup, OWNER, send, ask, seed };
+module.exports = { collectStrayEmulators, startEmulator, stopProcessGroup, OWNER, send, ask, seed };

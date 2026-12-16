@@ -6,11 +6,11 @@
  * A CI run or OMEGA_SKIP_E2E=1 skips it (e2eSkipReason). Knobs:
  *   OMEGA_SKIP_JOURNEY=1    skip entirely (offline work, quick sequences)
  *   OMEGA_JOURNEY_KEEP=1    keep the temp brand after a green run
- *   OMEGA_JOURNEY_STRICT=1  unmet preconditions (network/java) fail, not skip
+ *   OMEGA_JOURNEY_STRICT=1  unmet preconditions (network) fail, not skip
  */
 const path = require('node:path');
 
-const { describe, test, before, after, steps, suiteTimeout, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
+const { describe, test, before, after, steps, needs, suiteTimeout, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
 const { e2eSkipReason } = require('@omega.js/devkit/test/e2e-harness');
 const { JourneyRun, TIMEOUTS, checkPreconditions } = require('@omega.js/devkit/test/journey-harness');
 const { TEMPLATE_URL } = require('../../packages/manager/src/lib/template-marker.js');
@@ -42,7 +42,7 @@ const STAGE_TIMEOUT = 900000;
 
 const skip = process.env.OMEGA_SKIP_JOURNEY === '1' ? 'OMEGA_SKIP_JOURNEY=1' : e2eSkipReason(process.env);
 
-describe('wizard journey', { skip }, () => {
+describe('wizard journey', { skip: skip || needs('firebase', 'java') }, () => {
   let run = null;
   // Why the machine cannot run the journey; the first stage skips with it, and the rest follow.
   let unmet = null;

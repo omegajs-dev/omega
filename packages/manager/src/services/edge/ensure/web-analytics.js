@@ -14,14 +14,10 @@ const chalk = require('chalk').default;
 const { cacheRead } = require('../lib/read-cache.js');
 const { accountId: resolveAccountId } = require('../lib/account-id.js');
 const { getZoneId, zoneGate } = require('../lib/ruleset-helper.js');
+const { isForbidden } = require('../lib/cloudflare-api.js');
 const { dryRunPlan } = require('../../../lib/run-gates.js');
 
 const PERMISSION_REASON = 'CLOUDFLARE_TOKEN lacks the "Account Settings Write" permission, so Web Analytics was not reconciled: add it to the token';
-
-// Cloudflare answers a missing token permission with HTTP 403, error code 10000
-function isForbidden(error) {
-  return error.status === 403 || error.errors?.some((e) => e.code === 10000);
-}
 
 /**
  * Every RUM site on the account. Later pages are read only when the first

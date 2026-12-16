@@ -4,17 +4,17 @@
  * `workers/`, then the company tree's, then the framework's, a script in none
  * rejects before any request, and `secrets` ride the upload as `secret_text`
  * bindings read from the brand environment beside the `plain_text` ones.
- * On an account other projects share, a worker or route goes only when it is
- * this brand's: its one `omega:` tag is `omega:<brand.id>`.
+ * The zone's routes are config's whole list, so any other route goes; a
+ * worker lives on the whole account, so it goes only when its one `omega:`
+ * tag is `omega:<brand.id>`.
  */
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, ownEnv, applyEnv, escapeRegex, captureConsole } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
-const { stripVTControlCharacters } = require('node:util');
 const jetpack = require('fs-jetpack');
 const { recordBrand } = require('@omega.js/config');
 
-const { ZONE, brandConfig, fakeApi, handlerContext } = require('../../lib/edge-fixture.js');
+const { ZONE, brandConfig, fakeApi, handlerContext, forbidden, removedNames } = require('../../lib/edge-fixture.js');
 const ensureWorkers = require('../../../src/services/edge/ensure/workers.js');
 
 // Tests must never see a real token from the shell environment
@@ -104,8 +104,11 @@ function sharedAccount() {
   };
 }
 
-/** The recording fake over `account`, answering every write the step could send. */
-function accountApi(account) {
+const SCRIPTS_DENIED = 'CLOUDFLARE_TOKEN lacks the "Workers Scripts Read" permission (account level), so the workers step cannot read the account\'s workers: add it to the token';
+const ROUTES_DENIED = 'CLOUDFLARE_TOKEN lacks the "Workers Routes Read" permission (zone level), so the workers step cannot read the zone\'s routes: add it to the token';
+
+/** The recording fake over `account`, answering every write the step could send; `overrides` replace answers. */
+function accountApi(account, overrides = {}) {
   const responses = {
     'GET /accounts': [{ id: 'acct-1' }],
     'GET /zones/zone-1': { ...ZONE, account: { id: 'acct-1', name: 'Fixture Account' } },
@@ -121,18 +124,22 @@ function accountApi(account) {
     responses[`PUT ${ROUTES}/${route.id}`] = route;
     responses[`DELETE ${ROUTES}/${route.id}`] = null;
   }
-  return fakeApi({ zones: [ZONE], responses });
+  return fakeApi({ zones: [ZONE], responses: { ...responses, ...overrides } });
 }
+
+/** A config naming `api-proxy` alone, its script in the brand's `workers/`. */
+const proxyContext = (api, options = {}) => contextWith(
+  configWith({ name: 'api-proxy', script: 'omega-api-proxy.js', env: {} }), api, { 'omega-api-proxy.js': BRAND_PROXY }, options,
+);
 
 /** One run of the step over the shared account, config naming `api-proxy` alone. */
 async function runShared(t, options = {}) {
   const api = accountApi(sharedAccount());
-  const config = configWith({ name: 'api-proxy', script: 'omega-api-proxy.js', env: {} });
   const lines = captureConsole(t);
 
-  const result = await ensureWorkers(contextWith(config, api, { 'omega-api-proxy.js': BRAND_PROXY }, options));
+  const result = await ensureWorkers(proxyContext(api, options));
 
-  return { api, result, printed: lines.map(stripVTControlCharacters).join('\n') };
+  return { api, result, removed: removedNames(lines) };
 }
 
 const deleted = (api) => api.calls.filter((call) => call.method === 'DELETE').map((call) => call.endpoint);
@@ -220,25 +227,29 @@ describe('edge-workers', () => {
   });
 
   // ─── What the step may delete ────────────────────────────────────────────────
-  test('workers: an untagged worker config does not name gets no delete, and the run names it', async (t) => {
-    const { api, printed } = await runShared(t);
+  test('workers: a route to an untagged worker and a route to no worker are deleted, and the worker stays', async (t) => {
+    const { api } = await runShared(t);
 
+    assert.ok(deleted(api).includes(`${ROUTES}/r-legacy`), 'the zone\'s routes are config\'s whole list');
+    assert.ok(deleted(api).includes(`${ROUTES}/r-bare`));
     assert.ok(!deleted(api).includes(`${SCRIPTS}/legacy-worker`), 'a worker with no mark may be another project\'s');
-    assert.match(printed, /legacy-worker/);
   });
 
-  test('workers: a worker whose only omega tag is this brand\'s, dropped from config, goes with its route', async (t) => {
+  test('workers: a worker whose only omega tag is this brand\'s, dropped from config, goes after its route', async (t) => {
     const { api } = await runShared(t);
 
-    assert.ok(deleted(api).includes(`${SCRIPTS}/retired`));
-    assert.ok(deleted(api).includes(`${ROUTES}/r-retired`));
+    const order = deleted(api);
+    assert.ok(order.includes(`${SCRIPTS}/retired`));
+    assert.ok(order.includes(`${ROUTES}/r-retired`));
+    assert.ok(order.indexOf(`${ROUTES}/r-retired`) < order.indexOf(`${SCRIPTS}/retired`), 'the route goes before its worker');
   });
 
-  test('workers: a worker tagged for another brand, or for two brands, stays', async (t) => {
+  test('workers: a worker tagged for another brand, for two brands, or with no tag gets no delete', async (t) => {
     const { api } = await runShared(t);
 
-    assert.ok(!deleted(api).includes(`${SCRIPTS}/other-brand-worker`));
-    assert.ok(!deleted(api).includes(`${SCRIPTS}/shared-worker`));
+    for (const id of ['other-brand-worker', 'shared-worker', 'legacy-worker']) {
+      assert.ok(!deleted(api).includes(`${SCRIPTS}/${id}`), `${id} was deleted`);
+    }
   });
 
   test('workers: the upload keeps the worker\'s own tags and adds the brand\'s', async (t) => {
@@ -249,22 +260,46 @@ describe('edge-workers', () => {
     assert.deepStrictEqual(JSON.parse(call.form.get('metadata')).tags.toSorted(), [BRAND_TAG, 'team-a']);
   });
 
-  test('workers: a route to a worker omega does not own stays, an old route to a configured worker goes', async (t) => {
-    const { api } = await runShared(t);
+  test('workers: a config naming no worker deletes every route on the zone and the worker only this brand tagged', async () => {
+    const shapes = { empty: (cloudflare) => { cloudflare.workers = []; }, unset: (cloudflare) => { delete cloudflare.workers; } };
 
-    assert.ok(!deleted(api).includes(`${ROUTES}/r-legacy`), 'its worker carries no mark');
-    assert.ok(!deleted(api).includes(`${ROUTES}/r-bare`), 'it runs no worker at all');
-    assert.ok(deleted(api).includes(`${ROUTES}/r-stale`));
+    for (const [shape, configure] of Object.entries(shapes)) {
+      const account = sharedAccount();
+      const api = accountApi(account);
+      const config = brandConfig();
+      configure(config.edge.providers.cloudflare);
+
+      await ensureWorkers(contextWith(config, api));
+
+      const expected = [...account.routes.map((route) => `${ROUTES}/${route.id}`), `${SCRIPTS}/retired`].toSorted();
+      assert.deepStrictEqual(deleted(api).toSorted(), expected, `${shape} workers`);
+    }
   });
 
-  test('workers: a dry run plans only the owned removals and writes nothing', async (t) => {
-    const { api, result, printed } = await runShared(t, { dryRun: true });
+  test('workers: a 403 on either list rejects naming the missing permission, and nothing is written', async () => {
+    const denials = [[`GET ${SCRIPTS}`, SCRIPTS_DENIED], [`GET ${ROUTES}`, ROUTES_DENIED]];
+
+    for (const [read, message] of denials) {
+      const api = accountApi(sharedAccount(), { [read]: forbidden });
+
+      await assert.rejects(ensureWorkers(proxyContext(api)), { message });
+      assert.deepStrictEqual(api.mutations(), [], `a write went out past the 403 on ${read}`);
+    }
+  });
+
+  test('workers: a dry run plans every route config does not name and the worker only this brand tagged, writing nothing', async (t) => {
+    const { api, result, removed } = await runShared(t, { dryRun: true });
 
     assert.deepStrictEqual(api.mutations(), []);
+    assert.strictEqual(result.output.workers.planned.deleteRoutes, 4, 'every route but the configured one');
     assert.strictEqual(result.output.workers.planned.deleteWorkers, 1, 'retired alone');
-    assert.strictEqual(result.output.workers.planned.deleteRoutes, 2, 'the retired worker\'s route and the old api-proxy route');
-    // The plan's `remove worker` and `remove route` lines are what a dry run documents
-    const planned = [...printed.matchAll(/remove (?:worker|route) (\S+)/g)].map((match) => match[1]).toSorted();
-    assert.deepStrictEqual(planned, ['api.fixture-brand.test/old*', 'old.fixture-brand.test/*', 'retired']);
+    assert.strictEqual(removed.length, 1, 'one removed line');
+    assert.deepStrictEqual(removed[0].toSorted(), [
+      'route api.fixture-brand.test/old*',
+      'route legacy.fixture-brand.test/*',
+      'route old.fixture-brand.test/*',
+      'route static.fixture-brand.test/*',
+      'worker retired',
+    ]);
   });
 });

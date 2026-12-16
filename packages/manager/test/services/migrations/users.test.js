@@ -1,16 +1,15 @@
 /**
  * The users migration on real Firestore and Auth emulators: each case stores one
  * user document as an older release wrote it and reads what the server holds
- * after. Connections are users-connections.test.js's. The suite skips without
+ * after. Connections are users-connections.test.js's. The suite fails without
  * the firebase CLI or a JVM.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
+const { describe, test, before, after, needs } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
 const { DEFAULT_USER } = require('../../../src/services/migrations/lib/user-schema.js');
-const { onEmulator } = require('@omega.js/devkit/test/firebase-emulator');
 const { startProjects } = require('../../lib/emulator-projects.js');
 const {
   CREATION_TIME, tsObj, emailOf, stageBrand, brandConfig, runService, projectWith,
@@ -19,7 +18,7 @@ const {
 
 const USER = 'users/uid-1';
 
-describe('migrations-users', onEmulator(), () => {
+describe('migrations-users', { skip: needs('firebase', 'java') }, () => {
   let google;
   before(async () => { google = await startProjects('users'); });
   after(() => google?.stop());

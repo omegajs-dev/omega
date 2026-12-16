@@ -12,6 +12,7 @@
 
 const assert = require('node:assert/strict');
 const { describe, test, emulator, steps, CASE_TIMEOUT, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
+const { stamp } = require('../../../lib/_webhook-harness.js');
 const HOUR = 60 * 60;
 const DAY = 24 * HOUR;
 
@@ -138,11 +139,4 @@ async function seed(firestore, { uid, orderId, productId, expiresUNIX, orderUpda
       updated: stamp(orderUpdatedUNIX),
     },
   });
-}
-
-/**
- * A `$timestamp` pair from a UNIX second
- */
-function stamp(unix) {
-  return { timestamp: new Date(unix * 1000).toISOString(), timestampUNIX: unix };
 }

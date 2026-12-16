@@ -13,6 +13,7 @@
 const PayPal = require('../../../dist/omega/libraries/payment/providers/paypal.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { withPayPalRequest } = require('../../lib/_webhook-harness.js');
 
 const PRODUCT = { id: 'premium', name: 'Premium', type: 'subscription', trial: { days: 7 }, prices: { monthly: 20 }, paypal: { productId: 'PROD-TEST' } };
 
@@ -32,17 +33,9 @@ function plan(id, trialDays) {
 // The trial twin FIRST, so a match on interval + amount alone would pick it
 const BOTH_TWINS = [plan('P-TRIAL', 7), plan('P-NO-TRIAL', 0)];
 
-/** Resolve against a fixed plan list, with the library's HTTP call restored afterwards */
-async function resolveAgainst(plans, trial) {
-  const realRequest = PayPal.request;
-
-  PayPal.request = async () => ({ plans: JSON.parse(JSON.stringify(plans)) });
-
-  try {
-    return await PayPal.resolvePlanId(PRODUCT, 'monthly', trial);
-  } finally {
-    PayPal.request = realRequest;
-  }
+/** Resolve against a fixed plan list */
+function resolveAgainst(plans, trial) {
+  return withPayPalRequest(async () => ({ plans: JSON.parse(JSON.stringify(plans)) }), () => PayPal.resolvePlanId(PRODUCT, 'monthly', trial));
 }
 
 describe('PayPal resolvePlanId(): the twin a checkout lands on', () => {

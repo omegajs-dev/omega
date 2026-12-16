@@ -78,6 +78,7 @@ function renderPushPreview(formData) {
              data-click-action="${omega.utilities.escapeHTML(clickAction)}">
           <div class="d-flex align-items-start">
             <img src="${iconSrc}"
+                 alt=""
                  class="rounded me-2"
                  width="50"
                  height="50"

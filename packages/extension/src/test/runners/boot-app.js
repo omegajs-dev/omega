@@ -8,13 +8,10 @@
 const path  = require('path');
 const fs    = require('fs');
 const { closeChrome } = require('@omega.js/devkit/test/browser');
-const { launchChrome, waitForTarget } = require('./helpers.js');
+const { chromeArgs, launchChrome, waitForTarget } = require('./helpers.js');
 
 // The bundled fixture extension: the package's own run boots it.
 const FIXTURE_PROJECT = path.join(__dirname, '..', 'fixtures', 'consumer-extension');
-
-// A normal run's Chrome resolves no host but this machine, whatever the build points at.
-const OFFLINE_ARGS = ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost'];
 
 // Why a loaded Chrome shows no extension target at all.
 const NOT_LOADED = [
@@ -91,7 +88,8 @@ function bootBlocker(discovery) {
 /**
  * The built extension of one run, as the run's facts carry it (`boot`): the project
  * it belongs to and where it is, or why the boot layer skips (`skip`) or fails (`error`),
- * and the Chrome switches its launch adds (`args`): OFFLINE_ARGS, none in extended mode.
+ * and the Chrome switches its launch adds (`args`): helpers.js's `chromeArgs(env)`,
+ * OFFLINE_ARGS (exported there), none in extended mode.
  * @param {string} projectRoot - The target root.
  * @param {object} [options]
  * @param {object} [options.env] - the environment naming the overrides and TEST_EXTENDED_MODE (default: process.env)
@@ -100,7 +98,7 @@ function bootBlocker(discovery) {
 function bootFacts(projectRoot, { env = process.env } = {}) {
   const discovery = resolveBootDir(projectRoot, { env });
   const found = bootBlocker(discovery) || { projectRoot: discovery.effectiveRoot, dir: discovery.dir, manifestPath: discovery.manifestPath };
-  return { boot: { ...found, args: env.TEST_EXTENDED_MODE ? [] : OFFLINE_ARGS } };
+  return { boot: { ...found, args: chromeArgs(env) } };
 }
 
 /**
@@ -144,4 +142,4 @@ async function launchBuilt(puppeteer, boot) {
   }
 }
 
-module.exports = { bootFacts, launchBuilt, FIXTURE_PROJECT, OFFLINE_ARGS };
+module.exports = { bootFacts, launchBuilt, FIXTURE_PROJECT };

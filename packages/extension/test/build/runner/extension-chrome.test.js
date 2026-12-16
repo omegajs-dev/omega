@@ -4,7 +4,8 @@
  * files on a scratch built target, one passing, one failing and one opening a
  * tab from the worker, run once by the real `omega test`; the first two record
  * the pid of the Chrome each page lives in. The launch itself is devkit's
- * `launchBrowser`, checked on a real Chrome with a probe extension.
+ * `launchBrowser`, checked on a real Chrome with a probe extension, and the
+ * harness extension's launch carries its fact's switches.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -12,12 +13,16 @@ const assert = require('node:assert/strict');
 const {
   describe, test, before, mkTmp, writeTree, alive, marked, fileBlock, SPAWN_TIMEOUT, VERB_TIMEOUT, VERB_CASE_TIMEOUT,
 } = require('@omega.js/extension/test');
-const { launchChrome, loadPuppeteer } = require('../../../dist/test/runners/helpers.js');
+const { launchChrome, loadPuppeteer, OFFLINE_ARGS } = require('../../../dist/test/runners/helpers.js');
+const { launchHarness } = require('../../../dist/test/runners/chromium.js');
 const { closeChrome, chromeMissing, LAUNCH_ARGS } = require('../../../dist/vendor/devkit/test/browser.js');
 const { extensionTarget, runVerb } = require('../../lib/_extension-target.js');
 
 // The env var naming the record each fixture case appends to.
 const RECORD_ENV = 'EXTENSION_CHROME_RECORD';
+
+// The harness extension the background and view layers load, as prepared.
+const HARNESS_DIR = path.join(__dirname, '..', '..', '..', 'dist', 'test', 'harness', 'extension');
 
 /**
  * A boot file whose every case opens a page through `extension()` and records
@@ -69,6 +74,14 @@ describe('the Chrome every layer launches', { skip: chromeMissing(__dirname) }, 
     assert.match(worker.url(), /^chrome-extension:\/\//, 'the worker is the unpacked extension\'s');
     const session = await (await browser.newPage()).createCDPSession();
     assert.strictEqual(session.connection().timeout, 0, 'puppeteer ends no command of its own, so a case ends at its own limit');
+  });
+
+  test('the harness Chrome of a normal run launches with the offline switch', async (t) => {
+    const { browser } = await launchHarness(loadPuppeteer(), { dir: HARNESS_DIR, args: OFFLINE_ARGS });
+    t.after(() => closeChrome(browser));
+
+    const args = browser.process().spawnargs;
+    assert.ok(args.includes('--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost'), args.join(' '));
   });
 });
 

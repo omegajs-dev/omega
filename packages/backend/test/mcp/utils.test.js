@@ -201,21 +201,21 @@ export default [
 
   // --- Real tools verification ---
   test('every built-in tool has a role assigned', async () => {
-    const tools = require('../../dist/mcp/tools.js');
+    const tools = require('../../dist/mcp/tools/index.js');
 
     const missing = tools.filter((t) => !t.role);
     assert.strictEqual(missing.length, 0, `All tools should have roles, missing: ${missing.map((t) => t.name).join(', ')}`);
   });
 
   test('every built-in route tool path is the path as served, under /omega/', async () => {
-    const tools = require('../../dist/mcp/tools.js');
+    const tools = require('../../dist/mcp/tools/index.js');
 
     const stray = tools.filter((t) => !t.path.startsWith('/omega/'));
     assert.strictEqual(stray.length, 0, `Every built-in path is /omega/<route>, stray: ${stray.map((t) => `${t.name}=${t.path}`).join(', ')}`);
   });
 
   test('role distribution matches expected counts', async () => {
-    const tools = require('../../dist/mcp/tools.js');
+    const tools = require('../../dist/mcp/tools/index.js');
 
     const admin = tools.filter((t) => t.role === 'admin');
     const user = tools.filter((t) => t.role === 'user');
@@ -225,5 +225,28 @@ export default [
     assert.strictEqual(user.length, 2, `Should have 2 user tools, got ${user.length}`);
     assert.strictEqual(pub.length, 2, `Should have 2 public tools, got ${pub.length}`);
     assert.strictEqual(admin.length + user.length + pub.length, tools.length, 'Every tool is in a known role bucket');
+  });
+
+  test('the assembled list holds the 28 built-in tools, each named once', async () => {
+    const tools = require('../../dist/mcp/tools/index.js');
+    const names = tools.map((t) => t.name);
+
+    assert.deepStrictEqual([...new Set(names)].sort(), [
+      'cancel_subscription', 'create_backup', 'create_campaign', 'create_contact', 'create_post',
+      'delete_campaign', 'delete_contact', 'firestore_query', 'firestore_read', 'firestore_write',
+      'generate_uuid', 'get_payment_portal', 'get_post', 'get_stats', 'get_subscription', 'get_user',
+      'health_check', 'list_campaigns', 'list_users', 'refund_payment', 'run_cron', 'run_hook',
+      'send_email', 'send_notification', 'set_user_disabled', 'sync_users', 'update_campaign', 'update_post',
+    ]);
+    assert.strictEqual(names.length, 28, `no name is served twice: ${names.join(', ')}`);
+  });
+
+  test('create_campaign offers the campaign types the cron helper sends', async () => {
+    const tools = require('../../dist/mcp/tools/index.js');
+    const { CAMPAIGN_TYPES } = require('../../dist/omega/events/cron/helpers/marketing-campaigns.js');
+    const createCampaign = tools.find((t) => t.name === 'create_campaign');
+
+    assert.ok(createCampaign, 'create_campaign is served');
+    assert.deepStrictEqual(createCampaign.inputSchema.properties.type.enum, CAMPAIGN_TYPES);
   });
 });

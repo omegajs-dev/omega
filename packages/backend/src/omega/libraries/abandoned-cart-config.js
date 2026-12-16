@@ -9,4 +9,8 @@ module.exports = {
   // Delays in seconds between reminders: 15m, 3h, 24h, 48h, 72h
   REMINDER_DELAYS: [900, 10800, 86400, 172800, 259200],
   COLLECTION: 'payments-carts',
+  // A cart's status. COMPLETED: closed by a purchase, a paying subscriber or a missing
+  // user, so the browser may open a new run on it. EXHAUSTED: every reminder was sent,
+  // and no browser write restarts it (templates/firestore.framework.rules).
+  STATUS: { PENDING: 'pending', COMPLETED: 'completed', EXHAUSTED: 'exhausted' },
 };

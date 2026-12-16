@@ -10,7 +10,7 @@
  * The real trigger runs on the emulator, over a project of the run's own whose order was
  * written in an exact prior second (_webhook-harness.js).
  */
-const { runTrigger, subscriptionPayload } = require('../../../lib/_webhook-harness.js');
+const { runTrigger, subscriptionPayload, stamp } = require('../../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -19,11 +19,6 @@ const ORDER_ID = '_test-ordering-order';
 const RESOURCE_ID = '_test-ordering-sub';
 
 const nowUNIX = () => Math.floor(Date.now() / 1000);
-
-/** A `$timestamp` pair from a UNIX second */
-function stamp(unix) {
-  return { timestamp: new Date(unix * 1000).toISOString(), timestampUNIX: unix };
-}
 
 /**
  * An order already on file, last written at `updatedUNIX`

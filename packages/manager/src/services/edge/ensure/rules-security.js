@@ -3,12 +3,12 @@
  *
  * 1. Reads the http_request_firewall_custom entrypoint ruleset (and managed for cache only).
  * 2. Diffs each configured rule by description (name): creates/updates `skip`-style rules,
- *    removes unconfigured ones that carry omega's ref.
+ *    removes every rule config does not name (an empty list removes them all).
  * 3. PUTs the merged ruleset, or PUT to the phase entrypoint if it doesn't exist yet.
  */
 const chalk = require('chalk').default;
 const { cacheRead } = require('../lib/read-cache.js');
-const { fetchRuleset, getZoneId, zoneGate, ruleRef, ruleBase, pruneRules } = require('../lib/ruleset-helper.js');
+const { fetchRuleset, getZoneId, zoneGate, pruneRules } = require('../lib/ruleset-helper.js');
 const { dryRunPlan } = require('../../../lib/run-gates.js');
 
 const PHASE = 'http_request_firewall_custom';
@@ -30,12 +30,7 @@ module.exports = async function ensureRulesSecurity(context) {
   });
 
   // === DIFF ===
-  const securityRulesConfig = brandConfig?.edge?.providers?.cloudflare?.rules?.security;
-  if (!securityRulesConfig || !Array.isArray(securityRulesConfig) || securityRulesConfig.length === 0) {
-    console.log(`      ${chalk.dim('⊘ No changes needed')}`);
-    return;
-  }
-
+  const securityRulesConfig = brandConfig?.edge?.providers?.cloudflare?.rules?.security ?? [];
   const modifiedRules = customRuleset?.rules ? [...customRuleset.rules] : [];
   let hasChanges = false;
 
@@ -59,8 +54,7 @@ module.exports = async function ensureRulesSecurity(context) {
     }
 
     const expectedRule = {
-      ...ruleBase(currentRule, ruleName),
-      ref: ruleRef(ruleName),
+      ...currentRule,
       action: configRule.action || 'skip',
       action_parameters: actionParameters,
       expression: configRule.expression || currentRule?.expression,
@@ -81,8 +75,7 @@ module.exports = async function ensureRulesSecurity(context) {
     const currentProducts = JSON.stringify(currentRule.action_parameters?.products || []);
     const currentPhases = JSON.stringify(currentRule.action_parameters?.phases || []);
     const needsUpdate =
-      currentRule.ref !== expectedRule.ref
-      || currentRule.action !== expectedRule.action
+      currentRule.action !== expectedRule.action
       || currentProducts !== JSON.stringify(expectedRule.action_parameters.products)
       || currentPhases !== JSON.stringify(expectedRule.action_parameters.phases || [])
       || currentRule.action_parameters?.ruleset !== expectedRule.action_parameters.ruleset

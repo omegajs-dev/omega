@@ -1,12 +1,11 @@
 /**
  * The notifications migration on a real Firestore emulator: each case stores the
  * document as the old client wrote it and reads what the server holds after. The
- * suite skips without the firebase CLI or a JVM.
+ * suite fails without the firebase CLI or a JVM.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
+const { describe, test, before, after, needs } = require('@omega.js/devkit/test');
 
-const { onEmulator } = require('@omega.js/devkit/test/firebase-emulator');
 const { startProjects } = require('../../lib/emulator-projects.js');
 const {
   tsObj, brandConfig, runService, projectWith, convergedNotification, legacyAttribution, foldedTouch, foldedAttribution,
@@ -14,7 +13,7 @@ const {
 
 const DOC = 'notifications/notif-1';
 
-describe('migrations-notifications', onEmulator(), () => {
+describe('migrations-notifications', { skip: needs('firebase', 'java') }, () => {
   let google;
   before(async () => { google = await startProjects('notifications'); });
   after(() => google?.stop());

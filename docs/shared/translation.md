@@ -124,13 +124,12 @@ takes a key → source map and answers `{ translated, cold, fresh, usage }`:
 - `send`, `brand` and `extraRules` are optional and ride to the engine (`send`
   replaces the settings' provider, the seam the tests use).
 
-**The one switch.** A build is cache-only when it runs on a CI runner (devkit's
-`isCI`, `@omega.js/devkit/ci`) or when its caller passed `--cached-only`; the
-rule is `isCachedOnly(flag, env)` beside `translateCached`, and both the web and
-the extension build ask it. A local build without the flag translates cold
-strings live and saves them for the commit; a runner reads the committed cache
-only, and never needs a translation key. Cloud translation (a per-brand switch
-that lets a runner translate) does not exist yet.
+**The one switch.**
+
+- A build is cache-only when it runs on a CI runner (devkit's `isCI`, `@omega.js/devkit/ci`) or when its caller passed `--cached-only`. The rule is `isCachedOnly(flag, env)` beside `translateCached`, and both the web and the extension build ask it.
+- A local build without the flag translates cold strings live and saves them for the commit; a runner reads the committed cache only, and never needs a translation key.
+- The build `omega test` runs on a web target is always cache-only, on every machine and with `--extended` too: the verb passes the build `cachedOnly`, so a test run never calls a provider or writes `translations/`, and `omega test` takes no `--cached-only` ([#1321](https://github.com/omegajs-dev/omega/issues/1321)).
+- Cloud translation (a per-brand switch that lets a runner translate) does not exist yet.
 
 ## The committed cache (`<app>/translations/`)
 
@@ -164,21 +163,11 @@ the provider delivers, and a warm cache means zero provider calls. A provider
 FAILURE ships that page-language pair UNTRANSLATED, warning loudly with the page
 and the language (the build still exits 0): no half-translated copy ever ships
 behind full language chrome.
-`omega build --cached-only`, and every `omega build` on a CI runner, ships cold
-page-language pairs UNTRANSLATED instead (the warning lists them) for
-provider-free builds; `omega translate` on the developer's machine fills them.
-An untranslated pair still lands the SOURCE page at its translated path
-(`dist/{lang}/...`, `{lang}.html` for the home) with its links rewritten into
-the language, because every produced copy links there and a missing file is a
-dead link that fails `omega test`'s link check and ships with `omega deploy`
-([#953](https://github.com/omegajs-dev/omega/issues/953)). It is never
-ADVERTISED: its `<html lang dir>` and `og:locale` name the source language its
-text is in, its canonical and `og:url` stay the source page's (it duplicates
-that page), no hreflang alternate names it (on it or on the original), and the
-sitemap does not list it.
-`omega translate` still runs the live pass standalone against an existing
-dist/ and exits 1 on failures. `OMEGA_TRANSLATE_ONLY=<route>` limits any of
-these to one page (canary/debug).
+- `omega build --cached-only`, every `omega build` on a CI runner and the build `omega test` runs ship cold page-language pairs UNTRANSLATED instead (the warning lists them) for provider-free builds; `omega translate` on the developer's machine fills them.
+- An untranslated pair still lands the SOURCE page at its translated path (`dist/{lang}/...`, `{lang}.html` for the home) with its links rewritten into the language, because every produced copy links there and a missing file is a dead link that fails `omega test`'s link check and ships with `omega deploy` ([#953](https://github.com/omegajs-dev/omega/issues/953)).
+- It is never ADVERTISED: its `<html lang dir>` and `og:locale` name the source language its text is in, its canonical and `og:url` stay the source page's (it duplicates that page), no hreflang alternate names it (on it or on the original), and the sitemap does not list it.
+- So its head says `<meta name="robots" content="noindex">`, one flag with the sitemap as everywhere else: out of the sitemap means noindex, which is also what `omega test`'s sitemap audit reads ([#1321](https://github.com/omegajs-dev/omega/issues/1321)).
+- `omega translate` still runs the live pass standalone against an existing dist/ and exits 1 on failures. `OMEGA_TRANSLATE_ONLY=<route>` limits any of these to one page (canary/debug).
 
 Per page × language: text nodes/`<title>`/meta/attribute copy translate
 (cache-first), then the copy lands at `dist/{lang}/...` with `<html lang dir>`

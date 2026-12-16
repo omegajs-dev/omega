@@ -41,14 +41,16 @@ service cloud.firestore {
         && (getIncomingData().owner == null || (isAuthenticated() && getIncomingData().owner == getAuthUid()));
     }
 
-    // Protect abandoned cart data. NOT `isOwner()`: this pins the owner the
-    // write CARRIES to the doc id, on update as on create, so an owner cannot
-    // hand their cart away. `isOwner()` reads the STORED owner, which an owner
-    // rewriting the field would still satisfy.
+    // A cart's reminder state is the backend's. The owner may open a new cart, restart
+    // one a purchase closed ('completed', never 'exhausted'), or change what an open one
+    // names. The owner the write CARRIES is pinned to the doc id (not `isOwner()`, which
+    // reads the STORED one), so a cart cannot be handed away. No client delete.
     match /payments-carts/{uid} {
-      allow create, update: if isUser(uid)
+      allow create: if isUser(uid) && isNewCart(uid);
+      allow update: if isUser(uid)
         && getIncomingData().owner == uid
-        && getIncomingData().status == 'pending';
+        && (!isWritingAny(['status', 'reminderIndex', 'nextReminderAt', 'lastActivityAt'])
+          || (getExistingData().get('status', null) == 'completed' && isNewCart(uid)));
       allow read: if isUser(uid);
     }
 
@@ -129,6 +131,17 @@ service cloud.firestore {
     // @omega.js/manager/docs/backend/firestore.md § User-doc keys the framework owns.
     function isWritingFrameworkField() {
       return isWritingAny(['auth', 'connections', 'roles', 'flags', 'subscription', 'affiliate', 'api', 'metadata', 'activity', 'usage', 'owns', 'consent', 'trackingConsent', 'attribution', 'verifications', 'authenticated', 'uid', 'email', 'plan', 'active', 'trialing', 'cancelling', 'everPaid', 'toJSON', 'profile']);
+    }
+
+    // ========== Payments ==========
+    // A cart as the browser may open one: owned by and keyed to the caller,
+    // pending, at its first reminder (match /payments-carts above).
+    function isNewCart(uid) {
+      return getIncomingData().owner == uid
+        && getIncomingData().id == uid
+        && getIncomingData().status == 'pending'
+        && getIncomingData().reminderIndex == 0
+        && getIncomingData().nextReminderAt is int;
     }
 
     // ========== Resources ==========

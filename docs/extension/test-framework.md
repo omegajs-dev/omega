@@ -31,7 +31,7 @@ npx omega test --extended               # extended suites against REAL external 
 1. **It names `testing`** for the whole run (`OMEGA_ENVIRONMENT=testing`) and tees it to `logs/test.log` at the target root, ANSI-stripped and truncated per run.
 2. **`ensureTarget`** heals the target's framework-owned files, as every verb does.
 3. **The paths are checked** against each chosen scope ([`runScopes`](../devkit/index.md#test-modules-srctest)).
-4. **The built extension is found**, once ([test-boot-layer.md](test-boot-layer.md#extension-directory-discovery)), and written to the run's facts (`OMEGA_TEST_RUN`) beside the harness extension's folder.
+4. **The built extension is found**, once ([test-boot-layer.md](test-boot-layer.md#extension-directory-discovery)), and written to the run's facts (`OMEGA_TEST_RUN`) beside the harness extension's folder and launch switches.
 5. **Each chosen scope's `test/_init.js` `setup()`**, awaited once (below).
 6. **The kit's runner** over each chosen scope, `--pool=1`: each file's Chrome never overlaps another's.
 
@@ -68,7 +68,8 @@ npx omega test --extended               # extended suites against REAL external 
   - **Anything an extended test creates externally MUST be cleaned up by the test**, in an `after` hook. Leave no residue in the real backend.
 - **A test run opens no outside page.**
   - A build made for testing opens no install page: the worker's install handler logs `Testing build, skipping install page` and opens no tab.
-  - The Chrome a normal run loads the built extension in resolves no host but this machine (`127.0.0.1` and `localhost`), whatever the build points at, so a production build's install page reaches no live site ([test-boot-layer.md](test-boot-layer.md#extension-directory-discovery)). `--extended` leaves every host open.
+  - Every Chrome a normal run opens, the built extension's and the harness extension's alike, resolves no host but this machine (`127.0.0.1` and `localhost`), whatever the extension points at ([test-boot-layer.md](test-boot-layer.md#extension-directory-discovery)).
+    - So a production build's install page reaches no live site, and a `background` or `view` case's fetch of an outside host fails. `--extended` leaves every host open.
 
 - **What a test may replace is one list, shared by every framework**: [Allowed stand-ins](../shared/testing.md#allowed-stand-ins). On the extension that is mostly another browser (Firefox's `browser`), a gulp build the case only has to reach, and the stores and GitHub behind a publish. The door's `stubModule` is the one way to replace a module.
 - If you can run it for real, you must.

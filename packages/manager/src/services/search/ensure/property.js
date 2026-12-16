@@ -12,7 +12,6 @@
 const chalk = require('chalk').default;
 const { pollWithSpinner } = require('@omega.js/devkit/flows');
 const { canPrompt, dryRunPlan } = require('../../../lib/run-gates.js');
-const { printLeftAlone } = require('../../../lib/left-alone.js');
 
 // Google answers this when the domain was verified by an earlier attempt
 const isAlreadyVerified = (error) => error.message.includes('already verified')
@@ -64,10 +63,6 @@ module.exports = async function ensureProperty(context) {
   const records = await cloudflareApi.makeRequest(`/zones/${zone.id}/dns_records?type=TXT&per_page=100`, { method: 'GET' });
   const atName = (records.result || []).filter((r) => r.type === 'TXT' && r.name === recordFqdn);
   const tokenRecord = atName.find((r) => r.content === token || r.content === `"${token}"`);
-
-  // Another verification record may prove the domain to another Google account
-  const otherTokens = atName.filter((r) => r !== tokenRecord && r.content.includes('google-site-verification'));
-  printLeftAlone(otherTokens.map((r) => `TXT ${r.content.replace(/^"|"$/g, '')}`));
 
   if (tokenRecord) {
     console.log(`      ${chalk.dim('→')} Verification TXT record already in place`);

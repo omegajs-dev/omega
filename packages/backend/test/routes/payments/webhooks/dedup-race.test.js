@@ -11,6 +11,7 @@
  * in dispute-alert.test.js.
  */
 const { callHandler } = require('../../../lib/_route-harness.js');
+const TestLib = require('../../../../dist/omega/libraries/payment/providers/test.js');
 const { TEST_ACCOUNTS } = require('../../../../dist/test/test-accounts.js');
 
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
@@ -20,6 +21,21 @@ const assert = require('node:assert/strict');
 const { describe, test, emulator } = require('@omega.js/backend/test');
 
 const VALID_KEY = () => process.env.OMEGA_WEBHOOK_KEY;
+
+// The basic account's own plan, so a delivery that wins leaves the shared account as it was
+function basicSubscription() {
+  const nowUNIX = Math.floor(Date.now() / 1000);
+
+  return {
+    id: 'sub_test_dedup_race',
+    object: 'subscription',
+    status: 'active',
+    metadata: { uid: TEST_ACCOUNTS.basic.uid },
+    cancel_at_period_end: false,
+    start_date: nowUNIX,
+    items: TestLib.subscriptionItems({ product: '_test_basic', interval: 'month', periodStart: nowUNIX, periodEnd: nowUNIX + 86400 }),
+  };
+}
 
 // The `test` provider fabricates Stripe-shaped events locally and signs nothing,
 // so a webhook delivery here never needs a secret or the network.
@@ -33,13 +49,7 @@ function deliverWebhook(omega, eventId) {
       body: {
         id: eventId,
         type: 'customer.subscription.updated',
-        data: {
-          object: {
-            id: 'sub_test_dedup_race',
-            metadata: { uid: TEST_ACCOUNTS.basic.uid },
-            status: 'active',
-          },
-        },
+        data: { object: basicSubscription() },
       },
     },
   });

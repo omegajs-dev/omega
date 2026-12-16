@@ -2,15 +2,14 @@
  * How a migrations run is chosen and bounded: the gates, one migration or all of
  * them in order, `--ids`, `--limit`, the pages of a large collection, and
  * `--execute` as the one thing that lets a run write. The emulator cases run on a
- * real Firestore and Auth, and skip without the firebase CLI or a JVM.
+ * real Firestore and Auth, and fail without the firebase CLI or a JVM.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
+const { describe, test, before, after, needs } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
 const { SERVICE_ORDER, OPERATIONS } = require('../../../src/config.js');
-const { onEmulator } = require('@omega.js/devkit/test/firebase-emulator');
 const { startProjects } = require('../../lib/emulator-projects.js');
 const {
   stageBrand, brandConfig, runService, projectWith, convergedUser, convergedNotification, foldedTouch,
@@ -67,7 +66,7 @@ describe('migrations', () => {
     assert.match(result.reason, /\.omega\/secrets\/service-account\.json.*cloud service/);
   });
 
-  describe('on the emulators', onEmulator(), () => {
+  describe('on the emulators', { skip: needs('firebase', 'java') }, () => {
     let google;
     before(async () => { google = await startProjects('migrations'); });
     after(() => google?.stop());

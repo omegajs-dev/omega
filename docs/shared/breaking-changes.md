@@ -30,6 +30,29 @@ gap tables, not this file. Converter TOOLING is
 input, not its implementation. The legacy repos stay read-only reference
 (AGENTS.md HARD RULE 1): nothing here asks you to change them.
 
+## 2026-12-15: `omega test` reads only saved translations, and takes no `--cached-only` ([#1321](https://github.com/omegajs-dev/omega/issues/1321))
+
+- The build `omega test` runs on a web target never calls a translation provider. A page with no saved translation ships untranslated in that build, with the usual warning.
+- `omega test --cached-only` is refused by name. It hits a brand whose scripts or CI line pass it to `omega test`.
+- By hand: drop `--cached-only` from every `omega test` line. `omega build --cached-only` is unchanged.
+
+## 2026-12-15: every verb rewrites a web target's `src/pages/example.md.txt` ([#1333](https://github.com/omegajs-dev/omega/issues/1333))
+
+- The walkthrough page is the framework's file: every verb rewrites it to the installed `@omega.js/web`'s copy, where the scaffold used to write it once.
+- It hits a web target whose `example.md.txt` was edited by hand: the edit is overwritten at the next verb.
+- By hand: move anything you wrote there into a page of its own, `src/pages/<name>.md`, before you update.
+
+## 2026-12-15: `omega manage` makes the brand's Cloudflare zone match config, and its token reads workers ([#1121](https://github.com/omegajs-dev/omega/issues/1121))
+
+- Inside the brand's own zone, config is the whole list: worker routes; cache, redirect, configuration, security and response header rules; and email forwarding rules that config does not name are removed, hand-made ones included. A catch-all config does not ask for is turned off ([edge.md](../manager/edge.md#what-the-edge-steps-delete)).
+- An empty or unset list removes everything of its kind, and `domain.email.forwarding: false` removes every forwarding rule.
+- Account-wide workers are still removed only when they carry this brand's `omega:<brand.id>` tag alone.
+- The `workers` step reads the account's workers and the zone's routes on every apex brand's walk, so `CLOUDFLARE_TOKEN` needs "Workers Scripts Read" (account level) and "Workers Routes Read" (zone level). A token without either fails the step, naming the missing permission.
+- It hits every apex brand: the first walk after this change removes whatever the zone holds and config does not name.
+- By hand, per brand, before the next `npx omega manage`:
+  - add "Workers Scripts Read" (account level) and "Workers Routes Read" (zone level) to `CLOUDFLARE_TOKEN` in the Cloudflare dashboard, the Edit form of each to write or delete a worker or route;
+  - move any hand-made rule, worker route or forwarding rule the zone should keep into `config/omega.json5`; `npx omega manage --dry-run` prints a `− Removing:` line naming what would go.
+
 ## 2026-12-14: the omega plugin has one name, and omega never moves a machine's `omega` marketplace ([#1318](https://github.com/omegajs-dev/omega/issues/1318), [#1313](https://github.com/omegajs-dev/omega/issues/1313))
 
 - The second marketplace name, `omega-local`, and its manifest `.claude-plugin/marketplace.local.json` are gone.

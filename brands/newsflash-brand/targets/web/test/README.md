@@ -17,6 +17,8 @@ The directory is a convention: every suite runs in Node, so keep each file in th
 
 `npx omega test` builds `dist/` before the suites run, so a suite reads it directly; run `npx omega build` first when calling `node <file>` on one suite. `test/_init.js`, an ES module whose default export is a factory (`export default ({ projectRoot }) => ({ setup })`), runs its `setup()` once before the runner starts, for a fixture a suite needs.
 
+That build never calls a translation provider, `--extended` or not: it reads only the saved translations in `translations/`, and a page with none ships untranslated.
+
 ## The flags
 
 Each is optional, and a value follows its flag after `=`. A flag no target takes is refused by name, and nothing runs.
@@ -30,7 +32,6 @@ Each is optional, and a value follows its flag after `=`. A flag no target takes
 | `--filter=<text>` | Only the cases whose name holds the text |
 | `--pool=<n>` | How many suite files run at once: one fewer than the machine's cores when left off |
 | `--extended` | Sets `TEST_EXTENDED_MODE=true` for the run: a case gated on it calls REAL external services instead of skipping ([below](#coverage)) |
-| `--cached-only` | The build calls no translation provider: a page with no cached translation ships untranslated |
 | `--target=<names>` | At the brand root only: the targets to run, a comma list of names |
 
 Web has no `--lane`.

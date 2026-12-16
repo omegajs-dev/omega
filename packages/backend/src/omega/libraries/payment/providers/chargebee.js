@@ -1,6 +1,7 @@
 const powertools = require('node-powertools');
 const fetchFailure = require('../fetch-failure.js');
 const assertRefundLinkage = require('../refund-linkage.js');
+const { toProduct, productById, unresolvedProduct, resolvePrice } = require('../products.js');
 const { envReader, instanceEnv } = require('../../env.js');
 // The one Omega instance, read at call time: this module first loads while
 // index.js is still evaluating (a circular require), when its export is not whole yet
@@ -418,7 +419,7 @@ const Chargebee = {
     // Try to resolve product from line items or meta_data
     const meta = parseMetaData(rawResource);
     const productId = meta.productId || null;
-    const product = resolveProductOneTime(productId, config);
+    const product = productById(productId, config, { provider: 'chargebee', resourceType: 'invoice', resourceId: rawResource.id });
     const price = resolvePrice(productId, 'once', config);
 
     // Resolve status from invoice status
@@ -710,51 +711,33 @@ function resolveFrequency(raw) {
  *
  * Legacy Plans model: plan_id matches product.chargebee.legacyPlanIds[]
  *   e.g., "somiibo-premium-monthly-1" in legacyPlanIds → match
+ *
+ * No match throws the unresolved-product failure ([../products.js](../products.js))
  */
 function resolveProduct(raw, config) {
   const itemPriceId = raw.subscription_items?.[0]?.item_price_id;
   const planId = raw.plan_id;
+  const products = config.payment?.products || [];
 
-  if (!config.payment?.products) {
-    return { id: 'basic', name: 'Basic' };
-  }
-
-  // Items model takes priority — check all products first
+  // Items model takes priority: check all products first
   if (itemPriceId) {
-    for (const product of config.payment.products) {
+    for (const product of products) {
       if (product.chargebee?.itemId && itemPriceId.startsWith(`${product.chargebee.itemId}-`)) {
-        return { id: product.id, name: product.name || product.id };
+        return toProduct(product);
       }
     }
   }
 
-  // Legacy Plans model — fallback
+  // Legacy Plans model, the fallback
   if (planId) {
-    for (const product of config.payment.products) {
+    for (const product of products) {
       if (product.chargebee?.legacyPlanIds?.includes(planId)) {
-        return { id: product.id, name: product.name || product.id };
+        return toProduct(product);
       }
     }
   }
 
-  return { id: 'basic', name: 'Basic' };
-}
-
-/**
- * Resolve product for one-time payments by productId from metadata
- */
-function resolveProductOneTime(productId, config) {
-  if (!productId || !config.payment?.products) {
-    return { id: productId || 'unknown', name: 'Unknown' };
-  }
-
-  const product = config.payment.products.find(p => p.id === productId);
-
-  if (!product) {
-    return { id: productId, name: productId };
-  }
-
-  return { id: product.id, name: product.name || product.id };
+  throw unresolvedProduct({ provider: 'chargebee', resourceType: 'subscription', resourceId: raw.id, named: itemPriceId || planId });
 }
 
 /**
@@ -799,19 +782,6 @@ function resolveStartDate(raw) {
     timestamp: startDate,
     timestampUNIX: powertools.timestamp(startDate, { output: 'unix' }),
   };
-}
-
-/**
- * Resolve the display price for a product/frequency from config
- */
-function resolvePrice(productId, frequency, config) {
-  const product = config.payment?.products?.find(p => p.id === productId);
-
-  if (!product || !product.prices) {
-    return 0;
-  }
-
-  return product.prices[frequency] || 0;
 }
 
 module.exports = Chargebee;

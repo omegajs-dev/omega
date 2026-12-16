@@ -12,7 +12,7 @@
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const sweep = loadHandler(require.resolve('../../../../dist/omega/events/cron/daily/trial-lapse-sweep.js'));
 const { isNewerThanSweep } = require('../../../../dist/omega/events/cron/helpers/trial-lapse-sweep.js');
-const { CONFIG } = require('../../../lib/_webhook-harness.js');
+const { CONFIG, stamp, trialCandidate } = require('../../../lib/_webhook-harness.js');
 const { ownFirestore } = require('../../../lib/_own-firestore.js');
 const { ownOmega, ownContext } = require('../../../lib/_own-omega.js');
 const { aroundReads } =require('../../../lib/_firestore-faults.js');
@@ -27,32 +27,6 @@ const LANDS_WITHIN_MS = 500;
 
 const UID = '_test-sweep-staleness-uid';
 const RESOURCE_ID = '_test-sweep-staleness-sub';
-
-/** A `$timestamp` pair from a UNIX second */
-function stamp(unix) {
-  return { timestamp: new Date(unix * 1000).toISOString(), timestampUNIX: unix };
-}
-
-/**
- * A candidate the sweep will select and decide to LAPSE: its trial ended 5 days ago
- * (inside the window, past the grace), it is still active on a paid product, and the
- * provider has no record of the subscription (no payments-orders doc to answer from).
- */
-function candidate(extraSubscription = {}) {
-  const expiredUNIX = Math.floor(Date.now() / 1000) - 5 * DAY;
-
-  return {
-    subscription: {
-      product: { id: 'premium', name: 'Premium' },
-      status: 'active',
-      expires: stamp(expiredUNIX),
-      trial: { claimed: true, expires: stamp(expiredUNIX) },
-      cancellation: { pending: false },
-      payment: { provider: 'test', orderId: null, resourceId: RESOURCE_ID, frequency: 'monthly', price: 4.99 },
-      ...extraSubscription,
-    },
-  };
-}
 
 /**
  * What the webhook pipeline writes when it converts the trial itself: the term
@@ -76,7 +50,10 @@ function convertTrial(admin) {
  * @returns {Promise<{ read: function, logs: string[] }>} `read` answers the user document as it stands
  */
 async function runSweep(hooksFor) {
-  const own = await ownFirestore({ docs: { [`users/${UID}`]: candidate() }, authUids: [UID] });
+  // A candidate the sweep decides to LAPSE: its trial ended 5 days ago (inside the window,
+  // past the grace), and the test provider holds no order to answer for it
+  const candidate = trialCandidate('test', RESOURCE_ID, Math.floor(Date.now() / 1000) - 5 * DAY);
+  const own = await ownFirestore({ docs: { [`users/${UID}`]: candidate }, authUids: [UID] });
 
   if (hooksFor) aroundReads(own.admin, hooksFor(own.admin));
 

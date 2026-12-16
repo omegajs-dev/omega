@@ -15,37 +15,11 @@ const PayPal = require('../../../dist/omega/libraries/payment/providers/paypal.j
 const FIXTURE_CAPTURE = require('../../fixtures/paypal/capture-completed.json');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { withPayPalRequest, requestReturning } = require('../../lib/_webhook-harness.js');
 
 const CAPTURE_ID = FIXTURE_CAPTURE.id;
 const CAPTURE_ENDPOINT = `/v2/payments/captures/${CAPTURE_ID}`;
-
-/** Run fn with the library's HTTP call replaced by a stand-in, restored afterwards */
-async function withPayPalRequest(request, fn) {
-  const realRequest = PayPal.request;
-
-  PayPal.request = request;
-
-  try {
-    return await fn();
-  } finally {
-    PayPal.request = realRequest;
-  }
-}
-
-/** A stand-in that records every endpoint asked for and answers from `responses` */
-function requestReturning(responses, calls) {
-  return async (endpoint) => {
-    calls.push(endpoint);
-
-    const response = responses[endpoint];
-
-    if (!response) {
-      throw new Error(`PayPal API 404: no stand-in response for ${endpoint}`);
-    }
-
-    return typeof response === 'function' ? response() : JSON.parse(JSON.stringify(response));
-  };
-}
+const CONFIG = { payment: { products: [{ id: 'credits-100', name: '100 Credits', type: 'one-time', prices: { once: 9.99 } }] } };
 
 describe('PayPal fetchResource() capture retrieval', () => {
   test('retrieves-the-capture', async () => {
@@ -73,7 +47,7 @@ describe('PayPal fetchResource() capture retrieval', () => {
 
     assert.strictEqual(PayPal.getUid(resource), 'test-user-123', 'The uid reads straight off the capture');
     assert.strictEqual(PayPal.getOrderId(resource), 'ord-test-456', 'The orderId reads straight off the capture');
-    assert.strictEqual(PayPal.toUnifiedOneTime(resource, {}).product.id, 'credits-100', 'The productId reads straight off the capture');
+    assert.strictEqual(PayPal.toUnifiedOneTime(resource, { config: CONFIG }).product.id, 'credits-100', 'The productId reads straight off the capture');
   });
 
   test('a-failed-fetch-throws-rather-than-answering-with-the-payload', async () => {

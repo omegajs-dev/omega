@@ -12,6 +12,7 @@ const FIXTURE_ORDER_APPROVED = require('../../fixtures/paypal/order-approved.jso
 const FIXTURE_ORDER_COMPLETED = require('../../fixtures/paypal/order-completed.json');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { assertUnresolvedProduct } = require('../../lib/_unresolved-product.js');
 
 // Mock config matching the @omega.js/backend template (new flat price structure)
 const MOCK_CONFIG = {
@@ -32,8 +33,16 @@ const MOCK_CONFIG = {
   },
 };
 
+/**
+ * A purchase the config sells, transformed: a case that carries no custom_id
+ * names credits-100, since one naming no product is refused (the refusal cases
+ * call the library directly)
+ */
 function toUnifiedOneTime(rawResource, options) {
-  return PayPal.toUnifiedOneTime(rawResource, { config: MOCK_CONFIG, ...options });
+  const named = rawResource.custom_id !== undefined || rawResource.purchase_units;
+  const sold = named ? rawResource : { ...rawResource, custom_id: 'productId:credits-100' };
+
+  return PayPal.toUnifiedOneTime(sold, { config: MOCK_CONFIG, ...options });
 }
 
 describe('PayPal toUnifiedOneTime() transformation', () => {
@@ -92,22 +101,26 @@ describe('PayPal toUnifiedOneTime() transformation', () => {
     assert.strictEqual(result.product.id, 'credits-100', 'purchase_units custom_id takes priority over top-level');
   });
 
-  test('product-falls-back-to-unknown-on-missing-metadata', async () => {
-    const result = toUnifiedOneTime({});
-    assert.strictEqual(result.product.id, 'unknown', 'No metadata → unknown');
-    assert.strictEqual(result.product.name, 'Unknown', 'No metadata → Unknown name');
+  test('a-purchase-naming-no-product-is-refused-never-made-unknown', async () => {
+    assertUnresolvedProduct(() => {
+      return PayPal.toUnifiedOneTime({ id: 'PAYID-NO-PRODUCT', status: 'COMPLETED', custom_id: 'uid:user1,orderId:ord1' }, { config: MOCK_CONFIG });
+    }, { resourceId: 'PAYID-NO-PRODUCT', named: 'no product' });
+
+    assertUnresolvedProduct(() => {
+      return PayPal.toUnifiedOneTime({ id: 'PAYID-EMPTY-CUSTOM', status: 'COMPLETED', custom_id: '' }, { config: MOCK_CONFIG });
+    }, { resourceId: 'PAYID-EMPTY-CUSTOM', named: 'no product' });
   });
 
-  test('product-falls-back-to-product-id-on-unknown-product', async () => {
-    const result = toUnifiedOneTime({ custom_id: 'productId:nonexistent-product' });
-    assert.strictEqual(result.product.id, 'nonexistent-product', 'Unknown product → uses ID as-is');
-    assert.strictEqual(result.product.name, 'nonexistent-product', 'Unknown product → ID as name');
+  test('a-purchase-naming-a-product-the-config-lacks-is-refused', async () => {
+    assertUnresolvedProduct(() => {
+      return PayPal.toUnifiedOneTime({ id: 'PAYID-UNSOLD', status: 'COMPLETED', custom_id: 'productId:nonexistent-product' }, { config: MOCK_CONFIG });
+    }, { resourceId: 'PAYID-UNSOLD', named: 'nonexistent-product' });
   });
 
-  test('product-without-config', async () => {
-    const result = PayPal.toUnifiedOneTime({ custom_id: 'productId:credits-100' }, {});
-    assert.strictEqual(result.product.id, 'credits-100', 'Without config → uses productId');
-    assert.strictEqual(result.product.name, 'Unknown', 'Without config → Unknown name');
+  test('a-config-with-no-products-refuses-the-purchase', async () => {
+    assertUnresolvedProduct(() => {
+      return PayPal.toUnifiedOneTime({ id: 'PAYID-NO-CATALOG', status: 'COMPLETED', custom_id: 'productId:credits-100' }, {});
+    }, { resourceId: 'PAYID-NO-CATALOG', named: 'credits-100' });
   });
 
   // ─── Payment metadata ───
@@ -127,7 +140,7 @@ describe('PayPal toUnifiedOneTime() transformation', () => {
   });
 
   test('payment-order-id-from-custom-id', async () => {
-    const result = toUnifiedOneTime({ custom_id: 'uid:user1,orderId:1234-5678-9012' });
+    const result = toUnifiedOneTime({ custom_id: 'uid:user1,orderId:1234-5678-9012,productId:credits-100' });
     assert.strictEqual(result.payment.orderId, '1234-5678-9012', 'orderId should come from custom_id');
   });
 
@@ -139,16 +152,6 @@ describe('PayPal toUnifiedOneTime() transformation', () => {
   test('payment-price-resolves-from-config', async () => {
     const result = toUnifiedOneTime({ custom_id: 'productId:credits-100' });
     assert.strictEqual(result.payment.price, 9.99, 'Should resolve price from config');
-  });
-
-  test('payment-price-zero-on-unknown-product', async () => {
-    const result = toUnifiedOneTime({ custom_id: 'productId:nonexistent' });
-    assert.strictEqual(result.payment.price, 0, 'Unknown product → price 0');
-  });
-
-  test('payment-price-zero-when-no-metadata', async () => {
-    const result = toUnifiedOneTime({});
-    assert.strictEqual(result.payment.price, 0, 'No metadata → price 0');
   });
 
   test('payment-event-metadata-passed-through', async () => {
@@ -187,12 +190,12 @@ describe('PayPal toUnifiedOneTime() transformation', () => {
   test('empty-input-gets-safe-defaults', async () => {
     const result = toUnifiedOneTime({});
 
-    assert.strictEqual(result.product.id, 'unknown', 'Empty → unknown product');
+    assert.strictEqual(result.product.id, 'credits-100', 'A purchase naming only its product → that product');
     assert.strictEqual(result.status, 'unknown', 'Empty → unknown status');
     assert.strictEqual(result.payment.provider, 'paypal', 'Empty → still paypal');
     assert.strictEqual(result.payment.orderId, null, 'Empty → null orderId');
     assert.strictEqual(result.payment.resourceId, null, 'Empty → null resourceId');
-    assert.strictEqual(result.payment.price, 0, 'Empty → price 0');
+    assert.strictEqual(result.payment.price, 9.99, 'A purchase naming only its product → its price');
   });
 
   test('no-expires-or-trial-on-one-time', async () => {
@@ -218,12 +221,6 @@ describe('PayPal toUnifiedOneTime() transformation', () => {
     });
     assert.strictEqual(result.product.id, 'credits-500', 'Should parse productId without uid/orderId');
     assert.strictEqual(result.payment.orderId, null, 'No orderId → null');
-  });
-
-  test('custom-id-empty-string', async () => {
-    const result = toUnifiedOneTime({ custom_id: '' });
-    assert.strictEqual(result.product.id, 'unknown', 'Empty custom_id → unknown product');
-    assert.strictEqual(result.payment.orderId, null, 'Empty custom_id → null orderId');
   });
 
   // ─── updatedBy.date shape ───

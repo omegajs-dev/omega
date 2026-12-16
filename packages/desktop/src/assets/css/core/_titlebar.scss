@@ -1,0 +1,48 @@
+// @omega.js/desktop core titlebar: the `.omega-titlebar` strip the page template puts atop
+// every view, styled here so a desktop brand gets it on every theme. Keyed on the
+// `html[data-platform]` @omega.js/client sets during init (docs/desktop/windows.md § Inset titlebar).
+
+// Matches the Windows overlay height the window manager sets by default.
+$omega-titlebar-height: 36px !default;
+
+.omega-titlebar {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  height: $omega-titlebar-height;
+}
+
+// The whole strip, padding included, is the window's drag region.
+.omega-titlebar__drag {
+  position: absolute;
+  inset: 0;
+  -webkit-app-region: drag;
+}
+
+// Above the drag child, with pointer events off so a drag on the title still moves the window.
+.omega-titlebar__title {
+  position: relative;
+  overflow: hidden;
+  padding: 0 0.75rem;
+  font-size: 0.8125rem;
+  color: var(--bs-secondary-color);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+// Clear the traffic lights.
+html[data-platform="mac"] .omega-titlebar {
+  padding-left: 70px;
+}
+
+// Clear the native overlay buttons.
+html[data-platform="windows"] .omega-titlebar {
+  padding-right: 140px;
+}
+
+// The native frame draws its own title bar.
+html[data-platform="linux"] .omega-titlebar {
+  display: none;
+}

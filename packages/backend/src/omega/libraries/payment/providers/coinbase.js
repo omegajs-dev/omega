@@ -1,5 +1,6 @@
 const powertools = require('node-powertools');
 const fetchFailure = require('../fetch-failure.js');
+const { productById, resolvePrice } = require('../products.js');
 const { envReader, instanceEnv } = require('../../env.js');
 const assertLicensedPayments = require('../license.js');
 
@@ -212,7 +213,7 @@ const Coinbase = {
 
     const metadata = rawResource?.metadata || {};
     const productId = metadata.productId || null;
-    const product = resolveProductOneTime(productId, config);
+    const product = productById(productId, config, { provider: 'coinbase', resourceType: 'charge', resourceId: rawResource?.id });
     const price = resolvePrice(productId, 'once', config);
 
     return {
@@ -289,36 +290,6 @@ function resolveStatus(raw) {
   }
 
   return STATUS_MAP[status] || String(status).toLowerCase();
-}
-
-/**
- * Resolve product for one-time payments
- */
-function resolveProductOneTime(productId, config) {
-  if (!productId || !config.payment?.products) {
-    return { id: productId || 'unknown', name: 'Unknown' };
-  }
-
-  const product = config.payment.products.find(p => p.id === productId);
-
-  if (!product) {
-    return { id: productId, name: productId };
-  }
-
-  return { id: product.id, name: product.name || product.id };
-}
-
-/**
- * Resolve the display price for a product/frequency from config
- */
-function resolvePrice(productId, frequency, config) {
-  const product = config.payment?.products?.find(p => p.id === productId);
-
-  if (!product || !product.prices) {
-    return 0;
-  }
-
-  return product.prices[frequency] || 0;
 }
 
 module.exports = Coinbase;

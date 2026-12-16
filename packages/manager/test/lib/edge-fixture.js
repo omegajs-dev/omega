@@ -4,6 +4,7 @@
  * direct-handler context that bypasses the service's setup, and the whole
  * service walk with every read a converged zone answers.
  */
+const { stripVTControlCharacters } = require('node:util');
 const { DEFAULTS, OPERATIONS, templateObject } = require('../../src/config.js');
 const service = require('../../src/services/edge/index.js');
 const { makeBrandRoot } = require('./config-fixture.js');
@@ -13,6 +14,7 @@ const ZONE = { id: 'zone-1', name: DOMAIN, status: 'active' };
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const ACCOUNT_ID = 'acct-1';
 const RUM_SITES = `/accounts/${ACCOUNT_ID}/rum/site_info`;
+const REMOVING = '− Removing: ';
 
 // The zone ensure lands the resolved zone id in omega.json5, so a fixture
 // root has to be a real brand root
@@ -151,6 +153,13 @@ function serverError() {
   throw apiError([{ code: 10001, message: 'Internal server error' }], 500);
 }
 
+/** The names on each `− Removing:` line among printed `lines`, one array per line. */
+function removedNames(lines) {
+  return lines.map(stripVTControlCharacters)
+    .filter((line) => line.includes(REMOVING))
+    .map((line) => line.slice(line.indexOf(REMOVING) + REMOVING.length).split(', '));
+}
+
 /**
  * The three account-level Web Analytics endpoints: the list, the create, and
  * an update per listed site. `pages` (arrays of sites) pages the list by
@@ -185,7 +194,10 @@ function rumResponses({ sites = [], pages = null, forbidden: denied = false, wri
   return responses;
 }
 
-/** Every read a fully-converged default-config zone answers, each rule carrying omega's ref. */
+/**
+ * Every read a fully-converged default-config zone answers: each rule under
+ * its configured name, and no worker on the account or route on the zone.
+ */
 function convergedResponses(config) {
   const cacheRules = config.edge.providers.cloudflare.cacheRules;
   const redirect = config.edge.providers.cloudflare.rules.redirect[0];
@@ -209,7 +221,7 @@ function convergedResponses(config) {
     'GET /zones/zone-1/rulesets/phases/http_request_cache_settings/entrypoint': {
       id: 'rs-cache', kind: 'zone', phase: 'http_request_cache_settings', name: 'Cache Rules', description: 'managed',
       rules: cacheRules.map((rule, i) => ({
-        id: `cr${i + 1}`, description: rule.name, ref: `omega: ${rule.name}`, expression: rule.expression, enabled: rule.enabled,
+        id: `cr${i + 1}`, description: rule.name, expression: rule.expression, enabled: rule.enabled,
         action: 'set_cache_settings',
         action_parameters: {
           cache: true,
@@ -233,7 +245,7 @@ function convergedResponses(config) {
     'GET /zones/zone-1/rulesets/phases/http_request_dynamic_redirect/entrypoint': {
       id: 'rs-redirect', kind: 'zone', phase: 'http_request_dynamic_redirect', name: 'Redirect Rules',
       rules: [{
-        id: 'rr1', description: redirect.name, ref: `omega: ${redirect.name}`, expression: redirect.expression, enabled: redirect.enabled,
+        id: 'rr1', description: redirect.name, expression: redirect.expression, enabled: redirect.enabled,
         action: 'redirect',
         action_parameters: {
           from_value: {
@@ -248,7 +260,7 @@ function convergedResponses(config) {
     'GET /zones/zone-1/rulesets/phases/http_response_headers_transform/entrypoint': {
       id: 'rs-rh',
       rules: [{
-        id: 'rh1', description: 'CSP: Allow iframe from self', ref: 'omega: CSP: Allow iframe from self', expression: 'true', action: 'rewrite',
+        id: 'rh1', description: 'CSP: Allow iframe from self', expression: 'true', action: 'rewrite',
         action_parameters: { headers: { 'Content-Security-Policy': { operation: 'set', value: csp } } },
         enabled: true,
       }],
@@ -256,7 +268,7 @@ function convergedResponses(config) {
     'GET /zones/zone-1/rulesets/phases/http_request_firewall_custom/entrypoint': {
       id: 'rs-sec', description: '',
       rules: [{
-        id: 'sr1', description: sec.name, ref: `omega: ${sec.name}`, action: 'skip',
+        id: 'sr1', description: sec.name, action: 'skip',
         action_parameters: { products: sec.skipProducts, phases: sec.skipPhases, ruleset: sec.skipRuleset },
         expression: sec.expression, enabled: sec.enabled, logging: { enabled: sec.logging },
       }],
@@ -266,10 +278,12 @@ function convergedResponses(config) {
     [`GET /zones/zone-1/speed_api/schedule/${encodeURIComponent(`https://${DOMAIN}`)}`]: {
       frequency: 'WEEKLY', region: 'us-central1',
     },
+    [`GET /accounts/${ACCOUNT_ID}/workers/scripts`]: [],
+    'GET /zones/zone-1/workers/routes': [],
   };
 }
 
 module.exports = {
   DOMAIN, ZONE, ACCOUNT_ID, RUM_SITES, tmpRoot, brandConfig, fakeApi, handlerContext, runService,
-  convergedResponses, rumSite, rumResponses,
+  convergedResponses, rumSite, rumResponses, forbidden, removedNames,
 };

@@ -82,7 +82,10 @@ function showError(message) {
   updateUI();
 }
 
-// Create/reset abandoned cart tracker in Firestore (fire-and-forget)
+// Open the abandoned cart tracker in Firestore, or name the product just opened on the
+// one already there (fire-and-forget). Its reminders are the backend's: only a missing
+// cart or one a purchase closed starts a new run, so a revisit never restarts them
+// (docs/backend/payment-system.md § Abandoned cart reminders).
 function trackAbandonedCart(product, state) {
   const user = omega.auth.user;
   if (!user.authenticated) {
@@ -93,21 +96,34 @@ function trackAbandonedCart(product, state) {
   const now = Math.floor(Date.now() / 1000);
   const nowISO = new Date().toISOString();
   const FIRST_REMINDER_DELAY = 900; // 15 minutes
-
-  omega.firestore.doc(`payments-carts/${uid}`).set({
-    id: uid,
-    owner: uid,
-    status: 'pending',
+  const cart = omega.firestore.doc(`payments-carts/${uid}`);
+  const opened = {
     productId: product.id,
     type: product.type || 'subscription',
     frequency: state.frequency || null,
-    reminderIndex: 0,
-    nextReminderAt: now + FIRST_REMINDER_DELAY,
-    metadata: {
-      created: { timestamp: nowISO, timestampUNIX: now },
-      updated: { timestamp: nowISO, timestampUNIX: now },
-    },
-  })
+  };
+
+  cart.get()
+    .then((snapshot) => {
+      const isNewRun = !snapshot.exists() || snapshot.data().status === 'completed';
+
+      if (!isNewRun) {
+        return cart.update({ ...opened, 'metadata.updated': { timestamp: nowISO, timestampUNIX: now } });
+      }
+
+      return cart.set({
+        id: uid,
+        owner: uid,
+        status: 'pending',
+        ...opened,
+        reminderIndex: 0,
+        nextReminderAt: now + FIRST_REMINDER_DELAY,
+        metadata: {
+          created: { timestamp: nowISO, timestampUNIX: now },
+          updated: { timestamp: nowISO, timestampUNIX: now },
+        },
+      });
+    })
     .catch((e) => console.warn('Failed to track abandoned cart:', e));
 }
 

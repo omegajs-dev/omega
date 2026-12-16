@@ -942,17 +942,43 @@ describe('payment', () => {
     assert.deepStrictEqual(changedEnvNames(before), []);
   });
 
-  test('payment: firebase.shared brand → webhook operations skip without touching the API', async () => {
+  test('payment: firebase.shared brand → webhook operations skip without touching the API', async (t) => {
     const stripe = fakeStripe(stripeConverged());
+    const paypal = fakePaypal(paypalConverged());
+    const chargebee = fakeChargebee(chargebeeConverged());
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }), firebase: { shared: true } });
 
+    const lines = captureConsole(t);
     const result = await runService(config, {
-      stripe, confirmed: true,
+      stripe, paypal, chargebee, confirmed: true,
     });
 
     assert.strictEqual(result.status, 'success');
     assert.strictEqual(stripe.callsTo('listWebhookEndpoints').length, 0);
     assert.deepStrictEqual(stripe.mutations(), []);
+    assert.deepStrictEqual(paypal.mutations(), []);
+    assert.deepStrictEqual(chargebee.mutations(), []);
+
+    // Stripe, PayPal and Chargebee each print the one skip line, a colon where a dash was
+    const skips = lines.filter((line) => line.includes('Shared Firebase project'));
+    assert.strictEqual(skips.length, 3);
+    assert.strictEqual(skips.every((line) => line.includes('⊘ Shared Firebase project: no brand API for webhooks')), true);
+  });
+
+  test('payment webhooks: each setup called with no OMEGA_WEBHOOK_KEY throws, naming the setup that should have minted it', async () => {
+    const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
+    const setups = [
+      ['stripe-webhook', { stripeApi: fakeStripe(stripeConverged()) }],
+      ['paypal-webhook', { paypalApi: fakePaypal(paypalConverged()) }],
+      ['chargebee-webhook', { chargebeeApi: fakeChargebee(chargebeeConverged()) }],
+    ];
+
+    for (const [name, api] of setups) {
+      const ensure = require(`../../src/services/payment/ensure/${name}.js`);
+      await assert.rejects(ensure({ brandId: BRAND_ID, brandConfig: config, options: { env: ownEnv(['OMEGA_WEBHOOK_KEY']) }, ...api }), {
+        message: 'OMEGA_WEBHOOK_KEY absent after the payment setup ran: its REQUIRES entry or its requestServiceInput call is missing',
+      }, name);
+    }
   });
 
   // ─── PayPal ──────────────────────────────────────────────────────────────────

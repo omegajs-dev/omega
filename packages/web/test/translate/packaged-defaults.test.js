@@ -27,6 +27,7 @@ const { translateSite } = require('../../dist/translate/index.js');
 const PAGE = (title, body) => `<!doctype html><html lang="en" dir="ltr"><head>
 <title>${title}</title>
 <meta name="description" content="A fine page"/>
+<meta name="robots" content="index"/>
 <meta property="og:url" content="https://mini.co/"/>
 <meta property="og:locale" content="en"/>
 <link rel="canonical" href="https://mini.co/"/>

@@ -281,12 +281,16 @@ function renderCopy(options) {
   $('html').attr('dir', isRTL(textLang) ? 'rtl' : 'ltr');
   $('meta[property="og:locale"]').attr('content', ogLocale(textLang));
 
-  // An untranslated copy duplicates the source page, so its canonical and
-  // og:url stay the source's (as the page wrote them); only a translated
-  // copy is its own canonical page
+  // An untranslated copy duplicates the source page: its canonical and og:url
+  // stay the source's, and it says noindex, since the sitemap leaves it out and
+  // out of the sitemap means noindex. Only a translated copy is its own page.
   if (textLang === lang) {
     $('link[rel="canonical"]').attr('href', pageUrl);
     $('meta[property="og:url"]').attr('content', pageUrl);
+  } else if ($('meta[name="robots"]').length) {
+    $('meta[name="robots"]').attr('content', 'noindex');
+  } else {
+    throw new Error(`[@omega.js/web:translate] /${route} has no <meta name="robots">: core/head.html writes one on every page`);
   }
 
   rewriteLinks($, lang, baseUrl, isExcluded, pathPrefix);

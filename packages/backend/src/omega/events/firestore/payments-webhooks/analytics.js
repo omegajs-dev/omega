@@ -445,9 +445,10 @@ function resolveRefundValue(refundDetails, unified, price) {
 /**
  * Whether this charge was its subscription's first: asked only for a transition-less payment
  * or a subscription refund, never after a trial (that first charge is the conversion).
+ * `records` are the provider records the run already read, so the provider need not read them again.
  * @returns {Promise<boolean|null>} null when not asked or not answered (one warning); never rejects
  */
-async function resolveFirstCharge({ library, category, transitionName, eventType, unified, before, resource, chargeId, provider, ctx }) {
+async function resolveFirstCharge({ library, category, transitionName, eventType, unified, before, resource, chargeId, records, provider, ctx }) {
   const reported = transitionName === 'payment-refunded' || (!transitionName && isPaymentEvent(eventType));
   const beganWithTrial = unified?.trial?.claimed === true || before?.trial?.claimed === true;
 
@@ -456,7 +457,7 @@ async function resolveFirstCharge({ library, category, transitionName, eventType
   }
 
   try {
-    return await library.isFirstCharge(resource, chargeId, { ctx });
+    return await library.isFirstCharge(resource, chargeId, { records, ctx });
   } catch (e) {
     ctx.warn(`FIRST CHARGE UNKNOWN: ${provider} could not say whether charge ${chargeId} was the first of ${unified?.payment?.resourceId || 'its subscription'}, so ${eventType} is reported as if it were not: ${e.message}`);
     return null;

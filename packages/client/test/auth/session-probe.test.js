@@ -9,8 +9,8 @@
  */
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { describe, test, before, after, SPAWN_TIMEOUT } = require('../lib/door.js');
-const { startFirebase, onEmulator, handOn, TOKEN } = require('../lib/emulator.js');
+const { describe, test, before, after, needs, SPAWN_TIMEOUT } = require('../lib/door.js');
+const { startFirebase, handOn, TOKEN } = require('../lib/emulator.js');
 
 const modules = { auth: path.join(__dirname, '..', 'lib', 'page', 'auth.js') };
 
@@ -23,7 +23,7 @@ const probe = (call) => call(async ({ omega }) => {
   return { answer, uid: omega.firebaseAuth.currentUser?.uid ?? null };
 });
 
-describe('auth-probe', onEmulator(), () => {
+describe('auth-probe', { skip: needs('firebase', 'java') }, () => {
   let firebase;
 
   before(async () => { firebase = await startFirebase('session-probe'); });

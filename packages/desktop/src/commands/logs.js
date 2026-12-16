@@ -7,7 +7,7 @@ const path    = require('path');
 const fs      = require('fs');
 const jetpack = require('fs-jetpack');
 const { STOP_SIGNALS } = require('@omega.js/devkit/stop-signals');
-const opener = require('@omega.js/devkit/open');
+const { openOrPrint } = require('@omega.js/devkit/prompt');
 
 // The tee'd surfaces a project writes into logs/ — one file each, same names on
 // every framework (docs/shared/logging.md).
@@ -39,8 +39,7 @@ module.exports = async function logs(options) {
       console.error(`No log file at ${logPath}. Run the app or verb that writes it at least once to generate logs.`);
       return 1;
     }
-    if (!await opener.openExternal(logPath, { env: options.env })) {
-      console.error(`Could not open ${logPath}: no program to open it was found.`);
+    if (!await openOrPrint(logPath, { env: options.env, write: (line) => console.error(line), indent: '' })) {
       return 1;
     }
     console.log(`Opened ${logPath}`);

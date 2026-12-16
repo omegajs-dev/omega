@@ -123,7 +123,7 @@ describe('logs command: `npx omega logs`', () => {
     assert.ok(!captured().includes('runtime line'), `expected ${JSON.stringify(captured())} not to include ${JSON.stringify('runtime line')}`);
   }));
 
-  test('--open: hands the log file to devkit\'s one opener', step(async (t) => {
+  test('--open: hands the log file to devkit\'s one opener and says it opened it', step(async (t) => {
     const cmd = require(MOD_PATH);
     const tmp = freshTmp();
     const logFile = path.join(tmp, 'logs', 'runtime.log');
@@ -131,16 +131,17 @@ describe('logs command: `npx omega logs`', () => {
     fs.writeFileSync(logFile, 'runtime line\n');
     // The real opener would put the file in front of whoever runs the suite
     const open = t.mock.method(opener, 'openExternal', async () => true);
-    printed(t);
+    const captured = printed(t);
 
     await withCwd(tmp, async () => {
       await cmd({ open: true });
     });
     // macOS's realpath may differ from the temp path, so both sides are resolved.
     assert.deepStrictEqual(open.mock.calls.map((call) => fs.realpathSync(call.arguments[0])), [fs.realpathSync(logFile)]);
+    assert.ok(captured().split('\n').includes(`Opened ${fs.realpathSync(logFile)}`), `expected ${JSON.stringify(captured())} to carry the Opened line`);
   }));
 
-  test('--open with no opener on the PATH: answers 1 and names the file it could not open', step(async (t) => {
+  test('--open with no opener on the PATH: answers 1 and prints only the shared open-it-yourself line', step(async (t) => {
     const cmd = require(MOD_PATH);
     const tmp = freshTmp();
     const logFile = path.join(tmp, 'logs', 'runtime.log');
@@ -152,7 +153,22 @@ describe('logs command: `npx omega logs`', () => {
     const code = await withCwd(tmp, () => cmd({ open: true, env: ownEnv({ PATH: mkTmp('desktop-no-opener-') }) }));
 
     assert.strictEqual(code, 1, 'the command fails');
-    assert.match(errors.join('\n'), /Could not open .*logs[\\/]runtime\.log/);
+    assert.deepStrictEqual(errors, [`(couldn't open it) open it yourself: ${fs.realpathSync(logFile)}`]);
+  }));
+
+  test('--open with no log file: answers 1, names the missing file and starts no opener', step(async (t) => {
+    const cmd = require(MOD_PATH);
+    const tmp = freshTmp();
+    const open = t.mock.method(opener, 'openExternal', async () => true);
+    const errors = captureConsole(t, ['error']);
+    printed(t);
+
+    const code = await withCwd(tmp, () => cmd({ open: true }));
+
+    assert.strictEqual(code, 1, 'the command fails');
+    assert.strictEqual(open.mock.callCount(), 0);
+    assert.strictEqual(errors.length, 1);
+    assert.ok(errors[0].includes(path.join(fs.realpathSync(tmp), 'logs', 'runtime.log')), `expected ${JSON.stringify(errors[0])} to name the log file`);
   }));
 
   test('unknown surface: fails with a message naming the four surfaces', step(async () => {

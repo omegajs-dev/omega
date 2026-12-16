@@ -6,8 +6,8 @@
  */
 
 // The flags that take no value: `--continue` is the backend's target checks',
-// `--cached-only` web's build's, `--test` and `-t` the verb's own flag spellings.
-const RUN_SWITCHES = ['extended', 'cached-only', 'continue', 'test', 't'];
+// `--test` and `-t` the verb's own flag spellings.
+const RUN_SWITCHES = ['extended', 'continue', 'test', 't'];
 
 // Every flag a run takes: `--key` and `--webhook-key` are the backend's.
 const RUN_FLAGS = ['target', 'scope', 'filter', 'pool', 'lane', 'key', 'webhook-key', ...RUN_SWITCHES];

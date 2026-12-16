@@ -2,14 +2,14 @@ import powertools from 'node-powertools';
 import cartConfig from '../../../libraries/abandoned-cart-config.js';
 import account from '../../../helpers/account.js';
 
-const { REMINDER_DELAYS, COLLECTION } = cartConfig;
+const { REMINDER_DELAYS, COLLECTION, STATUS } = cartConfig;
 const { User } = account;
 
 /**
  * Abandoned cart reminder cron job
  *
  * Queries payments-carts where status is pending and nextReminderAt has passed,
- * advances or completes each tracker, then sends its escalating email reminder.
+ * advances or closes each tracker, then sends its escalating email reminder.
  */
 export default async ({ ctx, omega, context }) => {
   const admin = omega.firebase.admin;
@@ -18,7 +18,7 @@ export default async ({ ctx, omega, context }) => {
   // Query all pending carts that are due for a reminder
   const snapshot = await admin.firestore()
     .collection(COLLECTION)
-    .where('status', '==', 'pending')
+    .where('status', '==', STATUS.PENDING)
     .where('nextReminderAt', '<=', nowUNIX)
     .get();
 
@@ -31,7 +31,7 @@ export default async ({ ctx, omega, context }) => {
 
   const email = ctx.email;
   let sent = 0;
-  let completed = 0;
+  let exhausted = 0;
   let skipped = 0;
 
   for (const doc of snapshot.docs) {
@@ -59,7 +59,7 @@ export default async ({ ctx, omega, context }) => {
 
       if (!userSnap.exists) {
         ctx.log(`User ${uid} not found, marking cart completed`);
-        await markCompleted(ref, nowUNIX);
+        await closeCart(ref, STATUS.COMPLETED, nowUNIX);
         skipped++;
         continue;
       }
@@ -69,7 +69,7 @@ export default async ({ ctx, omega, context }) => {
       // Belt-and-suspenders: skip if user already has active paid subscription
       if (new User(userDoc).active) {
         ctx.log(`User ${uid} now has active subscription, marking cart completed`);
-        await markCompleted(ref, nowUNIX);
+        await closeCart(ref, STATUS.COMPLETED, nowUNIX);
         skipped++;
         continue;
       }
@@ -86,10 +86,11 @@ export default async ({ ctx, omega, context }) => {
       // reminder, never a repeat, and a write that fails sends nothing
       const nextIndex = reminderIndex + 1;
 
+      // The last reminder leaves the cart exhausted, a status no browser write restarts
       if (nextIndex >= REMINDER_DELAYS.length) {
-        await markCompleted(ref, nowUNIX);
-        ctx.log(`Last reminder due for uid=${uid}, cart marked completed`);
-        completed++;
+        await closeCart(ref, STATUS.EXHAUSTED, nowUNIX);
+        ctx.log(`Last reminder due for uid=${uid}, cart marked exhausted`);
+        exhausted++;
       } else {
         const now = powertools.timestamp(new Date(), { output: 'string' });
         const updatedNowUNIX = powertools.timestamp(now, { output: 'unix' });
@@ -142,7 +143,7 @@ export default async ({ ctx, omega, context }) => {
     }
   }
 
-  ctx.log(`Completed! (${sent} sent, ${completed} completed, ${skipped} skipped)`);
+  ctx.log(`Completed! (${sent} sent, ${exhausted} exhausted, ${skipped} skipped)`);
 };
 
 /**
@@ -170,13 +171,13 @@ async function deferTo(ref, nextReminderAt, nowUNIX) {
 }
 
 /**
- * Mark a cart document as completed
+ * Close a cart's reminders at `status`: COMPLETED or EXHAUSTED (abandoned-cart-config.js)
  */
-async function markCompleted(ref, nowUNIX) {
+async function closeCart(ref, status, nowUNIX) {
   const now = powertools.timestamp(new Date(), { output: 'string' });
 
   await ref.set({
-    status: 'completed',
+    status: status,
     metadata: {
       updated: {
         timestamp: now,

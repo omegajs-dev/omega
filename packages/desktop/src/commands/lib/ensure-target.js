@@ -15,7 +15,7 @@ const version = require('wonderful-version');
 const build = require('../../build.js');
 const { ensurePeerDependencies, readProject } = require('./dependencies.js');
 const { renderSecretsBlock } = require('@omega.js/config/env-delivery');
-const { composeTargetWorkflows, renderInstallFirewall, renderInstallWorkspace } = require('@omega.js/devkit/ci-workflows');
+const { composeTargetWorkflows, renderStandaloneWorkflow } = require('@omega.js/devkit/ci-workflows');
 const { assertScaffoldable } = require('@omega.js/devkit/scaffold-guard');
 const { nudgeBareRequires } = require('@omega.js/devkit/bare-requires');
 const { scaffoldAgentsMd } = require('@omega.js/devkit/agents-md');
@@ -180,11 +180,9 @@ async function copyDefaults(projectDir, engineLogger, { env } = {}) {
       // root) keeps its own copy. Last-match-wins over the yml rule above.
       ...(isBrandTarget ? { '.github/**/*': { skip: true } } : {}),
     },
-    // The firewall step and the workspace flag are devkit's, rendered wherever a
-    // workflow is WRITTEN: a brand target gets both in composeTargetWorkflows
-    // below, a STANDALONE one here, where the flag renders to nothing (it is its
-    // own repo root and declares no workspaces).
-    transform: (contents) => renderInstallWorkspace(renderInstallFirewall(contents)),
+    // A STANDALONE target's workflow gets devkit's mark, firewall step and empty
+    // workspace flag here; a brand target gets its own in composeTargetWorkflows below.
+    transform: renderStandaloneWorkflow,
     logger: engineLogger,
   });
 

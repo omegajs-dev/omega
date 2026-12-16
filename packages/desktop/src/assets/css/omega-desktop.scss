@@ -24,6 +24,7 @@
 
 // desktop-specific core styles (desktop-targeted)
 @use 'core/_initialize' as *;
+@use 'core/_titlebar' as *;
 
 // Icon presentation: the square glyph-centered box, the size scale and
 // the spin/bounce/beat utilities, vendored VERBATIM from @omega.js/web's one

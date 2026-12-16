@@ -41,7 +41,7 @@ const OPERATIONS = {
     { name: 'rules-security', ensure: true },
     { name: 'speed-scheduled-tests', ensure: true },    // Custom Speed API endpoint
     { name: 'web-analytics', ensure: true },            // The account's RUM site for the zone (the edge-injected beacon), on or off per config
-    { name: 'workers', ensure: true },                  // Worker scripts + routes (only when edge.providers.cloudflare.workers configured)
+    { name: 'workers', ensure: true },                  // Worker scripts + routes; reads the account's workers and the zone's routes on every apex walk
   ],
 
   domain: [

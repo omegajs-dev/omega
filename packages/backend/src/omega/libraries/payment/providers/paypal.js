@@ -1,6 +1,7 @@
 const powertools = require('node-powertools');
 const fetchFailure = require('../fetch-failure.js');
 const assertRefundLinkage = require('../refund-linkage.js');
+const { toProduct, productById, unresolvedProduct, resolvePrice } = require('../products.js');
 const { envReader, instanceEnv } = require('../../env.js');
 // The one Omega instance, read at call time: this module first loads while
 // index.js is still evaluating (a circular require), when its export is not whole yet
@@ -172,14 +173,11 @@ const PayPal = {
       if (resourceType === 'subscription') {
         const sub = await this.request(`/v1/billing/subscriptions/${resourceId}`, { env });
 
-        // Fetch the plan to get product_id (subscription doesn't include it)
+        // The plan names the product (the subscription does not), so a plan PayPal
+        // cannot answer fails the lookup, classified by the plan it could not read
         if (sub.plan_id) {
-          try {
-            const plan = await this.request(`/v1/billing/plans/${sub.plan_id}`, { env });
-            sub._plan = plan;
-          } catch (e) {
-            // Plan fetch failed — continue without it
-          }
+          sub._plan = await this.request(`/v1/billing/plans/${sub.plan_id}`, { env })
+            .catch((e) => { throw fetchFailure(e, { provider: 'paypal', fn: 'fetchResource', resourceType: 'plan', resourceId: sub.plan_id }); });
         }
 
         return sub;
@@ -237,8 +235,9 @@ const PayPal = {
 
       throw new Error(`Unknown resource type: ${resourceType}`);
     } catch (e) {
+      // A failure already classified (the subscription's plan) keeps its own verdict.
       // An order fetch IS the capture, so its failure also means the money never moved
-      throw fetchFailure(e, {
+      throw typeof e.notFound === 'boolean' ? e : fetchFailure(e, {
         provider: 'paypal',
         fn: 'fetchResource',
         resourceType,
@@ -324,7 +323,7 @@ const PayPal = {
     const purchaseCustomId = rawResource.purchase_units?.[0]?.custom_id;
     const customData = parseCustomId(purchaseCustomId || rawResource.custom_id);
     const productId = customData.productId;
-    const product = resolveProductOneTime(productId, config);
+    const product = productById(productId, config, { provider: 'paypal', resourceType: 'payment', resourceId: rawResource.id });
     const price = resolvePrice(productId, 'once', config);
 
     return {
@@ -834,45 +833,30 @@ function resolveFrequency(raw) {
  * Resolve product by matching the PayPal product ID against config products
  * Uses: sub._plan.product_id → match config product.paypal.productId
  * Also checks paypal.legacyProductIds[] for migrated products
+ * No match throws the unresolved-product failure ([../products.js](../products.js))
  */
 function resolveProduct(raw, config) {
   // Get PayPal product ID from the plan (attached during fetchResource)
   const paypalProductId = raw._plan?.product_id || null;
+  const resource = { provider: 'paypal', resourceType: 'subscription', resourceId: raw.id };
 
   if (!paypalProductId || !config.payment?.products) {
-    return { id: 'basic', name: 'Basic' };
+    throw unresolvedProduct({ ...resource, named: paypalProductId });
   }
 
   for (const product of config.payment.products) {
     // Check current product ID
     if (product.paypal?.productId === paypalProductId) {
-      return { id: product.id, name: product.name || product.id };
+      return toProduct(product);
     }
 
     // Check legacy product IDs (for migrated products)
     if (product.paypal?.legacyProductIds?.includes(paypalProductId)) {
-      return { id: product.id, name: product.name || product.id };
+      return toProduct(product);
     }
   }
 
-  return { id: 'basic', name: 'Basic' };
-}
-
-/**
- * Resolve product for one-time payments
- */
-function resolveProductOneTime(productId, config) {
-  if (!productId || !config.payment?.products) {
-    return { id: productId || 'unknown', name: 'Unknown' };
-  }
-
-  const product = config.payment.products.find(p => p.id === productId);
-
-  if (!product) {
-    return { id: productId, name: productId };
-  }
-
-  return { id: product.id, name: product.name || product.id };
+  throw unresolvedProduct({ ...resource, named: paypalProductId });
 }
 
 /**
@@ -933,19 +917,6 @@ function resolveStartDate(raw) {
     timestamp: startDate,
     timestampUNIX: powertools.timestamp(startDate, { output: 'unix' }),
   };
-}
-
-/**
- * Resolve the display price for a product/frequency from config
- */
-function resolvePrice(productId, frequency, config) {
-  const product = config.payment?.products?.find(p => p.id === productId);
-
-  if (!product || !product.prices) {
-    return 0;
-  }
-
-  return product.prices[frequency] || 0;
 }
 
 module.exports = PayPal;

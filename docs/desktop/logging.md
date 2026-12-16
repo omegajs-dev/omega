@@ -80,7 +80,7 @@ For dev-loop convenience. From the consumer project root:
 | `npx omega logs` | Print path, then `tail -50` of the file |
 | `npx omega logs --tail` (or `-f`) | Follow mode (like `tail -f`). Ctrl+C to stop. Cross-platform. |
 | `npx omega logs --path` (or `-p`) | Print the resolved path only (pipe-friendly) |
-| `npx omega logs --open` | Open the log file with the system's opener (devkit's `openExternal`). With no opener it prints an error and exits 1 |
+| `npx omega logs --open` | Open the log file with the system's opener, through devkit's `openOrPrint`. With no opener it prints the shared `(couldn't open it) open it yourself: <path>` line on stderr and exits 1 |
 | `npx omega logs --lines=100` | Default mode with custom tail length |
 
 ### The surface argument

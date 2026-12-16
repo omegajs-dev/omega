@@ -120,6 +120,12 @@ export default async ({ ctx, omega, context }) => {
           skipped++;
           continue;
         }
+
+        // A lookup behind the subscription that missed (PayPal's plan) is not the
+        // subscription gone: it fails this candidate like any other broken record
+        if (e.resourceType !== 'subscription') {
+          throw e;
+        }
       }
 
       // No resource, or one with no status, is the provider saying it is gone

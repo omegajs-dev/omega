@@ -106,8 +106,8 @@ describe('readTestArgs', () => {
     }
   });
 
-  test('--extended, --cached-only, --continue, --key and --webhook-key are flags a run takes', () => {
-    assert.strictEqual(readLine(['--extended', '--cached-only', '--continue', '--key=a', '--webhook-key=b']).refused, null);
+  test('--extended, --continue, --key and --webhook-key are flags a run takes', () => {
+    assert.strictEqual(readLine(['--extended', '--continue', '--key=a', '--webhook-key=b']).refused, null);
   });
 
   test('a --pool that is no whole number of 1 or more, has no value or is given twice is refused with the kit\'s reason', () => {

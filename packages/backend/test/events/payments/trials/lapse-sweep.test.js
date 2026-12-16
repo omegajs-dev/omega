@@ -11,6 +11,12 @@
  */
 const { resolveTrialOutcomeConversion } = require('../../../../dist/omega/events/cron/helpers/trial-lapse-sweep.js');
 const analytics = require('../../../../dist/omega/events/firestore/payments-webhooks/analytics.js');
+const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
+const sweep = loadHandler(require.resolve('../../../../dist/omega/events/cron/daily/trial-lapse-sweep.js'));
+const TestLib = require('../../../../dist/omega/libraries/payment/providers/test.js');
+const { CONFIG, subscriptionPayload, stripeAccount, withStripe, withPayPalRequest, stamp, trialCandidate } = require('../../../lib/_webhook-harness.js');
+const { ownFirestore } = require('../../../lib/_own-firestore.js');
+const { ownOmega, ownContext } = require('../../../lib/_own-omega.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, steps, CASE_TIMEOUT, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 
@@ -272,12 +278,65 @@ describe('Trial-lapse sweep: confirms with the provider, then corrects state', (
   }));
 });
 
-/**
- * A `$timestamp` pair from a UNIX second
- */
-function stamp(unix) {
-  return { timestamp: new Date(unix * 1000).toISOString(), timestampUNIX: unix };
-}
+describe('Trial-lapse sweep: a live subscription naming an unconfigured product', () => {
+  test('that-candidate-fails-with-its-product-named-and-the-next-is-still-swept', async () => {
+    // The real sweep over a project of the case's own: Stripe answers with a product no
+    // configured product matches, and a test-provider candidate beside it is gone
+    const unmatchedUid = '_test-trial-lapse-unmatched';
+    const nextUid = '_test-trial-lapse-next';
+    const expiredUNIX = Math.floor(Date.now() / 1000) - 5 * DAY;
+    const live = {
+      ...subscriptionPayload({ uid: unmatchedUid, orderId: null, resourceId: 'sub_test_trial_unmatched' }),
+      items: TestLib.subscriptionItems({ product: 'prod_retired_plan', interval: 'month', periodStart: expiredUNIX, periodEnd: expiredUNIX + 30 * DAY }),
+    };
+    const seed = {
+      [`users/${unmatchedUid}`]: trialCandidate('stripe', 'sub_test_trial_unmatched', expiredUNIX),
+      [`users/${nextUid}`]: trialCandidate('test', 'sub_test_trial_next_gone', expiredUNIX),
+    };
+
+    const own = await ownFirestore({ docs: seed, authUids: [unmatchedUid, nextUid] });
+    const omega = ownOmega({ config: CONFIG, admin: own.admin });
+    const { ctx, logs } = ownContext(omega);
+
+    await withStripe(stripeAccount({ subscriptions: [live] }), () => sweep({ omega, ctx, context: {} }));
+
+    const output = logs.join('\n');
+
+    assert.deepStrictEqual(await own.read(`users/${unmatchedUid}`), seed[`users/${unmatchedUid}`], 'nothing is written for a subscription whose product cannot be resolved');
+    assert.ok(logs.some((line) => line.includes(unmatchedUid) && line.includes('prod_retired_plan')), `a line names the candidate and the product nothing matched:\n${output}`);
+    assert.ok(/\b1 failed\b/.test(output), `the run counts it as failed:\n${output}`);
+    assert.strictEqual((await own.read(`users/${nextUid}`)).subscription.trial.outcome, 'lapsed', 'the next candidate is still swept');
+  });
+});
+
+describe('Trial-lapse sweep: a PayPal subscription whose plan PayPal no longer has', () => {
+  test('that-candidate-is-left-untouched-and-counts-as-failed', async () => {
+    // PayPal still answers for the subscription and 404s only its plan: the subscription
+    // is not gone, so a missing plan must never lapse the trial
+    const uid = '_test-trial-lapse-plan-gone';
+    const resourceId = 'I-TRIAL-PLAN-GONE';
+    const seed = { [`users/${uid}`]: trialCandidate('paypal', resourceId, Math.floor(Date.now() / 1000) - 5 * DAY) };
+
+    const own = await ownFirestore({ docs: seed, authUids: [uid] });
+    const omega = ownOmega({ config: CONFIG, admin: own.admin });
+    const { ctx, logs } = ownContext(omega);
+
+    const request = async (endpoint) => {
+      if (endpoint === '/v1/billing/plans/P-RETIRED-PLAN') {
+        throw new Error('PayPal API 404: The specified resource does not exist.');
+      }
+
+      return { id: resourceId, status: 'ACTIVE', plan_id: 'P-RETIRED-PLAN' };
+    };
+
+    await withPayPalRequest(request, () => sweep({ omega, ctx, context: {} }));
+
+    const output = logs.join('\n');
+
+    assert.deepStrictEqual(await own.read(`users/${uid}`), seed[`users/${uid}`], 'a subscription PayPal still has is never lapsed over its missing plan');
+    assert.ok(/\b1 failed\b/.test(output), `the run counts it as failed:\n${output}`);
+  });
+});
 
 /**
  * The purchase record the test provider answers `fetchResource` from — its `unified`

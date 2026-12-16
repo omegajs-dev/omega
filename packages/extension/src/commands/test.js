@@ -17,6 +17,7 @@ const { fixtureScratchHome } = require('@omega.js/devkit/test/scratch-home');
 const build = require('../build.js');
 const { ensureTarget } = require('./lib/ensure-target.js');
 const { bootFacts, FIXTURE_PROJECT } = require('../test/runners/boot-app.js');
+const { chromeArgs } = require('../test/runners/helpers.js');
 const { PACKAGE_ROOT, PACKAGE_JSON } = require('../utils/package-root.js');
 
 const logger = build.logger('test');
@@ -63,7 +64,7 @@ module.exports = async function ({ env = process.env, ...options }) {
     error: (line) => logger.error(line),
     prepare: async () => {
       const { boot } = bootFacts(targetRoot, { env });
-      return { facts: { harness: HARNESS_DIR, boot } };
+      return { facts: { harness: { dir: HARNESS_DIR, args: chromeArgs(env) }, boot } };
     },
   }));
 };

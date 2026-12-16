@@ -15,7 +15,7 @@ const { emailProviderForRole } = require('@omega.js/config');
 const { segmentsFor, TEMP_SEGMENT_START, isTempSegmentOf } = require('../../../lib/backend-marketing.js');
 const { buildQueryDsl } = require('../lib/segment-query.js');
 const { dryRunPlan } = require('../../../lib/run-gates.js');
-const { printLeftAlone } = require('../../../lib/left-alone.js');
+const { printRemoved } = require('../../../lib/removed.js');
 
 const SENDGRID_SEGMENTS = segmentsFor(emailProviderForRole('campaigns').id);
 
@@ -26,8 +26,7 @@ module.exports = async function ensureSegments(context) {
 
   const temps = existing.filter((s) => s.name.startsWith(TEMP_SEGMENT_START));
   const orphans = temps.filter((s) => isTempSegmentOf(s.name, brandConfig.brand.id));
-  const othersTemps = temps.filter((s) => !orphans.includes(s));
-  printLeftAlone(othersTemps.map((s) => s.name));
+  printRemoved(orphans.map((s) => s.name));
   const existingByName = Object.fromEntries(
     existing.filter((s) => !temps.includes(s)).map((s) => [s.name, s]),
   );

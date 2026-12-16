@@ -7,68 +7,25 @@
  * A never-used phase answers "could not find entrypoint ruleset", detected
  * here so the first write POSTs a new ruleset.
  *
- * Each rule omega writes carries `ref: 'omega: <name>'`; a rule without it is
- * never removed, so a hand-made rule beside omega's stays.
+ * Config is the phase's whole list: a rule is matched by its name (Cloudflare's
+ * `description`), and one config does not name is dropped, hand-made or nameless.
  */
 const chalk = require('chalk').default;
 const { dryRunPlan } = require('../../../lib/run-gates.js');
-const { printLeftAlone } = require('../../../lib/left-alone.js');
-
-const REF_PREFIX = 'omega: ';
+const { printRemoved } = require('../../../lib/removed.js');
 
 /**
- * The `ref` omega writes on a rule it owns: Cloudflare's own field for an
- * outside identifier, so the mark lives on the rule itself.
- */
-function ruleRef(name) {
-  return `${REF_PREFIX}${name}`;
-}
-
-/**
- * Split a ruleset's rules against config's rule names. A rule config names is
- * kept; one config does not name is removed only when it carries omega's `ref`,
- * else it is foreign and kept too.
+ * Drop every rule config does not name and print the one line naming them.
  *
- * @returns {{ kept: object[], removed: object[], foreign: object[] }}
- */
-function withoutStaleRules(rules, configNames) {
-  const names = new Set(configNames);
-  const removed = rules.filter((rule) => !names.has(rule.description) && rule.ref?.startsWith(REF_PREFIX));
-  const foreign = rules.filter((rule) => !names.has(rule.description) && !rule.ref?.startsWith(REF_PREFIX));
-  return { kept: rules.filter((rule) => !removed.includes(rule)), removed, foreign };
-}
-
-/**
- * The rule a step builds on: the current one, or for a rule found by name
- * without omega's `ref`, the current one without its `id`, `version` and
- * `last_updated`, since Cloudflare treats a changed `ref` as a new rule.
- */
-function ruleBase(currentRule, name) {
-  if (!currentRule) return {};
-  if (currentRule.ref === ruleRef(name)) return currentRule;
-  const { id, version, last_updated, ...rest } = currentRule;
-  return rest;
-}
-
-/**
- * Print what a ruleset step drops and what it leaves alone: the split
- * `withoutStaleRules` answers.
- */
-function printPruned({ removed, foreign }) {
-  for (const rule of removed) {
-    console.log(`      ${chalk.dim('·')} remove ${chalk.cyan(`"${rule.description}"`)}`);
-  }
-  printLeftAlone(foreign.map((rule) => `"${rule.description || rule.id}"`));
-}
-
-/**
- * Drop the stale rules of a ruleset step and print what goes and what stays.
- * Answers the rules to write back and whether any went.
+ * @param {object[]} rules - The phase's rules, config's already merged in
+ * @param {string[]} configNames - The rule names config gives
+ * @returns {{ rules: object[], removedAny: boolean }} The rules to write back, and whether any went
  */
 function pruneRules(rules, configNames) {
-  const split = withoutStaleRules(rules, configNames);
-  printPruned(split);
-  return { rules: split.kept, removedAny: split.removed.length > 0 };
+  const names = new Set(configNames);
+  const removed = rules.filter((rule) => !names.has(rule.description));
+  printRemoved(removed.map((rule) => (rule.description ? `"${rule.description}"` : rule.id)));
+  return { rules: rules.filter((rule) => names.has(rule.description)), removedAny: removed.length > 0 };
 }
 
 /**
@@ -162,6 +119,5 @@ function zoneGate(context, key) {
 }
 
 module.exports = {
-  fetchRuleset, applyRuleset, getZoneId, zoneGate,
-  ruleRef, withoutStaleRules, ruleBase, printPruned, pruneRules,
+  fetchRuleset, applyRuleset, getZoneId, zoneGate, pruneRules,
 };

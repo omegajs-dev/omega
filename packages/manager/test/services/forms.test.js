@@ -3,18 +3,17 @@
  * each case in a project of its own. Holds the skips, the no-op on a converged
  * brand, the form's managed fields, the form-not-found error, the owner's plan
  * with the product's own fields kept, the minted form, and a dry run that writes
- * nothing. The emulator cases skip without the firebase CLI or a JVM; the prompts
+ * nothing. The emulator cases fail without the firebase CLI or a JVM; the prompts
  * run over test streams, since they wait for a person at a keyboard.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after, mkTmp, ownEnv } = require('@omega.js/devkit/test');
+const { describe, test, before, after, mkTmp, ownEnv, needs } = require('@omega.js/devkit/test');
 
 const opener = require('@omega.js/devkit/open');
 const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../../src/config.js');
 const service = require('../../src/services/forms/index.js');
 const { makeBrandRoot, readConfigSource } = require('../lib/config-fixture.js');
-const { onEmulator } = require('@omega.js/devkit/test/firebase-emulator');
 const { startProjects } = require('../lib/emulator-projects.js');
 const { openTtyPrompt } = require('../lib/interactive.js');
 
@@ -157,7 +156,7 @@ describe('forms', () => {
     }
   });
 
-  describe('on the emulators', onEmulator(), () => {
+  describe('on the emulators', { skip: needs('firebase', 'java') }, () => {
     let google;
     before(async () => { google = await startProjects('forms'); });
     after(() => google?.stop());

@@ -10,7 +10,7 @@ const { template } = require('node-powertools');
 const { applyDefaults } = require('@omega.js/devkit/defaults-engine');
 const { scaffoldAgentsMd } = require('@omega.js/devkit/agents-md');
 const { renderSecretsBlock } = require('@omega.js/config/env-delivery');
-const { composeTargetWorkflows, renderInstallFirewall, renderInstallWorkspace } = require('@omega.js/devkit/ci-workflows');
+const { composeTargetWorkflows, renderStandaloneWorkflow } = require('@omega.js/devkit/ci-workflows');
 
 // Load package
 const package = build.getPackage('main');
@@ -142,10 +142,7 @@ function siteTokenTransform(contents, item, { config, composed }) {
   }
 
   try {
-    // The firewall step is devkit's, the one home of the action and its pin. This
-    // pass renders it for a STANDALONE target's own workflow copy, and
-    // composeWorkflow renders the same token on the brand-root copy.
-    return renderInstallFirewall(template(contents, {
+    return template(contents, {
       site: config,
       versions: cleanVersions.versions,
       extension: {
@@ -159,7 +156,7 @@ function siteTokenTransform(contents, item, { config, composed }) {
       githubSecrets: renderSecretsBlock('extension', { indent: '  ', values: composed }),
     }, {
       brackets: ['[', ']'],
-    }));
+    });
   } catch (error) {
     logger.error(`Error processing templates in ${item.name}:`, error);
     return contents;
@@ -202,11 +199,10 @@ function scaffoldDefaults(options) {
     outputDir,
     files: options.files || null,
     fileMap,
-    // The workspace flag renders HERE, not in siteTokenTransform, because both
-    // lanes share that transform: a STANDALONE copy declares no workspaces, so
-    // its token renders to nothing, while composeWorkflow gives the brand-root
-    // copy the real flag.
-    transform: (contents, item) => renderInstallWorkspace(siteTokenTransform(contents, item, tokens)),
+    // Both lanes share siteTokenTransform, so a STANDALONE workflow's mark, firewall
+    // step and empty workspace flag are devkit's pass here; composeWorkflow renders
+    // the brand-root copy's own.
+    transform: (contents, item) => renderStandaloneWorkflow(siteTokenTransform(contents, item, tokens), item),
     logger,
   });
 

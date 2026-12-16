@@ -9,7 +9,7 @@
  * The real trigger runs over a Firestore of the case's own (_webhook-harness.js), fed
  * the document the webhook route writes; Stripe's answers are the one stand-in.
  */
-const { runTrigger, stripeAccount, withStripe, subscriptionPayload } = require('../../../lib/_webhook-harness.js');
+const { runTrigger, stripeAccount, withStripe, subscriptionPayload, subscriberDocs } = require('../../../lib/_webhook-harness.js');
 const stripeWebhook = require('../../../../dist/omega/routes/payments/webhook/providers/stripe.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
@@ -19,20 +19,6 @@ const ORDER_ID = '5460-5460-5460';
 const SUBSCRIPTION_ID = 'sub_test_invoice_placement';
 const INVOICE_ID = 'in_test_invoice_placement';
 const EVENT_ID = '_test-invoice-placement-evt';
-
-/** The subscriber's documents: an active Premium subscription with its order */
-function subscriberDocs() {
-  const subscription = {
-    product: { id: 'premium', name: 'Premium' },
-    status: 'active',
-    payment: { provider: 'stripe', resourceId: SUBSCRIPTION_ID, orderId: ORDER_ID, frequency: 'monthly', price: 4.99 },
-  };
-
-  return {
-    [`users/${UID}`]: { auth: { uid: UID }, subscription: subscription },
-    [`payments-orders/${ORDER_ID}`]: { id: ORDER_ID, type: 'subscription', owner: UID, provider: 'stripe', resourceId: SUBSCRIPTION_ID, unified: subscription },
-  };
-}
 
 describe('A Stripe renewal is placed by Stripe\'s own invoice', () => {
   test('a subscription_cycle invoice with no parent is read again, and the renewal lands on its subscription', async () => {
@@ -60,13 +46,13 @@ describe('A Stripe renewal is placed by Stripe\'s own invoice', () => {
       chargeId: parsed.chargeId || null,
       provider: 'stripe',
       raw: envelope,
-      seed: subscriberDocs(),
+      seed: subscriberDocs({ uid: UID, orderId: ORDER_ID, resourceId: SUBSCRIPTION_ID }),
       authUids: [UID],
     }));
 
     const event = store.get(`payments-webhooks/${EVENT_ID}`);
 
-    assert.ok(stripe.called('invoices.retrieve').some((call) => call.args[0] === INVOICE_ID), 'the invoice is read again from Stripe');
+    assert.strictEqual(stripe.called('invoices.retrieve').filter((call) => call.args[0] === INVOICE_ID).length, 1, 'the invoice is read again from Stripe once, and that read answers every later step');
     assert.strictEqual(event.status, 'completed', `the event completes, got ${event.status}: ${event.error || 'no error'}`);
     assert.strictEqual(event.event.resourceType, 'subscription', 'its resource is the subscription');
     assert.strictEqual(event.event.resourceId, SUBSCRIPTION_ID, 'the one Stripe\'s invoice names');

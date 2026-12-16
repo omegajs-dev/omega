@@ -65,14 +65,14 @@ async function inChrome({ cases, onLine, skip, launch, run }) {
 /**
  * Launch Chrome with the harness extension loaded, once its worker is up.
  * @param {object} puppeteer - The puppeteer module.
- * @param {string} dir - The harness extension's folder (the run's facts).
+ * @param {{dir: string, args: string[]}} harness - The harness extension's folder and the Chrome switches its launch adds (the run's facts).
  * @returns {Promise<{browser: object, extId: string}>}
  */
-async function launchHarness(puppeteer, dir) {
-  if (!fs.existsSync(path.join(dir, 'manifest.json'))) {
-    throw new Error(`the harness extension is not built at ${dir}: run \`npm run prepare\` in @omega.js/extension`);
+async function launchHarness(puppeteer, harness) {
+  if (!fs.existsSync(path.join(harness.dir, 'manifest.json'))) {
+    throw new Error(`the harness extension is not built at ${harness.dir}: run \`npm run prepare\` in @omega.js/extension`);
   }
-  const browser = await launchChrome(puppeteer, dir);
+  const browser = await launchChrome(puppeteer, harness.dir, harness.args);
   const swTarget = await waitForTarget(browser, (t) => t.type() === 'service_worker' && t.url().includes('background.js'), 5000);
   if (!swTarget) {
     await closeChrome(browser);

@@ -10,8 +10,7 @@
  * is the ONE thing stubbed. `provider=test` is exempt: it is its own API and looks
  * nothing up.
  */
-const { runTrigger, subscriptionPayload, stripeAccount, withStripe } = require('../../../lib/_webhook-harness.js');
-const PayPal = require('../../../../dist/omega/libraries/payment/providers/paypal.js');
+const { runTrigger, subscriptionPayload, stripeAccount, withStripe, withPayPalRequest } = require('../../../lib/_webhook-harness.js');
 const Chargebee = require('../../../../dist/omega/libraries/payment/providers/chargebee.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
@@ -119,9 +118,7 @@ function runStripeRefund({ charge }) {
 
 /** The PayPal v1 sale refund: the refund is its own record, keyed by the event's refundId */
 function runPayPalSaleRefund({ refund, calls = [] }) {
-  const realRequest = PayPal.request;
-
-  PayPal.request = requestReturning({
+  const request = requestReturning({
     [`/v1/payments/sale/${PAYPAL_SALE_ID}`]: {
       id: PAYPAL_SALE_ID,
       state: 'refunded',
@@ -131,7 +128,7 @@ function runPayPalSaleRefund({ refund, calls = [] }) {
     [`/v1/payments/refund/${PAYPAL_REFUND_ID}`]: refund,
   }, calls);
 
-  return runTrigger({
+  return withPayPalRequest(request, () => runTrigger({
     uid: UID,
     orderId: ORDER_ID,
     resourceId: PAYPAL_SALE_ID,
@@ -143,16 +140,12 @@ function runPayPalSaleRefund({ refund, calls = [] }) {
     refundId: PAYPAL_REFUND_ID,
     raw: { id: EVENT_ID, event_type: 'PAYMENT.SALE.REFUNDED', resource: { id: PAYPAL_REFUND_ID, sale_id: PAYPAL_SALE_ID } },
     seed: { [`payments-orders/${ORDER_ID}`]: existingOrder({ provider: 'paypal', resourceId: PAYPAL_SALE_ID }) },
-  }).finally(() => {
-    PayPal.request = realRequest;
-  });
+  }));
 }
 
 /** The PayPal v2 capture refund: the refund links `up` to the capture it reversed */
 function runPayPalCaptureRefund({ refund, calls = [] }) {
-  const realRequest = PayPal.request;
-
-  PayPal.request = requestReturning({
+  const request = requestReturning({
     [`/v2/payments/captures/${PAYPAL_CAPTURE_ID}`]: {
       id: PAYPAL_CAPTURE_ID,
       status: 'COMPLETED',
@@ -162,7 +155,7 @@ function runPayPalCaptureRefund({ refund, calls = [] }) {
     [`/v2/payments/refunds/${PAYPAL_REFUND_ID}`]: refund,
   }, calls);
 
-  return runTrigger({
+  return withPayPalRequest(request, () => runTrigger({
     uid: UID,
     orderId: ORDER_ID,
     resourceId: PAYPAL_CAPTURE_ID,
@@ -174,9 +167,7 @@ function runPayPalCaptureRefund({ refund, calls = [] }) {
     refundId: PAYPAL_REFUND_ID,
     raw: { id: EVENT_ID, event_type: 'PAYMENT.CAPTURE.REFUNDED', resource: { id: PAYPAL_REFUND_ID } },
     seed: { [`payments-orders/${ORDER_ID}`]: existingOrder({ provider: 'paypal', resourceId: PAYPAL_CAPTURE_ID }) },
-  }).finally(() => {
-    PayPal.request = realRequest;
-  });
+  }));
 }
 
 /** A v2 refund record whose `up` link names `captureId` */

@@ -14,38 +14,12 @@ const PayPal = require('../../../dist/omega/libraries/payment/providers/paypal.j
 const FIXTURE_SALE_REFUNDED = require('../../fixtures/paypal/sale-refunded.json');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { withPayPalRequest, requestReturning } = require('../../lib/_webhook-harness.js');
 
 const SALE_ID = FIXTURE_SALE_REFUNDED.id;
 const PARENT_PAYMENT_ID = FIXTURE_SALE_REFUNDED.parent_payment;
 const CUSTOM_ID = 'uid:test-user-123,orderId:ord-test-456,productId:credits-100';
-
-/** Run fn with the library's HTTP call replaced by a stand-in, restored afterwards */
-async function withPayPalRequest(request, fn) {
-  const realRequest = PayPal.request;
-
-  PayPal.request = request;
-
-  try {
-    return await fn();
-  } finally {
-    PayPal.request = realRequest;
-  }
-}
-
-/** A stand-in that records every endpoint asked for and answers from `responses` */
-function requestReturning(responses, calls) {
-  return async (endpoint) => {
-    calls.push(endpoint);
-
-    const response = responses[endpoint];
-
-    if (!response) {
-      throw new Error(`PayPal API 404: no stand-in response for ${endpoint}`);
-    }
-
-    return typeof response === 'function' ? response() : JSON.parse(JSON.stringify(response));
-  };
-}
+const CONFIG = { payment: { products: [{ id: 'credits-100', name: '100 Credits', type: 'one-time', prices: { once: 9.99 } }] } };
 
 /** The v1 payment behind a sale — its transaction is where custom_id lives */
 function parentPayment(custom) {
@@ -96,7 +70,7 @@ describe('PayPal fetchResource() sale retrieval', () => {
     assert.strictEqual(calls[1], `/v1/payments/payment/${PARENT_PAYMENT_ID}`, 'The parent payment should be fetched for the identifiers');
     assert.strictEqual(PayPal.getUid(resource), 'test-user-123', 'The uid should resolve from the parent payment');
     assert.strictEqual(PayPal.getOrderId(resource), 'ord-test-456', 'The orderId should resolve from the parent payment');
-    assert.strictEqual(PayPal.toUnifiedOneTime(resource, {}).product.id, 'credits-100', 'The productId should resolve from the parent payment');
+    assert.strictEqual(PayPal.toUnifiedOneTime(resource, { config: CONFIG }).product.id, 'credits-100', 'The productId should resolve from the parent payment');
   });
 
   test('the-sale-own-custom-id-wins', async () => {

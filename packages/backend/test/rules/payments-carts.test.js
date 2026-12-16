@@ -2,8 +2,9 @@
  * Test: Firestore Security Rules - Payments Cart Documents
  *
  * Rules being tested:
- * - A signed-in user reads, creates and updates only their own cart doc
- * - Its status can only be 'pending', and `owner` cannot be rewritten on an update
+ * - A signed-in user reads their own cart, opens it as a new cart, and restarts it only once a purchase closed it
+ * - The reminder state (status, reminderIndex, nextReminderAt, lastActivityAt) is the backend's: an update leaves it alone
+ * - `owner` cannot be rewritten on an update
  * - Anonymous cannot create/read/update cart docs
  * - Admin can read/write any cart doc
  *
@@ -11,11 +12,49 @@
  */
 
 const { describe, test, emulator } = require('@omega.js/backend/test');
+
+/** A `$timestamp` pair for now */
+function now() {
+  return { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) };
+}
+
+/** A cart document for `uid`, a new one unless `fields` say otherwise */
+function cart(uid, fields = {}) {
+  return {
+    id: uid,
+    owner: uid,
+    status: 'pending',
+    productId: 'premium',
+    type: 'subscription',
+    frequency: 'monthly',
+    reminderIndex: 0,
+    nextReminderAt: Math.floor(Date.now() / 1000) + 900,
+    metadata: { created: now(), updated: now() },
+    ...fields,
+  };
+}
+
+/**
+ * Stand the caller's cart up as `fieldsFor(uid)` answers, written past the rules as
+ * the backend writes it, or leave the caller with no cart when it is null
+ * @returns {Promise<string>} The caller's uid
+ */
+async function seedCart(fieldsFor) {
+  const { accounts, firestore } = await emulator();
+  const uid = accounts.basic.uid;
+
+  await firestore.delete(`payments-carts/${uid}`);
+
+  if (fieldsFor) await firestore.set(`payments-carts/${uid}`, fieldsFor(uid));
+
+  return uid;
+}
+
 describe('Firestore security rules for payments-carts documents', () => {
   // Test 1: Authenticated user can create their own cart
   test('user-can-create-own-cart', async () => {
-    const { accounts, rules } = await emulator();
-    const uid = accounts.basic.uid;
+    const { rules } = await emulator();
+    const uid = await seedCart(null);
     const db = rules.asAccount('basic');
 
     await rules.expectSuccess(
@@ -36,48 +75,74 @@ describe('Firestore security rules for payments-carts documents', () => {
     );
   });
 
-  // Test 2: User can update their own cart (e.g., revisit checkout with different product)
+  // Test 2: A revisit with a different product refreshes what the cart names, and nothing else
   test('user-can-update-own-cart', async () => {
-    const { accounts, rules } = await emulator();
-    const uid = accounts.basic.uid;
+    const { rules } = await emulator();
+    const uid = await seedCart((owner) => cart(owner, { reminderIndex: 2, nextReminderAt: Math.floor(Date.now() / 1000) + 3 * 3600 }));
     const db = rules.asAccount('basic');
-    const adminDb = rules.asAccount('admin');
 
-    // Create cart as admin first
     await rules.expectSuccess(
-      adminDb.doc(`payments-carts/${uid}`).set({
-        id: uid,
-        owner: uid,
-        status: 'pending',
-        productId: 'premium',
-        type: 'subscription',
-        frequency: 'monthly',
-        reminderIndex: 0,
-        nextReminderAt: Math.floor(Date.now() / 1000) + 900,
-        metadata: {
-          created: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) },
-          updated: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) },
-        },
-      })
-    );
-
-    // User overwrites with new product (full .set() to reset timer)
-    await rules.expectSuccess(
-      db.doc(`payments-carts/${uid}`).set({
-        id: uid,
-        owner: uid,
-        status: 'pending',
+      db.doc(`payments-carts/${uid}`).update({
         productId: 'pro',
         type: 'subscription',
         frequency: 'annually',
-        reminderIndex: 0,
-        nextReminderAt: Math.floor(Date.now() / 1000) + 900,
-        metadata: {
-          created: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) },
-          updated: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) },
-        },
+        'metadata.updated': now(),
       })
     );
+  });
+
+  test('user-cannot-create-a-cart-past-its-first-reminder', async () => {
+    const { rules } = await emulator();
+    const uid = await seedCart(null);
+
+    await rules.expectFailure(rules.asAccount('basic').doc(`payments-carts/${uid}`).set(cart(uid, { reminderIndex: 2 })));
+  });
+
+  test('user-cannot-rewind-a-pending-cart-to-its-first-reminder', async () => {
+    const { rules } = await emulator();
+    const uid = await seedCart((owner) => cart(owner, { reminderIndex: 2 }));
+
+    await rules.expectFailure(rules.asAccount('basic').doc(`payments-carts/${uid}`).update({ reminderIndex: 0 }));
+  });
+
+  test('user-cannot-move-a-pending-cart-reminder-earlier-or-later', async () => {
+    const { rules } = await emulator();
+    const nextReminderAt = Math.floor(Date.now() / 1000) + 3 * 3600;
+    const uid = await seedCart((owner) => cart(owner, { reminderIndex: 1, nextReminderAt }));
+    const db = rules.asAccount('basic');
+
+    await rules.expectFailure(db.doc(`payments-carts/${uid}`).update({ nextReminderAt: nextReminderAt - 3 * 3600 }));
+    await rules.expectFailure(db.doc(`payments-carts/${uid}`).update({ nextReminderAt: nextReminderAt + 24 * 3600 }));
+  });
+
+  test('user-cannot-stamp-checkout-activity-on-a-pending-cart', async () => {
+    const { rules } = await emulator();
+    const uid = await seedCart((owner) => cart(owner));
+
+    await rules.expectFailure(rules.asAccount('basic').doc(`payments-carts/${uid}`).update({ lastActivityAt: Math.floor(Date.now() / 1000) }));
+  });
+
+  test('user-cannot-restart-an-exhausted-cart', async () => {
+    const { rules } = await emulator();
+    const uid = await seedCart((owner) => cart(owner, { status: 'exhausted', reminderIndex: 5 }));
+
+    await rules.expectFailure(rules.asAccount('basic').doc(`payments-carts/${uid}`).set(cart(uid)));
+  });
+
+  test('user-can-restart-a-cart-a-purchase-closed', async () => {
+    const { rules } = await emulator();
+    const uid = await seedCart((owner) => cart(owner, { status: 'completed', reminderIndex: 3, lastActivityAt: Math.floor(Date.now() / 1000) - 3600 }));
+
+    await rules.expectSuccess(rules.asAccount('basic').doc(`payments-carts/${uid}`).set(cart(uid)));
+  });
+
+  test('user-can-restart-the-ownerless-cart-the-webhook-pipeline-closed', async () => {
+    // The pipeline closes a cart with a merge, so a buyer who never had one is left
+    // a completed cart naming nobody
+    const { rules } = await emulator();
+    const uid = await seedCart(() => ({ status: 'completed', metadata: { updated: now() } }));
+
+    await rules.expectSuccess(rules.asAccount('basic').doc(`payments-carts/${uid}`).set(cart(uid)));
   });
 
   // Test 3: User cannot create cart for another user
@@ -130,8 +195,8 @@ describe('Firestore security rules for payments-carts documents', () => {
 
   // Test 5: User cannot set status to 'completed'
   test('user-cannot-set-status-completed', async () => {
-    const { accounts, rules } = await emulator();
-    const uid = accounts.basic.uid;
+    const { rules } = await emulator();
+    const uid = await seedCart(null);
     const db = rules.asAccount('basic');
 
     await rules.expectFailure(

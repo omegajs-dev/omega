@@ -3,11 +3,11 @@
  * each case in a project of its own. Holds the skips, the no-op on a converged
  * brand, the baseline knowledge, config/chatsy.md, the managed agent fields and
  * the ones Chatsy owns, the owner's plan, the minted agent, and a dry run that
- * writes nothing. The emulator cases skip without the firebase CLI or a JVM; the
+ * writes nothing. The emulator cases fail without the firebase CLI or a JVM; the
  * prompts run over test streams, since they wait for a person at a keyboard.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after, mkTmp, ownEnv } = require('@omega.js/devkit/test');
+const { describe, test, before, after, mkTmp, ownEnv, needs } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const { mkdirSync, writeFileSync } = fs;
 const { join } = require('node:path');
@@ -17,7 +17,6 @@ const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../../src/config.js');
 const { getBaselineKnowledge } = require('../../src/services/chat/lib/baseline-knowledge.js');
 const service = require('../../src/services/chat/index.js');
 const { makeBrandRoot, readConfigSource } = require('../lib/config-fixture.js');
-const { onEmulator } = require('@omega.js/devkit/test/firebase-emulator');
 const { startProjects } = require('../lib/emulator-projects.js');
 const { openTtyPrompt } = require('../lib/interactive.js');
 const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
@@ -233,7 +232,7 @@ describe('chat', () => {
     }
   });
 
-  describe('on the emulators', onEmulator(), () => {
+  describe('on the emulators', { skip: needs('firebase', 'java') }, () => {
     let google;
     before(async () => { google = await startProjects('chat'); });
     after(() => google?.stop());

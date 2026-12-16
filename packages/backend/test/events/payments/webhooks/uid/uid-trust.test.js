@@ -10,7 +10,7 @@
  * The real trigger runs on the emulator (_webhook-harness.js): the Stripe SDK is the ONE
  * thing stubbed.
  */
-const { runTrigger, subscriptionPayload, withStripe } = require('../../../lib/_webhook-harness.js');
+const { runTrigger, subscriptionPayload, withStripe } = require('../../../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -70,7 +70,7 @@ describe('A webhook write is steered by the uid on the provider\'s record, never
     assert.ok(!store.get(`payments-intents/${FORGED_ORDER_ID}`), 'nor an intent closed out for it');
   });
 
-  test('the real owner is not written either — a refused event acts on nobody', async () => {
+  test('the real owner is not written either: a refused event acts on nobody', async () => {
     const { store } = await runForgedEvent();
 
     assert.ok(!store.get(`users/${OWNER_UID}`), 'a mismatch is refused, not redirected: nothing about this event is trustworthy enough to act on');

@@ -17,7 +17,7 @@ node test/runtime/storage.test.js     # one file, run on its own
 - `npm test` is `npm run prepare && workkit test`: the build first (some suites read `dist/`), then the kit's runner over `test/`.
 - The run prints to the terminal and writes no log file. A file run on its own with `node` runs its cases right there.
 - Where Chrome is not installed, the page cases skip with that reason, and so does every later case of the same file. So a file's plain Node cases sit above its page cases.
-- The suites on the Firebase emulators skip where the firebase CLI or a JVM is missing, naming it.
+- The suites on the Firebase emulators declare the firebase CLI and a JVM with the kit's `needs`, so where one is missing the file fails, naming it (a cloud session skips instead).
 
 ## The layout
 
@@ -57,9 +57,10 @@ describe('storage', () => {
 ## A signed-in page
 
 ```js
-const { startFirebase, onEmulator } = require('../lib/emulator.js');
+const { describe, before, after, needs } = require('../lib/door.js');
+const { startFirebase } = require('../lib/emulator.js');
 
-describe('the signed-in account', onEmulator(), () => {
+describe('the signed-in account', { skip: needs('firebase', 'java') }, () => {
   let firebase;
   before(async () => { firebase = await startFirebase('my-suite'); });
   after(() => firebase?.stop());

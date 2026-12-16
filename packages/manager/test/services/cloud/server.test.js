@@ -5,14 +5,13 @@
  * cross, an absent section omitted), the full replace on drift, which drops a
  * stale key, and a dry run that writes nothing.
  *
- * The emulator cases skip without the firebase CLI or a JVM.
+ * The emulator cases fail without the firebase CLI or a JVM.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after, mkTmp, ownEnv } = require('@omega.js/devkit/test');
+const { describe, test, before, after, mkTmp, ownEnv, needs } = require('@omega.js/devkit/test');
 
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../../../src/config.js');
 const service = require('../../../src/services/server/index.js');
-const { onEmulator } = require('@omega.js/devkit/test/firebase-emulator');
 const { startProjects } = require('../../lib/emulator-projects.js');
 
 const BRAND = { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' };
@@ -93,7 +92,7 @@ describe('server', () => {
     assert.match(result.reason, /SERVER_SERVICE_ACCOUNT/);
   });
 
-  describe('on the emulator', onEmulator(), () => {
+  describe('on the emulator', { skip: needs('firebase', 'java') }, () => {
     let google;
     before(async () => { google = await startProjects('server'); });
     after(() => google?.stop());

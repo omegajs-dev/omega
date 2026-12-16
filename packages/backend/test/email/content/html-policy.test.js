@@ -68,7 +68,7 @@ describe('Email internal-only send fields (content.html, html, contentHtml, trus
   test('the MCP send_email tool advertises no html parameter', () => {
     // The tool schema is what an admin-authenticated AI reads. A 'Raw HTML body
     // (alternative to template)' parameter there would advertise the bypass.
-    const sendEmail = require('../../../dist/mcp/tools.js').find((tool) => tool.name === 'send_email');
+    const sendEmail = require('../../../dist/mcp/tools/index.js').find((tool) => tool.name === 'send_email');
 
     assert.ok(sendEmail, 'send_email tool not found: update this test');
     assert.strictEqual(sendEmail.inputSchema.properties.html, undefined, 'send_email re-advertises the html parameter');

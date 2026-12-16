@@ -4,11 +4,11 @@
  * brand, the baseline (no company values, the discount section gated on config),
  * the filter query, the config/replyify.md parser, the managed agent fields and
  * the ones Replyify owns, the owner's plan, the minted agent, and a dry run that
- * writes nothing. The emulator cases skip without the firebase CLI or a JVM; the
+ * writes nothing. The emulator cases fail without the firebase CLI or a JVM; the
  * prompts run over test streams, since they wait for a person at a keyboard.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after, mkTmp, ownEnv } = require('@omega.js/devkit/test');
+const { describe, test, before, after, mkTmp, ownEnv, needs } = require('@omega.js/devkit/test');
 const { mkdirSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 
@@ -19,7 +19,6 @@ const { getBaselineKnowledge, getBaselineFilter } = require('../../../src/servic
 const { parseKnowledgeFile } = require('../../../src/services/email/lib/knowledge-file.js');
 const service = require('../../../src/services/email/index.js');
 const { makeBrandRoot, readConfigSource } = require('../../lib/config-fixture.js');
-const { onEmulator } = require('@omega.js/devkit/test/firebase-emulator');
 const { startProjects } = require('../../lib/emulator-projects.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 
@@ -208,7 +207,7 @@ describe('email', () => {
     }
   });
 
-  describe('on the emulators', onEmulator(), () => {
+  describe('on the emulators', { skip: needs('firebase', 'java') }, () => {
     let google;
     before(async () => { google = await startProjects('mailbox'); });
     after(() => google?.stop());

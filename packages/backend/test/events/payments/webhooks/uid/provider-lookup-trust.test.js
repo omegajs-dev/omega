@@ -9,7 +9,7 @@
  * The real trigger runs on the emulator (_webhook-harness.js), with only the Stripe SDK
  * stubbed. Stripe, because it gives an affirmative not-found (`resource_missing` / 404).
  */
-const { runTrigger, subscriptionPayload, withStripe } = require('../../../lib/_webhook-harness.js');
+const { runTrigger, subscriptionPayload, withStripe } = require('../../../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -49,7 +49,7 @@ function resourceMissing() {
   return error;
 }
 
-/** A Stripe outage, as the SDK surfaces it: no code, no status — just unreachable */
+/** A Stripe outage, as the SDK surfaces it: no code, no status, just unreachable */
 function unreachable() {
   const error = new Error('An error occurred with our connection to Stripe. Request was retried 2 times.');
 
@@ -58,7 +58,7 @@ function unreachable() {
   return error;
 }
 
-/** The event under test — a subscription update whose payload claims `active` */
+/** The event under test: a subscription update whose payload claims `active` */
 function runSubscriptionUpdated(sdk) {
   return withStripe(sdk, () => runTrigger({
     uid: UID,

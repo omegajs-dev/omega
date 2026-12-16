@@ -9,7 +9,7 @@ const { describe, test, escapeRegex } = require('@omega.js/devkit/test');
 require('../../lib/_sweep-temp.js');
 const path = require('path');
 const jetpack = require('fs-jetpack');
-const { composeWorkflow, composeTargetWorkflows, composedWorkflowName, composedWorkflowNameFor, reconcileComposedWorkflows, renderInstallWorkspace, FIREWALL_ACTION, FIREWALL_STEP_ID, INSTALL_WORKSPACE_TOKEN, INSTALL_WORKSPACE_FLAG } = require('../../../src/ci-workflows');
+const { composeWorkflow, composeTargetWorkflows, composedWorkflowName, composedWorkflowNameFor, reconcileComposedWorkflows, renderInstallWorkspace, renderStandaloneWorkflow, STANDALONE_MARK, FIREWALL_ACTION, FIREWALL_STEP_ID, INSTALL_WORKSPACE_TOKEN, INSTALL_WORKSPACE_FLAG } = require('../../../src/ci-workflows');
 
 const TEMP = path.join(__dirname, '..', '..', '..', '.temp', `ci-workflows-${process.pid}`);
 let caseIndex = 0;
@@ -121,6 +121,18 @@ function stageBrand(targets) {
 }
 
 const rootWorkflow = (brandRoot, file) => path.join(brandRoot, '.github', 'workflows', file);
+
+// A web target whose folder still holds `copy` as its own build.yml, composed once.
+function sweepWebCopy(copy) {
+  const { brandRoot, targets } = stageBrand({ web: { 'build.yml': TEMPLATE } });
+  const { targetDir, sourceDir } = targets.web;
+  const copyPath = path.join(targetDir, '.github', 'workflows', 'build.yml');
+  jetpack.write(copyPath, copy);
+
+  const warnings = [];
+  const result = composeTargetWorkflows({ sourceDir, targetDir, brandRoot, logger: { ...quiet, warn: (message) => warnings.push(message) } });
+  return { result, warnings, copyPath, targetDir };
+}
 
 describe('ci-workflows', () => {
   test('composeWorkflow: scopes the run to the target, keeps the workflow itself intact', () => {
@@ -278,26 +290,14 @@ describe('ci-workflows', () => {
     assert.strictEqual(composed.match(/targets\/extension/g).length, composed.match(/working-directory: targets\/extension/g).length + 3); // + the 3 header lines
   });
 
-  test('the sweep is unaffected: the target copy of a REAL template still compares byte-equal', () => {
-    const template = frameworkTemplates().find((entry) => entry.label === 'web/build.yml');
-    const { brandRoot, targets } = stageBrand({ web: { 'build.yml': template.contents } });
+  test('sweep: a marked copy whose comments differ from the current template is deleted, its empty .github/ pruned, nothing warned', () => {
+    const copy = `${STANDALONE_MARK}\n${TEMPLATE.replace('# Deliberate deploys: commits never auto-publish.', '# Deploys run only when someone dispatches them.')}`;
+    const { result, warnings, copyPath, targetDir } = sweepWebCopy(copy);
 
-    // What a prior target-level scaffold wrote: the framework template, untouched.
-    // Scoping happens at COMPOSE time, so this still matches and is still swept —
-    // a token rendered into the template would have made every dead copy "differ".
-    jetpack.write(path.join(targets.web.targetDir, '.github', 'workflows', 'build.yml'), template.contents);
-
-    const warnings = [];
-    const result = composeTargetWorkflows({
-      sourceDir: targets.web.sourceDir,
-      targetDir: targets.web.targetDir,
-      brandRoot,
-      logger: { ...quiet, warn: (message) => warnings.push(message) },
-    });
-
+    assert.strictEqual(jetpack.exists(copyPath), false);
+    assert.strictEqual(jetpack.exists(path.join(targetDir, '.github')), false);
     assert.deepStrictEqual(result.removed, ['.github/workflows/build.yml']);
     assert.deepStrictEqual(warnings, []);
-    assert.strictEqual(jetpack.exists(path.join(targets.web.targetDir, '.github')), false);
   });
 
   test('two-target monorepo: one root workflow per target, each scoped to its own dir', () => {
@@ -361,78 +361,26 @@ describe('ci-workflows', () => {
     assert.strictEqual(jetpack.list(path.join(brandRoot, '.github', 'workflows')).length, 1);
   });
 
-  test('sweeps the dead per-target copy, keeps one the consumer edited', () => {
-    const { brandRoot, targets } = stageBrand({
-      extension: { 'publish.yml': TEMPLATE },
-      web: { 'build.yml': TEMPLATE },
-    });
+  // The mark says do not edit, and a target-folder workflow never runs, so a
+  // hand-added step does not keep the copy.
+  test('sweep: a marked copy with a step added by hand is deleted the same way', () => {
+    const copy = `${STANDALONE_MARK}\n${TEMPLATE}      - name: My own step\n        run: echo hi\n`;
+    const { result, warnings, copyPath, targetDir } = sweepWebCopy(copy);
 
-    // What a prior setup scaffolded into the target dirs: one untouched, one edited
-    const deadCopy = path.join(targets.extension.targetDir, '.github', 'workflows', 'publish.yml');
-    const editedCopy = path.join(targets.web.targetDir, '.github', 'workflows', 'build.yml');
-    jetpack.write(deadCopy, TEMPLATE);
-    jetpack.write(editedCopy, `${TEMPLATE}      - name: My own step\n        run: echo hi\n`);
-
-    const warnings = [];
-    const logger = { ...quiet, warn: (message) => warnings.push(message) };
-
-    const extension = composeTargetWorkflows({ sourceDir: targets.extension.sourceDir, targetDir: targets.extension.targetDir, brandRoot, logger });
-    const web = composeTargetWorkflows({ sourceDir: targets.web.sourceDir, targetDir: targets.web.targetDir, brandRoot, logger });
-
-    // Framework-owned: deleted, and the empty .github/ goes with it
-    assert.strictEqual(jetpack.exists(deadCopy), false);
-    assert.strictEqual(jetpack.exists(path.join(targets.extension.targetDir, '.github')), false);
-    assert.deepStrictEqual(extension.removed, ['.github/workflows/publish.yml']);
-
-    // Consumer content is NEVER destroyed — it is reported instead
-    assert.strictEqual(jetpack.exists(editedCopy), 'file');
-    assert.deepStrictEqual(web.removed, []);
-    assert.strictEqual(warnings.length, 1);
-    assert.match(warnings[0], /targets\/web\/\.github\/workflows\/build\.yml/);
-    // A kept copy carries lines the current template does not ship, which is all
-    // the compare can prove, so the warning never claims edits by name; it does
-    // name the composed file to compare against
-    assert.doesNotMatch(warnings[0], /your own edits/);
-    assert.match(warnings[0], /differs from the current .*template/);
-    assert.match(warnings[0], /\.github\/workflows\/web-build\.yml/);
+    assert.strictEqual(jetpack.exists(copyPath), false);
+    assert.strictEqual(jetpack.exists(path.join(targetDir, '.github')), false);
+    assert.deepStrictEqual(result.removed, ['.github/workflows/build.yml']);
+    assert.deepStrictEqual(warnings, []);
   });
 
-  test('sweeps a copy left by a superseded template, keeps one that changed a line', () => {
-    // The template GAINS a generated block, so every copy written before it is a
-    // strict subset of what the template renders.
-    const current = TEMPLATE.replace(
-      `  NODE_VERSION: '22'\n`,
-      `  NODE_VERSION: '22'\n  # Generated from the brand's .env cascade by \`omega setup\`.\n  API_KEY: \${{ secrets.API_KEY }}\n`,
-    );
+  test('sweep: a copy with no mark, even byte-equal to the template, is kept with one warning naming both files', () => {
+    const { result, warnings, copyPath } = sweepWebCopy(TEMPLATE);
 
-    const { brandRoot, targets } = stageBrand({
-      extension: { 'publish.yml': current },
-      web: { 'build.yml': current },
-    });
-
-    // One copy is the superseded generation verbatim; the other CHANGED a line
-    // the framework wrote, which no template of this framework ever shipped
-    const supersededCopy = path.join(targets.extension.targetDir, '.github', 'workflows', 'publish.yml');
-    const editedCopy = path.join(targets.web.targetDir, '.github', 'workflows', 'build.yml');
-    jetpack.write(supersededCopy, TEMPLATE);
-    jetpack.write(editedCopy, current.replace('ubuntu-latest', 'ubuntu-24.04'));
-
-    const warnings = [];
-    const logger = { ...quiet, warn: (message) => warnings.push(message) };
-
-    const extension = composeTargetWorkflows({ sourceDir: targets.extension.sourceDir, targetDir: targets.extension.targetDir, brandRoot, logger });
-    const web = composeTargetWorkflows({ sourceDir: targets.web.sourceDir, targetDir: targets.web.targetDir, brandRoot, logger });
-
-    // The superseded copy is framework-owned: swept, empty .github/ pruned with it
-    assert.strictEqual(jetpack.exists(supersededCopy), false);
-    assert.strictEqual(jetpack.exists(path.join(targets.extension.targetDir, '.github')), false);
-    assert.deepStrictEqual(extension.removed, ['.github/workflows/publish.yml']);
-
-    // The changed line is content no framework template wrote: kept and warned
-    assert.strictEqual(jetpack.exists(editedCopy), 'file');
-    assert.deepStrictEqual(web.removed, []);
-    assert.strictEqual(warnings.length, 1);
-    assert.match(warnings[0], /targets\/web\/\.github\/workflows\/build\.yml/);
+    assert.strictEqual(jetpack.read(copyPath), TEMPLATE);
+    assert.deepStrictEqual(result.removed, []);
+    assert.deepStrictEqual(warnings, [
+      'Kept targets/web/.github/workflows/build.yml: it carries no omega generation mark, so omega did not write it, and GitHub NEVER runs a workflow from a target dir. Compare it against .github/workflows/web-build.yml, move anything it still needs, then delete targets/web/.github/workflows/build.yml',
+    ]);
   });
 
   test('composedWorkflowName: the root name in a monorepo, the plain name standalone', () => {
@@ -573,6 +521,24 @@ describe('ci-workflows', () => {
     assert.deepStrictEqual(result.removed, ['.github/workflows/extension-publish.yml']);
     assert.strictEqual(jetpack.exists(rootWorkflow(brandRoot, 'extension-publish.yml')), false);
     assert.strictEqual(jetpack.read(rootWorkflow(brandRoot, 'extension-smoke.yml')), handWritten);
+  });
+
+  test('reconcile: a brand-root file under the standalone mark is never taken for a composed one', () => {
+    const { brandRoot } = stageBrand({});
+    const standalone = `${STANDALONE_MARK}\n${TEMPLATE}`;
+    jetpack.write(rootWorkflow(brandRoot, 'extension-publish.yml'), standalone);
+
+    const result = reconcileComposedWorkflows({ brandRoot, liveTargets: [], logger: quiet });
+
+    assert.deepStrictEqual(result.removed, []);
+    assert.strictEqual(jetpack.read(rootWorkflow(brandRoot, 'extension-publish.yml')), standalone);
+  });
+
+  test('renderStandaloneWorkflow: a file outside .github/workflows comes back byte-equal', () => {
+    const contents = '# Fixture\n\nRun {{ installFirewall }} then npm ci {{ installWorkspace }}.\n';
+
+    assert.strictEqual(renderStandaloneWorkflow(contents, { name: 'README.md', destination: 'docs' }), contents);
+    assert.strictEqual(renderStandaloneWorkflow(contents, { name: 'build.yml', destination: '' }), contents);
   });
 
   test('reconcile: a brand with no .github/workflows dir is a clean no-op', () => {

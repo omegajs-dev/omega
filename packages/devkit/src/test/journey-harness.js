@@ -4,7 +4,7 @@
  * link is one `omega i local` at the brand root; boot is `omega dev` plus a
  * homepage probe; manage runs headless, judged by its run file. Spec-driven,
  * heavy by design: each stage is a `JourneyRun` method the root journey suite runs
- * as one case, and `checkPreconditions` names what the machine lacks to run it.
+ * as one case, and `checkPreconditions` names the network it cannot reach.
  * Install legs keep the machine env; runtime legs run credential-scrubbed.
  * Layering: bins are spawned by path and @omega.js/manager is never required
  * (the manager depends on devkit), save the manager's template marker source and
@@ -24,7 +24,6 @@ const { resolvePackageRealDir } = require('../local.js');
 const { isInside } = require('../typed-path.js');
 const processTree = require('../process-tree.js');
 const { makeTempDir } = require('../temp-dir.js');
-const { missingMachineTools, machineToolLine } = require('../machine-tools.js');
 const { ENV_FILE } = require('../env-file.js');
 const { TARGET_TYPE_TWIN } = require('../verbs.js');
 
@@ -74,9 +73,9 @@ function reachable(url) {
 }
 
 /**
- * Journey preconditions: the npm registry (framework dep trees install for
- * real), the brand template's host (the brand is born from a clone) and
- * the machine tools its backend needs (devkit's machine-tools list).
+ * Journey network preconditions: the npm registry (framework dep trees install
+ * for real) and the brand template's host (the brand is born from a clone). The
+ * machine tools its backend needs the journey suite declares with `needs`.
  *
  * @param {string} templateUrl - The brand template repo the birth step clones
  * @returns {Promise<{ ok: boolean, missing: string[] }>}
@@ -90,9 +89,6 @@ async function checkPreconditions(templateUrl) {
   if (!await reachable(templateUrl)) {
     missing.push(`brand template unreachable (network): ${templateUrl}`);
   }
-
-  // The brand the journey births has a Firebase backend, the emulators' host
-  missing.push(...missingMachineTools([{ name: 'backend', type: 'backend' }]).map(machineToolLine));
 
   return { ok: missing.length === 0, missing };
 }

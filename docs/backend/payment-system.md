@@ -26,7 +26,7 @@ The payment system follows a linear pipeline: **Intent → Webhook → On-Write 
 |---|---|---|
 | **Not found** | The provider affirmatively does not have the resource (Stripe `resource_missing`/404, a Chargebee 404, a Coinbase Commerce 404, `PayPal API 404`) | **Refuse and acknowledge.** Nothing is written — no subscription, no order, no intent, no conversion. The event doc completes with `refusal` = `{ reason: 'resource-not-found', resourceType, resourceId }` and a loud `RESOURCE NOT FOUND` error naming the provider and the resource. Completed, not failed: no retry could ever turn a resource the provider does not have into one it does, so the ladder is not burned and the provider stops redelivering |
 | **Unreachable** | A timeout, a 5xx, an expired key — the answer exists and this attempt could not read it | **Defer.** The throw marks the doc `failed`, which is what the [retry sweep](#payments-webhooks-retry-state) re-pends: the redelivery IS the reconciliation mechanism. Still nothing is written off the payload |
-| **Permanent** | The lookup can never even be ATTEMPTED — a malformed envelope, a parser error. Today's one instance: a Stripe refund envelope carrying no charge id at `data.object.id` | **Fail terminally.** The doc is marked `failed` AND `deadLetter: true` on its FIRST attempt, with a loud `PERMANENT FAILURE` line and the envelope's actual shape (`type=`, `data.object.object=`, `data.object keys=[…]`) in the message. Handing `undefined` to the SDK threw something that is not a 404, so this used to classify as unreachable and burn the whole ladder ten minutes at a time before dead-lettering something the first attempt already knew was unprocessable ([#536](https://github.com/omegajs-dev/omega/issues/536)) |
+| **Permanent** | No retry can ever make the event processable. Two instances: a Stripe refund envelope carrying no charge id at `data.object.id`, so the lookup can never even be ATTEMPTED; and a resource whose product matches no `config.payment.products` entry ([below](#product-resolution)) | **Fail terminally.** The doc is marked `failed` AND `deadLetter: true` on its FIRST attempt, with a loud `PERMANENT FAILURE` line. The envelope case carries its actual shape (`type=`, `data.object.object=`, `data.object keys=[…]`) in the message; the product case carries `UNRESOLVED PRODUCT` and names the resource and the product it named. Nothing is written for the user or the order. Handing `undefined` to the SDK threw something that is not a 404, so the envelope case used to classify as unreachable and burn the whole ladder ten minutes at a time before dead-lettering something the first attempt already knew was unprocessable ([#536](https://github.com/omegajs-dev/omega/issues/536)) |
 
 The split is one rule for every provider, in `libraries/payment/provider-errors.js` — the same classifier the cancel route and the trial-lapse sweep force-write against — and `libraries/payment/fetch-failure.js` is what every library's lookup throws through — `fetchResource()` and `getRefundDetails()` alike, each naming itself in the message so the failure points at the call that actually missed — so no provider names its own not-found shape twice. Anything unrecognized is unreachable by construction: an unknown error must never be the one that drops an event.
 
@@ -55,7 +55,12 @@ The webhook body is still read for **identifiers** — which event, which resour
 - A `charge.refunded` is always parsed as its charge. Stripe's `placeEvent()` reads the charge, asks `invoiceOfCharge()`, and a charge that paid a subscription's invoice becomes that subscription's refund, with the invoice as its `chargeId`. One that paid none stays a one-time refund.
 - An invoice event whose `billing_reason` starts with `subscription` and whose payload names no subscription in `parent` is read again through our client, in the stated version, and its `parent` names the subscription.
 - A lookup there that cannot be answered defers the event, like every lookup [above](#a-lookup-the-provider-cannot-answer-never-processes-the-payload); one Stripe answers 404 to is refused.
-- The test provider is its own API, so its `placeEvent()` reads its own event: a refunded charge it made for a subscription names it as `subscription`, and is that subscription's refund.
+- **Every record placement reads is read once per run.** `placeEvent()` answers `{ ...event, records }`: `{ charge, invoice }` for a `charge.refunded` (`invoice` null for a charge that paid none), `{ invoice }` for an invoice it read, `{}` when it read nothing.
+  - The pipeline keeps `records` for the run and never writes them to the webhook doc, which keeps only `category`, `resourceType`, `resourceId` and `chargeId`.
+  - The resource lookup takes a record in hand when its type and id are the event's own resource (a one-time refund's charge, an unplaced invoice), and calls `fetchResource()` only otherwise.
+  - A subscription refund's numbers come off `records.charge` ([below](#a-refund-merges-into-the-purchase)), and `isFirstCharge()` takes `records.invoice` when its id is the charge asked about. It reads the invoice only when no step of the run has.
+  - Whether placement moved the event is decided by comparing those four fields, never by object identity, so an answer that moved nothing writes no placement and logs no "placed by" line.
+- The test provider is its own API, so its `placeEvent()` reads its own event: a refunded charge it made for a subscription names it as `subscription`, and is that subscription's refund. It reads nothing, so it returns no `records`.
 
 ### A lookup that DOES answer says whose event it is
 
@@ -85,13 +90,14 @@ A refund **updates** a purchase record; it does not redefine it. A one-time refu
 
 - `unified.status` → `refunded`
 - `unified.payment.refund` → `{ amount, currency, reason, date }` (from the provider library's `getRefundDetails()`)
+- `unified.payment.updatedBy` → the refund event's own type and id, taken from the event: nothing is transformed from the bare charge
 - product, price, and the purchase's own `resourceId` stay exactly what the completed purchase wrote
 
-**What came back is the provider's number.** `getRefundDetails()` used to read the amount, the currency and the reason out of the webhook envelope, so an event claiming an inflated refund booked that number onto the order record, into the customer's refund email and into the refund conversion ([#510](https://github.com/omegajs-dev/omega/issues/510)). It takes the resource the pipeline already looked up (`getRefundDetails(resource, { raw, refundId, eventType, resourceType, ctx })` — `resourceType` says which of the provider's back-pointers to read, [below](#a-refund-record-has-to-belong-to-the-event-that-named-it)) and answers from provider data only — the envelope is read for the lookup KEY and nothing else, the same trust level as the `resourceId` every lookup starts from. The providers are not symmetric about where a refund lives:
+**What came back is the provider's number.** `getRefundDetails()` used to read the amount, the currency and the reason out of the webhook envelope, so an event claiming an inflated refund booked that number onto the order record, into the customer's refund email and into the refund conversion ([#510](https://github.com/omegajs-dev/omega/issues/510)). It takes the resource the pipeline already looked up (`getRefundDetails(resource, { raw, refundId, eventType, resourceType, records, ctx })`: `resourceType` says which of the provider's back-pointers to read, [below](#a-refund-record-has-to-belong-to-the-event-that-named-it), and `records` are the records placement already read, [above](#a-webhook-is-placed-by-the-providers-record-not-its-payload)) and answers from provider data only. The envelope is read for the lookup KEY and nothing else, the same trust level as the `resourceId` every lookup starts from. The providers are not symmetric about where a refund lives:
 
 | Provider | Where the refund's numbers come from |
 |---|---|
-| **Stripe** | The **charge**. The one-time path already fetched it (`resourceType: 'charge'`); the subscription path — whose resource is the subscription the refunded charge belongs to — reads it back by the charge id the payload names |
+| **Stripe** | The **charge**. The one-time path's resource IS the charge. The subscription path takes the charge `placeEvent()` read (`records.charge`) and reads nothing; only placement makes a Stripe subscription refund, so one with no charge in hand throws as a broken invariant |
 | **PayPal** | The **refund's own record**: `GET /v2/payments/refunds/{id}` for `PAYMENT.CAPTURE.REFUNDED`, `GET /v1/payments/refund/{id}` for the v1 sale refunds. The sale or capture already in hand is the ORIGINAL payment — its amount is the purchase price, which a partial refund makes plainly wrong. The refund's own id rides on the parsed event as `refundId`, kept there because `resourceId` is reassigned to the sale/capture the refund reversed |
 | **Chargebee** | The **credit note**: `GET /credit_notes/{id}`, keyed by the id in the envelope. The subscription or invoice the event resolves to carries no credit-note fields at all, and the envelope's own `content.transaction` amount is no longer a fallback |
 | **Chargebee, no credit note** | The **transaction**: `GET /transactions/{id}`, keyed by `content.transaction.id` — a lookup KEY only, exactly the trust level the credit-note id has. A gateway refund issued without a credit note is a real refund, and dropping the untrusted envelope fallback without putting a trusted one in its place wrote `amount: null` onto the order and into the customer's refund email ([#534](https://github.com/omegajs-dev/omega/issues/534)). Amount comes off `transaction.amount` (cents, like the credit note's `total`); `reason` stays null, because a transaction carries no `reason_code` |
@@ -310,7 +316,7 @@ The analytics fire is dropped WHOLE rather than re-resolved without its transiti
 | `plan-changed` | active product A → active product B | `transitions/subscription/plan-changed.js` | `plan-changed` | `subscription_plan_change` |
 
 - **A payment event with no transition** books `trial_convert` on the first charge after a trial, nothing on a subscription's first charge (its purchase was already reported when the subscription started), and `subscription_renew` on any other charge.
-- **Whether a charge was the subscription's first** is the provider's answer, `isFirstCharge(subscription, chargeId, { ctx })` on the Stripe, Chargebee and PayPal libraries.
+- **Whether a charge was the subscription's first** is the provider's answer, `isFirstCharge(subscription, chargeId, { records, ctx })` on the Stripe, Chargebee and PayPal libraries.
   - Stripe's first charge is the invoice whose `billing_reason` is `subscription_create`, Chargebee's the invoice whose `first_invoice` is true.
   - PayPal's is the earliest entry of the subscription's transaction list (`listTransactions()`) whose status is `COMPLETED`, `PARTIALLY_REFUNDED` or `REFUNDED`; a list longer than one page answers false.
   - It is asked only for a payment with no transition and for a subscription refund, never for a subscription that began with a trial. `resolveFirstCharge()` in `analytics.js` asks it on every run, the testing mode's included, and never rejects, so it never fails a payment or a refund.
@@ -623,11 +629,11 @@ module.exports = {
   extractResource(raw) { /* return the resource this provider's webhook envelope carries */ },
   getOrderId(resource) { /* return orderId string or null */ },
   getUid(resource) { /* return the uid the provider's record carries, or null */ },
-  async getRefundDetails(resource, options) { /* { raw, refundId, eventType, resourceType, ctx } → { amount, currency, reason } from provider data, linked back to `resource` */ },
+  async getRefundDetails(resource, options) { /* { raw, refundId, eventType, resourceType, records, ctx } → { amount, currency, reason } from provider data, linked back to `resource` */ },
   // Stripe and test: settle category, resourceType, resourceId and chargeId by the provider's record
-  async placeEvent(event, { raw, ctx }) { /* return the event, placed */ },
-  // Stripe, Chargebee and PayPal: throws when the provider cannot answer
-  async isFirstCharge(subscription, chargeId, { ctx }) { /* return true or false */ },
+  async placeEvent(event, { raw, ctx }) { /* return { ...event, records }, placed or as it came */ },
+  // Stripe, Chargebee and PayPal: throws when the provider cannot answer; only Stripe reads `records`
+  async isFirstCharge(subscription, chargeId, { records, ctx }) { /* return true or false */ },
   toUnifiedSubscription(rawSubscription, options) { /* return unified object */ },
   toUnifiedOneTime(rawResource, options) { /* return unified object */ },
 };
@@ -661,7 +667,13 @@ Products are resolved differently per provider, but always end up matching a pro
 | **Coinbase Commerce** | `charge.metadata.productId` → match `product.id` directly (the charge is created with our own metadata; there is no Coinbase catalog to reconcile against) | our own product id |
 | **Test** | Uses `product.stripe.productId` in Stripe-shaped data | Same as Stripe |
 
-Falls back to `{ id: 'basic' }` if no match found.
+**A product the config does not hold is a permanent failure, never another product.** Our checkout stamps the product on every resource it creates, and every provider product is configured from `payment.products`, so a miss is our own broken invariant. It throws where the product is read, and is never replaced by `basic`, `unknown` or the raw id:
+
+- The rule's one home is `libraries/payment/products.js`. Each provider keeps only its own matching, and throws `unresolvedProduct()` on a missing id, a config with no `payment.products`, or no match. `productById()` is the one-time resolver (a product id in the resource's metadata), and `resolvePrice()` lives beside it.
+- The failure carries `permanent: true`, so the webhook pipeline dead-letters the event on its first attempt with a `PERMANENT FAILURE` line ([above](#a-lookup-the-provider-cannot-answer-never-processes-the-payload)). Its message reads `UNRESOLVED PRODUCT: <provider> <resourceType> <resourceId> names <product id, or "no product">, which matches no config.payment.products entry`.
+- The transform runs before anything is written, so the user doc, the order and the intent are left as they were.
+- The trial-lapse sweep counts such a candidate as failed, logs it, writes nothing for that user and sweeps the next one.
+- A test-provider event whose stored order names a product the config no longer holds is dead-lettered the same way, never moved to `basic`: the reconstructed subscription carries the stored id as `_test_<id>`, so the failure names it.
 
 ## Provider-Specific Details
 
@@ -703,7 +715,7 @@ A refund with no subscription behind it is the refund of a **one-time purchase**
 | **PayPal** | `PAYMENT.SALE.REFUNDED` with no billing agreement | `sale` — the sale it reversed (`resource.sale_id` or `resource.id`) |
 | **Chargebee** | `payment_refunded` with no subscription in `content` | `invoice` — the invoice it refunded |
 
-PayPal's `fetchResource()` handles `'sale'` the same way, and it is a two-step read: it GETs the v1 sale (`/v1/payments/sale/{id}`) the refund reversed, and a v1 sale carries **no `custom_id`** — so when the sale names a `parent_payment`, that payment is fetched too and its transaction's `custom` (or `custom_id`) is folded onto the sale, which is the only place `uid`/`orderId`/`productId` live. The fold is best-effort, the way the subscription case's plan fetch is: an unreadable parent payment still returns the LIVE sale rather than losing it, since only its identifiers were missed. Before this branch existed, every PayPal one-time refund threw "Unknown resource type" and logged a provider-unreachable error for a fetch that was never attempted ([#224](https://github.com/omegajs-dev/omega/issues/224)).
+PayPal's `fetchResource()` handles `'sale'` the same way, and it is a two-step read: it GETs the v1 sale (`/v1/payments/sale/{id}`) the refund reversed, and a v1 sale carries **no `custom_id`**. So when the sale names a `parent_payment`, that payment is fetched too and its transaction's `custom` (or `custom_id`) is folded onto the sale, which is the only place `uid`/`orderId`/`productId` live. The fold is best-effort: an unreadable parent payment still returns the LIVE sale rather than losing it, since only its identifiers were missed. The subscription case's plan fetch is not best-effort: the plan names the product, so a plan PayPal cannot answer fails the lookup through `fetchFailure()` (`resourceType: 'plan'`), classified like any other (not found refuses, unreachable defers). Before this branch existed, every PayPal one-time refund threw "Unknown resource type" and logged a provider-unreachable error for a fetch that was never attempted ([#224](https://github.com/omegajs-dev/omega/issues/224)).
 
 ## Product Configuration
 
@@ -803,11 +815,23 @@ Reprocessing is safe by construction: the trigger's staleness guard and its `pre
 
 ### Abandoned cart reminders
 
-The checkout page writes `payments-carts/{uid}` on load (`status: 'pending'`, `reminderIndex: 0`, `nextReminderAt: now + 900`) and the frequent cron mails whatever is due, escalating through `REMINDER_DELAYS` — **15m, 3h, 24h, 48h, 72h** (`libraries/abandoned-cart-config.js`, the SSOT both sides read). A completed purchase marks the cart `completed` from the webhook pipeline, and so does a user who turns out to have an active subscription.
+- The frequent cron mails whatever is due on `payments-carts/{uid}`, escalating through `REMINDER_DELAYS`: **15m, 3h, 24h, 48h, 72h** (`libraries/abandoned-cart-config.js`, the SSOT both sides read).
+- **A cart's reminder state is the backend's**: `status`, `reminderIndex`, `nextReminderAt` and `lastActivityAt`. The browser may open a cart, restart one a purchase closed, and change what an open cart names, and nothing else.
+- A cart's `status` is one of `STATUS` in the same file:
+  - `pending`: reminders are running.
+  - `completed`: closed by a purchase (the webhook pipeline), a paying subscriber or a missing user (the cron). The browser may restart it.
+  - `exhausted`: the cron sent the last reminder. No browser write restarts it, so a finished run of five is final.
+- The checkout page reads the cart on load, signed-in buyers only, fire-and-forget:
+  - none, or `completed`: it writes a new cart (`status: 'pending'`, `reminderIndex: 0`, `nextReminderAt: now + 900`);
+  - `pending` or `exhausted`: it updates only `productId`, `type`, `frequency` and `metadata.updated`, so a revisit (a click on a reminder included) never restarts a run.
+- The Firestore rule (`templates/firestore.framework.rules`, `isNewCart()`) enforces it:
+  - **create** is a new cart only: `owner` and `id` are the caller's uid, `status` is `pending`, `reminderIndex` is `0`, `nextReminderAt` is an integer;
+  - **update** either writes none of the four reminder fields (a product refresh), or restarts a cart whose stored `status` is `completed` as a new cart;
+  - the browser has no delete, so a second create of the same uid is an update.
 
 **A cart with checkout activity inside its window is not abandoned** ([#655](https://github.com/omegajs-dev/omega/issues/655)). The reminder clock used to be set ONCE, when the page loaded, and nothing ever moved it — so a shopper who spent 20 minutes on the checkout was mailed "Complete your checkout" two minutes before their purchase went through. `POST /payments/intent` now stamps `lastActivityAt` on the cart (fire-and-forget, an `update` so a checkout reached without a cart tracker never creates one), and the sweep restarts the CURRENT reminder's own delay from that touch: the reminder is deferred, never spent, so the shopper still gets reminder #1 if this checkout goes nowhere. A cart nobody ever took to a checkout carries no activity and reads exactly as it did.
 
-- **A reminder is sent once.** The cart moves to its next reminder, or to `completed` after the last one, BEFORE the email is sent.
+- **A reminder is sent once.** The cart moves to its next reminder, or to `exhausted` after the last one, BEFORE the email is sent.
   - A write that fails sends nothing for that cart in that run, and a run that dies between the two costs one reminder, never a repeat.
 
 ### Trial lapse sweep
@@ -818,7 +842,7 @@ So the sweep **asks the provider**. It never infers a lapse from dates:
 
 1. **Windowed candidate query** — trial claimed, subscription still `active`, and `trial.expires.timestampUNIX` between 30 days ago and 24 hours ago. The 24-hour grace exists because webhook lag at trial end is normal and PayPal's stored trial expiry is a computed estimate (PayPal fires no trial-end event); the 30-day floor keeps this a backstop for missed webhooks rather than a re-examination of every trial ever claimed.
 2. **Skip** the ones already stamped, already on `basic`, or with no provider to ask.
-3. **Fetch the live subscription** — the provider's answer is the only thing this sweep acts on, so a fetch that cannot answer waits for the next run instead of fabricating a cancellation. Only "no such subscription" counts as gone (the same `notFound` classification the webhook pipeline refuses on).
+3. **Fetch the live subscription** — the provider's answer is the only thing this sweep acts on, so a fetch that cannot answer waits for the next run instead of fabricating a cancellation. Only "no such subscription" counts as gone (the same `notFound` classification the webhook pipeline refuses on). A miss on a lookup behind it, such as a PayPal plan, is not the subscription gone: that candidate counts as failed and nothing is written for it.
 4. **Decide.** Provider says active → the trial `converted`: stamp `trial.outcome` and touch nothing else. Gone or cancelled → the trial `lapsed`: the same end state the cancel route writes (status `cancelled`, back on `basic`, nothing pending) plus the stamp. Anything else (a suspended subscription still in dunning) → neither outcome is true yet, nothing is stamped, and the next run asks again.
 5. **Re-read and write in ONE transaction**, so a webhook that landed since the query is never clobbered. Both halves of that guard matter and both were wrong once ([#212](https://github.com/omegajs-dev/omega/issues/212)): a bare read followed by a separate `set` left a window where a webhook committing between the two was overwritten anyway (the guard proved freshness at a moment that had already passed), and the comparison against the run's read stamp was a strict `>` — but both numbers are whole SECONDS, so a webhook writing inside the sweep's own second read as OLDER, which is exactly the write the guard exists to protect. Equal now counts as newer; the cost of being wrong is one candidate re-examined next run.
 6. **Report the outcome** — `trial_convert` or `trial_lapse`, through the same `deliverConversion` path the payment webhook uses.

@@ -10,10 +10,10 @@
  * The HTTP call is the one thing stubbed: a real order needs live credentials.
  */
 const intentProvider = require('../../../dist/omega/routes/payments/intent/providers/paypal.js');
-const PayPal = require('../../../dist/omega/libraries/payment/providers/paypal.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
+const { withPayPalRequest } = require('../../lib/_webhook-harness.js');
 
 const UID = '_test-paypal-buyer';
 const ORDER_ID = '_test-order-paypal-1';
@@ -87,19 +87,6 @@ const SUBSCRIPTION_RESPONSE = {
 };
 
 const { ctx } = ownContext(ownOmega());
-
-/** Run fn with the library's HTTP call replaced by a stand-in, restored afterwards */
-async function withPayPalRequest(request, fn) {
-  const realRequest = PayPal.request;
-
-  PayPal.request = request;
-
-  try {
-    return await fn();
-  } finally {
-    PayPal.request = realRequest;
-  }
-}
 
 /** A stand-in that records every call and answers each endpoint with its fixture */
 function requestReturning(calls) {

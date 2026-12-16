@@ -2,14 +2,13 @@
  * The users migration against @omega.js/account's schema: its backfill record,
  * validation, sentinel list and null-reset defaults are derived from that one
  * shape, so a field the schema declares is converged like every other. The
- * emulator cases skip without the firebase CLI or a JVM.
+ * emulator cases fail without the firebase CLI or a JVM.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
+const { describe, test, before, after, needs } = require('@omega.js/devkit/test');
 const { resolveAccount } = require('@omega.js/account');
 
 const { DEFAULT_USER, RESET_DEFAULTS } = require('../../../src/services/migrations/lib/user-schema.js');
-const { onEmulator } = require('@omega.js/devkit/test/firebase-emulator');
 const { startProjects } = require('../../lib/emulator-projects.js');
 const { brandConfig, runService, projectWith, convergedUser } = require('../../lib/migrations-fixtures.js');
 
@@ -38,7 +37,7 @@ describe('migrations-account-schema', () => {
     }
   });
 
-  describe('on the emulators', onEmulator(), () => {
+  describe('on the emulators', { skip: needs('firebase', 'java') }, () => {
     let google;
     before(async () => { google = await startProjects('account-schema'); });
     after(() => google?.stop());

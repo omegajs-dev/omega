@@ -13,6 +13,8 @@ const FIXTURE_CANCELLED = require('../../fixtures/paypal/subscription-cancelled.
 const FIXTURE_SUSPENDED = require('../../fixtures/paypal/subscription-suspended.json');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { assertUnresolvedProduct } = require('../../lib/_unresolved-product.js');
+const { withPayPalRequest } = require('../../lib/_webhook-harness.js');
 
 // Mock config matching the @omega.js/backend template (new flat price structure)
 const MOCK_CONFIG = {
@@ -33,8 +35,15 @@ const MOCK_CONFIG = {
   },
 };
 
+/**
+ * A subscription the config sells, transformed: a case about anything but the
+ * product gets plus's catalog product on its plan unless it names its own, since
+ * one naming no product is refused (the refusal cases call the library directly)
+ */
 function toUnifiedSubscription(rawSubscription, options) {
-  return PayPal.toUnifiedSubscription(rawSubscription, { config: MOCK_CONFIG, ...options });
+  const sold = { ...rawSubscription, _plan: { product_id: 'PROD-plus', ...rawSubscription._plan } };
+
+  return PayPal.toUnifiedSubscription(sold, { config: MOCK_CONFIG, ...options });
 }
 
 describe('PayPal toUnifiedSubscription() transformation', () => {
@@ -91,25 +100,46 @@ describe('PayPal toUnifiedSubscription() transformation', () => {
     assert.strictEqual(result.product.name, 'Pro', 'Should have correct name');
   });
 
-  test('product-falls-back-to-basic-on-unknown-product', async () => {
-    const result = toUnifiedSubscription({
-      _plan: { product_id: 'PROD-nonexistent' },
-    });
-    assert.strictEqual(result.product.id, 'basic', 'Unknown product → basic');
-    assert.strictEqual(result.product.name, 'Basic', 'Unknown product → Basic name');
+  test('an-unmatched-plan-product-is-refused-never-made-basic', async () => {
+    assertUnresolvedProduct(() => {
+      return PayPal.toUnifiedSubscription({ id: 'I-UNMATCHED', status: 'ACTIVE', _plan: { product_id: 'PROD-nonexistent' } }, { config: MOCK_CONFIG });
+    }, { resourceId: 'I-UNMATCHED', named: 'PROD-nonexistent' });
   });
 
-  test('product-falls-back-to-basic-on-missing-plan', async () => {
-    const result = toUnifiedSubscription({});
-    assert.strictEqual(result.product.id, 'basic', 'No _plan → basic');
+  test('a-subscription-with-no-plan-is-refused', async () => {
+    // The shape a subscription has when its plan was never read
+    assertUnresolvedProduct(() => {
+      return PayPal.toUnifiedSubscription({ id: 'I-NO-PLAN', status: 'ACTIVE', plan_id: 'P-UNREAD' }, { config: MOCK_CONFIG });
+    }, { resourceId: 'I-NO-PLAN', named: 'no product' });
   });
 
-  test('product-falls-back-to-basic-without-config', async () => {
-    const result = PayPal.toUnifiedSubscription(
-      { _plan: { product_id: 'PROD-plus' } },
-      {},
+  test('a-config-with-no-products-refuses-the-subscription', async () => {
+    assertUnresolvedProduct(() => {
+      return PayPal.toUnifiedSubscription({ id: 'I-NO-CATALOG', status: 'ACTIVE', _plan: { product_id: 'PROD-plus' } }, { config: { payment: {} } });
+    }, { resourceId: 'I-NO-CATALOG', named: 'PROD-plus' });
+  });
+
+  // ─── The subscription lookup ───
+  test('a-plan-fetch-that-fails-throws-instead-of-dropping-the-plan', async () => {
+    const calls = [];
+    const request = async (endpoint) => {
+      calls.push(endpoint);
+
+      if (endpoint === '/v1/billing/subscriptions/I-PLAN-DOWN') {
+        return { id: 'I-PLAN-DOWN', status: 'ACTIVE', plan_id: 'P-PLAN-DOWN', custom_id: 'uid:user-plan-down,orderId:ord-plan-down' };
+      }
+
+      throw new Error('PayPal API 503: Service Unavailable');
+    };
+
+    const threw = await withPayPalRequest(request, () => PayPal.fetchResource('subscription', 'I-PLAN-DOWN', {})).then(
+      (resource) => assert.fail(`the subscription came back without its plan: ${JSON.stringify(resource)}`),
+      (e) => e,
     );
-    assert.strictEqual(result.product.id, 'basic', 'No config → basic');
+
+    assert.deepStrictEqual(calls, ['/v1/billing/subscriptions/I-PLAN-DOWN', '/v1/billing/plans/P-PLAN-DOWN'], 'the plan was asked for');
+    assert.strictEqual(threw.notFound, false, 'an unreachable PayPal defers the event, never refuses it');
+    assert.strictEqual(threw.resourceType, 'plan', `the failure names the plan lookup that missed: ${threw.message}`);
   });
 
   // ─── Frequency resolution ───
@@ -382,13 +412,6 @@ describe('PayPal toUnifiedSubscription() transformation', () => {
     assert.strictEqual(result.payment.price, 299.99, 'Price should match config for pro/annually');
   });
 
-  test('price-zero-when-product-unknown', async () => {
-    const result = toUnifiedSubscription({
-      _plan: { product_id: 'PROD-nonexistent' },
-    });
-    assert.strictEqual(result.payment.price, 0, 'Unknown product → price 0');
-  });
-
   // ─── Custom ID parsing ───
   test('custom-id-parses-uid-and-order-id', async () => {
     const result = toUnifiedSubscription({
@@ -448,7 +471,7 @@ describe('PayPal toUnifiedSubscription() transformation', () => {
   test('empty-subscription-gets-safe-defaults', async () => {
     const result = toUnifiedSubscription({});
 
-    assert.strictEqual(result.product.id, 'basic', 'Empty → basic product');
+    assert.strictEqual(result.product.id, 'plus', 'A subscription naming only its product → that product');
     assert.strictEqual(result.status, 'cancelled', 'Empty → cancelled (no status field)');
     assert.strictEqual(result.trial.claimed, false, 'Empty → trial not claimed');
     assert.strictEqual(result.cancellation.pending, false, 'Empty → not pending');

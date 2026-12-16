@@ -13,7 +13,7 @@ association points at).
   the same token until it is used), add the TXT record via Cloudflare, then verify. Interactive
   runs poll until DNS propagates; non-interactive and dry runs attempt verification once,
   report warned, and the rerun converges.
-  - It deletes no record: another `google-site-verification` record at the same name proves the domain to another Google account, so it stays, and a dim `⊘ Left alone` line names it.
+  - It deletes no record: another `google-site-verification` record at the same name proves the domain to another Google account, so it stays.
 - **`ga-link`** — the Search Console ↔ GA4 association. There is NO API on either side, so it
   is instructions plus an interactive confirm, warned until confirmed; the confirmation lands
   at `search.providers.searchConsole.gaLinked`

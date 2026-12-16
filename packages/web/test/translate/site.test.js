@@ -30,6 +30,7 @@ const translate = (options) => translateSite({ packagedRoot: NO_PACKAGED, env: o
 const PAGE = (title, body, prefix = '') => `<!doctype html><html lang="en" dir="ltr"${prefix ? ` data-omega-path-prefix="${prefix}"` : ''}><head>
 <title>${title}</title>
 <meta name="description" content="A fine page"/>
+<meta name="robots" content="index"/>
 <meta property="og:url" content="https://mini.co/"/>
 <meta property="og:locale" content="en"/>
 <link rel="canonical" href="https://mini.co/"/>
@@ -318,6 +319,20 @@ describe('translate', () => {
 
     const original = fs.readFileSync(path.join(dist, 'index.html'), 'utf8');
     assert.ok(!original.includes('hreflang="ar"'), 'the original stays honest too');
+  });
+
+  test('translateSite: an untranslated copy says noindex, and a translated copy stays indexed', async () => {
+    const { root, dist } = stage();
+    const config = { ...CONFIG, translation: { ...CONFIG.translation, languages: ['es'] } };
+    const refuse = async () => { throw new Error('cachedOnly must never call the provider'); };
+    const robots = (rel) => [...fs.readFileSync(path.join(dist, rel), 'utf8').matchAll(/<meta name="robots" content="([^"]*)"/g)].map((m) => m[1]);
+
+    // Warm es for /about only, so the cache-only pass translates it and ships the home untranslated
+    await translate({ root, outDir: dist, config, send: fakeSend([]), only: 'about' });
+    await translate({ root, outDir: dist, config, cachedOnly: true, send: refuse });
+
+    assert.deepStrictEqual(robots('es.html'), ['noindex'], 'the untranslated home copy carries one robots tag, and it says noindex');
+    assert.deepStrictEqual(robots(path.join('es', 'about', 'index.html')), ['index'], 'the translated copy is its own page and stays indexed');
   });
 
   test('translateSite: a copy advertises only the languages actually produced', async () => {

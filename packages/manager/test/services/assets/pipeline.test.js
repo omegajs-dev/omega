@@ -11,7 +11,7 @@
  * rebuilds anyway.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after, mkTmp, ownEnv, applyEnv } = require('@omega.js/devkit/test');
+const { describe, test, before, after, mkTmp, ownEnv, applyEnv, needs } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const opentype = require('opentype.js');
@@ -21,7 +21,6 @@ const { recordBrand } = require('@omega.js/config');
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../../../src/config.js');
 const { convertSvgToBlack } = require('../../../src/services/assets/lib/svg-to-black.js');
 const service = require('../../../src/services/assets/index.js');
-const { onEmulator } = require('@omega.js/devkit/test/firebase-emulator');
 const { startProjects } = require('../../lib/emulator-projects.js');
 
 const BRANDMARK_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect x="10" y="10" width="80" height="80" rx="16" fill="#e63946"/></svg>';
@@ -827,7 +826,7 @@ describe('assets', () => {
     assert.ok(fs.existsSync(stray));
   });
 
-  describe('on the emulators', onEmulator(), () => {
+  describe('on the emulators', { skip: needs('firebase', 'java') }, () => {
     let google;
     before(async () => { google = await startProjects('mrlogo'); });
     after(() => google?.stop());

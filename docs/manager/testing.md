@@ -30,7 +30,7 @@ No config of its own; it reads the brand's targets, `repo.owner`, and
 - **The services that keep records in Firebase run on real emulators.** Chat, forms, email, server, directory, the brand account, the image pipeline's MrLogo case and the migrations each boot Firestore and Auth once per suite file (`startEmulator` from `@omega.js/devkit/test/firebase-emulator`).
   - Every case takes a Firebase project of its own there (`test/lib/emulator-projects.js`), and production's own clients run from a service account file on.
   - Google's token exchange has no emulator, so the helper answers it.
-  - On a machine with no firebase CLI or JVM those cases skip, naming the missing tool.
+  - Each such suite declares `{ skip: needs('firebase', 'java') }` on its `describe`, so on a machine with no firebase CLI or JVM the file fails, naming the missing tool (a cloud session skips instead).
 - **Which stand-in for a signed-in tool**: `test/lib/fake-gh.js` and `fake-claude.js` where the code reads one account or machine over several commands, and devkit's `recordTools` ([devkit/index.md](../devkit/index.md#test-modules-srctest)) where the case sets single commands' answers or checks the words, env or stdin each was sent.
 
 ## Gotchas

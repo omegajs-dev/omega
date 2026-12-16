@@ -23,7 +23,7 @@ module.exports = async function ensureGoogleFirebaseLink(context) {
   const projectId = brandConfig.cloud?.config?.projectId;
 
   if (brandConfig.cloud?.shared === true) {
-    console.log(chalk.dim('      ⊘ Shared Firebase project — the link belongs to its owning brand'));
+    console.log(chalk.dim('      ⊘ Shared Firebase project: the link belongs to its owning brand'));
     return {};
   }
 

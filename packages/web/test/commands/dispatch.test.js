@@ -44,8 +44,8 @@ describe('cli', () => {
     // A value flag needs no declaration at all: the audit gates keep their numbers.
     assert.strictEqual(parse(['audit', '--max-lcp', '1300']).maxLcp, '1300');
 
-    // A test verb's own switch comes off its verb row, so it keeps the path after it with no word here.
-    assert.deepStrictEqual(parse(['test', '--cached-only', 'test/x.test.js'])._, ['test', 'test/x.test.js']);
+    // A test run's switch comes off its verb row, so it keeps the path after it with no word here.
+    assert.deepStrictEqual(parse(['test', '--extended', 'test/x.test.js'])._, ['test', 'test/x.test.js']);
   });
 
   test('update: --dry-run reaches devkit runUpdate as dryRun, and a bare run installs', async () => {

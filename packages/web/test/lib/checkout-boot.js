@@ -24,8 +24,11 @@ const INTENT = 'POST /omega/payments/intent';
 const DISCOUNT = 'GET /omega/payments/discount';
 // The provider's hosted checkout, which is what the page redirects to.
 const PROVIDER_CHECKOUT = 'https://provider.test/checkout/abc';
-// Firestore's, where the page writes a signed-in buyer's abandoned cart.
+// Firestore's, where the page reads a signed-in buyer's abandoned cart, then writes it.
+const CART_READ = 'POST https://firestore.googleapis.com/google.firestore.v1.Firestore/Listen/channel';
 const CART_WRITE = 'POST https://firestore.googleapis.com/google.firestore.v1.Firestore/Write/channel';
+// The network check Firestore's channel sends beside a read.
+const CHANNEL_CHECK = 'GET https://www.google.com/images/cleardot.gif';
 
 /** The brand's catalog as build config hands it over: $100/yr, also monthly, trial on offer. */
 const SUBSCRIPTION = {
@@ -59,12 +62,14 @@ function checkoutMarkup() {
  * paint ORDER can be seen. The session settles once the page has initialized without it.
  * @param {object} t - the case
  * @param {object} [options] - `search`, `product` (what the catalog sells), `providers` and `capabilities` (the
- *   brand's payment config), `siteKey` (its reCAPTCHA), `routes` and `holdAuth` (leave the session unsettled)
+ *   brand's payment config), `siteKey` (its reCAPTCHA), `routes`, `holdAuth` (leave the session unsettled) and
+ *   `carts` (the abandoned carts Firestore holds, by path, stood in for; left out, the cart write goes to the cloud)
  * @returns {Promise<object>} what `casePage` hands back, with `look()` (the page now), `until(check)` (a look
- *   that passes it), `answerEligibility(eligible)` and `pay()`, which answers the intent payload sent
+ *   that passes it), `answerEligibility(eligible)`, `carts()` (the stood-in carts now) and `pay()`, which answers
+ *   the intent payload sent
  */
 async function bootCheckout(t, {
-  search = '?product=premium', product = SUBSCRIPTION, providers = { stripe: { publishableKey: 'pk_test_123' } }, capabilities, siteKey, routes = {}, holdAuth = false,
+  search = '?product=premium', product = SUBSCRIPTION, providers = { stripe: { publishableKey: 'pk_test_123' } }, capabilities, siteKey, routes = {}, holdAuth = false, carts = null,
 } = {}) {
   const buyer = keptSession({ uid: 'u1', email: 'buyer@brand.test' });
   let answer;
@@ -79,8 +84,10 @@ async function bootCheckout(t, {
       [INTENT]: { json: { url: PROVIDER_CHECKOUT } },
       'GET /omega/health': { json: {} },
       [`GET ${PROVIDER_CHECKOUT}`]: { abort: true },
-      // Never answered: a refused write is sent again and again
+      // Never answered: a refused read or write is sent again and again
+      [CART_READ]: () => new Promise(() => {}),
       [CART_WRITE]: () => new Promise(() => {}),
+      [CHANNEL_CHECK]: { abort: true },
       // The wallets' marks
       'https://www.paypalobjects.com/webstatic/mktg/Logo/pp-logo-200px.png': { abort: true },
       'https://www.gstatic.com/instantbuy/svg/dark_gpay.svg': { abort: true },
@@ -94,13 +101,13 @@ async function bootCheckout(t, {
 
   // The page module must resolve on its own paint, never on the server's answer or
   // the session's: with both held, a page that waited for one would never get past here.
-  await call(({ checkout: { boot } }, config) => boot(config), {
+  await call(({ checkout: { boot } }, config, stored) => boot(config, stored), {
     ...PAGE_CONFIG,
     ...bakedConfig({ providers, products: [product] }, capabilities),
     environment: 'production',
     cloud: CLOUD,
     ...(siteKey ? { captcha: { providers: { recaptcha: { siteKey } } } } : {}),
-  });
+  }, carts);
 
   const look = () => call(({ checkout: { look: now } }) => now());
   const until = (check) => t.waitFor(async () => {
@@ -126,6 +133,7 @@ async function bootCheckout(t, {
       answer(eligible);
       return until(({ paints }) => assert.ok(paints.some((paint) => paint.order), 'the money line is painted'));
     },
+    carts: () => call(({ checkout: { storedCarts } }) => storedCarts()),
     // The pay click ends in a navigation to the provider, so the page stays put only here.
     pay: async () => {
       await until(({ armed }) => assert.ok(armed, 'the pay buttons are armed'));

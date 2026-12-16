@@ -12,6 +12,7 @@
  */
 const PayPal = require('../../../dist/omega/libraries/payment/providers/paypal.js');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
+const { withPayPalRequest } = require('../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -42,17 +43,10 @@ function answering(transactions, calls = []) {
 }
 
 /** Ask about `saleId` with PayPal answering through `request`, the library's own transport put back after */
-async function isFirstCharge(saleId, request) {
-  const realRequest = PayPal.request;
+function isFirstCharge(saleId, request) {
   const { ctx } = ownContext(ownOmega());
 
-  PayPal.request = request;
-
-  try {
-    return await PayPal.isFirstCharge(SUBSCRIPTION, saleId, { ctx });
-  } finally {
-    PayPal.request = realRequest;
-  }
+  return withPayPalRequest(request, () => PayPal.isFirstCharge(SUBSCRIPTION, saleId, { ctx }));
 }
 
 describe('PayPal isFirstCharge()', () => {

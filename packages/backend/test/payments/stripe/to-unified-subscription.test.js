@@ -12,6 +12,7 @@ const FIXTURE_CANCELED = require('../../fixtures/stripe/subscription-canceled.js
 const FIXTURE_TRIALING = require('../../fixtures/stripe/subscription-trialing.json');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { assertUnresolvedProduct } = require('../../lib/_unresolved-product.js');
 
 // Mock config matching the @omega.js/backend template (new flat price structure)
 const MOCK_CONFIG = {
@@ -32,15 +33,36 @@ const MOCK_CONFIG = {
   },
 };
 
+// The real fixtures' Stripe products, sold here as plus's earlier products
+const FIXTURE_CONFIG = {
+  payment: {
+    products: MOCK_CONFIG.payment.products.map((product) => {
+      return product.id === 'plus'
+        ? { ...product, stripe: { ...product.stripe, legacyProductIds: [FIXTURE_ACTIVE, FIXTURE_CANCELED, FIXTURE_TRIALING].map((fixture) => fixture.items.data[0].price.product) } }
+        : product;
+    }),
+  },
+};
+
+/**
+ * A subscription the config sells, transformed: a case about anything but the
+ * product gets plus's item unless it brings its own, since one naming no
+ * product is refused (the refusal cases call the library directly)
+ */
 function toUnifiedSubscription(rawSubscription, options) {
-  return Stripe.toUnifiedSubscription(rawSubscription, { config: MOCK_CONFIG, ...options });
+  return Stripe.toUnifiedSubscription({ ...item(), ...rawSubscription }, { config: MOCK_CONFIG, ...options });
+}
+
+/** A real fixture, transformed against the config that sells its product */
+function toUnifiedFixture(fixture) {
+  return Stripe.toUnifiedSubscription(fixture, { config: FIXTURE_CONFIG });
 }
 
 /**
  * The subscription's `items`, holding one item: in the stated API version the item is
  * where a subscription's period and price live, and the subscription names neither
  */
-function item({ product, interval, start, end } = {}) {
+function item({ product = 'prod_plus', interval, start, end } = {}) {
   return {
     items: {
       object: 'list',
@@ -118,20 +140,32 @@ describe('Stripe toUnifiedSubscription() transformation', () => {
     assert.strictEqual(result.product.name, 'Pro', 'Legacy product ID → Pro name');
   });
 
-  test('product-falls-back-to-basic-on-unknown-product', async () => {
-    const result = toUnifiedSubscription(item({ product: 'prod_nonexistent' }));
-    assert.strictEqual(result.product.id, 'basic', 'Unknown product → basic');
-    assert.strictEqual(result.product.name, 'Basic', 'Unknown product → Basic name');
+  test('an-unmatched-product-is-refused-never-made-basic', async () => {
+    assertUnresolvedProduct(() => {
+      return Stripe.toUnifiedSubscription({ id: 'sub_unmatched', status: 'active', ...item({ product: 'prod_nonexistent' }) }, { config: MOCK_CONFIG });
+    }, { resourceId: 'sub_unmatched', named: 'prod_nonexistent' });
   });
 
-  test('product-falls-back-to-basic-on-missing-item', async () => {
-    const result = toUnifiedSubscription({});
-    assert.strictEqual(result.product.id, 'basic', 'No item → basic');
+  test('a-subscription-naming-no-product-is-refused', async () => {
+    assertUnresolvedProduct(() => {
+      return Stripe.toUnifiedSubscription({ id: 'sub_no_product', status: 'active', ...item({ product: null }) }, { config: MOCK_CONFIG });
+    }, { resourceId: 'sub_no_product', named: 'no product' });
+
+    assertUnresolvedProduct(() => {
+      return Stripe.toUnifiedSubscription({ id: 'sub_no_item', status: 'active' }, { config: MOCK_CONFIG });
+    }, { resourceId: 'sub_no_item', named: 'no product' });
   });
 
-  test('product-falls-back-to-basic-without-config', async () => {
-    const result = Stripe.toUnifiedSubscription(item({ product: 'prod_plus' }), {});
-    assert.strictEqual(result.product.id, 'basic', 'No config → basic');
+  test('a-test-sentinel-for-an-unsold-id-is-refused', async () => {
+    assertUnresolvedProduct(() => {
+      return Stripe.toUnifiedSubscription({ id: 'sub_stale_test', status: 'trialing', ...item({ product: '_test_retired-plan' }) }, { config: MOCK_CONFIG });
+    }, { resourceId: 'sub_stale_test', named: '_test_retired-plan' });
+  });
+
+  test('a-config-with-no-products-refuses-the-subscription', async () => {
+    assertUnresolvedProduct(() => {
+      return Stripe.toUnifiedSubscription({ id: 'sub_no_catalog', status: 'active', ...item({ product: 'prod_plus' }) }, { config: { payment: {} } });
+    }, { resourceId: 'sub_no_catalog', named: 'prod_plus' });
   });
 
   // ─── Frequency resolution ───
@@ -307,7 +341,7 @@ describe('Stripe toUnifiedSubscription() transformation', () => {
   test('empty-subscription-gets-safe-defaults', async () => {
     const result = toUnifiedSubscription({});
 
-    assert.strictEqual(result.product.id, 'basic', 'Empty → basic product');
+    assert.strictEqual(result.product.id, 'plus', 'A subscription naming only its product → that product');
     assert.strictEqual(result.status, 'cancelled', 'Empty → cancelled (no status field)');
     assert.strictEqual(result.trial.claimed, false, 'Empty → trial not claimed');
     assert.strictEqual(result.cancellation.pending, false, 'Empty → not pending');
@@ -319,33 +353,33 @@ describe('Stripe toUnifiedSubscription() transformation', () => {
 
   // ─── Real Stripe fixtures (via `stripe trigger`) ───
   test('fixture-active-status', async () => {
-    const result = toUnifiedSubscription(FIXTURE_ACTIVE);
+    const result = toUnifiedFixture(FIXTURE_ACTIVE);
     assert.strictEqual(result.status, 'active', 'Real active fixture → active');
     assert.strictEqual(result.payment.provider, 'stripe', 'Provider is stripe');
     assert.strictEqual(result.payment.resourceId, FIXTURE_ACTIVE.id, 'resourceId matches fixture ID');
   });
 
   test('fixture-active-frequency', async () => {
-    const result = toUnifiedSubscription(FIXTURE_ACTIVE);
+    const result = toUnifiedFixture(FIXTURE_ACTIVE);
     assert.strictEqual(result.payment.frequency, 'monthly', 'Real active fixture → monthly');
   });
 
   test('fixture-active-dates', async () => {
-    const result = toUnifiedSubscription(FIXTURE_ACTIVE);
+    const result = toUnifiedFixture(FIXTURE_ACTIVE);
     assert.ok(result.expires.timestampUNIX > 0, 'Should have real expiration');
     assert.ok(result.payment.startDate.timestampUNIX > 0, 'Should have real start date');
     assert.strictEqual(result.trial.claimed, false, 'No trial on active fixture');
     assert.strictEqual(result.cancellation.pending, false, 'No cancellation on active fixture');
   });
 
-  test('fixture-active-product-falls-back', async () => {
-    // Fixture product IDs won't match our mock config, so it should fall back to basic
-    const result = toUnifiedSubscription(FIXTURE_ACTIVE);
-    assert.strictEqual(result.product.id, 'basic', 'Unknown product → basic fallback');
+  test('fixture-active-with-a-product-the-config-lacks-is-refused', async () => {
+    assertUnresolvedProduct(() => {
+      return Stripe.toUnifiedSubscription(FIXTURE_ACTIVE, { config: MOCK_CONFIG });
+    }, { resourceId: FIXTURE_ACTIVE.id, named: FIXTURE_ACTIVE.items.data[0].price.product });
   });
 
   test('fixture-canceled-status', async () => {
-    const result = toUnifiedSubscription(FIXTURE_CANCELED);
+    const result = toUnifiedFixture(FIXTURE_CANCELED);
     assert.strictEqual(result.status, 'cancelled', 'Real canceled fixture → cancelled');
     assert.strictEqual(result.cancellation.pending, false, 'Not pending: already cancelled');
     assert.ok(result.cancellation.date.timestampUNIX > 0, 'Should have cancellation date');
@@ -354,12 +388,12 @@ describe('Stripe toUnifiedSubscription() transformation', () => {
   test('fixture-canceled-has-ended-at', async () => {
     assert.ok(FIXTURE_CANCELED.ended_at, 'Canceled fixture should have ended_at');
     assert.ok(FIXTURE_CANCELED.canceled_at, 'Canceled fixture should have canceled_at');
-    const result = toUnifiedSubscription(FIXTURE_CANCELED);
+    const result = toUnifiedFixture(FIXTURE_CANCELED);
     assert.strictEqual(result.payment.resourceId, FIXTURE_CANCELED.id, 'resourceId matches');
   });
 
   test('fixture-trialing-status', async () => {
-    const result = toUnifiedSubscription(FIXTURE_TRIALING);
+    const result = toUnifiedFixture(FIXTURE_TRIALING);
     assert.strictEqual(result.status, 'active', 'Real trialing fixture → active');
     assert.strictEqual(result.trial.claimed, true, 'Trialing fixture → trial claimed');
     assert.ok(result.trial.expires.timestampUNIX > 0, 'Trial expiration should be set');
@@ -368,7 +402,7 @@ describe('Stripe toUnifiedSubscription() transformation', () => {
   test('fixture-trialing-dates', async () => {
     assert.ok(FIXTURE_TRIALING.trial_start, 'Trialing fixture should have trial_start');
     assert.ok(FIXTURE_TRIALING.trial_end, 'Trialing fixture should have trial_end');
-    const result = toUnifiedSubscription(FIXTURE_TRIALING);
+    const result = toUnifiedFixture(FIXTURE_TRIALING);
     assert.strictEqual(result.cancellation.pending, false, 'No cancellation on trialing fixture');
     assert.strictEqual(result.payment.frequency, 'monthly', 'Trialing fixture → monthly');
   });
@@ -378,7 +412,7 @@ describe('Stripe toUnifiedSubscription() transformation', () => {
     const names = ['active', 'canceled', 'trialing'];
 
     for (let i = 0; i < fixtures.length; i++) {
-      const result = toUnifiedSubscription(fixtures[i]);
+      const result = toUnifiedFixture(fixtures[i]);
       const label = names[i];
 
       assert.ok(result.product, `${label}: should have product`);

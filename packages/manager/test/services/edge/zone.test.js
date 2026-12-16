@@ -861,7 +861,7 @@ describe('edge', () => {
     assert.ok(api.call('POST', '/accounts/acct-1/email/routing/addresses'));
   });
 
-  // ─── Speed + workers ─────────────────────────────────────────────────────────
+  // ─── Speed ───────────────────────────────────────────────────────────────────
   test('speed-scheduled-tests: inactive zone (nameservers pending) is skipped, not failed', async () => {
     const ensureSpeed = require('../../../src/services/edge/ensure/speed-scheduled-tests.js');
     const api = fakeApi({
@@ -874,16 +874,6 @@ describe('edge', () => {
 
     const result = await ensureSpeed(handlerContext(brandConfig(), api));
     assert.strictEqual(result.status, 'skipped');
-  });
-
-  test('workers: no workers configured → no API traffic', async () => {
-    const ensureWorkers = require('../../../src/services/edge/ensure/workers.js');
-    const api = fakeApi();
-
-    const result = await ensureWorkers(handlerContext(brandConfig(), api));
-
-    assert.strictEqual(result, undefined);
-    assert.strictEqual(api.calls.length, 0);
   });
 
   test('zone: pending zone with a manual registrar opens its nameserver page and polls until active', async (t) => {

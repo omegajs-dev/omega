@@ -22,6 +22,28 @@ export function boot(campaigns = []) {
   renderer.render();
 }
 
+/** Resolve once the editor modal fires this Bootstrap event. */
+const editorEvent = (name) => new Promise((resolve) => {
+  document.getElementById('campaign-editor-modal').addEventListener(name, resolve, { once: true });
+});
+
+/**
+ * Open the editor on a stored campaign, as a click on its pill does, and wait until it is shown.
+ * @param {string} id - the campaign's id
+ */
+export async function openCampaign(id) {
+  const shown = editorEvent('shown.bs.modal');
+  events.openEditModal(id);
+  await shown;
+}
+
+/** Close the editor with its close button, as an admin does, and wait until it is hidden. */
+export async function closeEditor() {
+  const hidden = editorEvent('hidden.bs.modal');
+  document.querySelector('#campaign-editor-modal [data-bs-dismiss="modal"]').click();
+  await hidden;
+}
+
 /**
  * Open the editor on a new campaign, fill it, tick one provider box and save.
  * @param {Object<string, string>} filled - field name to what is typed in it

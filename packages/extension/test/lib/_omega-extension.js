@@ -8,8 +8,8 @@ const path = require('node:path');
 const { ownEnv, callPage, evaluateInWorker } = require('@omega.js/extension/test');
 const { closeChrome } = require('../../dist/vendor/devkit/test/browser.js');
 const { inProject } = require('../../dist/test/utils/package-project.js');
-const { loadPuppeteer } = require('../../dist/test/runners/helpers.js');
-const { launchBuilt, OFFLINE_ARGS } = require('../../dist/test/runners/boot-app.js');
+const { loadPuppeteer, OFFLINE_ARGS } = require('../../dist/test/runners/helpers.js');
+const { launchBuilt } = require('../../dist/test/runners/boot-app.js');
 const { attachLiveWorker, SW_LIVE_TIMEOUT_MS } = require('../../dist/test/runners/service-worker.js');
 const { extensionTarget } = require('./_extension-target.js');
 
