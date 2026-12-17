@@ -184,6 +184,30 @@ describe('translate-packaged-defaults', () => {
     assert.ok(copy.includes('hreflang="es"'));
   });
 
+  test('a framework redirect stub\'s copy keeps noindex and its one canonical, the stub\'s destination', async () => {
+    const { root, dist, packaged } = stage();
+    const destination = 'https://mini.co/dashboard/account';
+    fs.mkdirSync(path.join(dist, 'account'), { recursive: true });
+    fs.writeFileSync(path.join(dist, 'account', 'index.html'), `<!doctype html><html lang="en" dir="ltr"><head>
+<title>Your account</title>
+<meta name="robots" content="noindex"/>
+<link rel="canonical" href="${destination}"/>
+</head><body><p>Taking you to your account</p>
+<div id="redirect-config" style="display: none;" data-url="/dashboard/account" data-querystring="" data-site-url="https://mini.co" data-environment="production"></div>
+</body></html>`);
+    packageStrings(packaged, 'es', 'account', { 'Your account': 'Tu cuenta', 'Taking you to your account': 'Te llevamos a tu cuenta' });
+
+    await translateSite({ root, outDir: dist, config: CONFIG, packagedRoot: packaged, cachedOnly: true, send: refuse });
+
+    const copy = fs.readFileSync(path.join(dist, 'es', 'account', 'index.html'), 'utf8');
+    const robots = [...copy.matchAll(/<meta name="robots" content="([^"]*)"/g)].map((m) => m[1]);
+    const canonicals = [...copy.matchAll(/<link\b[^>]*\brel="canonical"[^>]*>/g)].map(([tag]) => tag.match(/href="([^"]*)"/)[1]);
+
+    assert.ok(copy.includes('Te llevamos a tu cuenta'), 'the stub got its packaged copy');
+    assert.deepStrictEqual(robots, ['noindex'], 'the copy keeps the stub\'s noindex');
+    assert.deepStrictEqual(canonicals, [destination], 'and its one canonical names where the stub forwards');
+  });
+
   test('strings the package does not carry stay in the source language and are counted', async () => {
     const { root, dist, packaged } = stage();
     packageStrings(packaged, 'es', 'signin', { 'Email address': 'Correo electrónico' });

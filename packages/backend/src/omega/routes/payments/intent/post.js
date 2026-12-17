@@ -7,10 +7,8 @@ import { instanceEnv } from '../../../libraries/env.js';
 import discountCodes from '../../../libraries/payment/discount-codes.js';
 import registry from '../../../libraries/payment/providers/index.js';
 import { hasAuthUser } from '../../../libraries/auth-user.js';
-import cartConfig from '../../../libraries/abandoned-cart-config.js';
+import { COLLECTION as CART_COLLECTION } from '@omega.js/client/modules/abandoned-cart.js';
 import { buildConfirmationUrl } from './confirmation-url.js';
-
-const CART_COLLECTION = cartConfig.COLLECTION;
 
 /**
  * POST /payments/intent
@@ -67,7 +65,7 @@ export default async ({ ctx, omega, user, data }) => {
     return ctx.respond(`Product '${productId}' not found`, { code: 400 });
   }
 
-  const productType = product.type || 'subscription';
+  const productType = product.type;
 
   ctx.log(`Product resolved: id=${product.id}, name=${product.name}, type=${productType}, trialDays=${product.trial?.days || 'none'}`);
 

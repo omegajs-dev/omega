@@ -373,8 +373,8 @@ describe('sections', () => {
         gamma: { name: 'Gamma' },
       },
       payment: { products: [
-        { id: 'starter', name: 'Starter', prices: { monthly: 9, annually: 90 }, features: { alpha: 100, beta: true } },
-        { id: 'growth', name: 'Growth', prices: { monthly: 29, annually: 290 }, features: { alpha: -1, beta: true, gamma: true } },
+        { id: 'starter', name: 'Starter', type: 'subscription', prices: { monthly: 9, annually: 90 }, features: { alpha: 100, beta: true } },
+        { id: 'growth', name: 'Growth', type: 'subscription', prices: { monthly: 29, annually: 290 }, features: { alpha: -1, beta: true, gamma: true } },
         { id: 'kit', name: 'Launch Kit', type: 'one-time', prices: { once: 49 }, features: { alpha: 100 } },
       ] },
     });

@@ -19,6 +19,7 @@ const {
   recurringNewsletter,
 } = require('../../lib/_campaign-harness.js');
 const { ownFirestore } = require('../../lib/_own-firestore.js');
+const { stamp } = require('../../lib/_webhook-harness.js');
 
 applyEnv(PROVIDER_KEYS);
 
@@ -28,7 +29,6 @@ const NEWSLETTER_SETTINGS = recurringNewsletter().doc.settings;
 /** A due one-off newsletter campaign, the recurring newsletter's settings plus `extra`. */
 function newsletterCampaign(extra = {}) {
   const now = Math.round(Date.now() / 1000);
-  const stamp = { timestamp: new Date(now * 1000).toISOString(), timestampUNIX: now };
 
   return {
     status: 'pending',
@@ -36,7 +36,7 @@ function newsletterCampaign(extra = {}) {
     generator: 'newsletter',
     sendAt: now - 600,
     settings: { ...NEWSLETTER_SETTINGS, ...extra },
-    metadata: { created: stamp, updated: stamp },
+    metadata: { created: stamp(now), updated: stamp(now) },
   };
 }
 

@@ -39,13 +39,13 @@ async function resolvePixelAccount(context, spec) {
       return only.id;
     }
 
-    console.log(`      ${chalk.green('✓')} ${spec.label} ${spec.accountLabel}: ${chalk.cyan(display)} ${chalk.dim(`— the only one ${spec.envVar} can see`)}`);
+    console.log(`      ${chalk.green('✓')} ${spec.label} ${spec.accountLabel}: ${chalk.cyan(display)} ${chalk.dim(`(the only one ${spec.envVar} can see)`)}`);
     landValue(context, path, only.id);
     return only.id;
   }
 
   if (!canPrompt(options)) {
-    console.log(`      ${chalk.yellow('⚠')} ${accounts.length} ${spec.accountLabel}s visible — set ${chalk.cyan(path)} in omega.json5 (or rerun interactively to pick):`);
+    console.log(`      ${chalk.yellow('⚠')} ${accounts.length} ${spec.accountLabel}s visible: set ${chalk.cyan(path)} in omega.json5 (or rerun interactively to pick):`);
     for (const account of accounts) {
       console.log(`        ${chalk.dim('·')} ${account.name} ${chalk.dim(`(${account.id})`)}`);
     }
@@ -62,7 +62,7 @@ async function resolvePixelAccount(context, spec) {
     choices: () => accounts,
     getName: (account) => `${account.name} (${account.id})`,
     getValue: (account) => account.id,
-    optOut: { label: `No ${spec.label} — don't ask again` },
+    optOut: { label: `No ${spec.label}, don't ask again` },
     disablePath: `analytics.providers.${spec.key}`,
   });
 }

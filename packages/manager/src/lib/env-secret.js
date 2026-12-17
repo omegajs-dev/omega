@@ -7,7 +7,8 @@
  *
  * mintGeneratedKey is the ONE mint for the env schema's `generated:` keys: the
  * workspace env-keys op and the setup contract (lib/service-input.js) both call
- * it, so a brand cannot tell which one got there first.
+ * it, so a brand cannot tell which one got there first. requireGeneratedKey is
+ * the ONE check an operation reads such a key through.
  */
 const { join } = require('node:path');
 const chalk = require('chalk').default;
@@ -53,7 +54,7 @@ function mintGeneratedKey(brandRoot, name, options = {}) {
   if (!generate) {
     // Programmer error: only the env schema says what OMEGA can mint, so a
     // name that is not in that set has no generator and never will
-    throw new Error(`${name} is not a generated env key — nothing can mint it`);
+    throw new Error(`${name} is not a generated env key: nothing can mint it`);
   }
 
   const value = generate();
@@ -64,4 +65,22 @@ function mintGeneratedKey(brandRoot, name, options = {}) {
   return value;
 }
 
-module.exports = { writeEnvValue, mintGeneratedKey };
+/**
+ * Read a generated key an operation needs. Its service's setup mints the key
+ * through the shared contract before any operation runs, so an absent key here
+ * is broken wiring and fails the run, naming the service whose setup missed it.
+ * @param {object} env - The run's environment
+ * @param {string} name - An env-schema `generated:` key, e.g. 'OMEGA_WEBHOOK_KEY'
+ * @param {string} service - The service whose setup mints it, e.g. 'payment'
+ * @returns {string} The key's value
+ * @throws {Error} When the key is absent
+ */
+function requireGeneratedKey(env, name, service) {
+  if (!env[name]) {
+    throw new Error(`${name} absent after the ${service} setup ran: its REQUIRES entry or its requestServiceInput call is missing`);
+  }
+
+  return env[name];
+}
+
+module.exports = { writeEnvValue, mintGeneratedKey, requireGeneratedKey };

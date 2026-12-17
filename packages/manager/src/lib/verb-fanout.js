@@ -53,7 +53,7 @@ async function runVerbFanout(verb, options = {}, deps = {}) {
   const { selected } = selectTargets({ targets, target: options[PICKER_FLAG] });
 
   if (selected.length === 0) {
-    console.error(chalk.red(`✗ This brand has no targets under targets/ — nothing ${verb === 'clean' ? 'cleaned' : 'built'}.`));
+    console.error(chalk.red(`✗ This brand has no targets under targets/: nothing ${verb === 'clean' ? 'cleaned' : 'built'}.`));
     return 1;
   }
 
@@ -89,14 +89,14 @@ async function walkTargets({ verb, selected, forwarded, dryRun = false, run = ru
     // broken — the skip NAMES the target and the verb, because a verb that
     // quietly did nothing is indistinguishable from one that worked
     if (resolved.kind === 'skip') {
-      console.log(chalk.dim(`\n⊘ ${label}: ${resolved.detail} — skipped`));
+      console.log(chalk.dim(`\n⊘ ${label}: ${resolved.detail}, skipped`));
       continue;
     }
 
     // Under --dry-run the run IS the plan line — nothing executes on either
     // lane, and a target that would have been skipped still says so above
     if (resolved.kind === 'plan') {
-      console.log(chalk.dim(`\n⊘ ${label}: dry run — ${resolved.detail}`));
+      console.log(chalk.dim(`\n⊘ ${label}: dry run: ${resolved.detail}`));
       continue;
     }
 
@@ -106,7 +106,7 @@ async function walkTargets({ verb, selected, forwarded, dryRun = false, run = ru
       continue;
     }
 
-    console.log(chalk.cyan(`${`\n─── ${label} ${chalk.dim(`(${resolved.framework || 'custom'})`)} — ${resolved.label}`.trimEnd()} ───`));
+    console.log(chalk.cyan(`${`\n─── ${label} ${chalk.dim(`(${resolved.framework || 'custom'})`)}: ${resolved.label}`.trimEnd()} ───`));
     const result = await run(resolved.command, resolved.args, entry.path, undefined, { env });
     if (result.stopped) return result.code;
 
@@ -117,7 +117,7 @@ async function walkTargets({ verb, selected, forwarded, dryRun = false, run = ru
   for (const entry of summary) {
     console.log(entry.ok
       ? `  ${chalk.green('✓')} ${entry.name}`
-      : `  ${chalk.red('✗')} ${entry.name} ${chalk.dim(`— ${entry.detail}`)}`);
+      : `  ${chalk.red('✗')} ${entry.name} ${chalk.dim(`(${entry.detail})`)}`);
   }
 
   if (summary.some((entry) => !entry.ok)) {

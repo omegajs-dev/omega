@@ -3,15 +3,19 @@
  * instance (_own-omega.js), run in this process over a Firestore and Auth of the run's own
  * on the emulator (_own-firestore.js), so a case starts from an exact prior state and the
  * deployed trigger never answers the same event first. Beside it, the one home of the
- * provider stand-ins (Stripe, PayPal) and of the documents the payments suites seed.
+ * provider stand-ins (Stripe, PayPal, Chargebee, Coinbase) and of the documents the
+ * payments suites seed.
  * `_`-prefixed: a helper, never a suite.
  */
 const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const onWrite = loadHandler(require.resolve('../../dist/omega/events/firestore/payments-webhooks/on-write.js'));
 const Stripe = require('../../dist/omega/libraries/payment/providers/stripe.js');
 const PayPal = require('../../dist/omega/libraries/payment/providers/paypal.js');
+const Chargebee = require('../../dist/omega/libraries/payment/providers/chargebee.js');
+const Coinbase = require('../../dist/omega/libraries/payment/providers/coinbase.js');
 const TestLib = require('../../dist/omega/libraries/payment/providers/test.js');
 const stripeWebhook = require('../../dist/omega/routes/payments/webhook/providers/stripe.js');
+const { stamp } = require('../../dist/omega/libraries/stamp.js');
 const { ownFirestore } = require('./_own-firestore.js');
 const { ownOmega, ownContext } = require('./_own-omega.js');
 const { failWrites } = require('./_firestore-faults.js');
@@ -52,7 +56,10 @@ const GONE = {
   invoice: ['payment_intent', 'charge', 'subscription'],
 };
 
-/** Stripe's own error shapes, as the SDK throws them */
+/**
+ * Stripe's own error shapes, as the SDK throws them: `missing` (resource_missing),
+ * `invalid`, or any other kind a StripeConnectionError
+ */
 function stripeError(kind, message) {
   const error = new Error(message);
 
@@ -185,60 +192,90 @@ function stripeAccount({ subscriptions = [], invoices = [], charges = [], paymen
   return Object.assign(sdk, { calls, called: (method) => calls.filter((call) => call.method === method) });
 }
 
+// The Chargebee site a stand-in answers for, so no case needs the brand's credentials
+const CHARGEBEE_TEST_SITE = { apiKey: '_test', site: '_test', baseUrl: 'https://_test.chargebee.com/api/v2' };
+
+// Each client's own 404: PayPal's names its status in the message only
+const MISSES = {
+  paypal: { name: 'PayPal API' },
+  chargebee: { name: 'Chargebee API', statusCode: 404 },
+  coinbase: { name: 'Coinbase Commerce API', statusCode: 404 },
+};
+
+/**
+ * Run fn with each of `swaps` (name to stand-in) put on the provider library `lib`, its
+ * own put back after: the library is one module every suite in the process shares
+ */
+async function withSwapped(lib, swaps, fn) {
+  const real = Object.fromEntries(Object.keys(swaps).map((name) => [name, lib[name]]));
+
+  Object.assign(lib, swaps);
+
+  try {
+    return await fn();
+  } finally {
+    Object.assign(lib, real);
+  }
+}
+
 /**
  * Run fn with the Stripe library's client replaced by `sdk` (a stripeAccount(), or a
  * stand-in of the few calls a case makes), its own client put back after
  */
-async function withStripe(sdk, fn) {
-  const realInit = Stripe.init;
+function withStripe(sdk, fn) {
+  return withSwapped(Stripe, { init: () => sdk }, fn);
+}
 
-  Stripe.init = () => sdk;
-
-  try {
-    return await fn();
-  } finally {
-    Stripe.init = realInit;
-  }
+/** Run fn with the PayPal library's HTTP call replaced by `request`, its own put back after */
+function withPayPalRequest(request, fn) {
+  return withSwapped(PayPal, { request }, fn);
 }
 
 /**
- * Run fn with the PayPal library's HTTP call replaced by `request`, its own put back after:
- * the library is one module every suite in the process shares
+ * Run fn with the Chargebee library's HTTP call replaced by `request` and its credentials
+ * by the test site, its own put back after
  */
-async function withPayPalRequest(request, fn) {
-  const realRequest = PayPal.request;
+function withChargebeeRequest(request, fn) {
+  return withSwapped(Chargebee, { request, init: () => ({ ...CHARGEBEE_TEST_SITE }) }, fn);
+}
 
-  PayPal.request = request;
-
-  try {
-    return await fn();
-  } finally {
-    PayPal.request = realRequest;
-  }
+/** Run fn with the Coinbase library's HTTP call replaced by `request`, its own put back after */
+function withCoinbaseRequest(request, fn) {
+  return withSwapped(Coinbase, { request }, fn);
 }
 
 /**
- * A PayPal stand-in that records every endpoint asked for in `calls` and answers from
- * `responses` (a body, copied, or a function called); any other endpoint throws the
- * 404 PayPal's client throws, its status in the message only
+ * A provider stand-in that records each call in `calls` as `{ endpoint, options }` and
+ * answers by exact endpoint from `responses` (a body, copied, or a function called); any
+ * other endpoint throws the 404 that `provider`'s client throws (MISSES)
  */
-function requestReturning(responses, calls) {
-  return async (endpoint) => {
-    calls.push(endpoint);
+function requestReturning(responses, calls, { provider = 'paypal' } = {}) {
+  const miss = MISSES[provider];
+
+  if (!miss) {
+    throw new Error(`requestReturning: no 404 is known for provider "${provider}"`);
+  }
+
+  return async (endpoint, options) => {
+    calls.push({ endpoint, options });
 
     const response = responses[endpoint];
 
     if (!response) {
-      throw new Error(`PayPal API 404: no stand-in response for ${endpoint}`);
+      const error = new Error(`${miss.name} 404: no stand-in response for ${endpoint}`);
+
+      if (miss.statusCode) error.statusCode = miss.statusCode;
+
+      throw error;
     }
 
     return typeof response === 'function' ? response() : structuredClone(response);
   };
 }
 
-/** A `$timestamp` pair from a UNIX second */
-function stamp(unix) {
-  return { timestamp: new Date(unix * 1000).toISOString(), timestampUNIX: unix };
+/** PayPal's plan-list endpoint for catalog product `productId`, as the client asks for it */
+function paypalPlanList(productId) {
+  return `/v1/billing/plans?product_id=${productId}&page_size=20&total_required=true`;
 }
 
 /**
@@ -456,9 +493,13 @@ module.exports = {
   CONFIG,
   subscriptionPayload,
   stripeAccount,
+  stripeError,
   withStripe,
   withPayPalRequest,
+  withChargebeeRequest,
+  withCoinbaseRequest,
   requestReturning,
+  paypalPlanList,
   stamp,
   paidSubscription,
   subscriberDocs,

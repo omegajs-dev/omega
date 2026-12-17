@@ -181,9 +181,9 @@ module.exports = async (options = {}) => {
     all: options.all,
   });
 
-  console.log(chalk.bold(`🚀 omega dev — booting ${picked.join(' + ')} ${chalk.dim(`(${brandRoot})`)}`));
+  console.log(chalk.bold(`🚀 omega dev: booting ${picked.join(' + ')} ${chalk.dim(`(${brandRoot})`)}`));
   if (!options[PICKER_FLAG] && !options.all) {
-    console.log(chalk.dim('   default set is web + backend — `--target=`, `--all` pick it'));
+    console.log(chalk.dim('   default set is web + backend (`--target=`, `--all` pick it)'));
   }
 
   // Dist freshness is checked ONCE, for every lane, before any leg spawns. Each
@@ -199,17 +199,17 @@ module.exports = async (options = {}) => {
   }
   const sweep = await freshnessSweep({ hosts, env });
   if (sweep.healed.length > 0) {
-    console.log(chalk.dim(`   ✔ rebuilt ${sweep.healed.join(', ')} before booting — the legs start on a complete dist`));
+    console.log(chalk.dim(`   ✔ rebuilt ${sweep.healed.join(', ')} before booting, so the legs start on a complete dist`));
   }
   if (sweep.staleLinked.length > 0) {
     // The monorepo watch owns those dists: the sweep printed what is
     // unbuilt and what to start; nothing boots on top of it.
-    throw new Error(`omega dev: ${sweep.staleLinked.map((entry) => entry.packageName).join(', ')} — see above; nothing booted`);
+    throw new Error(`omega dev: ${sweep.staleLinked.map((entry) => entry.packageName).join(', ')}: see above; nothing booted`);
   }
   if (sweep.healFailed.length > 0) {
     // The watch is down and the sweep's own rebuild broke: the sweep
     // printed the prepare to run by hand; no leg boots on a dist nobody built.
-    throw new Error(`omega dev: ${sweep.healFailed.map((entry) => entry.packageName).join(', ')} — see above; nothing booted`);
+    throw new Error(`omega dev: ${sweep.healFailed.map((entry) => entry.packageName).join(', ')}: see above; nothing booted`);
   }
 
   // A brand-level edit reaches the targets through this walk alone: the boot lane
@@ -229,11 +229,11 @@ module.exports = async (options = {}) => {
     }
   }
   if (report.hasErrors) {
-    throw new Error('omega dev: the manage cycle reported errors — fix them (see the run summary above), then boot again');
+    throw new Error('omega dev: the manage cycle reported errors: fix them (see the run summary above), then boot again');
   }
 
   if (!options.full) {
-    console.log(chalk.dim('   ⚑ boot ran the local lane only — `npm run manage` runs the full setup (or `omega dev --full`)'));
+    console.log(chalk.dim('   ⚑ boot ran the local lane only; `npm run manage` runs the full setup (or `omega dev --full`)'));
   }
 
   // A linked brand has no src→dist rebuild without the monorepo's watch, so this
@@ -258,7 +258,7 @@ module.exports = async (options = {}) => {
       console.log(chalk.dim(`   monorepo watch: ${watch.alreadyRunning ? 'nothing in flight' : 'initial prepare done'}`));
     }
   } else {
-    console.log(chalk.dim('   ⚑ frameworks come from the registry — no monorepo watch to run (a linked brand starts one here)'));
+    console.log(chalk.dim('   ⚑ frameworks come from the registry, so there is no monorepo watch to run (a linked brand starts one here)'));
   }
 
   // The local certificate's root, resolved ONCE for every leg: a leg

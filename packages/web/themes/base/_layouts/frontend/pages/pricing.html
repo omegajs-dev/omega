@@ -226,8 +226,8 @@ the masthead cluster on its first_paint switch. Later bands keep the reveal lane
                 {% else %}
                   <div class="omega-price-card__price">
                     <span class="omega-price-card__currency">$</span>
-                    <span class="omega-price-card__amount amount" data-monthly="{{ plan.prices.monthly }}" data-annually="{{ plan.prices.annuallyPerMonth }}">{{ plan.prices.atRest }}</span>
-                    <span class="omega-price-card__per">/month</span>
+                    <span class="omega-price-card__amount amount" data-monthly="{{ plan.shown.monthly.amount }}" data-annually="{{ plan.shown.annually.amount }}">{{ plan.prices.atRest }}</span>
+                    <span class="omega-price-card__per">/{{ plan.per }}</span>
                   </div>
                 {% endif %}
 
@@ -236,18 +236,17 @@ the masthead cluster on its first_paint switch. Later bands keep the reveal lane
                   {% if plan.free %}
                     <span>No credit card required</span>
                   {% else %}
-                    {% if plan.billedAtRest == 'annually' %}
-                      {% capture _initial_billing %}Billed ${{ plan.prices.annually | omega_commaify }} annually{% endcapture %}
-                    {% else %}
-                      {% capture _initial_billing %}Billed ${{ plan.prices.monthly | omega_commaify }} monthly{% endcapture %}
-                    {% endif %}
-                    <span class="billing-info" data-monthly="Billed ${{ plan.prices.monthly | omega_commaify }} monthly" data-annually="Billed ${{ plan.prices.annually | omega_commaify }} annually">
-                      {{ _initial_billing }}
+                    {% comment %} Each toggle side bills the cadence plan.shown picked for it;
+                    the side the page checks at load is the one at rest. {% endcomment %}
+                    {% capture _billed_monthly %}Billed ${{ plan.shown.monthly.billed | omega_commaify }} {{ plan.shown.monthly.cadence }}{% endcapture %}
+                    {% capture _billed_annually %}Billed ${{ plan.shown.annually.billed | omega_commaify }} {{ plan.shown.annually.cadence }}{% endcapture %}
+                    <span class="billing-info" data-monthly="{{ _billed_monthly }}" data-annually="{{ _billed_annually }}">
+                      {% if _default_annual %}{{ _billed_annually }}{% else %}{{ _billed_monthly }}{% endif %}
                     </span>
                     {% if resolved.pricing.price_per_unit.enabled %}
                       {% include core/pricing/price-per-unit.html plan=plan %}
                       {% if monthly_price_per_unit %}
-                        · <span class="price-per-unit" data-monthly="${{ monthly_price_per_unit }}" data-annually="${{ annual_price_per_unit }}">${{ annual_price_per_unit }}</span> per {{ resolved.pricing.price_per_unit.label }}
+                        · <span class="price-per-unit" data-monthly="${{ monthly_price_per_unit }}" data-annually="${{ annual_price_per_unit }}">${% if _default_annual %}{{ annual_price_per_unit }}{% else %}{{ monthly_price_per_unit }}{% endif %}</span> per {{ resolved.pricing.price_per_unit.label }}
                       {% endif %}
                     {% endif %}
                   {% endif %}
@@ -295,7 +294,7 @@ the masthead cluster on its first_paint switch. Later bands keep the reveal lane
                     </a>
                   {% endiftruthy %}
                   {% iffalsy plan.url %}
-                    <button class="btn {{ _plan_btn }} fw-semibold omega-hover-nudge" data-plan-id="{{ plan.id }}" data-plan-type="subscription">
+                    <button class="btn {{ _plan_btn }} fw-semibold omega-hover-nudge" data-plan-id="{{ plan.id }}" data-plan-type="subscription" data-cadence-monthly="{{ plan.shown.monthly.cadence }}" data-cadence-annually="{{ plan.shown.annually.cadence }}">
                       {% if plan.trialDays > 0 %}
                         Get free trial
                       {% else %}

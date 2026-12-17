@@ -8,10 +8,7 @@ const { envReader, instanceEnv } = require('../../env.js');
 const instance = () => require('../../../index.js');
 const assertLicensedPayments = require('../license.js');
 const { LIVE_URL, SANDBOX_URL, sessionOf, keepToken, tryAuth } = require('../paypal-session.js');
-
-// Epoch zero timestamps (used as default/empty dates)
-const EPOCH_ZERO = powertools.timestamp(new Date(0), { output: 'string' });
-const EPOCH_ZERO_UNIX = powertools.timestamp(EPOCH_ZERO, { output: 'unix' });
+const { stamp } = require('../../stamp.js');
 
 // PayPal interval → unified frequency map
 const INTERVAL_TO_FREQUENCY = { YEAR: 'annually', MONTH: 'monthly', WEEK: 'weekly', DAY: 'daily' };
@@ -731,28 +728,23 @@ function resolveCancellation(raw) {
       };
     }
 
-    // Period has ended — fully cancelled
-    const cancelDate = raw.status_update_time
-      ? powertools.timestamp(new Date(raw.status_update_time), { output: 'string' })
-      : EPOCH_ZERO;
+    // Period has ended: fully cancelled, dated by the status change when PayPal names one
+    if (raw.status_update_time) {
+      const cancelDate = powertools.timestamp(new Date(raw.status_update_time), { output: 'string' });
 
-    return {
-      pending: false,
-      date: {
-        timestamp: cancelDate,
-        timestampUNIX: cancelDate !== EPOCH_ZERO
-          ? powertools.timestamp(cancelDate, { output: 'unix' })
-          : EPOCH_ZERO_UNIX,
-      },
-    };
+      return {
+        pending: false,
+        date: {
+          timestamp: cancelDate,
+          timestampUNIX: powertools.timestamp(cancelDate, { output: 'unix' }),
+        },
+      };
+    }
   }
 
   return {
     pending: false,
-    date: {
-      timestamp: EPOCH_ZERO,
-      timestampUNIX: EPOCH_ZERO_UNIX,
-    },
+    date: stamp(0),
   };
 }
 
@@ -768,7 +760,7 @@ function resolveTrial(raw) {
   if (!trialCycle) {
     return {
       claimed: false,
-      expires: { timestamp: EPOCH_ZERO, timestampUNIX: EPOCH_ZERO_UNIX },
+      expires: stamp(0),
     };
   }
 
@@ -779,7 +771,7 @@ function resolveTrial(raw) {
   if (!startTime) {
     return {
       claimed: true,
-      expires: { timestamp: EPOCH_ZERO, timestampUNIX: EPOCH_ZERO_UNIX },
+      expires: stamp(0),
     };
   }
 
@@ -884,10 +876,7 @@ function resolveExpires(raw) {
   const nextBilling = raw.billing_info?.next_billing_time;
 
   if (!nextBilling) {
-    return {
-      timestamp: EPOCH_ZERO,
-      timestampUNIX: EPOCH_ZERO_UNIX,
-    };
+    return stamp(0);
   }
 
   const expiresDate = powertools.timestamp(new Date(nextBilling), { output: 'string' });
@@ -905,10 +894,7 @@ function resolveStartDate(raw) {
   const startTime = raw.start_time || raw.create_time;
 
   if (!startTime) {
-    return {
-      timestamp: EPOCH_ZERO,
-      timestampUNIX: EPOCH_ZERO_UNIX,
-    };
+    return stamp(0);
   }
 
   const startDate = powertools.timestamp(new Date(startTime), { output: 'string' });

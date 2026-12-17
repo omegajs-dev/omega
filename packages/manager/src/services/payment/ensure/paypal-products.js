@@ -265,7 +265,7 @@ function remindSandboxBuyer(api) {
     return;
   }
 
-  console.log(`      ${chalk.yellow('⚠')} Sandbox — buying the QA fixture (proof-press) through guest checkout needs a sandbox BUYER account (no API mints one)`);
+  console.log(`      ${chalk.yellow('⚠')} Sandbox: buying the QA fixture (proof-press) through guest checkout needs a sandbox BUYER account (no API mints one)`);
   console.log(`      ${chalk.dim('→')} Sandbox → Accounts: ${chalk.cyan(SANDBOX_ACCOUNTS_URL)} ${chalk.dim(`· runbook: ${SANDBOX_QA_RUNBOOK}`)}`);
 }
 
@@ -345,7 +345,7 @@ module.exports = async function ensurePayPalProducts(context) {
     if (product.type === 'subscription') {
       await ensurePlans(api, paypalProduct.id, product, brandConfig, dryRun);
     } else {
-      console.log(`        ${chalk.dim('⊘ One-time — no plans needed (Orders API)')}`);
+      console.log(`        ${chalk.dim('⊘ One-time: no plans needed (Orders API)')}`);
     }
   }
 

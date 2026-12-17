@@ -11,7 +11,7 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test, ownEnv, applyEnv, changedEnvNames, captureConsole } = require('@omega.js/devkit/test');
-const { parseEnv } = require('node:util');
+const { parseEnv, stripVTControlCharacters } = require('node:util');
 
 const { generatedEnvKeys, STRIPE_API_VERSION } = require('@omega.js/config');
 const { OPERATIONS, DEFAULTS } = require('../../src/config.js');
@@ -44,6 +44,14 @@ const STRIPE_LEGACY_WEBHOOK_URL = `https://api.${DOMAIN}/omega/payments/webhook?
 const PAYPAL_LEGACY_WEBHOOK_URL = `https://api.${DOMAIN}/omega/payments/webhook?processor=paypal&key=${WEBHOOK_KEY}`;
 const CHARGEBEE_LEGACY_WEBHOOK_URL = `https://api.${DOMAIN}/omega/payments/webhook?processor=chargebee&brand=${BRAND_ID}&key=${WEBHOOK_KEY}`;
 const FOREIGN_WEBHOOK_URL = 'https://api.someone-else.test/omega/payments/webhook?provider=stripe&key=not-ours';
+
+/** A webhook URL as a printed line shows it: the key's value hidden. */
+const redacted = (url) => url.replace(`key=${WEBHOOK_KEY}`, 'key=***');
+
+/** Each printed line that reports a stale webhook deleted, from the words on. */
+const deletedLines = (lines) => lines.map(stripVTControlCharacters)
+  .filter((line) => line.includes('Deleted stale webhook'))
+  .map((line) => line.slice(line.indexOf('Deleted stale webhook')));
 
 // Mirrors of the handlers' event lists (pins the desired sets)
 const STRIPE_EVENTS = [
@@ -808,10 +816,7 @@ describe('payment', () => {
     assert.deepStrictEqual(stripe.callsTo('updateWebhookEndpoint'), []);
     assert.deepStrictEqual(stripe.callsTo('createWebhookEndpoint'), []);
 
-    // One loud line naming the URL — with the key redacted, never the secret
-    const loud = lines.filter((line) => line.includes('Deleted stale webhook'));
-    assert.strictEqual(loud.length, 1);
-    assert.ok(loud[0].includes(`https://api.${DOMAIN}/omega/payments/webhook?processor=stripe&key=***`));
+    assert.deepStrictEqual(deletedLines(lines), [`Deleted stale webhook (we_legacy) ${redacted(STRIPE_LEGACY_WEBHOOK_URL)}`]);
     assert.ok(!lines.some((line) => line.includes(WEBHOOK_KEY)));
   });
 
@@ -825,20 +830,29 @@ describe('payment', () => {
     assert.deepStrictEqual(stripe.mutations(), []);
   });
 
-  test('stripe-webhook: dry run on a legacy twin reads only', async () => {
-    const responses = stripeConverged();
-    responses.listWebhookEndpoints = {
-      data: [
-        { id: 'we_1', url: STRIPE_WEBHOOK_URL, api_version: STRIPE_API_VERSION, status: 'enabled', enabled_events: [...STRIPE_EVENTS] },
-        { id: 'we_legacy', url: STRIPE_LEGACY_WEBHOOK_URL, status: 'enabled', enabled_events: [...STRIPE_EVENTS] },
-      ],
-    };
-    const stripe = fakeStripe(responses);
+  test('payment webhooks: a dry run over a legacy twin prints the delete it would make and deletes nothing, on each provider', async (t) => {
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
+    const stripeResponses = stripeConverged();
+    stripeResponses.listWebhookEndpoints.data.push({ id: 'we_legacy', url: STRIPE_LEGACY_WEBHOOK_URL, status: 'enabled', enabled_events: [...STRIPE_EVENTS] });
+    const paypalResponses = paypalConverged();
+    paypalResponses.listWebhooks.webhooks.push({ id: 'WH-LEGACY', url: PAYPAL_LEGACY_WEBHOOK_URL, event_types: PAYPAL_EVENTS.map((name) => ({ name })) });
+    const chargebeeResponses = chargebeeConverged();
+    chargebeeResponses.listWebhooks.push({ id: 'cbwh_legacy', url: CHARGEBEE_LEGACY_WEBHOOK_URL, disabled: false });
+    const lines = captureConsole(t);
 
-    await runService(config, { stripe, options: { dryRun: true }, confirmed: true });
+    for (const [provider, api, remove] of [
+      ['stripe', fakeStripe(stripeResponses), 'deleteWebhookEndpoint'],
+      ['paypal', fakePaypal(paypalResponses), 'deleteWebhook'],
+      ['chargebee', fakeChargebee(chargebeeResponses), 'deleteWebhook'],
+    ]) {
+      lines.splice(0);
 
-    assert.deepStrictEqual(stripe.mutations(), []);
+      await runService(config, { [provider]: api, options: { provider, dryRun: true }, confirmed: true });
+
+      assert.deepStrictEqual(api.callsTo(remove), [], `${provider} deletes nothing`);
+      assert.deepStrictEqual(deletedLines(lines), [], `${provider} reports no delete as made`);
+      assert.strictEqual(lines.filter((line) => line.includes('Would delete stale webhook')).length, 1, `${provider} prints the delete it would make`);
+    }
   });
 
   // ─── Stripe's API version on the endpoint ────────────────────────────────────
@@ -942,27 +956,20 @@ describe('payment', () => {
     assert.deepStrictEqual(changedEnvNames(before), []);
   });
 
-  test('payment: firebase.shared brand → webhook operations skip without touching the API', async (t) => {
-    const stripe = fakeStripe(stripeConverged());
-    const paypal = fakePaypal(paypalConverged());
-    const chargebee = fakeChargebee(chargebeeConverged());
+  test('payment webhooks: on a shared Firebase project each setup prints the one skip line and calls no provider API', async (t) => {
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }), firebase: { shared: true } });
-
     const lines = captureConsole(t);
-    const result = await runService(config, {
-      stripe, paypal, chargebee, confirmed: true,
-    });
 
-    assert.strictEqual(result.status, 'success');
-    assert.strictEqual(stripe.callsTo('listWebhookEndpoints').length, 0);
-    assert.deepStrictEqual(stripe.mutations(), []);
-    assert.deepStrictEqual(paypal.mutations(), []);
-    assert.deepStrictEqual(chargebee.mutations(), []);
+    for (const [name, key, api] of [['stripe-webhook', 'stripeApi', fakeStripe()], ['paypal-webhook', 'paypalApi', fakePaypal()], ['chargebee-webhook', 'chargebeeApi', fakeChargebee()]]) {
+      const ensure = require(`../../src/services/payment/ensure/${name}.js`);
+      lines.splice(0);
 
-    // Stripe, PayPal and Chargebee each print the one skip line, a colon where a dash was
-    const skips = lines.filter((line) => line.includes('Shared Firebase project'));
-    assert.strictEqual(skips.length, 3);
-    assert.strictEqual(skips.every((line) => line.includes('⊘ Shared Firebase project: no brand API for webhooks')), true);
+      await ensure({ brandId: BRAND_ID, brandConfig: config, options: { env: ownEnv({ OMEGA_WEBHOOK_KEY: WEBHOOK_KEY }) }, [key]: api });
+
+      assert.deepStrictEqual(api.calls, [], `${name} calls no provider API`);
+      const skips = lines.map(stripVTControlCharacters).filter((line) => line.includes('Shared Firebase project'));
+      assert.deepStrictEqual(skips.map((line) => line.trim()), ['⊘ Shared Firebase project: no brand API for webhooks'], `${name} prints the skip line once`);
+    }
   });
 
   test('payment webhooks: each setup called with no OMEGA_WEBHOOK_KEY throws, naming the setup that should have minted it', async () => {
@@ -1281,7 +1288,7 @@ describe('payment', () => {
     ]);
   });
 
-  test('paypal-webhook: legacy twin on the brand host → deleted; the desired URL and other hosts untouched', async () => {
+  test('paypal-webhook: legacy twin on the brand host → deleted; the desired URL and other hosts untouched', async (t) => {
     const responses = paypalConverged();
     responses.listWebhooks = {
       webhooks: [
@@ -1293,12 +1300,14 @@ describe('payment', () => {
     responses.deleteWebhook = null;
     const paypal = fakePaypal(responses);
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
+    const lines = captureConsole(t);
 
     await runService(config, { paypal, options: { provider: 'paypal' } });
 
     assert.deepStrictEqual(paypal.callsTo('deleteWebhook').map((c) => c.args), [['WH-LEGACY']]);
     assert.deepStrictEqual(paypal.callsTo('updateWebhook'), []);
     assert.deepStrictEqual(paypal.callsTo('createWebhook'), []);
+    assert.deepStrictEqual(deletedLines(lines), [`Deleted stale webhook (WH-LEGACY) ${redacted(PAYPAL_LEGACY_WEBHOOK_URL)}`]);
   });
 
   // ─── Chargebee ───────────────────────────────────────────────────────────────
@@ -1415,7 +1424,7 @@ describe('payment', () => {
     ]);
   });
 
-  test('chargebee-webhook: legacy twin on the brand host → deleted; the desired URL and other hosts untouched', async () => {
+  test('chargebee-webhook: legacy twin on the brand host → deleted; the desired URL and other hosts untouched', async (t) => {
     const responses = chargebeeConverged();
     responses.listWebhooks = [
       { id: 'cbwh_1', url: CHARGEBEE_WEBHOOK_URL, disabled: false },
@@ -1425,12 +1434,14 @@ describe('payment', () => {
     responses.deleteWebhook = { id: 'cbwh_legacy' };
     const chargebee = fakeChargebee(responses);
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
+    const lines = captureConsole(t);
 
     await runService(config, { chargebee, options: { provider: 'chargebee' } });
 
     assert.deepStrictEqual(chargebee.callsTo('deleteWebhook').map((c) => c.args), [['cbwh_legacy']]);
     assert.deepStrictEqual(chargebee.callsTo('updateWebhook'), []);
     assert.deepStrictEqual(chargebee.callsTo('createWebhook'), []);
+    assert.deepStrictEqual(deletedLines(lines), [`Deleted stale webhook (cbwh_legacy) ${redacted(CHARGEBEE_LEGACY_WEBHOOK_URL)}`]);
   });
 
   // ─── Dry-run ─────────────────────────────────────────────────────────────────

@@ -41,7 +41,7 @@ function gaussianRandomInt(min, max) {
  */
 async function writeArticle({ brandConfig, description, links = [], sourceContent, overrides = {}, env = process.env }) {
   if (!env.OMEGA_ADMIN_KEY) {
-    throw new Error('OMEGA_ADMIN_KEY is not set — required to call the Ghostii API (brand or company .env)');
+    throw new Error('OMEGA_ADMIN_KEY is not set: required to call the Ghostii API (brand or company .env)');
   }
 
   const { brand } = brandConfig;

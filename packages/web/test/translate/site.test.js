@@ -4,7 +4,8 @@
  * chrome (lang/dir/canonical/og), link rewriting, exclusions (system + config
  * + socials + opt-out attr), hreflang stitching into originals, the committed
  * per-string cache (hits, human overrides), the only-filter, and per-page
- * failure fallback.
+ * failure fallback. The one built page is /careers, whose layout chain is the
+ * thing its case is about.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -13,6 +14,7 @@ const assert = require('node:assert/strict');
 const { describe, test, mkTmp, ownEnv, captureConsole, escapeRegex, stubModule } = require('@omega.js/web/test');
 const { CI_FLAGS } = require('../../dist/vendor/devkit/ci.js');
 const { webTarget } = require('../lib/web-target.js');
+const { buildWith, miniData } = require('../lib/build.js');
 
 const { translateSite } = require('../../dist/translate/index.js');
 const translateCommand = require('../../dist/commands/translate.js');
@@ -261,6 +263,53 @@ describe('translate', () => {
     assert.strictEqual(stats.pages, 1, 'exactly one page was translatable');
   });
 
+  test('a brand redirect page is never sent to the provider, and links to it stay on the source route', async () => {
+    const { root, dist } = stage();
+    const write = (rel, html) => {
+      fs.mkdirSync(path.dirname(path.join(dist, rel)), { recursive: true });
+      fs.writeFileSync(path.join(dist, rel), html);
+    };
+    write('go/index.html', `<!doctype html><html lang="en" dir="ltr"><head>
+<title>Forwarding you</title>
+<meta name="robots" content="noindex"/>
+<link rel="canonical" href="https://dest.example/x"/>
+</head><body><p>Taking you there now</p>
+<div id="redirect-config" style="display: none;" data-url="https://dest.example/x" data-querystring="" data-site-url="https://mini.co" data-environment="production"></div>
+</body></html>`);
+    write('guide/index.html', PAGE('Guide', '<p>The brand guide</p><a href="/go">Go there</a>'));
+    const sent = [];
+    const send = async (request) => {
+      sent.push(...JSON.parse(request.user.slice(request.user.indexOf('\n\n') + 2)));
+      return fakeSend([])(request);
+    };
+
+    // No route list: the framework default covers /go
+    await translate({ root, outDir: dist, config: { brand: CONFIG.brand, translation: { languages: ['es'] } }, send });
+
+    assert.ok(sent.includes('The brand guide'), 'the pass did reach the provider for a brand page');
+    assert.ok(!sent.includes('Taking you there now') && !sent.includes('Forwarding you'), 'never for the redirect page\'s strings');
+    assert.ok(!fs.existsSync(path.join(dist, 'es', 'go', 'index.html')), 'and it gets no language copy');
+    const guide = fs.readFileSync(path.join(dist, 'es', 'guide', 'index.html'), 'utf8');
+    assert.ok(guide.includes('href="/go"') && !guide.includes('href="/es/go"'), 'the translated guide still links /go');
+  });
+
+  test('a page on the redirect layout through another layout (the built /careers) is never sent to the provider', async () => {
+    const pages = await buildWith(miniData, {}, 'translate-careers');
+    const root = mkTmp('omega-wtr-');
+    const dist = path.join(root, 'dist');
+    fs.mkdirSync(path.join(dist, 'careers'), { recursive: true });
+    fs.writeFileSync(path.join(dist, 'careers', 'index.html'), pages.get('/careers'));
+    const sent = [];
+
+    await translate({
+      root, outDir: dist, config: { brand: CONFIG.brand, translation: { languages: ['es'] } },
+      send: async (request) => { sent.push(request); return fakeSend([])(request); },
+    });
+
+    assert.strictEqual(sent.length, 0, 'the provider is never asked');
+    assert.ok(!fs.existsSync(path.join(dist, 'es', 'careers')), 'and /careers gets no language copy');
+  });
+
   test('translateSite: only-filter limits the run to one page', async () => {
     const { root, dist } = stage();
     const calls = [];
@@ -321,18 +370,24 @@ describe('translate', () => {
     assert.ok(!original.includes('hreflang="ar"'), 'the original stays honest too');
   });
 
-  test('translateSite: an untranslated copy says noindex, and a translated copy stays indexed', async () => {
+  test('translateSite: an untranslated copy says noindex alone, and a translated copy stays indexed under its own canonical', async () => {
     const { root, dist } = stage();
     const config = { ...CONFIG, translation: { ...CONFIG.translation, languages: ['es'] } };
     const refuse = async () => { throw new Error('cachedOnly must never call the provider'); };
     const robots = (rel) => [...fs.readFileSync(path.join(dist, rel), 'utf8').matchAll(/<meta name="robots" content="([^"]*)"/g)].map((m) => m[1]);
+    const canonicals = (rel) => [...fs.readFileSync(path.join(dist, rel), 'utf8').matchAll(/<link\b[^>]*\brel="canonical"[^>]*>/g)]
+      .map(([tag]) => tag.match(/href="([^"]*)"/)[1]);
 
     // Warm es for /about only, so the cache-only pass translates it and ships the home untranslated
     await translate({ root, outDir: dist, config, send: fakeSend([]), only: 'about' });
     await translate({ root, outDir: dist, config, cachedOnly: true, send: refuse });
 
     assert.deepStrictEqual(robots('es.html'), ['noindex'], 'the untranslated home copy carries one robots tag, and it says noindex');
-    assert.deepStrictEqual(robots(path.join('es', 'about', 'index.html')), ['index'], 'the translated copy is its own page and stays indexed');
+    assert.deepStrictEqual(canonicals('es.html'), [], 'the untranslated home copy names no canonical beside its noindex');
+
+    const about = path.join('es', 'about', 'index.html');
+    assert.deepStrictEqual(robots(about), ['index'], 'the translated copy is its own page and stays indexed');
+    assert.deepStrictEqual(canonicals(about), ['https://mini.co/es/about'], 'the translated copy carries one canonical, its own URL');
   });
 
   test('translateSite: a copy advertises only the languages actually produced', async () => {
@@ -490,7 +545,8 @@ describe('translate', () => {
     assert.ok(home.includes('Grow faster with MiniCo') && !home.includes('·es'), 'the source text, untranslated');
     assert.ok(home.includes('<html lang="en" dir="ltr"'), '<html lang> names the source language the text is in');
     assert.ok(home.includes('property="og:locale" content="en_US"'), 'og:locale is honest too');
-    assert.ok(home.includes('<link rel="canonical" href="https://mini.co/"'), 'canonical stays the source page: the copy duplicates it');
+    const ogUrls = [...home.matchAll(/<meta\b[^>]*property="og:url"[^>]*>/g)].map(([tag]) => tag.match(/content="([^"]*)"/)[1]);
+    assert.deepStrictEqual(ogUrls, ['https://mini.co/'], 'og:url stays the source page: a share card points where the content lives');
     assert.ok(home.includes('href="/es/about"'), 'internal links rewritten into the language');
     assert.ok(home.includes('href="/signin"'), 'excluded route link untouched');
     assert.ok(!home.includes('hreflang="es"') && !home.includes('hreflang="ar"'), 'the untranslated copy advertises no alternates');

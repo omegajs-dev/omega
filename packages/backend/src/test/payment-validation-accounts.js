@@ -6,6 +6,7 @@
  */
 
 const { getCycleExpires, getPastExpires, getDaysAgo } = require('./persona-dates.js');
+const { stamp } = require('../omega/libraries/stamp.js');
 
 const PAYMENT_VALIDATION_ACCOUNTS = {
   // Dedicated accounts for cancel validation tests: each needs a distinct, non-conflicting subscription state
@@ -42,7 +43,7 @@ const PAYMENT_VALIDATION_ACCOUNTS = {
     email: '_test.cancel-too-young@{domain}',
     properties: {
       roles: {},
-      subscription: { product: { id: 'premium', name: 'Premium' }, status: 'active', expires: getCycleExpires(), cancellation: { pending: false }, payment: { provider: 'test', resourceId: 'sub_test_fake', startDate: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) } } },
+      subscription: { product: { id: 'premium', name: 'Premium' }, status: 'active', expires: getCycleExpires(), cancellation: { pending: false }, payment: { provider: 'test', resourceId: 'sub_test_fake', startDate: stamp() } },
     },
   },
   'cancel-suspended': {
@@ -133,7 +134,7 @@ const PAYMENT_VALIDATION_ACCOUNTS = {
     email: '_test.refund-no-order@{domain}',
     properties: {
       roles: {},
-      subscription: { product: { id: 'premium', name: 'Premium' }, status: 'active', expires: getCycleExpires(), cancellation: { pending: true }, payment: { provider: 'test', resourceId: 'sub_test_refund_no_order', startDate: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) } } },
+      subscription: { product: { id: 'premium', name: 'Premium' }, status: 'active', expires: getCycleExpires(), cancellation: { pending: true }, payment: { provider: 'test', resourceId: 'sub_test_refund_no_order', startDate: stamp() } },
     },
   },
   'route-refund-success': {

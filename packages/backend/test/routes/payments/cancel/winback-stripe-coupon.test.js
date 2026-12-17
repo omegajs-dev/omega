@@ -9,7 +9,7 @@
  * needs a live Stripe subscription. Same technique as
  * routes/payments/checkout/discount-coupons.test.js.
  */
-const { withStripe } = require('../../../lib/_webhook-harness.js');
+const { withStripe, stripeError } = require('../../../lib/_webhook-harness.js');
 const stripeWinback = require('../../../../dist/omega/routes/payments/winback/providers/stripe.js');
 const winback = require('../../../../dist/omega/libraries/payment/winback.js');
 const assert = require('node:assert/strict');
@@ -30,9 +30,7 @@ function sdkCapturing(captured) {
       retrieve: async (id) => {
         captured.retrieved = id;
 
-        const error = new Error(`No such coupon: ${id}`);
-        error.code = 'resource_missing';
-        throw error;
+        throw stripeError('missing', `No such coupon: '${id}'`);
       },
       create: async (params, options) => {
         captured.created = params;

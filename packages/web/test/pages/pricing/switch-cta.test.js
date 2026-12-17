@@ -32,8 +32,9 @@ const LANDINGS = ['/dashboard/account', '/payment/checkout'];
 const HOUR_FROM_NOW = Math.floor(Date.now() / 1000) + 3600;
 
 const PRODUCTS = [
-  { id: 'basic', name: 'Basic', type: 'subscription', prices: {} },
+  { id: 'basic', name: 'Basic', type: 'subscription' },
   { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10, annually: 100 } },
+  { id: 'weekly', name: 'Weekly', type: 'subscription', prices: { weekly: 3 } },
   { id: 'pro', name: 'Pro', type: 'subscription', prices: { monthly: 25, annually: 250 } },
   { id: 'credits', name: 'Credits', type: 'one-time', prices: { once: 5 } },
 ];
@@ -177,6 +178,15 @@ describe('pricing-switch-cta', () => {
     const { url, counted } = await page.navigate('pro');
     assert.strictEqual(url, 'https://brand.test/payment/checkout?product=pro&frequency=monthly', 'the checkout path carries the cadence');
     assert.strictEqual(counted[0][3].items[0].item_variant, 'monthly', 'and so does the cart event');
+  });
+
+  test('pricing CTA: a weekly-only plan checks out weekly on either side of the toggle', async (t) => {
+    for (const side of ['monthly', 'annually']) {
+      const page = await loadPricingPage(t, VISITOR);
+      await page.cadence(side);
+
+      assert.strictEqual((await page.navigate('weekly')).url, 'https://brand.test/payment/checkout?product=weekly&frequency=weekly', `${side} side: the cadence the card shows, never one the plan does not sell`);
+    }
   });
 
   test('pricing CTA: a cancelling subscriber is offered no switch it cannot make', async (t) => {

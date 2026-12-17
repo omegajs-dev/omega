@@ -5,13 +5,11 @@ const assertRefundLinkage = require('../refund-linkage.js');
 const { toProduct, productById, unresolvedProduct, resolvePrice } = require('../products.js');
 const { envReader, instanceEnv } = require('../../env.js');
 const assertLicensedPayments = require('../license.js');
+const isAlreadyGone = require('../provider-errors.js');
+const { stamp } = require('../../stamp.js');
 
 // The Stripe SDK instance of each env object, built on its first init()
 const stripeInstances = new WeakMap();
-
-// Epoch zero timestamps (used as default/empty dates)
-const EPOCH_ZERO = powertools.timestamp(new Date(0), { output: 'string' });
-const EPOCH_ZERO_UNIX = powertools.timestamp(EPOCH_ZERO, { output: 'unix' });
 
 // Stripe interval → unified frequency map
 const INTERVAL_TO_FREQUENCY = { year: 'annually', month: 'monthly', week: 'weekly', day: 'daily' };
@@ -471,7 +469,7 @@ const Stripe = {
       ctx.log(`Stripe coupon exists: ${couponId}`);
       return couponId;
     } catch (e) {
-      if (e.code !== 'resource_missing') {
+      if (!isAlreadyGone(e)) {
         throw e;
       }
     }
@@ -640,39 +638,25 @@ function resolveCancellation(raw) {
   // Pending cancellation: active but set to cancel at period end
   if (raw.cancel_at_period_end) {
     const periodEnd = raw.items?.data?.[0]?.current_period_end || 0;
-    const cancelAt = raw.cancel_at
-      ? powertools.timestamp(new Date(raw.cancel_at * 1000), { output: 'string' })
-      : powertools.timestamp(new Date(periodEnd * 1000), { output: 'string' });
 
     return {
       pending: true,
-      date: {
-        timestamp: cancelAt,
-        timestampUNIX: powertools.timestamp(cancelAt, { output: 'unix' }),
-      },
+      date: stamp(raw.cancel_at || periodEnd),
     };
   }
 
   // Already cancelled
   if (raw.canceled_at) {
-    const cancelledDate = powertools.timestamp(new Date(raw.canceled_at * 1000), { output: 'string' });
-
     return {
       pending: false,
-      date: {
-        timestamp: cancelledDate,
-        timestampUNIX: powertools.timestamp(cancelledDate, { output: 'unix' }),
-      },
+      date: stamp(raw.canceled_at),
     };
   }
 
   // No cancellation
   return {
     pending: false,
-    date: {
-      timestamp: EPOCH_ZERO,
-      timestampUNIX: EPOCH_ZERO_UNIX,
-    },
+    date: stamp(0),
   };
 }
 
@@ -680,23 +664,9 @@ function resolveCancellation(raw) {
  * Resolve trial state from Stripe subscription
  */
 function resolveTrial(raw) {
-  const trialStart = raw.trial_start ? raw.trial_start * 1000 : 0;
-  const trialEnd = raw.trial_end ? raw.trial_end * 1000 : 0;
-  const activated = !!(trialStart && trialEnd);
-
-  // Build trial expiration
-  let trialExpires = { timestamp: EPOCH_ZERO, timestampUNIX: EPOCH_ZERO_UNIX };
-  if (trialEnd) {
-    const trialEndDate = powertools.timestamp(new Date(trialEnd), { output: 'string' });
-    trialExpires = {
-      timestamp: trialEndDate,
-      timestampUNIX: powertools.timestamp(trialEndDate, { output: 'unix' }),
-    };
-  }
-
   return {
-    claimed: activated,
-    expires: trialExpires,
+    claimed: !!(raw.trial_start && raw.trial_end),
+    expires: stamp(raw.trial_end || 0),
   };
 }
 
@@ -756,34 +726,14 @@ function resolveProduct(raw, config) {
  */
 function resolveExpires(raw) {
   // The period is the item's: the subscription itself carries none
-  const periodEndRaw = raw.items?.data?.[0]?.current_period_end || 0;
-
-  const periodEnd = periodEndRaw
-    ? powertools.timestamp(new Date(periodEndRaw * 1000), { output: 'string' })
-    : EPOCH_ZERO;
-
-  return {
-    timestamp: periodEnd,
-    timestampUNIX: periodEnd !== EPOCH_ZERO
-      ? powertools.timestamp(periodEnd, { output: 'unix' })
-      : EPOCH_ZERO_UNIX,
-  };
+  return stamp(raw.items?.data?.[0]?.current_period_end || 0);
 }
 
 /**
  * Resolve subscription start date from Stripe data
  */
 function resolveStartDate(raw) {
-  const startDate = raw.start_date
-    ? powertools.timestamp(new Date(raw.start_date * 1000), { output: 'string' })
-    : EPOCH_ZERO;
-
-  return {
-    timestamp: startDate,
-    timestampUNIX: startDate !== EPOCH_ZERO
-      ? powertools.timestamp(startDate, { output: 'unix' })
-      : EPOCH_ZERO_UNIX,
-  };
+  return stamp(raw.start_date || 0);
 }
 
 module.exports = Stripe;

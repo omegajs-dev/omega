@@ -15,6 +15,7 @@ const matchData = require('../../dist/omega/libraries/analytics/match-data.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, applyEnv } = require('@omega.js/backend/test');
 const { ownOmega, ownContext } = require('../lib/_own-omega.js');
+const { stamp } = require('../lib/_webhook-harness.js');
 
 // A configured brand is the only one that can send at all: without a token
 // both ad transports answer `skipped (not configured)` and prove nothing.
@@ -41,7 +42,7 @@ const FULL_USER_DOC = {
   auth: { uid: UID_TRIMMED, email: 'Ada.Lovelace@Example.COM' },
   personal: {
     name: { first: 'Ada', last: 'Lovelace' },
-    birthday: { timestamp: '1985-02-16T00:00:00.000Z', timestampUNIX: 477273600 },
+    birthday: stamp(477360000),
     gender: 'female',
     location: { country: 'US', region: 'California', city: 'San Diego', postalCode: '94035' },
     telephone: { countryCode: 1, national: 5550102030 },

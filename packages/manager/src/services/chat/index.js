@@ -77,7 +77,7 @@ module.exports.run = createServiceRunner({
       });
 
       if (!created) {
-        return { skip: true, reason: 'dry run — agent creation planned (from inbound.chat.providers.chatsy.templateAgentId)' };
+        return { skip: true, reason: 'dry run: agent creation planned (from inbound.chat.providers.chatsy.templateAgentId)' };
       }
 
       landValue(context, 'inbound.chat.providers.chatsy.agentId', created.id);
@@ -98,14 +98,14 @@ module.exports.run = createServiceRunner({
       });
     }
     if (!agentId) {
-      return { skip: true, reason: 'no inbound.chat.providers.chatsy.agentId configured — set inbound.chat.providers.chatsy.templateAgentId + the operator SA to mint one automatically, create one at https://chatsy.ai (paste back interactively), or set it in omega.json5' };
+      return { skip: true, reason: 'no inbound.chat.providers.chatsy.agentId configured: set inbound.chat.providers.chatsy.templateAgentId + the operator SA to mint one automatically, create one at https://chatsy.ai (paste back interactively), or set it in omega.json5' };
     }
 
     if (!db) {
       if (env.CHATSY_API_KEY) {
         return {
           skip: true,
-          reason: 'CHATSY_API_KEY recognized, but product-API management is not wired yet — use the operator SA (CHATSY_SERVICE_ACCOUNT) or the dashboard',
+          reason: 'CHATSY_API_KEY recognized, but product-API management is not wired yet: use the operator SA (CHATSY_SERVICE_ACCOUNT) or the dashboard',
         };
       }
 

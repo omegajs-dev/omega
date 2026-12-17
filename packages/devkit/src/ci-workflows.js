@@ -207,8 +207,8 @@ function composeTargetWorkflows(options) {
       logger.log(`Composed → ${relative} (runs ${targetPath} from the repo root)`);
     }
 
-    // The target's own copy is dead weight in a monorepo: delete one omega wrote,
-    // report any other rather than destroying it.
+    // The target's own copy is dead weight in a monorepo: delete one carrying the
+    // standalone mark, report any other rather than destroying it.
     sweepTargetCopy({ targetDir, targetPath, name, composedName: relative, logger, result });
   }
 
@@ -518,7 +518,7 @@ function sweepTargetCopy(context) {
     return;
   }
 
-  logger.warn(`Kept ${targetPath}/.github/workflows/${name}: it carries no omega generation mark, so omega did not write it, and GitHub NEVER runs a workflow from a target dir. Compare it against ${composedName}, move anything it still needs, then delete ${targetPath}/.github/workflows/${name}`);
+  logger.warn(`Kept ${targetPath}/.github/workflows/${name}: it carries no omega generation mark, so it was written by hand or by an omega release before the mark, and GitHub NEVER runs a workflow from a target dir. Compare it against ${composedName}, move anything it still needs, then delete ${targetPath}/.github/workflows/${name}`);
 }
 
 /**
@@ -584,4 +584,4 @@ function header(targetPath) {
   ].join('\n');
 }
 
-module.exports = { composeWorkflow, composeTargetWorkflows, composedWorkflowName, composedWorkflowNameFor, composedWorkflowOwner, reconcileComposedWorkflows, pruneEmptyDirs, renderInstallWorkspace, renderStandaloneWorkflow, FIREWALL_ACTION, FIREWALL_STEP_ID, FIREWALL_TOKEN, INSTALL_WORKSPACE_TOKEN, INSTALL_WORKSPACE_FLAG, STANDALONE_MARK };
+module.exports = { composeWorkflow, composeTargetWorkflows, composedWorkflowName, composedWorkflowNameFor, composedWorkflowOwner, reconcileComposedWorkflows, pruneEmptyDirs, renderStandaloneWorkflow, FIREWALL_ACTION, FIREWALL_STEP_ID, INSTALL_WORKSPACE_TOKEN, INSTALL_WORKSPACE_FLAG, STANDALONE_MARK };

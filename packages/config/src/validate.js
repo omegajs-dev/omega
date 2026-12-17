@@ -582,31 +582,50 @@ function validateConfig(config, options) {
   const products = config ? getPath(config, 'payment.products') : undefined;
   if (Array.isArray(products)) {
     products.forEach((product, index) => {
-      const prices = isPlainObject(product) ? product.prices : undefined;
-
-      if (!isPlainObject(prices)) {
+      if (!isPlainObject(product)) {
         return;
       }
 
-      Object.entries(prices).forEach(([key, value]) => {
-        if (typeof value !== 'number') {
-          errors.push(
-            `config.payment.products[${index}] (${product.id || 'unnamed'}) price "${key}" must be a number `
-            + `— write \`${key}: 9.99\`, never \`${key}: { amount: 9.99 }\` (the two sides do not read the object shape the same)`,
-          );
+      // Every reader takes the type as written, so a product with none, or another one, has no prices to check
+      const productName = `config.payment.products[${index}] (${product.id || 'unnamed'})`;
+      const type = product.type;
+      if (type === undefined) {
+        errors.push(`${productName} has no type: a product is "subscription" or "one-time"`);
+        return;
+      }
+
+      if (type !== 'subscription' && type !== 'one-time') {
+        errors.push(`${productName} type "${type}" is not a product type: a product is "subscription" or "one-time"`);
+        return;
+      }
+
+      // A product sells only its type's keys: a subscription its cadences, a one-time product `once`
+      const allowed = type === 'one-time' ? ['once'] : SUBSCRIPTION_CADENCES;
+      const prices = product.prices;
+
+      // A subscription with no prices at all is the free tier; a one-time product always sells `once`
+      if (prices === undefined && type === 'subscription') {
+        return;
+      }
+
+      const priced = isPlainObject(prices) ? prices : {};
+      Object.entries(priced).forEach(([key, value]) => {
+        if (!allowed.includes(key)) {
+          errors.push(`${productName} price "${key}" is not a ${type} price key: a ${type} product prices ${allowed.join(', ')}`);
           return;
         }
 
-        // `once` is the only one-time price key, and a plan prices only cadences
-        const name = `config.payment.products[${index}] (${product.id || 'unnamed'}) price "${key}"`;
-        if (product.type === 'one-time') {
-          if (key === 'amount' || SUBSCRIPTION_CADENCES.includes(key)) {
-            errors.push(`${name} is not a one-time price key: a one-time price is written \`once: ${value}\``);
-          }
-        } else if (key === 'amount' || key === 'once') {
-          errors.push(`${name} is not a subscription price key: a subscription prices its cadence (${SUBSCRIPTION_CADENCES.join(', ')}), and \`once\` belongs to a one-time product`);
+        if (typeof value !== 'number') {
+          errors.push(
+            `${productName} price "${key}" must be a number: `
+            + `write \`${key}: 9.99\`, never \`${key}: { amount: 9.99 }\` (the two sides do not read the object shape the same)`,
+          );
         }
       });
+
+      if (!allowed.some((key) => key in priced)) {
+        errors.push(`${productName} has no ${type} price`);
+      }
     });
   }
 

@@ -743,8 +743,8 @@ playlisteer ports found, each closed in the library rather than brand-side:
   base index layout directly under the WHY band (the bento). It renders from
   the SAME resolved catalog `/pricing` does: the layout bridges
   `plans: resolved.pricing.plans` and `annual: resolved.pricing.billing.annually`,
-  so the annual view shows the resolver's own floored monthly equivalent
-  (#477) and no homepage number can drift from `payment.products`. The card
+  so the annual view shows each plan's `plan.shown.annually` side in its
+  `plan.per` unit (#477) and no homepage number can drift from `payment.products`. The card
   vocabulary is `/pricing`'s `omega-price-card`, minus the billing-toggle JS
   hooks (`amount`, `billing-info`) and with a real link per card instead of a
   checkout button — that binding is a page module, and a hook nothing binds is

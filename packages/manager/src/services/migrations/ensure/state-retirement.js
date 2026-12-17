@@ -169,7 +169,7 @@ module.exports = async function ensureStateRetirement(context) {
 
   const state = jetpack.read(statePath, 'json');
   if (!state) {
-    console.log(`      ${chalk.green('✓')} No ${chalk.cyan(STATE_FILE)} — already retired`);
+    console.log(`      ${chalk.green('✓')} No ${chalk.cyan(STATE_FILE)}: already retired`);
     return { output: { stateRetirement: { retired: true } } };
   }
 
@@ -185,7 +185,7 @@ module.exports = async function ensureStateRetirement(context) {
   // Nothing but records left: an already-retired brand. Say so instead of
   // rewriting the file every run.
   if (moves.length === 0 && dropped.length === 0) {
-    console.log(`      ${chalk.green('✓')} ${chalk.cyan(STATE_FILE)} holds only machine records — already retired`);
+    console.log(`      ${chalk.green('✓')} ${chalk.cyan(STATE_FILE)} holds only machine records: already retired`);
     return { output: { stateRetirement: { retired: true, kept: Object.keys(kept) } } };
   }
 

@@ -17,12 +17,11 @@ const { fixtureScratchHome } = require('@omega.js/devkit/test/scratch-home');
 const build = require('../build.js');
 const { ensureTarget } = require('./lib/ensure-target.js');
 const { bootFacts, FIXTURE_PROJECT } = require('../test/runners/boot-app.js');
-const { chromeArgs } = require('../test/runners/helpers.js');
+const { HARNESS_DIR } = require('../test/runners/chromium.js');
+const { chromeArgs } = require('@omega.js/devkit/test/offline-args');
 const { PACKAGE_ROOT, PACKAGE_JSON } = require('../utils/package-root.js');
 
 const logger = build.logger('test');
-
-const HARNESS_DIR = path.join(__dirname, '..', 'test', 'harness', 'extension');
 
 // One Chrome at a time: each file's own launches never overlap another's.
 const POOL = 1;

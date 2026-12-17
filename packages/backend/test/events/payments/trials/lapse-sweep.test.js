@@ -14,7 +14,7 @@ const analytics = require('../../../../dist/omega/events/firestore/payments-webh
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const sweep = loadHandler(require.resolve('../../../../dist/omega/events/cron/daily/trial-lapse-sweep.js'));
 const TestLib = require('../../../../dist/omega/libraries/payment/providers/test.js');
-const { CONFIG, subscriptionPayload, stripeAccount, withStripe, withPayPalRequest, stamp, trialCandidate } = require('../../../lib/_webhook-harness.js');
+const { CONFIG, subscriptionPayload, stripeAccount, withStripe, withPayPalRequest, requestReturning, stamp, trialCandidate } = require('../../../lib/_webhook-harness.js');
 const { ownFirestore } = require('../../../lib/_own-firestore.js');
 const { ownOmega, ownContext } = require('../../../lib/_own-omega.js');
 const assert = require('node:assert/strict');
@@ -321,13 +321,7 @@ describe('Trial-lapse sweep: a PayPal subscription whose plan PayPal no longer h
     const omega = ownOmega({ config: CONFIG, admin: own.admin });
     const { ctx, logs } = ownContext(omega);
 
-    const request = async (endpoint) => {
-      if (endpoint === '/v1/billing/plans/P-RETIRED-PLAN') {
-        throw new Error('PayPal API 404: The specified resource does not exist.');
-      }
-
-      return { id: resourceId, status: 'ACTIVE', plan_id: 'P-RETIRED-PLAN' };
-    };
+    const request = requestReturning({ [`/v1/billing/subscriptions/${resourceId}`]: { id: resourceId, status: 'ACTIVE', plan_id: 'P-RETIRED-PLAN' } }, []);
 
     await withPayPalRequest(request, () => sweep({ omega, ctx, context: {} }));
 

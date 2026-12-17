@@ -77,7 +77,7 @@ module.exports = async function ensureSdkConfig(context) {
     console.log(chalk.cyan(`      cloud: { provider: 'firebase', config: ${JSON.stringify(sdkConfig, null, 2).replace(/\n/g, '\n      ')} },`));
     return {
       status: 'warned',
-      reason: 'dry run — the SDK config in config/omega.json5 is out of date',
+      reason: 'dry run: the SDK config in config/omega.json5 is out of date',
       state: { sdkConfig },
       output: { sdkConfig: { drifted } },
     };

@@ -119,7 +119,7 @@ async function runMigration(context, options) {
   const vetoed = context.options?.execute && context.options?.dryRun;
   const modeLabel = execute
     ? chalk.red(' [EXECUTE]')
-    : chalk.yellow(vetoed ? ' [AUDIT — --dry-run vetoes --execute]' : ' [AUDIT — pass --execute to write]');
+    : chalk.yellow(vetoed ? ' [AUDIT: --dry-run vetoes --execute]' : ' [AUDIT: pass --execute to write]');
   const limitLabel = limit ? chalk.dim(` (limit: ${chalk.cyan(limit)})`) : '';
   const idsLabel = ids ? chalk.dim(` (${chalk.cyan(ids.length)} specific IDs)`) : '';
   console.log(`    ${chalk.dim('→')} Processing ${chalk.cyan(collection)} for ${chalk.cyan(firestore.projectId)}...${modeLabel}${limitLabel}${idsLabel}`);

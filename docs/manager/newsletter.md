@@ -20,10 +20,11 @@ publication webhook pointed at the parent backend's forwarder.
   (trusted-event browser automation) or to open the dashboard for manual creation, then
   RE-verify against the API so "created" means Beehiiv says so. Non-interactive and dry runs
   never mutate: missing segments warn with human-readable conditions.
-- **`webhook`** — the publication webhook carrying `subscription.unsubscribed`,
-  `subscription.deleted` and `subscription.paused` to the parent backend's forwarder. Matched
-  by its managed description first (stable across parent moves), then by URL; drift in
-  url/event_types/enabled is patched with the minimum diff.
+- **`webhook`**: the publication webhook carrying `subscription.unsubscribed`, `subscription.deleted` and `subscription.paused` to the parent backend's forwarder.
+  - It is matched by its managed description first (stable across parent moves), then by its exact URL.
+  - Last, it is the first webhook whose URL path ends in the forwarder route (`/omega/marketing/webhook/forward`, `FORWARD_PATH` in `lib/company-webhook.js`) with `provider=beehiiv`, on any host: one made under older wording is still found after the parent moved or the key changed.
+  - A webhook on any other path is not omega's and is never touched.
+  - Drift in url/event_types/enabled/description is patched with the minimum diff.
 
 Fields and segments `@omega.js/backend` does not own are never touched.
 

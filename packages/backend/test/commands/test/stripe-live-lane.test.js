@@ -8,22 +8,13 @@
  *
  * Run (from packages/backend): npm test -- test/commands/test/stripe-live-lane.test.js
  */
-const fs = require('node:fs');
-const path = require('node:path');
 const lane = require('../../../dist/cli/commands/test-lanes/stripe-live.js');
 const TestCommand = require('../../../dist/cli/commands/test.js');
 const { envReader } = require('../../../dist/omega/libraries/env.js');
 const { STRIPE_API_VERSION } = require('../../../dist/vendor/config/index.js');
+const { recordTools, NO_RECORDED_TOOLS } = require('../../../dist/vendor/devkit/test/recorded-tools.js');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, ownEnv, writeTree, captureConsole } = require('@omega.js/backend/test');
-
-// A stand-in Stripe CLI: it leaves the arguments it was started with beside itself,
-// says the tunnel is up, and holds until stopped
-const STRIPE_STAND_IN = `#!/usr/bin/env node
-require('node:fs').writeFileSync(require('node:path').join(__dirname, 'argv.json'), JSON.stringify(process.argv.slice(2)));
-console.log('> Ready! stand-in forwarder');
-setInterval(() => {}, 1000);
-`;
+const { describe, test, mkTmp, ownEnv, captureConsole } = require('@omega.js/backend/test');
 
 /** The ONE env reader, over an env of the case's own that holds this Stripe secret */
 const reader = (secret) => envReader({ env: { STRIPE_SECRET_KEY: secret } });
@@ -220,21 +211,20 @@ describe('The stripe-live lane: the gate that keeps it shut, and the fixtures it
     assert.strictEqual(clients[0].getApiField('version'), STRIPE_API_VERSION, 'and every request it makes names the stated version');
   });
 
-  test('the-forwarder-runs-stripe-listen-on-the-latest-version', { skip: process.platform === 'win32' && 'the stand-in stripe is a script started by its shebang' }, async (t) => {
+  test('the-forwarder-runs-stripe-listen-on-the-latest-version', { skip: NO_RECORDED_TOOLS }, async (t) => {
     // The Stripe CLI takes no exact version: `--latest` is the one that reads the
     // fields the backend reads, and the account's default may be older
-    const bin = writeTree({ stripe: STRIPE_STAND_IN }, 'omega-lane-listen-bin-');
-    fs.chmodSync(path.join(bin, 'stripe'), 0o755);
+    const { env, calls } = recordTools({ stripe: { listen: { stdout: '> Ready! stand-in forwarder\n' } } });
 
     const { stop } = await lane.startForwarding({
       apiKey: 'sk_test_lane_listen',
       forwardUrl: lane.forwardUrl({ hostingPort: 5099, webhookKey: '_test-key' }),
       log: () => {},
-      env: ownEnv({ PATH: `${bin}${path.delimiter}${process.env.PATH}` }),
+      env,
     });
     t.after(stop);
 
-    const argv = JSON.parse(fs.readFileSync(path.join(bin, 'argv.json'), 'utf8'));
+    const [{ args: argv }] = calls();
 
     assert.strictEqual(argv[0], 'listen', 'the CLI is started as the forwarder');
     assert.ok(argv.includes('--latest'), `on the latest API version, got: ${argv.filter((arg) => !arg.startsWith('sk_')).join(' ')}`);

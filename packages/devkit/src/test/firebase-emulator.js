@@ -1,7 +1,7 @@
 /**
  * The throwaway Firestore and Auth emulators a suite file boots: free ports, one
  * temp project dir, the suite's own calls as an owner, a teardown that lets node exit.
- * The manager's suites drive its services against them, the client's a page's Firebase SDK.
+ * A suite drives its own calls on them (`startEmulator`), or a page's SDK (`startFirebase`).
  *
  * The child is its own process GROUP: a SIGTERM to the CLI's pid alone leaves a
  * holder of these pipes open, and node never exits. firebase-tools spawns the java
@@ -19,7 +19,7 @@ const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 const { mkTmp, run, endTree } = require('workkit-core/test');
 const { freePort } = require('./free-port.js');
-const { encodeFields } = require('../firestore-values.js');
+const { encodeFields, decodeFields } = require('../firestore-values.js');
 const { endProcesses } = require('../process-tree.js');
 
 const LOG_TAG = '[@omega.js/devkit:test:emulator]';
@@ -77,6 +77,134 @@ async function ask(url, { method = 'GET', body } = {}) {
  */
 function seed(documentsUrl, docPath, data) {
   return ask(`${documentsUrl}/${docPath}`, { method: 'PATCH', body: { fields: encodeFields(data) } });
+}
+
+/**
+ * A document as it stands, the twin of `seed`.
+ * @param {string} documentsUrl - The project's, from `startEmulator`'s `documentsUrl(projectId)`.
+ * @param {string} docPath - The document's path in it.
+ * @returns {Promise<object|null>} What it holds, decoded, or null when there is none.
+ */
+async function read(documentsUrl, docPath) {
+  const doc = await ask(`${documentsUrl}/${docPath}`);
+  return doc ? decodeFields(doc.fields || {}) : null;
+}
+
+// ─── A page's SDK ────────────────────────────────────────────────────────────
+
+// The SDK's calls, each a route key. A case stages one by naming it in its own routes.
+const TOKEN = 'POST /securetoken.googleapis.com/v1/token';
+const LOOKUP = 'POST /identitytoolkit.googleapis.com/v1/accounts:lookup';
+const SIGN_IN = 'POST /identitytoolkit.googleapis.com/v1/accounts:signInWithPassword';
+const LISTEN = '/google.firestore.v1.Firestore/Listen/channel';
+const WRITE = '/google.firestore.v1.Firestore/Write/channel';
+// A count or other aggregation goes as plain REST, on a path that names the project.
+const runAggregation = (projectId) => `POST /v1/projects/${projectId}/databases/(default)/documents:runAggregationQuery`;
+
+// The response headers the SDK reads.
+const KEPT_HEADERS = ['content-type', 'x-http-session-id', 'x-client-wire-protocol'];
+
+/**
+ * Whether a Firestore channel has sent whole messages, one at least more than a heartbeat
+ * (`noop`). The channel stays open and a route answers whole, so that much ends the answer,
+ * as a long poll does, and the SDK asks again. Each message is its length, a line end, its text.
+ * @param {string} text - What it sent so far.
+ * @returns {boolean}
+ */
+function hasMessage(text) {
+  const messages = [];
+  for (let rest = text; rest !== '';) {
+    const [length] = rest.split('\n', 1);
+    const message = rest.slice(length.length + 1, length.length + 1 + Number(length));
+    if (!/^\d+$/.test(length) || message.length < Number(length)) return false;
+    messages.push(...JSON.parse(message));
+    rest = rest.slice(length.length + 1 + Number(length));
+  }
+  return messages.some(([, sent]) => sent[0] !== 'noop');
+}
+
+/**
+ * One call of a page's, handed on to the emulator it was sent to. A page's every request
+ * ends at its trap, so a route hands the call on from Node and answers what came back.
+ * @param {{method: string, url: string, query: object, headers: object, body?: string}} request - The page's call.
+ * @returns {Promise<{status: number, headers: object, body: string}>}
+ */
+async function handOn({ method, url, query, headers, body }) {
+  const { host, 'content-length': length, 'accept-encoding': encoding, ...kept } = headers;
+  const answer = await send(url, { method, headers: kept, body }, query.RID === 'rpc' ? hasMessage : undefined);
+  return {
+    status: answer.status,
+    headers: Object.fromEntries(Object.entries(answer.headers).filter(([name]) => KEPT_HEADERS.includes(name))),
+    body: answer.text,
+  };
+}
+
+const HANDED_ON = {
+  ...Object.fromEntries([TOKEN, LOOKUP, SIGN_IN, LISTEN, WRITE].map((key) => [key, handOn])),
+  // How the SDK asks whether there is a network at all, once Firestore stops answering.
+  'https://www.google.com/images/cleardot.gif': { abort: true },
+};
+
+const PASSWORD = 'a-test-password';
+
+/**
+ * A suite file's real Firebase: `startEmulator`'s Auth and Firestore under the suite's own
+ * rules, the accounts and documents its cases seed and read there, and the routes that hand
+ * a page's SDK calls on to them. Each case takes accounts of its own.
+ * @param {object} options
+ * @param {string} options.projectId - The demo-* project; the Auth emulator reads none off a web key, so every case lives in it.
+ * @param {string} options.prefix - Temp-dir prefix, so a stray dir names its suite.
+ * @param {string} options.rules - The Firestore rules the project runs under.
+ * @returns {Promise<{projectId: string, ports: {auth: number, firestore: number}, config: object, routes: object, account: Function, seed: Function, read: Function, disable: Function, remove: Function, stop: Function}>}
+ *   `routes` is `HANDED_ON` plus this project's `runAggregation` route; `config` the one client config on these emulators.
+ */
+async function startFirebase({ projectId, prefix, rules }) {
+  const emulator = await startEmulator({ projectId, prefix });
+  const accountsUrl = `http://127.0.0.1:${emulator.authPort}/identitytoolkit.googleapis.com/v1/projects/${projectId}/accounts`;
+  const documentsUrl = emulator.documentsUrl(projectId);
+  let hosting;
+
+  try {
+    await ask(`http://127.0.0.1:${emulator.firestorePort}/emulator/v1/projects/${projectId}:securityRules`, {
+      method: 'PUT', body: { rules: { files: [{ name: 'firestore.rules', content: rules }] } },
+    });
+    hosting = await freePort();
+  } catch (error) {
+    // The suite gets no `stop` from a start that failed
+    await emulator.stop();
+    throw error;
+  }
+
+  let accounts = 0;
+  const ports = { auth: emulator.authPort, firestore: emulator.firestorePort };
+
+  return {
+    projectId,
+    ports,
+    config: {
+      environment: 'testing',
+      cloud: { config: { apiKey: 'test-key', projectId } },
+      dev: { ports: { ...ports, hosting } },
+    },
+    routes: { ...HANDED_ON, [runAggregation(projectId)]: handOn },
+    /**
+     * Sign up an account of the case's own, with its document when `doc` is given.
+     * @param {object} [options] - `doc`, and the sign-up's own fields, an `email` of the case's included.
+     * @returns {Promise<{uid: string, email: string, password: string}>}
+     */
+    async account({ doc, ...fields } = {}) {
+      accounts += 1;
+      const signUp = { email: `user-${accounts}@brand.test`, password: PASSWORD, emailVerified: true, ...fields };
+      const { localId: uid } = await ask(accountsUrl, { method: 'POST', body: signUp });
+      if (doc) await seed(documentsUrl, `users/${uid}`, doc);
+      return { uid, email: signUp.email, password: signUp.password };
+    },
+    seed: (docPath, data) => seed(documentsUrl, docPath, data),
+    read: (docPath) => read(documentsUrl, docPath),
+    disable: (uid) => ask(`${accountsUrl}:update`, { method: 'POST', body: { localId: uid, disableUser: true } }),
+    remove: (uid) => ask(`${accountsUrl}:delete`, { method: 'POST', body: { localId: uid } }),
+    stop: emulator.stop,
+  };
 }
 
 // ─── Lifecycle ───────────────────────────────────────────────────────────────
@@ -322,4 +450,7 @@ async function boot({ projectId, prefix }) {
   return { firestorePort, authPort, documentsUrl, dir, stop };
 }
 
-module.exports = { collectStrayEmulators, startEmulator, stopProcessGroup, OWNER, send, ask, seed };
+module.exports = {
+  collectStrayEmulators, startEmulator, stopProcessGroup, startFirebase, OWNER, send, ask, seed, read,
+  handOn, TOKEN, LOOKUP, LISTEN,
+};

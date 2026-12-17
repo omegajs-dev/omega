@@ -109,7 +109,7 @@ async function runManage(startDir, options = {}) {
 
   if (!brandRoot) {
     throw new Error(
-      `No brand monorepo found at or above ${startDir} — `
+      `No brand monorepo found at or above ${startDir}: `
       + `expected a config/omega.json5 at the brand root (see docs/shared/config.md).`,
     );
   }
@@ -120,7 +120,7 @@ async function runManage(startDir, options = {}) {
   // re-checks it on a converged brand.
   if (options.migration === ensureTargetsRename.MIGRATION_NAME) {
     console.log('');
-    console.log(chalk.bold.cyan(`🚀 Omega Manager ${chalk.dim(`— migration: ${ensureTargetsRename.MIGRATION_NAME}`)}`));
+    console.log(chalk.bold.cyan(`🚀 Omega Manager ${chalk.dim(`(migration: ${ensureTargetsRename.MIGRATION_NAME})`)}`));
     console.log(`  ${chalk.dim('Root:')}     ${brandRoot}`);
 
     const result = await ensureTargetsRename({ brandRoot, options });

@@ -160,9 +160,12 @@ const { user } = omega.auth;
 
 ## DOM (`dom.js`)
 
-- **Exports**: `pageDocument()`, `loadScript(options)`, `ready()`, `whenSettled(fn, options)`, `replaceChildren(el, ...nodes)`
+- **Exports**: `pageDocument()`, `loadScript(options)`, `ready()`, `whenParsed(fn, options)`, `whenSettled(fn, options)`, `replaceChildren(el, ...nodes)`
 - **`pageDocument()`**: the global `document`, or null where there is none (a worker, Node). The ONE home of that default
 - **`replaceChildren(el, ...nodes)`**: the ONE way browser code swaps an element's children. It calls the native `replaceChildren` where the browser has it, else clears `innerHTML` and appends, because the native method is newer than the browser floor ([devkit](../devkit/index.md)'s `NEWER_BROWSER_APIS`). Every other site calls this helper (motion's marquee, verts' promo, web's dev palette and the verts test page)
+- **`whenParsed(fn, { doc })`** (also `omega.dom.whenParsed`): the ONE wait for a parsed page, and `ready()` is its promise form
+  - It runs `fn` at once when `doc` (the page's `document` unless given) has its root element and is past `loading`, else once at `doc`'s `DOMContentLoaded`, and returns nothing
+  - The icon renderer, motion, desktop's preload (theme applier, title bar stamp) and renderer binders (tooltips, verts), and extension's vert binder all wait through it
 - **`whenSettled(fn, { timeout, fallbackDelay, doc })`**: the ONE scheduler for work kept out of the first-paint window (the motion dotfield, the Sentry SDK). Once `doc` is complete (no `doc` counts as complete), or at the window's `load`, or after a 10 s ceiling when `load` never fires, it asks `requestIdleCallback` with `timeout`; where that is missing it runs `fn` after `fallbackDelay` ms, or at once when none is given
 - **loadScript Options**: src, async, defer, crossorigin, integrity, timeout, retries
 

@@ -8,7 +8,8 @@
 const path  = require('path');
 const fs    = require('fs');
 const { closeChrome } = require('@omega.js/devkit/test/browser');
-const { chromeArgs, launchChrome, waitForTarget } = require('./helpers.js');
+const { chromeArgs } = require('@omega.js/devkit/test/offline-args');
+const { launchChrome, waitForTarget } = require('./helpers.js');
 
 // The bundled fixture extension: the package's own run boots it.
 const FIXTURE_PROJECT = path.join(__dirname, '..', 'fixtures', 'consumer-extension');
@@ -88,8 +89,8 @@ function bootBlocker(discovery) {
 /**
  * The built extension of one run, as the run's facts carry it (`boot`): the project
  * it belongs to and where it is, or why the boot layer skips (`skip`) or fails (`error`),
- * and the Chrome switches its launch adds (`args`): helpers.js's `chromeArgs(env)`,
- * OFFLINE_ARGS (exported there), none in extended mode.
+ * and the Chrome switches its launch adds (`args`): `chromeArgs(env)` from devkit's
+ * `@omega.js/devkit/test/offline-args`, OFFLINE_ARGS (exported there), none in extended mode.
  * @param {string} projectRoot - The target root.
  * @param {object} [options]
  * @param {object} [options.env] - the environment naming the overrides and TEST_EXTENDED_MODE (default: process.env)

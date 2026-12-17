@@ -64,7 +64,7 @@ function publishToWebsite({ brand, post, env = process.env }) {
   const webTarget = brand.targets.find((entry) => entry.target === 'web');
 
   if (!webTarget) {
-    throw new Error(`Brand ${brand.id} has no website target under targets/ — devlog's 'website' destination needs one`);
+    throw new Error(`Brand ${brand.id} has no website target under targets/: devlog's 'website' destination needs one`);
   }
 
   const now = new Date();

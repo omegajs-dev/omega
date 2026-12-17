@@ -10,7 +10,7 @@ const assert = require('node:assert/strict');
 const { describe, inApp } = require('@omega.js/desktop/test');
 
 describe('window-manager (main)', () => {
-  inApp('main', ({ test, steps, omega }) => {
+  inApp('main', ({ test, steps, thrownBy, omega }) => {
     const step = steps();
     let win;
 
@@ -183,6 +183,14 @@ describe('window-manager (main)', () => {
         omega._allowQuit = false;
       }
     }), (value) => assert.strictEqual(value, true));
+
+    test('a titleBar word other than inset or native is refused by name, and no window is registered', async () => {
+      const refusal = await thrownBy(() => omega.windows.create('probe', { titleBar: 'hidden' }));
+      return { refusal, registered: omega.windows.get('probe') };
+    }, ({ refusal, registered }) => {
+      assert.strictEqual(refusal, 'windows.probe.titleBar is "hidden": it is \'inset\' or \'native\'');
+      assert.strictEqual(registered, null);
+    });
   });
 
   // An app of its own: the predicate reads the process per window, and this case tells it to show for good.

@@ -2,7 +2,8 @@
 // a whole budget of silence with a case still waiting ends the child and fails the
 // launch with a report, the same silence after every case reported only ends it,
 // and a crash quotes the child's last stderr lines. Each launch is a real Node
-// child standing in for Electron; its env carries no CI word, so no flag is added.
+// child standing in for Electron. Its env names no CI and an extended run, so the
+// launch adds no Chromium switch, which Node would refuse ahead of the app file.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -38,7 +39,7 @@ function launch(source, options = {}) {
   fs.writeFileSync(entry, source);
   const lines = [];
   const drive = driveApp({
-    bin: process.execPath, entry, cwd: root, env: { PATH: process.env.PATH }, onLine: (line) => lines.push(line), label: 'boot', cases: [], ...options,
+    bin: process.execPath, entry, cwd: root, env: { PATH: process.env.PATH, TEST_EXTENDED_MODE: 'true' }, onLine: (line) => lines.push(line), label: 'boot', cases: [], ...options,
   });
   return { root, lines, drive };
 }

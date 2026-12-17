@@ -27,10 +27,13 @@ function canPrompt(options) {
  *
  * @param {string} message - What the real run would do ("create list …").
  * @param {*} [result] - Returned verbatim (a handler return, usually).
+ * @param {object} [options]
+ * @param {string} [options.indent] - Leading spaces, so a line nested under a
+ *   step's own sub-line sits at its depth (default: an operation's six)
  * @returns {*} The `result` argument.
  */
-function dryRunPlan(message, result) {
-  console.log(`      ${chalk.dim(`⊘ Dry run — would ${message}`)}`);
+function dryRunPlan(message, result, options = {}) {
+  console.log(`${options.indent ?? '      '}${chalk.dim(`⊘ Dry run: would ${message}`)}`);
   return result;
 }
 

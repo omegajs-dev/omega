@@ -10,6 +10,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const chalk = require('chalk').default;
 const { isCI } = require('@omega.js/devkit/ci');
+const { chromeArgs } = require('@omega.js/devkit/test/offline-args');
 const { caseLimit } = require('@omega.js/devkit/test/app-engine');
 
 // Every kit event line starts with it: workkit-core's EVENT_PREFIX, spelled here
@@ -45,13 +46,16 @@ function resolveElectron(root) {
 
 /**
  * The args an Electron child launches with: a Linux CI runner gets `--no-sandbox`,
- * since Electron's SUID sandbox helper aborts where unprivileged user namespaces are restricted.
+ * since Electron's SUID sandbox helper aborts where unprivileged user namespaces are restricted,
+ * then devkit's `chromeArgs(env)`, the offline switch on a normal run and none under
+ * `--extended`, set before the app folder so Chromium reads it as its own.
  * @param {string} entry - The app directory Electron loads.
  * @param {{env?: object, platform?: string}} [options] - The environment and platform to read.
  * @returns {string[]} The args.
  */
 function electronArgs(entry, { env = process.env, platform = process.platform } = {}) {
-  return isCI(env) && platform === 'linux' ? ['--no-sandbox', entry] : [entry];
+  const sandbox = isCI(env) && platform === 'linux' ? ['--no-sandbox'] : [];
+  return [...sandbox, ...chromeArgs(env), entry];
 }
 
 /**

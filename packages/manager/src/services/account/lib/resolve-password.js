@@ -63,7 +63,7 @@ function createPasswordResolver({ brandRoot, domain, brand, dryRun, env = proces
     if (hook) {
       const password = await hook.fn({ email, domain, apex: getApexDomain(domain), brand });
       if (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH) {
-        throw new Error(`Hook ${HOOK_POINT} (${hook.file}) returned an invalid password for ${email} — must be a string of at least ${MIN_PASSWORD_LENGTH} characters`);
+        throw new Error(`Hook ${HOOK_POINT} (${hook.file}) returned an invalid password for ${email}: must be a string of at least ${MIN_PASSWORD_LENGTH} characters`);
       }
       return { password, source: `hook ${hook.file}` };
     }

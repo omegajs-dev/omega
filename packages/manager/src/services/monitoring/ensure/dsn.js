@@ -18,7 +18,7 @@ module.exports = async function ensureDsn(context) {
   const targets = Object.keys(projects);
 
   if (!org || targets.length === 0) {
-    console.log(`      ${chalk.dim('⊘ No projects resolved — nothing to land')}`);
+    console.log(`      ${chalk.dim('⊘ No projects resolved: nothing to land')}`);
     return {};
   }
 
@@ -31,8 +31,8 @@ module.exports = async function ensureDsn(context) {
     const active = (keys || []).find((key) => key.isActive !== false && key.dsn?.public);
 
     if (!active) {
-      console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(slug)} has no active client key — create one in Sentry, then rerun`);
-      return { status: 'warned', reason: `${slug} has no active client key — create one in Sentry`, output: { dsn: { missingKey: slug } } };
+      console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(slug)} has no active client key: create one in Sentry, then rerun`);
+      return { status: 'warned', reason: `${slug} has no active client key: create one in Sentry`, output: { dsn: { missingKey: slug } } };
     }
 
     const dsn = active.dsn.public;
@@ -45,7 +45,7 @@ module.exports = async function ensureDsn(context) {
     }
 
     edits[`targets.${target}.monitoring.providers.sentry.dsn`] = dsn;
-    console.log(`      ${chalk.yellow('↻')} ${chalk.cyan(target)} DSN ${current ? 'drifted — updating' : 'landing'}`);
+    console.log(`      ${chalk.yellow('↻')} ${chalk.cyan(target)} DSN ${current ? 'drifted, updating' : 'landing'}`);
   }
 
   writeBrandConfig(context, edits);

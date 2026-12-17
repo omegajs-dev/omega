@@ -33,7 +33,7 @@ module.exports = {
       throw new Error('Test provider is not available in production');
     }
 
-    const productType = product.type || 'subscription';
+    const productType = product.type;
     const declined = simulate === 'decline';
     // An ABANDONED checkout is the absence of an event, not a different one: the session
     // comes back as it always does and no webhook is fired

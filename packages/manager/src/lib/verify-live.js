@@ -27,10 +27,10 @@ const REQUEST_TIMEOUT_MS = 15_000;
 function resolveVerifySurface(brandConfig) {
   const projectId = brandConfig?.cloud?.config?.projectId;
   if (!projectId) {
-    return { url: null, hostnames: [], gated: 'no cloud project configured — no live surface to verify' };
+    return { url: null, hostnames: [], gated: 'no cloud project configured: no live surface to verify' };
   }
   if (isDemoProject(projectId)) {
-    return { url: null, hostnames: [], gated: `${projectId} is a demo-* (emulator-only) project — no live surface to verify` };
+    return { url: null, hostnames: [], gated: `${projectId} is a demo-* (emulator-only) project: no live surface to verify` };
   }
 
   const url = (brandConfig?.brand?.url || '').replace(/\/$/, '');
@@ -67,7 +67,7 @@ async function checkSite(surface, transports) {
   try {
     response = await request(surface, transports);
   } catch (error) {
-    return { status: 'error', error: `${surface.url} unreachable — ${error.message}` };
+    return { status: 'error', error: `${surface.url} unreachable: ${error.message}` };
   }
 
   if (response.status !== 200) {
@@ -81,7 +81,7 @@ async function checkSite(surface, transports) {
 
   const body = await response.text();
   if (body.length < MIN_BODY_BYTES) {
-    return { status: 'error', error: `${surface.url} served a ${body.length}-byte body (expected ≥ ${MIN_BODY_BYTES} — a 200 empty shell is not a live site)` };
+    return { status: 'error', error: `${surface.url} served a ${body.length}-byte body (expected ≥ ${MIN_BODY_BYTES}: a 200 empty shell is not a live site)` };
   }
 
   return { status: 'success', error: null };
@@ -101,7 +101,7 @@ async function checkDomain(surface, transports) {
     try {
       await resolve(hostname);
     } catch (error) {
-      return { status: 'error', error: `${hostname} does not resolve — ${error.message}` };
+      return { status: 'error', error: `${hostname} does not resolve: ${error.message}` };
     }
   }
 
@@ -120,7 +120,7 @@ async function checkCloudflare(surface, transports) {
   try {
     response = await request(surface, transports);
   } catch (error) {
-    return { status: 'error', error: `${surface.url} unreachable — ${error.message}` };
+    return { status: 'error', error: `${surface.url} unreachable: ${error.message}` };
   }
 
   const ray = response.headers.get('cf-ray');
@@ -161,7 +161,7 @@ async function runVerifyLegs(targets, brandConfig, transports = {}, options = {}
 
   // A dry run is plan-only everywhere else in the manager — the live sweep is
   // no exception: it reports the legs it would run and sends no traffic.
-  const gated = options.dryRun ? 'dry-run — the live sweep is plan-only here' : surface.gated;
+  const gated = options.dryRun ? 'dry-run: the live sweep is plan-only here' : surface.gated;
   if (gated) {
     return names.map((name) => ({ service: `verify:${name}`, status: 'skipped', output: null, error: null, reason: gated }));
   }

@@ -2,7 +2,7 @@
  * What counts as a tracking mark, for `tracking-marks.test.js`: an issue number,
  * a tag of the old plan board, or a trace of who asked for a thing and when.
  */
-const { parseScript, walk } = require('./convert-suites-ast.js');
+const { scriptStrings } = require('./convert-suites-ast.js');
 const { commentsIn } = require('./code-comments.js');
 
 const STYLESHEET = /\.s?css$/;
@@ -44,12 +44,7 @@ function marksIn(text) {
 
 /** Every mark a script's strings hold, as `line mark`; its comments, names and regexes are never printed. */
 function marksInStrings(file, text) {
-  const marks = [];
-  walk(parseScript(text), (node) => {
-    const value = node.type === 'TemplateElement' ? node.value.cooked : node.type === 'Literal' && node.value;
-    if (typeof value === 'string') marks.push(...marksIn(value).map(({ mark }) => `${node.loc.start.line} ${mark}`));
-  });
-  return marks;
+  return scriptStrings(text).flatMap(({ line, value }) => marksIn(value).map(({ mark }) => `${line} ${mark}`));
 }
 
 /** Every mark a written file holds, as `line mark`. A file with a null byte is no text; a stylesheet is read for its comments. */

@@ -27,7 +27,7 @@ module.exports = {
   async createIntent({ uid, orderId, product, productId, discount, confirmationUrl, cancelUrl, ctx }) {
     const CoinbaseLib = require('../../../../libraries/payment/providers/coinbase.js');
 
-    const productType = product.type || 'subscription';
+    const productType = product.type;
 
     if (productType !== 'one-time') {
       throw new Error(`Coinbase Commerce cannot sell ${product.id}: a crypto charge is a one-time payment and this product is a ${productType}`);

@@ -18,6 +18,7 @@ const ROOT_MODULES = path.join(PACKAGE_ROOT, '..', '..', 'node_modules');
 const CONFIG = path.join(PACKAGE_ROOT, 'dist', 'vendor', 'config', 'index.js');
 const SUITE_FILE = 'test/home/own-home.test.js';
 const CASE = 'notes its home';
+const skip = fs.existsSync(ROOT_MODULES) ? false : 'needs the monorepo\'s root node_modules, which an installed package has not';
 
 // The case's suite: it writes the home it runs on, its list, and what a program it starts sees.
 const SUITE = `const fs = require('node:fs');
@@ -47,7 +48,7 @@ function ownPackage() {
   return dir;
 }
 
-describe('the package\'s own run', () => {
+describe('the package\'s own run', { skip }, () => {
   test('the verb, its suites and what they start are on a throwaway home, never the one under HOME', { timeout: VERB_CASE_TIMEOUT }, async () => {
     const { home, list, bytes } = seededMachine('extension-own-home-machine-');
     const dir = ownPackage();

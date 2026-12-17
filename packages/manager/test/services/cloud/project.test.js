@@ -580,7 +580,7 @@ describe('cloud', () => {
     await handler(handlerContext(brandConfig(), api, { brandRoot: stagedRoot(), options: { dryRun: true } }));
 
     assert.deepStrictEqual(api.mutations(), [], 'a dry run grants nothing');
-    assert.match(lines.join('\n'), /Dry run .{0,3} would grant roles\/iam\.serviceAccountUser on the default service accounts/);
+    assert.match(lines.join('\n'), /Dry run: would grant roles\/iam\.serviceAccountUser on the default service accounts/);
   });
 
   test('service-account: a refused actAs grant warns LOUDLY with the by-hand command', async (t) => {

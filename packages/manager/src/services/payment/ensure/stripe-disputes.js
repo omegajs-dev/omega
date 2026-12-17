@@ -33,7 +33,7 @@ module.exports = async function ensureStripeDisputes(context) {
     ? `https://dashboard.stripe.com/${serviceData.stripeAccountId}/settings/disputes`
     : 'https://dashboard.stripe.com/settings/disputes';
 
-  console.log(`      ${chalk.yellow('⚠')} No API for dispute protection — activate ${chalk.bold('Enhanced Dispute Protection')} in the Dashboard`);
+  console.log(`      ${chalk.yellow('⚠')} No API for dispute protection: activate ${chalk.bold('Enhanced Dispute Protection')} in the Dashboard`);
 
   if (canPrompt(options)) {
     await pressEnterToOpen(disputesUrl, 'the Stripe dispute settings', { env: options.env });
@@ -50,7 +50,7 @@ module.exports = async function ensureStripeDisputes(context) {
 
   return {
     status: 'warned',
-    reason: 'Enhanced Dispute Protection not confirmed — activate it in the Stripe Dashboard',
+    reason: 'Enhanced Dispute Protection not confirmed: activate it in the Stripe Dashboard',
     output: { stripeDisputes: { disputesUrl } },
   };
 };

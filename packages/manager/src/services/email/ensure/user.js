@@ -24,7 +24,7 @@ module.exports = async function ensureUser(context) {
   const agent = await db.getDoc(`agents/${agentId}`);
 
   if (!agent) {
-    console.log(`      ${chalk.red('✗')} Agent ${chalk.cyan(agentId)} not found in Replyify — check inbound.email.providers.replyify.agentId`);
+    console.log(`      ${chalk.red('✗')} Agent ${chalk.cyan(agentId)} not found in Replyify: check inbound.email.providers.replyify.agentId`);
     return { status: 'error', error: `agent ${agentId} not found` };
   }
 

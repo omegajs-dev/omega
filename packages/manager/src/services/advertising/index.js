@@ -25,7 +25,7 @@ module.exports.run = createServiceRunner({
     // `advertising: { providers: { adsense: {} } }` opts in).
     const provider = context.brandConfig.advertising?.providers?.adsense;
     if (!provider) {
-      return { skip: true, reason: 'no advertising.providers.adsense section in omega.json5 (author it — even empty — to opt in)' };
+      return { skip: true, reason: 'no advertising.providers.adsense section in omega.json5 (author it, even empty, to opt in)' };
     }
 
     const domain = (context.brandConfig.brand?.url || '').replace(/^https?:\/\//, '').replace(/\/$/, '');
@@ -76,7 +76,7 @@ module.exports.run = createServiceRunner({
       });
     }
     if (!client) {
-      return { skip: true, reason: 'no advertising.providers.adsense.client configured (ca-pub-… from https://adsense.google.com → Settings → Account information — or rerun interactively)' };
+      return { skip: true, reason: 'no advertising.providers.adsense.client configured (ca-pub-… from https://adsense.google.com → Settings → Account information, or rerun interactively)' };
     }
     const accountId = client.replace(/^ca-/, '');
 

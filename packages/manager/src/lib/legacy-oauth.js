@@ -32,7 +32,7 @@ function convertLegacyOAuthSecret(brandRoot) {
   }
 
   if (jetpack.exists(canonicalPath)) {
-    return { converted: false, reason: `${CANONICAL_FILE} already exists — ${LEGACY_FILE} left for you to compare and delete` };
+    return { converted: false, reason: `${CANONICAL_FILE} already exists; ${LEGACY_FILE} left for you to compare and delete` };
   }
 
   // A hand-carried file is external input: an unreadable or unrecognized one

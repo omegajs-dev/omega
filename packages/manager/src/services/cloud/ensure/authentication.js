@@ -48,7 +48,7 @@ module.exports = async function ensureAuthentication(context) {
     if (!config) {
       console.log(`      ${chalk.yellow('⚠')} Could not get Identity Platform config`);
       console.log(`      ${chalk.dim('→')} Enable Identity Platform in the Firebase Console, then rerun`);
-      return { status: 'warned', reason: 'no Identity Platform config — enable it in the Firebase Console', output: { authentication: { error: 'no identity config' } } };
+      return { status: 'warned', reason: 'no Identity Platform config: enable it in the Firebase Console', output: { authentication: { error: 'no identity config' } } };
     }
   } else {
     console.log(`      ${chalk.green('✓')} Identity Platform enabled`);
@@ -168,14 +168,14 @@ module.exports = async function ensureAuthentication(context) {
     warnings.push('Google sign-in is missing its OAuth credentials');
   } else {
     // No API to create the OAuth client — manual enable in the console
-    console.log(`      ${chalk.yellow('⚠')} Google sign-in not enabled — requires one-time manual setup`);
-    console.log(`      ${chalk.dim('→')} Enable "Google", pick a support email, Save — then rerun`);
+    console.log(`      ${chalk.yellow('⚠')} Google sign-in not enabled: requires one-time manual setup`);
+    console.log(`      ${chalk.dim('→')} Enable "Google", pick a support email, Save, then rerun`);
     if (canPrompt(options)) {
       await pressEnterToOpen(firebaseAuthUrl, 'the sign-in providers page', { env: options.env });
     } else {
       console.log(`      ${chalk.dim('→')} ${chalk.cyan(firebaseAuthUrl)}`);
     }
-    warnings.push('Google sign-in not enabled — one-time manual setup');
+    warnings.push('Google sign-in not enabled: one-time manual setup');
   }
 
   // === OAuth client redirect URIs (no API — instructions + confirm until done) ===

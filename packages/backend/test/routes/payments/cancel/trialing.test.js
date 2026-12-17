@@ -14,14 +14,11 @@ const { buildUser, callHandler } = require('../../../lib/_route-harness.js');
 const { productionEnv } = require('../../../lib/_signal-env.js');
 const { omegaOn } = require('../../../lib/_staged-omega.js');
 const { ownContext } = require('../../../lib/_own-omega.js');
+const { stamp, withStripe, withChargebeeRequest, withPayPalRequest, requestReturning } = require('../../../lib/_webhook-harness.js');
 
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../../dist/omega/routes/payments/cancel/post.js'));
 const isTrialing = require('../../../../dist/omega/routes/payments/cancel/_is-trialing.js');
-
-const { withStripe } = require('../../../lib/_webhook-harness.js');
-const ChargebeeLib = require('../../../../dist/omega/libraries/payment/providers/chargebee.js');
-const PayPalLib = require('../../../../dist/omega/libraries/payment/providers/paypal.js');
 
 const stripeCancel = require('../../../../dist/omega/routes/payments/cancel/providers/stripe.js');
 const chargebeeCancel = require('../../../../dist/omega/routes/payments/cancel/providers/chargebee.js');
@@ -40,7 +37,6 @@ const DAY = 24 * 60 * 60;
 function youngSubscriber({ uid, trialing }) {
   const nowUNIX = Math.floor(Date.now() / 1000);
   const trialEndUNIX = nowUNIX + (14 * DAY);
-  const stamp = (unix) => ({ timestamp: new Date(unix * 1000).toISOString(), timestampUNIX: unix });
 
   return buildUser({
     auth: { uid: uid, email: `${uid}@example.com` },
@@ -85,7 +81,6 @@ function cancelInProduction(omega, user) {
 
 // The subscription shapes the pipeline writes, as the classifier sees them.
 const nowUNIX = Math.floor(Date.now() / 1000);
-const at = (unix) => ({ timestamp: new Date(unix * 1000).toISOString(), timestampUNIX: unix });
 
 // ─── the providers ──────────────────────────────────────────────────────────
 
@@ -100,25 +95,12 @@ function subscriptionInState(trialing) {
     product: { id: 'premium', name: 'Premium' },
     status: 'active',
     cancellation: { pending: false },
-    expires: at(trialing ? trialEndUNIX : nowUNIX + (30 * DAY)),
+    expires: stamp(trialing ? trialEndUNIX : nowUNIX + (30 * DAY)),
     trial: trialing
-      ? { claimed: true, expires: at(trialEndUNIX) }
+      ? { claimed: true, expires: stamp(trialEndUNIX) }
       : { claimed: false },
-    payment: { resourceId: 'sub_test_immediacy', startDate: at(nowUNIX - (60 * DAY)) },
+    payment: { resourceId: 'sub_test_immediacy', startDate: stamp(nowUNIX - (60 * DAY)) },
   };
-}
-
-/** Run fn with a library method replaced by a stand-in, restored afterwards. */
-async function withStub(library, method, replacement, fn) {
-  const real = library[method];
-
-  library[method] = replacement;
-
-  try {
-    return await fn();
-  } finally {
-    library[method] = real;
-  }
 }
 
 /** Cancel through a provider, in the trialing or the paid state; answers its log lines, where each names the cancel it performed. */
@@ -166,8 +148,8 @@ describe('Payment cancel endpoint: a trial cancels immediately', () => {
 
     assert.strictEqual(isTrialing({
       status: 'active',
-      trial: { claimed: true, expires: at(trialEnd) },
-      expires: at(trialEnd),
+      trial: { claimed: true, expires: stamp(trialEnd) },
+      expires: stamp(trialEnd),
     }), true, 'A live trial expires exactly when its trial does');
   });
 
@@ -176,8 +158,8 @@ describe('Payment cancel endpoint: a trial cancels immediately', () => {
     // while `trial.expires` stays put: that gap IS the conversion.
     assert.strictEqual(isTrialing({
       status: 'active',
-      trial: { claimed: true, expires: at(nowUNIX - DAY) },
-      expires: at(nowUNIX + (30 * DAY)),
+      trial: { claimed: true, expires: stamp(nowUNIX - DAY) },
+      expires: stamp(nowUNIX + (30 * DAY)),
     }), false, 'A converted trial is a paid subscription and cancels at period end');
   });
 
@@ -185,7 +167,7 @@ describe('Payment cancel endpoint: a trial cancels immediately', () => {
     assert.strictEqual(isTrialing({
       status: 'active',
       trial: { claimed: false },
-      expires: at(nowUNIX + (30 * DAY)),
+      expires: stamp(nowUNIX + (30 * DAY)),
     }), false, 'No trial claimed, no immediate cancel');
   });
 
@@ -196,8 +178,8 @@ describe('Payment cancel endpoint: a trial cancels immediately', () => {
 
     assert.strictEqual(isTrialing({
       status: 'suspended',
-      trial: { claimed: true, expires: at(trialEnd) },
-      expires: at(trialEnd),
+      trial: { claimed: true, expires: stamp(trialEnd) },
+      expires: stamp(trialEnd),
     }), false, 'Only a live subscription can be in its trial');
   });
 
@@ -208,8 +190,8 @@ describe('Payment cancel endpoint: a trial cancels immediately', () => {
 
     assert.strictEqual(isTrialing({
       status: 'active',
-      trial: { claimed: true, expires: at(trialEnd) },
-      expires: at(trialEnd),
+      trial: { claimed: true, expires: stamp(trialEnd) },
+      expires: stamp(trialEnd),
     }), true, 'An unswept expired trial has no paid period to serve out');
   });
 
@@ -254,21 +236,17 @@ describe('Payment cancel endpoint: a trial cancels immediately', () => {
   test('chargebee-cancels-a-trial-immediately-and-a-paid-subscription-at-end-of-term', async () => {
     const { omega } = await emulator();
     const calls = [];
-    const request = async (path, options) => { calls.push({ path, options }); return {}; };
+    const request = requestReturning({ '/subscriptions/sub_test_immediacy/cancel_for_items': {} }, calls, { provider: 'chargebee' });
 
-    const trialLogs = await withStub(ChargebeeLib, 'init', () => ({}), () => (
-      withStub(ChargebeeLib, 'request', request, () => cancelVia(chargebeeCancel, { trialing: true, omega }))
-    ));
+    const trialLogs = await withChargebeeRequest(request, () => cancelVia(chargebeeCancel, { trialing: true, omega }));
 
     assert.strictEqual(calls.length, 1, 'One cancel call');
-    assert.strictEqual(calls[0].path, '/subscriptions/sub_test_immediacy/cancel_for_items', 'Chargebee\'s cancel endpoint');
+    assert.strictEqual(calls[0].endpoint, '/subscriptions/sub_test_immediacy/cancel_for_items', 'Chargebee\'s cancel endpoint');
     assert.strictEqual(calls[0].options.body.cancel_option, 'immediately', 'A trial takes the immediate path');
     assert.match(trialLogs.join('\n'), /immediate \(trialing\)/, 'and the log names it');
 
     calls.length = 0;
-    const paidLogs = await withStub(ChargebeeLib, 'init', () => ({}), () => (
-      withStub(ChargebeeLib, 'request', request, () => cancelVia(chargebeeCancel, { trialing: false, omega }))
-    ));
+    const paidLogs = await withChargebeeRequest(request, () => cancelVia(chargebeeCancel, { trialing: false, omega }));
 
     assert.strictEqual(calls[0].options.body.cancel_option, 'end_of_term', 'A paid subscription runs to the end of its term');
     assert.match(paidLogs.join('\n'), /at period end/, 'and the log says so');
@@ -281,20 +259,20 @@ describe('Payment cancel endpoint: a trial cancels immediately', () => {
     // writes. The immediacy itself lives in the unified transform, pinned in
     // payments/paypal/to-unified-subscription.test.js.
     const calls = [];
-    const request = async (path, options) => { calls.push({ path, body: JSON.parse(options.body) }); return {}; };
+    const request = requestReturning({ '/v1/billing/subscriptions/sub_test_immediacy/cancel': {} }, calls);
 
-    const trialLogs = await withStub(PayPalLib, 'request', request, () => cancelVia(paypalCancel, { trialing: true, omega }));
+    const trialLogs = await withPayPalRequest(request, () => cancelVia(paypalCancel, { trialing: true, omega }));
 
     assert.strictEqual(calls.length, 1, 'One cancel call');
-    assert.strictEqual(calls[0].path, '/v1/billing/subscriptions/sub_test_immediacy/cancel', 'PayPal\'s cancel endpoint');
-    assert.match(calls[0].body.reason, /free trial/i, 'The reason PayPal records says this was a trial cancel');
+    assert.strictEqual(calls[0].endpoint, '/v1/billing/subscriptions/sub_test_immediacy/cancel', 'PayPal\'s cancel endpoint');
+    assert.match(JSON.parse(calls[0].options.body).reason, /free trial/i, 'The reason PayPal records says this was a trial cancel');
     assert.match(trialLogs.join('\n'), /immediate \(trialing\)/, 'and our log names it');
 
     calls.length = 0;
-    const paidLogs = await withStub(PayPalLib, 'request', request, () => cancelVia(paypalCancel, { trialing: false, omega }));
+    const paidLogs = await withPayPalRequest(request, () => cancelVia(paypalCancel, { trialing: false, omega }));
 
-    assert.strictEqual(calls[0].path, '/v1/billing/subscriptions/sub_test_immediacy/cancel', 'The same endpoint: PayPal has only the one');
-    assert.match(calls[0].body.reason, /requested cancellation/i, 'with the ordinary reason');
+    assert.strictEqual(calls[0].endpoint, '/v1/billing/subscriptions/sub_test_immediacy/cancel', 'The same endpoint: PayPal has only the one');
+    assert.match(JSON.parse(calls[0].options.body).reason, /requested cancellation/i, 'with the ordinary reason');
     assert.match(paidLogs.join('\n'), /at period end/, 'and the log says which cancel this was');
   });
 

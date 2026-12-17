@@ -29,7 +29,7 @@ module.exports = async function ensurePublication(context) {
     const publication = await api.getPublication(configuredId);
 
     if (!publication) {
-      console.log(`      ${chalk.yellow('⚠')} Publication ${chalk.cyan(configuredId)} is not accessible with this API key — fix the id or the key, then rerun`);
+      console.log(`      ${chalk.yellow('⚠')} Publication ${chalk.cyan(configuredId)} is not accessible with this API key: fix the id or the key, then rerun`);
       return { status: 'warned', reason: 'the configured publication is not accessible with this API key', output: { publication: { publicationId: configuredId, accessible: false } } };
     }
 
@@ -61,7 +61,7 @@ module.exports = async function ensurePublication(context) {
   }
 
   // 3. Nothing matches — publications are dashboard-only, print the values to copy
-  console.log(`      ${chalk.yellow('⚠')} No publication matches ${chalk.cyan(brandName)} — create one at ${chalk.cyan(CREATE_URL)}:`);
+  console.log(`      ${chalk.yellow('⚠')} No publication matches ${chalk.cyan(brandName)}: create one at ${chalk.cyan(CREATE_URL)}:`);
   console.log(`        ${chalk.dim('Publication name:')}       ${chalk.cyan(brandName)}`);
   console.log(`        ${chalk.dim('This publication is...:')} ${chalk.cyan(brandConfig.brand?.description || `News and updates from ${brandName}`)}`);
   console.log(`        ${chalk.dim('Subdomain:')}              ${chalk.cyan(brandId)}`);
@@ -91,5 +91,5 @@ module.exports = async function ensurePublication(context) {
     }
   }
 
-  return { status: 'warned', reason: 'no publication yet — create one in the beehiiv dashboard', output: { publication: { missing: true, suggestedName: brandName } } };
+  return { status: 'warned', reason: 'no publication yet: create one in the beehiiv dashboard', output: { publication: { missing: true, suggestedName: brandName } } };
 };

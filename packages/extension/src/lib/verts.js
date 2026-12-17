@@ -7,6 +7,8 @@
  * Content scripts deliberately do NOT auto-wire (same rule as lib/icons.js):
  * scanning a HOST page's whole DOM would mount verts into arbitrary websites.
  */
+import { whenParsed } from '@omega.js/client/modules/dom.js';
+
 // The element vocabulary (mirrors @omega.js/desktop's renderer binder)
 const SELECTOR = '[data-omega-vert]';
 
@@ -52,11 +54,7 @@ function wireAds(omega) {
     scan(document.documentElement);
   };
 
-  if (document.documentElement && document.readyState !== 'loading') {
-    start();
-  } else {
-    document.addEventListener('DOMContentLoaded', start, { once: true });
-  }
+  whenParsed(start);
 }
 
 export { wireAds };

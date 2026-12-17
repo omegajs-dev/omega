@@ -3,13 +3,16 @@
  * not configured at all: the ONE copy both provider services read.
  *
  * Every provider webhook OMEGA manages points at the parent @omega.js/backend's
- * `/omega/marketing/webhook/forward` endpoint, on the `apiAddress` of the
- * RESOLVED `company.url` (this brand's own url when it names no company). So the
- * opt-out, the no-parent refusal and the address are one decision, made here,
+ * `FORWARD_PATH` endpoint, on the `apiAddress` of the RESOLVED `company.url`
+ * (this brand's own url when it names no company). So the opt-out, the
+ * no-parent refusal, the route and the address are one decision, made here,
  * and a provider service only spells its own provider and its own payload.
  */
 const chalk = require('chalk').default;
 const { apiAddress, brandHost } = require('@omega.js/config');
+
+// The parent backend's forwarder route, under its API address
+const FORWARD_PATH = '/omega/marketing/webhook/forward';
 
 /**
  * The parent's Firebase project id, from the RESOLVED `company.cloud.config`:
@@ -66,4 +69,4 @@ function resolveParentHost(context, what) {
   return { parentApi };
 }
 
-module.exports = { resolveParentHost };
+module.exports = { FORWARD_PATH, resolveParentHost };

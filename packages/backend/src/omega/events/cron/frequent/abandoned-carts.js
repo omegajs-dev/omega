@@ -1,9 +1,10 @@
 import powertools from 'node-powertools';
-import cartConfig from '../../../libraries/abandoned-cart-config.js';
+import { REMINDER_DELAYS, COLLECTION, STATUS } from '@omega.js/client/modules/abandoned-cart.js';
 import account from '../../../helpers/account.js';
+import products from '../../../libraries/payment/products.js';
 
-const { REMINDER_DELAYS, COLLECTION, STATUS } = cartConfig;
 const { User } = account;
+const { productById } = products;
 
 /**
  * Abandoned cart reminder cron job
@@ -74,12 +75,27 @@ export default async ({ ctx, omega, context }) => {
         continue;
       }
 
+      // The cart's productId is text its owner wrote, so a product the config does not
+      // hold sends nothing: the miss is logged once and the cart closed
+      let product;
+
+      try {
+        product = productById(data.productId, omega.config, { provider: 'cart', resourceType: COLLECTION, resourceId: uid });
+      } catch (e) {
+        if (!e.unresolvedProduct) {
+          throw e;
+        }
+
+        ctx.error(e.message);
+        await closeCart(ref, STATUS.COMPLETED, nowUNIX);
+        skipped++;
+        continue;
+      }
+
       // Build checkout URL from cart data
       const checkoutUrl = buildCheckoutUrl(omega.project.websiteUrl, data);
 
-      // Resolve product name from config
-      const product = (omega.config.payment?.products || []).find(p => p.id === data.productId);
-      const productName = product?.name || data.productId;
+      const productName = product.name;
       const brandName = omega.config.brand?.name || '';
 
       // Move the cart on BEFORE the send: a run that dies between the two costs one
@@ -171,7 +187,7 @@ async function deferTo(ref, nextReminderAt, nowUNIX) {
 }
 
 /**
- * Close a cart's reminders at `status`: COMPLETED or EXHAUSTED (abandoned-cart-config.js)
+ * Close a cart's reminders at `status`: COMPLETED or EXHAUSTED (@omega.js/client/modules/abandoned-cart.js)
  */
 async function closeCart(ref, status, nowUNIX) {
   const now = powertools.timestamp(new Date(), { output: 'string' });

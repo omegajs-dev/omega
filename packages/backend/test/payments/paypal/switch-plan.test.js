@@ -11,7 +11,7 @@ const provider = require('../../../dist/omega/routes/payments/plan/providers/pay
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
-const { withPayPalRequest } = require('../../lib/_webhook-harness.js');
+const { withPayPalRequest, requestReturning, paypalPlanList } = require('../../lib/_webhook-harness.js');
 
 const TRIAL_PRODUCT = { id: 'premium', name: 'Premium', type: 'subscription', trial: { days: 7 }, prices: { monthly: 20 }, paypal: { productId: 'PROD-PREMIUM' } };
 const PLAIN_PRODUCT = { id: 'proof-press', name: 'Proof Press', type: 'subscription', prices: { monthly: 5 }, paypal: { productId: 'PROD-PROOF' } };
@@ -32,27 +32,23 @@ function plan(id, amount, trialDays) {
   return { id, status: 'ACTIVE', billing_cycles: cycles };
 }
 
-const PLANS = {
-  'PROD-PREMIUM': [plan('P-PREMIUM-TRIAL', 20, 7), plan('P-PREMIUM', 20, 0)],
-  'PROD-PROOF': [plan('P-PROOF', 5, 0)],
+const PLAN_LISTS = {
+  [paypalPlanList('PROD-PREMIUM')]: { plans: [plan('P-PREMIUM-TRIAL', 20, 7), plan('P-PREMIUM', 20, 0)] },
+  [paypalPlanList('PROD-PROOF')]: { plans: [plan('P-PROOF', 5, 0)] },
 };
+
+const REVISE = '/v1/billing/subscriptions/I-TEST/revise';
 
 /** Run a switch against the fixed plan lists and return the plan id the revise asked for */
 async function switchTo(product, subscription) {
-  let revised = null;
-
-  const request = async (path, options) => {
-    if (path.includes('/revise')) {
-      revised = JSON.parse(options.body).plan_id;
-      return {};
-    }
-    const productId = new URL(`https://x${path}`).searchParams.get('product_id');
-    return { plans: JSON.parse(JSON.stringify(PLANS[productId] || [])) };
-  };
+  const calls = [];
+  const request = requestReturning({ ...PLAN_LISTS, [REVISE]: {} }, calls);
 
   await withPayPalRequest(request, () => provider.switchPlan({ resourceId: 'I-TEST', uid: '_test-switcher', subscription, product, frequency: 'monthly', ctx: ownContext(ownOmega()).ctx }));
 
-  return revised;
+  const revise = calls.find((call) => call.endpoint === REVISE);
+
+  return revise ? JSON.parse(revise.options.body).plan_id : null;
 }
 
 describe('PayPal switchPlan(): the twin a plan change lands on', () => {

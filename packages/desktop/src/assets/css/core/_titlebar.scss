@@ -1,6 +1,7 @@
 // @omega.js/desktop core titlebar: the `.omega-titlebar` strip the page template puts atop
 // every view, styled here so a desktop brand gets it on every theme. Keyed on the
-// `html[data-platform]` @omega.js/client sets during init (docs/desktop/windows.md § Inset titlebar).
+// `html[data-platform]` @omega.js/client sets during init, and on the `html[data-title-bar]`
+// the preload stamps from the window's mode (docs/desktop/windows.md § Inset titlebar).
 
 // Matches the Windows overlay height the window manager sets by default.
 $omega-titlebar-height: 36px !default;
@@ -44,5 +45,10 @@ html[data-platform="windows"] .omega-titlebar {
 
 // The native frame draws its own title bar.
 html[data-platform="linux"] .omega-titlebar {
+  display: none;
+}
+
+// A 'native' window's system frame draws its own title bar, on every platform.
+html[data-title-bar="native"] .omega-titlebar {
   display: none;
 }

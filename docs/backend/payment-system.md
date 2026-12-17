@@ -222,6 +222,8 @@ subscription: {
 }
 ```
 
+- Each date pair a provider transform builds from a provider's UNIX second, and the epoch an empty date carries (`1970-01-01T00:00:00.000Z`, `0`), is `stamp(unix)` of `libraries/stamp.js`, the one builder whose two halves always name the same whole second.
+
 `trial.claimed` says only that a trial **happened** — a converted trial and a lapsed one carry identical dates — so `trial.outcome` is the one stored conversion signal. It is additive: the provider libraries never produce it (the unified transform's `trial` carries `claimed` + `expires` only, and the user-doc write is a merge), and it is mirrored in the `@omega.js/account` user schema. Whichever path sees the trial end stamps it: the webhook pipeline writes `converted` on the charge it books as the conversion ([Subscription Transitions](#subscription-transitions)), and the trial-lapse sweep stamps whatever the provider confirms when no webhook ever comes ([Payment Cron Jobs](#payment-cron-jobs)).
 
 ## Access Check Patterns
@@ -673,6 +675,7 @@ Products are resolved differently per provider, but always end up matching a pro
 - The failure carries `permanent: true`, so the webhook pipeline dead-letters the event on its first attempt with a `PERMANENT FAILURE` line ([above](#a-lookup-the-provider-cannot-answer-never-processes-the-payload)). Its message reads `UNRESOLVED PRODUCT: <provider> <resourceType> <resourceId> names <product id, or "no product">, which matches no config.payment.products entry`.
 - The transform runs before anything is written, so the user doc, the order and the intent are left as they were.
 - The trial-lapse sweep counts such a candidate as failed, logs it, writes nothing for that user and sweeps the next one.
+- The abandoned-cart sweep resolves a cart's `productId` the same way (`cart payments-carts <uid>` in the message): a miss logs the error, closes the cart as `completed` and mails nothing, so the email names only a config product's `name`, never the text a cart's owner wrote ([below](#abandoned-cart-reminders)).
 - A test-provider event whose stored order names a product the config no longer holds is dead-lettered the same way, never moved to `basic`: the reconstructed subscription carries the stored id as `_test_<id>`, so the failure names it.
 
 ## Provider-Specific Details
@@ -771,6 +774,12 @@ payment: {
 Key rules:
 - `features` on a product is a MAP of `<catalog id>: value` — the number is the monthly limit (`-1` unlimited), and the name, icon, definition and pacing live once in the top-level `features` catalog. The retired `limits`, the per-product `features` ARRAY and the product-wide `rateLimit` are validation errors naming their replacement ([docs/shared/config.md](../shared/config.md#the-features-catalog-features-and-a-products-values--647))
 - `prices` contains **flat numbers only** — no provider-specific IDs
+- `type` is **`subscription` or `one-time` on every product**, the free tier included
+  - A product with none, or another value, fails the config load naming it ([docs/shared/config.md](../shared/config.md#validation))
+  - Every reader (the intent and plan routes, each intent provider, the manager's provider sync, the pricing page, the checkout) takes it as written, with no default
+- `prices` names **only the keys the product's type sells**: a subscription its cadences (`daily`, `weekly`, `monthly`, `annually`), a one-time product `once`, which it always names
+  - Any other key, or a `prices` naming none of them, fails the config load naming the product ([docs/shared/config.md](../shared/config.md#validation))
+  - The browser reads each price through `productPrice()`, which throws naming the product when the price is not there
 - Provider IDs live at the product level: `stripe: { productId }`, `paypal: { productId }`
 - `stripe.productId` is stable — never changes even when prices change
 - `stripe.legacyProductIds` maps old pre-migration Stripe products to this product
@@ -815,14 +824,18 @@ Reprocessing is safe by construction: the trigger's staleness guard and its `pre
 
 ### Abandoned cart reminders
 
-- The frequent cron mails whatever is due on `payments-carts/{uid}`, escalating through `REMINDER_DELAYS`: **15m, 3h, 24h, 48h, 72h** (`libraries/abandoned-cart-config.js`, the SSOT both sides read).
+- The frequent cron mails whatever is due on `payments-carts/{uid}`, escalating through `REMINDER_DELAYS`: **15m, 3h, 24h, 48h, 72h**.
+- The cart contract (`REMINDER_DELAYS`, `COLLECTION` and `STATUS`) has one home, `@omega.js/client/modules/abandoned-cart.js`: every backend and @omega.js/web file that reads or writes a cart imports it, and none types them.
 - **A cart's reminder state is the backend's**: `status`, `reminderIndex`, `nextReminderAt` and `lastActivityAt`. The browser may open a cart, restart one a purchase closed, and change what an open cart names, and nothing else.
-- A cart's `status` is one of `STATUS` in the same file:
+- A cart's `status` is one of `STATUS` in that module:
   - `pending`: reminders are running.
-  - `completed`: closed by a purchase (the webhook pipeline), a paying subscriber or a missing user (the cron). The browser may restart it.
+  - `completed`: the webhook pipeline closes an existing cart on a completed purchase and creates none. The browser may restart it.
+    - A completed purchase is a paid subscription start, a trial start included, a win-back or a one-time purchase (`PURCHASE_TRANSITIONS` in `transitions/index.js`).
+    - A failed payment, a refund or any other payment event leaves a cart as it is.
+    - The cron also closes one for a paying subscriber, a missing user, or a `productId` no config product holds (logged as an unresolved product, mailed nothing).
   - `exhausted`: the cron sent the last reminder. No browser write restarts it, so a finished run of five is final.
 - The checkout page reads the cart on load, signed-in buyers only, fire-and-forget:
-  - none, or `completed`: it writes a new cart (`status: 'pending'`, `reminderIndex: 0`, `nextReminderAt: now + 900`);
+  - none, or `completed`: it writes a new cart (`status: 'pending'`, `reminderIndex: 0`, `nextReminderAt: now + REMINDER_DELAYS[0]`);
   - `pending` or `exhausted`: it updates only `productId`, `type`, `frequency` and `metadata.updated`, so a revisit (a click on a reminder included) never restarts a run.
 - The Firestore rule (`templates/firestore.framework.rules`, `isNewCart()`) enforces it:
   - **create** is a new cart only: `owner` and `id` are the caller's uid, `status` is `pending`, `reminderIndex` is `0`, `nextReminderAt` is an integer;
@@ -898,6 +911,8 @@ Only the FIRST charge moves. Every code is `duration: 'once'`, so `users/{uid}.s
 The test provider's remaining share is the **payload it fabricates**, carrying the coupon the way Stripe reports it: a Stripe-shaped `discount` on the subscription, `amount_total` + `total_details.amount_discount` on a one-time session, and the discounted `amount_due` on a declined checkout's failed first invoice.
 
 **Both coupon shapes reach the real providers.** A code in `discount-codes.js` carries either `percent` or `amount` (flat dollars), and each provider builds its provider's own form: Stripe gets `percent_off`, or `amount_off` in CENTS with the `currency` beside it (Stripe rejects an amount coupon without one); Chargebee gets `discount_type: 'percentage'` + `discount_percentage`, or `'fixed_amount'` + `discount_amount` in the currency's minor unit + `currency_code`. Currency is `payment.currency` (default `USD`). The deterministic coupon id differs per shape (`BEM_{CODE}_{n}OFF_ONCE` vs `BEM_{CODE}_{n}AMTOFF_ONCE`) so one code can never collide with the other form, and the percent id is unchanged, so coupons already live in a brand's provider account keep resolving. Both builders are proven on the params they ask the provider to create; live-provider verification is a Stage 3 item ([#212](https://github.com/omegajs-dev/omega/issues/212)).
+
+- Both coupon lookups ask `isAlreadyGone()` (`libraries/payment/provider-errors.js`) whether the coupon is missing, the way every other lookup does: Stripe's `resource_missing` or Chargebee's own 404 creates the coupon, and any other failure (a `StripeConnectionError`, a `Chargebee API 503`) fails the checkout with that error and creates nothing.
 
 **A `validate()` result OMITS the shape a code does not have**: it never carries `amount: undefined`, because the result is not just read, it is WRITTEN: `POST /payments/intent` persists it as `payments-intents/{orderId}.discount`, and firebase-admin refuses a document containing an undefined value, throwing synchronously and failing the checkout before any provider session is created. Readers branch with `discountCodes.promoShape(discount)` → `'percent' | 'amount' | null`. The `null` arm is not defensive padding: a discount read back off an order written before the amount field existed is `valid` with neither shape, and the confirmation-email transitions are dispatched fire-and-forget, so reading a missing shape there costs the customer their receipt silently.
 

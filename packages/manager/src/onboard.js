@@ -267,7 +267,7 @@ async function collectAnswers(options, interactive, brandRoot, origin) {
   // id — the only field with no universal derivation
   let id = options.id ?? null;
   if (id != null && !ID_PATTERN.test(String(id))) {
-    throw new Error(`Invalid brand id ${JSON.stringify(String(id))} — ${ID_HINT}`);
+    throw new Error(`Invalid brand id ${JSON.stringify(String(id))}: ${ID_HINT}`);
   }
   if (!id) {
     if (interactive) {
@@ -305,7 +305,7 @@ async function collectAnswers(options, interactive, brandRoot, origin) {
 
   let url = options.url ?? null;
   if (url != null && !/^https?:\/\//.test(String(url))) {
-    throw new Error(`Invalid brand url ${JSON.stringify(String(url))} — must start with http(s)://`);
+    throw new Error(`Invalid brand url ${JSON.stringify(String(url))}: must start with http(s)://`);
   }
   if (!url) {
     url = interactive
@@ -457,7 +457,7 @@ function ensureGitRepo(brandRoot, brandName, { env }) {
   // fallback so the first commit never blocks onboarding
   const hasIdentity = git(['config', 'user.email']).status === 0;
   const identity = hasIdentity ? [] : ['-c', 'user.name=OMEGA Onboard', '-c', 'user.email=onboard@localhost'];
-  const commit = git([...identity, 'commit', '-m', `Initial commit — ${brandName} born via omega onboard`]);
+  const commit = git([...identity, 'commit', '-m', `Initial commit: ${brandName} born via omega onboard`]);
 
   return { initialized: true, committed: commit.status === 0 };
 }
@@ -612,7 +612,7 @@ function printNextSteps(answers) {
  * @returns {Object} - { brandRoot, mode, firstRun, created, kept, replaced, planned, valid, added, installed, manageExitCode, devExitCode }
  */
 async function runOnboard(cwd, options = {}) {
-  console.log(chalk.bold.cyan('OMEGA Manager — Onboarding'));
+  console.log(chalk.bold.cyan('OMEGA Manager: Onboarding'));
   console.log('');
 
   const { env } = options;
@@ -628,7 +628,7 @@ async function runOnboard(cwd, options = {}) {
 
   if (existing) {
     brandRoot = existing;
-    console.log(`${chalk.dim('→')} Existing brand: ${chalk.cyan(brandRoot)} — filling missing files only`);
+    console.log(`${chalk.dim('→')} Existing brand: ${chalk.cyan(brandRoot)}, filling missing files only`);
     answers = answersFromBrand(loadBrand(brandRoot, { env }));
     added = await addTargets(brandRoot, answers, options, interactive);
     answers.targets.push(...added);
@@ -651,7 +651,7 @@ async function runOnboard(cwd, options = {}) {
 
   if (options.dryRun) {
     console.log('');
-    console.log(chalk.dim('⊘ Dry run — nothing written'));
+    console.log(chalk.dim('⊘ Dry run: nothing written'));
     return { brandRoot, mode, firstRun, ...results, valid: true, added, devExitCode: null };
   }
 
@@ -677,7 +677,7 @@ async function runOnboard(cwd, options = {}) {
   // Git — a born brand is committable from minute one
   const git = ensureGitRepo(brandRoot, answers.name, { env });
   if (git.initialized) {
-    console.log(`${chalk.green('✓')} git repository initialized ${chalk.dim(git.committed ? '(first commit made)' : '(commit skipped — set your git identity and commit)')}`);
+    console.log(`${chalk.green('✓')} git repository initialized ${chalk.dim(git.committed ? '(first commit made)' : '(commit skipped: set your git identity and commit)')}`);
   } else {
     console.log(`${chalk.dim('•')} git ${chalk.dim(`(${git.reason})`)}`);
   }

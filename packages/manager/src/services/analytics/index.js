@@ -87,7 +87,7 @@ module.exports.run = createServiceRunner({
       if (!havePixelWork) {
         return { skip: true, reason: 'no GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET configured (set them in the brand .env)' };
       }
-      console.log(chalk.dim('    ⊘ google operations skipped — no GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET in the brand .env'));
+      console.log(chalk.dim('    ⊘ google operations skipped: no GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET in the brand .env'));
       operations = operations.filter((op) => !GOOGLE_OPERATIONS.has(op.name));
     }
 

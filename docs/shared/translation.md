@@ -165,8 +165,10 @@ and the language (the build still exits 0): no half-translated copy ever ships
 behind full language chrome.
 - `omega build --cached-only`, every `omega build` on a CI runner and the build `omega test` runs ship cold page-language pairs UNTRANSLATED instead (the warning lists them) for provider-free builds; `omega translate` on the developer's machine fills them.
 - An untranslated pair still lands the SOURCE page at its translated path (`dist/{lang}/...`, `{lang}.html` for the home) with its links rewritten into the language, because every produced copy links there and a missing file is a dead link that fails `omega test`'s link check and ships with `omega deploy` ([#953](https://github.com/omegajs-dev/omega/issues/953)).
-- It is never ADVERTISED: its `<html lang dir>` and `og:locale` name the source language its text is in, its canonical and `og:url` stay the source page's (it duplicates that page), no hreflang alternate names it (on it or on the original), and the sitemap does not list it.
+- It is never ADVERTISED: its `<html lang dir>` and `og:locale` name the source language its text is in, its `og:url` stays the source page's (it duplicates that page, and a share card should name where the content lives), no hreflang alternate names it (on it or on the original), and the sitemap does not list it.
 - So its head says `<meta name="robots" content="noindex">`, one flag with the sitemap as everywhere else: out of the sitemap means noindex, which is also what `omega test`'s sitemap audit reads ([#1321](https://github.com/omegajs-dev/omega/issues/1321)).
+- And it carries no `<link rel="canonical">`: a canonical naming the source page beside `noindex` would be a second, conflicting signal, which a search engine may carry over to the source page itself ([#1350](https://github.com/omegajs-dev/omega/issues/1350)). Only a translated copy carries a canonical, its own URL.
+- A redirect page is the one exception: its head carries `noindex` and a canonical naming its DESTINATION, and its copy keeps that canonical as the source wrote it. Only the packaged redirect stubs get copies, always on the translated path; a brand's own redirect pages get none. Its `og:url` follows the copy's branch as on any page.
 - `omega translate` still runs the live pass standalone against an existing dist/ and exits 1 on failures. `OMEGA_TRANSLATE_ONLY=<route>` limits any of these to one page (canary/debug).
 
 Per page × language: text nodes/`<title>`/meta/attribute copy translate
@@ -208,6 +210,10 @@ never typed out, so a default page that moves or arrives cannot drift out of it,
 and each excluded route guards its subtree too. On top of that: socials
 redirects (config `socials` keys), the `admin`/`test`/`team`/`updates` folders,
 every known language-code folder.
+
+- Every built page rendered on the redirect layout is never sent either, whatever layout chain reached it: `/careers` (`blueprint/careers`), the generated `/download/<platform>` and `/extension/<store>` shortlinks, and a brand's own redirect pages.
+- A page is one when it holds the layout's `#redirect-config` element, read in the same pass that reads the page stamps (`isRedirectPage` in `src/translate/default-routes.js`, the one recognition `renderCopy` uses too).
+- Such a page gets no language copy, and a translated page's link to it stays on the source route. The packaged redirect stubs keep their packaged copies.
 
 **Which of the BRAND's own pages are translated is `translation.include`**
 ([#858](https://github.com/omegajs-dev/omega/issues/858), Ian 2026-09-13,

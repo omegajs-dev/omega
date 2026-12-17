@@ -355,7 +355,7 @@ describe('preflight', () => {
     await withStreams(false, () => runManage(root, { service: 'search' }));
     const log = lines.join('\n');
 
-    assert.match(log, /⚑ Skipped — needs an interactive run/, 'a consent gap belongs in the pending aggregate, not only in the walkthrough scroll-back');
+    assert.match(log, /⚑ Skipped, needs an interactive run/,'a consent gap belongs in the pending aggregate, not only in the walkthrough scroll-back');
     assert.match(log, /search\/preflight/, 'the ⚑ line names the service');
     assert.match(log, /npm run manage -- --service=search/);
   });

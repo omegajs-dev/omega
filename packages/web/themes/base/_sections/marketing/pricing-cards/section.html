@@ -1,8 +1,8 @@
 {% comment %} The minimal plan band. Every figure comes from the plan
 view-models the layout bridges in — the same `resolved.pricing` /pricing
 renders — so the homepage can never drift from the catalog. The annual view
-shows the resolver's own floored monthly equivalent; nothing here does
-arithmetic. The card vocabulary is /pricing's `omega-price-card`, minus the
+shows each plan's own `plan.shown.annually` side in its `plan.per` unit;
+nothing here does arithmetic. The card vocabulary is /pricing's `omega-price-card`, minus the
 billing-toggle JS hooks (`amount`, `billing-info`): the toggle is a page
 module, and a hook nothing binds is a dead contract. Each CTA is a real link
 for the same reason — the checkout button only works on /pricing. {% endcomment %}
@@ -44,15 +44,15 @@ for the same reason — the checkout button only works on /pricing. {% endcommen
                   <span class="omega-price-card__amount">Free</span>
                 </div>
               {% else %}
-                {% if args.annual and plan.prices.annually > 0 %}
-                  {% assign plan_amount = plan.prices.annuallyPerMonth %}
+                {% if args.annual %}
+                  {% assign plan_amount = plan.shown.annually.amount %}
                 {% else %}
-                  {% assign plan_amount = plan.prices.monthly %}
+                  {% assign plan_amount = plan.shown.monthly.amount %}
                 {% endif %}
                 <div class="omega-price-card__price">
                   <span class="omega-price-card__currency">$</span>
                   <span class="omega-price-card__amount">{{ plan_amount }}</span>
-                  <span class="omega-price-card__per">/month</span>
+                  <span class="omega-price-card__per">/{{ plan.per }}</span>
                 </div>
               {% endif %}
 

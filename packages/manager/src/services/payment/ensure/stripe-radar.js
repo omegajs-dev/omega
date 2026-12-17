@@ -40,7 +40,7 @@ module.exports = async function ensureStripeRadar(context) {
     ? `https://dashboard.stripe.com/${serviceData.stripeAccountId}/radar/rules`
     : 'https://dashboard.stripe.com/radar/rules';
 
-  console.log(`      ${chalk.yellow('⚠')} Stripe has no Radar rules API — add these in the Dashboard:`);
+  console.log(`      ${chalk.yellow('⚠')} Stripe has no Radar rules API: add these in the Dashboard:`);
   console.log('');
   for (const rule of desiredRules) {
     const actionColor = rule.action === 'block' ? chalk.red
@@ -68,7 +68,7 @@ module.exports = async function ensureStripeRadar(context) {
 
   return {
     status: 'warned',
-    reason: 'Radar rules not confirmed — add them in the Stripe Dashboard',
+    reason: 'Radar rules not confirmed: add them in the Stripe Dashboard',
     output: { stripeRadar: { rules: desiredRules.length, radarUrl } },
   };
 };

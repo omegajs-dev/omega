@@ -10,8 +10,7 @@
  * The real trigger runs on the emulator (_webhook-harness.js), with Chargebee's
  * credentials and HTTP call stubbed.
  */
-const { runTrigger } = require('../../../lib/_webhook-harness.js');
-const Chargebee = require('../../../../dist/omega/libraries/payment/providers/chargebee.js');
+const { runTrigger, withChargebeeRequest, requestReturning, stamp } = require('../../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -24,39 +23,6 @@ const EVENT_ID = '_test-cb-transaction-evt';
 // What the caller claims came back, and what Chargebee's own record says did
 const CLAIMED_CENTS = 99999;
 const ACTUAL_CENTS = 999;
-
-/** Run fn with Chargebee's credentials + HTTP call replaced by stand-ins */
-async function withChargebeeAnswering(request, fn) {
-  const realInit = Chargebee.init;
-  const realRequest = Chargebee.request;
-
-  Chargebee.init = () => ({ apiKey: '_test', site: '_test', baseUrl: 'https://_test.chargebee.com/api/v2' });
-  Chargebee.request = request;
-
-  try {
-    return await fn();
-  } finally {
-    Chargebee.init = realInit;
-    Chargebee.request = realRequest;
-  }
-}
-
-/** A stand-in that records every endpoint asked for and answers from `responses` */
-function requestReturning(responses, calls) {
-  return async (endpoint) => {
-    calls.push(endpoint);
-
-    const response = responses[endpoint];
-
-    if (!response) {
-      const error = new Error(`Chargebee API 404: no stand-in response for ${endpoint}`);
-      error.statusCode = 404;
-      throw error;
-    }
-
-    return JSON.parse(JSON.stringify(response));
-  };
-}
 
 /** The order the completed purchase already wrote — a refund updates it, never defines it */
 function existingOrder() {
@@ -73,8 +39,8 @@ function existingOrder() {
       payment: { provider: 'chargebee', orderId: ORDER_ID, resourceId: INVOICE_ID, price: 9.99 },
     },
     metadata: {
-      created: { timestamp: '2026-08-01T00:00:00.000Z', timestampUNIX: 1785196800 },
-      updated: { timestamp: '2026-08-01T00:00:00.000Z', timestampUNIX: 1785196800 },
+      created: stamp(1785196800),
+      updated: stamp(1785196800),
     },
   };
 }
@@ -100,7 +66,7 @@ function runRefundWithoutCreditNote({ transaction = null, calls = [] } = {}) {
     },
   };
 
-  return withChargebeeAnswering(requestReturning(responses, calls), () => runTrigger({
+  return withChargebeeRequest(requestReturning(responses, calls, { provider: 'chargebee' }), () => runTrigger({
     uid: UID,
     orderId: ORDER_ID,
     resourceId: INVOICE_ID,
@@ -128,7 +94,7 @@ describe('A Chargebee refund with no credit note records the transaction\'s amou
     const { store } = await runRefundWithoutCreditNote({ calls });
     const refund = store.get(`payments-orders/${ORDER_ID}`)?.unified?.payment?.refund;
 
-    assert.ok(calls.includes(`/transactions/${TRANSACTION_ID}`), 'the transaction is read back by the id the payload names: an identifier, nothing more');
+    assert.ok(calls.some(({ endpoint }) => endpoint === `/transactions/${TRANSACTION_ID}`), 'the transaction is read back by the id the payload names: an identifier, nothing more');
     assert.strictEqual(refund.amount, '9.99', 'the amount is Chargebee\'s record of the transaction');
     assert.notStrictEqual(refund.amount, '999.99', 'and never the number the envelope carried');
     assert.strictEqual(refund.currency, 'USD', 'the currency comes off the same record');
@@ -150,7 +116,7 @@ describe('A Chargebee refund with no credit note records the transaction\'s amou
     const { store, logs } = await runRefundWithoutCreditNote({ transaction: false, calls });
     const refund = store.get(`payments-orders/${ORDER_ID}`)?.unified?.payment?.refund;
 
-    assert.ok(!calls.some((call) => call.startsWith('/transactions/')), 'there is no id to ask about');
+    assert.ok(!calls.some(({ endpoint }) => endpoint.startsWith('/transactions/')), 'there is no id to ask about');
     assert.strictEqual(refund.amount, null, 'an unverifiable amount is not invented');
     assert.match(logs.join('\n'), /no credit note/i, 'and the gap is named');
   });

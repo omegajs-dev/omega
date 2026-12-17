@@ -21,7 +21,7 @@ module.exports = {
   async createIntent({ uid, orderId, product, productId, frequency, trial, discount, confirmationUrl, cancelUrl, ctx }) {
     const PayPalLib = require('../../../../libraries/payment/providers/paypal.js');
 
-    const productType = product.type || 'subscription';
+    const productType = product.type;
 
     if (productType === 'subscription') {
       return createSubscriptionIntent({ uid, orderId, product, productId, frequency, trial, discount, confirmationUrl, cancelUrl, ctx, PayPalLib });

@@ -21,14 +21,14 @@ const chalk = require('chalk').default;
  */
 async function syncDnsRecords(cloudflareApi, apexDomain, records) {
   if (!cloudflareApi) {
-    console.log(`      ${chalk.yellow('⚠')} No CLOUDFLARE_TOKEN — add these records manually, then rerun:`);
+    console.log(`      ${chalk.yellow('⚠')} No CLOUDFLARE_TOKEN: add these records manually, then rerun:`);
     logManualRecords(records);
     return false;
   }
 
   const zone = await cloudflareApi.getZoneByName(apexDomain);
   if (!zone) {
-    console.log(`      ${chalk.yellow('⚠')} No Cloudflare zone for ${chalk.cyan(apexDomain)} — add these records manually (or rerun once the cloudflare service creates the zone):`);
+    console.log(`      ${chalk.yellow('⚠')} No Cloudflare zone for ${chalk.cyan(apexDomain)}: add these records manually (or rerun once the cloudflare service creates the zone):`);
     logManualRecords(records);
     return false;
   }

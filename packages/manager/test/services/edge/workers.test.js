@@ -196,6 +196,34 @@ describe('edge-workers', () => {
     assert.deepStrictEqual(api.calls, [], 'no request was sent');
   });
 
+  test('workers: a list naming one worker twice rejects naming it, before any request', async () => {
+    const api = workerApi('api-proxy');
+    const config = brandConfig();
+    config.edge.providers.cloudflare.workers = [
+      { name: 'api-proxy', script: 'omega-api-proxy.js', route: 'api.{ domain }/x*' },
+      { name: 'api-proxy', script: 'omega-api-proxy.js', route: 'api.{ domain }/y*' },
+    ];
+
+    await assert.rejects(ensureWorkers(contextWith(config, api, { 'omega-api-proxy.js': BRAND_PROXY })), {
+      message: 'config names the worker "api-proxy" twice: a worker is matched by its name, so each name appears once in the list',
+    });
+    assert.deepStrictEqual(api.calls, [], 'no request was sent');
+  });
+
+  test('workers: two workers whose routes are one pattern once the domain is filled in reject naming the pattern, before any request', async () => {
+    const api = workerApi('api-proxy');
+    const config = brandConfig();
+    config.edge.providers.cloudflare.workers = [
+      { name: 'api-proxy', script: 'omega-api-proxy.js', route: 'api.{ domain }/x*' },
+      { name: 'token-service', script: 'token-service.js', route: 'api.fixture-brand.test/x*' },
+    ];
+
+    await assert.rejects(ensureWorkers(contextWith(config, api, { 'omega-api-proxy.js': BRAND_PROXY, 'token-service.js': TOKEN_SERVICE })), {
+      message: 'config names the route "api.fixture-brand.test/x*" twice: a route is matched by its pattern, so each pattern appears once in the list',
+    });
+    assert.deepStrictEqual(api.calls, [], 'no request was sent');
+  });
+
   test('workers: secrets-ride-as-secret_text-bindings-beside-env-plain_text', async () => {
     const api = workerApi('token-service');
     const config = configWith({

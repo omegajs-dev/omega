@@ -10,6 +10,7 @@
  * not wait on the @omega.js/client boot the page's other bundles await, and the
  * head's `<noscript>` meta-refresh is the no-JS half this must keep beating.
  */
+import { whenParsed } from '@omega.js/client/modules/dom.js';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
 import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
 
@@ -111,12 +112,5 @@ const performRedirect = () => {
   }, timeout);
 };
 
-// Initialize based on DOM state
-if (document.readyState === 'loading') {
-  // Wait for DOM if still loading
-  document.addEventListener('DOMContentLoaded', performRedirect);
-} else {
-  // DOM is already ready
-  performRedirect();
-}
+whenParsed(performRedirect);
 

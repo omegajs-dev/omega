@@ -79,14 +79,14 @@ function findIssuedCert({ certPath, keyPath, portalLabel, startedAt, rejected, e
 
     if (!certificateMatchesKey(candidate, keyPath, { env })) {
       rejected.add(candidate);
-      console.log(`\n        ${chalk.yellow('⚠')} ${basename(candidate)} was not issued from the CSR I staged — create the certificate with that exact file`);
+      console.log(`\n        ${chalk.yellow('⚠')} ${basename(candidate)} was not issued from the CSR I staged: create the certificate with that exact file`);
       continue;
     }
 
     const cn = getCertificateCommonName(candidate, { env });
     if (!cn || !cn.startsWith(portalLabel)) {
       rejected.add(candidate);
-      console.log(`\n        ${chalk.yellow('⚠')} ${basename(candidate)} is "${cn || 'unreadable'}" — expected a ${portalLabel} certificate`);
+      console.log(`\n        ${chalk.yellow('⚠')} ${basename(candidate)} is "${cn || 'unreadable'}", expected a ${portalLabel} certificate`);
       continue;
     }
 
@@ -129,8 +129,8 @@ async function runManualCertWalkthrough({ type, certPath, tree, teamId, env }) {
     `Apple only lets the ${chalk.bold('Account Holder')} create ${chalk.cyan(portalLabel)} certificates, in the portal:`,
     `          1. Sign in as the Account Holder`,
     `          2. Choose ${chalk.bold(portalLabel)} under Software, then Continue${g2Note}`,
-    `          3. Upload ${chalk.cyan(uploadName)} — already staged in your Downloads folder`,
-    `          4. Download the issued certificate — I'll detect it in Downloads and take it from there`,
+    `          3. Upload ${chalk.cyan(uploadName)} (already staged in your Downloads folder)`,
+    `          4. Download the issued certificate; I'll detect it in Downloads and take it from there`,
   ].join('\n');
 
   const rejected = new Set();

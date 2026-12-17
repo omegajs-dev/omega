@@ -25,7 +25,7 @@ const { API_ACCESS_URL, isWhitelistError } = require('./namecheap-api.js');
 async function walkWhitelist(error, retry, options = {}) {
   const { clientIp } = error;
 
-  console.log(`      ${chalk.yellow('⚠')} Namecheap refused this machine's IP ${chalk.cyan(clientIp)} — it is not on the API whitelist`);
+  console.log(`      ${chalk.yellow('⚠')} Namecheap refused this machine's IP ${chalk.cyan(clientIp)}: it is not on the API whitelist`);
 
   if (!canPrompt(options)) {
     console.log(`      ${chalk.dim(`→ Add it under "Whitelisted IPs" at ${API_ACCESS_URL}, then rerun`)}`);
@@ -51,7 +51,7 @@ async function walkWhitelist(error, retry, options = {}) {
   });
 
   if (result.success) {
-    console.log(`      ${chalk.green('✓')} Namecheap accepted the call — the IP is whitelisted`);
+    console.log(`      ${chalk.green('✓')} Namecheap accepted the call: the IP is whitelisted`);
     return { success: true, result: result.result };
   }
 
@@ -64,7 +64,7 @@ async function walkWhitelist(error, retry, options = {}) {
     return { success: false, error: result.error };
   }
 
-  console.log(`      ${chalk.dim('⊘ Still refused — rerun once the IP is whitelisted')}`);
+  console.log(`      ${chalk.dim('⊘ Still refused: rerun once the IP is whitelisted')}`);
   return { success: false };
 }
 

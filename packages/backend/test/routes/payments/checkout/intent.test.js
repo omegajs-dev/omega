@@ -356,7 +356,7 @@ describe('Payment intent creation', () => {
     const { http, config } = await emulator();
     // The provider gate reads the registry: Coinbase Commerce's row sells
     // no subscription, so the route refuses before any provider module runs
-    const plan = config.payment.products.find(p => p.id !== 'basic' && (p.type || 'subscription') === 'subscription' && p.prices);
+    const plan = config.payment.products.find(p => p.id !== 'basic' && p.type === 'subscription' && p.prices);
     if (!plan) {
       return t.skip('No paid subscription configured in this brand');
     }

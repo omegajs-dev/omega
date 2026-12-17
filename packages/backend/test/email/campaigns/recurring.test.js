@@ -2,7 +2,8 @@
  * The frequent cron ensures the five recurring campaigns (created when missing,
  * enforced fields put back, none with campaigns off, no newsletter with it off),
  * and runs a newsletter generator campaign: an empty generation retries, the
- * attempts cap skips a recurring occurrence and fails a one-off.
+ * attempts cap skips a recurring occurrence and fails a one-off. Each definition is
+ * stamped with the clock's whole second.
  *
  * The real cron, in-process with the real `ctx` on the emulator, on an instance of
  * each case's own whose two switches the case sets (the run's brand may set them
@@ -12,6 +13,7 @@ const assert = require('node:assert/strict');
 const { describe, test, emulator, steps, SUITE_TIMEOUT } = require('@omega.js/backend/test');
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const { GENERATOR_MAX_ATTEMPTS } = require('../../../dist/omega/events/cron/helpers/marketing-campaigns.js');
+const { recurringCampaigns } = require('../../../dist/omega/libraries/email/recurring-campaigns.js');
 const { stagedOmegaWith } = require('../../lib/_staged-omega.js');
 const { recurringNewsletter } = require('../../lib/_campaign-harness.js');
 
@@ -256,5 +258,20 @@ describe('The frequent cron runs a newsletter generator campaign', () => {
     assert.ok(['sent', 'failed'].includes(entry.status), `the history doc is sent or failed, got ${entry.status}`);
     assert.equal(entry.generator, undefined, 'the history doc carries no generator');
     assert.equal(entry.settings?.article, undefined, 'the history settings carry no article');
+  });
+});
+
+describe('recurringCampaigns(): when each definition was written', () => {
+  test('both-halves-of-created-and-updated-name-the-clocks-whole-second', (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: 1700000000500 });
+    const pair = { timestamp: '2023-11-14T22:13:20.000Z', timestampUNIX: 1700000000 };
+    const campaigns = recurringCampaigns();
+
+    assert.ok(campaigns.length > 0, 'there are definitions to read');
+
+    for (const campaign of campaigns) {
+      assert.deepStrictEqual(campaign.doc.metadata.created, pair, `${campaign.id} was created in the second the clock is in, never the next`);
+      assert.deepStrictEqual(campaign.doc.metadata.updated, pair, `${campaign.id} was updated in that same second`);
+    }
   });
 });

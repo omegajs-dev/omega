@@ -28,7 +28,7 @@ module.exports = async function ensureGoogleFirebaseLink(context) {
   }
 
   if (!projectId) {
-    console.log(chalk.dim('      ⊘ No cloud.config.projectId configured — nothing to link'));
+    console.log(chalk.dim('      ⊘ No cloud.config.projectId configured: nothing to link'));
     return {};
   }
 
@@ -56,7 +56,7 @@ module.exports = async function ensureGoogleFirebaseLink(context) {
   }
 
   // === No link on our property — find where (if anywhere) our project is linked ===
-  console.log(`      ${chalk.dim('→')} No link on property ${chalk.cyan(propertyId)} — searching all GA properties...`);
+  console.log(`      ${chalk.dim('→')} No link on property ${chalk.cyan(propertyId)}, searching all GA properties...`);
   const elsewhere = await findExistingLink(api, isOurProject, propertyId);
 
   if (options.dryRun) {
@@ -67,7 +67,7 @@ module.exports = async function ensureGoogleFirebaseLink(context) {
   }
 
   if (elsewhere) {
-    console.log(`      ${chalk.yellow('⚠')} Firebase project is linked to the wrong GA property ${chalk.cyan(elsewhere.propertyId)} — unlinking...`);
+    console.log(`      ${chalk.yellow('⚠')} Firebase project is linked to the wrong GA property ${chalk.cyan(elsewhere.propertyId)}, unlinking...`);
     await api.deleteFirebaseLink(elsewhere.propertyId, elsewhere.linkId);
     console.log(`      ${chalk.green('✓')} Unlinked from property ${chalk.cyan(elsewhere.propertyId)}`);
   }
@@ -88,8 +88,8 @@ module.exports = async function ensureGoogleFirebaseLink(context) {
     link = canPrompt(options) ? await waitForLink(api, propertyId, projectId, options) : null;
 
     if (!link) {
-      console.log(`      ${chalk.dim('→')} Still not ready — rerun in a minute`);
-      return { status: 'warned', reason: 'the Firebase link is not ready yet — rerun in a minute', output: { firebaseLink: { error: error.message } } };
+      console.log(`      ${chalk.dim('→')} Still not ready: rerun in a minute`);
+      return { status: 'warned', reason: 'the Firebase link is not ready yet: rerun in a minute', output: { firebaseLink: { error: error.message } } };
     }
   }
 

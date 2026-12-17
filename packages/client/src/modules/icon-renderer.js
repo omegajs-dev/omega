@@ -10,7 +10,7 @@
  */
 
 import { parseIconClasses, isValidIconName, isValidStyle, injectSvgAttributes } from './icon-core.js';
-import { pageDocument } from './dom.js';
+import { pageDocument, whenParsed } from './dom.js';
 
 // Both namespaces the class parser understands: Font Awesome's fa-*
 // and the country flags' omega-flag-*.
@@ -112,13 +112,9 @@ function createIconRenderer(options) {
       scan(doc.documentElement);
     };
 
-    // Deferred until the document exists — preload-time callers (the
+    // Deferred until the document exists: preload-time callers (the
     // desktop test harness) run before documentElement is built.
-    if (doc.documentElement && doc.readyState !== 'loading') {
-      begin();
-    } else {
-      doc.addEventListener('DOMContentLoaded', begin, { once: true });
-    }
+    whenParsed(begin, { doc });
   };
 
   const stop = () => {

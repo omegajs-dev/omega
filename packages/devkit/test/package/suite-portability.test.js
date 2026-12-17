@@ -17,6 +17,9 @@ const MANIFEST = {
   devDependencies: { sharp: '^0.35.0' },
 };
 
+// A shared test helper that builds its base from `__dirname`, one folder under the root.
+const HELPER = "const path = require('node:path');\nconst SRC = path.join(__dirname, '..', 'dist');\nmodule.exports = { SRC };\n";
+
 /**
  * A scratch package with a shipped `dist/`, an unshipped `src/`, and `files` beside them.
  * @param {Object<string, string>} files - Its suite files, by package-relative path
@@ -125,6 +128,88 @@ describe('portabilityBreaks', () => {
     ]);
   });
 
+  test('a path built from a base a helper exports is a break at the suite\'s line', () => {
+    const root = fixturePackage({
+      'test/helper.js': HELPER,
+      'test/a.test.js': "const { SRC } = require('./helper');\npath.join(SRC, '..', 'src', 'defaults');\n",
+    });
+
+    assert.deepStrictEqual(portabilityBreaks(root), ['test/a.test.js:2 reads src/defaults, which the package does not ship']);
+  });
+
+  test('a base taken renamed is followed under its new name', () => {
+    const root = fixturePackage({
+      'test/helper.js': HELPER,
+      'test/a.test.js': "const { SRC: DIST } = require('./helper');\npath.join(DIST, '..', 'src');\n",
+    });
+
+    assert.deepStrictEqual(portabilityBreaks(root), ['test/a.test.js:2 reads src, which the package does not ship']);
+  });
+
+  test('a base a second helper passes on is followed to the module that builds it', () => {
+    const root = fixturePackage({
+      'test/lib/paths.js': "const path = require('node:path');\nconst SRC = path.join(__dirname, '..', '..', 'dist');\nmodule.exports = { SRC };\n",
+      'test/lib/passed-on.js': "const { SRC } = require('./paths');\nmodule.exports = { SRC };\n",
+      'test/a.test.js': "const { SRC } = require('./lib/passed-on');\npath.join(SRC, '..', 'src', 'x.js');\n",
+    });
+
+    assert.deepStrictEqual(portabilityBreaks(root), ['test/a.test.js:2 reads src/x.js, which the package does not ship']);
+  });
+
+  test('a base taken from the package\'s own name through its exports is followed', () => {
+    const root = fixturePackage({
+      'dist/test/index.js': "const path = require('node:path');\nconst DIST = path.join(__dirname, '..');\nmodule.exports = { DIST };\n",
+      'test/a.test.js': "const { DIST } = require('@omega.js/fixture/test');\npath.join(DIST, '..', 'src', 'x.js');\n",
+    }, { ...MANIFEST, exports: { '.': './dist/index.js', './test': './dist/test/index.js' } });
+
+    assert.deepStrictEqual(portabilityBreaks(root), ['test/a.test.js:2 reads src/x.js, which the package does not ship']);
+  });
+
+  test('a template literal opening with a base and a + join of a base are each a break', () => {
+    const root = fixturePackage({
+      'test/helper.js': HELPER,
+      'test/a.test.js': "const { SRC } = require('./helper');\nconst one = `${SRC}/../src/x.js`;\nconst two = SRC + '/../src/x.js';\n",
+    });
+
+    assert.deepStrictEqual(portabilityBreaks(root), [
+      'test/a.test.js:2 reads src/x.js, which the package does not ship',
+      'test/a.test.js:3 reads src/x.js, which the package does not ship',
+    ]);
+  });
+
+  test('a path built inside a require is a break', () => {
+    const root = fixturePackage({
+      'test/helper.js': HELPER,
+      'test/a.test.js': "const { SRC } = require('./helper');\nrequire(path.join(SRC, '..', 'src', 'x.js'));\n",
+    });
+
+    assert.deepStrictEqual(portabilityBreaks(root), ['test/a.test.js:2 reads src/x.js, which the package does not ship']);
+  });
+
+  test('an imported base read into dist/, package.json or a scratch folder the suite makes is no break', () => {
+    const root = fixturePackage({
+      'test/helper.js': HELPER,
+      'test/a.test.js': [
+        "const { SRC } = require('./helper');",
+        "path.join(SRC, 'index.js');",
+        "path.join(SRC, '..', 'package.json');",
+        "path.join(SRC, '..', '.temp', 'scratch');",
+        "path.join(SRC, '..', '.omega', 'test-site-1');",
+      ].join('\n'),
+    });
+
+    assert.deepStrictEqual(portabilityBreaks(root), []);
+  });
+
+  test('a helper under dist/ whose own constant points into src/ is no break when no suite path uses it', () => {
+    const root = fixturePackage({
+      'dist/test/helper.js': "const path = require('node:path');\nconst DIST = path.join(__dirname, '..');\nconst SRC = path.join(__dirname, '..', '..', 'src');\nmodule.exports = { DIST, SRC };\n",
+      'test/a.test.js': "const { DIST } = require('../dist/test/helper.js');\npath.join(DIST, 'index.js');\n",
+    });
+
+    assert.deepStrictEqual(portabilityBreaks(root), []);
+  });
+
   test('a file-relative literal naming the source tree is a break, and a bare src/ one names some other tree', () => {
     const root = fixturePackage({ 'test/a.test.js': "const mine = '../src/index.js';\nconst theirs = 'src/index.js';\n" });
 
@@ -145,13 +230,29 @@ describe('portabilityBreaks', () => {
     assert.deepStrictEqual(portabilityBreaks(root), []);
   });
 
-  test('a monorepo-only folder or file under test/ is left out, and read without the option', () => {
+  test('a monorepo-only folder or file under test/ has its breaks excused, and reported without the option', () => {
     const root = fixturePackage({ 'test/runner/a.test.js': "require('sharp');\n", 'test/only.test.js': "require('sharp');\n" });
 
     assert.deepStrictEqual(portabilityBreaks(root, { monorepoOnly: ['runner', 'only.test.js'] }), []);
     assert.deepStrictEqual(portabilityBreaks(root).sort(), [
       "test/only.test.js:1 requires 'sharp', which is no builtin or runtime dependency",
       "test/runner/a.test.js:1 requires 'sharp', which is no builtin or runtime dependency",
+    ]);
+  });
+
+  test('a monorepo-only entry holding no break is itself a break, after the suites\' breaks and in the list\'s order', () => {
+    const root = fixturePackage({
+      'test/a.test.js': "require('sharp');\n",
+      'test/held.test.js': "require('sharp');\n",
+      'test/clean.test.js': "require('node:fs');\n",
+      'test/clean-folder/b.test.js': "require('chalk');\n",
+    });
+
+    assert.deepStrictEqual(portabilityBreaks(root, { monorepoOnly: ['clean.test.js', 'held.test.js', 'gone', 'clean-folder'] }), [
+      "test/a.test.js:1 requires 'sharp', which is no builtin or runtime dependency",
+      'monorepoOnly lists clean.test.js, which holds no break',
+      'monorepoOnly lists gone, which holds no break',
+      'monorepoOnly lists clean-folder, which holds no break',
     ]);
   });
 });

@@ -9,7 +9,7 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
-const { checkoutModules } = require('../../lib/checkout-boot.js');
+const { checkoutModules, SUBSCRIPTION } = require('../../lib/checkout-boot.js');
 
 /** A checkout at one address, ready to send its intent. A dev page is handed the local stack's port map. */
 async function checkoutAt(search, { development = true } = {}) {
@@ -17,7 +17,7 @@ async function checkoutAt(search, { development = true } = {}) {
     search,
     config: development ? { environment: 'development', dev: { ports: { hosting: 5002 } } } : { environment: 'production' },
   });
-  await checkout.bindings({ product: { id: 'premium' }, frequency: 'monthly' });
+  await checkout.bindings({ product: SUBSCRIPTION, frequency: 'monthly' });
 
   return checkout;
 }

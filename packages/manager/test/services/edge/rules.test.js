@@ -96,12 +96,11 @@ function missingRuleset() {
 }
 
 /**
- * One run of the row's step over a zone whose ruleset holds `live` (`null`:
- * the phase has no ruleset), config's list being the row's one rule unless
- * `configure` sets it otherwise. Answers every write and the rules the last
- * one sent.
+ * The row's step over a zone whose ruleset holds `live` (`null`: the phase
+ * has no ruleset), config's list being the row's one rule unless `configure`
+ * sets it otherwise. Answers the api and `run`, which starts the step once.
  */
-async function runStep(row, live, { configure = (cloudflare) => row.configure(cloudflare, [structuredClone(row.rule)]) } = {}) {
+function stepWorld(row, live, { configure = (cloudflare) => row.configure(cloudflare, [structuredClone(row.rule)]), options = {} } = {}) {
   const config = brandConfig();
   configure(config.edge.providers.cloudflare);
   const rulesetId = `rs-${row.step}`;
@@ -118,11 +117,21 @@ async function runStep(row, live, { configure = (cloudflare) => row.configure(cl
   });
   const ensure = require(`../../../src/services/edge/ensure/${row.step}.js`);
 
-  await ensure(handlerContext(config, api, { brandId: 'fixture-brand' }));
+  return { api, run: () => ensure(handlerContext(config, api, { brandId: 'fixture-brand', options })) };
+}
+
+/** One run of the row's step (`stepWorld`), answering every write and the rules the last one sent. */
+async function runStep(row, live, world = {}) {
+  const { api, run } = stepWorld(row, live, world);
+
+  await run();
 
   const writes = api.mutations();
   return { writes, written: writes.length > 0 ? writes.at(-1).body.rules : null };
 }
+
+/** A second rule under the configured name, Cloudflare's own id on it. */
+const twinOf = (rule, changes = {}) => ({ ...structuredClone(rule), id: 'cf-twin', ...changes });
 
 /** What Cloudflare answers on the next read: each written rule under its id, or one of its own. */
 const asRead = (rules) => rules.map((rule, i) => ({
@@ -159,9 +168,9 @@ const OFFICE_CATCH_ALL = {
 /**
  * The email-routing step over a zone holding `rules` and `catchAll`, config
  * forwarding `support` alone unless `forwarding` says otherwise. Answers the
- * api and the rules the zone holds once every write has landed.
+ * api and `run`, which starts the step once.
  */
-async function runRouting({ rules, catchAll = { enabled: false }, forwarding = [{ from: 'support', to: 'help@corp.test' }], options = {} }) {
+function routingWorld({ rules, catchAll = { enabled: false }, forwarding = [{ from: 'support', to: 'help@corp.test' }], options = {} }) {
   const config = brandConfig();
   config.domain.email.providers = { cloudflare: {} };
   config.domain.email.forwarding = forwarding;
@@ -180,9 +189,16 @@ async function runRouting({ rules, catchAll = { enabled: false }, forwarding = [
   const api = fakeApi({ responses });
   const ensureEmailRouting = require('../../../src/services/edge/ensure/email-routing.js');
 
-  await ensureEmailRouting(handlerContext(config, api, { brandId: 'fixture-brand', options }));
+  return { api, run: () => ensureEmailRouting(handlerContext(config, api, { brandId: 'fixture-brand', options })) };
+}
 
-  return { api, zone: replayRouting(rules, api.mutations()) };
+/** One run of the email-routing step (`routingWorld`), answering the api and the rules the zone holds once every write has landed. */
+async function runRouting(world) {
+  const { api, run } = routingWorld(world);
+
+  await run();
+
+  return { api, zone: replayRouting(world.rules, api.mutations()) };
 }
 
 /** The zone's rules after `writes`: a POST adds, a PUT on a tag replaces, a DELETE removes. */
@@ -236,7 +252,61 @@ describe('edge-rules', () => {
       const second = await runStep(row, asRead(first.written));
       assert.deepStrictEqual(second.writes, [], 'the updated rule already matches config');
     });
+
+    test(`${row.step}: a second rule under a configured name that differs from config is dropped, the first kept under its id, then the zone stays put`, async () => {
+      const [kept] = await converged(row);
+      const twin = twinOf(kept, { expression: '(http.host eq "drifted.test")', enabled: false });
+
+      const first = await runStep(row, [kept, twin]);
+
+      assert.strictEqual(first.writes.length, 1);
+      const mine = first.written.filter((rule) => rule.description === row.rule.name);
+      assert.deepStrictEqual(mine.map((rule) => rule.id), [kept.id], 'one rule of that name, the first the zone listed');
+
+      const second = await runStep(row, asRead(first.written));
+      assert.deepStrictEqual(second.writes, [], 'the kept rule matches config');
+    });
+
+    test(`${row.step}: a second rule under a configured name that already matches config is dropped in one write, then the zone stays put`, async () => {
+      const [kept] = await converged(row);
+
+      const first = await runStep(row, [kept, twinOf(kept)]);
+
+      assert.strictEqual(first.writes.length, 1);
+      assert.deepStrictEqual(first.written.filter((rule) => rule.description === row.rule.name).map((rule) => rule.id), [kept.id]);
+
+      const second = await runStep(row, asRead(first.written));
+      assert.deepStrictEqual(second.writes, []);
+    });
+
+    test(`${row.step}: a config list naming one rule twice rejects, naming the rule, and writes nothing`, async () => {
+      const { api, run } = stepWorld(row, await converged(row), {
+        configure: (cloudflare) => row.configure(cloudflare, [structuredClone(row.rule), structuredClone(row.rule)]),
+      });
+
+      await assert.rejects(run(), {
+        message: `config names the rule "${row.rule.name}" twice: a rule is matched by its name, so each name appears once in the list`,
+      });
+      assert.deepStrictEqual(api.mutations(), []);
+    });
   }
+
+  test('a run that drops a twin names it by name and id on the one removed line, and a dry run prints the same line and writes nothing', async (t) => {
+    const row = stepNamed('rules-response-headers');
+    const [kept] = await converged(row);
+    const zone = [kept, twinOf(kept)];
+    const lines = captureConsole(t);
+
+    await runStep(row, zone);
+    const removed = removedNames(lines.splice(0));
+
+    assert.deepStrictEqual(removed, [[`"${row.rule.name}" (cf-twin)`]]);
+
+    const dry = await runStep(row, zone, { options: { dryRun: true } });
+
+    assert.deepStrictEqual(removedNames(lines), removed);
+    assert.deepStrictEqual(dry.writes, []);
+  });
 
   test('rules-security: a rule with no description beside the configured one is left out of the list written back', async () => {
     const row = stepNamed('rules-security');
@@ -485,5 +555,63 @@ describe('edge-rules', () => {
     });
 
     assert.deepStrictEqual(unanswered.api.mutations(), []);
+  });
+
+  test('email-routing: forwarding false prints the one removed line naming each forward and the catch-all, and a dry run prints it and writes nothing', async (t) => {
+    const sales = forwardRule('t-sales', 'Sales desk', 'sales', 'sales@corp.test');
+    const zone = { rules: [OMEGA_SUPPORT, sales], catchAll: OFFICE_CATCH_ALL, forwarding: false };
+    const named = [`support@${DOMAIN} → help@corp.test`, `sales@${DOMAIN} → sales@corp.test`, 'catch-all'].toSorted();
+    const lines = captureConsole(t);
+
+    await runRouting(zone);
+    const removed = removedNames(lines.splice(0));
+
+    assert.strictEqual(removed.length, 1, 'one removed line');
+    assert.deepStrictEqual(removed[0].toSorted(), named);
+
+    const dry = await runRouting({ ...zone, options: { dryRun: true } });
+
+    assert.deepStrictEqual(removedNames(lines).map((names) => names.toSorted()), [named]);
+    assert.deepStrictEqual(dry.api.mutations(), []);
+  });
+
+  test('email-routing: a second rule forwarding a configured address to its inbox is deleted and named by its tag, the first kept, then the zone stays put', async (t) => {
+    const twin = forwardRule('t-support-2', 'Support copy', 'support', 'help@corp.test');
+    const lines = captureConsole(t);
+
+    const first = await runRouting({ rules: [OMEGA_SUPPORT, twin] });
+
+    assert.deepStrictEqual(first.zone.map((rule) => rule.tag), ['t-support']);
+    assert.deepStrictEqual(removedNames(lines), [[`support@${DOMAIN} → help@corp.test (t-support-2)`]]);
+
+    const second = await runRouting({ rules: first.zone });
+    assert.deepStrictEqual(second.api.mutations(), []);
+  });
+
+  for (const [label, forwarding] of [
+    ['to one inbox', [{ from: 'support', to: 'help@corp.test' }, { from: 'support', to: 'help@corp.test' }]],
+    ['to two inboxes', [{ from: 'support', to: 'help@corp.test' }, { from: 'support', to: 'desk@corp.test' }]],
+  ]) {
+    test(`email-routing: a forwarding list naming one address twice ${label} rejects naming it and writes nothing, in a dry run too`, async () => {
+      for (const options of [{}, { dryRun: true }]) {
+        const { api, run } = routingWorld({ rules: [OMEGA_SUPPORT], forwarding, options });
+
+        await assert.rejects(run(), {
+          message: 'config names the forwarding rule "support" twice: a forwarding rule is matched by its address, so each address appears once in the list',
+        });
+        assert.deepStrictEqual(api.mutations(), [], JSON.stringify(options));
+      }
+    });
+  }
+
+  test('email-routing: a forwarding list naming the catch-all twice rejects naming *', async () => {
+    const { run } = routingWorld({
+      rules: [],
+      forwarding: [{ from: '*', to: 'help@corp.test' }, { from: '*', to: 'desk@corp.test' }],
+    });
+
+    await assert.rejects(run(), {
+      message: 'config names the forwarding rule "*" twice: a forwarding rule is matched by its address, so each address appears once in the list',
+    });
   });
 });

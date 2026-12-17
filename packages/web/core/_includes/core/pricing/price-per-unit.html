@@ -1,17 +1,13 @@
-{% comment %}
-  Per-unit pricing math for every theme's pricing layout; an include shares its caller's
-  scope, so the assigns land in the calling template.
-  In: include.plan (a resolved.pricing.plans item), resolved.pricing.price_per_unit
-  ({ enabled, feature_id, label }). Out: monthly_price_per_unit and annual_price_per_unit
-  (monthly-equivalent), nil unless a paid plan's feature is a positive number (guards the
-  divided_by). Re-assigned on every call, so a loop never sees a previous plan's values.
-{% endcomment %}
+{% comment %} Sets monthly_price_per_unit and annual_price_per_unit in the caller's scope:
+each toggle side's plan.shown amount over the price_per_unit feature's value, nil unless
+the plan's amount is per month and that value is positive. Reset on every call, so a
+loop never sees a previous plan's values. {% endcomment %}
 
 {% assign monthly_price_per_unit = nil %}
 {% assign annual_price_per_unit = nil %}
 {% assign _ppu_value = nil %}
 
-{% if include.plan.prices.monthly > 0 %}
+{% if include.plan.per == 'month' %}
   {% for _ppu_feature in include.plan.features %}
     {% if _ppu_feature.id == resolved.pricing.price_per_unit.feature_id %}
       {% assign _ppu_value = _ppu_feature.value %}
@@ -19,8 +15,7 @@
     {% endif %}
   {% endfor %}
   {% if _ppu_value and _ppu_value > 0 %}
-    {% assign monthly_price_per_unit = include.plan.prices.monthly | times: 1.0 | divided_by: _ppu_value | round: 2 %}
-    {% assign _ppu_annual_monthly = include.plan.prices.annually | divided_by: 12.0 %}
-    {% assign annual_price_per_unit = _ppu_annual_monthly | divided_by: _ppu_value | round: 2 %}
+    {% assign monthly_price_per_unit = include.plan.shown.monthly.amount | times: 1.0 | divided_by: _ppu_value | round: 2 %}
+    {% assign annual_price_per_unit = include.plan.shown.annually.amount | times: 1.0 | divided_by: _ppu_value | round: 2 %}
   {% endif %}
 {% endif %}

@@ -126,6 +126,21 @@ describe('sections-pricing-cards', () => {
     assert.ok(!annual.includes('8.33'), 'no band-side arithmetic');
   });
 
+  test('a plan priced only weekly shows its weekly price under /week, in either view', async () => {
+    const { engine } = makeEngine();
+    const { plans } = composePricing({ products: [{ id: 'weekly', name: 'Weekly', type: 'subscription', prices: { weekly: 3 } }] });
+
+    for (const annual of [false, true]) {
+      const html = await engine.parseAndRender(
+        '{% section "marketing/pricing-cards", plans: bridge.plans, annual: bridge.annual %}',
+        { ...SITE, bridge: { plans, annual } },
+      );
+
+      assert.ok(html.includes('>3<'), `annual ${annual}: the weekly price is the amount`);
+      assert.ok(html.includes('/week') && !html.includes('/month'), `annual ${annual}: under its own unit`);
+    }
+  });
+
   test('enabled: false removes the band entirely', async () => {
     const { engine, warnings } = makeEngine();
     const html = await renderBand(engine, { data: { enabled: false } });

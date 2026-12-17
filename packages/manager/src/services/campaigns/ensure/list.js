@@ -26,7 +26,7 @@ module.exports = async function ensureList(context) {
       }
       return { state: { listId: list.id, listName: list.name } };
     }
-    console.log(`      ${chalk.yellow('↻')} Configured listId ${chalk.cyan(configuredId)} no longer exists — falling back to name lookup`);
+    console.log(`      ${chalk.yellow('↻')} Configured listId ${chalk.cyan(configuredId)} no longer exists, falling back to name lookup`);
   }
 
   // 2. Exact-name lookup

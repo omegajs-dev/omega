@@ -75,6 +75,10 @@ OMEGA_TEST_BOOT_TIMEOUT_MS=120000 npx omega test   # an app launch's idle budget
 - `TEST_EXTENDED_MODE` is the **shared, unprefixed env var across every OMEGA framework**: set on `process.env`, it reaches every suite process and every app it launches.
 - A normal run never calls a real external service: the case gives its answer, or skips. `--extended` calls the real one ([Allowed stand-ins](../shared/testing.md#allowed-stand-ins)).
   - To skip, a Node case calls `t.skip('extended mode off')` when `TEST_EXTENDED_MODE` is unset; an in-app case returns early, or sits behind a `skip` option the app reads.
+- **A normal run's Electron resolves no host but this machine.** Every launch, the `main` and `renderer` drives, the `boot` layer and `secondLaunch()` alike, takes devkit's `chromeArgs(env)` (`@omega.js/devkit/test/offline-args`, the switch every extension run's Chrome takes too) through `electronArgs` in `src/test/runners/app-child.js`.
+  - Its one switch, `--host-resolver-rules`, refuses every host but `127.0.0.1` and `localhost`: a page's `fetch`, Electron's `net` module and a session's requests reach no live site, and a local server a case starts still answers.
+  - An `--extended` run's Electron takes none, and reaches out.
+  - Node's own sockets in the main process (`http`, Node's `fetch`) do not go through Chromium's resolver, so the switch does not cover them.
 - So a plain `npx omega test` is fast and green offline; a warning prints when extended mode is on.
 - Anything an extended suite creates externally is torn down in its own `after` hook: the harness only resets local Electron state between runs, never external systems.
 

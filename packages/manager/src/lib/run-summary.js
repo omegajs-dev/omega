@@ -135,7 +135,7 @@ class RunSummary {
     if (needsInteractive.length > 0) {
       const multiBrand = brandSet.size > 1;
       console.log('');
-      console.log(`  ${chalk.yellow('⚑')} Skipped — needs an interactive run:`);
+      console.log(`  ${chalk.yellow('⚑')} Skipped, needs an interactive run:`);
       for (const item of needsInteractive) {
         const prefix = multiBrand ? `${item.brandName} · ` : '';
         console.log(`      ${prefix}${chalk.bold(`${item.serviceName}/${item.operation}`)}: ${item.what}`);
@@ -152,7 +152,7 @@ class RunSummary {
     if (missingEnv.length > 0) {
       const multiBrand = brandSet.size > 1;
       console.log('');
-      console.log(`  ${chalk.yellow('🔑')} Missing secrets — add to the brand .env, or rerun interactively to paste them:`);
+      console.log(`  ${chalk.yellow('🔑')} Missing secrets: add to the brand .env, or rerun interactively to paste them:`);
       for (const item of missingEnv) {
         const prefix = multiBrand ? `${item.brandName} · ` : '';
         console.log(`      ${prefix}${chalk.bold(item.serviceName)}: ${item.vars.join(', ')}`);

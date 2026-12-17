@@ -81,7 +81,7 @@ module.exports = async (options = {}) => {
   if (selected.length === 0) {
     // Only an empty brand reaches here: a picker token that named nothing
     // already stopped the run in the selector.
-    console.error(chalk.red('✗ This brand has no targets under targets/ — nothing deployed.'));
+    console.error(chalk.red('✗ This brand has no targets under targets/: nothing deployed.'));
     return 1;
   }
 
@@ -97,7 +97,7 @@ module.exports = async (options = {}) => {
   console.log(chalk.cyan(`\n─── delivery lane ${chalk.dim('(brand inputs → targets)')} ───`));
   const delivery = await runManage(brandRoot, { lane: 'boot', dryRun, env });
   if (delivery.hasErrors) {
-    console.error(chalk.red('\n✗ The delivery lane reported errors — nothing deployed (fix them above, then deploy again).'));
+    console.error(chalk.red('\n✗ The delivery lane reported errors, so nothing deployed (fix them above, then deploy again).'));
     return 1;
   }
 
@@ -180,13 +180,13 @@ module.exports = async (options = {}) => {
     // A custom target that declares no deploy script steps aside loudly —
     // there is nothing to publish and nothing broken
     if (run.kind === 'skip') {
-      console.log(chalk.dim(`\n⊘ ${label}: ${run.detail} — skipped`));
+      console.log(chalk.dim(`\n⊘ ${label}: ${run.detail}, skipped`));
       return { name: entry.name, ok: true, skipped: true, detail: run.detail };
     }
 
     // Its script cannot be handed --dry-run, so the dry run stops at the plan
     if (run.kind === 'plan') {
-      console.log(chalk.dim(`\n⊘ ${label}: dry run — ${run.detail}`));
+      console.log(chalk.dim(`\n⊘ ${label}: dry run: ${run.detail}`));
       return { name: entry.name, ok: true, skipped: true, detail: run.detail };
     }
 
@@ -195,7 +195,7 @@ module.exports = async (options = {}) => {
       return { name: entry.name, ok: false, detail: run.detail };
     }
 
-    console.log(chalk.cyan(`${`\n─── ${label} ${chalk.dim(`(${run.framework || 'custom'})`)} — ${run.label}`.trimEnd()} ───`));
+    console.log(chalk.cyan(`${`\n─── ${label} ${chalk.dim(`(${run.framework || 'custom'})`)}: ${run.label}`.trimEnd()} ───`));
     const result = await runCommand(run.command, run.args, entry.path, undefined, { stop, env, ...(prefixed ? { prefix: entry.name } : {}) });
 
     return { name: entry.name, ok: result.success, detail: result.error };
@@ -254,7 +254,7 @@ module.exports = async (options = {}) => {
     }
     console.log(entry.ok
       ? `  ${chalk.green('✓')} ${entry.name}`
-      : `  ${chalk.red('✗')} ${entry.name} ${chalk.dim(`— ${entry.detail}`)}`);
+      : `  ${chalk.red('✗')} ${entry.name} ${chalk.dim(`(${entry.detail})`)}`);
   }
   const unattempted = stopped ? selected.length - summary.length : 0;
   if (unattempted > 0) {

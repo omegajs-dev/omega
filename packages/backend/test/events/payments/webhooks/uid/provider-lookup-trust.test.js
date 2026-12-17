@@ -9,7 +9,7 @@
  * The real trigger runs on the emulator (_webhook-harness.js), with only the Stripe SDK
  * stubbed. Stripe, because it gives an affirmative not-found (`resource_missing` / 404).
  */
-const { runTrigger, subscriptionPayload, withStripe } = require('../../../../lib/_webhook-harness.js');
+const { runTrigger, subscriptionPayload, withStripe, stripeError } = require('../../../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -38,26 +38,6 @@ function sdkReturning(subscription) {
   };
 }
 
-/** Stripe's own "that object does not exist" shape, as the SDK throws it */
-function resourceMissing() {
-  const error = new Error(`No such subscription: '${RESOURCE_ID}'`);
-
-  error.type = 'StripeInvalidRequestError';
-  error.code = 'resource_missing';
-  error.statusCode = 404;
-
-  return error;
-}
-
-/** A Stripe outage, as the SDK surfaces it: no code, no status, just unreachable */
-function unreachable() {
-  const error = new Error('An error occurred with our connection to Stripe. Request was retried 2 times.');
-
-  error.type = 'StripeConnectionError';
-
-  return error;
-}
-
 /** The event under test: a subscription update whose payload claims `active` */
 function runSubscriptionUpdated(sdk) {
   return withStripe(sdk, () => runTrigger({
@@ -72,7 +52,7 @@ function runSubscriptionUpdated(sdk) {
 
 describe('A payment webhook is processed off the provider lookup, never off its own payload', () => {
   test('a resource the provider does not have writes nothing at all', async () => {
-    const { store, logs } = await runSubscriptionUpdated(sdkThrowing(resourceMissing()));
+    const { store, logs } = await runSubscriptionUpdated(sdkThrowing(stripeError('missing', `No such subscription: '${RESOURCE_ID}'`)));
 
     assert.ok(!store.get(`users/${UID}`), 'no subscription state is written from an unverified payload');
     assert.ok(!store.get(`payments-orders/${ORDER_ID}`), 'no order is written either');
@@ -84,7 +64,7 @@ describe('A payment webhook is processed off the provider lookup, never off its 
   });
 
   test('the refusal is acknowledged on the event doc, not failed', async () => {
-    const { store } = await runSubscriptionUpdated(sdkThrowing(resourceMissing()));
+    const { store } = await runSubscriptionUpdated(sdkThrowing(stripeError('missing', `No such subscription: '${RESOURCE_ID}'`)));
     const event = store.get(`payments-webhooks/${EVENT_ID}`);
 
     assert.strictEqual(event.status, 'completed', 'no retry can conjure a resource the provider does not have, so the event must not be redelivered forever');
@@ -95,7 +75,7 @@ describe('A payment webhook is processed off the provider lookup, never off its 
   });
 
   test('the refusal is loud and names the provider and the resource', async () => {
-    const { logs } = await runSubscriptionUpdated(sdkThrowing(resourceMissing()));
+    const { logs } = await runSubscriptionUpdated(sdkThrowing(stripeError('missing', `No such subscription: '${RESOURCE_ID}'`)));
     const output = logs.join('\n');
 
     assert.match(output, /RESOURCE NOT FOUND/, 'the refusal is loud');
@@ -104,7 +84,7 @@ describe('A payment webhook is processed off the provider lookup, never off its 
   });
 
   test('an unreachable provider defers for retry instead of processing the payload', async () => {
-    const { store } = await runSubscriptionUpdated(sdkThrowing(unreachable()));
+    const { store } = await runSubscriptionUpdated(sdkThrowing(stripeError('unreachable', 'An error occurred with our connection to Stripe. Request was retried 2 times.')));
     const event = store.get(`payments-webhooks/${EVENT_ID}`);
 
     assert.strictEqual(event.status, 'failed', 'the answer exists and could not be read: the retry sweep is the reconciliation path');

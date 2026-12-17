@@ -82,6 +82,25 @@ export function getProductPrices(productId) {
   return getProductById(productId)?.prices || {};
 }
 
+/**
+ * The one browser read of a product's price. The config validator settles the shape
+ * (a bare number under a key the product's type sells), so a missing price is a
+ * caller asking for one the product does not sell, never a free one.
+ *
+ * @param {object} product - the catalog product
+ * @param {string} key - a cadence, or `once` for a one-time product
+ * @returns {number} the price, 0 included
+ */
+export function productPrice(product, key) {
+  const price = product.prices?.[key];
+
+  if (typeof price !== 'number') {
+    throw new Error(`Product "${product.id}" has no "${key}" price`);
+  }
+
+  return price;
+}
+
 // Get payment currency
 export function getCurrency() {
   return getPaymentConfig().currency || 'USD';

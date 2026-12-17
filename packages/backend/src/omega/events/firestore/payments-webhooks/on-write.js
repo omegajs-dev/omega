@@ -8,6 +8,7 @@ import { hasAuthUser } from '../../../libraries/auth-user.js';
 import { isCapturing } from '../../../libraries/capture-gate.js';
 import { instanceEnv } from '../../../libraries/env.js';
 import account from '../../../helpers/account.js';
+import { closeOpenCart } from './close-cart.js';
 
 /**
  * Firestore trigger: payments-webhooks/{eventId} onWrite
@@ -739,24 +740,10 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
     ctx.log(`Updated payments-intents/${orderId}: status=completed`);
   }
 
-  // Mark abandoned cart as completed (non-blocking, fire-and-forget)
-  const { default: { COLLECTION, STATUS } } = await import('../../../libraries/abandoned-cart-config.js');
-  admin.firestore().doc(`${COLLECTION}/${uid}`).set({
-    status: STATUS.COMPLETED,
-    metadata: {
-      updated: {
-        timestamp: now,
-        timestampUNIX: nowUNIX,
-      },
-    },
-  }, { merge: true })
-    .then(() => ctx.log(`Updated ${COLLECTION}/${uid}: status=completed`))
-    .catch((e) => {
-      // Ignore not-found — cart may not exist for this user
-      if (e.code !== 5) {
-        ctx.error(`Failed to update ${COLLECTION}/${uid}: ${e.message}`);
-      }
-    });
+  // Only a completed purchase closes the shopper's cart; any other event leaves it be
+  if (transitions.PURCHASE_TRANSITIONS.includes(transitionName)) {
+    await closeOpenCart({ admin, uid, now, nowUNIX, ctx });
+  }
 
   return { transition: transitionName, refusal: null };
 }

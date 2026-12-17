@@ -4,7 +4,7 @@
  */
 
 const { isCountedFeature, isPacedFeature, dayShare } = require('@omega.js/account/features');
-const { getStamp } = require('./persona-dates.js');
+const { stamp } = require('../omega/libraries/stamp.js');
 
 // The marker the usage persona carries instead of hand-typed counters: only the
 // SEED knows the brand's feature catalog and the persona's resolved plan, so the
@@ -66,7 +66,7 @@ function resolveSeededUsage(subscription, config) {
       monthly: state.monthly(limit),
       daily: state.daily(limit, share),
       total: state.monthly(limit) * 3,
-      last: getStamp(),
+      last: stamp(),
     };
 
     if (override !== null) {

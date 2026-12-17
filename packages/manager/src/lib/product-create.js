@@ -96,7 +96,7 @@ async function createProductAsset(spec) {
 
   const template = await db.getDoc(`${collection}/${templateId}`);
   if (!template) {
-    throw new Error(`template doc ${collection}/${templateId} not found — check the template id in omega.json5`);
+    throw new Error(`template doc ${collection}/${templateId} not found: check the template id in omega.json5`);
   }
 
   if (dryRun) {

@@ -66,7 +66,7 @@ async function ensurePixelToken(context, spec) {
 
   const alreadySet = Boolean(env[spec.envVar]);
   if (!await acquirePixelToken(context, spec)) {
-    return { status: 'warned', reason: `no ${spec.envVar} — the access token is not configured`, output: { [spec.key]: { pixelId, tokenConfigured: false } } };
+    return { status: 'warned', reason: `no ${spec.envVar}: the access token is not configured`, output: { [spec.key]: { pixelId, tokenConfigured: false } } };
   }
 
   if (alreadySet) {

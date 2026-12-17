@@ -937,7 +937,7 @@ describe('dev', () => {
     }
 
     const contents = fs.readFileSync(path.join(root, 'logs', 'dev.log'), 'utf8');
-    assert.match(contents, /omega dev — booting web/, "the boot banner is in the brand's dev log");
+    assert.match(contents, /omega dev: booting web/, "the boot banner is in the brand's dev log");
     assert.ok(!contents.includes('\x1B['), 'the file is ANSI-free');
     assert.ok(!fs.existsSync(path.join(root, 'logs', 'manage.log')), 'manage.log stays the service walk\'s record — a boot never truncates it');
   });

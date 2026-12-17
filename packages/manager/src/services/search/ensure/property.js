@@ -49,14 +49,14 @@ module.exports = async function ensureProperty(context) {
   const recordFqdn = domain;
 
   if (!cloudflareApi) {
-    console.log(`      ${chalk.yellow('⚠')} No CLOUDFLARE_TOKEN — add this TXT record manually, then rerun:`);
+    console.log(`      ${chalk.yellow('⚠')} No CLOUDFLARE_TOKEN: add this TXT record manually, then rerun:`);
     console.log(`        ${chalk.cyan(recordFqdn)}  TXT  ${chalk.cyan(`"${token}"`)}`);
-    return { status: 'warned', reason: 'no CLOUDFLARE_TOKEN — add the verification TXT record by hand', output: { property: { manualRecord: { name: recordFqdn, type: 'TXT', content: token } } } };
+    return { status: 'warned', reason: 'no CLOUDFLARE_TOKEN: add the verification TXT record by hand', output: { property: { manualRecord: { name: recordFqdn, type: 'TXT', content: token } } } };
   }
 
   const zone = await cloudflareApi.getZoneByName(apexDomain);
   if (!zone) {
-    console.log(`      ${chalk.yellow('⚠')} No Cloudflare zone for ${chalk.cyan(apexDomain)} — rerun once the cloudflare service creates it`);
+    console.log(`      ${chalk.yellow('⚠')} No Cloudflare zone for ${chalk.cyan(apexDomain)}: rerun once the cloudflare service creates it`);
     return { status: 'warned', reason: 'no Cloudflare zone yet', output: { property: { note: 'no Cloudflare zone yet' } } };
   }
 
@@ -111,8 +111,8 @@ module.exports = async function ensureProperty(context) {
   }
 
   if (!verified) {
-    console.log(`      ${chalk.yellow('⚠')} Verification pending${lastError ? chalk.dim(` (${lastError})`) : ''} — DNS is likely still propagating, rerun in a few minutes`);
-    return { status: 'warned', reason: 'domain verification pending — DNS is still propagating', output: { property: { pendingVerification: true } } };
+    console.log(`      ${chalk.yellow('⚠')} Verification pending${lastError ? chalk.dim(` (${lastError})`) : ''}: DNS is likely still propagating, rerun in a few minutes`);
+    return { status: 'warned', reason: 'domain verification pending: DNS is still propagating', output: { property: { pendingVerification: true } } };
   }
   console.log(`      ${chalk.green('✓')} Domain verified`);
 

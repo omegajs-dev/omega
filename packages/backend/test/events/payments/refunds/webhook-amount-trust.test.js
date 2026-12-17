@@ -10,7 +10,7 @@
  * the ONE stand-in, in the shape of the stated API version, so a charge lists its
  * refunds only when asked to.
  */
-const { runTrigger, stripeAccount, withStripe, subscriptionPayload } = require('../../../lib/_webhook-harness.js');
+const { runTrigger, stripeAccount, withStripe, subscriptionPayload, stamp } =require('../../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -63,8 +63,8 @@ function existingOrder() {
       payment: { provider: 'stripe', orderId: ORDER_ID, resourceId: CHECKOUT_ID, price: 9.99 },
     },
     metadata: {
-      created: { timestamp: '2026-08-01T00:00:00.000Z', timestampUNIX: 1785196800 },
-      updated: { timestamp: '2026-08-01T00:00:00.000Z', timestampUNIX: 1785196800 },
+      created: stamp(1785196800),
+      updated: stamp(1785196800),
     },
   };
 }

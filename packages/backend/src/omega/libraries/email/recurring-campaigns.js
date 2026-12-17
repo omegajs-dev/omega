@@ -12,7 +12,7 @@
 const _ = require('lodash');
 const { nextWeekday, nextNthWeekday } = require('./constants.js');
 const { marketingOn } = require('@omega.js/config/env-when');
-const { stamp } = require('../../events/cron/helpers/marketing-campaigns.js');
+const { stamp } = require('../stamp.js');
 
 const COLLECTION = 'marketing-campaigns';
 

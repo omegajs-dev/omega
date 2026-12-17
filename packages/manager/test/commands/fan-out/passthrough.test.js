@@ -154,7 +154,7 @@ describe('verb-passthrough', () => {
 
     assert.deepStrictEqual(spawned.map((call) => path.basename(call.cwd)).sort(), ['admin', 'web'], 'only the framework scripts ran');
     assert.ok(spawned.every((call) => call.args.join(' ') === 'run translate -- --dry-run'));
-    assert.match(lines, /api: dry run .*would run npm run translate in targets\/api/, 'the custom target stopped at its plan');
+    assert.match(lines, /api: dry run: would run npm run translate in targets\/api/, 'the custom target stopped at its plan');
   });
 
   test('--dry-run on a single-target command prints the plan and spawns nothing', async (t) => {

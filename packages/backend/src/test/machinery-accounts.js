@@ -103,6 +103,24 @@ const MACHINERY_ACCOUNTS = {
       subscription: { product: { id: 'basic' }, status: 'active' },
     },
   },
+  'webhook-dedup-race': {
+    id: 'webhook-dedup-race',
+    uid: '_test-webhook-dedup-race',
+    email: '_test.webhook-dedup-race@{domain}',
+    properties: {
+      roles: {},
+      subscription: { product: { id: 'basic' }, status: 'active' },
+    },
+  },
+  'webhook-endpoint': {
+    id: 'webhook-endpoint',
+    uid: '_test-webhook-endpoint',
+    email: '_test.webhook-endpoint@{domain}',
+    properties: {
+      roles: {},
+      subscription: { product: { id: 'basic' }, status: 'active' },
+    },
+  },
   // Dedicated accounts for user resolve tests: must not be reused by other tests
   'resolve-premium-active': {
     id: 'resolve-premium-active',

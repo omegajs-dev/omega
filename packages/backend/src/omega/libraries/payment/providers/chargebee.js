@@ -8,10 +8,7 @@ const { envReader, instanceEnv } = require('../../env.js');
 const instance = () => require('../../../index.js');
 const assertLicensedPayments = require('../license.js');
 const { SUBSCRIPTION_CADENCES } = require('@omega.js/config');
-
-// Epoch zero timestamps (used as default/empty dates)
-const EPOCH_ZERO = powertools.timestamp(new Date(0), { output: 'string' });
-const EPOCH_ZERO_UNIX = powertools.timestamp(EPOCH_ZERO, { output: 'unix' });
+const { stamp } = require('../../stamp.js');
 
 // Chargebee billing_period_unit → unified frequency map
 const UNIT_TO_FREQUENCY = { year: 'annually', month: 'monthly', week: 'weekly', day: 'daily' };
@@ -613,41 +610,24 @@ function resolveStatus(raw) {
 function resolveCancellation(raw) {
   // Pending cancellation: non_renewing status
   if (raw.status === 'non_renewing') {
-    const periodEnd = raw.current_term_end
-      ? powertools.timestamp(new Date(raw.current_term_end * 1000), { output: 'string' })
-      : EPOCH_ZERO;
-
     return {
       pending: true,
-      date: {
-        timestamp: periodEnd,
-        timestampUNIX: periodEnd !== EPOCH_ZERO
-          ? powertools.timestamp(periodEnd, { output: 'unix' })
-          : EPOCH_ZERO_UNIX,
-      },
+      date: stamp(raw.current_term_end || 0),
     };
   }
 
   // Already cancelled
   if (raw.cancelled_at) {
-    const cancelledDate = powertools.timestamp(new Date(raw.cancelled_at * 1000), { output: 'string' });
-
     return {
       pending: false,
-      date: {
-        timestamp: cancelledDate,
-        timestampUNIX: powertools.timestamp(cancelledDate, { output: 'unix' }),
-      },
+      date: stamp(raw.cancelled_at),
     };
   }
 
   // No cancellation
   return {
     pending: false,
-    date: {
-      timestamp: EPOCH_ZERO,
-      timestampUNIX: EPOCH_ZERO_UNIX,
-    },
+    date: stamp(0),
   };
 }
 
@@ -656,23 +636,9 @@ function resolveCancellation(raw) {
  * Uses trial_start/trial_end unix timestamps (same pattern as Stripe)
  */
 function resolveTrial(raw) {
-  const trialStart = raw.trial_start ? raw.trial_start * 1000 : 0;
-  const trialEnd = raw.trial_end ? raw.trial_end * 1000 : 0;
-  const activated = !!(trialStart && trialEnd);
-
-  let trialExpires = { timestamp: EPOCH_ZERO, timestampUNIX: EPOCH_ZERO_UNIX };
-
-  if (trialEnd) {
-    const trialEndDate = powertools.timestamp(new Date(trialEnd), { output: 'string' });
-    trialExpires = {
-      timestamp: trialEndDate,
-      timestampUNIX: powertools.timestamp(trialEndDate, { output: 'unix' }),
-    };
-  }
-
   return {
-    claimed: activated,
-    expires: trialExpires,
+    claimed: !!(raw.trial_start && raw.trial_end),
+    expires: stamp(raw.trial_end || 0),
   };
 }
 
@@ -745,21 +711,7 @@ function resolveProduct(raw, config) {
  * Uses current_term_end (unix timestamp)
  */
 function resolveExpires(raw) {
-  const termEnd = raw.current_term_end;
-
-  if (!termEnd) {
-    return {
-      timestamp: EPOCH_ZERO,
-      timestampUNIX: EPOCH_ZERO_UNIX,
-    };
-  }
-
-  const expiresDate = powertools.timestamp(new Date(termEnd * 1000), { output: 'string' });
-
-  return {
-    timestamp: expiresDate,
-    timestampUNIX: powertools.timestamp(expiresDate, { output: 'unix' }),
-  };
+  return stamp(raw.current_term_end || 0);
 }
 
 /**
@@ -767,21 +719,7 @@ function resolveExpires(raw) {
  * Uses started_at or created_at (unix timestamps)
  */
 function resolveStartDate(raw) {
-  const startTs = raw.started_at || raw.created_at;
-
-  if (!startTs) {
-    return {
-      timestamp: EPOCH_ZERO,
-      timestampUNIX: EPOCH_ZERO_UNIX,
-    };
-  }
-
-  const startDate = powertools.timestamp(new Date(startTs * 1000), { output: 'string' });
-
-  return {
-    timestamp: startDate,
-    timestampUNIX: powertools.timestamp(startDate, { output: 'unix' }),
-  };
+  return stamp(raw.started_at || raw.created_at || 0);
 }
 
 module.exports = Chargebee;

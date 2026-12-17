@@ -6,6 +6,7 @@
  */
 const { User } = require('../../dist/omega/helpers/account.js');
 const { bootOmega } = require('../lib/_boot-omega.js');
+const { stamp } = require('../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -419,8 +420,7 @@ describe('User() schema resolver', () => {
         legal: {
           status: 'granted',
           grantedAt: {
-            timestamp: '2026-05-15T12:00:00.000Z',
-            timestampUNIX: 1779235200,
+            ...stamp(1778846400),
             source: 'signup',
             ip: '1.2.3.4',
             text: 'I agree to the Terms of Service and Privacy Policy.',
@@ -429,8 +429,7 @@ describe('User() schema resolver', () => {
         marketing: {
           status: 'granted',
           grantedAt: {
-            timestamp: '2026-05-15T12:00:00.000Z',
-            timestampUNIX: 1779235200,
+            ...stamp(1778846400),
             source: 'signup',
             ip: '1.2.3.4',
             text: 'Send me product updates and newsletters.',
@@ -441,7 +440,7 @@ describe('User() schema resolver', () => {
 
     assert.strictEqual(user.consent.legal.status, 'granted', 'legal.status preserved');
     assert.strictEqual(user.consent.legal.grantedAt.timestamp, '2026-05-15T12:00:00.000Z', 'legal grantedAt.timestamp preserved');
-    assert.strictEqual(user.consent.legal.grantedAt.timestampUNIX, 1779235200, 'legal grantedAt.timestampUNIX preserved');
+    assert.strictEqual(user.consent.legal.grantedAt.timestampUNIX, 1778846400,'legal grantedAt.timestampUNIX preserved');
     assert.strictEqual(user.consent.legal.grantedAt.source, 'signup', 'legal grantedAt.source preserved');
     assert.strictEqual(user.consent.legal.grantedAt.ip, '1.2.3.4', 'legal grantedAt.ip preserved');
     assert.strictEqual(user.consent.legal.grantedAt.text, 'I agree to the Terms of Service and Privacy Policy.', 'legal grantedAt.text preserved');
@@ -461,8 +460,7 @@ describe('User() schema resolver', () => {
         legal: {
           status: 'granted',
           grantedAt: {
-            timestamp: '2026-05-15T12:00:00.000Z',
-            timestampUNIX: 1779235200,
+            ...stamp(1778846400),
             source: 'signup',
             ip: '1.2.3.4',
             text: 'I agree to the Terms of Service and Privacy Policy.',
@@ -471,8 +469,7 @@ describe('User() schema resolver', () => {
         marketing: {
           status: 'revoked',
           revokedAt: {
-            timestamp: '2026-05-15T12:00:00.000Z',
-            timestampUNIX: 1779235200,
+            ...stamp(1778846400),
             source: 'signup',
             ip: '1.2.3.4',
             text: null,
@@ -497,15 +494,13 @@ describe('User() schema resolver', () => {
         marketing: {
           status: 'granted',
           grantedAt: {
-            timestamp: '2026-07-01T00:00:00.000Z',
-            timestampUNIX: 1783785600,
+            ...stamp(1782864000),
             source: 'account-page',
             ip: '5.6.7.8',
             text: 'Send me product updates and newsletters.',
           },
           revokedAt: {
-            timestamp: '2026-06-12T00:00:00.000Z',
-            timestampUNIX: 1781251200,
+            ...stamp(1781222400),
             source: 'sendgrid-webhook',
             ip: null,
             text: null,
@@ -553,8 +548,7 @@ describe('User() schema resolver', () => {
         legal: {
           status: 'granted',
           grantedAt: {
-            timestamp: '2026-05-15T12:00:00.000Z',
-            timestampUNIX: 1779235200,
+            ...stamp(1778846400),
             source: 'signup',
             ip: '1.2.3.4',
             text: 'I agree to the Terms of Service.',
@@ -563,8 +557,7 @@ describe('User() schema resolver', () => {
         marketing: {
           status: 'granted',
           grantedAt: {
-            timestamp: '2026-05-15T12:00:00.000Z',
-            timestampUNIX: 1779235200,
+            ...stamp(1778846400),
             source: 'signup',
             ip: '1.2.3.4',
             text: 'Send me updates.',
@@ -615,7 +608,7 @@ describe('User() schema resolver', () => {
       subscription: {
         product: { id: 'premium', name: 'Premium' },
         status: 'active',
-        expires: { timestamp: '2026-12-31T00:00:00.000Z', timestampUNIX: 1798761600 },
+        expires: stamp(1798675200),
         trial: { claimed: true, expires: { timestamp: '2024-01-01T00:00:00.000Z', timestampUNIX: 1704067200 } },
         payment: { provider: 'stripe', resourceId: 'sub_abc', frequency: 'annually' },
       },
@@ -632,13 +625,13 @@ describe('User() schema resolver', () => {
         },
       },
       usage: {
-        requests: { monthly: 100, total: 5000, last: { id: 'req-z', timestamp: '2025-12-01T00:00:00.000Z', timestampUNIX: 1764633600 } },
-        emails: { monthly: 42, total: 2100, last: { id: 'em-z', timestamp: '2025-12-01T00:00:00.000Z', timestampUNIX: 1764633600 } },
+        requests: { monthly: 100, total: 5000, last: { id: 'req-z', ...stamp(1764547200) } },
+        emails: { monthly: 42, total: 2100, last: { id: 'em-z', ...stamp(1764547200) } },
       },
       personal: {
         name: { first: 'Ian', last: 'Wiedenman' },
         company: { name: 'ITW Creative Works', position: 'CEO' },
-        birthday: { timestamp: '1990-05-15T00:00:00.000Z', timestampUNIX: 642988800 },
+        birthday: stamp(642729600),
       },
       attribution: {
         affiliate: { code: 'PARTNER1', timestamp: '2024-06-01T00:00:00.000Z' },
@@ -659,7 +652,7 @@ describe('User() schema resolver', () => {
     assert.strictEqual(user.usage.emails.monthly, 42, 'usage emails preserved');
     assert.strictEqual(user.personal.name.first, 'Ian', 'name preserved');
     assert.strictEqual(user.personal.company.name, 'ITW Creative Works', 'company preserved');
-    assert.strictEqual(user.personal.birthday.timestampUNIX, 642988800, 'birthday preserved');
+    assert.strictEqual(user.personal.birthday.timestampUNIX, 642729600,'birthday preserved');
     assert.strictEqual(user.attribution.last.tags.utm_source, 'twitter', 'utm tags preserved');
   });
 });

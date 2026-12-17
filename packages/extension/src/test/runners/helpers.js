@@ -1,22 +1,10 @@
 /**
  * Shared helpers for the extension's Chrome drivers (chromium.js, boot-app.js):
- * puppeteer, the launch and its run switches, the target wait, and an evaluate's error.
+ * puppeteer, the launch, the target wait, and an evaluate's error.
  * The launch is devkit's `launchBrowser` and the bounded close its `closeChrome` (`@omega.js/devkit/test/browser`).
  */
 
 const { launchBrowser } = require('@omega.js/devkit/test/browser');
-
-// A normal run's Chrome resolves no host but this machine, whatever the extension points at.
-const OFFLINE_ARGS = ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost'];
-
-/**
- * The Chrome switches every launch of one run adds: OFFLINE_ARGS, none in extended mode.
- * @param {object} env - The run's environment, naming TEST_EXTENDED_MODE.
- * @returns {string[]} The switches.
- */
-function chromeArgs(env) {
-  return env.TEST_EXTENDED_MODE ? [] : OFFLINE_ARGS;
-}
 
 /**
  * Puppeteer, or null when it is not installed (the layers that need it skip).
@@ -79,4 +67,4 @@ function evaluationError(exceptionDetails) {
   return new Error((exceptionDetails.exception && exceptionDetails.exception.description) || exceptionDetails.text);
 }
 
-module.exports = { OFFLINE_ARGS, chromeArgs, loadPuppeteer, launchChrome, waitForTarget, evaluationError };
+module.exports = { loadPuppeteer, launchChrome, waitForTarget, evaluationError };

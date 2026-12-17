@@ -3,11 +3,13 @@
  */
 
 // Libraries
-import { getProducts } from '__main_assets__/js/libs/payment-config.js';
+import { getProducts, productPrice } from '__main_assets__/js/libs/payment-config.js';
 import { formatTimeAgo, capitalize, setStatValue, setStatSubValue } from '__main_assets__/js/libs/admin-helpers.js';
 import { loadCharts, chart } from '__main_assets__/js/libs/charts.js';
 import omega from '@omega.js/web/runtime';
 import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
+import { COLLECTION as CART_COLLECTION, STATUS as CART_STATUS } from '@omega.js/client/modules/abandoned-cart.js';
+import { SUBSCRIPTION_CADENCES, MONTHS_PER_CADENCE } from '@omega.js/client/modules/payment-cadences.js';
 
 // The plan doughnut paints STATUS hues, not the categorical ramp: the slices mean
 // healthy, attention or trouble, and the ramp only says "different". var() tokens,
@@ -94,7 +96,7 @@ async function loadAttention() {
   const sevenDaysOut = now + (7 * 24 * 60 * 60);
 
   const [carts, expiring, suspended] = await Promise.allSettled([
-    getCountFromServer(query(collection(db, 'payments-carts'), where('status', '==', 'pending'))),
+    getCountFromServer(query(collection(db, CART_COLLECTION), where('status', '==', CART_STATUS.PENDING))),
     getCountFromServer(query(
       collection(db, 'users'),
       where('subscription.expires.timestampUNIX', '>=', now),
@@ -166,9 +168,10 @@ async function loadSubscriberData() {
 
   // Get product list from _config.yml (available instantly via omega.config)
   const products = getProducts().filter((p) => p.id !== 'basic');
-  const frequencyIds = [...new Set(products.flatMap((p) => Object.keys(p.prices || {})))];
+  const frequencyIds = SUBSCRIPTION_CADENCES.filter((cadence) => products.some((p) => Object.prototype.hasOwnProperty.call(p.prices || {}, cadence)));
 
-  // Run count queries for each product × frequency in parallel
+  // Run count queries for each product × every frequency any product prices, in parallel,
+  // so a subscriber on a cadence their own product does not price is still counted
   const countQueries = products.flatMap((product) =>
     frequencyIds.map((freq) =>
       getCountFromServer(query(
@@ -194,7 +197,6 @@ async function loadSubscriberData() {
   });
 
   // Calculate MRR from counts × product prices
-  const MONTHS_PER_FREQUENCY = { daily: 1 / 30, weekly: 1 / 4, monthly: 1, annually: 12 };
   let mrr = 0;
   let totalSubscribers = 0;
 
@@ -203,13 +205,16 @@ async function loadSubscriberData() {
       return;
     }
 
-    const product = products.find((p) => p.id === planId);
-    const priceEntry = product?.prices?.[frequency];
-    const price = typeof priceEntry === 'object' ? (priceEntry?.amount || 0) : Number(priceEntry) || 0;
-    const months = MONTHS_PER_FREQUENCY[frequency] || 1;
-
-    mrr += (price / months) * count;
     totalSubscribers += count;
+
+    // A grandfathered cadence the product does not price adds no revenue, and says so
+    const product = products.find((p) => p.id === planId);
+    if (!Object.prototype.hasOwnProperty.call(product.prices || {}, frequency)) {
+      console.warn(`Product "${planId}" has ${count} active subscriber(s) billed "${frequency}", a cadence it does not price: counted, with no revenue`);
+      return;
+    }
+
+    mrr += (productPrice(product, frequency) / MONTHS_PER_CADENCE[frequency]) * count;
   });
 
   // Set MRR stat card

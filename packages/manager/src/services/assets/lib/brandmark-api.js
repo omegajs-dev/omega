@@ -46,7 +46,7 @@ async function resolveLogoAuth({ brandConfig, brandRoot, log, env = process.env 
     const brand = brandConfig.brand || {};
     const email = brand.contact?.email;
     if (!email) {
-      throw new Error('MRLOGO_SERVICE_ACCOUNT is set but brand.contact.email is missing — the brand\'s product user needs it');
+      throw new Error('MRLOGO_SERVICE_ACCOUNT is set but brand.contact.email is missing: the brand\'s product user needs it');
     }
 
     const { uid } = await ensureProductUser({
@@ -120,7 +120,7 @@ async function generateBrandmark({ brandConfig, brandmarkPath, direction, token,
   const svgUrl = files.monoSvg?.url || files.colorSvg?.url;
 
   if (!svgUrl) {
-    console.log(`    ${chalk.yellow('⚠')} No SVG in the logo API response — check the provider's logs`);
+    console.log(`    ${chalk.yellow('⚠')} No SVG in the logo API response: check the provider's logs`);
     return false;
   }
 

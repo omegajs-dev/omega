@@ -20,12 +20,12 @@ module.exports = async function ensureSitemaps(context) {
   }
 
   if (!hasTargetOfType(brand.config, 'web')) {
-    console.log(chalk.dim('      ⊘ No web target — no sitemap to submit'));
+    console.log(chalk.dim('      ⊘ No web target: no sitemap to submit'));
     return {};
   }
 
   if (!serviceData.propertyUrl) {
-    console.log(chalk.dim('      ⊘ No Search Console property yet — rerun once the property is verified'));
+    console.log(chalk.dim('      ⊘ No Search Console property yet: rerun once the property is verified'));
     return {};
   }
 
@@ -58,7 +58,7 @@ module.exports = async function ensureSitemaps(context) {
       console.log(`      ${chalk.green('✓')} Submitted: ${chalk.cyan(url)}`);
     } catch (error) {
       errors.push({ url, error: error.message });
-      console.log(`      ${chalk.yellow('⚠')} Failed: ${chalk.cyan(url)}${chalk.dim(` — ${error.message}`)}`);
+      console.log(`      ${chalk.yellow('⚠')} Failed: ${chalk.cyan(url)}${chalk.dim(` (${error.message})`)}`);
     }
   }
 

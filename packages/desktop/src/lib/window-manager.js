@@ -8,6 +8,7 @@
 const path = require('path');
 const LoggerLite = require('./logger-lite.js');
 const externalLinks = require('./_external-links.js');
+const { TITLE_BAR_MODES, titleBarArg } = require('./_title-bar.js');
 
 const logger = new LoggerLite('window-manager');
 
@@ -131,8 +132,11 @@ const windowManager = {
 
     // titleBar 'inset' (the default): traffic lights inset on mac, the OS's own overlay
     // buttons on Windows, a native frame on Linux. 'native' is a full system frame
-    // everywhere (docs/desktop/windows.md § Inset titlebar).
+    // everywhere, and its page draws no omega strip (docs/desktop/windows.md § Inset titlebar).
     const titleBarMode = config.titleBar || 'inset';
+    if (!TITLE_BAR_MODES.includes(titleBarMode)) {
+      throw new Error(`windows.${name}.titleBar is "${titleBarMode}": it is 'inset' or 'native'`);
+    }
     const isMac        = process.platform === 'darwin';
     const isWin        = process.platform === 'win32';
 
@@ -173,6 +177,8 @@ const windowManager = {
         sandbox: false, // preload uses require()
         nodeIntegration: false,
         devTools: true,
+        // The preload reads its mode back to stamp `<html data-title-bar>`.
+        additionalArguments: [titleBarArg(titleBarMode)],
       },
     };
 

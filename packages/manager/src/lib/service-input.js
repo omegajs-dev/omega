@@ -45,7 +45,7 @@ async function requestServiceInput(context, spec, deps = {}) {
   if (readTriState(brandConfig, spec.disablePath).optedOut) {
     return {
       skip: true,
-      reason: `${spec.disablePath} is disabled — delete the line in omega.json5 to be asked again`,
+      reason: `${spec.disablePath} is disabled: delete the line in omega.json5 to be asked again`,
       missingEnv: absent.map((input) => input.name),
       disabled: true,
     };
@@ -118,7 +118,7 @@ async function requestServiceInput(context, spec, deps = {}) {
   if (!canPrompt(options)) {
     // Loud: a run that cannot ask still says exactly which keys it wants and
     // where they go, instead of a bare "skipped".
-    console.log(`    ${chalk.yellow('🔑')} ${spec.label} needs ${chalk.bold(names.join(', '))} ${chalk.dim('— not in the brand .env')}`);
+    console.log(`    ${chalk.yellow('🔑')} ${spec.label} needs ${chalk.bold(names.join(', '))} ${chalk.dim('(not in the brand .env)')}`);
     for (const input of pending) {
       if (input.url) {
         console.log(`      ${chalk.dim(`→ ${input.name}: mint it at ${input.url}`)}`);
@@ -127,7 +127,7 @@ async function requestServiceInput(context, spec, deps = {}) {
 
     return {
       skip: true,
-      reason: `missing ${names.join(', ')} — add to the brand .env, or rerun interactively to paste`,
+      reason: `missing ${names.join(', ')}: add to the brand .env, or rerun interactively to paste`,
       missingEnv: names,
     };
   }
@@ -147,7 +147,7 @@ async function requestServiceInput(context, spec, deps = {}) {
   if (action === 'disable') {
     return {
       skip: true,
-      reason: `${spec.disablePath} disabled in omega.json5 — delete the line to be asked again`,
+      reason: `${spec.disablePath} disabled in omega.json5: delete the line to be asked again`,
       missingEnv: names,
       disabled: true,
     };
@@ -156,7 +156,7 @@ async function requestServiceInput(context, spec, deps = {}) {
   if (action !== 'yes') {
     return {
       skip: true,
-      reason: `skipped this run — ${spec.service} still needs ${names.join(', ')}`,
+      reason: `skipped this run: ${spec.service} still needs ${names.join(', ')}`,
       missingEnv: names,
     };
   }
@@ -185,7 +185,7 @@ async function requestServiceInput(context, spec, deps = {}) {
     if (!value) {
       return {
         skip: true,
-        reason: `nothing entered for ${input.name} — ${spec.service} still needs ${names.join(', ')}`,
+        reason: `nothing entered for ${input.name}: ${spec.service} still needs ${names.join(', ')}`,
         missingEnv: names,
       };
     }

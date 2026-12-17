@@ -11,6 +11,7 @@
  * Requires at least two paid subscription products in config.
  */
 const { buildUser, callHandler } = require('../../../lib/_route-harness.js');
+const { stamp } = require('../../../lib/_webhook-harness.js');
 
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../../dist/omega/routes/payments/plan/post.js'));
@@ -57,10 +58,10 @@ describe('Payment journey: mid-trial plan switch carries the trial over', () => 
     state.subscription = {
       product: { id: productA.id, name: state.productA.name },
       status: 'active',
-      expires: { timestamp: new Date(periodEndUNIX * 1000).toISOString(), timestampUNIX: periodEndUNIX },
+      expires: stamp(periodEndUNIX),
       trial: {
         claimed: true,
-        expires: { timestamp: new Date(trialEndUNIX * 1000).toISOString(), timestampUNIX: trialEndUNIX },
+        expires: stamp(trialEndUNIX),
       },
       cancellation: { pending: false },
       payment: {
@@ -69,7 +70,7 @@ describe('Payment journey: mid-trial plan switch carries the trial over', () => 
         resourceId: RESOURCE_ID,
         frequency: frequencyA,
         price: productA.prices[frequencyA],
-        startDate: { timestamp: new Date(startUNIX * 1000).toISOString(), timestampUNIX: startUNIX },
+        startDate: stamp(startUNIX),
       },
     };
 

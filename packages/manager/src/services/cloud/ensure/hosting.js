@@ -158,9 +158,9 @@ async function ensureApiDomain(context, zone, apiDomain) {
   if (status.verified) {
     console.log(`      ${chalk.green('✓')} Domain verified: ${chalk.cyan(fullDomain)}`);
     if (!tls.covered) {
-      console.log(`      ${chalk.dim(`No certificate covers ${fullDomain} at the proxy (Universal SSL stops at *.${zone.name}; no Total TLS or deeper cert pack on this zone) — CNAME stays DNS-only, Firebase serves the certificate`)}`);
+      console.log(`      ${chalk.dim(`No certificate covers ${fullDomain} at the proxy (Universal SSL stops at *.${zone.name}; no Total TLS or deeper cert pack on this zone): CNAME stays DNS-only, Firebase serves the certificate`)}`);
     } else if (tls.via && tls.via !== 'universal') {
-      console.log(`      ${chalk.dim(`${fullDomain} is deeper than *.${zone.name} but ${tls.via} covers it — proxying`)}`);
+      console.log(`      ${chalk.dim(`${fullDomain} is deeper than *.${zone.name} but ${tls.via} covers it, proxying`)}`);
     }
     await ensureCname(context, zone, recordName, { proxied: tls.covered, tlsCovered: tls.covered });
     return { domain: fullDomain, status: 'verified' };
@@ -210,7 +210,7 @@ async function ensureApiDomain(context, zone, apiDomain) {
     }
   }
 
-  console.log(`      ${chalk.dim('→')} Rerun after DNS propagates — verification converges on a later pass`);
+  console.log(`      ${chalk.dim('→')} Rerun after DNS propagates: verification converges on a later pass`);
   return { domain: fullDomain, status: 'pending' };
 }
 
@@ -236,7 +236,7 @@ async function waitForVerification(context, zone, fullDomain, recordName, initia
 
       const dnsUpdates = status.requiredDnsUpdates || [];
       if (dnsUpdates.length > 0 && dnsUpdates.length !== lastDnsUpdateCount) {
-        console.log(`        ${chalk.dim('→')} Firebase requires new DNS records — writing...`);
+        console.log(`        ${chalk.dim('→')} Firebase requires new DNS records, writing...`);
         await ensureFirebaseDnsRecords(context, zone, dnsUpdates, recordName);
         lastDnsUpdateCount = dnsUpdates.length;
       }
@@ -290,7 +290,7 @@ async function ensureFirebaseDnsRecords(context, zone, requiredDnsUpdates, recor
       }
 
       if (options.dryRun) {
-        console.log(`        ${chalk.dim(`⊘ Dry run — would ensure ${type} ${domainName}`)}`);
+        dryRunPlan(`ensure ${type} ${domainName}`, undefined, { indent: '        ' });
         continue;
       }
 
@@ -354,7 +354,7 @@ async function ensureCname(context, zone, recordName, { proxied, tlsCovered = tr
     }
 
     if (options.dryRun) {
-      console.log(`        ${chalk.dim(`⊘ Dry run — would ${existing ? 'update' : 'create'} CNAME ${fullRecordName} → ${cnameTarget}`)}`);
+      dryRunPlan(`${existing ? 'update' : 'create'} CNAME ${fullRecordName} → ${cnameTarget}`, undefined, { indent: '        ' });
       return;
     }
 

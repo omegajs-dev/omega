@@ -9,7 +9,7 @@
  * records each report. The Stripe SDK is stubbed: `provider=test` passes Stripe's
  * shape through, so neither refusal can arise there.
  */
-const { runTrigger, subscriptionPayload, withStripe } = require('../../../lib/_webhook-harness.js');
+const { runTrigger, subscriptionPayload, withStripe, stripeError } = require('../../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -21,17 +21,6 @@ const ORDER_ID = '5500-5500-5500';
 const RESOURCE_ID = 'sub_test_refusal_report';
 const EVENT_ID = '_test-refusal-report-evt';
 const EVENT_TYPE = 'customer.subscription.updated';
-
-/** Stripe's own "that object does not exist" shape, as the SDK throws it */
-function resourceMissing() {
-  const error = new Error(`No such subscription: '${RESOURCE_ID}'`);
-
-  error.type = 'StripeInvalidRequestError';
-  error.code = 'resource_missing';
-  error.statusCode = 404;
-
-  return error;
-}
 
 /**
  * The event under test, answered by whatever `sdk` says.
@@ -101,7 +90,7 @@ describe('A refused payment webhook reports one Sentry warning; a processed one 
   test('a resource the provider does not have reports the same way', async () => {
     // The whole family rides the one seam: a different refusal
     // reason needs no capture of its own.
-    const { captures } = await runSubscriptionUpdated({ sdk: sdkThrowing(resourceMissing()) });
+    const { captures } = await runSubscriptionUpdated({ sdk: sdkThrowing(stripeError('missing', `No such subscription: '${RESOURCE_ID}'`)) });
 
     assert.strictEqual(captures.length, 1, `The not-found refusal reports too, got ${JSON.stringify(captures)}`);
     assert.strictEqual(captures[0].tags.refusal, 'resource-not-found', `The tag names this reason, got ${JSON.stringify(captures[0].tags)}`);

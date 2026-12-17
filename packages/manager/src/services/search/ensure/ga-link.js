@@ -20,13 +20,13 @@ module.exports = async function ensureGaLink(context) {
   const { brandConfig, serviceData, options = {} } = context;
 
   if (!serviceData.propertyUrl) {
-    console.log(chalk.dim('      ⊘ No Search Console property yet — nothing to associate'));
+    console.log(chalk.dim('      ⊘ No Search Console property yet: nothing to associate'));
     return {};
   }
 
   const propertyId = brandConfig.analytics?.providers?.google?.propertyId;
   if (!propertyId) {
-    console.log(chalk.dim('      ⊘ No analytics.providers.google.propertyId — nothing to associate'));
+    console.log(chalk.dim('      ⊘ No analytics.providers.google.propertyId: nothing to associate'));
     return {};
   }
 
@@ -53,5 +53,5 @@ module.exports = async function ensureGaLink(context) {
     console.log(`      ${chalk.dim('→')} (rerun in an interactive terminal to confirm)`);
   }
 
-  return { status: 'warned', reason: 'GA association not confirmed — link it on the associations page', output: { gaLink: { associationsUrl } } };
+  return { status: 'warned', reason: 'GA association not confirmed: link it on the associations page', output: { gaLink: { associationsUrl } } };
 };

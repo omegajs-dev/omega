@@ -21,18 +21,18 @@ module.exports = async function ensureUsers(context) {
 
     if (!entry.account) {
       if (!entry.marketing) {
-        console.log(`    ${label} ${chalk.dim(`⊘ ${email} — nothing to manage (account: false, marketing: false)`)}`);
+        console.log(`    ${label} ${chalk.dim(`⊘ ${email}: nothing to manage (account: false, marketing: false)`)}`);
         continue;
       }
 
       // Marketing-only — sync if the auth user exists, skip if not
       const user = await authAdmin.getUserByEmail(email);
       if (!user) {
-        console.log(`    ${label} ${chalk.dim(`⊘ ${email} — no account (marketing-only, skipped)`)}`);
+        console.log(`    ${label} ${chalk.dim(`⊘ ${email}: no account (marketing-only, skipped)`)}`);
         continue;
       }
 
-      console.log(`    ${label} ${chalk.cyan(email)} ${chalk.dim(user.uid)} — marketing-only`);
+      console.log(`    ${label} ${chalk.cyan(email)} ${chalk.dim(user.uid)}: marketing-only`);
       warnings += await syncMarketing(accountBackend, apiKey, user.uid, dryRun, counts);
       continue;
     }
@@ -51,7 +51,7 @@ module.exports = async function ensureUsers(context) {
       }
 
       const created = await authAdmin.createUser({ email, password });
-      console.log(`    ${label} ${chalk.green('✓')} ${chalk.cyan(email)} ${chalk.dim(created.uid)} — account created${via}`);
+      console.log(`    ${label} ${chalk.green('✓')} ${chalk.cyan(email)} ${chalk.dim(created.uid)}: account created${via}`);
       console.log(`      ${chalk.red('✗')} Google provider not linked`);
       counts.created++;
 
@@ -60,7 +60,7 @@ module.exports = async function ensureUsers(context) {
 
       // Complete the signup flow (welcome email, marketing lists, contact inference)
       if (!apiKey) {
-        console.log(`      ${chalk.yellow('⚠')} Skipping signup call — no Firebase API key in firebase state`);
+        console.log(`      ${chalk.yellow('⚠')} Skipping signup call: no Firebase API key in firebase state`);
         warnings++;
       } else {
         try {
@@ -77,17 +77,17 @@ module.exports = async function ensureUsers(context) {
     // Existing account — converge the password
     if (!password) {
       // Dry run before the seed exists: it will be generated on the first real run
-      console.log(`    ${label} ${chalk.cyan('[DRY RUN]')} ${chalk.cyan(email)} ${chalk.dim(user.uid)} — would set password (seed pending)`);
+      console.log(`    ${label} ${chalk.cyan('[DRY RUN]')} ${chalk.cyan(email)} ${chalk.dim(user.uid)}: would set password (seed pending)`);
       counts.planned++;
     } else if (await accountBackend.verifyPassword(email, password)) {
-      console.log(`    ${label} ${chalk.green('✓')} ${chalk.cyan(email)} ${chalk.dim(user.uid)} — password OK${via}`);
+      console.log(`    ${label} ${chalk.green('✓')} ${chalk.cyan(email)} ${chalk.dim(user.uid)}: password OK${via}`);
       counts.ok++;
     } else if (dryRun) {
-      console.log(`    ${label} ${chalk.cyan('[DRY RUN]')} ${chalk.cyan(email)} ${chalk.dim(user.uid)} — would update password${via}`);
+      console.log(`    ${label} ${chalk.cyan('[DRY RUN]')} ${chalk.cyan(email)} ${chalk.dim(user.uid)}: would update password${via}`);
       counts.planned++;
     } else {
       await authAdmin.updateUser(user.uid, { password });
-      console.log(`    ${label} ${chalk.green('✓')} ${chalk.cyan(email)} ${chalk.dim(user.uid)} — password updated${via}`);
+      console.log(`    ${label} ${chalk.green('✓')} ${chalk.cyan(email)} ${chalk.dim(user.uid)}: password updated${via}`);
       counts.updated++;
     }
 

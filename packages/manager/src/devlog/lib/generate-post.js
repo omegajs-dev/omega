@@ -40,8 +40,8 @@ function buildDigest(commits, projectMap) {
     const mapped = projectMap[repo];
     const { name, url } = resolveProject(repoCommits[0], projectMap);
     const label = mapped
-      ? `${repo} — part of "${name}" (${url})`
-      : `${repo} — project: ${name} (${url})`;
+      ? `${repo}: part of "${name}" (${url})`
+      : `${repo}: project ${name} (${url})`;
 
     sections.push(`## ${label}\n${repoCommits.map((c) => `- ${c.message}`).join('\n')}`);
   }
@@ -107,9 +107,9 @@ function buildBrief({ brandConfig, days }) {
     || brand.description
     || '';
 
-  const task = `First-person devlog post for ${brand.name} (${brand.url}): the founder's honest recap of the last ${days} days of real development work across his product portfolio. Base the article ONLY on the commit digest provided as source content — never invent work that isn't there. Weave a narrative (what shipped, why it matters, lessons learned); skip trivial chores like version bumps and dependency updates.
+  const task = `First-person devlog post for ${brand.name} (${brand.url}): the founder's honest recap of the last ${days} days of real development work across his product portfolio. Base the article ONLY on the commit digest provided as source content; never invent work that isn't there. Weave a narrative (what shipped, why it matters, lessons learned); skip trivial chores like version bumps and dependency updates.
 
-Title style: short, punchy, and specific — like a git commit summary of the period's most interesting work (e.g. "Auth Round Trips and Quieter Cron Jobs"). Max ~8 words. NEVER use time-window phrasing ("Five Days of...", "A Week of...") — the post is dated already.`;
+Title style: short, punchy, and specific, like a git commit summary of the period's most interesting work (e.g. "Auth Round Trips and Quieter Cron Jobs"). Max ~8 words. NEVER use time-window phrasing ("Five Days of...", "A Week of..."): the post is dated already.`;
 
   const blocklist = ghostii.excludeTopics.length
     ? `NEVER discuss, mention, or allude to: ${ghostii.excludeTopics.join('; ')}.`
@@ -124,7 +124,7 @@ Title style: short, punchy, and specific — like a git commit summary of the pe
   const remaining = Math.min(MAX_DESCRIPTION_LENGTH - fixed.length - '\n\nVoice: '.length, 600);
 
   if (remaining < 50) {
-    console.log(`${chalk.yellow('⚠')} Brief is at Ghostii's 2KB cap — voice instructions dropped`);
+    console.log(`${chalk.yellow('⚠')} Brief is at Ghostii's 2KB cap: voice instructions dropped`);
     return fixed.slice(0, MAX_DESCRIPTION_LENGTH);
   }
 
@@ -145,7 +145,7 @@ async function generatePost({ brandConfig, commits, projectMap, days, env = proc
   const writer = chosenProvider(brandConfig.devlog?.providers);
 
   if (writer !== 'ghostii') {
-    throw new Error(`Unknown devlog writer: ${writer} (only 'ghostii' is supported — set devlog.providers.ghostii)`);
+    throw new Error(`Unknown devlog writer: ${writer} (only 'ghostii' is supported: set devlog.providers.ghostii)`);
   }
 
   const ghostii = brandConfig.devlog.providers.ghostii;
@@ -155,7 +155,7 @@ async function generatePost({ brandConfig, commits, projectMap, days, env = proc
   const brief = buildBrief({ brandConfig, days });
 
   if (digest.length > MAX_SOURCE_CONTENT_LENGTH) {
-    console.log(`${chalk.yellow('⚠')} Digest is ${digest.length} chars — Ghostii only reads the first ${MAX_SOURCE_CONTENT_LENGTH} (later repos get cut)`);
+    console.log(`${chalk.yellow('⚠')} Digest is ${digest.length} chars; Ghostii only reads the first ${MAX_SOURCE_CONTENT_LENGTH} (later repos get cut)`);
   }
 
   const article = await write({

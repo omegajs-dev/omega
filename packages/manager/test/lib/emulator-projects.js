@@ -9,8 +9,8 @@ const { generateKeyPairSync } = require('node:crypto');
 const { join } = require('node:path');
 const assert = require('node:assert/strict');
 const jetpack = require('fs-jetpack');
-const { encodeFields, decodeFields } = require('@omega.js/devkit/firestore-values');
-const { startEmulator, OWNER, ask, seed } = require('@omega.js/devkit/test/firebase-emulator');
+const { encodeFields } = require('@omega.js/devkit/firestore-values');
+const { startEmulator, OWNER, ask, seed, read } = require('@omega.js/devkit/test/firebase-emulator');
 
 const { GOOGLE_TOKEN_URL } = require('../../src/lib/google-token.js');
 const { realFetch, routedFetch } = require('./routed-fetch.js');
@@ -74,10 +74,7 @@ async function startProjects(name) {
           body: { writes: Object.entries(docs).map(([docPath, data]) => ({ update: { name: `projects/${id}/databases/(default)/documents/${docPath}`, fields: encodeFields(data) } })) },
         }),
         /** A document as it stands, null when there is none. */
-        async read(docPath) {
-          const doc = await ask(`${documentsUrl}/${docPath}`);
-          return doc ? decodeFields(doc.fields || {}) : null;
-        },
+        read: (docPath) => read(documentsUrl, docPath),
         /** When the server last changed a document. */
         updateTime: async (docPath) => (await ask(`${documentsUrl}/${docPath}`)).updateTime,
 

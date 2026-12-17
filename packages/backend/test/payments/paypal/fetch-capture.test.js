@@ -33,7 +33,7 @@ describe('PayPal fetchResource() capture retrieval', () => {
     assert.strictEqual(resource.id, CAPTURE_ID, 'The capture itself is the resource');
     assert.strictEqual(resource.status, 'REFUNDED', 'The live capture status comes through');
     assert.strictEqual(calls.length, 1, 'The capture should be read once: a v2 capture needs no second call');
-    assert.strictEqual(calls[0], CAPTURE_ENDPOINT, 'The fetch should GET the v2 captures endpoint');
+    assert.strictEqual(calls[0].endpoint, CAPTURE_ENDPOINT, 'The fetch should GET the v2 captures endpoint');
   });
 
   test('the-capture-carries-its-identifiers-directly', async () => {

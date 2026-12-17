@@ -138,6 +138,22 @@ export function whenSettled(fn, { timeout, fallbackDelay, doc } = {}) {
 }
 
 /**
+ * Run `fn` once the document has parsed: at once when it has its root element and
+ * is past `loading`, else once at its DOMContentLoaded. The ONE wait for a parsed page.
+ * @param {Function} fn - the work that needs the parsed document
+ * @param {object} [options]
+ * @param {Document} [options.doc] - the document to wait on; the page's own unless given
+ */
+export function whenParsed(fn, { doc = document } = {}) {
+  if (doc.documentElement && doc.readyState !== 'loading') {
+    fn();
+    return;
+  }
+
+  doc.addEventListener('DOMContentLoaded', () => fn(), { once: true });
+}
+
+/**
  * Swap an element's children for `nodes`: the native replaceChildren where the
  * browser has it (newer than the browser floor), else a clear and an append.
  */
@@ -151,15 +167,7 @@ export function replaceChildren(el, ...nodes) {
   el.append(...nodes);
 }
 
-// Return promise that resolves when DOM is ready
+// Return promise that resolves when DOM is ready: whenParsed's promise form
 export function ready() {
-  return new Promise((resolve) => {
-    if (document.readyState === 'loading') {
-      // Wait for DOM if still loading
-      document.addEventListener('DOMContentLoaded', resolve);
-    } else {
-      // DOM is already ready
-      resolve();
-    }
-  });
+  return new Promise((resolve) => whenParsed(resolve));
 }

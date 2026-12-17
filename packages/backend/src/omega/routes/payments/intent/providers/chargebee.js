@@ -3,6 +3,7 @@
  * Creates Chargebee Hosted Page sessions for subscription and one-time purchases
  */
 const { instanceEnv } = require('../../../../libraries/env.js');
+const isAlreadyGone = require('../../../../libraries/payment/provider-errors.js');
 
 module.exports = {
   /**
@@ -20,7 +21,7 @@ module.exports = {
   async createIntent({ uid, orderId, product, productId, frequency, trial, discount, confirmationUrl, cancelUrl, ctx }) {
     const ChargebeeLib = require('../../../../libraries/payment/providers/chargebee.js');
 
-    const productType = product.type || 'subscription';
+    const productType = product.type;
     const metaData = ChargebeeLib.buildMetaData(uid, orderId, productType === 'one-time' ? productId : undefined);
 
     // Resolve Chargebee coupon if discount is present
@@ -155,8 +156,7 @@ async function resolveChargebeeCoupon(ChargebeeLib, discount, ctx) {
     ctx.log(`Chargebee coupon exists: ${couponId}`);
     return couponId;
   } catch (e) {
-    // Chargebee returns 404 for missing resources
-    if (e.status !== 404 && e.statusCode !== 404) {
+    if (!isAlreadyGone(e)) {
       throw e;
     }
   }

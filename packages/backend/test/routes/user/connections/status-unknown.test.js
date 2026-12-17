@@ -16,6 +16,7 @@ const { validate } = require('../../../../dist/omega/helpers/schema.js');
 const assert = require('node:assert/strict');
 const { describe, test, after, applyEnv, freePort, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 const { connectionsLane } = require('../../../lib/_connections-lane.js');
+const { stamp } = require('../../../lib/_webhook-harness.js');
 
 const PROVIDER_ID = 'status-fixture';
 const PROVIDER_ENV_KEY = 'STATUS_FIXTURE';
@@ -170,7 +171,7 @@ describe('Connections status: only a clear refusal removes a link', () => {
 
   test('a-disconnected-answer-leaves-a-record-whose-refresh-lease-is-still-in-force', async () => {
     const nowUNIX = Math.floor(Date.now() / 1000);
-    const leased = { ...linked(ACCOUNT, 'old'), refreshing: { instance: 'another-instance', timestamp: new Date(nowUNIX * 1000).toISOString(), timestampUNIX: nowUNIX } };
+    const leased = { ...linked(ACCOUNT, 'old'), refreshing: { instance: 'another-instance', ...stamp(nowUNIX) } };
     const own = await lane({ accounts: { [ACCOUNT]: leased }, checks: { 'access-old': async () => 'disconnected' } });
     const response = await status(own, ACCOUNT);
 

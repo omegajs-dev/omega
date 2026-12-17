@@ -284,10 +284,9 @@ describe('Seeded personas carry legitimate billing data', () => {
     }
   });
 
-  // The dev palette's roster. The `palette` label makes the SEED the one
-  // owner, never a hand-curated copy: a labeled persona is human-facing, and
-  // what routes/test/roster hands the palette is exactly the list below, in
-  // exactly this order.
+  // The dev palette offers exactly the labelled accounts below, in this order.
+  // An account outside the list that gains a label fails here, machinery or
+  // not, so the palette never offers an account a suite is changing.
   test('the-palette-roster-is-the-seeds-own', async () => {
     const { config } = await emulator();
     const labelled = Object.entries(TEST_ACCOUNTS).filter(([, account]) => account.palette);
@@ -309,21 +308,6 @@ describe('Seeded personas carry legitimate billing data', () => {
       ['_test.journey-flows-failure', 'Journey: Failure'],
       ['_test.journey-flows-trial', 'Journey: Trial'],
     ], 'The palette-facing personas are these, in the order the seeder declares them');
-
-    // The machinery an automated suite drives is never offered to somebody
-    // mid-suite: a deletion fixture, a signup the suite has to perform
-    // itself, a consent state a lifecycle test establishes, and the
-    // suite-exclusive purchasers.
-    for (const key of [
-      'delete', 'delete-by-admin', 'signup-merge', 'consent-granted',
-      'journey-payments-winback', 'journey-payments-winback-decline',
-      'journey-payments-plan-switch', 'journey-payments-plan-switch-trial',
-      'journey-payments-uncancel',
-      'webhook-chargebee-unreachable', 'webhook-retry-sweep',
-      'intent-discount-percent-url', 'intent-discount-amount-trial',
-    ]) {
-      assert.strictEqual(TEST_ACCOUNTS[key].palette, undefined, `Persona '${key}' is machinery, so the palette must not offer it`);
-    }
 
     // A persona a human signs in as is a persona a human LOOKS at, so every
     // labeled one is a full account: the same leaves the sweep

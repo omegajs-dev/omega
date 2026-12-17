@@ -16,20 +16,13 @@ const Chargebee = require('../../dist/omega/libraries/payment/providers/chargebe
 const Coinbase = require('../../dist/omega/libraries/payment/providers/coinbase.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { withStripe, withPayPalRequest, withChargebeeRequest, withCoinbaseRequest, requestReturning, stripeError } = require('../lib/_webhook-harness.js');
 
 const RESOURCE_ID = '_test-res-lookup';
 
-/** Run fn with a library's transport replaced by a stand-in, restored afterwards */
-async function withTransport(library, key, stub, fn) {
-  const real = library[key];
-
-  library[key] = stub;
-
-  try {
-    return await fn();
-  } finally {
-    library[key] = real;
-  }
+/** A transport that never gets an answer back */
+async function unreachable() {
+  throw new Error('fetch failed');
 }
 
 /** The error a call is expected to throw, or a failure saying it did not throw */
@@ -45,13 +38,8 @@ async function throwsFrom(fn) {
 
 describe('Provider fetchResource() failure classification', () => {
   test('chargebee-classifies-a-404-as-not-found', async () => {
-    // The shape libraries/payment/providers/chargebee.js throws for a 404
-    const notThere = new Error('Chargebee API 404: Sorry, we couldn\'t find that resource');
-    notThere.statusCode = 404;
-
-    const error = await throwsFrom(() => withTransport(Chargebee, 'request', async () => {
-      throw notThere;
-    }, () => Chargebee.fetchResource('subscription', RESOURCE_ID, {})));
+    const error = await throwsFrom(() => withChargebeeRequest(requestReturning({}, [], { provider: 'chargebee' }),
+      () => Chargebee.fetchResource('subscription', RESOURCE_ID, {})));
 
     assert.strictEqual(error.notFound, true, 'Chargebee answering 404 means the resource is gone');
     assert.strictEqual(error.provider, 'chargebee', 'the failure names the provider that was asked');
@@ -60,9 +48,7 @@ describe('Provider fetchResource() failure classification', () => {
   });
 
   test('chargebee-classifies-an-unreachable-api-as-transient', async () => {
-    const error = await throwsFrom(() => withTransport(Chargebee, 'request', async () => {
-      throw new Error('fetch failed');
-    }, () => Chargebee.fetchResource('subscription', RESOURCE_ID, {})));
+    const error = await throwsFrom(() => withChargebeeRequest(unreachable, () => Chargebee.fetchResource('subscription', RESOURCE_ID, {})));
 
     assert.strictEqual(error.notFound, false, 'an unreachable API is not a provider saying the resource is gone');
     assert.match(error.message, /could not be reached/, 'the message says the lookup never got an answer');
@@ -71,12 +57,8 @@ describe('Provider fetchResource() failure classification', () => {
   test('coinbase-classifies-a-404-as-not-found', async () => {
     // Coinbase Commerce carries the status on the error the way Chargebee
     // does, so the ONE classifier answers for it with no new rule
-    const notThere = new Error('Coinbase Commerce API 404: Not found');
-    notThere.statusCode = 404;
-
-    const error = await throwsFrom(() => withTransport(Coinbase, 'request', async () => {
-      throw notThere;
-    }, () => Coinbase.fetchResource('charge', RESOURCE_ID, {})));
+    const error = await throwsFrom(() => withCoinbaseRequest(requestReturning({}, [], { provider: 'coinbase' }),
+      () => Coinbase.fetchResource('charge', RESOURCE_ID, {})));
 
     assert.strictEqual(error.notFound, true, 'Coinbase answering 404 means the charge is gone');
     assert.strictEqual(error.provider, 'coinbase', 'the failure names the provider that was asked');
@@ -85,9 +67,7 @@ describe('Provider fetchResource() failure classification', () => {
   });
 
   test('coinbase-classifies-an-unreachable-api-as-transient', async () => {
-    const error = await throwsFrom(() => withTransport(Coinbase, 'request', async () => {
-      throw new Error('fetch failed');
-    }, () => Coinbase.fetchResource('charge', RESOURCE_ID, {})));
+    const error = await throwsFrom(() => withCoinbaseRequest(unreachable, () => Coinbase.fetchResource('charge', RESOURCE_ID, {})));
 
     assert.strictEqual(error.notFound, false, 'an unreachable API is not a provider saying the charge is gone');
     assert.match(error.message, /could not be reached/, 'the message says the lookup never got an answer');
@@ -95,9 +75,7 @@ describe('Provider fetchResource() failure classification', () => {
 
   test('paypal-classifies-a-404-as-not-found', async () => {
     // PayPal carries the status in the message only, the shape its client throws
-    const error = await throwsFrom(() => withTransport(PayPal, 'request', async () => {
-      throw new Error('PayPal API 404: The specified resource does not exist.');
-    }, () => PayPal.fetchResource('subscription', RESOURCE_ID, {})));
+    const error = await throwsFrom(() => withPayPalRequest(requestReturning({}, []), () => PayPal.fetchResource('subscription', RESOURCE_ID, {})));
 
     assert.strictEqual(error.notFound, true, 'PayPal answering 404 means the resource is gone');
     assert.strictEqual(error.provider, 'paypal', 'the failure names the provider that was asked');
@@ -106,18 +84,18 @@ describe('Provider fetchResource() failure classification', () => {
   test('paypal-says-an-uncaptured-order-never-moved-the-funds', async () => {
     // An order fetch IS the capture, so the caller has to be told the money
     // did not move
-    const error = await throwsFrom(() => withTransport(PayPal, 'request', async () => {
+    const unavailable = async () => {
       throw new Error('PayPal API 503: Service unavailable');
-    }, () => PayPal.fetchResource('order', RESOURCE_ID, {})));
+    };
+
+    const error = await throwsFrom(() => withPayPalRequest(unavailable, () => PayPal.fetchResource('order', RESOURCE_ID, {})));
 
     assert.strictEqual(error.notFound, false, 'a 503 is transient');
     assert.match(error.message, /NOT captured/, 'the consequence of the failed capture rides on the failure');
   });
 
   test('stripe-classifies-a-missing-resource-as-not-found', async () => {
-    const missing = new Error(`No such subscription: '${RESOURCE_ID}'`);
-    missing.code = 'resource_missing';
-    missing.statusCode = 404;
+    const missing = stripeError('missing', `No such subscription: '${RESOURCE_ID}'`);
 
     const sdk = {
       subscriptions: {
@@ -127,8 +105,7 @@ describe('Provider fetchResource() failure classification', () => {
       },
     };
 
-    const error = await throwsFrom(() => withTransport(Stripe, 'init', () => sdk,
-      () => Stripe.fetchResource('subscription', RESOURCE_ID, {})));
+    const error = await throwsFrom(() => withStripe(sdk, () => Stripe.fetchResource('subscription', RESOURCE_ID, {})));
 
     assert.strictEqual(error.notFound, true, 'Stripe resource_missing means the resource is gone');
     assert.strictEqual(error.cause, missing, 'the provider\'s own error rides along for the logs');
@@ -138,13 +115,12 @@ describe('Provider fetchResource() failure classification', () => {
     const sdk = {
       subscriptions: {
         retrieve: async () => {
-          throw new Error('An error occurred with our connection to Stripe.');
+          throw stripeError('unreachable', 'An error occurred with our connection to Stripe.');
         },
       },
     };
 
-    const error = await throwsFrom(() => withTransport(Stripe, 'init', () => sdk,
-      () => Stripe.fetchResource('subscription', RESOURCE_ID, {})));
+    const error = await throwsFrom(() => withStripe(sdk, () => Stripe.fetchResource('subscription', RESOURCE_ID, {})));
 
     assert.strictEqual(error.notFound, false, 'an outage is not a provider saying the resource is gone');
   });
@@ -152,9 +128,7 @@ describe('Provider fetchResource() failure classification', () => {
   test('a-refund-miss-names-the-call-that-missed', async () => {
     // The failure names its own call site, so a refund lookup thrown from
     // getRefundDetails() points the log reader at the function that ran.
-    const error = await throwsFrom(() => withTransport(PayPal, 'request', async () => {
-      throw new Error('PayPal API 404: The specified resource does not exist.');
-    }, () => PayPal.getRefundDetails({ id: 'SALE-1' }, { refundId: RESOURCE_ID, eventType: 'PAYMENT.SALE.REFUNDED' })));
+    const error = await throwsFrom(() => withPayPalRequest(requestReturning({}, []), () => PayPal.getRefundDetails({ id: 'SALE-1' }, { refundId: RESOURCE_ID, eventType: 'PAYMENT.SALE.REFUNDED' })));
 
     assert.match(error.message, /getRefundDetails\(refund\//, 'the refund lookup names getRefundDetails, not fetchResource');
     assert.strictEqual(error.notFound, true, 'and still classifies: a 404 refund is gone');

@@ -64,7 +64,7 @@ module.exports = async function ensureTargetsRename(context) {
 
   if (hasLegacy && hasTargets) {
     throw new Error(
-      `${brandRoot} carries BOTH ${LEGACY_DIR}/ and ${TARGETS_DIR}/ — the rename cannot guess which one is real. `
+      `${brandRoot} carries BOTH ${LEGACY_DIR}/ and ${TARGETS_DIR}/: the rename cannot guess which one is real. `
       + `Merge them by hand into ${TARGETS_DIR}/, delete ${LEGACY_DIR}/, then run again.`,
     );
   }
@@ -72,7 +72,7 @@ module.exports = async function ensureTargetsRename(context) {
   const legacyGlob = hasLegacyGlob(brandRoot);
 
   if (!hasLegacy && !legacyGlob) {
-    console.log(`      ${chalk.green('✓')} Already on ${chalk.cyan(`${TARGETS_DIR}/`)} — nothing to rename`);
+    console.log(`      ${chalk.green('✓')} Already on ${chalk.cyan(`${TARGETS_DIR}/`)}: nothing to rename`);
     return { output: { targetsRename: { migrated: false } } };
   }
 

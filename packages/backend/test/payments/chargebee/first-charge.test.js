@@ -9,6 +9,7 @@
  */
 const Chargebee = require('../../../dist/omega/libraries/payment/providers/chargebee.js');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
+const { withChargebeeRequest, requestReturning } = require('../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -22,33 +23,15 @@ const INVOICES = {
   [`/invoices/${RENEWAL_INVOICE}`]: { invoice: { id: RENEWAL_INVOICE, subscription_id: SUBSCRIPTION.id, status: 'paid', first_invoice: false } },
 };
 
-/** Ask with Chargebee answering through `request`, the library's own transport put back after */
-async function isFirstCharge(chargeId, request) {
-  const realInit = Chargebee.init;
-  const realRequest = Chargebee.request;
+/** Ask with Chargebee answering through `request` */
+function isFirstCharge(chargeId, request) {
   const { ctx } = ownContext(ownOmega());
 
-  Chargebee.init = () => ({ apiKey: '_test', site: '_test', baseUrl: 'https://_test.chargebee.com/api/v2' });
-  Chargebee.request = request;
-
-  try {
-    return await Chargebee.isFirstCharge(SUBSCRIPTION, chargeId, { ctx });
-  } finally {
-    Chargebee.init = realInit;
-    Chargebee.request = realRequest;
-  }
+  return withChargebeeRequest(request, () => Chargebee.isFirstCharge(SUBSCRIPTION, chargeId, { ctx }));
 }
 
 /** Chargebee answering from INVOICES, a 404 for anything else */
-async function answering(endpoint) {
-  const response = INVOICES[endpoint.split('?')[0]];
-
-  if (!response) {
-    throw Object.assign(new Error(`Chargebee API 404: no stand-in response for ${endpoint}`), { statusCode: 404 });
-  }
-
-  return structuredClone(response);
-}
+const answering = requestReturning(INVOICES, [], { provider: 'chargebee' });
 
 describe('Chargebee isFirstCharge()', () => {
   test('the subscription\'s first invoice is its first charge', async () => {

@@ -180,7 +180,7 @@ describe('verb-logs', () => {
     assert.strictEqual(await runVerb(pipelineCommand, root, { service: 'no-such-service' }), 1);
 
     const contents = readVerbLog(root, 'pipeline');
-    assert.match(contents, /Pipeline — live full-cycle test/, 'the pipeline header opens the log');
+    assert.match(contents, /Pipeline: live full-cycle test \(non-interactive by construction\)/, 'the pipeline header opens the log');
     assert.match(contents, /PIPELINE FAIL/, 'and its own verdict is on disk');
   });
 });

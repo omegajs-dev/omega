@@ -163,7 +163,7 @@ module.exports = async function ensureSync(context) {
   }
 
   if (!isInteractive({ env })) {
-    console.log(chalk.dim('      ⊘ Interactive sessions only — the sync needs a running Chrome with the Omega extension connected'));
+    console.log(chalk.dim('      ⊘ Interactive sessions only: the sync needs a running Chrome with the Omega extension connected'));
     return { output: { sync: { reason: 'non-interactive' } } };
   }
 

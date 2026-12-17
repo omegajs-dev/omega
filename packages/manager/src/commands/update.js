@@ -45,7 +45,7 @@ module.exports = async (options = {}) => {
   const { selected } = selectTargets({ targets, target: options[PICKER_FLAG] });
 
   if (selected.length === 0) {
-    console.error(chalk.red('✗ This brand has no targets under targets/ — nothing checked.'));
+    console.error(chalk.red('✗ This brand has no targets under targets/: nothing checked.'));
     return 1;
   }
 
@@ -73,7 +73,7 @@ module.exports = async (options = {}) => {
       continue;
     }
 
-    console.log(chalk.cyan(`${`\n─── ${label} ${chalk.dim(`(${target.name})`)} — omega update ${forwarded.join(' ')}`.trimEnd()} ───`));
+    console.log(chalk.cyan(`${`\n─── ${label} ${chalk.dim(`(${target.name})`)}: omega update ${forwarded.join(' ')}`.trimEnd()} ───`));
     const result = await runCommand(process.execPath, [binPath, 'update', ...forwarded], entry.path, undefined, { env });
     if (result.stopped) return result.code;
     summary.push({ name: entry.name, ok: result.success, detail: result.error });
@@ -85,7 +85,7 @@ module.exports = async (options = {}) => {
 
   let rootResult = null;
   if (!options[PICKER_FLAG] && rootSpec) {
-    console.log(chalk.cyan(`${`\n─── [root] brand root ${chalk.dim(`(${ROOT_PACKAGE})`)} — omega update ${forwarded.join(' ')}`.trimEnd()} ───`));
+    console.log(chalk.cyan(`${`\n─── [root] brand root ${chalk.dim(`(${ROOT_PACKAGE})`)}: omega update ${forwarded.join(' ')}`.trimEnd()} ───`));
     try {
       rootResult = await devkitUpdate.runUpdate({
         dir: brandRoot,
@@ -109,7 +109,7 @@ module.exports = async (options = {}) => {
   for (const entry of summary) {
     console.log(entry.ok
       ? `  ${chalk.green('✓')} ${entry.name}`
-      : `  ${chalk.red('✗')} ${entry.name} ${chalk.dim(`— ${entry.detail}`)}`);
+      : `  ${chalk.red('✗')} ${entry.name} ${chalk.dim(`(${entry.detail})`)}`);
   }
 
   const steps = byHandSteps(brandRoot, rootResult);

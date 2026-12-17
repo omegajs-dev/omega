@@ -74,7 +74,8 @@ describe('extension boots end to end', () => {
 ```
 
 - The facts' `boot` entry carries `args`, Chrome switches the launch adds after the load's own.
-  - On a normal run they are `OFFLINE_ARGS` (exported, with `chromeArgs(env)` that picks them, by `src/test/runners/helpers.js`): one `--host-resolver-rules` switch that refuses every host but `127.0.0.1` and `localhost`. So the Chrome reaches no live site whatever the build points at, a production build's install page included, and a local server the case starts still answers.
+  - On a normal run they are `OFFLINE_ARGS`: one `--host-resolver-rules` switch that refuses every host but `127.0.0.1` and `localhost`. So the Chrome reaches no live site whatever the build points at, a production build's install page included, and a local server the case starts still answers.
+  - `OFFLINE_ARGS` and `chromeArgs(env)`, which picks them, are devkit's (`@omega.js/devkit/test/offline-args`), the switch every desktop run's Electron takes too.
   - Under `--extended` (`TEST_EXTENDED_MODE`) they are empty: that mode is for real services.
   - The harness extension's Chrome, the `background` and `view` layers', gets the same switches: the facts' `harness` entry is `{ dir, args }`, its `args` from the same `chromeArgs(env)`.
   - A caller that writes its own facts, such as an end-to-end lane, sets its own.

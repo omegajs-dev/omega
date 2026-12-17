@@ -8,7 +8,7 @@
  * The real trigger runs on the emulator, over a project of the run's own that holds no
  * order (_webhook-harness.js).
  */
-const { runTrigger } = require('../../../lib/_webhook-harness.js');
+const { runTrigger, stamp } = require('../../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -59,8 +59,8 @@ function existingOrder() {
       },
     },
     metadata: {
-      created: { timestamp: '2026-08-01T00:00:00.000Z', timestampUNIX: 1785196800 },
-      updated: { timestamp: '2026-08-01T00:00:00.000Z', timestampUNIX: 1785196800 },
+      created: stamp(1785196800),
+      updated: stamp(1785196800),
     },
   };
 }

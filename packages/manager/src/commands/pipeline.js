@@ -86,12 +86,12 @@ function evaluatePipeline(runRecord, options = {}) {
     rows.push(entry);
 
     if (entry.status === 'error') {
-      failures.push(`${entry.service}: error${entry.error ? ` — ${entry.error}` : ''}`);
+      failures.push(`${entry.service}: error${entry.error ? ` (${entry.error})` : ''}`);
     } else if (entry.status === 'skipped') {
       if (core.has(entry.service)) {
-        failures.push(`${entry.service}: CORE service skipped${entry.reason ? ` — ${entry.reason}` : ''} (seed missing)`);
+        failures.push(`${entry.service}: CORE service skipped${entry.reason ? `: ${entry.reason}` : ''} (seed missing)`);
       } else {
-        skips.push(`${entry.service}${entry.reason ? ` — ${entry.reason}` : ''}`);
+        skips.push(`${entry.service}${entry.reason ? `: ${entry.reason}` : ''}`);
       }
     }
   }
@@ -172,7 +172,7 @@ module.exports = async (argv = {}) => {
   const requireExtra = String(argv.require || '').split(',').map((s) => s.trim()).filter(Boolean);
   const childArgs = buildChildArgs(argv);
 
-  console.log(chalk.bold('\n🧪 Pipeline — live full-cycle test (non-interactive by construction)\n'));
+  console.log(chalk.bold('\n🧪 Pipeline: live full-cycle test (non-interactive by construction)\n'));
   console.log(`  Brand:   ${chalk.cyan(brandRoot)}`);
   console.log(`  Child:   omega ${childArgs.join(' ')}`);
   console.log(`  Core:    ${[...CORE_SERVICES, ...requireExtra].join(', ')}\n`);
@@ -192,7 +192,7 @@ module.exports = async (argv = {}) => {
 
   const found = findRunRecord(brandRoot, started);
   if (!found) {
-    console.error(chalk.red(`\n✗ PIPELINE FAIL — no run record appeared in .omega/runs/ (child exit ${exitCode})`));
+    console.error(chalk.red(`\n✗ PIPELINE FAIL: no run record appeared in .omega/runs/ (child exit ${exitCode})`));
     return 1;
   }
 
@@ -218,13 +218,13 @@ module.exports = async (argv = {}) => {
     // A leg that publishes (desktop: the GH release flow, extension: the store
     // CI dispatch) stays behind its own flag: both run only with --publish.
     if (targetType(target).publishes && !argv.publish) {
-      console.log(chalk.yellow(`\n⊘ Deploy leg ${target}: publish leg gated — pass --publish to run it (releases/dispatches are gated)`));
+      console.log(chalk.yellow(`\n⊘ Deploy leg ${target}: publish leg gated; pass --publish to run it (releases/dispatches are gated)`));
       found.record.services.push({
         service: `deploy:${target}`,
         status: 'skipped',
         output: null,
         error: null,
-        reason: 'publish leg gated — pass --publish (releases/dispatches are gated)',
+        reason: 'publish leg gated; pass --publish (releases/dispatches are gated)',
       });
       continue;
     }
@@ -248,7 +248,7 @@ module.exports = async (argv = {}) => {
   const verifyTargets = resolveVerifyTargets(argv, deployTargets).filter((target) => targetType(target)?.verify.length > 0);
   if (verifyTargets.length > 0) {
     const dryRun = Boolean(argv.dryRun || argv['dry-run']);
-    console.log(chalk.bold(`\n🧪 Verify sweep: ${verifyTargets.join(', ')}${dryRun ? chalk.dim(' (dry run — plan only)') : ''}`));
+    console.log(chalk.bold(`\n🧪 Verify sweep: ${verifyTargets.join(', ')}${dryRun ? chalk.dim(' (dry run: plan only)') : ''}`));
     found.record.services.push(...await runVerifyLegs(verifyTargets, loadBrand(brandRoot, { env }).config, {}, { dryRun }));
   }
 
@@ -258,7 +258,7 @@ module.exports = async (argv = {}) => {
   console.log(`  ${chalk.dim(`record: ${path.basename(found.file)}`)}`);
   for (const row of verdict.rows) {
     const icon = STATUS_ICONS[row.status] || chalk.dim('·');
-    console.log(`  ${icon} ${row.service}${row.status === 'skipped' && row.reason ? chalk.dim(` — ${row.reason}`) : ''}`);
+    console.log(`  ${icon} ${row.service}${row.status === 'skipped' && row.reason ? chalk.dim(`: ${row.reason}`) : ''}`);
   }
 
   if (verdict.skips.length > 0) {

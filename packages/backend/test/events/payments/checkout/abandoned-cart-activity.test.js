@@ -10,7 +10,7 @@
  */
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const sweep = loadHandler(require.resolve('../../../../dist/omega/events/cron/frequent/abandoned-carts.js'));
-const { REMINDER_DELAYS, COLLECTION } = require('../../../../dist/omega/libraries/abandoned-cart-config.js');
+const { REMINDER_DELAYS, COLLECTION } = require('@omega.js/client/modules/abandoned-cart.js');
 const { CONFIG } = require('../../../lib/_webhook-harness.js');
 const { ownFirestore } = require('../../../lib/_own-firestore.js');
 const { ownMailer } = require('../../../lib/_own-omega.js');

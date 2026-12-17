@@ -4,10 +4,17 @@
  * the recent history (days or hours back) a persona has lived.
  */
 
+const { stamp } = require('../omega/libraries/stamp.js');
+
 // How long each billing cadence runs: the SAME periods the test provider's
 // fabricated subscriptions are given (routes/payments/intent/providers/test.js
 // FREQUENCY_TO_PERIOD), so a seeded term matches what a real cycle records.
 const CYCLE_DAYS = { daily: 1, weekly: 7, monthly: 30, annually: 365 };
+
+// A moment `seconds` from now (negative for the past), as a stamp
+function fromNow(seconds) {
+  return stamp(Math.floor(Date.now() / 1000) + seconds);
+}
 
 /**
  * Helper to create the expiration date of the billing cycle a live paid
@@ -20,11 +27,7 @@ const CYCLE_DAYS = { daily: 1, weekly: 7, monthly: 30, annually: 365 };
  */
 function getCycleExpires(frequency = 'monthly') {
   const days = CYCLE_DAYS[frequency] || CYCLE_DAYS.monthly;
-  const cycleEnd = new Date(Date.now() + (days * 86400 * 1000));
-  return {
-    timestamp: cycleEnd.toISOString(),
-    timestampUNIX: Math.floor(cycleEnd.getTime() / 1000),
-  };
+  return fromNow(days * 86400);
 }
 
 // How long a seeded trial runs when the plan it is on names no length of its own:
@@ -41,11 +44,7 @@ const DEFAULT_TRIAL_DAYS = 14;
  * @param {number} [days] - Trial length in days (the plan's `trial.days`)
  */
 function getTrialExpires(days) {
-  const trialEnd = new Date(Date.now() + ((days || DEFAULT_TRIAL_DAYS) * 86400 * 1000));
-  return {
-    timestamp: trialEnd.toISOString(),
-    timestampUNIX: Math.floor(trialEnd.getTime() / 1000),
-  };
+  return fromNow((days || DEFAULT_TRIAL_DAYS) * 86400);
 }
 
 /**
@@ -54,22 +53,7 @@ function getTrialExpires(days) {
 function getPastExpires(years = 1) {
   const pastDate = new Date();
   pastDate.setFullYear(pastDate.getFullYear() - years);
-  return {
-    timestamp: pastDate.toISOString(),
-    timestampUNIX: Math.floor(pastDate.getTime() / 1000),
-  };
-}
-
-/**
- * A moment in the { timestamp, timestampUNIX } shape every date on a user doc wears.
- * @param {Date} [date] - The moment (defaults to now)
- */
-function getStamp(date) {
-  const at = date || new Date();
-  return {
-    timestamp: at.toISOString(),
-    timestampUNIX: Math.floor(at.getTime() / 1000),
-  };
+  return stamp(Math.floor(pastDate.getTime() / 1000));
 }
 
 /**
@@ -79,7 +63,7 @@ function getStamp(date) {
  * @param {number} days - How many days ago
  */
 function getDaysAgo(days) {
-  return getStamp(new Date(Date.now() - (days * 86400 * 1000)));
+  return fromNow(-(days * 86400));
 }
 
 /**
@@ -89,7 +73,7 @@ function getDaysAgo(days) {
  * @param {number} hours - How many hours ago
  */
 function getHoursAgo(hours) {
-  return getStamp(new Date(Date.now() - (hours * 3600 * 1000)));
+  return fromNow(-(hours * 3600));
 }
 
 module.exports = {
@@ -98,7 +82,6 @@ module.exports = {
   getCycleExpires,
   getTrialExpires,
   getPastExpires,
-  getStamp,
   getDaysAgo,
   getHoursAgo,
 };

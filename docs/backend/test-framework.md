@@ -31,6 +31,17 @@ If you're writing `const mockX = {...}` to satisfy a function under test, STOP a
   - `ownMailer({ config, admin })` is both, for a handler that mails. Each email runs the real mailer up to the capture; `sent` is what each send was given, and `statuses()` how each ended.
 - A part that reaches a cloud is replaced on them alone: `ctx.ai.request`, `ctx.email.sendCampaign`, or `globalThis.fetch`, which every provider's request reaches.
 
+### A payment provider's answers
+
+- A payments suite swaps a provider's transport through [test/lib/_webhook-harness.js](../../packages/backend/test/lib/_webhook-harness.js), never by hand.
+  - `withPayPalRequest(request, fn)`, `withChargebeeRequest(request, fn)` (which also points `init` at the test site) and `withCoinbaseRequest(request, fn)` share one swap, and put the client back when `fn` ends.
+- `requestReturning(responses, calls, { provider })` is the stand-in they take, `paypal` unless named:
+  - it answers by exact endpoint, a body copied or a function called, and a miss throws that client's own 404;
+  - it records each call in `calls` as `{ endpoint, options }`.
+- `stripeError(kind, message)` is the one Stripe error a stand-in throws: `missing`, `invalid` or `unreachable`.
+- `paypalPlanList(productId)` is the one spelling of PayPal's plan-list endpoint. An endpoint carrying the clock's now is answered exactly, with the clock held (`t.mock.timers.enable({ apis: ['Date'], now })`).
+- A suite takes `stamp(unix)` from the harness: the `{ timestamp, timestampUNIX }` pair of a whole UNIX second, now when none is given. Its one home is `src/omega/libraries/stamp.js`, which the source and the seed take too.
+
 ## Test coverage — every surface gets a test (HARD RULE)
 
 A feature is not done when it works — it's done when every surface it exposes is covered:
@@ -727,7 +738,7 @@ after(async () => {
 | `src/test/test-accounts.js` | The test-account door: re-exports the personas, the seed table and the seed's steps from the modules below |
 | `src/test/account-table.js` | The seed table: the persona groups joined in seed order, the Google picker personas, `getAccountDefinitions()` |
 | `src/test/<group>-accounts.js` | The persona groups: `static-accounts.js` (with `lane-accounts.js`) and the six journey groups `account-table.js` joins |
-| `src/test/persona-*.js` | What each persona is derived from: profile, subscription, usage, referrals, consent, dates |
+| `src/test/persona-*.js` | What each persona is derived from: profile, subscription, usage, referrals, consent, dates; every date is `stamp()` of `src/omega/libraries/stamp.js`, so its two halves name one whole second |
 | `src/test/account-create.js` | Creating the personas on the emulator, `TEST_ACCOUNT_PASSWORD`, `SEED_CONCURRENCY` |
 | `src/test/account-wipe.js` | The pre-test wipe: `flushEmulatorFirestore()`, `deleteTestUsers()` |
 | `src/test/order-fixtures.js` | A persona's `payments-orders` record: `buildOrderFixture()`, `seedOrderFixture()` |

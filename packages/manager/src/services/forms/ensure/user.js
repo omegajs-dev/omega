@@ -24,7 +24,7 @@ module.exports = async function ensureUser(context) {
   const form = await db.getDoc(`forms/${formId}`);
 
   if (!form) {
-    console.log(`      ${chalk.red('✗')} Form ${chalk.cyan(formId)} not found in Slapform — check forms.providers.slapform.formId`);
+    console.log(`      ${chalk.red('✗')} Form ${chalk.cyan(formId)} not found in Slapform: check forms.providers.slapform.formId`);
     return { status: 'error', error: `form ${formId} not found` };
   }
 

@@ -179,8 +179,12 @@ function renderOmegaConfig(answers) {
     '  // Payment catalog: pricing pages render THESE products (no products =',
     '  // honest empty state). Uncomment + edit to start selling; ids are',
     '  // permanent once live. Provider id fields (stripe/paypal/chargebee) are',
-    '  // filled by the payment service, so leave them null. Presentation fields',
-    '  // (tagline, popular, features) are optional card garnish.',
+    '  // filled by the payment service, so leave them null. A product\'s features',
+    '  // name values from the features catalog (a `usage` block makes one counted);',
+    '  // tagline and popular are optional card garnish.',
+    '  // features: {',
+    '  //   requests: { name: "Requests", usage: {} },',
+    '  // },',
     '  // payment: {',
     '  //   products: [',
     '  //     {',
@@ -191,8 +195,7 @@ function renderOmegaConfig(answers) {
     '  //       popular: true,',
     '  //       prices: { monthly: 9.99, annually: 99.99 },',
     '  //       trial: { days: 14 },',
-    '  //       limits: { requests: 10000 },',
-    '  //       features: [{ id: "requests", name: "Requests", icon: "sparkles" }],',
+    '  //       features: { requests: 10000 },',
     '  //     },',
     '  //     { id: "launch-kit", name: "Launch Kit", type: "one-time", prices: { once: 49.99 } },',
     '  //   ],',
@@ -294,8 +297,8 @@ function renderEnvStub() {
  */
 function renderEnvOverlayStub(environment) {
   return [
-    `# .env.${environment} — overlays .env when this brand runs in ${environment} (gitignored).`,
-    '# Only the keys that differ — anything not set here falls through to .env.',
+    `# .env.${environment}: overlays .env when this brand runs in ${environment} (gitignored).`,
+    '# Only the keys that differ; anything not set here falls through to .env.',
     '',
   ].join('\n');
 }

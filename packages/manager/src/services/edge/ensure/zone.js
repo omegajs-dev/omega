@@ -35,7 +35,7 @@ function landZoneId(context, zone) {
 }
 
 function reportPending(zone) {
-  console.log(`      ${chalk.yellow('⚠')} Zone pending — set these nameservers at your domain registrar:`);
+  console.log(`      ${chalk.yellow('⚠')} Zone pending: set these nameservers at your domain registrar:`);
   for (const ns of zone.name_servers || []) {
     console.log(`        ${chalk.cyan(ns)}`);
   }
@@ -89,11 +89,11 @@ async function waitForActiveZone(context, zone) {
     });
 
   if (result.success) {
-    console.log(`      ${chalk.green('✓')} Nameservers configured — zone is active`);
+    console.log(`      ${chalk.green('✓')} Nameservers configured: zone is active`);
     return result.result;
   }
 
-  console.log(`      ${chalk.dim('⊘ Zone still pending — rerun to check again later')}`);
+  console.log(`      ${chalk.dim('⊘ Zone still pending: rerun to check again later')}`);
   return null;
 }
 
@@ -134,7 +134,7 @@ module.exports = async function ensureZone(context) {
   // inert until the registrar points at it, so records under the subdomain
   // can land in the same run) ===
   if (isSubdomainProject) {
-    console.log(`      ${chalk.yellow('⚠')} Parent zone ${chalk.cyan(zoneDomain)} not in Cloudflare yet — creating it (subdomain project)`);
+    console.log(`      ${chalk.yellow('⚠')} Parent zone ${chalk.cyan(zoneDomain)} not in Cloudflare yet, creating it (subdomain project)`);
   }
 
   if (options.dryRun) {

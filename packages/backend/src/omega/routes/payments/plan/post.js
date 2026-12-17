@@ -54,7 +54,7 @@ export default async ({ ctx, omega, user, data }) => {
     return ctx.respond(`Product '${productId}' not found`, { code: 400 });
   }
 
-  const productType = product.type || 'subscription';
+  const productType = product.type;
 
   // A subscription can only move to another subscription plan
   if (productType !== 'subscription' || productId === 'basic') {

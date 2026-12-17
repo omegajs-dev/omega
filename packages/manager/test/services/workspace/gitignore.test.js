@@ -56,7 +56,6 @@ describe('gitignore', () => {
     const { entries, custom } = halves(contents);
     assert.deepStrictEqual(entries.filter((entry) => entry !== PRIVATE_SETTINGS), ['node_modules/', 'dist/', '.omega/', 'logs/', 'test/e2e/.logs/', '.env', '.env.*', '.DS_Store']);
     assert.strictEqual(custom, '');
-    assert.strictEqual(contents.includes(EM_DASH), false, 'no em dash');
   });
 
   test('a scaffolded brand\'s .gitignore lists .claude/settings.local.json, and git ignores the file', () => {

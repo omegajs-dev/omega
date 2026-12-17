@@ -79,7 +79,7 @@ module.exports.run = createServiceRunner({
     // project exists to reconcile (an offline demo-* id sent at real Google
     // APIs answers 403, which kills the whole manage boot).
     if (isDemoProject(projectId)) {
-      return { skip: true, reason: `${projectId} is a demo-* (emulator-only) project — no real cloud to reconcile` };
+      return { skip: true, reason: `${projectId} is a demo-* (emulator-only) project: no real cloud to reconcile` };
     }
 
     if (!haveCreds) {
@@ -98,7 +98,7 @@ module.exports.run = createServiceRunner({
       ...(context.gcloudExec ? { exec: context.gcloudExec, delayMs: 0 } : {}),
     });
     if (access.healed) {
-      console.log(`    ${chalk.green('✓')} Access healed — ${chalk.cyan(access.grantor)} granted ${chalk.cyan(access.manageEmail)} ${chalk.cyan(access.roles.join(' + '))} on ${chalk.cyan(projectId)}`);
+      console.log(`    ${chalk.green('✓')} Access healed: ${chalk.cyan(access.grantor)} granted ${chalk.cyan(access.manageEmail)} ${chalk.cyan(access.roles.join(' + '))} on ${chalk.cyan(projectId)}`);
     }
 
     // The schema's `false` default is no answer, so a brand that never wrote

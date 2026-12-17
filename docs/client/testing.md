@@ -26,7 +26,7 @@ node test/runtime/storage.test.js     # one file, run on its own
 | `test/**/*.test.js` | The suites, in folders named for what they test ([the rule](../shared/testing.md#mirrored-suite-shape)), checking through `node:assert/strict` |
 | `test/lib/door.js` | The door every page suite requires at its top, and no other: devkit's own words, plus `casePage`, `clientPage`, `PAGE_CONFIG` and `SRC` (the package's `src/`) |
 | `test/lib/page-omega.js` | The one `Omega` a page holds, not yet initialized. A `call` is handed it as `omega` |
-| `test/lib/emulator.js` | `startFirebase(name)`: a suite file's own Auth and Firestore emulators, and the pages whose SDK talks to them |
+| `test/lib/emulator.js` | `startFirebase(name)`: devkit's `startFirebase` on the suite's own `demo-omega-client-<name>` project and the client's rules, plus its page binding: `config`, the quiet `PAGE_CONFIG` under devkit's emulator `config`, and `page()` |
 | `test/lib/page/*.js` | Page modules: what a suite's cases share inside the page, loaded by name |
 
 - A suite with nothing in it for a browser takes `@omega.js/devkit/test` and stays on Node: the pure modules, the source pins, and `runtime/request`, which asks a real server on a loopback port.
@@ -68,9 +68,10 @@ describe('the signed-in account', { skip: needs('firebase', 'java') }, () => {
 });
 ```
 
-- `account({ doc })` signs up an account of the case's own, with its `users/{uid}` document. `seed`, `disable` and `remove` change what the server holds.
+- The emulators, the accounts, the hand-on routes and the client `config` on their ports are devkit's `startFirebase` ([docs/devkit/index.md](../devkit/index.md#test-modules-srctest)), the one home every package's Firebase SDK suites boot on.
+- `account({ doc })` signs up an account of the case's own, with its `users/{uid}` document. `seed`, `disable` and `remove` change what the server holds, and `read` answers a document as it stands.
 - `page(options)` is a `clientPage` booted on these emulators: the real Firebase SDK runs in it, and each of its calls is handed on from Node.
-- A route the case names takes that one call's place, for an answer the emulator never gives (a server fault, an expired token).
+- A route the case names takes that one call's place, for an answer the emulator never gives (a server fault, an expired token). Its key is one of devkit's (`TOKEN`, `LOOKUP`, `LISTEN`), from `@omega.js/devkit/test/firebase-emulator`.
 
 ## See also
 

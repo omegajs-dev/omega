@@ -2,10 +2,12 @@
 // Minimal mutable state -- everything else is derived by buildBindingsState()
 
 import { calculatePrices } from './pricing.js';
+import { productPrice } from '__main_assets__/js/libs/payment-config.js';
 import omega from '@omega.js/web/runtime';
+import { SUBSCRIPTION_CADENCES } from '@omega.js/client/modules/payment-cadences.js';
 
-// All supported billing frequencies: a copy of @omega.js/config's SUBSCRIPTION_CADENCES, which a browser bundle cannot import
-export const FREQUENCIES = ['daily', 'weekly', 'monthly', 'annually'];
+// Every billing frequency a subscription sells, in the order the checkout lists them
+export const FREQUENCIES = SUBSCRIPTION_CADENCES;
 
 // What a one-time buy bills on: `once` is not a cadence and is deliberately not in
 // FREQUENCIES. Every reader downstream still keys on the word (the intent, the
@@ -92,7 +94,7 @@ const CONFIGURED = {
  * Which payment methods this checkout can be paid with. What a provider SELLS
  * and whether it takes a $0 charge are its row in the baked capability table,
  * the same rows the backend refuses by, so a button offered is a checkout the
- * intent route accepts. A product with no `type` is a subscription, as there.
+ * intent route accepts.
  *
  * @param {object|null} product - the catalog product being bought
  * @param {boolean} fullyDiscounted - a code leaves nothing to charge today
@@ -124,17 +126,16 @@ export function offeredPaymentMethods(product, fullyDiscounted) {
   };
 }
 
-// Resolve price for a frequency. A catalog price is a bare number and nothing
-// else: the config validator refuses the object shape, so this page and the
-// backend can never read one entry differently.
-function resolvePrice(product, frequency) {
-  return Number(product?.prices?.[frequency]) || 0;
-}
-
-// Determine which frequencies a product supports based on its prices object
+// The cadences a product sells: only the ones its prices name are asked, so a
+// cadence it does not sell is never read
 export function getAvailableFrequencies(product) {
   if (!product?.prices) return [];
-  return FREQUENCIES.filter(f => resolvePrice(product, f) > 0);
+  return FREQUENCIES.filter(f => Object.prototype.hasOwnProperty.call(product.prices, f) && productPrice(product, f) > 0);
+}
+
+// A cadence's price, or null when the product does not sell it
+function availablePrice(product, available, frequency) {
+  return available.includes(frequency) ? productPrice(product, frequency) : null;
 }
 
 /**
@@ -175,17 +176,15 @@ export function buildBindingsState() {
   // Determine which frequencies are available for this product
   const availableFrequencies = getAvailableFrequencies(product);
 
-  // A price is a bare number on the product, and a frequency it has no price for
-  // reads 0 — which is exactly what getAvailableFrequencies() filters on
-  const monthlyPrice = resolvePrice(product, 'monthly');
-  const annualPrice = resolvePrice(product, 'annually');
-  const weeklyPrice = resolvePrice(product, 'weekly');
-  const dailyPrice = resolvePrice(product, 'daily');
-  const cyclePrice = resolvePrice(product, cycle);
+  // Only a cadence the product sells is read; one it does not sell binds null
+  const monthlyPrice = availablePrice(product, availableFrequencies, 'monthly');
+  const annualPrice = availablePrice(product, availableFrequencies, 'annually');
+  const weeklyPrice = availablePrice(product, availableFrequencies, 'weekly');
+  const dailyPrice = availablePrice(product, availableFrequencies, 'daily');
 
   // Savings calculation (compare monthly annualized vs annual price)
-  const monthlyTotal = monthlyPrice * 12;
-  const savingsPercent = monthlyTotal > 0
+  const monthlyTotal = monthlyPrice === null ? 0 : monthlyPrice * 12;
+  const savingsPercent = monthlyTotal > 0 && annualPrice !== null
     ? Math.round(((monthlyTotal - annualPrice) / monthlyTotal) * 100)
     : 0;
 
@@ -231,17 +230,16 @@ export function buildBindingsState() {
         annually: availableFrequencies.includes('annually'),
       },
       pricing: {
-        dailyPrice: formatCurrency(dailyPrice || null),
-        weeklyPrice: formatCurrency(weeklyPrice || null),
-        monthlyPrice: formatCurrency(monthlyPrice || null),
-        annualMonthlyRate: formatCurrency(annualPrice ? annualPrice / 12 : null),
+        dailyPrice: dailyPrice === null ? null : formatCurrency(dailyPrice),
+        weeklyPrice: weeklyPrice === null ? null : formatCurrency(weeklyPrice),
+        monthlyPrice: monthlyPrice === null ? null : formatCurrency(monthlyPrice),
+        annualMonthlyRate: annualPrice === null ? null : formatCurrency(annualPrice / 12),
         savingsBadge: savingsPercent > 0 ? `Save ${savingsPercent}%` : '',
         showSavingsBadge: savingsPercent > 0,
-        // Never price a one-time buy by `cycle`: `once` is not a cadence, so the
-        // line would read "$0.00". calculatePrices() is the one place that knows
-        // the `once` key, and its subtotal is the list price.
+        // calculatePrices() prices the checkout's own cadence, or `once` for a
+        // one-time buy, so its subtotal is the list price either way
         frequencyPaymentText: isSubscription
-          ? `${formatCurrency(cyclePrice)} ${frequencyLabels[cycle] || cycle}`
+          ? `${formatCurrency(prices.subtotal)} ${frequencyLabels[cycle] || cycle}`
           : `${formatCurrency(prices.subtotal)} one-time`,
         subtotal: formatCurrency(prices.subtotal),
       },

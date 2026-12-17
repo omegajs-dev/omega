@@ -1030,6 +1030,19 @@ describe('campaigns', () => {
     ]);
   });
 
+  test('campaigns: the Event Webhook setup called with no OMEGA_WEBHOOK_KEY throws, naming the campaigns setup', async () => {
+    const ensureEventWebhook = require('../../../src/services/campaigns/ensure/event-webhook.js');
+
+    await assert.rejects(ensureEventWebhook({
+      brandId: 'fixture-brand',
+      brandConfig: brandConfig(),
+      options: { env: ownEnv(['OMEGA_WEBHOOK_KEY']) },
+      sendgridApi: fakeSendgrid(convergedResponses()),
+      domain: DOMAIN,
+      serviceData: {},
+    }), { message: 'OMEGA_WEBHOOK_KEY absent after the campaigns setup ran: its REQUIRES entry or its requestServiceInput call is missing' });
+  });
+
   test('campaigns: a company that resolved no url → nothing to point the webhook at', async () => {
     const api = fakeSendgrid(convergedResponses());
 

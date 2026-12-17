@@ -29,7 +29,7 @@ module.exports.run = createServiceRunner({
 
     const projectId = brandConfig.cloud?.config?.projectId;
     if (isDemoProject(projectId)) {
-      return { skip: true, reason: `${projectId} is a demo-* (emulator-only) project — no live directory to push into` };
+      return { skip: true, reason: `${projectId} is a demo-* (emulator-only) project: no live directory to push into` };
     }
 
     const { env = process.env } = context.options || {};

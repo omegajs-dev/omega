@@ -223,11 +223,7 @@ class Omega extends ClientOmega {
       scan(document.documentElement);
     };
 
-    if (document.documentElement && document.readyState !== 'loading') {
-      start();
-    } else {
-      document.addEventListener('DOMContentLoaded', start, { once: true });
-    }
+    this.dom.whenParsed(start);
   }
 
   // Vert auto-bind: every `[data-omega-vert]`, now or later, goes to the client's verts
@@ -268,11 +264,7 @@ class Omega extends ClientOmega {
       scan(document.documentElement);
     };
 
-    if (document.documentElement && document.readyState !== 'loading') {
-      start();
-    } else {
-      document.addEventListener('DOMContentLoaded', start, { once: true });
-    }
+    this.dom.whenParsed(start);
   }
 
   // Bridge between this renderer's auth and main's lib/auth.js.

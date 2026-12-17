@@ -184,12 +184,12 @@ module.exports = async function ensureGoogleStreams(context) {
             apiSecret = poll.result;
             console.log(`        ${chalk.green('✓')} API secret created`);
           } else {
-            console.log(`        ${chalk.dim('→')} Still gated${poll.error ? chalk.dim(` (${poll.error})`) : ''} — rerun converges once acknowledged`);
-            warnings.push('API secret still gated — acknowledge it in the GA console');
+            console.log(`        ${chalk.dim('→')} Still gated${poll.error ? chalk.dim(` (${poll.error})`) : ''}; rerun converges once acknowledged`);
+            warnings.push('API secret still gated: acknowledge it in the GA console');
           }
         } else {
-          console.log(`        ${chalk.dim('→')} Acknowledge at: ${chalk.cyan(settingsUrl)} — then rerun`);
-          warnings.push('API secret still gated — acknowledge it in the GA console');
+          console.log(`        ${chalk.dim('→')} Acknowledge at: ${chalk.cyan(settingsUrl)}, then rerun`);
+          warnings.push('API secret still gated: acknowledge it in the GA console');
         }
       } else {
         console.log(`        ${chalk.yellow('⚠')} API secret${chalk.dim(`: ${error.message}`)}`);
@@ -231,7 +231,7 @@ module.exports = async function ensureGoogleStreams(context) {
       || Object.values(streams).some((s) => s.measurementId === firebaseMeasurementId);
     if (!covered) {
       console.log(`      ${chalk.yellow('⚠')} Firebase SDK measures via ${chalk.cyan(firebaseMeasurementId)}, but property ${chalk.cyan(propertyId)} has no stream with that ID`);
-      console.log(`      ${chalk.dim('→')} Firebase is likely linked to a different GA property — unlink in Firebase Console and rerun`);
+      console.log(`      ${chalk.dim('→')} Firebase is likely linked to a different GA property: unlink in Firebase Console and rerun`);
       warnings.push('the Firebase measurement ID has no stream on this property');
     }
   }

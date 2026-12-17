@@ -10,6 +10,7 @@
  * test/events/payments/cancel/journey-uncancel.test.js.
  */
 const { buildUser, callHandler, recordingResponse } = require('../../../lib/_route-harness.js');
+const { stamp } = require('../../../lib/_webhook-harness.js');
 
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../../dist/omega/routes/payments/uncancel/post.js'));
@@ -42,7 +43,7 @@ function pendingSubscriber(omega, { uid, provider, status, pending, productId, r
         provider: provider === undefined ? 'test' : provider,
         resourceId: resourceId === undefined ? 'sub_test_uncancel_guard' : resourceId,
         frequency: 'monthly',
-        startDate: { timestamp: new Date(lastYearUNIX * 1000).toISOString(), timestampUNIX: lastYearUNIX },
+        startDate: stamp(lastYearUNIX),
       },
     },
   });

@@ -462,7 +462,7 @@ describe('manage', () => {
 
     // The full setup's gaps are still reported…
     assert.match(log, /⚑ Preflight/);
-    assert.match(log, /edge — missing CLOUDFLARE_TOKEN/);
+    assert.match(log, /edge: missing CLOUDFLARE_TOKEN/);
     // …but a manage-lane finding never becomes a result of THIS run
     assert.strictEqual(report.results.edge, undefined, 'an unwalked service records nothing');
     assert.strictEqual(report.hasErrors, false, 'and never fails the boot');

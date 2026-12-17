@@ -9,6 +9,7 @@
  * provider" proves the request got PAST every guard with nothing external touched.
  */
 const { buildUser, callHandler } = require('../../../lib/_route-harness.js');
+const { stamp } = require('../../../lib/_webhook-harness.js');
 
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../../dist/omega/routes/payments/refund/post.js'));
@@ -43,7 +44,7 @@ function oneTimeOrder(orderId, overrides) {
       payment: { provider: 'unknown-provider', orderId: orderId, resourceId: `_test-cs-${orderId}`, price: 9.99 },
     },
     requests: { cancellation: null, refund: null },
-    metadata: { created: { timestamp: new Date(nowUNIX * 1000).toISOString(), timestampUNIX: nowUNIX } },
+    metadata: { created: stamp(nowUNIX) },
     ...(overrides || {}),
   };
 }
@@ -102,7 +103,7 @@ describe('Payment refund endpoint: one-time purchases', () => {
           reason: 'Changed my mind',
           amount: 9.99,
           full: true,
-          date: { timestamp: new Date(nowUNIX * 1000).toISOString(), timestampUNIX: nowUNIX },
+          date: stamp(nowUNIX),
         },
       },
     }));
@@ -157,7 +158,7 @@ describe('Payment refund endpoint: one-time purchases', () => {
     const orderId = '_test-order-one-time-too-old';
     const oldUNIX = Math.floor(Date.now() / 1000) - (200 * 24 * 60 * 60);
     await firestore.set(`payments-orders/${orderId}`, oneTimeOrder(orderId, {
-      metadata: { created: { timestamp: new Date(oldUNIX * 1000).toISOString(), timestampUNIX: oldUNIX } },
+      metadata: { created: stamp(oldUNIX) },
     }));
 
     const sent = await refund(omega, purchaser(omega, OWNER), orderId);

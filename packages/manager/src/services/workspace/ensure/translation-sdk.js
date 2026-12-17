@@ -125,7 +125,7 @@ module.exports = async ({ brandRoot, targets, options = {}, runCommand }) => {
 
   if (!result.success) {
     console.log(`      ${chalk.yellow('⚠')} npm install failed (${result.error}); the dep is declared, so install it by hand`);
-    return withFindings({ status: 'warned', reason: 'npm install failed — install the SDK by hand', output: { translationSdk: { added, installed: false, error: result.error } } });
+    return withFindings({ status: 'warned', reason: 'npm install failed: install the SDK by hand', output: { translationSdk: { added, installed: false, error: result.error } } });
   }
 
   return withFindings({ output: { translationSdk: { added, installed: true } } });

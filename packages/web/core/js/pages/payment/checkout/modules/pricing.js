@@ -1,11 +1,6 @@
 // Pure pricing calculation -- no side effects, no state mutation
 
-// Resolve price for a frequency. A catalog price is a bare number and nothing
-// else: never unwrap an object here, since the config validator refuses one and no
-// backend reader would unwrap it.
-function resolvePrice(prices, key) {
-  return Number(prices?.[key]) || 0;
-}
+import { productPrice } from '__main_assets__/js/libs/payment-config.js';
 
 // A discount code comes in one of TWO shapes, and the server returns exactly
 // one of them: `discountPercent` (a share of the price) or `discountAmount` (a
@@ -19,16 +14,8 @@ export function calculatePrices({ product, frequency, discountPercent, discountA
   const isSubscription = product.type === 'subscription';
   const hasFreeTrial = isSubscription && trialEligible && (product.trial?.days > 0);
 
-  // Base price directly from API product
-  let basePrice;
-  if (isSubscription) {
-    basePrice = resolvePrice(product.prices, frequency);
-  } else {
-    // `once` is the only one-time key, the one every backend reader takes
-    basePrice = resolvePrice(product.prices, 'once');
-  }
-
-  const subtotal = basePrice;
+  // `once` is the only one-time key, the one every backend reader takes
+  const subtotal = productPrice(product, isSubscription ? frequency : 'once');
 
   // Both shapes are ONE subtraction from the same subtotal: a percent of it,
   // or a flat sum off it. Clamped to [0, subtotal] so $10 off a $4.99 product

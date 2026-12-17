@@ -100,8 +100,8 @@ async function reconcileItem(api, slug, owner, item, brandConfig, token, dryRun)
 
   if (staleFiles.length > MAX_STALE_FILES) {
     throw new Error(
-      `refusing to manage: ${staleFiles.length} non-template files exceed cap of ${MAX_STALE_FILES} `
-      + `— this looks like a real repo with a name collision, not a parasite repo we created`,
+      `refusing to manage: ${staleFiles.length} non-template files exceed cap of ${MAX_STALE_FILES}: `
+      + `this looks like a real repo with a name collision, not a parasite repo we created`,
     );
   }
 
@@ -248,7 +248,7 @@ module.exports = async (context) => {
   for (const result of results) {
     counts[result.status] = (counts[result.status] || 0) + 1;
   }
-  console.log(`      Summary: ${results.length} repos — ${Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(', ')}`);
+  console.log(`      Summary: ${results.length} repos (${Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(', ')})`);
 
   const failed = results.filter((r) => r.status === 'error');
   const output = { githubRepos: { repos: results, ...counts } };

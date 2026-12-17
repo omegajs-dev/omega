@@ -85,7 +85,7 @@ async function rescueAuthKey(tree, { env }) {
     url: APPSTORE_KEYS_URL,
     promptMessage: [
       'An App Store Connect API key is needed (Users and Access → Integrations):',
-      `          1. Generate an API key with the ${chalk.bold('Admin')} role — or download an existing one (each .p8 downloads ONCE)`,
+      `          1. Generate an API key with the ${chalk.bold('Admin')} role, or download an existing one (each .p8 downloads ONCE)`,
       '          2. I\'ll detect the AuthKey_*.p8 in Downloads and file it into the signing tree',
     ].join('\n'),
     label: 'the App Store Connect API keys page',

@@ -13,6 +13,7 @@ const matchData = require('../../dist/omega/libraries/analytics/match-data.js');
 const conversions = require('../../dist/omega/libraries/analytics/conversions.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator } = require('@omega.js/backend/test');
+const { stamp } = require('../lib/_webhook-harness.js');
 const { User } = require('../../dist/omega/helpers/account.js');
 
 function sha256(value) {
@@ -27,7 +28,7 @@ function fullUserDoc() {
     auth: { uid: '_test-match-uid', email: '  Ada.Lovelace@Example.COM ' },
     personal: {
       name: { first: "  Ada-Marie ", last: "O'Byrne " },
-      birthday: { timestamp: '1985-02-16T00:00:00.000Z', timestampUNIX: 477273600 },
+      birthday: stamp(477360000),
       gender: 'female',
       location: { country: 'US', region: 'California', city: 'San Diego', postalCode: '94035-1234' },
       telephone: { countryCode: 1, national: 5550102030 },
@@ -101,7 +102,7 @@ describe('Match parameters: one normalization table per provider', () => {
     // A real birthday still goes.
     const born = matchData.buildIdentity({
       uid: '_test-match-uid',
-      user: { personal: { birthday: { timestamp: '1985-02-16T00:00:00.000Z', timestampUNIX: 477273600 } } },
+      user: { personal: { birthday: stamp(477360000) } },
     });
 
     assert.strictEqual(born.meta.db, sha256('19850216'), 'a real date is still sent');

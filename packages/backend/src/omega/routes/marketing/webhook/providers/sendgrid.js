@@ -8,6 +8,7 @@
  * takes the user off marketing for every brand sharing that account, on purpose.
  */
 const { isCapturing } = require('../../../../libraries/capture-gate.js');
+const { stamp } = require('../../../../libraries/stamp.js');
 
 const REVOKE_EVENT_TYPES = new Set([
   'unsubscribe',
@@ -111,7 +112,6 @@ async function handleEvent({ omega, ctx, parsed }) {
   // Fall back to server time if missing.
   const startTime = ctx.meta.startTime;
   const eventUNIX = typeof timestamp === 'number' ? timestamp : startTime.timestampUNIX;
-  const eventISO = new Date(eventUNIX * 1000).toISOString();
 
   // Look up the user by email
   const snapshot = await admin.firestore().collection('users')
@@ -138,8 +138,7 @@ async function handleEvent({ omega, ctx, parsed }) {
       marketing: {
         status: 'revoked',
         revokedAt: {
-          timestamp: eventISO,
-          timestampUNIX: eventUNIX,
+          ...stamp(eventUNIX),
           source: 'sendgrid',
           ip: null,
           text: null,

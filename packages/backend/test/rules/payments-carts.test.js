@@ -12,11 +12,7 @@
  */
 
 const { describe, test, emulator } = require('@omega.js/backend/test');
-
-/** A `$timestamp` pair for now */
-function now() {
-  return { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) };
-}
+const { stamp } = require('../lib/_webhook-harness.js');
 
 /** A cart document for `uid`, a new one unless `fields` say otherwise */
 function cart(uid, fields = {}) {
@@ -29,7 +25,7 @@ function cart(uid, fields = {}) {
     frequency: 'monthly',
     reminderIndex: 0,
     nextReminderAt: Math.floor(Date.now() / 1000) + 900,
-    metadata: { created: now(), updated: now() },
+    metadata: { created: stamp(), updated: stamp() },
     ...fields,
   };
 }
@@ -68,8 +64,8 @@ describe('Firestore security rules for payments-carts documents', () => {
         reminderIndex: 0,
         nextReminderAt: Math.floor(Date.now() / 1000) + 900,
         metadata: {
-          created: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) },
-          updated: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) },
+          created: stamp(),
+          updated: stamp(),
         },
       })
     );
@@ -86,7 +82,7 @@ describe('Firestore security rules for payments-carts documents', () => {
         productId: 'pro',
         type: 'subscription',
         frequency: 'annually',
-        'metadata.updated': now(),
+        'metadata.updated': stamp(),
       })
     );
   });
@@ -140,7 +136,7 @@ describe('Firestore security rules for payments-carts documents', () => {
     // The pipeline closes a cart with a merge, so a buyer who never had one is left
     // a completed cart naming nobody
     const { rules } = await emulator();
-    const uid = await seedCart(() => ({ status: 'completed', metadata: { updated: now() } }));
+    const uid = await seedCart(() => ({ status: 'completed', metadata: { updated: stamp() } }));
 
     await rules.expectSuccess(rules.asAccount('basic').doc(`payments-carts/${uid}`).set(cart(uid)));
   });
@@ -162,8 +158,8 @@ describe('Firestore security rules for payments-carts documents', () => {
         reminderIndex: 0,
         nextReminderAt: Math.floor(Date.now() / 1000) + 900,
         metadata: {
-          created: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) },
-          updated: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) },
+          created: stamp(),
+          updated: stamp(),
         },
       })
     );
@@ -186,8 +182,8 @@ describe('Firestore security rules for payments-carts documents', () => {
         reminderIndex: 0,
         nextReminderAt: Math.floor(Date.now() / 1000) + 900,
         metadata: {
-          created: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) },
-          updated: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) },
+          created: stamp(),
+          updated: stamp(),
         },
       })
     );
@@ -210,8 +206,8 @@ describe('Firestore security rules for payments-carts documents', () => {
         reminderIndex: 0,
         nextReminderAt: Math.floor(Date.now() / 1000) + 900,
         metadata: {
-          created: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) },
-          updated: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) },
+          created: stamp(),
+          updated: stamp(),
         },
       })
     );

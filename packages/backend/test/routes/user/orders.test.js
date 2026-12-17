@@ -13,6 +13,7 @@ const handler = loadHandler(require.resolve('../../../dist/omega/routes/user/ord
 const { ownFirestore } = require('../../lib/_own-firestore.js');
 const { ownOmega } = require('../../lib/_own-omega.js');
 const { callHandler } = require('../../lib/_route-harness.js');
+const { stamp } = require('../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -41,7 +42,7 @@ function order(id, { owner = OWNER, type = 'one-time', ago = DAY, status = 'comp
     raw: { object: 'checkout.session', customer_details: { email: 'buyer@test.dev' } },
     request: { ip: '203.0.113.7', userAgent: 'Mozilla/5.0' },
     attribution: { source: 'newsletter' },
-    metadata: { created: { timestamp: new Date(createdUNIX * 1000).toISOString(), timestampUNIX: createdUNIX } },
+    metadata: { created: stamp(createdUNIX) },
     ...extra,
   };
 }

@@ -9,8 +9,7 @@
  * needs a live Stripe/Chargebee account; each provider's real `createIntent()`
  * runs. Same technique as one-time-metadata.test.js.
  */
-const { withStripe } = require('../../../lib/_webhook-harness.js');
-const ChargebeeLib = require('../../../../dist/omega/libraries/payment/providers/chargebee.js');
+const { withStripe, withChargebeeRequest, requestReturning, stripeError } = require('../../../lib/_webhook-harness.js');
 const stripeIntent = require('../../../../dist/omega/routes/payments/intent/providers/stripe.js');
 const chargebeeIntent = require('../../../../dist/omega/routes/payments/intent/providers/chargebee.js');
 const discountCodes = require('../../../../dist/omega/libraries/payment/discount-codes.js');
@@ -51,10 +50,10 @@ function expectedCurrency(config) {
 
 /**
  * A stand-in SDK that answers the lookups and records the coupon it was asked
- * for. `couponExists` decides whether retrieve() finds one — a miss throws the
- * `resource_missing` error the real SDK throws, which is what the builder reads.
+ * for. `couponExists` decides whether retrieve() finds one; a miss throws the
+ * SDK's own `resource_missing` error, or `lookupError` when given.
  */
-function sdkCapturing(captured, { couponExists = false } = {}) {
+function sdkCapturing(captured, { couponExists = false, lookupError = null } = {}) {
   return {
     prices: {
       list: () => [{ id: 'price_test_monthly', unit_amount: 4999, recurring: { interval: 'month' }, product: 'prod_test_premium' }],
@@ -70,9 +69,7 @@ function sdkCapturing(captured, { couponExists = false } = {}) {
           return { id };
         }
 
-        const error = new Error(`No such coupon: ${id}`);
-        error.code = 'resource_missing';
-        throw error;
+        throw lookupError || stripeError('missing', `No such coupon: '${id}'`);
       },
       create: async (params, options) => {
         captured.created = params;
@@ -91,9 +88,7 @@ function sdkCapturing(captured, { couponExists = false } = {}) {
   };
 }
 
-async function stripeCheckout(omega, code, options) {
-  const captured = {};
-
+async function stripeCheckout(omega, code, options, captured = {}) {
   await withStripe(sdkCapturing(captured, options), () => stripeIntent.createIntent({
     uid: UID,
     orderId: ORDER_ID,
@@ -112,48 +107,22 @@ async function stripeCheckout(omega, code, options) {
 
 // ─── Chargebee ───────────────────────────────────────────────────────────────
 
-/** Run fn with the library's HTTP door replaced by a recorder, restored afterwards */
-async function withChargebeeApi(handler, fn) {
-  const realInit = ChargebeeLib.init;
-  const realRequest = ChargebeeLib.request;
+const HOSTED_PAGE_ENDPOINT = '/hosted_pages/checkout_new_for_items';
 
-  ChargebeeLib.init = () => ({});
-  ChargebeeLib.request = handler;
+/**
+ * A Chargebee checkout of `code`, each call recorded in `calls`. Chargebee answers the
+ * coupon create and the hosted page, `responses` any other endpoint, and the rest
+ * (the coupon lookup) with its own 404.
+ */
+async function chargebeeCheckout(omega, code, calls = [], responses = {}) {
+  const request = requestReturning({
+    // Chargebee answers a create with the coupon it was sent, the call just recorded
+    '/coupons': () => ({ coupon: calls[calls.length - 1].options.body }),
+    [HOSTED_PAGE_ENDPOINT]: { hosted_page: { id: 'hp_test_intent_coupon', url: 'https://chargebee.example/hp' } },
+    ...responses,
+  }, calls, { provider: 'chargebee' });
 
-  try {
-    return await fn();
-  } finally {
-    ChargebeeLib.init = realInit;
-    ChargebeeLib.request = realRequest;
-  }
-}
-
-async function chargebeeCheckout(omega, code, { couponExists = false } = {}) {
-  const captured = {};
-
-  const handler = async (endpoint, options) => {
-    if (endpoint.startsWith('/coupons/')) {
-      captured.retrieved = endpoint.replace('/coupons/', '');
-
-      if (couponExists) {
-        return { coupon: { id: captured.retrieved } };
-      }
-
-      const error = new Error(`Coupon not found: ${endpoint}`);
-      error.status = 404;
-      throw error;
-    }
-
-    if (endpoint === '/coupons') {
-      captured.created = options.body;
-      return { coupon: options.body };
-    }
-
-    captured.checkout = options.body;
-    return { hosted_page: { id: 'hp_test_intent_coupon', url: 'https://chargebee.example/hp' } };
-  };
-
-  await withChargebeeApi(handler, () => chargebeeIntent.createIntent({
+  await withChargebeeRequest(request, () => chargebeeIntent.createIntent({
     uid: UID,
     orderId: ORDER_ID,
     product: PRODUCT,
@@ -166,7 +135,13 @@ async function chargebeeCheckout(omega, code, { couponExists = false } = {}) {
     ctx: buildCtx(omega),
   }));
 
-  return captured;
+  const lookup = calls.find((call) => call.endpoint.startsWith('/coupons/'));
+
+  return {
+    retrieved: lookup?.endpoint.replace('/coupons/', ''),
+    created: calls.find((call) => call.endpoint === '/coupons')?.options.body,
+    checkout: calls.find((call) => call.endpoint === HOSTED_PAGE_ENDPOINT)?.options.body,
+  };
 }
 
 describe('Payment intent: real-provider coupons for both discount shapes', () => {
@@ -217,6 +192,17 @@ describe('Payment intent: real-provider coupons for both discount shapes', () =>
     assert.strictEqual(captured.session.discounts[0].coupon, captured.retrieved, 'The session applies the coupon it found');
   });
 
+  test('stripe-a-coupon-lookup-that-cannot-reach-stripe-fails-the-checkout', async () => {
+    const { omega } = await emulator();
+    const failure = stripeError('unreachable', 'An error occurred with our connection to Stripe.');
+    const captured = {};
+
+    await assert.rejects(stripeCheckout(omega, AMOUNT_CODE, { lookupError: failure }, captured), (e) => e === failure, 'The lookup\'s own error ends the checkout');
+
+    assert.ok(captured.retrieved, 'It looked the coupon up');
+    assert.strictEqual(captured.created, undefined, 'A lookup that never answered creates no coupon');
+  });
+
   test('chargebee-an-amount-code-creates-a-fixed_amount-coupon', async () => {
     const { omega, config } = await emulator();
     const captured = await chargebeeCheckout(omega, AMOUNT_CODE);
@@ -243,5 +229,20 @@ describe('Payment intent: real-provider coupons for both discount shapes', () =>
     assert.strictEqual('discount_amount' in created, false, 'A percent coupon carries no amount');
     assert.strictEqual('currency_code' in created, false, 'A percent coupon needs no currency');
     assert.strictEqual(created.apply_on, 'invoice_amount', 'Unchanged: the coupon applies to the invoice amount');
+  });
+
+  test('chargebee-a-coupon-lookup-that-fails-fails-the-checkout', async () => {
+    const { omega } = await emulator();
+    const calls = [];
+    const lookup = `/coupons/BEM_${PERCENT_CODE}_15OFF_ONCE`;
+    const failure = Object.assign(new Error('Chargebee API 503: Service Unavailable'), { statusCode: 503 });
+    const lookupFails = () => {
+      throw failure;
+    };
+
+    await assert.rejects(chargebeeCheckout(omega, PERCENT_CODE, calls, { [lookup]: lookupFails }), (e) => e === failure, 'The lookup\'s own error ends the checkout');
+
+    assert.ok(calls.some((call) => call.endpoint === lookup), 'It looked the coupon up');
+    assert.strictEqual(calls.some((call) => call.endpoint === '/coupons'), false, 'A lookup that never answered creates no coupon');
   });
 });

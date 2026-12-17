@@ -6,8 +6,13 @@
  * the shared `?key=` param alone — the one check every provider rides.
  */
 const { TEST_ACCOUNTS } = require('../../../../dist/test/test-accounts.js');
+const { subscriptionPayload } = require('../../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
+
+// The suite's own seeded persona, the subscriber every delivery here names
+const UID = TEST_ACCOUNTS['webhook-endpoint'].uid;
+const ORDER_ID = '7331-7331-7331';
 
 describe('Payment webhook endpoint', () => {
   test('rejects-missing-provider', async () => {
@@ -44,7 +49,7 @@ describe('Payment webhook endpoint', () => {
       data: {
         object: {
           id: 'sub_test_valid',
-          metadata: { uid: TEST_ACCOUNTS.basic.uid },
+          metadata: { uid: UID },
           status: 'active',
         },
       },
@@ -69,18 +74,12 @@ describe('Payment webhook endpoint', () => {
     const { http, firestore } = await emulator();
     const eventId = '_test-evt-duplicate';
 
-    // Use the test provider so the on-write trigger doesn't require STRIPE_SECRET_KEY
-    // (a failed first webhook would let the dedup-retry branch fire instead of returning duplicate=true)
+    // The test provider and a product the catalog resolves, so the first delivery
+    // completes: a failed one may be claimed again, and the second would not be a duplicate
     const send = () => http.as('none').post(`omega/payments/webhook?provider=test&key=${process.env.OMEGA_WEBHOOK_KEY}`, {
       id: eventId,
       type: 'customer.subscription.updated',
-      data: {
-        object: {
-          id: 'sub_test_dup',
-          metadata: { uid: TEST_ACCOUNTS.basic.uid },
-          status: 'active',
-        },
-      },
+      data: { object: subscriptionPayload({ uid: UID, orderId: ORDER_ID, resourceId: 'sub_test_dup' }) },
     });
 
     await send();

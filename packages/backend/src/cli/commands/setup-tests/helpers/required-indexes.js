@@ -2,6 +2,8 @@
  * Required Firestore compound indexes for @omega.js/backend routes
  * These are automatically added to firestore.indexes.json during `npx bm setup`
  */
+const { COLLECTION: CART_COLLECTION } = require('@omega.js/client/modules/abandoned-cart.js');
+
 module.exports = [
   // All /user/data-request routes — most recent request by created date
   // Serves: .where('owner', '==', uid).orderBy('metadata.created.timestampUNIX', 'desc')
@@ -39,7 +41,7 @@ module.exports = [
   // Abandoned cart cron — find pending carts due for reminders
   // Query: .where('status', '==', 'pending').where('nextReminderAt', '<=', nowUNIX)
   {
-    collectionGroup: 'payments-carts',
+    collectionGroup: CART_COLLECTION,
     queryScope: 'COLLECTION',
     fields: [
       { fieldPath: 'status', order: 'ASCENDING' },

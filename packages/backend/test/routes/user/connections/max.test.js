@@ -18,6 +18,7 @@ const { encryptState } = require('../../../../dist/omega/routes/user/connections
 const assert = require('node:assert/strict');
 const { describe, test, after } = require('@omega.js/backend/test');
 const { connectionsLane } = require('../../../lib/_connections-lane.js');
+const { stamp } = require('../../../lib/_webhook-harness.js');
 
 // The brand's own provider dir is searched first, so this fixture stands in for
 // the packaged Google module and every message names `google`
@@ -61,7 +62,7 @@ function linkedAccount(id, name) {
     type: 'oauth2',
     token: { access_token: `access-old-${id}`, refresh_token: `refresh-old-${id}`, token_type: 'Bearer', expires_in: 3600, scope: 'openid email' },
     identity: { id, name },
-    updated: { timestamp: '2026-01-01T00:00:00.000Z', timestampUNIX: 100 },
+    updated: stamp(100),
   };
 }
 
@@ -69,7 +70,7 @@ const ALPHA = () => linkedAccount('sub-alpha', 'Alpha Channel');
 const BETA = () => linkedAccount('sub-beta', 'Beta Channel');
 
 // The birth stamp a user document carries; no connections write may touch it
-const CREATED = { timestamp: '2025-01-01T00:00:00.000Z', timestampUNIX: 50 };
+const CREATED = stamp(50);
 
 /** The lane, holding the owner's document with these accounts. With `noDoc`, the user has no document yet. */
 function lane({ max, accounts = [], docs = {}, noDoc = false } = {}) {

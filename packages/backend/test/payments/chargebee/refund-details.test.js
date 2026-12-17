@@ -14,6 +14,7 @@ const Chargebee = require('../../../dist/omega/libraries/payment/providers/charg
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
+const { withChargebeeRequest, requestReturning } = require('../../lib/_webhook-harness.js');
 
 const CREDIT_NOTE_ID = 'cn_test_refund_details';
 const ENDPOINT = `/credit_notes/${CREDIT_NOTE_ID}`;
@@ -25,35 +26,8 @@ const TRANSACTION_ENDPOINT = `/transactions/${TRANSACTION_ID}`;
 // The subscription the event resolved to — it knows nothing about the refund
 const SUBSCRIPTION_RESOURCE = { id: 'sub_test_refund', status: 'active' };
 
-/** Run fn with the library's HTTP call replaced by a stand-in, restored afterwards */
-async function withChargebeeRequest(request, fn) {
-  const realRequest = Chargebee.request;
-
-  Chargebee.request = request;
-
-  try {
-    return await fn();
-  } finally {
-    Chargebee.request = realRequest;
-  }
-}
-
-/** A stand-in that records every endpoint asked for and answers from `responses` */
-function requestReturning(responses, calls) {
-  return async (endpoint) => {
-    calls.push(endpoint);
-
-    const response = responses[endpoint];
-
-    if (!response) {
-      const error = new Error(`Chargebee API 404: no stand-in response for ${endpoint}`);
-      error.statusCode = 404;
-      throw error;
-    }
-
-    return JSON.parse(JSON.stringify(response));
-  };
-}
+// A stand-in's miss is Chargebee's own 404
+const CHARGEBEE = { provider: 'chargebee' };
 
 /** The envelope a payment_refunded event arrives in, claiming an inflated total */
 function envelope({ total = 99999, transaction = null } = {}) {
@@ -75,12 +49,12 @@ describe('Chargebee getRefundDetails() reads the credit note Chargebee answered 
       [ENDPOINT]: { credit_note: { id: CREDIT_NOTE_ID, total: 999, currency_code: 'usd', reason_code: 'product_unsatisfactory' } },
     };
 
-    const details = await withChargebeeRequest(requestReturning(responses, calls), () => {
+    const details = await withChargebeeRequest(requestReturning(responses, calls, CHARGEBEE), () => {
       return Chargebee.getRefundDetails(SUBSCRIPTION_RESOURCE, { raw: envelope({}) });
     });
 
     assert.strictEqual(calls.length, 1, 'The credit note is read once');
-    assert.strictEqual(calls[0], ENDPOINT, 'By the id the payload names: an identifier, nothing more');
+    assert.strictEqual(calls[0].endpoint, ENDPOINT, 'By the id the payload names: an identifier, nothing more');
     assert.strictEqual(details.amount, '9.99', 'The amount is Chargebee\'s record of the credit note');
     assert.strictEqual(details.currency, 'USD', 'The currency comes off the same record');
     assert.strictEqual(details.reason, 'product_unsatisfactory', 'And so does the reason');
@@ -98,11 +72,11 @@ describe('Chargebee getRefundDetails() reads the credit note Chargebee answered 
 
     delete raw.content.credit_note;
 
-    const details = await withChargebeeRequest(requestReturning(responses, calls), () => {
+    const details = await withChargebeeRequest(requestReturning(responses, calls, CHARGEBEE), () => {
       return Chargebee.getRefundDetails(SUBSCRIPTION_RESOURCE, { raw: raw, resourceType: 'subscription' });
     });
 
-    assert.strictEqual(calls[0], TRANSACTION_ENDPOINT, 'The transaction is read back by the id the payload names');
+    assert.strictEqual(calls[0].endpoint, TRANSACTION_ENDPOINT, 'The transaction is read back by the id the payload names');
     assert.strictEqual(details.amount, '9.99', 'The amount is Chargebee\'s record of the transaction');
     assert.notStrictEqual(details.amount, '999.99', 'Never the number the envelope carried');
     assert.strictEqual(details.currency, 'USD', 'The currency comes off the same record');
@@ -121,7 +95,7 @@ describe('Chargebee getRefundDetails() reads the credit note Chargebee answered 
     let threw = null;
 
     try {
-      await withChargebeeRequest(requestReturning(responses, []), () => {
+      await withChargebeeRequest(requestReturning(responses, [], CHARGEBEE), () => {
         return Chargebee.getRefundDetails(SUBSCRIPTION_RESOURCE, { raw: raw, resourceType: 'subscription' });
       });
     } catch (e) {
@@ -140,7 +114,7 @@ describe('Chargebee getRefundDetails() reads the credit note Chargebee answered 
 
     delete raw.content.credit_note;
 
-    const details = await withChargebeeRequest(requestReturning({}, calls), () => {
+    const details = await withChargebeeRequest(requestReturning({}, calls, CHARGEBEE), () => {
       return Chargebee.getRefundDetails(SUBSCRIPTION_RESOURCE, { raw: raw, ctx });
     });
 
@@ -154,7 +128,7 @@ describe('Chargebee getRefundDetails() reads the credit note Chargebee answered 
     let threw = null;
 
     try {
-      await withChargebeeRequest(requestReturning({}, []), () => {
+      await withChargebeeRequest(requestReturning({}, [], CHARGEBEE), () => {
         return Chargebee.getRefundDetails(SUBSCRIPTION_RESOURCE, { raw: envelope({}) });
       });
     } catch (e) {

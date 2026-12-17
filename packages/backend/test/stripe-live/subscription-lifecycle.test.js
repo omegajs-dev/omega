@@ -49,7 +49,7 @@ describe('Stripe LIVE lane: real test-mode events through the real webhook door'
     assert.ok(products.length > 0, 'the brand configures at least one paid product to resolve');
 
     for (const product of products) {
-      const type = product.type || 'subscription';
+      const type = product.type;
 
       for (const frequency of Object.keys(product.prices)) {
         const priceId = await StripeLib.resolvePriceId(product, type, frequency);

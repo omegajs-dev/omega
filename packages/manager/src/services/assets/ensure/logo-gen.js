@@ -33,7 +33,7 @@ module.exports = async function ensureLogoGen(context) {
   }
 
   if (!fontName) {
-    console.log(`      ${chalk.dim(`⊘ No brand.font configured — ${missing.map(([name]) => name).join(' + ')} not generated (set brand.font + a font file in assets/fonts/, or add the SVGs by hand)`)}`);
+    console.log(`      ${chalk.dim(`⊘ No brand.font configured: ${missing.map(([name]) => name).join(' + ')} not generated (set brand.font + a font file in assets/fonts/, or add the SVGs by hand)`)}`);
     return { output: { logos: { skipped: 'no brand.font' } } };
   }
 

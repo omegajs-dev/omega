@@ -101,7 +101,7 @@ async function runCommand(command, args, cwd, extraEnv, options = {}) {
     return result;
   }
 
-  console.log(`      ${chalk.dim(`↪ .nvmrc changed to ${resolved.spec} — retrying under Node ${resolved.version || `v${resolved.major}`}`)}`);
+  console.log(`      ${chalk.dim(`↪ .nvmrc changed to ${resolved.spec}, retrying under Node ${resolved.version || `v${resolved.major}`}`)}`);
   return runOnce(command, args, cwd, { ...env, ...nodeEnvFor(resolved, { env }), ...extraEnv }, options);
 }
 

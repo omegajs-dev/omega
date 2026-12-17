@@ -12,6 +12,7 @@
  */
 const Stripe = require('stripe');
 const { buildUser, callHandler } = require('../../../lib/_route-harness.js');
+const { stamp } = require('../../../lib/_webhook-harness.js');
 
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../../dist/omega/routes/payments/cancel/post.js'));
@@ -36,7 +37,7 @@ function subscriber(omega, { uid, status, provider }) {
       payment: {
         provider: provider,
         resourceId: 'sub_test_provider_error',
-        startDate: { timestamp: new Date(lastYearUNIX * 1000).toISOString(), timestampUNIX: lastYearUNIX },
+        startDate: stamp(lastYearUNIX),
       },
     },
   });

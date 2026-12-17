@@ -9,6 +9,7 @@
  * past the handler is the real pipeline. Needs two paid subscription products.
  */
 const { buildUser, callHandler } = require('../../../lib/_route-harness.js');
+const { stamp } = require('../../../lib/_webhook-harness.js');
 
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../../dist/omega/routes/payments/plan/post.js'));
@@ -51,7 +52,7 @@ describe('Payment journey: plan endpoint → plan-changed → paid product B', (
     state.subscription = {
       product: { id: productA.id, name: state.productA.name },
       status: 'active',
-      expires: { timestamp: new Date(periodEndUNIX * 1000).toISOString(), timestampUNIX: periodEndUNIX },
+      expires: stamp(periodEndUNIX),
       trial: { claimed: false },
       cancellation: { pending: false },
       payment: {
@@ -60,7 +61,7 @@ describe('Payment journey: plan endpoint → plan-changed → paid product B', (
         resourceId: RESOURCE_ID,
         frequency: frequencyA,
         price: productA.prices[frequencyA],
-        startDate: { timestamp: new Date(startUNIX * 1000).toISOString(), timestampUNIX: startUNIX },
+        startDate: stamp(startUNIX),
       },
     };
 

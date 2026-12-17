@@ -174,7 +174,7 @@ class GoogleOAuth2Client {
       this.refreshToken = storedTokens.refresh_token;
       this.tokenExpiry = storedTokens.expiry;
     } else if (storedTokens) {
-      console.log(`  ${chalk.dim('→')} Cached Google token is missing newly required scopes — one re-consent upgrades it`);
+      console.log(`  ${chalk.dim('→')} Cached Google token is missing newly required scopes; one re-consent upgrades it`);
     }
 
     // Return cached token if still valid (with 5 min buffer)
@@ -258,7 +258,7 @@ class GoogleOAuth2Client {
     // the seeding instruction instead. stdout-TTY still counts as "a human
     // is watching", but OMEGA_NON_INTERACTIVE=1 beats everything.
     if (this.env.OMEGA_NON_INTERACTIVE === '1' || (!isInteractive({ env: this.env }) && !process.stdout.isTTY)) {
-      const error = new Error(`Google consent required (scopes: ${this.scopes.join(', ')}) — run the service once interactively to grant it; headless runs work from the cached token after that`);
+      const error = new Error(`Google consent required (scopes: ${this.scopes.join(', ')}): run the service once interactively to grant it; headless runs work from the cached token after that`);
       error.code = CONSENT_REQUIRED;
       throw error;
     }
@@ -485,7 +485,7 @@ class GoogleOAuth2Client {
         const email = await this.getAccountEmail();
         const project = url.match(/\/projects\/([a-zA-Z0-9-]+)/)?.[1];
         message += `\n      → acting Google identity: ${email || 'unknown'}${this.tokenStorePath ? ` (token store: ${this.tokenStorePath})` : ''}`;
-        message += `\n      → grant it access${project ? ` — a project owner runs: gcloud projects add-iam-policy-binding ${project} --member=user:${email || '<email>'} --role=roles/owner` : ''} — or delete the token store and rerun interactively to consent as an owning account`;
+        message += `\n      → grant it access${project ? ` (a project owner runs: gcloud projects add-iam-policy-binding ${project} --member=user:${email || '<email>'} --role=roles/owner)` : ''}, or delete the token store and rerun interactively to consent as an owning account`;
       }
       const error = new Error(message);
       error.details = data.error?.details || null;

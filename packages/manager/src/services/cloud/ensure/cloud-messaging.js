@@ -47,7 +47,7 @@ module.exports = async function ensureCloudMessaging(context) {
   }
 
   const consoleUrl = `https://console.firebase.google.com/project/${projectId}/settings/cloudmessaging`;
-  console.log(`      ${chalk.yellow('⚠')} No VAPID key pair — web push won't work without one`);
+  console.log(`      ${chalk.yellow('⚠')} No VAPID key pair: web push won't work without one`);
   console.log(`      ${chalk.dim('→')} Under "Web Push certificates": generate (or reveal via ⋮) the key pair`);
 
   if (!canPrompt(options)) {
@@ -67,7 +67,7 @@ module.exports = async function ensureCloudMessaging(context) {
     env,
     validate: (value) => {
       if (!value?.trim()) {
-        return 'Required — copy the Key pair value from the Firebase Console';
+        return 'Required: copy the Key pair value from the Firebase Console';
       }
       if (value.trim().length !== 87) {
         return `VAPID public key must be exactly 87 characters (got ${value.trim().length})`;
@@ -81,10 +81,10 @@ module.exports = async function ensureCloudMessaging(context) {
     env,
     validate: (value) => {
       if (!value?.trim()) {
-        return 'Required — click the ⋮ menu next to the key pair to reveal it';
+        return 'Required: click the ⋮ menu next to the key pair to reveal it';
       }
       if (value.trim() === vapidPublicKey.trim()) {
-        return 'That\'s the public key again — click ⋮ to reveal the private key (shorter, 43 chars)';
+        return 'That\'s the public key again: click ⋮ to reveal the private key (shorter, 43 chars)';
       }
       if (value.trim().length !== 43) {
         return `VAPID private key must be exactly 43 characters (got ${value.trim().length})`;

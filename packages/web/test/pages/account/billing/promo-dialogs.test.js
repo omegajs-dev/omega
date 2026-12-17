@@ -114,19 +114,12 @@ describe('billing-promo-dialogs', () => {
     assert.match(modal.slice(modal.indexOf('id="cancel-retention-continue-btn"') - 200), /btn btn-link/, 'cancelling anyway is the quiet one');
   });
 
-  test('both dialogs hold the copy rules', async () => {
+  test('the save offer and the retention warning name the brand from config', async () => {
     const page = await accountPage();
     const dialogs = {
       'the save offer': dialogAt(page, 'cancel-winback-modal', 'cancel-trial-warning-modal'),
-      'the trial warning': dialogAt(page, 'cancel-trial-warning-modal', 'cancel-retention-modal'),
       'the retention warning': dialogAt(page, 'cancel-retention-modal', 'change-plan-modal'),
     };
-
-    for (const [what, modal] of Object.entries(dialogs)) {
-      // The rule is about COPY: the authoring comments the template carries are
-      // never rendered, so they are stripped before the read.
-      assert.ok(!modal.replace(/<!--[\s\S]*?-->/g, '').includes(String.fromCharCode(0x2014)), `${what}: no em dashes in product copy`);
-    }
 
     // A brand name is NEVER written into framework copy: the offer's supporting
     // line reads the config, so every brand's dialog says its own name.

@@ -1,13 +1,17 @@
 // Boot-layer titlebar test: the main view of the app the run boots, as BUILT. Its
 // page template draws the `.omega-titlebar` strip in place of the OS title bar,
 // and desktop's own core stylesheet makes that strip drag the window, clear of
-// the native controls, and hides it where the native frame draws a title bar.
+// the native controls, and hides it where a native frame draws a title bar.
 
 const assert = require('node:assert/strict');
 const { describe, inApp } = require('@omega.js/desktop/test');
 
 describe('titlebar: the inset strip on the live main view (real bundle)', () => {
   inApp('boot', { view: 'main' }, ({ test, page }) => {
+    test('a window with no titleBar is stamped inset', () => {
+      return page.document.documentElement.getAttribute('data-title-bar');
+    }, (mode) => assert.strictEqual(mode, 'inset'));
+
     test('the strip\'s drag child drags the window', () => {
       const drag = page.document.querySelector('.omega-titlebar__drag');
       return drag && page.getComputedStyle(drag).getPropertyValue('-webkit-app-region');
@@ -25,5 +29,23 @@ describe('titlebar: the inset strip on the live main view (real bundle)', () => 
         assert.strictEqual(display, 'none');
       }
     });
+  });
+});
+
+describe('titlebar: a native window on the live main view (real bundle)', () => {
+  inApp('boot', ({ test, omega, waitFor }) => {
+    test('a native window is stamped native and draws no strip, on every platform', async () => {
+      const win = await omega.windows.create('titlebar-native', { view: 'main', titleBar: 'native', show: false, persistBounds: false });
+      try {
+        const read = (source) => win.webContents.executeJavaScript(source);
+        await waitFor(() => read("document.readyState === 'complete' && Boolean(document.querySelector('.omega-titlebar'))"));
+        return await read(`({
+          mode: document.documentElement.getAttribute('data-title-bar'),
+          display: getComputedStyle(document.querySelector('.omega-titlebar')).display,
+        })`);
+      } finally {
+        win.destroy();
+      }
+    }, (value) => assert.deepStrictEqual(value, { mode: 'native', display: 'none' }));
   });
 });

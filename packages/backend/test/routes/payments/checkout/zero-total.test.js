@@ -11,13 +11,12 @@
  */
 const paypalIntent = require('../../../../dist/omega/routes/payments/intent/providers/paypal.js');
 const coinbaseIntent = require('../../../../dist/omega/routes/payments/intent/providers/coinbase.js');
-const PayPal = require('../../../../dist/omega/libraries/payment/providers/paypal.js');
-const Coinbase = require('../../../../dist/omega/libraries/payment/providers/coinbase.js');
 const discountCodes = require('../../../../dist/omega/libraries/payment/discount-codes.js');
 const registry = require('../../../../dist/omega/libraries/payment/providers/index.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 const { ownOmega, ownContext } = require('../../../lib/_own-omega.js');
+const { withPayPalRequest, withCoinbaseRequest, requestReturning, paypalPlanList } = require('../../../lib/_webhook-harness.js');
 
 const UID = '_test-zero-total-buyer';
 const ORDER_ID = '_test-order-zero-total';
@@ -75,36 +74,19 @@ const { ctx } = ownContext(ownOmega());
 /** Run fn with both libraries' HTTP call replaced by a recorder, restored afterwards */
 async function withProviderCalls(fn) {
   const calls = [];
-  const realPayPal = PayPal.request;
-  const realCoinbase = Coinbase.request;
 
-  PayPal.request = async (endpoint, options) => {
-    calls.push({ provider: 'paypal', endpoint, options });
+  const paypal = requestReturning({
+    '/v2/checkout/orders': ORDER_RESPONSE,
+    '/v1/billing/subscriptions': SUBSCRIPTION_RESPONSE,
+    [paypalPlanList('PROD-TEST')]: PLANS_RESPONSE,
+  }, calls);
 
-    if (endpoint.startsWith('/v1/billing/plans')) {
-      return JSON.parse(JSON.stringify(PLANS_RESPONSE));
-    }
-
-    if (endpoint.startsWith('/v1/billing/subscriptions')) {
-      return JSON.parse(JSON.stringify(SUBSCRIPTION_RESPONSE));
-    }
-
-    return JSON.parse(JSON.stringify(ORDER_RESPONSE));
-  };
-
-  Coinbase.request = async (endpoint, options) => {
-    calls.push({ provider: 'coinbase', endpoint, options });
-
-    return JSON.parse(JSON.stringify(CHARGE_RESPONSE));
-  };
+  const coinbase = requestReturning({ '/charges': CHARGE_RESPONSE }, calls, { provider: 'coinbase' });
 
   try {
-    return { calls, result: await fn(calls), error: null };
+    return { calls, result: await withPayPalRequest(paypal, () => withCoinbaseRequest(coinbase, () => fn(calls))), error: null };
   } catch (e) {
     return { calls, result: null, error: e };
-  } finally {
-    PayPal.request = realPayPal;
-    Coinbase.request = realCoinbase;
   }
 }
 

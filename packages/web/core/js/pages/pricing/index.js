@@ -194,8 +194,10 @@ function setupPlanButtons() {
 // Handle plan selection
 function handlePlanSelection(button) {
   const planId = button.dataset.planId;
-  const planType = button.dataset.planType || 'subscription';
+  const planType = button.dataset.planType;
   const billingType = document.querySelector(`${config.selectors.billingRadios}:checked`)?.dataset.billing || 'monthly';
+  // The cadence the card shows on this toggle side: a weekly-only plan bills weekly on both
+  const cadence = billingType === 'annually' ? button.dataset.cadenceAnnually : button.dataset.cadenceMonthly;
 
   if (!planId) {
     omega.sentry.captureException(new Error('Plan ID missing from button'));
@@ -209,7 +211,7 @@ function handlePlanSelection(button) {
   if (button.dataset.planAction === 'switch') {
     const switchUrl = new URL('/dashboard/account', window.location.origin);
     switchUrl.searchParams.set('product', planId);
-    switchUrl.searchParams.set('frequency', billingType);
+    switchUrl.searchParams.set('frequency', cadence);
     switchUrl.hash = 'billing';
 
     window.location.href = switchUrl.toString();
@@ -224,10 +226,10 @@ function handlePlanSelection(button) {
   const price = priceElement ? parseFloat(priceElement.textContent) : 0;
 
   // Track add to cart event
-  trackAddToCart(planId, planName, price, billingType, planType);
+  trackAddToCart(planId, planName, price, cadence, planType);
 
   // Log for debugging
-  console.log(`Added to cart: ${planId} (${planType}, ${billingType} frequency) - $${price}`);
+  console.log(`Added to cart: ${planId} (${planType}, ${cadence} frequency) - $${price}`);
 
   // Special handling for enterprise plan
   if (planId === 'enterprise') {
@@ -243,7 +245,7 @@ function handlePlanSelection(button) {
   // Billing frequency only applies to subscriptions — one-time products
   // have a single price (payment.products type drives this via data-plan-type)
   if (planType === 'subscription') {
-    url.searchParams.set('frequency', billingType);
+    url.searchParams.set('frequency', cadence);
   }
 
   // Redirect directly to checkout
@@ -258,12 +260,12 @@ function trackPricingToggle(billingType) {
 }
 
 function trackAddToCart(planId, planName, price, billingType, planType) {
-  const isSubscription = (planType || 'subscription') === 'subscription';
+  const isSubscription = planType === 'subscription';
 
   const items = [{
     item_id: planId,
     item_name: planName,
-    item_category: planType || 'subscription',
+    item_category: planType,
     // The cadence toggle says nothing about a one-time product: `begin_checkout`
     // and `purchase` both name it `once`, so this event must too.
     item_variant: isSubscription ? billingType : ONE_TIME_FREQUENCY,

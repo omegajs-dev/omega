@@ -23,6 +23,7 @@
     "./env-needs": "./src/env-needs.js",
     "./env-when": "./src/env-when.js",
     "./site-global": "./src/site-global.js",
+    "./payment-cadences": "./src/payment-cadences.js",
     "./target-types": "./src/target-types.js",
     "./winback": "./src/winback.js"
   },

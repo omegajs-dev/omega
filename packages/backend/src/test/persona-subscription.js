@@ -10,8 +10,8 @@ const {
   getCycleExpires,
   getTrialExpires,
   getPastExpires,
-  getStamp,
 } = require('./persona-dates.js');
+const { stamp } = require('../omega/libraries/stamp.js');
 
 /**
  * Resolve the first paid subscription product from config
@@ -189,14 +189,14 @@ function getLastWrite(subscription) {
   const expires = subscription.expires;
   let date;
   if (!expires?.timestampUNIX) {
-    date = getStamp();
+    date = stamp();
   } else if (expires.timestampUNIX <= nowUNIX) {
-    date = { timestamp: expires.timestamp, timestampUNIX: expires.timestampUNIX };
+    date = stamp(expires.timestampUNIX);
   } else if (subscription.trial?.claimed) {
-    date = getStamp(new Date((expires.timestampUNIX - (DEFAULT_TRIAL_DAYS * 86400)) * 1000));
+    date = stamp(expires.timestampUNIX - (DEFAULT_TRIAL_DAYS * 86400));
   } else {
     const days = CYCLE_DAYS[subscription.payment?.frequency] || CYCLE_DAYS.monthly;
-    date = getStamp(new Date((expires.timestampUNIX - (days * 86400)) * 1000));
+    date = stamp(expires.timestampUNIX - (days * 86400));
   }
 
   return {

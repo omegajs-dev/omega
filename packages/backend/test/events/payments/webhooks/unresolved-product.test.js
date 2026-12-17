@@ -10,7 +10,7 @@
  * The real trigger runs over a Firestore of the case's own (_webhook-harness.js); the
  * Stripe SDK is the one stand-in.
  */
-const { runTrigger, subscriptionPayload, stripeAccount, withStripe, subscriberDocs } = require('../../../lib/_webhook-harness.js');
+const { runTrigger, subscriptionPayload, stripeAccount, withStripe, subscriberDocs, stamp } = require('../../../lib/_webhook-harness.js');
 const TestLib = require('../../../../dist/omega/libraries/payment/providers/test.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
@@ -25,14 +25,14 @@ function subscriberOn({ provider, productId }) {
   const subscription = {
     product: { id: productId, name: productId },
     status: 'active',
-    expires: { timestamp: new Date((nowUNIX + 86400 * 20) * 1000).toISOString(), timestampUNIX: nowUNIX + 86400 * 20 },
+    expires: stamp(nowUNIX + 86400 * 20),
     payment: {
       provider: provider,
       resourceId: SUBSCRIPTION_ID,
       orderId: ORDER_ID,
       frequency: 'monthly',
       price: 4.99,
-      startDate: { timestamp: new Date((nowUNIX - 86400 * 10) * 1000).toISOString(), timestampUNIX: nowUNIX - 86400 * 10 },
+      startDate: stamp(nowUNIX - 86400 * 10),
     },
   };
 

@@ -26,8 +26,8 @@ import {
   loadGenerators,
   unconfirmedSendError,
   sendPushCampaign,
-  stamp,
 } from '../helpers/marketing-campaigns.js';
+import { stamp } from '../../../libraries/stamp.js';
 
 export default async ({ ctx, omega }) => {
   const admin = omega.firebase.admin;

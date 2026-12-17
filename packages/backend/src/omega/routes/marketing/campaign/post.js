@@ -14,7 +14,8 @@ import pushid from 'pushid';
 import { buildCampaignDoc } from './utils.js';
 import Marketing from '../../../libraries/email/marketing/index.js';
 import prepare from '../../../libraries/email/prepare.js';
-import { CAMPAIGN_TYPES, sendPushCampaign, stamp } from '../../../events/cron/helpers/marketing-campaigns.js';
+import { CAMPAIGN_TYPES, sendPushCampaign } from '../../../events/cron/helpers/marketing-campaigns.js';
+import { stamp } from '../../../libraries/stamp.js';
 
 export default async ({ ctx, omega, user, data, analytics }) => {
 

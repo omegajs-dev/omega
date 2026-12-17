@@ -1,6 +1,6 @@
 /**
  * The suite's own calls to an emulator (src/test/firebase-emulator.js), read off a
- * server on a loopback port: what `ask` and `seed` send, and what each answer means.
+ * server on a loopback port: what `ask`, `seed` and `read` send, and what each answer means.
  * The client's and the manager's suites run them on the real emulators.
  */
 const assert = require('node:assert/strict');
@@ -8,7 +8,7 @@ const { once } = require('node:events');
 const http = require('node:http');
 const { describe, test } = require('@omega.js/devkit/test');
 
-const { ask, seed, send } = require('@omega.js/devkit/test/firebase-emulator');
+const { ask, seed, read, send } = require('@omega.js/devkit/test/firebase-emulator');
 
 /** A server of the case's own that answers every request the same; `asked` holds each one it got. */
 async function emulator(t, { status = 200, body = '{}' } = {}) {
@@ -39,6 +39,20 @@ describe('the suite\'s own calls to an emulator', () => {
     await seed(`${url}/documents`, 'users/u1', { plan: 'basic' });
     const [{ method, url: at, body }] = asked;
     assert.deepStrictEqual({ method, at, body }, { method: 'PATCH', at: '/documents/users/u1', body: { fields: { plan: { stringValue: 'basic' } } } });
+  });
+
+  test('read answers a document as it stands, its typed values decoded', async (t) => {
+    const fields = { plan: { stringValue: 'pro' }, reminderIndex: { integerValue: '2' }, metadata: { mapValue: { fields: { open: { booleanValue: true } } } } };
+    const { url, asked } = await emulator(t, { body: JSON.stringify({ name: 'users/u1', fields }) });
+
+    assert.deepStrictEqual(await read(`${url}/documents`, 'users/u1'), { plan: 'pro', reminderIndex: 2, metadata: { open: true } });
+    const [{ method, url: at, authorization }] = asked;
+    assert.deepStrictEqual({ method, at, authorization }, { method: 'GET', at: '/documents/users/u1', authorization: 'Bearer owner' });
+  });
+
+  test('read of a document the emulator answers 404 for answers null', async (t) => {
+    const { url } = await emulator(t, { status: 404, body: 'no such document' });
+    assert.strictEqual(await read(`${url}/documents`, 'payments-carts/u1'), null);
   });
 
   test('a read of what is not there answers null, and a write that gets a 404 fails', async (t) => {

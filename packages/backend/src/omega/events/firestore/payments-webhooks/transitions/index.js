@@ -14,6 +14,10 @@ const { loadHandler } = require('../../../../libraries/load-handler.js');
 // framework's own one-time purchases refund as), Stripe, Chargebee.
 const REFUND_EVENTS = ['PAYMENT.SALE.REFUNDED', 'PAYMENT.CAPTURE.REFUNDED', 'charge.refunded', 'payment_refunded'];
 
+// The transitions that are a completed purchase: a paid subscription start (a trial
+// start included), a win-back, a one-time purchase. Only these close a shopper's cart.
+const PURCHASE_TRANSITIONS = ['new-subscription', 'subscription-winback', 'purchase-completed'];
+
 // How long a transition claim speaks for: wider than the race it settles (seconds),
 // never unbounded. An order id lasts the subscription's whole life, so a second
 // dunning cycle or plan change is a NEW occurrence of a name the order already
@@ -334,6 +338,7 @@ module.exports = {
   settleClaim,
   dispatch,
   CLAIM_WINDOW_MS,
+  PURCHASE_TRANSITIONS,
   // Exported for testing
   REFUND_EVENTS,
   isBasicOrNull,

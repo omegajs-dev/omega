@@ -34,12 +34,17 @@ read step is cached to `.omega/cache/cloudflare/{op}.json` as a debugging aid.
   - **Workers** live on the whole Cloudflare account. Each upload tags the worker `omega:<brand.id>`, keeping the tags it has, and a worker config does not name is deleted only when that is the one `omega:` tag it carries. A worker with no tag, another brand's tag, or two brands' tags stays.
   - SendGrid's temporary segments and other Google accounts' verification records are the other two shared things ([campaigns.md](campaigns.md), [search.md](search.md)).
 - **Worker routes:** a route config does not name is deleted, whatever worker it points at, or none. A route is deleted before the worker it points at.
+  - A workers list naming one worker twice, or one route pattern twice once `{ domain }` is filled in, fails the step before any request: `config names the worker "<name>" twice: ...` or `config names the route "<pattern>" twice: ...`.
 - **Cache, redirect, configuration, security and response header rules** are matched by their name (Cloudflare's `description`) and carry no mark.
   - A rule config names is updated in place, keeping its `id`; one config does not name is dropped, hand-made or nameless.
+  - A name is kept once: under each name config gives, the first rule the zone lists stays and every later one (a twin) is dropped, named on the removed line as `"<name>" (<id>)`.
+  - A config list naming one rule twice fails the step before anything is written, in a dry run too: `config names the rule "<name>" twice: a rule is matched by its name, so each name appears once in the list`. Every list's refusal reads this way, through one helper, `refuseTwice` (`services/edge/lib/ruleset-helper.js`).
   - A rule an earlier run wrote with an `omega: ` reference (`ref`) keeps it, untouched.
   - Response header rules: the list written is config's, in config's order, compared whole, so a hand-made rule beside matching ones causes one write that drops it.
 - **Email forwarding:** a rule stays only when it forwards an address config lists (`<from>@<domain>`) to the inbox config gives, and is on.
   - Every other rule is deleted, whatever its name or action, on or off. A configured address with no such rule gets one, named `Forward <address>`.
+  - An address is kept once: the first such rule the zone lists stays, and a later one (a twin) is deleted, named on the removed line as `<address> → <inbox> (<tag>)`.
+  - A forwarding list naming one `from` twice, `*` included and to one inbox or two, fails the step before anything is written, in a dry run too: `config names the forwarding rule "<from>" twice: ...`.
   - A catch-all that is on and that config does not ask for is turned off, whatever its name or action.
 - **An empty list is a list.** A step whose config list is empty or unset removes everything of its kind.
   - `[]` under `cacheRules` or a `rules` key, an unset `rules.configuration`, an unset or empty `workers`: every rule of that phase, or every route on the zone and every worker only this brand tagged, goes. A missing ruleset with an empty list is not created.
@@ -270,8 +275,8 @@ asks SendGrid first (`GET /v3/whitelabel/links`) and only proxies once that host
 Since [#662](https://github.com/omegajs-dev/omega/issues/662) the walk WAITS for that
 answer instead of leaving the flip to a later run: `pollWithSpinner` re-asks SendGrid every
 10s (ENTER checks now, `s` skips) and the same pass proxies the CNAME. A skipped wait, or a
-run with no TTY, keeps the record grey and returns **warned** with the reason — "SendGrid has
-not validated the branded link — the emailurl CNAME stays unproxied" — so the run summary
+run with no TTY, keeps the record grey and returns **warned** with the reason, "SendGrid has
+not validated the branded link: the emailurl CNAME stays unproxied", so the run summary
 names what is still owed. An unreachable SendGrid or a subdomain project answer NO the same
 way: the unproxied record is the safe half of the pair (with no key or no authenticated
 domain, the SendGrid records are skipped outright).
@@ -294,6 +299,7 @@ finds nothing yet — so the campaigns service writes both link CNAMEs itself.
   and the first write POSTs a new ruleset rather than PUTting a missing one.
 - **Rules are matched by their `name`** (Cloudflare's `description`): rename a rule in config
   and the old one is removed and a new one created.
+  - A name is kept once: a second rule under it in the zone is removed, and a config list giving it twice fails the step.
 - **`omega-api-proxy.js`** is for a brand whose api host fronts a dedicated non-Firebase
   backend: the worker carves `/omega` (and the legacy `/backend-manager` alias) out at the
   edge and proxies it to the brand's Cloud Functions in the region its `FUNCTIONS_REGION`

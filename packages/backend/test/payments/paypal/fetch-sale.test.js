@@ -51,7 +51,7 @@ describe('PayPal fetchResource() sale retrieval', () => {
     assert.strictEqual(resource.id, SALE_ID, 'The sale itself is the resource');
     assert.strictEqual(resource.state, 'refunded', 'The live sale state comes through');
     assert.strictEqual(calls.length, 1, 'The sale should be fetched once');
-    assert.strictEqual(calls[0], `/v1/payments/sale/${SALE_ID}`, 'The fetch should name the sale');
+    assert.strictEqual(calls[0].endpoint, `/v1/payments/sale/${SALE_ID}`, 'The fetch should name the sale');
   });
 
   test('folds-the-parent-payment-custom-id-onto-the-sale', async () => {
@@ -67,7 +67,7 @@ describe('PayPal fetchResource() sale retrieval', () => {
       return PayPal.fetchResource('sale', SALE_ID, {});
     });
 
-    assert.strictEqual(calls[1], `/v1/payments/payment/${PARENT_PAYMENT_ID}`, 'The parent payment should be fetched for the identifiers');
+    assert.strictEqual(calls[1].endpoint, `/v1/payments/payment/${PARENT_PAYMENT_ID}`, 'The parent payment should be fetched for the identifiers');
     assert.strictEqual(PayPal.getUid(resource), 'test-user-123', 'The uid should resolve from the parent payment');
     assert.strictEqual(PayPal.getOrderId(resource), 'ord-test-456', 'The orderId should resolve from the parent payment');
     assert.strictEqual(PayPal.toUnifiedOneTime(resource, { config: CONFIG }).product.id, 'credits-100', 'The productId should resolve from the parent payment');

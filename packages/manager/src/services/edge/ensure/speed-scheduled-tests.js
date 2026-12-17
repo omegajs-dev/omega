@@ -25,7 +25,7 @@ module.exports = async function ensureSpeedScheduledTests(context) {
     pagesData = await api.makeRequest(`/zones/${zoneId}/speed_api/pages`);
   } catch (error) {
     if (error.message.includes('zone_not_active')) {
-      console.log(`      ${chalk.dim('⊘ Zone not active yet (nameservers pending) — skipping until activation')}`);
+      console.log(`      ${chalk.dim('⊘ Zone not active yet (nameservers pending): skipping until activation')}`);
       return { status: 'skipped' };
     }
     throw error;

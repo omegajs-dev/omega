@@ -85,7 +85,6 @@ describe('confirmation-purchase-copy', () => {
 
       assert.ok(note, `${frequency}: the receipt says something about the billing`);
       assert.doesNotMatch(note, / {2}| \.|undefined/, `${frequency}: no empty slot survives into the copy`);
-      assert.ok(!note.includes(String.fromCharCode(0x2014)), `${frequency}: product copy carries no em dash`);
     }
 
     // A redirect with no frequency at all claims nothing either way.

@@ -18,6 +18,14 @@ const VALID = { brand: { id: 'sandbox-brand', name: 'Sandbox Brand' } };
 // One line per finding, the shape the migrate report prints
 const lines = (config) => findRetiredKeys(config).map(({ path, replacement, why }) => `${path} → ${replacement}: ${why}`);
 
+// A path row's reason, as the table writes it
+const whyOf = (path) => RETIRED_PATHS[path].why;
+
+// Each finding's path, replacement and reason, in path order
+const findings = (config) => findRetiredKeys(config)
+  .map(({ path, replacement, why }) => ({ path, replacement, why }))
+  .sort((a, b) => a.path.localeCompare(b.path));
+
 // The row at `path` fired, and its line carries every word given
 function fired(config, path, ...words) {
   return lines(config).some((line) => line.startsWith(`${path} → `) && words.every((word) => line.includes(word)));
@@ -198,7 +206,7 @@ describe('migrate-retired', () => {
     const config = { ...VALID, meta: { title: 'Site default', description: 'Site desc' } };
     assert.ok(fired(config, 'meta.title', 'brand.name'));
     assert.ok(fired(config, 'meta.description', 'brand.description'));
-    assert.ok(fired({ ...VALID, targets: { web: { meta: { title: 'Site default' } } } }, 'targets.web.meta.title', 'brand.name'));
+    assert.ok(fired({ ...VALID, targets: { web: { type: 'web', meta: { title: 'Site default' } } } }, 'targets.web.meta.title', 'brand.name'));
 
     // The analytics provider named `meta` keeps its name
     assert.deepStrictEqual(findRetiredKeys({ ...VALID, analytics: { providers: { meta: { id: '123' } } } }), []);
@@ -234,6 +242,126 @@ describe('migrate-retired', () => {
 
     // A type that owns no such row stays clean
     assert.deepStrictEqual(findRetiredKeys({ ...VALID, targets: { docs: { type: 'custom', meta: { title: 'Docs' } } } }), []);
+  });
+
+  // ─── a shared row inside a target entry ───
+  test('a shared-level row fires on the same key inside a framework target entry, at its real path, its replacement inside the entry', () => {
+    const config = { ...VALID, targets: { web: { type: 'web', cloudflare: { zone: 'abc' }, monitoring: { dsn: 'https://x@sentry.test/1' } } } };
+
+    assert.deepStrictEqual(findings(config), [
+      { path: 'targets.web.cloudflare', replacement: 'targets.web.edge.providers.cloudflare', why: whyOf('cloudflare') },
+      { path: 'targets.web.monitoring.dsn', replacement: 'targets.web.monitoring.providers.sentry.dsn', why: whyOf('monitoring.dsn') },
+    ]);
+  });
+
+  test('a targets.<type> row wins over the shared row the same key matches: one finding, its replacement as written', () => {
+    const config = { ...VALID, targets: { web: { type: 'web', download: { mac: { universal: 'https://acme.test/mac' } } } } };
+
+    assert.deepStrictEqual(findings(config), [
+      { path: 'targets.web.download', replacement: 'targets.desktop.releases', why: whyOf('targets.web.download') },
+    ]);
+  });
+
+  test('a targets.<type> row inside a web entry keeps its replacement as written: currency names payment.currency', () => {
+    const config = { ...VALID, targets: { web: { type: 'web', currency: 'USD' } } };
+
+    assert.deepStrictEqual(findings(config), [
+      { path: 'targets.web.currency', replacement: 'payment.currency', why: whyOf('targets.web.currency') },
+    ]);
+  });
+
+  test('a replacement already under targets, or in prose, prints as written inside a web entry', () => {
+    const config = {
+      ...VALID,
+      targets: { web: { type: 'web', github: { user: 'acme' } }, community: { type: 'web', seo: { index: false } } },
+    };
+
+    assert.deepStrictEqual(findings(config), [
+      { path: 'targets.community.seo.index', replacement: 'targets.web.meta.index', why: whyOf('seo.index') },
+      { path: 'targets.web.github.user', replacement: 'nothing: the owner is `repo.owner`', why: whyOf('github.user') },
+    ]);
+  });
+
+  test('a retired NAME inside a web entry names its replacement inside the entry, and inside a custom entry as written', () => {
+    const at = (config, path) => findRetiredKeys(config).find((finding) => finding.path === path);
+
+    const web = at({ ...VALID, targets: { web: { type: 'web', web_manager: { auth: { enabled: true } } } } }, 'targets.web.web_manager');
+    assert.strictEqual(web?.replacement, 'targets.web.client');
+
+    const custom = at({ ...VALID, targets: { docs: { type: 'custom', web_manager: { auth: { enabled: true } } } } }, 'targets.docs.web_manager');
+    assert.strictEqual(custom?.replacement, 'client');
+  });
+
+  test('a custom target entry is not read as the shared level', () => {
+    const config = { ...VALID, targets: { docs: { type: 'custom', meta: { title: 'Docs' }, cloudflare: { zone: 'abc' } } } };
+
+    assert.deepStrictEqual(findRetiredKeys(config), []);
+  });
+
+  test('meta.title in a web entry and platforms.win in a desktop entry fire with their shared rows, each replacement under its entry', () => {
+    const config = {
+      ...VALID,
+      targets: { web: { type: 'web', meta: { title: 'Site default' } }, desktop: { type: 'desktop', platforms: { win: { formats: ['nsis'] } } } },
+    };
+
+    assert.deepStrictEqual(findings(config), [
+      {
+        path: 'targets.desktop.platforms.win',
+        replacement: 'targets.desktop.platforms.windows (with its formats inside: platforms.windows.formats.nsis)',
+        why: whyOf('platforms.win'),
+      },
+      { path: 'targets.web.meta.title', replacement: 'targets.web.brand.name (and the page\'s own frontmatter `meta.title`)', why: whyOf('meta.title') },
+    ]);
+  });
+
+  test('migrate --execute: translation.exclude inside a web target named community becomes its include, and a rerun changes nothing', async (t) => {
+    const brand = stageBrand(`{
+  brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
+  targets: {
+    web: { type: 'web' },
+    community: { type: 'web', translation: { exclude: ['docs'] } },
+  },
+}
+`);
+    const file = path.join(brand, 'config', 'omega.json5');
+
+    const converted = await runMigrate(t, brand, { execute: true });
+    const parsed = JSON5.parse(fs.readFileSync(file, 'utf8'));
+    assert.deepStrictEqual(parsed.targets.community.translation, { include: ['**', '!docs'] }, converted.text);
+
+    const written = fs.readFileSync(file, 'utf8');
+    await runMigrate(t, brand, { execute: true });
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), written, 'the rerun leaves the file byte-identical');
+  });
+
+  test('migrate --execute: translation.exclude beside a different include in the same target is refused, both keys kept', async (t) => {
+    const source = `{
+  brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
+  targets: {
+    web: { type: 'web' },
+    community: { type: 'web', translation: { exclude: ['docs'], include: ['**', '!blog/**'] } },
+  },
+}
+`;
+    const brand = stageBrand(source);
+
+    const { text } = await runMigrate(t, brand, { execute: true });
+
+    assert.strictEqual(fs.readFileSync(path.join(brand, 'config', 'omega.json5'), 'utf8'), source, 'the file is untouched');
+    assert.match(block(text, 'config/omega.json5'), /refused targets\.community\.translation\.exclude → targets\.community\.translation\.include/, text);
+  });
+
+  test('migrate: a brand whose only retired key is targets.web.cloudflare is told the cloudflare row inside the entry, and no by-hand line for it', async (t) => {
+    const brand = stageBrand(`{
+  brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
+  targets: { web: { type: 'web', cloudflare: { zone: 'abc' } } },
+}
+`);
+
+    const { text } = await runMigrate(t, brand);
+
+    assert.ok(text.includes(`remove targets.web.cloudflare → targets.web.edge.providers.cloudflare: ${whyOf('cloudflare')}`), text);
+    assert.deepStrictEqual(text.split('\n').filter((line) => line.includes('targets.web.cloudflare') && line.includes('by hand')), [], text);
   });
 
   test('subdomains and oauth2 are NAME rows, walked at every depth', () => {

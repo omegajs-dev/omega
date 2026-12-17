@@ -27,7 +27,7 @@ module.exports = async function ensureLinkBranding(context) {
   // which is why the edge service skips the whole SendGrid set for one. A
   // branding created here would wait forever on CNAMEs this brand never writes.
   if (isSubdomainProject) {
-    console.log(`      ${chalk.dim(`⊘ Subdomain project — the parent brand owns the link branding for ${apexDomain}`)}`);
+    console.log(`      ${chalk.dim(`⊘ Subdomain project: the parent brand owns the link branding for ${apexDomain}`)}`);
     return;
   }
 
@@ -59,7 +59,7 @@ module.exports = async function ensureLinkBranding(context) {
     branding = await api.createBrandedLink(domain, SUBDOMAIN);
     console.log(`      ${chalk.green('✓')} Created link branding for ${chalk.cyan(host)}`);
   } else {
-    console.log(`      ${chalk.yellow('↻')} Link branding ${chalk.cyan(host)} exists but is not validated — reconciling DNS`);
+    console.log(`      ${chalk.yellow('↻')} Link branding ${chalk.cyan(host)} exists but is not validated: reconciling DNS`);
   }
 
   const records = DNS_KEYS
@@ -99,10 +99,10 @@ module.exports = async function ensureLinkBranding(context) {
   }
 
   if (!valid) {
-    console.log(`      ${chalk.yellow('⚠')} Validation pending — DNS is likely still propagating, rerun in a few minutes`);
+    console.log(`      ${chalk.yellow('⚠')} Validation pending: DNS is likely still propagating, rerun in a few minutes`);
     return {
       status: 'warned',
-      reason: 'link branding validation pending — the emailurl CNAME stays unproxied',
+      reason: 'link branding validation pending: the emailurl CNAME stays unproxied',
       output: { linkBranding: { id: branding.id, valid: false, ...(synced ? {} : { manualRecords: manualRecordList(records) }) } },
     };
   }
@@ -155,7 +155,7 @@ async function proxyRecord(cloudflareApi, apexDomain, host) {
   // The DNS sync above writes this record, so reaching here means the zone
   // answered without it (a hand-deleted record, or a read that raced a write).
   if (!match) {
-    console.log(`      ${chalk.yellow('⚠')} No ${chalk.cyan(`CNAME ${host}`)} record in the zone — add ${chalk.cyan(`${host} → sendgrid.net`)} first, then rerun ${chalk.cyan('omega manage')} and it flips to proxied.`);
+    console.log(`      ${chalk.yellow('⚠')} No ${chalk.cyan(`CNAME ${host}`)} record in the zone: add ${chalk.cyan(`${host} → sendgrid.net`)} first, then rerun ${chalk.cyan('omega manage')} and it flips to proxied.`);
     return false;
   }
 
@@ -168,10 +168,10 @@ async function proxyRecord(cloudflareApi, apexDomain, host) {
     method: 'PATCH',
     body: JSON.stringify({ type: 'CNAME', name: host, content: match.content, ttl: 1, proxied: true, comment: match.comment }),
   });
-  console.log(`      ${chalk.green('✓')} Proxied ${chalk.cyan(host)} — emailed links now land on HTTPS`);
+  console.log(`      ${chalk.green('✓')} Proxied ${chalk.cyan(host)}: emailed links now land on HTTPS`);
   return true;
 }
 
 function logManualFlip(why, host) {
-  console.log(`      ${chalk.yellow('⚠')} ${why} — turn the proxy ON for ${chalk.cyan(`CNAME ${host}`)} manually (orange cloud), or rerun ${chalk.cyan('omega manage')} once Cloudflare is reachable.`);
+  console.log(`      ${chalk.yellow('⚠')} ${why}: turn the proxy ON for ${chalk.cyan(`CNAME ${host}`)} manually (orange cloud), or rerun ${chalk.cyan('omega manage')} once Cloudflare is reachable.`);
 }

@@ -1,9 +1,8 @@
 /**
  * The marketing campaigns cron's tuning, its campaign types, its generator table, its
- * push send, its write stamp and its error text (events/cron/frequent/marketing-campaigns.js),
+ * push send and its error text (events/cron/frequent/marketing-campaigns.js),
  * one home for the job and its tests; the email queue job takes its lease, the admin
- * routes their types, push send and stamp, the recurring campaigns their stamp, and the
- * MCP tools its types from here too. It
+ * routes their types and push send, and the MCP tools its types from here too. It
  * lives outside the schedule's folder, whose every file the cron runner runs as a job.
  */
 const notification = require('../../../libraries/notification.js');
@@ -68,17 +67,6 @@ async function sendPushCampaign(ctx, omega, settings) {
   };
 }
 
-/**
- * The metadata stamp of a campaign write: now, as an ISO string and a UNIX second.
- * @returns {{timestamp: string, timestampUNIX: number}}
- */
-function stamp() {
-  return {
-    timestamp: new Date().toISOString(),
-    timestampUNIX: Math.round(Date.now() / 1000),
-  };
-}
-
 module.exports = {
   PROCESSING_LEASE_SECONDS,
   GENERATOR_MAX_ATTEMPTS,
@@ -86,5 +74,4 @@ module.exports = {
   loadGenerators,
   unconfirmedSendError,
   sendPushCampaign,
-  stamp,
 };

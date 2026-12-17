@@ -12,12 +12,15 @@
  */
 const PayPal = require('../../../dist/omega/libraries/payment/providers/paypal.js');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
-const { withPayPalRequest } = require('../../lib/_webhook-harness.js');
+const { withPayPalRequest, requestReturning } = require('../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
 const SUBSCRIPTION = { id: 'I-FIRSTCHARGE', status: 'ACTIVE', plan_id: 'P-FIRSTCHARGE', start_time: '2026-09-01T10:00:00Z', create_time: '2026-09-01T09:59:00Z' };
-const LIST_PATH = `/v1/billing/subscriptions/${SUBSCRIPTION.id}/transactions`;
+
+// The list runs from the subscription's creation to the clock's now, so a case holds the clock here
+const NOW = '2026-10-01T00:00:00.000Z';
+const LIST_ENDPOINT = `/v1/billing/subscriptions/${SUBSCRIPTION.id}/transactions?start_time=2026-09-01T09:59:00.000Z&end_time=${NOW}`;
 
 /** One entry of the transaction list, `day` days into September */
 function transaction(id, status, day) {
@@ -29,17 +32,9 @@ function transaction(id, status, day) {
   };
 }
 
-/** PayPal answering the transaction list with `transactions`, recording each endpoint asked for */
+/** PayPal answering the transaction list with `transactions`, recording each call in `calls` */
 function answering(transactions, calls = []) {
-  return async (endpoint) => {
-    calls.push(endpoint);
-
-    if (endpoint.split('?')[0] !== LIST_PATH) {
-      throw new Error(`PayPal API 404: no stand-in response for ${endpoint}`);
-    }
-
-    return { transactions: structuredClone(transactions), links: [] };
-  };
+  return requestReturning({ [LIST_ENDPOINT]: { transactions: transactions, links: [] } }, calls);
 }
 
 /** Ask about `saleId` with PayPal answering through `request`, the library's own transport put back after */
@@ -50,7 +45,9 @@ function isFirstCharge(saleId, request) {
 }
 
 describe('PayPal isFirstCharge()', () => {
-  test('a declined, a failed and a pending attempt before the first paid sale are never the first charge', async () => {
+  test('a declined, a failed and a pending attempt before the first paid sale are never the first charge', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse(NOW) });
+
     const calls = [];
     const list = [
       transaction('SALE-DECLINED', 'DECLINED', 1),
@@ -61,7 +58,7 @@ describe('PayPal isFirstCharge()', () => {
     ];
 
     assert.strictEqual(await isFirstCharge('SALE-FIRST', answering(list, calls)), true, 'the earliest sale that moved money is the first charge');
-    assert.ok(calls.some((endpoint) => endpoint.split('?')[0] === LIST_PATH), 'read off the subscription\'s own transaction list');
+    assert.ok(calls.some((call) => call.endpoint === LIST_ENDPOINT), 'read off the subscription\'s own transaction list');
 
     for (const unpaid of ['SALE-DECLINED', 'SALE-FAILED', 'SALE-PENDING']) {
       assert.strictEqual(await isFirstCharge(unpaid, answering(list)), false, `${unpaid} moved no money`);
@@ -70,7 +67,9 @@ describe('PayPal isFirstCharge()', () => {
     assert.strictEqual(await isFirstCharge('SALE-RENEWAL', answering(list)), false, 'and a later sale is a renewal');
   });
 
-  test('a first sale that was refunded is still the first charge', async () => {
+  test('a first sale that was refunded is still the first charge', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse(NOW) });
+
     const list = [transaction('SALE-FIRST', 'REFUNDED', 4), transaction('SALE-RENEWAL', 'COMPLETED', 30)];
 
     assert.strictEqual(await isFirstCharge('SALE-FIRST', answering(list)), true, 'a refund does not unmake the purchase it reverses');

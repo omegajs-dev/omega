@@ -12,7 +12,7 @@
  */
 
 import { applyStagger } from './reveal-stagger.js';
-import { pageDocument, whenSettled, replaceChildren } from './dom.js';
+import { pageDocument, whenSettled, whenParsed, replaceChildren } from './dom.js';
 
 const REDUCED_QUERY = '(prefers-reduced-motion: reduce)';
 const COUNTUP_DURATION = 1200;
@@ -758,11 +758,7 @@ function createMotion() {
       scan(doc);
     };
 
-    if (doc.documentElement && doc.readyState !== 'loading') {
-      begin();
-    } else {
-      doc.addEventListener('DOMContentLoaded', begin, { once: true });
-    }
+    whenParsed(begin, { doc });
   };
 
   const stop = () => {

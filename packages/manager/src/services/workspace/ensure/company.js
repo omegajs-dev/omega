@@ -39,13 +39,13 @@ module.exports = async (context, deps = {}) => {
   }
 
   if (!canPrompt(options)) {
-    console.log(`      ${chalk.dim('⊘ no company key yet — an interactive run asks for it')}`);
+    console.log(`      ${chalk.dim('⊘ no company key yet: an interactive run asks for it')}`);
     return null;
   }
 
   const id = await askCompanyId({ env: options.env, ...deps });
   if (!id) {
-    console.log(`      ${chalk.dim('• standalone brand — nothing written')}`);
+    console.log(`      ${chalk.dim('• standalone brand: nothing written')}`);
     return null;
   }
 

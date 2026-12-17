@@ -156,10 +156,10 @@ open by comparing what is actually INSTALLED (each target's framework and the
 has drifted is refused before any service or dev leg runs:
 
 ```
-the @omega.js family ships ONE version — this brand is mixed (#794):
+the @omega.js family ships ONE version, and this brand is mixed (#794):
   backend: @omega.js/backend 0.4.0, @omega.js/client 0.4.0
   this manager is 0.5.0
-  fix: run `omega update` at the brand root — it moves every target together
+  fix: run `omega update` at the brand root: it moves every target together
 ```
 
 **The fix is always `omega update` at the brand root** — it fans out over

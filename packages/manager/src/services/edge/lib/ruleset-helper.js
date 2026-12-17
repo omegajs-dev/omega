@@ -15,17 +15,55 @@ const { dryRunPlan } = require('../../../lib/run-gates.js');
 const { printRemoved } = require('../../../lib/removed.js');
 
 /**
- * Drop every rule config does not name and print the one line naming them.
+ * Refuse a config list that gives one value twice: the zone keeps one item per
+ * value, so a list naming it twice could never settle and is a config error.
+ *
+ * @param {string[]} values - The values config gives, e.g. the rule names
+ * @param {string} kind - What the list holds, e.g. 'rule'
+ * @param {string} key - What an item is matched by, e.g. 'name'
+ * @throws {Error} Naming the first value given twice
+ */
+function refuseTwice(values, kind, key) {
+  const seen = new Set();
+  for (const value of values) {
+    if (seen.has(value)) {
+      throw new Error(`config names the ${kind} "${value}" twice: a ${kind} is matched by its ${key}, so each ${key} appears once in the list`);
+    }
+    seen.add(value);
+  }
+}
+
+/**
+ * Keep, per name config gives, the first rule the zone lists under it; drop
+ * every other rule and print the one line naming them. A later rule under a
+ * configured name (a twin) is named with its id, apart from the one that stays.
  *
  * @param {object[]} rules - The phase's rules, config's already merged in
  * @param {string[]} configNames - The rule names config gives
  * @returns {{ rules: object[], removedAny: boolean }} The rules to write back, and whether any went
+ * @throws {Error} When config names one rule twice, before anything is written
  */
 function pruneRules(rules, configNames) {
+  refuseTwice(configNames, 'rule', 'name');
   const names = new Set(configNames);
-  const removed = rules.filter((rule) => !names.has(rule.description));
-  printRemoved(removed.map((rule) => (rule.description ? `"${rule.description}"` : rule.id)));
-  return { rules: rules.filter((rule) => names.has(rule.description)), removedAny: removed.length > 0 };
+
+  const kept = [];
+  const removed = [];
+  const keptNames = new Set();
+  for (const rule of rules) {
+    if (names.has(rule.description) && !keptNames.has(rule.description)) {
+      keptNames.add(rule.description);
+      kept.push(rule);
+    } else {
+      removed.push(rule);
+    }
+  }
+
+  printRemoved(removed.map((rule) => {
+    if (names.has(rule.description)) return `"${rule.description}" (${rule.id})`;
+    return rule.description ? `"${rule.description}"` : rule.id;
+  }));
+  return { rules: kept, removedAny: removed.length > 0 };
 }
 
 /**
@@ -119,5 +157,5 @@ function zoneGate(context, key) {
 }
 
 module.exports = {
-  fetchRuleset, applyRuleset, getZoneId, zoneGate, pruneRules,
+  fetchRuleset, applyRuleset, getZoneId, zoneGate, pruneRules, refuseTwice,
 };

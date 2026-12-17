@@ -13,7 +13,7 @@ const { buildUser, callHandler } = require('../../../lib/_route-harness.js');
 const discountCodes = require('../../../../dist/omega/libraries/payment/discount-codes.js');
 const analytics = require('../../../../dist/omega/events/firestore/payments-webhooks/analytics.js');
 
-const PayPal = require('../../../../dist/omega/libraries/payment/providers/paypal.js');
+const { withPayPalRequest, requestReturning } = require('../../../lib/_webhook-harness.js');
 
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../../dist/omega/routes/payments/intent/post.js'));
@@ -452,26 +452,14 @@ describe('Test intent provider: discounts move the first-charge amounts', () => 
     // HTTP door is watched, and it must never open.
     const { user } = await purchaser(accounts, firestore, omega, 'zero-total');
     const calls = [];
-    const realRequest = PayPal.request;
 
-    PayPal.request = async (endpoint) => {
-      calls.push(endpoint);
-      throw new Error(`PayPal was called at ${endpoint} for a $0.00 checkout`);
-    };
-
-    let sent;
-
-    try {
-      sent = await callHandler({
-        omega,
-        handler,
-        functionName: 'payments-intent',
-        user,
-        data: checkoutSettings({ provider: 'paypal', productId: state.product.id, frequency: state.fullCoverFrequency, discount: AMOUNT_CODE }),
-      });
-    } finally {
-      PayPal.request = realRequest;
-    }
+    const sent = await withPayPalRequest(requestReturning({}, calls), () => callHandler({
+      omega,
+      handler,
+      functionName: 'payments-intent',
+      user,
+      data: checkoutSettings({ provider: 'paypal', productId: state.product.id, frequency: state.fullCoverFrequency, discount: AMOUNT_CODE }),
+    }));
 
     assert.strictEqual(sent.code, 400, `A fully covered price is the buyer's own 400, got ${sent.code}: ${JSON.stringify(sent.body)}`);
     assert.match(String(sent.body), new RegExp(AMOUNT_CODE), 'The answer names the code they entered');

@@ -12,6 +12,7 @@ const sendgridProvider = require('../../../dist/omega/libraries/email/providers/
 const beehiivProvider = require('../../../dist/omega/libraries/email/providers/beehiiv.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator } = require('@omega.js/backend/test');
+const { stamp } = require('../../lib/_webhook-harness.js');
 
 // A provider lookup is asked again until it shows the expected state: SendGrid's delete-contact job can take 30-60s+ to surface.
 const PROVIDER_WAIT = { timeout: 90000, interval: 2000 };
@@ -55,8 +56,7 @@ describe('Marketing provider lifecycle (live SendGrid + Beehiiv round-trip)', { 
         marketing: {
           status: 'granted',
           grantedAt: {
-            timestamp: new Date().toISOString(),
-            timestampUNIX: Math.floor(Date.now() / 1000),
+            ...stamp(),
             source: 'test',
             ip: null,
             text: 'consent-lifecycle test',
@@ -65,8 +65,7 @@ describe('Marketing provider lifecycle (live SendGrid + Beehiiv round-trip)', { 
         legal: {
           status: 'granted',
           grantedAt: {
-            timestamp: new Date().toISOString(),
-            timestampUNIX: Math.floor(Date.now() / 1000),
+            ...stamp(),
             source: 'test',
             ip: null,
             text: 'consent-lifecycle test',
@@ -108,8 +107,7 @@ describe('Marketing provider lifecycle (live SendGrid + Beehiiv round-trip)', { 
           status: 'revoked',
           grantedAt: { timestamp: null, timestampUNIX: null, source: null, ip: null, text: null },
           revokedAt: {
-            timestamp: new Date().toISOString(),
-            timestampUNIX: Math.floor(Date.now() / 1000),
+            ...stamp(),
             source: 'test',
             ip: null,
             text: null,
@@ -118,8 +116,7 @@ describe('Marketing provider lifecycle (live SendGrid + Beehiiv round-trip)', { 
         legal: {
           status: 'granted',
           grantedAt: {
-            timestamp: new Date().toISOString(),
-            timestampUNIX: Math.floor(Date.now() / 1000),
+            ...stamp(),
             source: 'test',
             ip: null,
             text: 'consent-lifecycle test',

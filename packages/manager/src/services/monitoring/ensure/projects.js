@@ -54,9 +54,9 @@ module.exports = async function ensureProjects(context) {
     if (configured) {
       console.log(`      ${chalk.yellow('⚠')} monitoring.providers.sentry.org '${configured}' is not visible to this token ${chalk.dim(`(it sees: ${orgs.map((candidate) => candidate.slug).join(', ') || 'none'})`)}`);
     } else {
-      console.log(`      ${chalk.yellow('⚠')} The token sees ${orgs.length} orgs — set monitoring.providers.sentry.org in omega.json5 to pick one`);
+      console.log(`      ${chalk.yellow('⚠')} The token sees ${orgs.length} orgs: set monitoring.providers.sentry.org in omega.json5 to pick one`);
     }
-    return { status: 'warned', reason: 'no Sentry org resolved — set monitoring.providers.sentry.org', output: { projects: { orgUnresolved: true } } };
+    return { status: 'warned', reason: 'no Sentry org resolved: set monitoring.providers.sentry.org', output: { projects: { orgUnresolved: true } } };
   }
 
   // Multi-region SaaS: all org-scoped calls go to the org's home region

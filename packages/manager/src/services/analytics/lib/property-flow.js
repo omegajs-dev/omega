@@ -34,7 +34,7 @@ async function resolveGoogleProperty(context, api) {
   // wins in the merge before this ever runs)
   const companyAccountId = context.companyConfig?.analytics?.providers?.google?.accountId;
   if (configuredAccountId && companyAccountId && configuredAccountId === companyAccountId) {
-    console.log(`    ${chalk.dim(`→ Google Analytics account ${configuredAccountId} — defaulting to company account`)}`);
+    console.log(`    ${chalk.dim(`→ Google Analytics account ${configuredAccountId}: defaulting to company account`)}`);
   }
 
   const accountId = await resolveConfigValue(context, {

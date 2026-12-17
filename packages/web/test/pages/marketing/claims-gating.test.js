@@ -16,8 +16,8 @@ const { buildSite, BARE } = require('../../lib/build.js');
 
 const bareData = JSON.parse(fs.readFileSync(path.join(BARE, 'site-data.json'), 'utf8'));
 
-const NO_TRIAL = { products: [{ id: 'pro', name: 'Pro', prices: { monthly: 20 } }] };
-const TRIAL = { products: [{ id: 'pro', name: 'Pro', prices: { monthly: 20 }, trial: { days: 14 } }] };
+const NO_TRIAL = { products: [{ id: 'pro', name: 'Pro', type: 'subscription', prices: { monthly: 20 } }] };
+const TRIAL = { products: [{ id: 'pro', name: 'Pro', type: 'subscription', prices: { monthly: 20 }, trial: { days: 14 } }] };
 
 /**
  * Build a bare consumer carrying one alternative doc, optionally with the

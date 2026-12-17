@@ -50,7 +50,7 @@ describe('features', () => {
 
   test('a catalog + a product values map validates clean', () => {
     const { errors } = validate({
-      payment: { products: [{ id: 'basic', name: 'Basic', features: { saves: 100, exports: -1, support: true } }] },
+      payment: { products: [{ id: 'basic', name: 'Basic', type: 'subscription', features: { saves: 100, exports: -1, support: true } }] },
     });
 
     assert.deepStrictEqual(errors, []);
@@ -58,7 +58,7 @@ describe('features', () => {
 
   test('a number on a perk fails — a perk is never metered', () => {
     const { errors } = validate({
-      payment: { products: [{ id: 'basic', name: 'Basic', features: { support: 5 } }] },
+      payment: { products: [{ id: 'basic', name: 'Basic', type: 'subscription', features: { support: 5 } }] },
     });
 
     assert.ok(errors.some((e) => e.includes('support') && e.includes('is not a counted feature')), `expected a perk-number error, got ${JSON.stringify(errors)}`);
@@ -66,10 +66,10 @@ describe('features', () => {
 
   test('a perk value on a counted feature fails — a counted feature is a number', () => {
     const trueValue = validate({
-      payment: { products: [{ id: 'basic', name: 'Basic', features: { saves: true } }] },
+      payment: { products: [{ id: 'basic', name: 'Basic', type: 'subscription', features: { saves: true } }] },
     });
     const stringValue = validate({
-      payment: { products: [{ id: 'basic', name: 'Basic', features: { saves: 'lots' } }] },
+      payment: { products: [{ id: 'basic', name: 'Basic', type: 'subscription', features: { saves: 'lots' } }] },
     });
 
     assert.ok(trueValue.errors.some((e) => e.includes('saves') && e.includes('is a counted feature')), `expected a counted-feature error for true, got ${JSON.stringify(trueValue.errors)}`);
@@ -78,7 +78,7 @@ describe('features', () => {
 
   test('a value on an id the catalog does not define fails', () => {
     const { errors } = validate({
-      payment: { products: [{ id: 'basic', name: 'Basic', features: { seats: 10 } }] },
+      payment: { products: [{ id: 'basic', name: 'Basic', type: 'subscription', features: { seats: 10 } }] },
     });
 
     assert.ok(errors.some((e) => e.includes('seats') && e.includes('the top-level features catalog')), `expected an unknown-id error, got ${JSON.stringify(errors)}`);
@@ -86,7 +86,7 @@ describe('features', () => {
 
   test('false on a counted feature is legal — the tier simply does not include it', () => {
     const { errors } = validate({
-      payment: { products: [{ id: 'basic', name: 'Basic', features: { saves: false, support: false } }] },
+      payment: { products: [{ id: 'basic', name: 'Basic', type: 'subscription', features: { saves: false, support: false } }] },
     });
 
     assert.deepStrictEqual(errors, []);
@@ -119,7 +119,7 @@ describe('features', () => {
   // ─── the shapes the validator refuses ───
   test('a product `features` ARRAY is refused: it is a map of values', () => {
     const { errors } = validate({
-      payment: { products: [{ id: 'basic', name: 'Basic', features: [{ id: 'saves', name: 'Saves', value: 100 }] }] },
+      payment: { products: [{ id: 'basic', name: 'Basic', type: 'subscription', features: [{ id: 'saves', name: 'Saves', value: 100 }] }] },
     });
 
     assert.ok(errors.some((e) => e.includes('config.payment.products[0]') && e.includes('must be a map of values')), `expected an array-shape error, got ${JSON.stringify(errors)}`);

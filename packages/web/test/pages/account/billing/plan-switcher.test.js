@@ -38,7 +38,7 @@ const FEATURE_CATALOG = {
 const PAYMENT_CONFIG = {
   currency: 'USD',
   products: [
-    { id: 'basic', name: 'Basic', type: 'subscription', prices: {} },
+    { id: 'basic', name: 'Basic', type: 'subscription' },
     {
       id: 'premium',
       name: 'Premium',
@@ -61,7 +61,7 @@ const PAYMENT_CONFIG = {
 const SINGLE_PLAN_CONFIG = {
   currency: 'USD',
   products: [
-    { id: 'basic', name: 'Basic', type: 'subscription', prices: {} },
+    { id: 'basic', name: 'Basic', type: 'subscription' },
     { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10 } },
   ],
 };
@@ -411,7 +411,7 @@ describe('billing-plan-switcher', () => {
     const { view } = await openSwitcher(paidAccount(), {
       currency: 'USD',
       products: [
-        { id: 'basic', name: 'Basic', type: 'subscription', prices: {} },
+        { id: 'basic', name: 'Basic', type: 'subscription' },
         {
           id: 'premium',
           name: 'Premium',

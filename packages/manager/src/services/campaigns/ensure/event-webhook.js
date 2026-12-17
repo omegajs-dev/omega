@@ -9,7 +9,8 @@
  */
 const chalk = require('chalk').default;
 const { dryRunPlan } = require('../../../lib/run-gates.js');
-const { resolveParentHost } = require('../../../lib/company-webhook.js');
+const { FORWARD_PATH, resolveParentHost } = require('../../../lib/company-webhook.js');
+const { requireGeneratedKey } = require('../../../lib/env-secret.js');
 
 // The consent-pipeline events @omega.js/backend must receive
 const DESIRED_TOGGLES = {
@@ -31,15 +32,9 @@ module.exports = async function ensureEventWebhook(context) {
     return {};
   }
 
-  if (!env.OMEGA_WEBHOOK_KEY) {
-    // Unreachable by design: the key is OMEGA's own (`generated:` in
-    // the env schema) and the campaigns service's setup mints it through the
-    // shared contract before any operation runs. Absent here = broken wiring.
-    throw new Error('OMEGA_WEBHOOK_KEY absent after the campaigns setup ran: its REQUIRES entry or its requestServiceInput call is missing');
-  }
-
+  const key = requireGeneratedKey(env, 'OMEGA_WEBHOOK_KEY', 'campaigns');
   const { parentApi } = parent;
-  const desiredUrl = `${parentApi}/omega/marketing/webhook/forward?provider=sendgrid&key=${env.OMEGA_WEBHOOK_KEY}`;
+  const desiredUrl = `${parentApi}${FORWARD_PATH}?provider=sendgrid&key=${key}`;
 
   const current = await api.getEventWebhookSettings();
 
@@ -58,7 +53,7 @@ module.exports = async function ensureEventWebhook(context) {
 
   if (Object.keys(patch).length === 0) {
     console.log(`      ${chalk.green('✓')} Event Webhook up to date`);
-    console.log(`      ${chalk.dim('→')} ${chalk.dim(`${parentApi}/omega/marketing/webhook/forward`)}`);
+    console.log(`      ${chalk.dim('→')} ${chalk.dim(`${parentApi}${FORWARD_PATH}`)}`);
     return { output: { eventWebhook: { url: 'converged' } } };
   }
 

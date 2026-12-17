@@ -15,6 +15,7 @@ const assert = require('node:assert/strict');
 const { describe, test, after, applyEnv, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 const { connectionsLane, laneRequest } = require('../../../lib/_connections-lane.js');
 const { aroundReads } = require('../../../lib/_firestore-faults.js');
+const { stamp } = require('../../../lib/_webhook-harness.js');
 
 const PROVIDER_ID = 'dropped-fixture';
 const PROVIDER_ENV_KEY = 'DROPPED_FIXTURE';
@@ -65,9 +66,7 @@ function linked(id, tag) {
 
 /** A lease note as another instance would have left it, a second ago. */
 function heldLease() {
-  const timestampUNIX = Math.floor(Date.now() / 1000) - 1;
-
-  return { instance: 'other-instance-dropped', timestamp: new Date(timestampUNIX * 1000).toISOString(), timestampUNIX };
+  return { instance: 'other-instance-dropped', ...stamp(Math.floor(Date.now() / 1000) - 1) };
 }
 
 /**

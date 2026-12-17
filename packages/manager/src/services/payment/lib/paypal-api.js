@@ -66,7 +66,7 @@ class PayPalAPI {
         return this.accessToken;
       }
 
-      throw new Error('PayPal auth failed on both live and sandbox — check paypal.clientId and PAYPAL_CLIENT_SECRET');
+      throw new Error('PayPal auth failed on both live and sandbox: check paypal.clientId and PAYPAL_CLIENT_SECRET');
     }
 
     // Subsequent auths — use the resolved endpoint

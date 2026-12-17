@@ -1,27 +1,43 @@
 // The renderer's auth bridge (`_wireAuthBridge`) end to end: the built main view in a
 // real window, its real preload, and main's real lib/auth.js handlers over real IPC.
-// Both sides only ever READ a Firebase session here, so `currentUser` and the account
-// document are staged: a real one needs the auth emulator, which the e2e desktop lane
-// drives. `shell.openExternal` (the developer's browser) and the page's `confirm` (a
-// person at a dialog) are the other two stand-ins.
+// The window signs in for real on the suite's own Auth and Firestore emulators and reads
+// its account there. Main's `_firebaseAuth` and the window's `stageSession` counters are
+// staged: they stand in for the custom-token round trip with the backend, which crosses
+// desktop and backend and is the root desktop auth lane's (test/e2e/desktop-auth.serial.test.js).
+// `shell.openExternal` (the developer's browser) and the page's `confirm` (a person at a
+// dialog) are the other two stand-ins.
 
 const assert = require('node:assert/strict');
-const { describe, inApp, fixtureOnly } = require('@omega.js/desktop/test');
+const { describe, before, after, inApp, fixtureOnly, needs, applyEnv } = require('@omega.js/desktop/test');
+const { startFirebase } = require('../../dist/vendor/devkit/test/firebase-emulator.js');
 const { WAKEUP_ROUTE } = require('@omega.js/client/modules/request.js');
 
-// The fixture's main view hands its instance to the window, which a real target's does not.
-describe('renderer auth bridge: the window, the preload and main\'s own handlers', { skip: fixtureOnly() }, () => {
-  inApp('boot', ({ test, before, after, waitFor, omega, require }) => {
-    const UID = 'uid-abc';
-    const IDENTITY = { uid: UID, email: 'a@b.co', displayName: 'Abc', photoURL: 'https://example.com/a.png', emailVerified: true };
-    const DOCUMENT = { subscription: { product: { id: 'premium' }, status: 'active' } };
+const RULES = "rules_version = '2'; service cloud.firestore { match /databases/{db}/documents { match /users/{uid} { allow read: if request.auth.uid == uid; } } }";
+const DOCUMENT = { subscription: { product: { id: 'premium' }, status: 'active' } };
+const PROFILE = { displayName: 'Abc', photoURL: 'https://example.com/a.png' };
 
+// The fixture's main view hands its instance to the window, which a real target's does not.
+describe('renderer auth bridge: the window, the preload and main\'s own handlers', { skip: fixtureOnly() || needs('firebase', 'java') }, () => {
+  let firebase = null;
+  // Node's copy, which the checks read; the app reads the same account from OMEGA_TEST_AUTH_BRIDGE.
+  let signedUp = null;
+
+  before(async () => {
+    firebase = await startFirebase({ projectId: 'demo-omega-desktop-auth-bridge', prefix: 'omega-desktop-auth-bridge-', rules: RULES });
+    signedUp = await firebase.account({ doc: DOCUMENT, displayName: PROFILE.displayName, photoUrl: PROFILE.photoURL });
+    applyEnv({ OMEGA_TEST_AUTH_BRIDGE: JSON.stringify({ config: firebase.config, account: signedUp }) });
+  });
+  after(() => firebase?.stop());
+
+  inApp('boot', ({ test, before, after, waitFor, omega, require }) => {
     const opened = [];   // every URL main handed the system browser
     const pings = [];    // every request the window sent the local API
     let api = null;
     let windows = 0;
+    let bridge = null;   // the suite's emulators and account, as Node's before handed them on
 
     before(async () => {
+      bridge = JSON.parse(process.env.OMEGA_TEST_AUTH_BRIDGE);
       require('electron').shell.openExternal = async (url) => { opened.push(url); };
       api = require('http').createServer((request, response) => {
         pings.push(request.url);
@@ -126,16 +142,16 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
     });
 
     test('matching UIDs short-circuit in main\'s handler: no token round-trip, no local sign-in or sign-out', async () => {
-      return withWindow({ uid: UID }, async ({ page, heard }) => {
+      return withWindow({ uid: bridge.account.uid }, async ({ page, heard }) => {
         heard.syncs.length = 0;   // the window's own boot asked signed out
-        await page(stageSession, { uid: UID });
+        await page(stageSession, { uid: bridge.account.uid });
         await page(() => window.__omegaInstance._wireAuthBridge());
         return { syncs: heard.syncs, local: await page(() => window.__local) };
       });
     }, ({ syncs, local }) => {
       // Main's catch ALSO answers needsSync:false, with an error field, so a null uid
       // falling through to the token fetch would differ only by that field.
-      assert.deepStrictEqual(syncs, [{ contextUid: 'uid-abc', answer: { needsSync: false } }]);
+      assert.deepStrictEqual(syncs, [{ contextUid: signedUp.uid, answer: { needsSync: false } }]);
       assert.deepStrictEqual(local, { signIns: 0, signOuts: 0 });
     });
 
@@ -156,7 +172,7 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
     // listener's, so one click signs the window out exactly once.
     test('a click on the client\'s signout trigger signs main out once, and the window through the broadcast alone', async () => {
       return withWindow(null, async ({ page, heard }) => {
-        await page(stageSession, { uid: UID });
+        await page(stageSession, { uid: bridge.account.uid });
         await page(() => { window.confirm = () => true; });
         await page(click, 'omega-signout');
         const text = await waitFor(() => page(notice));
@@ -170,7 +186,7 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
     });
 
     test('the signout trigger shows the failure notice when main\'s Firebase sign-out rejects', async () => {
-      return withWindow({ uid: UID }, async ({ page }) => {
+      return withWindow({ uid: bridge.account.uid }, async ({ page }) => {
         omega.auth._firebaseModule = { signOut: async () => { throw new Error('boom'); } };
         await page(() => { window.confirm = () => true; });
         await page(click, 'omega-signout');
@@ -178,47 +194,66 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
       });
     }, (value) => assert.strictEqual(value, 'Failed to sign out. Please try again.'));
 
-    // Wire the bridge on an instance whose Firebase can boot, so the client's own
-    // listeners hear each state, then land `user` the way Firebase's callback does.
-    const landState = async (user, accountDocument) => {
+    // Point the window's client at the suite's emulators, wire the bridge, then sign
+    // `account` in, or nobody: Firebase's own callback lands the state, and the client
+    // reads the account document from Firestore. Answers once that state has landed.
+    const landState = async (firebase, account) => {
       const instance = window.__omegaInstance;
       window.__plans = [];
       window.desktop.ipc.on('desktop:auth:plan-changed', (payload) => window.__plans.push(payload));
-      instance.config.cloud = { config: { apiKey: 'staged' } };
-      instance._firebaseApp = {};
-      instance.auth._getAccountData = async () => accountDocument;
+      instance.config.cloud = firebase.config.cloud;
+      instance.config.dev = firebase.config.dev;
+      const prior = instance.auth.state;
+      await instance._initializeFirebase();
       await instance._wireAuthBridge();
-      await instance.auth._handleAuthStateChange(user);
+      if (account) await instance.auth.signInWithEmailAndPassword(account.email, account.password);
+      await new Promise((resolve) => {
+        instance.auth.listen((state) => {
+          if (state !== prior && (account ? state.user.uid === account.uid : !state.user.authenticated)) resolve();
+        });
+      });
       // A round trip on the same channel pair: whatever was pushed before it has landed.
       await instance.getMainUser();
       return instance.auth.user.toJSON();
     };
 
-    test('a signed-out state pushes nothing', async () => {
-      return withWindow({ uid: UID }, async ({ page, heard }) => {
-        await page(landState, null, {});
+    test('a window on the emulators with nobody signed in pushes nothing', async () => {
+      return withWindow({ uid: bridge.account.uid }, async ({ page, heard }) => {
+        await page(landState, bridge, null);
         return heard.pushes;
       });
     }, (value) => assert.deepStrictEqual(value, []));
 
-    test('a signed-in state pushes { uid, document, identity }, and main\'s auth.user is built from it', async () => {
-      return withWindow({ uid: UID }, async ({ page, heard }) => {
+    test('a window signed in on the emulators pushes { uid, document, identity }, the document read from Firestore', async () => {
+      return withWindow({ uid: bridge.account.uid }, async ({ page, heard }) => {
+        const rendererUser = await page(landState, bridge, bridge.account);
+        return { pushes: heard.pushes, rendererUser };
+      });
+    }, ({ pushes, rendererUser }) => {
+      assert.deepStrictEqual(rendererUser.subscription.product.id, 'premium', 'the window built its user from the seeded document');
+      assert.deepStrictEqual(rendererUser.subscription.status, 'active', 'the window built its user from the seeded document');
+      assert.deepStrictEqual(pushes, [{
+        uid: signedUp.uid,
+        document: rendererUser,
+        identity: { uid: signedUp.uid, email: signedUp.email, ...PROFILE, emailVerified: true },
+      }]);
+    });
+
+    test('main\'s auth.user is built from that push, and the window hears one plan-changed broadcast of it', async () => {
+      return withWindow({ uid: bridge.account.uid }, async ({ page }) => {
         const { authenticated, plan } = omega.auth.user;
-        const rendererUser = await page(landState, IDENTITY, DOCUMENT);
+        const rendererUser = await page(landState, bridge, bridge.account);
         const { user } = omega.auth;
         return {
           before: { authenticated, plan },
-          pushes: heard.pushes,
           rendererUser,
           main: { uid: user.uid, plan: user.plan, active: user.active, displayName: user.profile.displayName, document: user.toJSON() },
           broadcasts: await waitFor(() => page(() => (window.__plans.length > 0 ? window.__plans : null))),
-          identity: IDENTITY,
         };
       });
-    }, ({ before: signedOut, pushes, rendererUser, main, broadcasts, identity }) => {
+    }, ({ before: signedOut, rendererUser, main, broadcasts }) => {
       assert.deepStrictEqual(signedOut, { authenticated: false, plan: 'basic' });
-      assert.deepStrictEqual(pushes, [{ uid: 'uid-abc', document: rendererUser, identity }]);
-      assert.deepStrictEqual(main, { uid: 'uid-abc', plan: 'premium', active: true, displayName: 'Abc', document: rendererUser });
+      assert.deepStrictEqual(main, { uid: signedUp.uid, plan: 'premium', active: true, displayName: PROFILE.displayName, document: rendererUser });
       assert.deepStrictEqual(broadcasts, [{ document: rendererUser }]);
     });
   });

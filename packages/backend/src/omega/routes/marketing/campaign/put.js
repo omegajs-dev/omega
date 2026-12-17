@@ -7,7 +7,7 @@
  */
 import { buildCampaignDoc } from './utils.js';
 import prepare from '../../../libraries/email/prepare.js';
-import { stamp } from '../../../events/cron/helpers/marketing-campaigns.js';
+import { stamp } from '../../../libraries/stamp.js';
 
 export default async ({ ctx, omega, user, data, analytics }) => {
 

@@ -15,7 +15,7 @@ const { openBrowserAndPoll } = require('@omega.js/devkit/flows');
 const { resolveConfigValue } = require('../../../lib/config-flow.js');
 const { cacheRead } = require('../lib/read-cache.js');
 const { accountId: resolveAccountId } = require('../lib/account-id.js');
-const { getZoneId, zoneGate } = require('../lib/ruleset-helper.js');
+const { getZoneId, zoneGate, refuseTwice } = require('../lib/ruleset-helper.js');
 const { printRemoved } = require('../../../lib/removed.js');
 const { DOMAIN_PROVIDERS, resolveEmailProvider } = require('../../domain/lib/providers.js');
 const { canPrompt, dryRunPlan } = require('../../../lib/run-gates.js');
@@ -30,6 +30,11 @@ function forwardsTo(rule, address, inbox) {
   const action = rule.actions?.[0];
   return matcher?.type === 'literal' && matcher.value === address
     && action?.type === 'forward' && action.value?.length === 1 && action.value[0] === inbox;
+}
+
+// Whether a rule is on and forwards the configured `desired` address to its inbox alone
+function forwardsConfigured(rule, desired, domain) {
+  return rule.enabled === true && forwardsTo(rule, `${desired.from}@${domain}`, desired.to);
 }
 
 // A removed rule on the printed line: `<address> → <inbox>`, or its action when it forwards nowhere
@@ -92,7 +97,7 @@ async function handleUnverified(context, destination, retryWrite) {
     });
 
     if (result.success) {
-      console.log(`      ${chalk.green('✓')} Verified — rule created`);
+      console.log(`      ${chalk.green('✓')} Verified: rule created`);
       return true;
     }
     if (result.error) {
@@ -100,7 +105,7 @@ async function handleUnverified(context, destination, retryWrite) {
     }
   }
 
-  console.log(`      ${chalk.dim(`Verify at: ${dashboardUrl} — then rerun`)}`);
+  console.log(`      ${chalk.dim(`Verify at: ${dashboardUrl}, then rerun`)}`);
   return false;
 }
 
@@ -136,9 +141,12 @@ module.exports = async function ensureEmailRouting(context) {
   const emailConfig = brandConfig.domain?.email;
 
   if (!DOMAIN_PROVIDERS.mailbox[resolveEmailProvider(brandConfig)]?.routing) {
-    console.log(`      ${chalk.dim('⊘ Email provider is not cloudflare — nothing to route')}`);
+    console.log(`      ${chalk.dim('⊘ Email provider is not cloudflare: nothing to route')}`);
     return;
   }
+
+  // A list naming one address twice is a config error, refused before any write
+  refuseTwice((emailConfig.forwarding || []).map((rule) => rule.from), 'forwarding rule', 'address');
 
   // === READ: routing status ===
   let routing = null;
@@ -180,13 +188,19 @@ module.exports = async function ensureEmailRouting(context) {
   const currentCatchAll = catchAllResp.result;
   cacheRead(brandRoot, 'email-routing', { routing, rules: existingRules });
 
-  // Config is the zone's whole list: a rule stays only when it is on and
-  // forwards a configured address to config's inbox alone
+  // Config is the zone's whole list: per configured address, the first rule
+  // that is on and forwards it to config's inbox alone stays; a later one is a twin
   const regularRules = existingRules.filter((rule) => rule.matchers?.[0]?.type !== 'all');
-  const keptRules = regularRules.filter((rule) => rule.enabled && desiredRegular.some((d) => forwardsTo(rule, `${d.from}@${domain}`, d.to)));
+  const keptRules = desiredRegular
+    .map((d) => regularRules.find((rule) => forwardsConfigured(rule, d, domain)))
+    .filter(Boolean);
+  const isTwin = (rule) => desiredRegular.some((d) => forwardsConfigured(rule, d, domain));
   const rulesToDelete = regularRules.filter((rule) => !keptRules.includes(rule));
   const disableCatchAll = !desiredCatchAll && currentCatchAll?.enabled === true;
-  printRemoved([...rulesToDelete.map(ruleLabel), ...(disableCatchAll ? ['catch-all'] : [])]);
+  printRemoved([
+    ...rulesToDelete.map((rule) => (isTwin(rule) ? `${ruleLabel(rule)} (${rule.tag})` : ruleLabel(rule))),
+    ...(disableCatchAll ? ['catch-all'] : []),
+  ]);
 
   let created = 0;
   let updated = 0;
@@ -239,7 +253,7 @@ module.exports = async function ensureEmailRouting(context) {
   for (const desired of desiredRegular) {
     const matcherValue = `${desired.from}@${domain}`;
 
-    if (keptRules.some((rule) => forwardsTo(rule, matcherValue, desired.to))) {
+    if (keptRules.some((rule) => forwardsConfigured(rule, desired, domain))) {
       console.log(`      ${chalk.green('✓')} ${chalk.cyan(matcherValue)} → ${chalk.dim(desired.to)}`);
       skipped++;
       continue;

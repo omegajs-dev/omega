@@ -6,7 +6,8 @@
  * boilerplate, and the redirect stubs are plumbing, and no brand should have to
  * name any of them in `translation.include`: that list is for the brand's OWN
  * pages. Deriving means a default page that moves, arrives, or is renamed can
- * never drift out of the list.
+ * never drift out of the list. A built page on the redirect layout, a brand's
+ * own included, is recognised here too (isRedirectPage), and never translated.
  */
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -140,6 +141,17 @@ function defaultExcludedRoutes(defaultsDir) {
 }
 
 /**
+ * The one recognition of a built redirect page, whatever layout chain rendered it:
+ * it holds the redirect layout's `#redirect-config`, the element the layout's own
+ * script reads. Such a page renders no prose, and its canonical names its destination.
+ * @param {object} $ - cheerio root of a built page
+ * @returns {boolean}
+ */
+function isRedirectPage($) {
+  return $('#redirect-config').length > 0;
+}
+
+/**
  * The framework's legal routes: the never-translated pages the generator also
  * harvests nothing for, so no packaged copy of them exists.
  * @param {string} [defaultsDir] - the packaged defaults dir (tests override it)
@@ -149,4 +161,4 @@ function legalRoutes(defaultsDir) {
   return scanDefaults(defaultsDir).legal;
 }
 
-module.exports = { defaultExcludedRoutes, legalRoutes };
+module.exports = { defaultExcludedRoutes, legalRoutes, isRedirectPage };

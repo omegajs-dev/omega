@@ -32,7 +32,7 @@ describe('run-summary', () => {
 
     const text = captureSummary(t, summary);
 
-    assert.ok(text.includes('Skipped — needs an interactive run:'));
+    assert.ok(text.includes('Skipped, needs an interactive run:'), text);
     assert.ok(text.includes('firebase/cloudMessaging'));
     assert.ok(text.includes('paste the VAPID key pair'));
     assert.ok(text.includes('firebase/authentication'));

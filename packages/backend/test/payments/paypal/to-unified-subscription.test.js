@@ -14,7 +14,7 @@ const FIXTURE_SUSPENDED = require('../../fixtures/paypal/subscription-suspended.
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 const { assertUnresolvedProduct } = require('../../lib/_unresolved-product.js');
-const { withPayPalRequest } = require('../../lib/_webhook-harness.js');
+const { withPayPalRequest, requestReturning } = require('../../lib/_webhook-harness.js');
 
 // Mock config matching the @omega.js/backend template (new flat price structure)
 const MOCK_CONFIG = {
@@ -122,22 +122,19 @@ describe('PayPal toUnifiedSubscription() transformation', () => {
   // ─── The subscription lookup ───
   test('a-plan-fetch-that-fails-throws-instead-of-dropping-the-plan', async () => {
     const calls = [];
-    const request = async (endpoint) => {
-      calls.push(endpoint);
-
-      if (endpoint === '/v1/billing/subscriptions/I-PLAN-DOWN') {
-        return { id: 'I-PLAN-DOWN', status: 'ACTIVE', plan_id: 'P-PLAN-DOWN', custom_id: 'uid:user-plan-down,orderId:ord-plan-down' };
-      }
-
-      throw new Error('PayPal API 503: Service Unavailable');
-    };
+    const request = requestReturning({
+      '/v1/billing/subscriptions/I-PLAN-DOWN': { id: 'I-PLAN-DOWN', status: 'ACTIVE', plan_id: 'P-PLAN-DOWN', custom_id: 'uid:user-plan-down,orderId:ord-plan-down' },
+      '/v1/billing/plans/P-PLAN-DOWN': () => {
+        throw new Error('PayPal API 503: Service Unavailable');
+      },
+    }, calls);
 
     const threw = await withPayPalRequest(request, () => PayPal.fetchResource('subscription', 'I-PLAN-DOWN', {})).then(
       (resource) => assert.fail(`the subscription came back without its plan: ${JSON.stringify(resource)}`),
       (e) => e,
     );
 
-    assert.deepStrictEqual(calls, ['/v1/billing/subscriptions/I-PLAN-DOWN', '/v1/billing/plans/P-PLAN-DOWN'], 'the plan was asked for');
+    assert.deepStrictEqual(calls.map((call) => call.endpoint), ['/v1/billing/subscriptions/I-PLAN-DOWN', '/v1/billing/plans/P-PLAN-DOWN'], 'the plan was asked for');
     assert.strictEqual(threw.notFound, false, 'an unreachable PayPal defers the event, never refuses it');
     assert.strictEqual(threw.resourceType, 'plan', `the failure names the plan lookup that missed: ${threw.message}`);
   });

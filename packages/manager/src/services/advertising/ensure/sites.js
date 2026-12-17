@@ -15,9 +15,9 @@ const { canPrompt } = require('../../../lib/run-gates.js');
 // AdSense site approval states → run status + operator guidance
 const STATES = {
   READY: { status: 'success', label: 'Ready (serving ads)' },
-  GETTING_READY: { status: 'warned', label: 'Getting ready — Google is reviewing the site; rerun once approved' },
-  REQUIRES_REVIEW: { status: 'warned', label: 'Requires review — request one in the AdSense console' },
-  NEEDS_ATTENTION: { status: 'warned', label: 'Needs attention — resolve the issues in the AdSense console' },
+  GETTING_READY: { status: 'warned', label: 'Getting ready: Google is reviewing the site; rerun once approved' },
+  REQUIRES_REVIEW: { status: 'warned', label: 'Requires review: request one in the AdSense console' },
+  NEEDS_ATTENTION: { status: 'warned', label: 'Needs attention: resolve the issues in the AdSense console' },
 };
 
 module.exports = async function ensureSites(context) {
@@ -60,7 +60,7 @@ module.exports = async function ensureSites(context) {
 
   console.log(`      ${chalk.dim('→')} Add the site at: ${chalk.cyan(sitesUrl)}`);
   console.log(`      ${chalk.dim('→')} (rerun converges once it appears)`);
-  return { status: 'warned', reason: 'site not added yet — add it in the AdSense console', output: { sites: { domain, state: null, addUrl: sitesUrl } } };
+  return { status: 'warned', reason: 'site not added yet: add it in the AdSense console', output: { sites: { domain, state: null, addUrl: sitesUrl } } };
 };
 
 /**

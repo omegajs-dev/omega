@@ -93,7 +93,7 @@ module.exports.run = createServiceRunner({
         skip: true,
         reason: providerFilter === 'coinbase'
           // Asked for above and that is all there is: crypto reconciles nothing
-          ? 'coinbase has nothing to reconcile — Coinbase Commerce has no product catalog and no webhook API; its key is the whole surface'
+          ? 'coinbase has nothing to reconcile: Coinbase Commerce has no product catalog and no webhook API; its key is the whole surface'
           : providerFilter
             ? `provider "${providerFilter}" not configured`
             : 'no payment provider configured (STRIPE_SECRET_KEY, paypal.clientId + PAYPAL_CLIENT_SECRET, or chargebee.site + CHARGEBEE_API_KEY)',

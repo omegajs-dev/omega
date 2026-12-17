@@ -58,7 +58,7 @@ module.exports.run = createServiceRunner({
     const { env = process.env } = context.options || {};
     const configuredSecret = env.RECAPTCHA_SECRET_KEY || null;
     if (configuredSecret && !configuredSiteKey) {
-      console.log(`      ${chalk.yellow('⚠')} RECAPTCHA_SECRET_KEY is set but captcha.providers.recaptcha.siteKey is missing from config — the client sends an empty token and every protected POST 403s. Paste the site key into config/omega.json5: ${recaptchaConsoleUrl(context.brandConfig, configuredSiteKey)}`);
+      console.log(`      ${chalk.yellow('⚠')} RECAPTCHA_SECRET_KEY is set but captcha.providers.recaptcha.siteKey is missing from config: the client sends an empty token and every protected POST 403s. Paste the site key into config/omega.json5: ${recaptchaConsoleUrl(context.brandConfig, configuredSiteKey)}`);
     }
 
     // De-ITW: the ask points at the GCP reCAPTCHA console (the brand's OWN

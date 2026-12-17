@@ -26,6 +26,7 @@ const assert = require('node:assert/strict');
 const { describe, test, after, applyEnv, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 const { connectionsLane, laneRequest } = require('../../../lib/_connections-lane.js');
 const { aroundReads, meetAtReads } = require('../../../lib/_firestore-faults.js');
+const { stamp } = require('../../../lib/_webhook-harness.js');
 
 const PROVIDER_ID = 'lease-fixture-783';
 const PROVIDER_ENV_KEY = 'LEASE_FIXTURE_783';
@@ -97,12 +98,9 @@ function storedRecord(extra) {
 
 /** A lease note as another instance would have left it, `ageSeconds` ago. */
 function heldLease(ageSeconds, instance) {
-  const timestampUNIX = Math.floor(Date.now() / 1000) - ageSeconds;
-
   return {
     instance: instance || 'other-instance-783',
-    timestamp: new Date(timestampUNIX * 1000).toISOString(),
-    timestampUNIX,
+    ...stamp(Math.floor(Date.now() / 1000) - ageSeconds),
   };
 }
 
@@ -189,7 +187,7 @@ describe('Connections refresh: the cross-instance lease', () => {
   });
 
   test('a-record-with-no-lease-is-won-and-the-note-is-written', async () => {
-    const own = await lane({ user: storedRecord({ updated: { timestamp: 'then', timestampUNIX: 1700000000 } }) });
+    const own = await lane({ user: storedRecord({ updated: stamp(1700000000) }) });
     const lease = await acquireRefreshLease(leaseOn(own));
 
     assert.strictEqual(lease.won, true, 'nobody holds the record, so this caller refreshes');
@@ -231,7 +229,7 @@ describe('Connections refresh: the cross-instance lease', () => {
 
   test('a-fresh-lease-is-lost-and-nothing-is-written', async () => {
     const held = heldLease(5);
-    const own = await lane({ user: storedRecord({ refreshing: held, updated: { timestamp: 'then', timestampUNIX: 1700000000 } }) });
+    const own = await lane({ user: storedRecord({ refreshing: held, updated: stamp(1700000000) }) });
     const lease = await acquireRefreshLease(leaseOn(own));
 
     assert.strictEqual(lease.won, false, 'another instance is spending the refresh token right now');
@@ -358,8 +356,8 @@ describe('Connections refresh: the cross-instance lease', () => {
     // The winner is another INSTANCE: it holds the lease, and its write
     // lands under this caller while it waits (it moves the stamp, and the
     // note stays: a loser settles on either).
-    const own = await lane({ user: storedRecord({ refreshing: held, updated: { timestamp: 'then', timestampUNIX: since } }) });
-    const won = { token: { access_token: 'refreshed-elsewhere-783', refresh_token: 'rotated-783' }, updated: { timestamp: 'now', timestampUNIX: since + 30 } };
+    const own = await lane({ user: storedRecord({ refreshing: held, updated: stamp(since) }) });
+    const won = { token: { access_token: 'refreshed-elsewhere-783', refresh_token: 'rotated-783' }, updated: stamp(since + 30) };
 
     writeUnderTheLoser(own.admin, won);
 
@@ -386,7 +384,7 @@ describe('Connections refresh: the cross-instance lease', () => {
 
     const since = Math.floor(Date.now() / 1000) - 60;
 
-    const updated = { timestamp: 'then', timestampUNIX: since };
+    const updated = stamp(since);
     const own = await lane({ user: storedRecord({ refreshing: heldLease(1), updated }) });
 
     // The winner's failure path: the note goes, the stamp does not move
@@ -450,7 +448,7 @@ describe('Connections refresh: the cross-instance lease', () => {
 
     const held = heldLease(1);
 
-    const own = await lane({ user: storedRecord({ refreshing: held, updated: { timestamp: 'then', timestampUNIX: 1700000000 } }) });
+    const own = await lane({ user: storedRecord({ refreshing: held, updated: stamp(1700000000) }) });
     let reads = 0;
 
     aroundReads(own.admin, { before: async () => { reads += 1; } });

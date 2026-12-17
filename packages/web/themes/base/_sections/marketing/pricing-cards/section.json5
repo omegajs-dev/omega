@@ -8,7 +8,7 @@
     headline_accent: 'string',
     subheadline: 'string',
     plans: 'array', // the composed plan view-models — `resolved.pricing.plans`, never hand-authored numbers
-    annual: 'boolean', // show each plan's floored monthly equivalent instead of its monthly price — `resolved.pricing.billing.annually`
+    annual: 'boolean', // show each plan's annual-side amount (`plan.shown.annually`) instead of its monthly side: `resolved.pricing.billing.annually`
     href: 'string', // where a plan with no url of its own sends you
   },
 
@@ -56,7 +56,12 @@
             tagline: 'best for growing teams',
             popular: true,
             trialDays: 14,
-            prices: { monthly: 19, annually: 190, annuallyPerMonth: 15 },
+            prices: { monthly: 19, annually: 190 },
+            per: 'month',
+            shown: {
+              monthly: { cadence: 'monthly', amount: 19, billed: 19 },
+              annually: { cadence: 'annually', amount: 15, billed: 190 },
+            },
             commonFeatures: [
               { id: 'projects', name: 'Projects', value: 'Unlimited', definition: 'Live projects you can keep at once.' },
               { id: 'seats', name: 'Seats', value: 10 },

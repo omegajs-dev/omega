@@ -31,7 +31,7 @@ module.exports = async function ensureSiteKey(context) {
   if (errorCodes.includes('invalid-input-secret')) {
     console.log(`      ${chalk.red('✗')} RECAPTCHA_SECRET_KEY in the brand .env is not a valid secret key`);
     console.log(`      ${chalk.dim('→')} Key settings: ${chalk.cyan(consoleUrl)}`);
-    throw new Error('RECAPTCHA_SECRET_KEY is invalid (siteverify answered invalid-input-secret) — fix it in the brand .env');
+    throw new Error('RECAPTCHA_SECRET_KEY is invalid (siteverify answered invalid-input-secret): fix it in the brand .env');
   }
 
   // The bare domain only — the brand contract dropped the www twin, so
@@ -74,6 +74,6 @@ module.exports = async function ensureSiteKey(context) {
     }
   }
 
-  console.log(`      ${chalk.dim(`→ The key's domain list has no read API — ensure ${domains.join(' + ')} is listed: ${consoleUrl}`)}`);
+  console.log(`      ${chalk.dim(`→ The key's domain list has no read API; ensure ${domains.join(' + ')} is listed: ${consoleUrl}`)}`);
   return { output };
 };

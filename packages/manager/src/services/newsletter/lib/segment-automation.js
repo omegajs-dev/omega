@@ -109,7 +109,7 @@ async function automateCreateSegment(client, segment) {
   log(`Define conditions: ${JSON.stringify(defineResult.value)}`);
 
   if (defineResult.value?.disabled) {
-    throw new Error('"Define conditions" button is disabled — name input may not have registered');
+    throw new Error('"Define conditions" button is disabled: name input may not have registered');
   }
   if (!defineResult.value?.clicked) {
     throw new Error(`Could not find "Define conditions" button. Available: ${JSON.stringify(defineResult.value?.buttons)}`);

@@ -33,7 +33,7 @@ module.exports = async function ensureFunctions(context) {
     console.log(`      ${chalk.green('✓')} Cloud Functions ready`);
   } else {
     console.log(`      ${chalk.yellow('⚠')} Some Cloud Functions APIs not enabled`);
-    console.log(`      ${chalk.dim('→')} The services operation enables them — rerun`);
+    console.log(`      ${chalk.dim('→')} The services operation enables them; rerun`);
   }
 
   return {

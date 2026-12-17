@@ -34,7 +34,7 @@ module.exports = async function ensureSegments(context) {
 
   const publicationId = serviceData.publicationId;
   if (!publicationId) {
-    console.log(chalk.dim('      ⊘ No publication yet — nothing to verify segments on'));
+    console.log(chalk.dim('      ⊘ No publication yet: nothing to verify segments on'));
     return {};
   }
 
@@ -45,7 +45,7 @@ module.exports = async function ensureSegments(context) {
     return { output: { segments: { total: BEEHIIV_SEGMENTS.length, missing: [] } } };
   }
 
-  console.log(`      ${chalk.yellow('⚠')} ${missing.length} segment(s) missing — Beehiiv has no segment-create API:`);
+  console.log(`      ${chalk.yellow('⚠')} ${missing.length} segment(s) missing; Beehiiv has no segment-create API:`);
   for (const segment of missing) {
     const joiner = segment.logic === 'or' ? ' OR ' : ' AND ';
     const criteria = segment.conditions.map((c) => formatCondition(c)).join(joiner);

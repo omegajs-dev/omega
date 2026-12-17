@@ -30,7 +30,7 @@ module.exports = async ({ brandRoot, targets = [], options = {} }) => {
   try {
     pkg = JSON.parse(raw);
   } catch (e) {
-    console.log(`      ${chalk.yellow('⚠')} Root package.json doesn't parse (${e.message}) — fix it by hand`);
+    console.log(`      ${chalk.yellow('⚠')} Root package.json doesn't parse (${e.message}): fix it by hand`);
     return { status: 'warned', reason: "root package.json doesn't parse", output: { scripts: 'unparseable' } };
   }
 
@@ -57,7 +57,7 @@ module.exports = async ({ brandRoot, targets = [], options = {} }) => {
     try {
       targetPkg = JSON.parse(targetRaw);
     } catch (e) {
-      console.log(`      ${chalk.yellow('⚠')} ${entry.dir}/package.json doesn't parse (${e.message}) — fix it by hand`);
+      console.log(`      ${chalk.yellow('⚠')} ${entry.dir}/package.json doesn't parse (${e.message}): fix it by hand`);
       warnings.push(`${entry.dir}/package.json doesn't parse`);
       continue;
     }

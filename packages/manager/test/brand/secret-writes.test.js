@@ -9,7 +9,7 @@ const path = require('node:path');
 const { writeEnvValue } = require('../../src/lib/env-secret.js');
 const { envLine } = require('@omega.js/config');
 const dotenv = require('dotenv');
-const { redactWebhookUrl, buildWebhookUrl } = require('../../src/services/payment/lib/payment-utils.js');
+const { redactWebhookUrl, resolveWebhookUrl } = require('../../src/services/payment/lib/payment-utils.js');
 const { GoogleOAuth2Client } = require('../../src/lib/google-auth.js');
 
 describe('security-fixes', () => {
@@ -82,7 +82,7 @@ describe('security-fixes', () => {
 
   test('redactWebhookUrl masks the key param and keeps the rest', () => {
     const brandConfig = { brand: { url: 'https://example.com' } };
-    const url = buildWebhookUrl(brandConfig, 'stripe', undefined, { env: { OMEGA_WEBHOOK_KEY: 'super-secret-key' } });
+    const { url } = resolveWebhookUrl({ brandConfig, options: { env: { OMEGA_WEBHOOK_KEY: 'super-secret-key' } } }, 'stripe');
     const redacted = redactWebhookUrl(url);
 
     assert.ok(url.includes('key=super-secret-key'));

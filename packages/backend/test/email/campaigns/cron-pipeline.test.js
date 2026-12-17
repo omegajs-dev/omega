@@ -13,12 +13,9 @@ const {
 const { PROCESSING_LEASE_SECONDS } = require('../../../dist/omega/events/cron/helpers/marketing-campaigns.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, steps, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
+const { stamp } = require('../../lib/_webhook-harness.js');
 
 const WEEK = 7 * 86400;
-
-function stamp(now) {
-  return { timestamp: new Date(now * 1000).toISOString(), timestampUNIX: now };
-}
 
 function emailSettings(name) {
   return {

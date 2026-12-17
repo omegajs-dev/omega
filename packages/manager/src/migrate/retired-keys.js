@@ -1,9 +1,10 @@
 /**
  * The retired config keys: the `omega migrate` rule set, and the only code that
  * knows an old config name. RETIRED_KEYS are NAMES walked at every depth;
- * RETIRED_PATHS are exact paths from the root, a target NAME read as its TYPE.
+ * RETIRED_PATHS are exact paths from the root, a target NAME read as its TYPE,
+ * and a shared row also fires inside each framework target entry.
  */
-const { TARGET_TYPES, keyPath, itemPath, pathSteps } = require('@omega.js/config');
+const { TARGETS, TARGET_TYPES, keyPath, itemPath, pathSteps } = require('@omega.js/config');
 const { excludeToInclude } = require('@omega.js/devkit/translation-include');
 
 /**
@@ -232,14 +233,6 @@ const RETIRED_PATHS = {
     replacement: 'brand.description (and the page\'s own frontmatter `meta.description`)',
     why: 'a description never exists in two places: page frontmatter `meta:` is the only per-page meta, and the site-wide default is the brand block the head falls back to',
   },
-  'targets.web.meta.title': {
-    replacement: 'brand.name (and the page\'s own frontmatter `meta.title`)',
-    why: 'a title never exists in two places: @omega.js/web reads no site-wide title; a per-page title belongs in that page\'s own frontmatter',
-  },
-  'targets.web.meta.description': {
-    replacement: 'brand.description (and the page\'s own frontmatter `meta.description`)',
-    why: 'a description never exists in two places: @omega.js/web reads no site-wide description; a per-page description belongs in that page\'s own frontmatter',
-  },
 
   'seo.index': {
     replacement: 'targets.web.meta.index',
@@ -374,26 +367,13 @@ const RETIRED_PATHS = {
     replacement: 'platforms.windows (with its formats inside: platforms.windows.formats.nsis)',
     why: "ONE platform vocabulary, the client's: run `npx omega manage --migration=platform-names --execute` at the brand root to rewrite it (it also renames config/icons/macos/ to config/icons/mac/). Run the migration BEFORE `npx omega migrate --execute`, which deletes a retired key rather than moving it",
   },
-  'targets.desktop.platforms.win': {
-    replacement: 'targets.desktop.platforms.windows (with its formats inside: platforms.windows.formats.nsis)',
-    why: "ONE platform vocabulary, the client's: run `npx omega manage --migration=platform-names --execute` at the brand root to rewrite it (it also renames config/icons/macos/ to config/icons/mac/). Run the migration BEFORE `npx omega migrate --execute`, which deletes a retired key rather than moving it",
-  },
   'platforms.linux.snap': {
     replacement: 'platforms.linux.formats.snap (presence IS the switch, so the `enabled` flag is gone)',
-    why: 'what a target ships is one declaration now: every platform and format defaults ON and `platforms.linux.formats.snap: false` is the only way to drop the snap. Its settings (channels, confinement, grade, autoStart) move inside the format. `npx omega manage --migration=platform-names --execute` performs the move',
-  },
-  'targets.desktop.platforms.linux.snap': {
-    replacement: 'targets.desktop.platforms.linux.formats.snap (presence IS the switch, so the `enabled` flag is gone)',
     why: 'what a target ships is one declaration now: every platform and format defaults ON and `platforms.linux.formats.snap: false` is the only way to drop the snap. Its settings (channels, confinement, grade, autoStart) move inside the format. `npx omega manage --migration=platform-names --execute` performs the move',
   },
 
   'translation.exclude': {
     replacement: 'translation.include',
-    why: "the route list says what to TRANSLATE now: globs with `!` negation, read in .gitignore order, defaulting to ['**', '!blog/**'], so `exclude: ['docs']` becomes `include: ['**', '!docs']`, and a page overrides it for itself with `translation.include: true`/`false` in its own frontmatter. `npx omega migrate --execute` at the brand root performs the move",
-    convert: excludeToInclude,
-  },
-  'targets.web.translation.exclude': {
-    replacement: 'targets.web.translation.include',
     why: "the route list says what to TRANSLATE now: globs with `!` negation, read in .gitignore order, defaulting to ['**', '!blog/**'], so `exclude: ['docs']` becomes `include: ['**', '!docs']`, and a page overrides it for itself with `translation.include: true`/`false` in its own frontmatter. `npx omega migrate --execute` at the brand root performs the move",
     convert: excludeToInclude,
   },
@@ -444,6 +424,59 @@ function shapePath(path, types) {
 }
 
 /**
+ * The FRAMEWORK target entry a path sits inside, as `targets.<name>`. A custom
+ * or untyped entry is the brand's own, as the strict-schema pass reads it.
+ * @param {string} path
+ * @param {object} types - target name → type
+ * @returns {string|null} The entry, or null outside a framework target entry.
+ */
+function entryOf(path, types) {
+  const steps = pathSteps(path);
+
+  if (steps[0] !== 'targets' || steps.length < 3 || !TARGETS.includes(types[steps[1]])) {
+    return null;
+  }
+
+  return keyPath('targets', steps[1]);
+}
+
+/**
+ * The shape of a path inside a FRAMEWORK target entry read as the shared level
+ * it overrides (`targets.<name>.` taken off), so a shared row fires there too.
+ * @param {string} path
+ * @param {object} types - target name → type
+ * @returns {string|null} The shared shape, or null outside a framework target entry.
+ */
+function sharedShape(path, types) {
+  if (entryOf(path, types) === null) {
+    return null;
+  }
+
+  return pathSteps(path).slice(2).filter((step) => typeof step !== 'number').join('.');
+}
+
+// A replacement's key path: its first word, standing alone or before a parenthesis
+const KEY_PATH = /^[\w$<>[\].-]+(?= \(|$)/;
+
+/**
+ * A replacement as a target entry reads it: a key path not under `targets`
+ * moves under the entry, and anything else (prose, a path from the root) is
+ * printed as written.
+ * @param {string} replacement - The row's replacement, written from the shared level.
+ * @param {string} entry - The entry the finding sits in, `targets.<name>`.
+ * @returns {string}
+ */
+function entryReplacement(replacement, entry) {
+  const [word] = replacement.match(KEY_PATH) || [];
+
+  if (!word || word === 'targets' || word.startsWith('targets.')) {
+    return replacement;
+  }
+
+  return `${entry}.${replacement}`;
+}
+
+/**
  * Every declared target's name → type, read off the config being walked.
  * @param {object} object - Parsed config (or any sub-tree of one).
  * @returns {object} name → type; {} when there is no targets map.
@@ -475,15 +508,23 @@ function walk(node, path, found, types) {
 
   Object.keys(node).forEach((key) => {
     const childPath = keyPath(path, key);
+    const entry = entryOf(childPath, types);
+
+    // A finding inside a framework target entry names its replacement there
+    const inEntry = (row) => (entry === null ? row : { ...row, replacement: entryReplacement(row.replacement, entry) });
 
     if (RETIRED_KEYS[key]) {
-      found.push({ path: childPath, key, ...RETIRED_KEYS[key] });
+      found.push({ path: childPath, key, ...inEntry(RETIRED_KEYS[key]) });
     }
 
-    const shape = shapePath(childPath, types);
+    // An exact `targets.<type>` row wins over the shared row the same key
+    // matches, and its replacement is written from the root on purpose
+    const exact = RETIRED_PATHS[shapePath(childPath, types)];
+    const shared = sharedShape(childPath, types);
+    const row = exact || (shared !== null && RETIRED_PATHS[shared] && inEntry(RETIRED_PATHS[shared]));
 
-    if (RETIRED_PATHS[shape]) {
-      found.push({ path: childPath, key, ...RETIRED_PATHS[shape] });
+    if (row) {
+      found.push({ path: childPath, key, ...row });
     }
 
     walk(node[key], childPath, found, types);

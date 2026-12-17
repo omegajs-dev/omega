@@ -113,7 +113,7 @@ function importP12Files({ certificatesDir, keychainPassword = null, certificateP
   }
 
   if (failed.length > 0) {
-    console.log(`      ${chalk.yellow('⚠')} ${failed.length} cert(s) failed keychain import — import manually:`);
+    console.log(`      ${chalk.yellow('⚠')} ${failed.length} cert(s) failed keychain import; import manually:`);
     for (const { path, type, message } of failed) {
       console.log(`      ${chalk.gray('→')} ${chalk.cyan(type)}: ${chalk.gray(message.split('\n')[0])}`);
       console.log(`        ${chalk.gray(`double-click ${path} (password: ${certificatePassword ? 'the CSC_KEY_PASSWORD env value' : 'empty'})`)}`);

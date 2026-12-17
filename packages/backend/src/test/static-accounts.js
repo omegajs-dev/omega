@@ -4,7 +4,8 @@
  * personas at the end. account-table.js seeds them before the journey accounts.
  */
 
-const { getCycleExpires, getTrialExpires, getPastExpires, getStamp, getDaysAgo } = require('./persona-dates.js');
+const { getCycleExpires, getTrialExpires, getPastExpires, getDaysAgo } = require('./persona-dates.js');
+const { stamp } = require('../omega/libraries/stamp.js');
 const { getTestPayment } = require('./persona-subscription.js');
 const { USAGE_SPREAD } = require('./persona-usage.js');
 const { LANE_ACCOUNTS } = require('./lane-accounts.js');
@@ -69,7 +70,7 @@ const STATIC_ACCOUNTS = {
     palette: 'Trialing',
     properties: {
       roles: {},
-      subscription: { product: { id: 'premium' }, status: 'active', expires: getTrialExpires(), cancellation: { pending: false }, trial: { claimed: true, expires: getTrialExpires(), outcome: null }, payment: getTestPayment('premium-trialing', { startDate: getStamp() }) },
+      subscription: { product: { id: 'premium' }, status: 'active', expires: getTrialExpires(), cancellation: { pending: false }, trial: { claimed: true, expires: getTrialExpires(), outcome: null }, payment: getTestPayment('premium-trialing', { startDate: stamp() }) },
     },
   },
   // A former subscriber: bought two years ago, the term ran out a year ago. The

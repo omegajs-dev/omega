@@ -9,8 +9,7 @@
  * The real trigger runs on the emulator (_webhook-harness.js), with only Chargebee's
  * credentials + HTTP call stubbed.
  */
-const { runTrigger } = require('../../../../lib/_webhook-harness.js');
-const Chargebee = require('../../../../../dist/omega/libraries/payment/providers/chargebee.js');
+const { runTrigger, withChargebeeRequest, requestReturning } = require('../../../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -27,38 +26,6 @@ const EVENT_ID = '_test-hosted-page-evt';
 
 const HOSTED_PAGES = '/hosted_pages?limit=25&sort_by[desc]=created_at';
 
-/** Run fn with Chargebee's credentials + HTTP call replaced by stand-ins */
-async function withChargebeeAnswering(request, fn) {
-  const realInit = Chargebee.init;
-  const realRequest = Chargebee.request;
-
-  Chargebee.init = () => ({ apiKey: '_test', site: '_test', baseUrl: 'https://_test.chargebee.com/api/v2' });
-  Chargebee.request = request;
-
-  try {
-    return await fn();
-  } finally {
-    Chargebee.init = realInit;
-    Chargebee.request = realRequest;
-  }
-}
-
-/** A stand-in that records every endpoint asked for and answers from `responses` */
-function requestReturning(responses, calls) {
-  return async (endpoint) => {
-    calls.push(endpoint);
-
-    const response = responses[endpoint];
-
-    if (!response) {
-      const error = new Error(`Chargebee API 404: no stand-in response for ${endpoint}`);
-      error.statusCode = 404;
-      throw error;
-    }
-
-    return JSON.parse(JSON.stringify(response));
-  };
-}
 
 /** The hosted-page checkout's subscription: active, and carrying no meta_data at all */
 function subscriptionRecord() {
@@ -102,7 +69,7 @@ function runHostedPageEvent({ payloadUid, payloadOrderId, inWindow = true, calls
     [`/customers/undefined`]: {},
   };
 
-  return withChargebeeAnswering(requestReturning(responses, calls), () => runTrigger({
+  return withChargebeeRequest(requestReturning(responses, calls, { provider: 'chargebee' }), () => runTrigger({
     uid: payloadUid,
     orderId: payloadOrderId,
     resourceId: SUBSCRIPTION_ID,
@@ -124,7 +91,7 @@ describe('A payload uid is checked against the hosted page before it is allowed 
     const calls = [];
     const { store } = await runHostedPageEvent({ payloadUid: FORGED_UID, payloadOrderId: FORGED_ORDER_ID, calls });
 
-    assert.ok(calls.includes(HOSTED_PAGES), 'the second source is consulted exactly when the claim needs checking');
+    assert.ok(calls.some(({ endpoint }) => endpoint === HOSTED_PAGES), 'the second source is consulted exactly when the claim needs checking');
     assert.ok(!store.get(`users/${FORGED_UID}`), 'the uid the caller chose never receives a subscription it did not buy');
     assert.ok(!store.get(`users/${OWNER_UID}`), 'and the refusal acts on nobody, not even the real owner');
     assert.ok(!store.get(`payments-orders/${FORGED_ORDER_ID}`), 'no order behind it either');

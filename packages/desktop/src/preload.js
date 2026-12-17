@@ -4,7 +4,9 @@
 
 const LoggerLite = require('./lib/logger-lite.js');
 const { ENVIRONMENT_VAR } = require('@omega.js/config/environment');
+const { whenParsed } = require('@omega.js/client/modules/dom.js');
 const environment = require('./lib/_environment-mixin.js');
+const { titleBarFrom } = require('./lib/_title-bar.js');
 
 /**
  * The preload runtime: exposes `window.desktop` to the page. This module
@@ -24,8 +26,8 @@ class Omega {
   }
 
   /**
-   * Expose `window.desktop`, wire the activity pings and the theme applier,
-   * and settle `ready`. Async even though there's nothing to await: the API
+   * Expose `window.desktop`, wire the activity pings, the theme applier and
+   * the title bar stamp, and settle `ready`. Async even though there's nothing to await: the API
    * stays uniform with main + renderer, so `omega.initialize().then(...)`
    * reads the same in every entry.
    * @returns {Promise<Omega>} the instance.
@@ -150,46 +152,46 @@ class Omega {
     // Auto-updater activity tracking: user input pings main (once per 5s at most), so a
     // downloaded update installs only when the user is idle. The listeners attach in the
     // `capture` phase on `window`, so renderer code can't suppress them by stopPropagation.
-    try {
-      let lastPing = 0;
-      const ACTIVITY_DEBOUNCE_MS = 5000;
-      const ping = () => {
-        const now = Date.now();
-        if (now - lastPing < ACTIVITY_DEBOUNCE_MS) return;
-        lastPing = now;
-        try { ipcRenderer.send('desktop:auto-updater:activity'); } catch (e) { /* ignore */ }
-      };
-      const events = ['mousedown', 'keydown', 'wheel', 'touchstart', 'focus'];
-      for (const ev of events) {
-        // `passive: true` so we never accidentally block scrolling; `capture: true` so we
-        // see the event before any renderer-side handler can stopPropagation it.
-        window.addEventListener(ev, ping, { passive: true, capture: true });
-      }
-    } catch (e) { /* DOM not available (test mode), skip */ }
+    // A preload with no bridge returned above, so `window` and `document` are always here.
+    let lastPing = 0;
+    const ACTIVITY_DEBOUNCE_MS = 5000;
+    const ping = () => {
+      const now = Date.now();
+      if (now - lastPing < ACTIVITY_DEBOUNCE_MS) return;
+      lastPing = now;
+      ipcRenderer.send('desktop:auto-updater:activity');
+    };
+    const events = ['mousedown', 'keydown', 'wheel', 'touchstart', 'focus'];
+    for (const ev of events) {
+      // `passive: true` so we never accidentally block scrolling; `capture: true` so we
+      // see the event before any renderer-side handler can stopPropagation it.
+      window.addEventListener(ev, ping, { passive: true, capture: true });
+    }
 
     // Theme applier: keeps `<html data-bs-theme>` on the RESOLVED appearance, live and with
     // no IPC (main flips nativeTheme.themeSource, matchMedia fires here). Only a page that
     // already carries the attribute is managed: an external site in a consumer's web view
     // gets this same preload and must never be touched.
-    try {
-      const media = window.matchMedia('(prefers-color-scheme: dark)');
-      const apply = () => {
-        const root = document.documentElement;
-        if (!root || !root.hasAttribute('data-bs-theme')) {
-          return;
-        }
-        root.setAttribute('data-bs-theme', media.matches ? 'dark' : 'light');
-      };
-
-      // The stamped attribute only exists once the HTML has parsed: apply at
-      // DOMContentLoaded (or immediately when the document is already past it).
-      if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', apply, { once: true });
-      } else {
-        apply();
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => {
+      const root = document.documentElement;
+      if (!root || !root.hasAttribute('data-bs-theme')) {
+        return;
       }
-      media.addEventListener('change', apply);
-    } catch (e) { /* DOM not available (test mode), skip */ }
+      root.setAttribute('data-bs-theme', media.matches ? 'dark' : 'light');
+    };
+
+    // The stamped attribute only exists once the HTML has parsed.
+    whenParsed(apply);
+    media.addEventListener('change', apply);
+
+    // Title bar mode: `<html data-title-bar>` from the switch the window manager hands its
+    // windows, so a native window's page hides the omega strip. A page with no switch
+    // (a consumer's own WebContentsView, a raw BrowserWindow) is left alone.
+    const titleBar = titleBarFrom(process.argv);
+    if (titleBar) {
+      whenParsed(() => document.documentElement.setAttribute('data-title-bar', titleBar));
+    }
 
     this.logger.log('@omega.js/desktop (preload) initialized.');
   }

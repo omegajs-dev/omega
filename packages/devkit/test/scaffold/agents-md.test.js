@@ -14,7 +14,6 @@ const agentsMd = require('../../src/agents-md.js');
 const { DEFAULT_MARKER, CUSTOM_MARKER, sectionMarkers } = require('../../src/merge-line-files.js');
 
 const { IMPORT_LINE, GUIDE_SUBPATH, RETIRED_SUBPATH, ensureAgentsMd, removeRetiredLink, resolveImportLine, retireAgentsMd, scaffoldAgentsMd } = agentsMd;
-const EM_DASH = String.fromCharCode(0x2014);
 const MD = sectionMarkers('AGENTS.md');
 
 // The one project-root shape: the import under Default, the notes under Custom.
@@ -101,7 +100,6 @@ describe('agents-md', () => {
     assert.strictEqual(ensureAgentsMd(dir), 'created');
 
     assert.strictEqual(read(dir, 'AGENTS.md'), shaped());
-    assert.ok(!read(dir, 'AGENTS.md').includes(EM_DASH), 'no em dash in the written AGENTS.md');
 
     assert.strictEqual(ensureAgentsMd(dir), 'present');
   });
@@ -294,7 +292,6 @@ describe('agents-md', () => {
     scaffoldAgentsMd({ outputDir: dir, standalone: false, result, logger });
     assert.match(read(dir, 'AGENTS.md'), /VPN/);
     assert.ok(lines.warn.some((m) => m.includes('consumer content')), 'a move-it-to-the-brand-root warning prints');
-    assert.ok(!lines.warn.join('\n').includes(EM_DASH), 'no em dash in the messages');
   });
 
   // ─── No CLAUDE.md: Claude Code reads AGENTS.md itself ────────────────────────

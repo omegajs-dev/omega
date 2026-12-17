@@ -10,7 +10,7 @@ const {
   describe, test, before, ownEnv, writeTree, fileBlock, VERB_TIMEOUT, VERB_CASE_TIMEOUT,
 } = require('@omega.js/extension/test');
 const { bootFacts } = require('../../../../dist/test/runners/boot-app.js');
-const { OFFLINE_ARGS, chromeArgs } = require('../../../../dist/test/runners/helpers.js');
+const { OFFLINE_ARGS } = require('../../../../dist/vendor/devkit/test/offline-args.js');
 const { extensionTarget, runVerb } = require('../../../lib/_extension-target.js');
 
 const JSON5_MANIFEST = `{
@@ -21,8 +21,9 @@ const JSON5_MANIFEST = `{
 `;
 const STRICT_MANIFEST = JSON.stringify({ manifest_version: 3, name: 'Staged', version: '1.0.0' }, null, 2);
 
-// Each case sees only the boot dirs it staged, never a run's own.
-const NO_BOOT = ownEnv(['OMEGA_TEST_BOOT_PROJECT', 'OMEGA_TEST_BOOT_DIR']);
+// Each case sees only the boot dirs it staged, never a run's own, and a normal
+// run's mode whatever the shell's is.
+const NO_BOOT = ownEnv(['OMEGA_TEST_BOOT_PROJECT', 'OMEGA_TEST_BOOT_DIR', 'TEST_EXTENDED_MODE']);
 
 const VIEW_SUITE = `const { inApp } = require('@omega.js/extension/test');
 
@@ -83,16 +84,6 @@ describe('the built extension a run finds', () => {
     assert.ok(args[0].startsWith('--host-resolver-rules='), args[0]);
     assert.deepStrictEqual(args, OFFLINE_ARGS);
     assert.deepStrictEqual(bootFacts(dir, { env: { ...NO_BOOT, TEST_EXTENDED_MODE: 'true' } }).boot.args, []);
-  });
-});
-
-describe('the switches every Chrome of a run launches with', () => {
-  test('a normal run refuses every host but this machine, and an extended run refuses none', () => {
-    const args = chromeArgs(ownEnv(['TEST_EXTENDED_MODE']));
-
-    assert.deepStrictEqual(args, ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost']);
-    assert.deepStrictEqual(args, OFFLINE_ARGS);
-    assert.deepStrictEqual(chromeArgs(ownEnv({ TEST_EXTENDED_MODE: 'true' })), []);
   });
 });
 

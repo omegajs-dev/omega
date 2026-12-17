@@ -6,37 +6,29 @@
 import omega from '@omega.js/web/runtime';
 import startPage from '../../../core/js/pages/payment/checkout/index.js';
 import { install, told } from './pixels.js';
-import { answerAccount, answerDocs, hearPaints } from './recorders.js';
+import { answerAccount, hearPaints } from './recorders.js';
 
 // Each bindings update the checkout published, in order.
 const paints = [];
 
-// The abandoned carts Firestore holds, by path, when the case stands them in.
-const carts = {};
-
 /**
  * Boot the client and start the page on it, as a page load does.
  * @param {object} config - the client's
- * @param {object} [storedCarts] - The carts Firestore holds, by path; left out, the cart goes to the client's own Firestore
+ * @param {{email: string, password: string}} [buyer] - An account on the client's Auth, signed in before the page starts
  * @returns {Promise<void>} resolves once the page module says it is initialized
  */
-export async function boot(config, storedCarts) {
+export async function boot(config, buyer) {
   // This buyer has no account document written yet
   answerAccount(async () => ({}));
   omega.storage.set('trackingConsent', { analytics: true, marketing: true, region: 'opt-out', version: 1 });
   install();
   await omega.initialize(config);
 
-  if (storedCarts) answerDocs('payments-carts/', Object.assign(carts, storedCarts));
+  if (buyer) await omega.auth.signInWithEmailAndPassword(buyer.email, buyer.password);
 
   hearPaints(['checkout', 'order'], (data) => paints.push(data));
 
   await startPage();
-}
-
-/** The abandoned carts Firestore holds now, by path. */
-export function storedCarts() {
-  return carts;
 }
 
 /** The page right now: what it painted, its form, its error panel and the funnel events GA4 was told. */

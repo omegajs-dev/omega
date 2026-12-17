@@ -15,7 +15,7 @@ const { diffRecords } = require('../lib/dns-records-helpers.js');
 const { SendGridAPI } = require('../../campaigns/lib/sendgrid-api.js');
 const { canPrompt, dryRunPlan } = require('../../../lib/run-gates.js');
 
-const LINK_BRANDING_PENDING_REASON = 'SendGrid has not validated the branded link — the emailurl CNAME stays unproxied';
+const LINK_BRANDING_PENDING_REASON = 'SendGrid has not validated the branded link: the emailurl CNAME stays unproxied';
 
 module.exports = async function ensureDnsRecords(context) {
   const { cloudflareApi: api, brandRoot, brandConfig, domain, isSubdomainProject, options = {} } = context;
@@ -151,7 +151,7 @@ async function resolveDomainAuth({ domain, isSubdomainProject }, api) {
   if (isSubdomainProject) return null;
 
   if (!api) {
-    console.log(`      ${chalk.yellow('⚠')} SendGrid records skipped — no ${chalk.cyan('SENDGRID_API_KEY')} to read the domain authentication with`);
+    console.log(`      ${chalk.yellow('⚠')} SendGrid records skipped: no ${chalk.cyan('SENDGRID_API_KEY')} to read the domain authentication with`);
     return null;
   }
 
@@ -159,20 +159,20 @@ async function resolveDomainAuth({ domain, isSubdomainProject }, api) {
   try {
     domains = await api.getAuthenticatedDomains();
   } catch (error) {
-    console.log(`      ${chalk.yellow('⚠')} SendGrid records skipped — could not read the domain authentication${chalk.dim(`: ${error.message}`)}`);
+    console.log(`      ${chalk.yellow('⚠')} SendGrid records skipped: could not read the domain authentication${chalk.dim(`: ${error.message}`)}`);
     return null;
   }
 
   const auth = (domains || []).find((entry) => (entry.domain || '').toLowerCase() === domain.toLowerCase());
   if (!auth) {
-    console.log(`      ${chalk.yellow('⚠')} SendGrid records skipped — no authenticated domain for ${chalk.cyan(domain)} in SendGrid (the campaigns service creates it)`);
+    console.log(`      ${chalk.yellow('⚠')} SendGrid records skipped: no authenticated domain for ${chalk.cyan(domain)} in SendGrid (the campaigns service creates it)`);
     return null;
   }
 
   const host = auth.dns?.mail_cname?.data;
   const parsed = /^u([^.]+)\.([^.]+)\.sendgrid\.net$/i.exec(host || '');
   if (!parsed) {
-    console.log(`      ${chalk.yellow('⚠')} SendGrid records skipped — domain-auth host ${chalk.cyan(host || '(none)')} is not ${chalk.dim('u<id>.<whitelabel>.sendgrid.net')}`);
+    console.log(`      ${chalk.yellow('⚠')} SendGrid records skipped: domain-auth host ${chalk.cyan(host || '(none)')} is not ${chalk.dim('u<id>.<whitelabel>.sendgrid.net')}`);
     return null;
   }
 
@@ -209,7 +209,7 @@ async function resolveLinkBranding(context, api, sendgrid) {
   // IN THIS SAME WALK, so a wait would never end. The record still lands grey,
   // the state SendGrid validates against.
   if (branding === null) {
-    console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(`CNAME ${host}`)} stays unproxied — SendGrid has no link branding for that host yet. The campaigns service creates and validates it later in this run (when campaigns is enabled for this brand), then flips ${chalk.cyan(`CNAME ${host}`)} to proxied.`);
+    console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(`CNAME ${host}`)} stays unproxied: SendGrid has no link branding for that host yet. The campaigns service creates and validates it later in this run (when campaigns is enabled for this brand), then flips ${chalk.cyan(`CNAME ${host}`)} to proxied.`);
     return { valid: false, pending: false };
   }
 
@@ -230,7 +230,7 @@ async function resolveLinkBranding(context, api, sendgrid) {
   }
 
   if (!valid) {
-    console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(`CNAME ${host}`)} stays unproxied — SendGrid has not validated the branded link. Rerun ${chalk.cyan('omega manage')} once it has, and the record flips to proxied so emailed links land on HTTPS.`);
+    console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(`CNAME ${host}`)} stays unproxied: SendGrid has not validated the branded link. Rerun ${chalk.cyan('omega manage')} once it has, and the record flips to proxied so emailed links land on HTTPS.`);
   }
 
   return { valid, pending: !valid };

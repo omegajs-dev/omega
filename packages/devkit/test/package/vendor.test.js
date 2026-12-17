@@ -324,7 +324,7 @@ describe('vendor', () => {
       files: {
         'dist/untouched.js': `module.exports = 42;`,
         'test/build/x.test.js': `module.exports = require('../../dist/vendor/devkit/test/with-env.js');`,
-        'test/a/b/y.test.js': `module.exports = require('../../../dist/vendor/devkit/test/dashed-files');`,
+        'test/a/b/y.test.js': `module.exports = require('../../../dist/vendor/devkit/test/replace-env');`,
       },
     });
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));

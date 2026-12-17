@@ -25,7 +25,7 @@ module.exports = async (options = {}) => {
 
   const brandRoot = resolveBrandRoot(process.cwd());
   if (!brandRoot) {
-    console.error(chalk.red('✗ Not inside a brand monorepo (no config/omega.json5 up the tree) — run `omega migrate` at the brand root.'));
+    console.error(chalk.red('✗ Not inside a brand monorepo (no config/omega.json5 up the tree): run `omega migrate` at the brand root.'));
     return 1;
   }
 

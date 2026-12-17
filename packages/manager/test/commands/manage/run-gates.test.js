@@ -3,6 +3,7 @@
 // pass-through), needsInteractiveSkip (the warned step-aside).
 
 const assert = require('node:assert/strict');
+const { stripVTControlCharacters } = require('node:util');
 const { describe, test, ownEnv, captureConsole } = require('@omega.js/devkit/test');
 const { withStreams } = require('@omega.js/devkit/test/prompt-streams');
 const { canPrompt, dryRunPlan, needsInteractiveSkip } = require('../../../src/lib/run-gates.js');
@@ -31,10 +32,10 @@ describe('run-gates', () => {
     const planned = { output: { list: { planned: 'create' } } };
     const lines = captureConsole(t);
     assert.strictEqual(dryRunPlan('create list "News"', planned), planned);
-    assert.match(lines.splice(0).join('\n'), /⊘ Dry run \S would create list "News"/);
+    assert.ok(stripVTControlCharacters(lines.splice(0).join('\n')).includes('⊘ Dry run: would create list "News"'));
 
     assert.strictEqual(dryRunPlan('enable email routing'), undefined);
-    assert.match(lines.splice(0).join('\n'), /⊘ Dry run \S would enable email routing/);
+    assert.ok(stripVTControlCharacters(lines.splice(0).join('\n')).includes('⊘ Dry run: would enable email routing'));
   });
 
   test('needsInteractiveSkip: warned return with the needsInteractive marker under the operation key', () => {

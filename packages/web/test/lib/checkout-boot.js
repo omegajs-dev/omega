@@ -3,7 +3,8 @@
  * `bootCheckout` starts the whole page (core/js/pages/payment/checkout/index.js)
  * on the markup the base theme ships, for a buyer whose session the browser kept,
  * and `checkoutModules` loads the page's own modules alone. The payment routes,
- * Google's auth servers and the pixels are stood in for: each is a cloud.
+ * Google's auth servers and the pixels are stood in for: each is a cloud. Given a
+ * suite's Firebase emulators, the buyer signs in on them and the cart is theirs.
  */
 const assert = require('node:assert/strict');
 const path = require('node:path');
@@ -58,20 +59,52 @@ function checkoutMarkup() {
 }
 
 /**
+ * Where the page's Firebase is: Google's, the buyer a session the browser kept, or a suite's
+ * own emulators, the buyer signed in on their Auth and the page in `testing` on their ports.
+ * A hosting port beside them takes the page's API calls to the case's routes by path.
+ * @param {object} [firebase] - The suite's handle, from devkit's `startFirebase`
+ * @returns {Promise<object>} `routes`, `config`, `keep(call)` and `settle()`
+ */
+async function sessionOf(firebase) {
+  if (!firebase) {
+    const kept = keptSession({ uid: 'u1', email: 'buyer@brand.test' });
+
+    return {
+      routes: {
+        ...kept.routes,
+        // Never answered: a refused read or write is sent again and again
+        [CART_READ]: () => new Promise(() => {}),
+        [CART_WRITE]: () => new Promise(() => {}),
+        [CHANNEL_CHECK]: { abort: true },
+      },
+      config: { environment: 'production', cloud: CLOUD },
+      keep: kept.keep,
+      settle: kept.settle,
+    };
+  }
+
+  return {
+    routes: firebase.routes,
+    config: firebase.config,
+    keep: async () => {},
+    settle: () => {},
+  };
+}
+
+/**
  * Boot the REAL checkout page with the trial-eligibility request held OPEN, so the
  * paint ORDER can be seen. The session settles once the page has initialized without it.
  * @param {object} t - the case
  * @param {object} [options] - `search`, `product` (what the catalog sells), `providers` and `capabilities` (the
- *   brand's payment config), `siteKey` (its reCAPTCHA), `routes`, `holdAuth` (leave the session unsettled) and
- *   `carts` (the abandoned carts Firestore holds, by path, stood in for; left out, the cart write goes to the cloud)
+ *   brand's payment config), `siteKey` (its reCAPTCHA), `routes`, `holdAuth` (leave the session unsettled),
+ *   `firebase` (the suite's emulators, from devkit's `startFirebase`) and `buyer` (an account on them, signed in)
  * @returns {Promise<object>} what `casePage` hands back, with `look()` (the page now), `until(check)` (a look
- *   that passes it), `answerEligibility(eligible)`, `carts()` (the stood-in carts now) and `pay()`, which answers
- *   the intent payload sent
+ *   that passes it), `answerEligibility(eligible)` and `pay()`, which answers the intent payload sent
  */
 async function bootCheckout(t, {
-  search = '?product=premium', product = SUBSCRIPTION, providers = { stripe: { publishableKey: 'pk_test_123' } }, capabilities, siteKey, routes = {}, holdAuth = false, carts = null,
+  search = '?product=premium', product = SUBSCRIPTION, providers = { stripe: { publishableKey: 'pk_test_123' } }, capabilities, siteKey, routes = {}, holdAuth = false, firebase = null, buyer = null,
 } = {}) {
-  const buyer = keptSession({ uid: 'u1', email: 'buyer@brand.test' });
+  const session = await sessionOf(firebase);
   let answer;
   const eligibility = new Promise((resolve) => { answer = resolve; });
 
@@ -79,15 +112,11 @@ async function bootCheckout(t, {
     url: `${CHECKOUT_URL}${search}`,
     html: await checkoutMarkup(),
     routes: {
-      ...buyer.routes,
+      ...session.routes,
       [ELIGIBILITY]: async () => ({ json: { eligible: await eligibility } }),
       [INTENT]: { json: { url: PROVIDER_CHECKOUT } },
       'GET /omega/health': { json: {} },
       [`GET ${PROVIDER_CHECKOUT}`]: { abort: true },
-      // Never answered: a refused read or write is sent again and again
-      [CART_READ]: () => new Promise(() => {}),
-      [CART_WRITE]: () => new Promise(() => {}),
-      [CHANNEL_CHECK]: { abort: true },
       // The wallets' marks
       'https://www.paypalobjects.com/webstatic/mktg/Logo/pp-logo-200px.png': { abort: true },
       'https://www.gstatic.com/instantbuy/svg/dark_gpay.svg': { abort: true },
@@ -96,18 +125,17 @@ async function bootCheckout(t, {
   });
   const { load, call, page, requests } = checkout;
 
-  await buyer.keep(call);
+  await session.keep(call);
   await load({ checkout: path.join(__dirname, 'page', 'checkout.js') });
 
   // The page module must resolve on its own paint, never on the server's answer or
   // the session's: with both held, a page that waited for one would never get past here.
-  await call(({ checkout: { boot } }, config, stored) => boot(config, stored), {
+  await call(({ checkout: { boot } }, config, signedIn) => boot(config, signedIn), {
     ...PAGE_CONFIG,
     ...bakedConfig({ providers, products: [product] }, capabilities),
-    environment: 'production',
-    cloud: CLOUD,
+    ...session.config,
     ...(siteKey ? { captcha: { providers: { recaptcha: { siteKey } } } } : {}),
-  }, carts);
+  }, buyer && { email: buyer.email, password: buyer.password });
 
   const look = () => call(({ checkout: { look: now } }) => now());
   const until = (check) => t.waitFor(async () => {
@@ -117,7 +145,7 @@ async function bootCheckout(t, {
   }, { timeout: SPAWN_TIMEOUT });
 
   if (!holdAuth) {
-    buyer.settle();
+    session.settle();
     await call(({ omega }) => omega.auth.settled);
     // The one question a page that sells a trial asks by itself once the buyer is in
     if (product.trial && !(await look()).error) {
@@ -133,7 +161,6 @@ async function bootCheckout(t, {
       answer(eligible);
       return until(({ paints }) => assert.ok(paints.some((paint) => paint.order), 'the money line is painted'));
     },
-    carts: () => call(({ checkout: { storedCarts } }) => storedCarts()),
     // The pay click ends in a navigation to the provider, so the page stays put only here.
     pay: async () => {
       await until(({ armed }) => assert.ok(armed, 'the pay buttons are armed'));

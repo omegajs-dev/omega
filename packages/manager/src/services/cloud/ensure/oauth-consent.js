@@ -21,7 +21,7 @@ const { confirmSetup, readTriState } = require('../../../lib/config-flow.js');
 const AUDIENCE_PATH = 'cloud.consentAudience';
 
 // The step-aside reason the run summary's warned breakdown reads
-const INTERNAL_REASON = 'consent audience is Internal — Google sign-in fails outside the org';
+const INTERNAL_REASON = 'consent audience is Internal: Google sign-in fails outside the org';
 
 // The console flip is a handful of clicks — poll faster than the 10s default
 const AUDIENCE_POLL_MS = 5000;
@@ -68,7 +68,7 @@ async function ensureExternalAudience(context, brand) {
   // Recorded opt-out: the brand said Internal is fine, so never ask,
   // never warn again, just say why nothing happened
   if (readTriState(brandConfig, AUDIENCE_PATH).optedOut) {
-    console.log(`      ${chalk.dim(`⊘ Consent audience: Internal — ${AUDIENCE_PATH}: false (delete the line in omega.json5 to be asked again)`)}`);
+    console.log(`      ${chalk.dim(`⊘ Consent audience: Internal (${AUDIENCE_PATH}: false; delete the line in omega.json5 to be asked again)`)}`);
     return { audience: 'Internal' };
   }
 
@@ -83,7 +83,7 @@ async function ensureExternalAudience(context, brand) {
     const action = await confirmSetup(context, {
       label: 'Consent audience (External)',
       instructions: [
-        `${chalk.cyan(projectId)}'s consent screen is Internal — every Gmail account gets Error 403: org_internal`,
+        `${chalk.cyan(projectId)}'s consent screen is Internal: every Gmail account gets Error 403: org_internal`,
         'Google has no API for the flip: the console switch is the only path there is',
       ],
       disablePath: AUDIENCE_PATH,
@@ -115,7 +115,7 @@ async function ensureExternalAudience(context, brand) {
     }
   }
 
-  console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(projectId)}'s consent audience is Internal — Google sign-in fails outside the org`);
+  console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(projectId)}'s consent audience is Internal: Google sign-in fails outside the org`);
   console.log(`      ${chalk.dim('→')} Switch it to External: ${chalk.cyan(url)}`);
   return { audience: 'Internal', status: 'warned', reason: INTERNAL_REASON };
 }
@@ -169,9 +169,9 @@ module.exports = async function ensureOAuthConsent(context) {
     || await api.getAuthenticatedEmail();
 
   if (!supportEmail) {
-    console.log(`      ${chalk.yellow('⚠')} No usable support email — Google only accepts one the authorizing user OWNS`);
+    console.log(`      ${chalk.yellow('⚠')} No usable support email: Google only accepts one the authorizing user OWNS`);
     console.log(`      ${chalk.dim('→')} Re-auth to grant the email scope (delete .omega/auth/google-tokens.json and rerun), or set cloud.supportEmail to a Google Group you own`);
-    return { status: 'warned', reason: 'no ownable support email — re-auth for the email scope or set cloud.supportEmail', output: { oauthConsent: { note: 'no ownable supportEmail available' } } };
+    return { status: 'warned', reason: 'no ownable support email: re-auth for the email scope or set cloud.supportEmail', output: { oauthConsent: { note: 'no ownable supportEmail available' } } };
   }
 
   console.log('      Creating OAuth consent screen...');
@@ -218,9 +218,9 @@ module.exports = async function ensureOAuthConsent(context) {
     // answers 400 "Project must belong to an organization". A known cause
     // gets named, never the generic could-not-create line
     if (error.message?.includes('must belong to an organization')) {
-      console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(projectId)} belongs to no organization — Google only creates a consent screen in an org-owned project`);
+      console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(projectId)} belongs to no organization: Google only creates a consent screen in an org-owned project`);
       console.log(`      ${chalk.dim('→')} Create it by hand: ${chalk.cyan(`https://console.cloud.google.com/apis/credentials/consent?project=${projectId}`)}`);
-      return { status: 'warned', reason: 'the project belongs to no organization — create the consent screen in the console', output: { oauthConsent: { note: 'org-less project — brand creation is org-only' } } };
+      return { status: 'warned', reason: 'the project belongs to no organization: create the consent screen in the console', output: { oauthConsent: { note: 'org-less project: brand creation is org-only' } } };
     }
 
     console.log(`      ${chalk.yellow('⚠')} Could not create OAuth consent screen${chalk.dim(`: ${error.message}`)}`);

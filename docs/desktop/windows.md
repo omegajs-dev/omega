@@ -67,7 +67,7 @@ Per-window keys:
 | `backgroundColor` | `#ffffff` | `#ffffff` | Background color before the page loads. |
 | `persistBounds` | `true` | `true` | Remember position+size across launches (see below). |
 | `skipTaskbar` | `false` | `false` | Suppress taskbar/dock entry for THIS window. |
-| `titleBar` | `'inset'` | `'inset'` | `'inset'` (mac/win native overlay) or `'native'` (full system frame). |
+| `titleBar` | `'inset'` | `'inset'` | `'inset'` (mac/win native overlay, the omega strip drawn) or `'native'` (full system frame, no omega strip). Any other word fails the window's creation by name. |
 | `titleBarOverlay` | platform default | platform default | Override Windows overlay color/symbolColor/height. |
 | `trafficLightPosition` | OS inset default | OS inset default | macOS only: `{ x, y }` custom position for the traffic lights (e.g. to center them inside a floating chrome panel). Only applies in `'inset'` mode. |
 
@@ -92,7 +92,9 @@ The page template (`<em>/src/config/page-template.html`, framework-internal, not
   - **windows** → `padding-right: 140px` (clear the native overlay)
   - **linux** → `display: none` (native frame draws title bar)
 
-Override per-window via `config.windows.<name>.titleBar = 'native'` to opt out and get a full system frame on every platform.
+- The page reads its window's mode off `html[data-title-bar]` (`inset` or `native`): the window manager hands the page an `--omega-title-bar=<mode>` switch (`src/lib/_title-bar.js`, the one home of the mode words), and the preload stamps the attribute at `DOMContentLoaded`. A page with no switch (a consumer's own `WebContentsView`, a raw `BrowserWindow`) gets none.
+
+Override per-window via `config.windows.<name>.titleBar = 'native'` to opt out and get a full system frame on every platform: the window's page draws no omega strip (`html[data-title-bar="native"] .omega-titlebar` is `display: none`). Any other word is refused before the window exists: `windows.<name>.titleBar is "<word>": it is 'inset' or 'native'`.
 
 ## Hide-on-close (Discord-style)
 

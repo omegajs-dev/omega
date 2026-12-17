@@ -78,7 +78,7 @@ module.exports.run = createServiceRunner({
       });
 
       if (!created) {
-        return { skip: true, reason: 'dry run — form creation planned (from forms.providers.slapform.templateFormId)' };
+        return { skip: true, reason: 'dry run: form creation planned (from forms.providers.slapform.templateFormId)' };
       }
 
       landValue(context, 'forms.providers.slapform.formId', created.id);
@@ -99,14 +99,14 @@ module.exports.run = createServiceRunner({
       });
     }
     if (!formId) {
-      return { skip: true, reason: 'no forms.providers.slapform.formId configured — set forms.providers.slapform.templateFormId + the operator SA to mint one automatically, create one at https://slapform.com (paste back interactively), or set it in omega.json5' };
+      return { skip: true, reason: 'no forms.providers.slapform.formId configured: set forms.providers.slapform.templateFormId + the operator SA to mint one automatically, create one at https://slapform.com (paste back interactively), or set it in omega.json5' };
     }
 
     if (!db) {
       if (env.SLAPFORM_API_KEY) {
         return {
           skip: true,
-          reason: 'SLAPFORM_API_KEY recognized, but product-API management is not wired yet — use the operator SA (SLAPFORM_SERVICE_ACCOUNT) or the dashboard',
+          reason: 'SLAPFORM_API_KEY recognized, but product-API management is not wired yet: use the operator SA (SLAPFORM_SERVICE_ACCOUNT) or the dashboard',
         };
       }
 

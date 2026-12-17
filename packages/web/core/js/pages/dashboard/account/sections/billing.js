@@ -6,6 +6,7 @@
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
 import omega from '@omega.js/web/runtime';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
+import { productPrice } from '__main_assets__/js/libs/payment-config.js';
 import initializeTooltips from '__main_assets__/js/libs/initialize-tooltips.js';
 import { event } from '__main_assets__/js/libs/analytics.js';
 import { FREQUENCIES, getAvailableFrequencies } from '../../../payment/checkout/modules/state.js';
@@ -580,7 +581,7 @@ function pickRadio($container, matches) {
 // itself — it carries no prices, so it is on sale at no cadence.
 function switchableProducts() {
   return (paymentConfig?.products || [])
-    .filter(product => (product.type || 'subscription') === 'subscription' && product.id !== 'basic');
+    .filter(product => product.type === 'subscription' && product.id !== 'basic');
 }
 
 // Every cadence the brand actually sells a switchable plan at, shortest first.
@@ -649,12 +650,14 @@ function annualSavingsPercent() {
   let best = 0;
 
   for (const product of switchableProducts()) {
-    const monthly = resolvePlanPrice(product, 'monthly');
-    const annually = resolvePlanPrice(product, 'annually');
+    const sold = getAvailableFrequencies(product);
 
-    if (monthly <= 0 || annually <= 0) {
+    if (!sold.includes('monthly') || !sold.includes('annually')) {
       continue;
     }
+
+    const monthly = productPrice(product, 'monthly');
+    const annually = productPrice(product, 'annually');
 
     const percent = Math.round((1 - (annually / (monthly * 12))) * 100);
     if (percent > best) {
@@ -708,7 +711,7 @@ function populatePlanOptions($container) {
         <label class="omega-plan-card__head" for="${id}">
           <span class="omega-plan-card__name">${omega.utilities.escapeHTML(product.name || product.id)}</span>
           ${current ? '<span class="omega-chip omega-plan-card__badge">Current plan</span>' : ''}
-          <span class="omega-plan-card__price">${omega.utilities.escapeHTML(formatCurrency(resolvePlanPrice(product, frequency), currency))}<span class="omega-plan-card__per"> / ${FREQUENCY_LABELS[frequency] || frequency}</span></span>
+          <span class="omega-plan-card__price">${omega.utilities.escapeHTML(formatCurrency(productPrice(product, frequency), currency))}<span class="omega-plan-card__per"> / ${FREQUENCY_LABELS[frequency] || frequency}</span></span>
         </label>
         ${features}
       </div>
@@ -846,7 +849,7 @@ async function changePlan($confirmBtn, $modal) {
       currentSub.payment = {
         ...currentSub.payment,
         frequency: selection.frequency,
-        price: resolvePlanPrice(product, selection.frequency),
+        price: productPrice(product, selection.frequency),
       };
 
       updateUI(currentAccount);
@@ -1438,17 +1441,6 @@ function getDisplayName(subscription) {
   const productId = subscription.product?.id || 'basic';
   const product = paymentConfig?.products?.find(p => p.id === productId);
   return product?.name || 'Free';
-}
-
-// A plan's price at one frequency (a price entry is either `{ amount: N }` or
-// a plain `N`, the same two shapes checkout resolves)
-function resolvePlanPrice(product, frequency) {
-  const entry = product.prices?.[frequency];
-  if (entry == null) {
-    return 0;
-  }
-
-  return typeof entry === 'object' ? (entry.amount || 0) : Number(entry) || 0;
 }
 
 // How one details slot is drawn: a known value at full ink, an unknown one in

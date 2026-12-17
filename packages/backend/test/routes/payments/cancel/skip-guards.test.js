@@ -11,6 +11,7 @@
  * means the request got past it (the persona's provider is unknown on purpose).
  */
 const { buildUser, callHandler } = require('../../../lib/_route-harness.js');
+const { stamp } = require('../../../lib/_webhook-harness.js');
 const { productionEnv } = require('../../../lib/_signal-env.js');
 const { omegaOn } = require('../../../lib/_staged-omega.js');
 
@@ -34,7 +35,7 @@ function youngSubscriber(omega, { uid, admin }) {
         // Deliberately unknown: getting PAST the age guard must not reach a real provider
         provider: 'unknown-provider',
         resourceId: 'sub_test_skip_guards',
-        startDate: { timestamp: new Date(nowUNIX * 1000).toISOString(), timestampUNIX: nowUNIX },
+        startDate: stamp(nowUNIX),
       },
     },
   });

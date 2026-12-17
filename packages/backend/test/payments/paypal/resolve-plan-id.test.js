@@ -13,7 +13,7 @@
 const PayPal = require('../../../dist/omega/libraries/payment/providers/paypal.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
-const { withPayPalRequest } = require('../../lib/_webhook-harness.js');
+const { withPayPalRequest, requestReturning, paypalPlanList } = require('../../lib/_webhook-harness.js');
 
 const PRODUCT = { id: 'premium', name: 'Premium', type: 'subscription', trial: { days: 7 }, prices: { monthly: 20 }, paypal: { productId: 'PROD-TEST' } };
 
@@ -35,7 +35,9 @@ const BOTH_TWINS = [plan('P-TRIAL', 7), plan('P-NO-TRIAL', 0)];
 
 /** Resolve against a fixed plan list */
 function resolveAgainst(plans, trial) {
-  return withPayPalRequest(async () => ({ plans: JSON.parse(JSON.stringify(plans)) }), () => PayPal.resolvePlanId(PRODUCT, 'monthly', trial));
+  const request = requestReturning({ [paypalPlanList(PRODUCT.paypal.productId)]: { plans: plans } }, []);
+
+  return withPayPalRequest(request, () => PayPal.resolvePlanId(PRODUCT, 'monthly', trial));
 }
 
 describe('PayPal resolvePlanId(): the twin a checkout lands on', () => {

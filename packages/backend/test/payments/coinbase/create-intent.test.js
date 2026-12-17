@@ -13,6 +13,7 @@ const Coinbase = require('../../../dist/omega/libraries/payment/providers/coinba
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
+const { withCoinbaseRequest, requestReturning } = require('../../lib/_webhook-harness.js');
 
 const UID = '_test-coinbase-buyer';
 const ORDER_ID = '_test-order-coinbase-1';
@@ -36,30 +37,8 @@ const CHARGE_RESPONSE = {
 
 const { ctx } = ownContext(ownOmega());
 
-/** Run fn with the library's HTTP call replaced by a stand-in, restored afterwards */
-async function withCoinbaseRequest(request, fn) {
-  const realRequest = Coinbase.request;
-
-  Coinbase.request = request;
-
-  try {
-    return await fn();
-  } finally {
-    Coinbase.request = realRequest;
-  }
-}
-
-/** A stand-in that records every call and answers with `response` */
-function requestReturning(response, calls) {
-  return async (endpoint, options) => {
-    calls.push({ endpoint, options });
-
-    return JSON.parse(JSON.stringify(response));
-  };
-}
-
 function createIntent(options, calls, response = CHARGE_RESPONSE) {
-  return withCoinbaseRequest(requestReturning(response, calls), () => {
+  return withCoinbaseRequest(requestReturning({ '/charges': response }, calls, { provider: 'coinbase' }), () => {
     return intentProvider.createIntent({
       uid: UID,
       orderId: ORDER_ID,

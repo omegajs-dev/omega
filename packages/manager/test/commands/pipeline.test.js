@@ -38,7 +38,7 @@ describe('pipeline', () => {
     const record = greenRecord([{ service: 'campaigns', status: 'error', output: null, error: 'SendGrid API error (429): Too Many Requests' }]);
     const verdict = evaluatePipeline(record);
     assert.strictEqual(verdict.pass, false);
-    assert.match(verdict.failures[0], /campaigns: error — SendGrid API error \(429\)/);
+    assert.match(verdict.failures[0], /campaigns: error \(SendGrid API error \(429\)/);
   });
 
   test('pipeline: core service skipped = seed missing = fail; non-core skip is listed, not failed', () => {
@@ -48,9 +48,9 @@ describe('pipeline', () => {
 
     const verdict = evaluatePipeline(record);
     assert.strictEqual(verdict.pass, false);
-    assert.match(verdict.failures[0], /edge: CORE service skipped — missing CLOUDFLARE_TOKEN/);
+    assert.match(verdict.failures[0], /edge: CORE service skipped: missing CLOUDFLARE_TOKEN/);
     assert.strictEqual(verdict.skips.length, 1);
-    assert.match(verdict.skips[0], /advertising — no advertising\.providers\.adsense\.client/);
+    assert.match(verdict.skips[0], /advertising: no advertising\.providers\.adsense\.client/);
   });
 
   test('pipeline: full run missing a core service fails; --service scoping waives presence', () => {
@@ -98,7 +98,7 @@ describe('pipeline', () => {
 
     const verdict = evaluatePipeline(record);
     assert.strictEqual(verdict.pass, true, 'gated publish skip never fails the run');
-    assert.match(verdict.skips[0], /deploy:desktop — publish leg gated/);
+    assert.match(verdict.skips[0], /deploy:desktop: publish leg gated/);
   });
 
   test('pipeline: deploy legs ride the same rules — an error leg fails, a green leg passes as non-core', () => {
@@ -108,7 +108,7 @@ describe('pipeline', () => {
     const bad = greenRecord([{ service: 'deploy:backend', status: 'error', output: null, error: 'exit 1' }]);
     const verdict = evaluatePipeline(bad);
     assert.strictEqual(verdict.pass, false);
-    assert.match(verdict.failures[0], /deploy:backend: error — exit 1/);
+    assert.match(verdict.failures[0], /deploy:backend: error \(exit 1\)/);
   });
 
   // Every target's bare `omega deploy` is a CI dispatch. The pipeline is the
@@ -168,7 +168,7 @@ describe('pipeline', () => {
 
     const verdict = evaluatePipeline(record);
     assert.strictEqual(verdict.pass, false, 'a failed check fails the pipeline like a failed deploy leg');
-    assert.ok(verdict.failures.some((failure) => /verify:site: error — .*500/.test(failure)));
+    assert.ok(verdict.failures.some((failure) => /verify:site: error \(.*500/.test(failure)), verdict.failures.join('\n'));
   });
 
   test('pipeline: a demo-only brand records verify:* as tolerated gated skips', async () => {

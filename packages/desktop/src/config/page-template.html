@@ -18,8 +18,8 @@
   <body>
     <!-- The draggable titlebar beside the inset native window controls: padded to clear the
          mac traffic lights and the Windows overlay buttons, hidden on Linux (the native frame
-         draws one), keyed on the `html[data-platform]` @omega.js/client sets during init.
-         The per-platform spacing: docs/desktop/windows.md. -->
+         draws one) and in a 'native' window (the preload's `html[data-title-bar="native"]`).
+         Keyed on `html[data-platform]` from @omega.js/client: docs/desktop/windows.md. -->
     <div class="omega-titlebar">
       <div class="omega-titlebar__drag" aria-hidden="true"></div>
       <div class="omega-titlebar__title">{{ page.title }}</div>

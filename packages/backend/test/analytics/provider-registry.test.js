@@ -16,6 +16,7 @@ const { ANALYTICS_PROVIDERS, analyticsProvider } = require('../../dist/vendor/co
 const assert = require('node:assert/strict');
 const { describe, test, applyEnv } = require('@omega.js/backend/test');
 const { ownOmega, ownContext } = require('../lib/_own-omega.js');
+const { stamp } = require('../lib/_webhook-harness.js');
 
 // A configured brand: without a token a sender answers before the walk reaches its body.
 applyEnv({ META_ACCESS_TOKEN: '_test-meta-token', TIKTOK_ACCESS_TOKEN: '_test-tiktok-token' });
@@ -29,7 +30,7 @@ const FULL_USER_DOC = {
   auth: { uid: UID, email: 'Ada.Lovelace@Example.COM' },
   personal: {
     name: { first: 'Ada', last: 'Lovelace' },
-    birthday: { timestamp: '1985-02-16T00:00:00.000Z', timestampUNIX: 477273600 },
+    birthday: stamp(477360000),
     gender: 'female',
     location: { country: 'US', region: 'California', city: 'San Diego', postalCode: '94035' },
     telephone: { countryCode: 1, national: 5550102030 },

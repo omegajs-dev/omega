@@ -29,7 +29,7 @@ const FEATURE_CATALOG = {
 const PAYMENT_CONFIG = {
   currency: 'USD',
   products: [
-    { id: 'basic', name: 'Basic', type: 'subscription', prices: {}, features: { saves: 100 } },
+    { id: 'basic', name: 'Basic', type: 'subscription', features: { saves: 100 } },
     {
       id: 'premium',
       name: 'Premium',
@@ -211,7 +211,7 @@ describe('billing-usage-bars', () => {
   test('a plan that meters nothing says so', async () => {
     const [shown] = await usageCards(
       [{ subscription: { product: { id: 'basic' }, status: 'active' }, usage: {} }],
-      { currency: 'USD', products: [{ id: 'basic', name: 'Basic', type: 'subscription', prices: {}, features: { support: true } }] },
+      { currency: 'USD', products: [{ id: 'basic', name: 'Basic', type: 'subscription', features: { support: true } }] },
     );
 
     assert.strictEqual(shown.text, 'Usage tracking not available for this plan.');

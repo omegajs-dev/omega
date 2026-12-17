@@ -20,7 +20,7 @@ const {
   LANGUAGE_NAMES,
 } = require('@omega.js/devkit/translate');
 const { collectTextNodes } = require('./collect-text-nodes.js');
-const { defaultExcludedRoutes } = require('./default-routes.js');
+const { defaultExcludedRoutes, isRedirectPage } = require('./default-routes.js');
 const { routeIncluded, includePatterns, readTranslateStamp } = require('./route-include.js');
 const { packagedLanguages, loadPackaged, resolvePackaged, pageNamespace } = require('./packaged-defaults.js');
 const { updateSitemap } = require('./sitemap.js');
@@ -50,15 +50,16 @@ function routeOf(relPath) {
  * The routes the FRAMEWORK never sends to a provider, whatever a brand says:
  * its own default pages (derived from the defaults tree, each guarding
  * its subtree, since nothing under /app or /payment is marketing copy), the
- * socials redirects, the system folders, and every KNOWN language code as a
- * folder (not just the configured ones) so copies from a previous run are
- * never re-collected as source pages.
+ * socials redirects, every built page on the redirect layout, the system
+ * folders, and every KNOWN language code as a folder (not just the configured
+ * ones) so copies from a previous run are never re-collected as source pages.
  * @param {object} config - resolved config (socials)
+ * @param {Set<string>} [redirectRoutes] - the built redirect pages readPageStamps recognised
  * @returns {Function} (route: string) → boolean
  */
-function buildFrameworkExclusionTest(config) {
+function buildFrameworkExclusionTest(config, redirectRoutes = new Set()) {
   const frameworkRoutes = [...defaultExcludedRoutes()];
-  const files = new Set([...frameworkRoutes, ...Object.keys(config.socials || {})]);
+  const files = new Set([...frameworkRoutes, ...redirectRoutes, ...Object.keys(config.socials || {})]);
   const folders = [...SYSTEM_EXCLUDED_FOLDERS, ...frameworkRoutes, ...Object.keys(LANGUAGE_NAMES)];
 
   return (route) => {
@@ -93,35 +94,39 @@ function buildIncludeTest(config, stamps) {
  * get copies, from the translations packaged with @omega.js/web (the
  * default-page pass below).
  * @param {object} config - resolved config (translation.include, socials)
- * @param {Map<string, boolean>} stamps - route → the page's own answer
+ * @param {{stamps: Map<string, boolean>, redirects: Set<string>}} pages - what readPageStamps read
  * @returns {Function} (route: string) → boolean
  */
-function buildExclusionTest(config, stamps = new Map()) {
-  const frameworkExcluded = buildFrameworkExclusionTest(config);
+function buildExclusionTest(config, { stamps, redirects }) {
+  const frameworkExcluded = buildFrameworkExclusionTest(config, redirects);
   const included = buildIncludeTest(config, stamps);
 
   return (route) => frameworkExcluded(route) || !included(route);
 }
 
 /**
- * Every page that stamped its own `translation.include` on `<html>`, by route.
+ * Every page that stamped its own `translation.include` on `<html>`, by route,
+ * and every page rendered on the redirect layout (isRedirectPage).
  * The pass runs post-build over dist/ and `omega translate` runs with
  * no build at all, so the built page IS where a page's frontmatter answer is
  * readable, the same seam the base path uses. One read of the site's own
  * HTML, before any provider call.
  * @param {string} outDir - the build output dir
  * @param {string[]} files - built pages, relative to outDir
- * @returns {Map<string, boolean>} route → the page's own answer
+ * @returns {{stamps: Map<string, boolean>, redirects: Set<string>}} route → the page's own answer, and the redirect routes
  */
 function readPageStamps(outDir, files) {
   const stamps = new Map();
+  const redirects = new Set();
 
   for (const relPath of files) {
-    const stamp = readTranslateStamp(jetpack.read(path.join(outDir, relPath)));
+    const html = jetpack.read(path.join(outDir, relPath));
+    const stamp = readTranslateStamp(html);
     if (stamp !== null) stamps.set(routeOf(relPath), stamp);
+    if (isRedirectPage(cheerio.load(html))) redirects.add(routeOf(relPath));
   }
 
-  return stamps;
+  return { stamps, redirects };
 }
 
 /**
@@ -281,14 +286,16 @@ function renderCopy(options) {
   $('html').attr('dir', isRTL(textLang) ? 'rtl' : 'ltr');
   $('meta[property="og:locale"]').attr('content', ogLocale(textLang));
 
-  // An untranslated copy duplicates the source page: its canonical and og:url
-  // stay the source's, and it says noindex, since the sitemap leaves it out and
-  // out of the sitemap means noindex. Only a translated copy is its own page.
+  // An untranslated copy is out of the sitemap: noindex, no canonical, the source's
+  // og:url. A translated copy is canonical to itself, but a redirect page's canonical
+  // names its destination, so its copy keeps it. Only packaged stubs reach here
+  // as redirects, always translated: brand redirect pages are never copied.
   if (textLang === lang) {
-    $('link[rel="canonical"]').attr('href', pageUrl);
+    if (!isRedirectPage($)) $('link[rel="canonical"]').attr('href', pageUrl);
     $('meta[property="og:url"]').attr('content', pageUrl);
   } else if ($('meta[name="robots"]').length) {
     $('meta[name="robots"]').attr('content', 'noindex');
+    $('link[rel="canonical"]').remove();
   } else {
     throw new Error(`[@omega.js/web:translate] /${route} has no <meta name="robots">: core/head.html writes one on every page`);
   }
@@ -428,8 +435,7 @@ async function translateSite(options) {
   // The per-page overrides, read off the BRAND's own pages: a framework
   // default page is never in anyone's hands, so its HTML is not read for one.
   const frameworkExcluded = buildFrameworkExclusionTest(config);
-  const stamps = readPageStamps(outDir, allHtml.filter((relPath) => !frameworkExcluded(routeOf(relPath))));
-  const isExcluded = buildExclusionTest(config, stamps);
+  const isExcluded = buildExclusionTest(config, readPageStamps(outDir, allHtml.filter((relPath) => !frameworkExcluded(routeOf(relPath)))));
 
   const onlyFilter = (relPath) => relPath === options.only || routeOf(relPath) === options.only.replace(/^\/+|\/+$/g, '');
   const allFiles = allHtml.filter((relPath) => !isExcluded(routeOf(relPath)));

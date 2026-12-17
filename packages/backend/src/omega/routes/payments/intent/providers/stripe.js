@@ -23,7 +23,7 @@ module.exports = {
     const env = instanceEnv(ctx.omega);
     const stripe = StripeLib.init({ env });
 
-    const productType = product.type || 'subscription';
+    const productType = product.type;
 
     // Resolve the Stripe price ID at runtime (fetches active prices from Stripe product)
     const priceId = await StripeLib.resolvePriceId(product, productType, frequency, { env });

@@ -114,7 +114,7 @@ function planFixtures(products, currency) {
       continue;
     }
 
-    const type = product.type || 'subscription';
+    const type = product.type;
     const prices = product.prices || {};
 
     if (type === 'subscription') {

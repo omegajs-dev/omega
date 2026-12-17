@@ -11,6 +11,7 @@
  * refusal it cannot name leaves a dialog armed for a retry that never succeeds.
  */
 const { buildUser, recordingResponse } = require('../../../lib/_route-harness.js');
+const { stamp } = require('../../../lib/_webhook-harness.js');
 const winback = require('../../../../dist/omega/libraries/payment/winback.js');
 
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
@@ -43,18 +44,16 @@ function subscriber(omega, { uid, product, provider, resourceId, orderId, pendin
       product: { id: product.id, name: product.name || product.id },
       status: status === undefined ? 'active' : status,
       cancellation: { pending: pending === true },
-      expires: trial
-        ? { timestamp: new Date(nextMonthUNIX * 1000).toISOString(), timestampUNIX: nextMonthUNIX }
-        : { timestamp: new Date(nextMonthUNIX * 1000).toISOString(), timestampUNIX: nextMonthUNIX },
+      expires: stamp(nextMonthUNIX),
       ...(trial
-        ? { trial: { claimed: true, expires: { timestamp: new Date(nextMonthUNIX * 1000).toISOString(), timestampUNIX: nextMonthUNIX } } }
+        ? { trial: { claimed: true, expires: stamp(nextMonthUNIX) } }
         : {}),
       payment: {
         provider: provider === undefined ? 'test' : provider,
         resourceId: resourceId === undefined ? 'sub_test_winback_guard' : resourceId,
         orderId: orderId === undefined ? null : orderId,
         frequency: 'monthly',
-        startDate: { timestamp: new Date(lastYearUNIX * 1000).toISOString(), timestampUNIX: lastYearUNIX },
+        startDate: stamp(lastYearUNIX),
       },
     },
   });
@@ -306,7 +305,7 @@ describe('Payment winback endpoint: the save offer apply path', () => {
       requests: {
         winback: {
           discount: winback.toDiscount(winback.resolveOffer(omega.config)),
-          date: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) },
+          date: stamp(),
         },
       },
     }, { merge: true });

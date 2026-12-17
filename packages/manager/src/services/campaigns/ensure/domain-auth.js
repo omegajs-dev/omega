@@ -42,7 +42,7 @@ module.exports = async function ensureDomainAuth(context) {
     domainAuth = await api.authenticateDomain(domain, SUBDOMAIN);
     console.log(`      ${chalk.green('✓')} Created domain authentication for ${chalk.cyan(domain)}`);
   } else {
-    console.log(`      ${chalk.yellow('↻')} Domain ${chalk.cyan(domain)} exists but is not validated — reconciling DNS`);
+    console.log(`      ${chalk.yellow('↻')} Domain ${chalk.cyan(domain)} exists but is not validated: reconciling DNS`);
   }
 
   const records = DNS_KEYS
@@ -84,10 +84,10 @@ module.exports = async function ensureDomainAuth(context) {
     return { output: { domainAuth: { id: domainAuth.id, valid: true } } };
   }
 
-  console.log(`      ${chalk.yellow('⚠')} Validation pending — DNS is likely still propagating, rerun in a few minutes`);
+  console.log(`      ${chalk.yellow('⚠')} Validation pending: DNS is likely still propagating, rerun in a few minutes`);
   return {
     status: 'warned',
-    reason: 'domain validation pending — DNS is still propagating',
+    reason: 'domain validation pending: DNS is still propagating',
     output: { domainAuth: { id: domainAuth.id, valid: false, ...(synced ? {} : { manualRecords: manualRecordList(records) }) } },
   };
 };

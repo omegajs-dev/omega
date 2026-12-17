@@ -11,6 +11,7 @@
  */
 
 const Logger = require('@omega.js/devkit/logger');
+const { SUBSCRIPTION_CADENCES, MONTHS_PER_CADENCE } = require('@omega.js/config');
 
 const logger = new Logger('pricing');
 
@@ -63,17 +64,51 @@ function composeFeatures(product, catalog) {
 }
 
 /**
- * Compose one subscription plan card model.
- * @param {object} product - catalog entry (type subscription)
- * @returns {object} plan view-model
+ * The cadences a plan sells: those it prices above 0. A plan selling none is free.
+ * @param {object} prices - the plan's prices, by cadence
+ * @returns {Array<string>} in SUBSCRIPTION_CADENCES order
  */
-function composePlan(product, catalog) {
-  const prices = product.prices || {};
-  const monthly = typeof prices.monthly === 'number' ? prices.monthly : 0;
-  const annually = typeof prices.annually === 'number' ? prices.annually : 0;
-  const free = monthly <= 0 && annually <= 0;
+function soldCadences(prices) {
+  return SUBSCRIPTION_CADENCES.filter((cadence) => prices[cadence] > 0);
+}
+
+/**
+ * What a paid card shows with one billing-toggle side checked: that side's cadence
+ * when the plan sells it, else the other toggle cadence, else weekly, else daily.
+ * An annual price shows as its monthly equivalent, FLOORED, so it never claims
+ * more than a twelfth of what is actually charged.
+ * @param {object} prices - the plan's prices, by cadence
+ * @param {Array<string>} sold - the cadences the plan sells (priced above 0)
+ * @param {string} side - `monthly` or `annually`
+ * @returns {{ cadence: string, amount: number, billed: number }}
+ */
+function shownOn(prices, sold, side) {
+  const other = side === 'monthly' ? 'annually' : 'monthly';
+  const cadence = [side, other, 'weekly', 'daily'].find((c) => sold.includes(c));
 
   return {
+    cadence: cadence,
+    amount: cadence === 'annually' ? Math.floor(prices.annually / 12) : prices[cadence],
+    billed: prices[cadence],
+  };
+}
+
+/**
+ * Compose one subscription plan card model.
+ * @param {object} product - catalog entry (type subscription)
+ * @returns {object} plan view-model; a paid plan also carries `per` and `shown`
+ */
+function composePlan(product, catalog) {
+  // Each cadence the product prices, as written; one it does not price stays absent, never 0
+  const prices = {};
+  for (const cadence of SUBSCRIPTION_CADENCES) {
+    if (Object.hasOwn(product.prices || {}, cadence)) prices[cadence] = product.prices[cadence];
+  }
+
+  const sold = soldCadences(prices);
+  const free = sold.length === 0;
+
+  const plan = {
     id: product.id,
     name: product.name,
     tagline: product.tagline || null,
@@ -81,16 +116,38 @@ function composePlan(product, catalog) {
     free: free,
     url: product.url || (free ? '/signup' : null),
     trialDays: (product.trial && product.trial.days) || 0,
-    prices: {
-      monthly: monthly,
-      annually: annually,
-      // What the card shows in "$N /month" while the annual toggle is active.
-      // FLOORS, as the legacy card did: the monthly equivalent never claims
-      // more than a twelfth of what is actually charged.
-      annuallyPerMonth: annually > 0 ? Math.floor(annually / 12) : 0,
-    },
+    prices: prices,
     features: composeFeatures(product, catalog),
   };
+
+  if (free) return plan;
+
+  // The unit the card's amount carries: a month for a monthly or annual price
+  if (sold.includes('monthly') || sold.includes('annually')) {
+    plan.per = 'month';
+  } else {
+    plan.per = sold.includes('weekly') ? 'week' : 'day';
+  }
+
+  plan.shown = {
+    monthly: shownOn(prices, sold, 'monthly'),
+    annually: shownOn(prices, sold, 'annually'),
+  };
+
+  return plan;
+}
+
+/**
+ * A plan's rank in the catalog-order check: 0 for a free plan, else the cheapest
+ * monthly equivalent across the cadences it sells.
+ * @param {object} plan - a composed plan
+ * @returns {number}
+ */
+function planRank(plan) {
+  const sold = soldCadences(plan.prices);
+  if (sold.length === 0) return 0;
+
+  return Math.min(...sold.map((cadence) => plan.prices[cadence] / MONTHS_PER_CADENCE[cadence]));
 }
 
 /**
@@ -204,7 +261,7 @@ function composePricing(payment, features) {
   const enterprise = enterpriseProduct ? composeEnterprise(enterpriseProduct, catalog) : null;
 
   const plans = products
-    .filter((product) => (product.type || 'subscription') === 'subscription' && product.enterprise !== true)
+    .filter((product) => product.type === 'subscription' && product.enterprise !== true)
     .map((product) => composePlan(product, catalog));
 
   const oneTime = products
@@ -213,7 +270,7 @@ function composePricing(payment, features) {
       id: product.id,
       name: product.name,
       tagline: product.tagline || null,
-      price: (product.prices && typeof product.prices.once === 'number') ? product.prices.once : 0,
+      price: product.prices.once,
       features: composeFeatures(product, catalog),
     }));
 
@@ -222,11 +279,7 @@ function composePricing(payment, features) {
   // warn when prices are non-monotonic instead of silently composing a
   // wrong matrix.
   for (let i = 1; i < plans.length; i++) {
-    const prev = plans[i - 1].prices;
-    const curr = plans[i].prices;
-    const prevRank = prev.monthly || prev.annually;
-    const currRank = curr.monthly || curr.annually;
-    if (currRank < prevRank) {
+    if (planRank(plans[i]) < planRank(plans[i - 1])) {
       logger.warn(`payment.products lists "${plans[i].id}" after the pricier "${plans[i - 1].id}" — the comparison matrix inherits values by catalog order (lowest tier first); reorder the catalog.`);
     }
   }
@@ -239,13 +292,18 @@ function composePricing(payment, features) {
     annually: plans.some((plan) => plan.prices.annually > 0),
   };
 
-  // What each card shows at rest, before the visitor touches the toggle: a free
-  // plan's 0, the annual per-month figure where annual billing exists, else the
-  // monthly price. The page's structured data offers the lowest PAID one (a free
-  // tier is no offer), and 0 when every plan is free.
+  // What a paid card shows at rest, before the visitor touches the toggle: the side the
+  // page checks at load, annual wherever annual billing exists. The page's structured
+  // data offers the lowest PAID one (a free tier is no offer), and 0 when every plan is free.
+  const sideAtRest = billing.annually ? 'annually' : 'monthly';
   for (const plan of plans) {
-    plan.billedAtRest = plan.free ? null : (billing.annually && plan.prices.annually > 0 ? 'annually' : 'monthly');
-    plan.prices.atRest = plan.billedAtRest === 'annually' ? plan.prices.annuallyPerMonth : plan.prices.monthly;
+    if (plan.free) {
+      plan.billedAtRest = null;
+      continue;
+    }
+
+    plan.billedAtRest = plan.shown[sideAtRest].cadence;
+    plan.prices.atRest = plan.shown[sideAtRest].amount;
   }
   const paidAtRest = plans.filter((plan) => !plan.free).map((plan) => plan.prices.atRest);
   const lowestPrice = plans.length === 0 ? null : (paidAtRest.length > 0 ? Math.min(...paidAtRest) : 0);

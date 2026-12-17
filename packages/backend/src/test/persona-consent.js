@@ -3,6 +3,8 @@
  * consent guard lets every sign-in through, and marketing revoked.
  */
 
+const { stamp } = require('../omega/libraries/stamp.js');
+
 /**
  * Canonical seeded-consent record (mirrors buildConsentRecord's granted
  * shape, source 'seed'): legal granted (the consent guard's requirement)
@@ -11,10 +13,8 @@
  * @returns {object} consent user-doc section
  */
 function seededConsent() {
-  const now = new Date();
-  const stamp = {
-    timestamp: now.toISOString(),
-    timestampUNIX: Math.floor(now.getTime() / 1000),
+  const granted = {
+    ...stamp(),
     source: 'seed',
     ip: null,
     text: null,
@@ -22,8 +22,8 @@ function seededConsent() {
   const emptyMeta = { timestamp: null, timestampUNIX: null, source: null, ip: null, text: null };
 
   return {
-    legal: { status: 'granted', grantedAt: { ...stamp } },
-    marketing: { status: 'revoked', grantedAt: { ...emptyMeta }, revokedAt: { ...stamp } },
+    legal: { status: 'granted', grantedAt: { ...granted } },
+    marketing: { status: 'revoked', grantedAt: { ...emptyMeta }, revokedAt: { ...granted } },
   };
 }
 

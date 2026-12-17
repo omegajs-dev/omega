@@ -306,7 +306,7 @@ The key inventory (owner, targets, generated-or-third-party, required, descripti
 - Every framework suite requires the framework through `../../dist/…` rather than `../../src/…`, and `@omega.js/devkit` / `@omega.js/config` / `@omega.js/account` through `../../dist/vendor/…`: `src/` never ships and those packages never publish.
 - In the monorepo `dist/` is the prepare output the root watch keeps fresh: edit `src/`, and the suite reads it once the watch has copied it.
 - `test/package/suite-portability.test.js` runs devkit's `portabilityBreaks` over `test/` against the published `files` list, so a suite that reaches back into `src/` or a devDependency fails at home instead of in a consumer ([devkit/index.md](../devkit/index.md)).
-  - It exempts one file, `test/lib/_backend-target.js`: the helper builds its scratch targets from the monorepo, so the suites that take it run only there.
+  - Its `monorepoOnly` list, in that pin, names the helpers that build scratch targets from the monorepo, so the suites that take them run only there.
 
 The unit suites ship in `test/unit/`, suites like every other: `registration.test.js` (index.js boots the installed framework; every dispatched route resolves and its imports load) and `rules-posture.test.js` (every Firestore/Storage path the brand opens is declared in the suite, so adding a rule is deliberate) are skeletons the brand OWNS and edits, copied once; `socket-free.test.js` (the trap is armed, and refuses) is the framework's, rewritten to the shipped copy on every verb. They pass on a freshly scaffolded target and need no emulator, so they run on a custom-server backend too.
 

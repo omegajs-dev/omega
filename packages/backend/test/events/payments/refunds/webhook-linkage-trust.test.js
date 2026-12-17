@@ -10,8 +10,7 @@
  * is the ONE thing stubbed. `provider=test` is exempt: it is its own API and looks
  * nothing up.
  */
-const { runTrigger, subscriptionPayload, stripeAccount, withStripe, withPayPalRequest } = require('../../../lib/_webhook-harness.js');
-const Chargebee = require('../../../../dist/omega/libraries/payment/providers/chargebee.js');
+const { runTrigger, subscriptionPayload, stripeAccount, withStripe, withPayPalRequest, withChargebeeRequest, requestReturning, stamp } = require('../../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -32,23 +31,6 @@ const PAYPAL_REFUND_ID = 'REFUND-LINKAGE-OTHER';
 const CHARGEBEE_SUBSCRIPTION_ID = 'cb_sub_linkage';
 const CHARGEBEE_CREDIT_NOTE_ID = 'cn_linkage_other';
 
-/** A stand-in that records every endpoint asked for and answers from `responses` */
-function requestReturning(responses, calls) {
-  return async (endpoint) => {
-    calls.push(endpoint);
-
-    const response = responses[endpoint];
-
-    if (!response) {
-      const error = new Error(`API 404: no stand-in response for ${endpoint}`);
-      error.statusCode = 404;
-      throw error;
-    }
-
-    return JSON.parse(JSON.stringify(response));
-  };
-}
-
 /** The order the completed purchase already wrote — a refund updates it, never defines it */
 function existingOrder({ provider, resourceId }) {
   return {
@@ -64,8 +46,8 @@ function existingOrder({ provider, resourceId }) {
       payment: { provider: provider, orderId: ORDER_ID, resourceId: resourceId, price: 9.99 },
     },
     metadata: {
-      created: { timestamp: '2026-08-01T00:00:00.000Z', timestampUNIX: 1785196800 },
-      updated: { timestamp: '2026-08-01T00:00:00.000Z', timestampUNIX: 1785196800 },
+      created: stamp(1785196800),
+      updated: stamp(1785196800),
     },
   };
 }
@@ -187,12 +169,8 @@ function paypalV2Refund(captureId) {
 
 /** The Chargebee subscription refund: the credit note is its own record */
 function runChargebeeRefund({ creditNote, calls = [] }) {
-  const realInit = Chargebee.init;
-  const realRequest = Chargebee.request;
   const nowUNIX = Math.floor(Date.now() / 1000);
-
-  Chargebee.init = () => ({ apiKey: '_test', site: '_test', baseUrl: 'https://_test.chargebee.com/api/v2' });
-  Chargebee.request = requestReturning({
+  const request = requestReturning({
     [`/subscriptions/${CHARGEBEE_SUBSCRIPTION_ID}`]: {
       subscription: {
         id: CHARGEBEE_SUBSCRIPTION_ID,
@@ -204,9 +182,9 @@ function runChargebeeRefund({ creditNote, calls = [] }) {
       },
     },
     [`/credit_notes/${CHARGEBEE_CREDIT_NOTE_ID}`]: { credit_note: creditNote },
-  }, calls);
+  }, calls, { provider: 'chargebee' });
 
-  return runTrigger({
+  return withChargebeeRequest(request, () => runTrigger({
     uid: UID,
     orderId: ORDER_ID,
     resourceId: CHARGEBEE_SUBSCRIPTION_ID,
@@ -223,10 +201,7 @@ function runChargebeeRefund({ creditNote, calls = [] }) {
         credit_note: { id: CHARGEBEE_CREDIT_NOTE_ID, total: 99999, currency_code: 'USD' },
       },
     },
-  }).finally(() => {
-    Chargebee.init = realInit;
-    Chargebee.request = realRequest;
-  });
+  }));
 }
 
 /** A credit note for 42.00, issued against `subscriptionId` */

@@ -11,6 +11,7 @@
  * Product-agnostic: resolves the first paid product from config.payment.products
  */
 const { buildUser, callHandler } = require('../../../lib/_route-harness.js');
+const { stamp } = require('../../../lib/_webhook-harness.js');
 
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../../dist/omega/routes/payments/uncancel/post.js'));
@@ -51,18 +52,18 @@ describe('Payment journey: uncancel endpoint → cancellation cleared', () => {
     state.subscription = {
       product: { id: paidProduct.id, name: state.productName },
       status: 'active',
-      expires: { timestamp: new Date(periodEndUNIX * 1000).toISOString(), timestampUNIX: periodEndUNIX },
+      expires: stamp(periodEndUNIX),
       trial: { claimed: false },
       cancellation: {
         pending: true,
-        date: { timestamp: new Date(periodEndUNIX * 1000).toISOString(), timestampUNIX: periodEndUNIX },
+        date: stamp(periodEndUNIX),
       },
       payment: {
         provider: 'test',
         orderId: null,
         resourceId: RESOURCE_ID,
         frequency: frequency,
-        startDate: { timestamp: new Date(startUNIX * 1000).toISOString(), timestampUNIX: startUNIX },
+        startDate: stamp(startUNIX),
       },
     };
 

@@ -11,6 +11,7 @@
  * events/payments/plans/journey-plan-switch.test.js.
  */
 const { buildUser, callHandler, recordingResponse } = require('../../lib/_route-harness.js');
+const { stamp } = require('../../lib/_webhook-harness.js');
 
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../dist/omega/routes/payments/plan/post.js'));
@@ -52,7 +53,7 @@ function subscriber(omega, { uid, product, frequency, provider, resourceId, pend
         provider: provider === undefined ? 'test' : provider,
         resourceId: resourceId === undefined ? 'sub_test_plan_guard' : resourceId,
         frequency: frequency,
-        startDate: { timestamp: new Date(lastYearUNIX * 1000).toISOString(), timestampUNIX: lastYearUNIX },
+        startDate: stamp(lastYearUNIX),
       },
     },
   });

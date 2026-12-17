@@ -12,6 +12,7 @@
  */
 
 const { describe, test, emulator } = require('@omega.js/backend/test');
+const { stamp } = require('../lib/_webhook-harness.js');
 describe('Firestore security rules for notification documents', () => {
   // Test 1: Anonymous can create a notification (owner null)
   test('anonymous-can-create-notification', async () => {
@@ -23,7 +24,7 @@ describe('Firestore security rules for notification documents', () => {
       db.doc(`notifications/${token}`).set({
         token: token,
         owner: null,
-        metadata: { created: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) } },
+        metadata: { created: stamp() },
       })
     );
   });
@@ -39,7 +40,7 @@ describe('Firestore security rules for notification documents', () => {
       db.doc(`notifications/${token}`).set({
         token: token,
         owner: uid,
-        metadata: { created: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) } },
+        metadata: { created: stamp() },
       })
     );
   });
@@ -109,7 +110,7 @@ describe('Firestore security rules for notification documents', () => {
       adminDb.doc(`notifications/${token}`).set({
         token: token,
         owner: uid,
-        metadata: { created: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) } },
+        metadata: { created: stamp() },
       })
     );
 
@@ -130,7 +131,7 @@ describe('Firestore security rules for notification documents', () => {
       adminDb.doc(`notifications/${token}`).set({
         token: token,
         owner: otherUid,
-        metadata: { created: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) } },
+        metadata: { created: stamp() },
       })
     );
 
@@ -183,7 +184,7 @@ describe('Firestore security rules for notification documents', () => {
       adminDb.doc(`notifications/${token}`).set({
         token: token,
         owner: accounts.admin.uid,
-        metadata: { created: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) } },
+        metadata: { created: stamp() },
       })
     );
 
@@ -191,7 +192,7 @@ describe('Firestore security rules for notification documents', () => {
     await rules.expectSuccess(
       db.doc(`notifications/${token}`).update({
         owner: uid,
-        'metadata.updated': { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) },
+        'metadata.updated': stamp(),
       })
     );
   });
@@ -207,14 +208,14 @@ describe('Firestore security rules for notification documents', () => {
       adminDb.doc(`notifications/${token}`).set({
         token: token,
         owner: accounts.admin.uid,
-        metadata: { created: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) } },
+        metadata: { created: stamp() },
       })
     );
 
     // Owner stays the admin's uid: not null, not the caller → denied
     await rules.expectFailure(
       db.doc(`notifications/${token}`).update({
-        'metadata.updated': { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) },
+        'metadata.updated': stamp(),
       })
     );
   });
@@ -231,7 +232,7 @@ describe('Firestore security rules for notification documents', () => {
       adminDb.doc(`notifications/${token}`).set({
         token: token,
         owner: uid,
-        metadata: { created: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) } },
+        metadata: { created: stamp() },
       })
     );
 
@@ -253,14 +254,14 @@ describe('Firestore security rules for notification documents', () => {
       adminDb.doc(`notifications/${token}`).set({
         token: token,
         owner: accounts.basic.uid,
-        metadata: { created: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) } },
+        metadata: { created: stamp() },
       })
     );
 
     await rules.expectSuccess(
       db.doc(`notifications/${token}`).update({
         owner: null,
-        'metadata.updated': { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) },
+        'metadata.updated': stamp(),
       })
     );
   });
@@ -277,7 +278,7 @@ describe('Firestore security rules for notification documents', () => {
       adminDb.doc(`notifications/${token}`).set({
         token: token,
         owner: uid,
-        metadata: { created: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) } },
+        metadata: { created: stamp() },
       })
     );
 
@@ -363,7 +364,7 @@ describe('Firestore security rules for notification documents', () => {
       adminDb.doc(`notifications/${token}`).set({
         token: token,
         owner: accounts.basic.uid,
-        metadata: { created: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) } },
+        metadata: { created: stamp() },
       })
     );
   });
@@ -379,7 +380,7 @@ describe('Firestore security rules for notification documents', () => {
       adminDb.doc(`notifications/${token}`).set({
         token: token,
         owner: basicUid,
-        metadata: { created: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) } },
+        metadata: { created: stamp() },
       })
     );
 
@@ -401,13 +402,13 @@ describe('Firestore security rules for notification documents', () => {
       adminDb.doc(`notifications/${token}`).set({
         token: token,
         owner: accounts.basic.uid,
-        metadata: { created: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) } },
+        metadata: { created: stamp() },
       })
     );
 
     await rules.expectSuccess(
       adminDb.doc(`notifications/${token}`).update({
-        'metadata.updated': { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) },
+        'metadata.updated': stamp(),
         adminModified: true,
       })
     );
@@ -423,7 +424,7 @@ describe('Firestore security rules for notification documents', () => {
       adminDb.doc(`notifications/${token}`).set({
         token: token,
         owner: 'someone',
-        metadata: { created: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) } },
+        metadata: { created: stamp() },
       })
     );
 
@@ -444,7 +445,7 @@ describe('Firestore security rules for notification documents', () => {
       adminDb.doc(`notifications/${token}`).set({
         token: token,
         owner: uid,
-        metadata: { created: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) } },
+        metadata: { created: stamp() },
       })
     );
 
@@ -464,7 +465,7 @@ describe('Firestore security rules for notification documents', () => {
       adminDb.doc(`notifications/${token}`).set({
         token: token,
         owner: 'someone',
-        metadata: { created: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) } },
+        metadata: { created: stamp() },
       })
     );
 

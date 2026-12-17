@@ -10,7 +10,8 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { describe, test, before, after, needs, SPAWN_TIMEOUT } = require('../lib/door.js');
-const { startFirebase, handOn, TOKEN } = require('../lib/emulator.js');
+const { handOn, TOKEN } = require('@omega.js/devkit/test/firebase-emulator');
+const { startFirebase } = require('../lib/emulator.js');
 
 const modules = { auth: path.join(__dirname, '..', 'lib', 'page', 'auth.js') };
 

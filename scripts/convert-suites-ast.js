@@ -2,7 +2,9 @@
  * The syntax-tree reads `scripts/convert-suites.js` stands on: a walk, the
  * bindings of a file and of its module scope, the scopes that rebind a name,
  * and the references a function makes to one, with `Left`, the error a file
- * the converter leaves is thrown as. Read-only; nothing here edits.
+ * the converter leaves is thrown as. Read-only; nothing here edits. Its
+ * string walk, `scriptStrings`, is how the tracking-mark guard
+ * (`scripts/tracking-marks.js`) reads a script's printed text.
  */
 
 const acorn = require('acorn');
@@ -23,6 +25,19 @@ class Left extends Error {
     this.line = node && node.loc ? node.loc.start.line : 1;
     this.at = node ? node.start : 0;
   }
+}
+
+/**
+ * Each string literal and template element of a script's `text`, as `{ line, value }` (the cooked value), in reading order.
+ * Comments, names and regular expressions are not strings, so none is read.
+ */
+function scriptStrings(text) {
+  const strings = [];
+  walk(parseScript(text), (node) => {
+    const value = node.type === 'TemplateElement' ? node.value.cooked : node.type === 'Literal' && node.value;
+    if (typeof value === 'string') strings.push({ at: node.start, line: node.loc.start.line, value });
+  });
+  return strings.sort((a, b) => a.at - b.at).map(({ line, value }) => ({ line, value }));
 }
 
 // Whether `node` is a `require(...)` call of a specifier `accepts` takes.
@@ -201,5 +216,5 @@ function matcherKind(ast, name) {
 }
 
 module.exports = {
-  parseScript, Left, requires, walk, finds, parentMap, isFunction, inLoop, patternNames, topBindings, topFunction, bindings, scopeOf, rebinds, refsOf, liftedNames, shadowAt, matcherKind,
+  parseScript, scriptStrings, Left, requires, walk, finds, parentMap, isFunction, inLoop, patternNames, topBindings, topFunction, bindings, scopeOf, rebinds, refsOf, liftedNames, shadowAt, matcherKind,
 };

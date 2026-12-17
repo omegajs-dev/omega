@@ -161,7 +161,7 @@ async function confirmSetup(context, spec) {
 
   if (action === 'disable') {
     landValue(context, disablePath, false);
-    console.log(`    ${chalk.yellow('!')} ${label} disabled in omega.json5 (${disablePath}: false — delete the line to be asked again)`);
+    console.log(`    ${chalk.yellow('!')} ${label} disabled in omega.json5 (${disablePath}: false; delete the line to be asked again)`);
   }
 
   return action;
@@ -186,7 +186,7 @@ async function runSelection(context, spec) {
   // Inline opt-out (tri-state): picking it lands `false` — resolveConfigValue
   // handles the landing so this stays a pure selection
   if (spec.optOut) {
-    built.choices.push({ name: spec.optOut.label || `No ${label} — don't ask again`, value: OPT_OUT });
+    built.choices.push({ name: spec.optOut.label || `No ${label}, don't ask again`, value: OPT_OUT });
   }
 
   const picked = await select({
@@ -309,7 +309,7 @@ async function resolveConfigValue(context, spec) {
 
   if (value === OPT_OUT) {
     landValue(context, disablePath, false);
-    console.log(`    ${chalk.yellow('!')} ${label}: opted out (${disablePath}: false — delete the line to be asked again)`);
+    console.log(`    ${chalk.yellow('!')} ${label}: opted out (${disablePath}: false; delete the line to be asked again)`);
     return null;
   }
 

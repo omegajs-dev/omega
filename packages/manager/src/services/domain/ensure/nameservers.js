@@ -45,14 +45,14 @@ module.exports = async function ensureNameservers(context) {
   // cloudflare service manages, and the domain the registrar actually holds.
   const zoneName = psl.get(domain) || domain;
   if (zoneName !== domain) {
-    console.log(`      ${chalk.dim(`Subdomain project — managing nameservers for parent ${zoneName}`)}`);
+    console.log(`      ${chalk.dim(`Subdomain project: managing nameservers for parent ${zoneName}`)}`);
   }
 
   // === READ: Cloudflare's assigned nameservers ===
   let zone = await cloudflareApi.getZoneByName(zoneName);
 
   if (!zone) {
-    console.log(`      ${chalk.yellow('⚠')} No Cloudflare zone found for ${chalk.cyan(zoneName)} — rerun once the cloudflare service creates it`);
+    console.log(`      ${chalk.yellow('⚠')} No Cloudflare zone found for ${chalk.cyan(zoneName)}: rerun once the cloudflare service creates it`);
     return { status: 'warned', reason: 'no Cloudflare zone found for the zone', output: { nameservers: { note: 'no Cloudflare zone found' } } };
   }
 
@@ -66,7 +66,7 @@ module.exports = async function ensureNameservers(context) {
   const required = [...(zone.name_servers || [])].sort();
 
   if (required.length === 0) {
-    console.log(`      ${chalk.yellow('⚠')} Zone exists but has no assigned nameservers yet (still initializing) — rerun`);
+    console.log(`      ${chalk.yellow('⚠')} Zone exists but has no assigned nameservers yet (still initializing): rerun`);
     return { status: 'warned', reason: 'the zone has no assigned nameservers yet', output: { nameservers: { note: 'zone has no assigned nameservers yet' } } };
   }
 
@@ -79,7 +79,7 @@ module.exports = async function ensureNameservers(context) {
   // === Manual registrars — no read API, but the zone status is proof enough:
   // an active zone means the nameservers already point to Cloudflare
   if (zone.status === 'active') {
-    console.log(`      ${chalk.green('✓')} Zone is active — nameservers already pointing to Cloudflare`);
+    console.log(`      ${chalk.green('✓')} Zone is active: nameservers already pointing to Cloudflare`);
     return { output: { nameservers: { alreadySet: true } } };
   }
 

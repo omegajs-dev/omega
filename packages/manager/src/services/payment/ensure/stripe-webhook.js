@@ -11,7 +11,7 @@
  */
 const chalk = require('chalk').default;
 const { STRIPE_API_VERSION } = require('@omega.js/config');
-const { buildWebhookUrl, diffEventSets, redactWebhookUrl, staleWebhookEndpoints } = require('../lib/payment-utils.js');
+const { resolveWebhookUrl, deleteStaleWebhooks, diffEventSets, redactWebhookUrl } = require('../lib/payment-utils.js');
 
 // Events the backend handles for subscription/payment processing
 const ENABLED_EVENTS = [
@@ -42,43 +42,26 @@ const ENABLED_EVENTS = [
 ];
 
 module.exports = async function ensureStripeWebhook(context) {
-  const { brandConfig, stripeApi: api, options } = context;
-  const { dryRun = false, env = process.env } = options || {};
+  const { stripeApi: api, options } = context;
+  const { dryRun = false } = options || {};
 
   if (!api) {
     console.log(`      ${chalk.dim('⊘ Stripe not configured')}`);
     return {};
   }
 
-  // Shared Firebase project — no backend deploys from this brand, so api.{domain} doesn't exist
-  if (brandConfig.cloud?.shared === true) {
-    console.log(`      ${chalk.dim('⊘ Shared Firebase project: no brand API for webhooks')}`);
+  const resolved = resolveWebhookUrl(context, 'stripe');
+  if (resolved.skip) {
     return {};
   }
-
-  if (!env.OMEGA_WEBHOOK_KEY) {
-    // Unreachable by design: the key is OMEGA's own (`generated:` in
-    // the env schema) and the payment service's setup mints it through the
-    // shared contract before any operation runs. Absent here = broken wiring.
-    throw new Error('OMEGA_WEBHOOK_KEY absent after the payment setup ran: its REQUIRES entry or its requestServiceInput call is missing');
-  }
-
-  const desiredUrl = buildWebhookUrl(brandConfig, 'stripe', undefined, { env });
+  const desiredUrl = resolved.url;
 
   const { data: webhooks = [] } = await api.listWebhookEndpoints();
 
   // ONE endpoint on the brand's API host, the desired URL: legacy twins there receive
   // every event and answer 400 forever. A version replacement below creates the new
   // endpoint before it deletes the old, so two exist at that URL for a moment.
-  for (const stale of staleWebhookEndpoints(webhooks, desiredUrl)) {
-    if (dryRun) {
-      console.log(`      ${chalk.cyan('-')} Would delete stale webhook ${chalk.dim(redactWebhookUrl(stale.url))} ${chalk.yellow('[DRY RUN]')}`);
-      continue;
-    }
-
-    await api.deleteWebhookEndpoint(stale.id);
-    console.log(`      ${chalk.yellow('⚠')} Deleted stale webhook ${chalk.dim(`(${stale.id})`)} ${redactWebhookUrl(stale.url)}`);
-  }
+  await deleteStaleWebhooks({ webhooks, desiredUrl, remove: (id) => api.deleteWebhookEndpoint(id), dryRun });
 
   // Stripe builds an endpoint's events in the version it was created with and never
   // changes it, so one at this URL in another major (or none) is replaced: the new one

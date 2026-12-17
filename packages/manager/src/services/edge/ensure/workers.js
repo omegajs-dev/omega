@@ -18,7 +18,7 @@ const { resolveCompany } = require('@omega.js/config');
 const { templateObject } = require('../../../config.js');
 const { cacheRead } = require('../lib/read-cache.js');
 const { accountId: resolveAccountId } = require('../lib/account-id.js');
-const { getZoneId, zoneGate } = require('../lib/ruleset-helper.js');
+const { getZoneId, zoneGate, refuseTwice } = require('../lib/ruleset-helper.js');
 const { isForbidden } = require('../lib/cloudflare-api.js');
 const { printRemoved } = require('../../../lib/removed.js');
 const { dryRunPlan } = require('../../../lib/run-gates.js');
@@ -94,7 +94,9 @@ module.exports = async function ensureWorkers(context) {
 
   const workersConfig = brandConfig?.edge?.providers?.cloudflare?.workers ?? [];
 
-  // Scripts and secrets are local inputs: a missing one fails before any request
+  // Names, routes, scripts and secrets are local inputs: a bad one fails before any request
+  refuseTwice(workersConfig.map((w) => w.name), 'worker', 'name');
+  refuseTwice(workersConfig.map((w) => templateObject(w.route, { domain })), 'route', 'pattern');
   const { env = process.env } = options;
   const resolved = new Map(workersConfig.map((workerConfig) => [workerConfig, {
     script: resolveScript(brandRoot, workerConfig.script, { env }),

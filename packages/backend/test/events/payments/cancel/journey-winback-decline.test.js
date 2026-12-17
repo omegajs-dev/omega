@@ -10,6 +10,7 @@
  * the handler is the real pipeline. Product-agnostic: the first paid product.
  */
 const { buildUser, callHandler } = require('../../../lib/_route-harness.js');
+const { stamp } = require('../../../lib/_webhook-harness.js');
 
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../../dist/omega/routes/payments/intent/post.js'));
@@ -49,11 +50,11 @@ describe('Payment journey: cancelled subscriber resubscribes and is declined →
     state.subscription = {
       product: { id: paidProduct.id, name: paidProduct.name || paidProduct.id },
       status: 'cancelled',
-      expires: { timestamp: new Date(cancelledUNIX * 1000).toISOString(), timestampUNIX: cancelledUNIX },
+      expires: stamp(cancelledUNIX),
       trial: { claimed: false },
       cancellation: {
         pending: false,
-        date: { timestamp: new Date(cancelledUNIX * 1000).toISOString(), timestampUNIX: cancelledUNIX },
+        date: stamp(cancelledUNIX),
       },
       payment: {
         provider: 'test',
@@ -61,7 +62,7 @@ describe('Payment journey: cancelled subscriber resubscribes and is declined →
         resourceId: RESOURCE_ID,
         frequency: frequency,
         price: paidProduct.prices[frequency],
-        startDate: { timestamp: new Date(startUNIX * 1000).toISOString(), timestampUNIX: startUNIX },
+        startDate: stamp(startUNIX),
       },
     };
 

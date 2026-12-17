@@ -162,10 +162,10 @@ function consentParts(finding) {
   const parts = [];
 
   if (finding.noConsent) {
-    parts.push('Google consent not granted yet — rerun interactively once to consent');
+    parts.push('Google consent not granted yet: rerun interactively once to consent');
   }
   if (finding.missingScopes.length > 0) {
-    parts.push(`Google token missing scopes ${finding.missingScopes.map(shortScope).join(', ')} — rerun interactively for the one re-consent`);
+    parts.push(`Google token missing scopes ${finding.missingScopes.map(shortScope).join(', ')}: rerun interactively for the one re-consent`);
   }
 
   return parts;
@@ -192,7 +192,7 @@ function buildPending(finding) {
  */
 function printWalkthrough(findings, gates, tokenStore, strict, company) {
   console.log('');
-  console.log(`  ${chalk.yellow('⚑ Preflight')} — ${findings.length} service${findings.length === 1 ? ' is' : 's are'} missing requirements${strict ? chalk.red(' (--strict: failing hard)') : ''}:`);
+  console.log(`  ${chalk.yellow('⚑ Preflight')}: ${findings.length} service${findings.length === 1 ? ' is' : 's are'} missing requirements${strict ? chalk.red(' (--strict: failing hard)') : ''}:`);
 
   for (const finding of findings) {
     const gate = gates[finding.service];
@@ -203,7 +203,7 @@ function printWalkthrough(findings, gates, tokenStore, strict, company) {
     ];
 
     console.log('');
-    console.log(`  ${chalk.yellow('✗')} ${chalk.bold(finding.service)} — missing ${chalk.bold(missingBits.join(', '))}`);
+    console.log(`  ${chalk.yellow('✗')} ${chalk.bold(finding.service)}: missing ${chalk.bold(missingBits.join(', '))}`);
     if (finding.why) {
       console.log(`      ${chalk.dim('needed:')} ${finding.why}`);
     }
@@ -219,15 +219,15 @@ function printWalkthrough(findings, gates, tokenStore, strict, company) {
     }
 
     if (finding.noConsent) {
-      console.log(`      ${chalk.dim('fix:')}    run interactively once — the Google consent flow opens, and every later run works from the cached grant`);
+      console.log(`      ${chalk.dim('fix:')}    run interactively once: the Google consent flow opens, and every later run works from the cached grant`);
     } else if (finding.missingScopes.length > 0) {
       console.log(`      ${chalk.dim('acting identity:')} ${tokenStore.accountEmail || 'unknown'} ${chalk.dim(`(token store: ${tokenStore.storePath})`)}`);
-      console.log(`      ${chalk.dim('fix:')}    rerun interactively — one re-consent upgrades the cached token with the new scopes`);
+      console.log(`      ${chalk.dim('fix:')}    rerun interactively; one re-consent upgrades the cached token with the new scopes`);
       console.log(`              ${chalk.dim('→ or delete the token store to consent as a different account')}`);
     }
 
     if (gate.action === 'run') {
-      console.log(`      ${chalk.dim('→ this run is interactive — it will ask, then continue')}`);
+      console.log(`      ${chalk.dim('→ this run is interactive: it will ask, then continue')}`);
     } else {
       console.log(`      ${chalk.dim('then:')}   npm run manage -- --service=${finding.service}   ${chalk.dim('(from the brand root)')}`);
     }
@@ -438,7 +438,7 @@ function assertFamilyVersions({ brandRoot, targets = [], version = FAMILY_VERSIO
   }
 
   for (const entry of skipped) {
-    console.log(`  ${chalk.dim(`⊘ ${entry.dir}: ${entry.framework} is not installed yet — skipped (npm install, or \`omega update\`, is the fix)`)}`);
+    console.log(`  ${chalk.dim(`⊘ ${entry.dir}: ${entry.framework} is not installed yet, skipped (npm install, or \`omega update\`, is the fix)`)}`);
   }
 
   // An install we cannot READ is checked first: it answers "which version is
@@ -447,16 +447,16 @@ function assertFamilyVersions({ brandRoot, targets = [], version = FAMILY_VERSIO
     const lines = unreadable.map((entry) => `  ${entry.dir}: ${entry.manifest} ${entry.problem}`);
     throw refusal(
       `an installed @omega.js package cannot be read:\n${lines.join('\n')}\n`
-      + '  fix: reinstall the brand — `npm install` at the brand root',
+      + '  fix: reinstall the brand (`npm install` at the brand root)',
     );
   }
 
   if (mismatched.length > 0) {
     const lines = mismatched.map((entry) => `  ${entry.dir}: ${entry.packages.map((pkg) => `${pkg.name} ${pkg.version}`).join(', ')}`);
     throw refusal(
-      `the @omega.js family ships ONE version — this brand is mixed:\n${lines.join('\n')}\n`
+      `the @omega.js family ships ONE version, and this brand is mixed:\n${lines.join('\n')}\n`
       + `  this manager is ${version}\n`
-      + '  fix: run `omega update` at the brand root — it moves every target together',
+      + '  fix: run `omega update` at the brand root: it moves every target together',
     );
   }
 

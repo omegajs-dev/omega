@@ -22,6 +22,33 @@ describe('dom', () => {
     assert.deepStrictEqual(seen, ['function', 'complete']);
   });
 
+  test('DOM Module > whenParsed on a page past parsing has run its function once by the time it returns', async () => {
+    const { call } = await clientPage();
+    const runs = await call(({ omega }) => {
+      let count = 0;
+      omega.dom.whenParsed(() => { count += 1; });
+      return count;
+    });
+    assert.strictEqual(runs, 1);
+  });
+
+  test('DOM Module > whenParsed on a document still parsing waits for its DOMContentLoaded, then runs once', async () => {
+    const { call } = await clientPage();
+    const seen = await call(({ omega }) => new Promise((resolve) => {
+      const frame = document.body.appendChild(document.createElement('iframe'));
+      const doc = frame.contentDocument;
+      doc.open();
+      doc.write('<p>still parsing');
+      let count = 0;
+      omega.dom.whenParsed(() => { count += 1; }, { doc });
+      const before = count;
+      // Listeners run in the order they were added, so this one reads the count after whenParsed's
+      doc.addEventListener('DOMContentLoaded', () => resolve({ before, after: count }));
+      doc.close();
+    }));
+    assert.deepStrictEqual(seen, { before: 0, after: 1 });
+  });
+
   test('DOM Module > loadScript should reject when no src provided', async () => {
     const { call } = await clientPage();
     await assert.rejects(call(({ omega }) => omega.dom.loadScript({})), { message: /source is required/ });

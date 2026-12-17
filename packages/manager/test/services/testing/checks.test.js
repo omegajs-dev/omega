@@ -459,7 +459,7 @@ describe('testing', () => {
 
     assert.strictEqual(report.status, 'error');
     assert.deepStrictEqual(report.output.results.failed, [
-      { name: 'web: build output', error: 'dist/index.html missing — run the update service' },
+      { name: 'web: build output', error: 'dist/index.html missing: run the update service' },
     ]);
   });
 

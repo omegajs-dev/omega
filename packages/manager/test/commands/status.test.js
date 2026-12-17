@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const { describe, test, run, describeRun } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
+const JSON5 = require('json5');
 
 // Before the source loads: no real npm install, dev stack or GitHub call
 const { folder, quietly } = require('../lib/onboard-seams.js');
@@ -107,6 +108,20 @@ describe('status-command', () => {
     const optionalLine = out.stdout.split('\n').find((line) => line.includes('optional, for later'));
     assert.ok(optionalLine, `an optional line is printed:\n${out.stdout}`);
     assert.match(optionalLine, /SLAPFORM_SERVICE_ACCOUNT/);
+  });
+
+  test('status: a brand whose only retired key sits in a target entry is legacy, and its next command is npx omega migrate', async (t) => {
+    const root = await websiteBrand(t);
+    const file = path.join(root, 'config', 'omega.json5');
+    const config = JSON5.parse(fs.readFileSync(file, 'utf8'));
+    assert.strictEqual(config.targets.web.type, 'web', 'the fixture\'s web entry names its framework');
+    config.targets.web.cloudflare = { zone: 'abc' };
+    fs.writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
+
+    const report = JSON.parse(status(root, ['--json']).stdout);
+
+    assert.strictEqual(report.state, 'legacy');
+    assert.strictEqual(report.next, 'npx omega migrate');
   });
 
   test('on a brand whose backend misses the Firebase CLI, status lists it under Machine tools', async (t) => {

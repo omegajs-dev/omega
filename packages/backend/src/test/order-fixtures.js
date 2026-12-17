@@ -5,6 +5,7 @@
  */
 
 const { assertEmulator } = require('./emulator-admin.js');
+const { stamp } = require('../omega/libraries/stamp.js');
 const { getFirstPaidProduct, resolveSeededSubscription } = require('./persona-subscription.js');
 const { getAccountTable } = require('./account-table.js');
 
@@ -40,8 +41,7 @@ function buildOrderFixture(key, config, extraAccounts) {
     ? subscription.product
     : getFirstPaidProduct(config);
 
-  const now = new Date();
-  const stamp = { timestamp: now.toISOString(), timestampUNIX: Math.floor(now.getTime() / 1000) };
+  const now = stamp();
 
   return {
     orderId: payment.orderId,
@@ -64,8 +64,8 @@ function buildOrderFixture(key, config, extraAccounts) {
         refund: null,
       },
       metadata: {
-        created: { ...stamp },
-        updated: { ...stamp },
+        created: { ...now },
+        updated: { ...now },
         updatedBy: {
           event: {
             name: 'seed',

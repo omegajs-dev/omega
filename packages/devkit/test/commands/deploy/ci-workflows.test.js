@@ -9,7 +9,7 @@ const { describe, test, escapeRegex } = require('@omega.js/devkit/test');
 require('../../lib/_sweep-temp.js');
 const path = require('path');
 const jetpack = require('fs-jetpack');
-const { composeWorkflow, composeTargetWorkflows, composedWorkflowName, composedWorkflowNameFor, reconcileComposedWorkflows, renderInstallWorkspace, renderStandaloneWorkflow, STANDALONE_MARK, FIREWALL_ACTION, FIREWALL_STEP_ID, INSTALL_WORKSPACE_TOKEN, INSTALL_WORKSPACE_FLAG } = require('../../../src/ci-workflows');
+const { composeWorkflow, composeTargetWorkflows, composedWorkflowName, composedWorkflowNameFor, reconcileComposedWorkflows, renderStandaloneWorkflow, STANDALONE_MARK, FIREWALL_ACTION, FIREWALL_STEP_ID, INSTALL_WORKSPACE_TOKEN, INSTALL_WORKSPACE_FLAG } = require('../../../src/ci-workflows');
 
 const TEMP = path.join(__dirname, '..', '..', '..', '.temp', `ci-workflows-${process.pid}`);
 let caseIndex = 0;
@@ -71,7 +71,7 @@ function frameworkTemplates() {
       }
 
       for (const name of jetpack.list(workflowsDir).sort()) {
-        templates.push({ label: `${pkg}/${name}`, contents: jetpack.read(path.join(workflowsDir, name)) });
+        templates.push({ label: `${pkg}/${name}`, name, contents: jetpack.read(path.join(workflowsDir, name)) });
       }
     }
   }
@@ -379,7 +379,7 @@ describe('ci-workflows', () => {
     assert.strictEqual(jetpack.read(copyPath), TEMPLATE);
     assert.deepStrictEqual(result.removed, []);
     assert.deepStrictEqual(warnings, [
-      'Kept targets/web/.github/workflows/build.yml: it carries no omega generation mark, so omega did not write it, and GitHub NEVER runs a workflow from a target dir. Compare it against .github/workflows/web-build.yml, move anything it still needs, then delete targets/web/.github/workflows/build.yml',
+      'Kept targets/web/.github/workflows/build.yml: it carries no omega generation mark, so it was written by hand or by an omega release before the mark, and GitHub NEVER runs a workflow from a target dir. Compare it against .github/workflows/web-build.yml, move anything it still needs, then delete targets/web/.github/workflows/build.yml',
     ]);
   });
 
@@ -692,8 +692,8 @@ describe('ci-workflows', () => {
 
       // A STANDALONE target is its own repo root and declares no workspaces at
       // all, so the flag would refuse the install ("No workspaces found"). The
-      // same renderer writes that copy, with the token and its space removed.
-      const standalone = renderInstallWorkspace(template.contents);
+      // scaffold's own transform writes that copy, with the token and its space removed.
+      const standalone = renderStandaloneWorkflow(template.contents, { name: template.name, destination: '.github/workflows' });
       assert.doesNotMatch(standalone, /\{\{ installWorkspace \}\}/, `${template.label}: a standalone copy keeps the raw token`);
       assert.doesNotMatch(standalone, /--workspace/, `${template.label}: a standalone copy passes --workspace, which has no workspaces to name`);
       for (const line of installLines(standalone)) {
@@ -749,18 +749,6 @@ describe('ci-workflows', () => {
 
     for (const { label, contents } of templates) {
       assert.strictEqual(contents.includes('OMEGA_ROOT_DISPATCH'), false, `${label}: the workflow still sets the root-dispatch marker`);
-    }
-  });
-
-  // A composed workflow lands in the consumer's repo, whose own guard may refuse
-  // an em dash: neither the composer's header nor the web template may carry one.
-  test('a composed workflow carries no em dash: the composer\'s header and the REAL web template', () => {
-    const web = frameworkTemplates().find((entry) => entry.label === 'web/build.yml');
-    assert.ok(web, 'the web build template is missing');
-
-    for (const [label, contents] of [['fixture', TEMPLATE], [web.label, web.contents]]) {
-      const composed = composeWorkflow(contents, { targetPath: 'targets/web', targetName: 'web' });
-      assert.strictEqual(composed.includes('\u2014'), false, `${label}: the composed workflow carries an em dash`);
     }
   });
 

@@ -15,7 +15,7 @@ const WEEK_FROM_NOW = NOW + (7 * 24 * 60 * 60);
 const MONTH_FROM_NOW = NOW + (30 * 24 * 60 * 60);
 
 const PRODUCTS = [
-  { id: 'basic', name: 'Basic', type: 'subscription', prices: {} },
+  { id: 'basic', name: 'Basic', type: 'subscription' },
   { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10, annually: 100 } },
   { id: 'pro', name: 'Pro', type: 'subscription', prices: { monthly: 25, annually: 250 } },
 ];

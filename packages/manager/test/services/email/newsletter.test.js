@@ -28,7 +28,7 @@ const BRAND_NAME = 'Fixture Brand';
 const PUB_ID = 'pub_fixture123';
 const WEBHOOK_KEY = 'fixture-webhook-key';
 const WEBHOOK_URL = `https://api.${DOMAIN}/omega/marketing/webhook/forward?provider=beehiiv&key=${WEBHOOK_KEY}`;
-const WEBHOOK_DESCRIPTION = '@omega.js/backend consent pipeline (managed by OMEGA — do not edit manually)';
+const WEBHOOK_DESCRIPTION = '@omega.js/backend consent pipeline (managed by OMEGA: do not edit manually)';
 const EVENT_TYPES = ['subscription.unsubscribed', 'subscription.deleted', 'subscription.paused'];
 
 const BEEHIIV_FIELDS = fieldsFor('beehiiv');
@@ -403,6 +403,67 @@ describe('newsletter', () => {
     assert.deepStrictEqual(api.callsTo('updateWebhook')[0].args, [PUB_ID, 'wh_1', { url: WEBHOOK_URL, event_types: EVENT_TYPES }]);
   });
 
+  test('newsletter: a webhook at the managed URL under other wording gets the managed description in place, and none is created', async () => {
+    const api = fakeBeehiiv({
+      ...convergedResponses(),
+      listWebhooks: [{ id: 'wh_1', url: WEBHOOK_URL, event_types: [...EVENT_TYPES], description: 'consent pipeline, written by an older run', enabled: true }],
+      updateWebhook: {},
+    });
+
+    const result = await runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api });
+
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(api.callsTo('updateWebhook').map((call) => [call.args[0], call.args[1], call.args[2].description]), [[PUB_ID, 'wh_1', WEBHOOK_DESCRIPTION]]);
+    assert.deepStrictEqual(api.callsTo('createWebhook'), []);
+  });
+
+  test('newsletter: a forwarder webhook on an old host under other wording is patched to the managed url and description in one update, none created, and a dry run plans that patch', async () => {
+    const oldForwarder = () => fakeBeehiiv({
+      ...convergedResponses(),
+      listWebhooks: [{
+        id: 'wh_old',
+        url: 'https://api.old-parent.test/omega/marketing/webhook/forward?provider=beehiiv&key=old-key',
+        event_types: [...EVENT_TYPES],
+        description: 'consent pipeline, written by an older release',
+        enabled: true,
+      }],
+      updateWebhook: {},
+    });
+
+    const api = oldForwarder();
+    const result = await runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api });
+
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(api.callsTo('updateWebhook').map((call) => call.args), [[PUB_ID, 'wh_old', { url: WEBHOOK_URL, description: WEBHOOK_DESCRIPTION }]]);
+    assert.deepStrictEqual(api.callsTo('createWebhook'), []);
+
+    const dry = oldForwarder();
+    const planned = await runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: dry, options: { dryRun: true } });
+
+    assert.deepStrictEqual(dry.mutations(), []);
+    assert.deepStrictEqual(planned.output.webhook.planned.toSorted(), ['description', 'url']);
+  });
+
+  test('newsletter: a webhook on another path under other wording is left untouched, and the managed webhook is created', async () => {
+    const api = fakeBeehiiv({
+      ...convergedResponses(),
+      listWebhooks: [{
+        id: 'wh_partner',
+        url: 'https://hooks.partner.test/beehiiv/events?provider=beehiiv&key=partner-key',
+        event_types: [...EVENT_TYPES],
+        description: 'partner analytics feed',
+        enabled: true,
+      }],
+      createWebhook: { data: { id: 'wh_new' } },
+    });
+
+    const result = await runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api });
+
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(api.callsTo('updateWebhook'), []);
+    assert.deepStrictEqual(api.callsTo('createWebhook').map((call) => call.args), [[PUB_ID, { url: WEBHOOK_URL, event_types: EVENT_TYPES, description: WEBHOOK_DESCRIPTION }]]);
+  });
+
   test('newsletter: no webhook yet → created with the exact consent-pipeline payload', async () => {
     const api = fakeBeehiiv({
       ...convergedResponses(),
@@ -436,6 +497,20 @@ describe('newsletter', () => {
     assert.deepStrictEqual(api.callsTo('updateWebhook')[0].args, [
       PUB_ID, 'wh_1', { url: `https://api.${DOMAIN}/omega/marketing/webhook/forward?provider=beehiiv&key=${minted}` },
     ]);
+  });
+
+  test('newsletter: the webhook setup called with no OMEGA_WEBHOOK_KEY throws, naming the newsletter setup', async () => {
+    const ensureWebhook = require('../../../src/services/newsletter/ensure/webhook.js');
+    const config = brandConfig({ publicationId: PUB_ID });
+
+    await assert.rejects(ensureWebhook({
+      brandId: 'fixture-brand',
+      brandConfig: config,
+      options: { env: ownEnv(['OMEGA_WEBHOOK_KEY']) },
+      beehiivApi: fakeBeehiiv(convergedResponses()),
+      domain: DOMAIN,
+      serviceData: { publicationId: PUB_ID },
+    }), { message: 'OMEGA_WEBHOOK_KEY absent after the newsletter setup ran: its REQUIRES entry or its requestServiceInput call is missing' });
   });
 
   test('newsletter: a company that resolved no url → nothing to point the webhook at', async () => {

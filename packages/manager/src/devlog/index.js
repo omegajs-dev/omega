@@ -62,21 +62,21 @@ function resolveContext(startDir, explicitId, { env }) {
  * @returns {Promise<{ published: boolean, commits: number, previewPath?: string, posts?: Array }>}
  */
 async function runDevlog(startDir, options = {}, deps = {}) {
-  console.log(chalk.bold.cyan('Omega Manager — Devlog'));
+  console.log(chalk.bold.cyan('Omega Manager: Devlog'));
   console.log('');
 
   const { env = process.env } = options;
   const { brand, brands, companyDir } = resolveContext(startDir, options.brand, { env });
 
   if (!brand.config.devlog.enabled) {
-    throw new Error(`Devlog is disabled for ${brand.id} — set devlog.enabled: true`);
+    throw new Error(`Devlog is disabled for ${brand.id}: set devlog.enabled: true`);
   }
 
   // The writer is a KEY under devlog.providers and its settings live
   // inside it — the role level carries only `enabled`.
   const writer = chosenProvider(brand.config.devlog.providers);
   if (!writer) {
-    throw new Error(`No devlog writer configured for ${brand.id} — add devlog.providers.ghostii`);
+    throw new Error(`No devlog writer configured for ${brand.id}: add devlog.providers.ghostii`);
   }
   const settings = brand.config.devlog.providers[writer];
 
@@ -121,7 +121,7 @@ async function runDevlog(startDir, options = {}, deps = {}) {
   });
 
   if (!commits.length) {
-    console.log(`${chalk.yellow('⚠')} No commits found in the last ${days} days — nothing to write about`);
+    console.log(`${chalk.yellow('⚠')} No commits found in the last ${days} days: nothing to write about`);
     return { published: false, commits: 0 };
   }
 
@@ -139,7 +139,7 @@ async function runDevlog(startDir, options = {}, deps = {}) {
   if (options.dryRun) {
     const previewPath = join(brand.root, '.omega', 'devlog', `${post.slug}.md`);
     jetpack.write(previewPath, renderPostFile(brand.config, post));
-    console.log(`${chalk.green('✓')} Dry run — preview written to ${chalk.cyan(previewPath)}`);
+    console.log(`${chalk.green('✓')} Dry run: preview written to ${chalk.cyan(previewPath)}`);
     return { published: false, commits: commits.length, previewPath };
   }
 

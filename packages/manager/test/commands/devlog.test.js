@@ -284,9 +284,9 @@ describe('devlog', () => {
     });
 
     // Digest: repo sections with project labels; unmapped repo falls back to homepage
-    assert.ok(captured.sourceContent.includes('## alpha — part of "Alpha" (https://alpha.test)'));
+    assert.ok(captured.sourceContent.includes('## alpha: part of "Alpha" (https://alpha.test)'), captured.sourceContent);
     assert.ok(captured.sourceContent.includes('- feat: one\n- fix: two'));
-    assert.ok(captured.sourceContent.includes('## mystery — project: mystery (https://mystery.test)'));
+    assert.ok(captured.sourceContent.includes('## mystery: project mystery (https://mystery.test)'), captured.sourceContent);
 
     // Brief: task + blocklist + voice (brand.description fallback), links grounded
     assert.ok(captured.description.includes('First-person devlog post for alpha brand'));

@@ -87,7 +87,7 @@ module.exports = async (context) => {
   }
 
   for (const { key, path } of violations) {
-    console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(key)} is missing from the .env cascade — ${chalk.cyan(path)} in omega.json5 requires it`);
+    console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(key)} is missing from the .env cascade: ${chalk.cyan(path)} in omega.json5 requires it`);
   }
 
   return { output: { envRules: { violations } } };

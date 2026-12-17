@@ -32,16 +32,16 @@ module.exports = catchAgreements(async (context) => {
   const bundleId = serviceData?.bundleId;
   if (!bundleId?.id) {
     if (dryRun) {
-      console.log(`      ${chalk.cyan('[DRY RUN]')} Bundle ID not created yet — profiles follow once it exists`);
+      console.log(`      ${chalk.cyan('[DRY RUN]')} Bundle ID not created yet; profiles follow once it exists`);
       return { output: { profiles: { planned: 'after bundle ID exists' } } };
     }
-    console.log(`      ${chalk.yellow('⚠')} No bundle ID resolved — skipping`);
+    console.log(`      ${chalk.yellow('⚠')} No bundle ID resolved, skipping`);
     return {};
   }
 
   const certificateMap = serviceData?.certificateMap || {};
   if (Object.keys(certificateMap).length === 0) {
-    console.log(`      ${chalk.yellow('⚠')} No certificates available — skipping`);
+    console.log(`      ${chalk.yellow('⚠')} No certificates available, skipping`);
     return {};
   }
 
@@ -72,7 +72,7 @@ module.exports = catchAgreements(async (context) => {
 
       const cert = certificateMap[certType];
       if (!cert) {
-        console.log(`      ${chalk.yellow('⚠')} Skipping ${chalk.cyan(certType)} (${platform}) — cert not available`);
+        console.log(`      ${chalk.yellow('⚠')} Skipping ${chalk.cyan(certType)} (${platform}): cert not available`);
         continue;
       }
 
@@ -105,7 +105,7 @@ module.exports = catchAgreements(async (context) => {
       // A cert known only from its local file has no API id to link the
       // profile to — the account's API key lacks permission to list it.
       if (cert.id === 'manual') {
-        console.log(`        ${chalk.yellow('⚠')} Cert known only from the local file (API didn't list it) — cannot create the profile; check the API key's permissions`);
+        console.log(`        ${chalk.yellow('⚠')} Cert known only from the local file (API didn't list it): cannot create the profile; check the API key's permissions`);
         continue;
       }
 

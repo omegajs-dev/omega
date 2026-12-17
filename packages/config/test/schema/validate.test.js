@@ -945,7 +945,7 @@ describe('validate', () => {
   });
 
   test('a list with no keys declared below it stays one value: nothing inside payment.products is judged', () => {
-    const { errors } = validateConfig({ ...VALID, payment: { products: [{ id: 'basic', name: 'Basic', madeUpKey: { deep: true } }] } });
+    const { errors } = validateConfig({ ...VALID, payment: { products: [{ id: 'basic', name: 'Basic', type: 'subscription', madeUpKey: { deep: true } }] } });
 
     assert.deepStrictEqual(errors, []);
   });

@@ -293,7 +293,7 @@ module.exports = async function ensureChargebeeProducts(context) {
 
     const desired = buildItemDetails(brandConfig, brandId, product);
     const itemId = `${brandId}-${product.id}`;
-    const itemType = TYPE_MAP[product.type] || 'plan';
+    const itemType = TYPE_MAP[product.type];
 
     let chargebeeItem;
     try {

@@ -112,9 +112,6 @@ describe('defaults scaffold (devkit engine)', () => {
     const defaultPart = gitignore.slice(0, gitignore.indexOf(CUSTOM_MARKER));
     assert.ok(defaultPart.includes('config/certs/*'), `expected ${JSON.stringify(defaultPart)} to include ${JSON.stringify('config/certs/*')}`);
     assert.ok(defaultPart.includes('!config/certs/README.md'), `expected ${JSON.stringify(defaultPart)} to include ${JSON.stringify('!config/certs/README.md')}`);
-    // The framework section is a file consumers edit, and the dotfiles emdash
-    // hook bounces one (built by code point so this file carries none either).
-    assert.ok(!defaultPart.includes(String.fromCharCode(0x2014)), `expected ${JSON.stringify(defaultPart)} not to include ${JSON.stringify(String.fromCharCode(0x2014))}`);
 
     // The README the scaffold writes says the target .gitignore is what
     // hides this directory, so no sibling .gitignore ships beside it.

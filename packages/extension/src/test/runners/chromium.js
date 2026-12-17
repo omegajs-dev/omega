@@ -17,6 +17,9 @@ const { closeChrome } = require('@omega.js/devkit/test/browser');
 const { attachLiveWorker, whileWorkerLive, consoleText, SW_LIVE_TIMEOUT_MS } = require('./service-worker.js');
 const { loadPuppeteer, launchChrome, waitForTarget, evaluationError } = require('./helpers.js');
 
+// The harness extension's folder, the one `launchHarness` loads: the verb names it in the run's facts.
+const HARNESS_DIR = path.join(__dirname, '..', 'harness', 'extension');
+
 /**
  * The expression that runs one `inApp` function where it is evaluated: the
  * payload called with the layer's helpers and a writer of one console line per event.
@@ -142,4 +145,4 @@ async function inPage(browser, url, expression, onLine) {
   }
 }
 
-module.exports = { appRun, consoleTo, inChrome, launchHarness, inWorker, inPage };
+module.exports = { HARNESS_DIR, appRun, consoleTo, inChrome, launchHarness, inWorker, inPage };

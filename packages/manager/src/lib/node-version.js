@@ -102,7 +102,7 @@ function resolveTargetNode(targetDir, { env = process.env } = {}) {
       major,
       spec: found.spec,
       file: found.file,
-      error: `Node v${major} required by .nvmrc (${found.spec}) is not installed — run: nvm install ${major}`,
+      error: `Node v${major} required by .nvmrc (${found.spec}) is not installed: run nvm install ${major}`,
     };
   }
 

@@ -205,7 +205,7 @@ async function replaceLayers(psd, config, { brandConfig, brandmarkPath }) {
     } else if (layerConfig.type === 'text') {
       const value = getNestedValue(brandConfig, layerConfig.value);
       if (!value) {
-        console.log(`      ${chalk.dim(`⊘ No ${layerConfig.value} configured — text layer ${layerConfig.path} left as-is`)}`);
+        console.log(`      ${chalk.dim(`⊘ No ${layerConfig.value} configured: text layer ${layerConfig.path} left as-is`)}`);
         continue;
       }
 
@@ -311,7 +311,7 @@ module.exports = async function writeTemplates(context) {
   }
 
   if (missing.length === Object.keys(TEMPLATE_CONFIG).length) {
-    console.log(`      ${chalk.dim(`⊘ No PSD templates yet — add assets/templates/{name}.psd to the brand${companyTemplatesDir ? ' or the company root' : ''} (see TEMPLATE_CONFIG)`)}`);
+    console.log(`      ${chalk.dim(`⊘ No PSD templates yet: add assets/templates/{name}.psd to the brand${companyTemplatesDir ? ' or the company root' : ''} (see TEMPLATE_CONFIG)`)}`);
   } else if (processed === 0 && seeded === 0 && planned.length === 0) {
     console.log(`      ${chalk.green('✓')} Templates ${chalk.dim(`(${fresh} fresh${missing.length ? `, ${missing.length} absent` : ''})`)} in sync`);
   }

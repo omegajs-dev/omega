@@ -1222,14 +1222,18 @@ carries none either — so the SHAPE is settled here, in the one place both side
 comes from.
 
 **A one-time price is `once`, and only `once`** ([#849](https://github.com/omegajs-dev/omega/issues/849)):
-a one-time product writes `prices: { once: 49.99 }` and a subscription names its cadence
-(`monthly`, `annually`, …). The checkout page and every backend reader take `once` alone,
-so the validator refuses the legacy one-time spellings, naming `once`: `prices.amount` on
-any product (it is no cadence) and any cadence key (`daily`, `weekly`, `monthly`,
-`annually`: `SUBSCRIPTION_CADENCES`, the one list) on a one-time product. It refuses
-`once` on a subscription too, naming the cadence keys. `npx omega migrate --execute`
-moves an `amount` to `once` inside its own product; a cadence key on a one-time product
-is renamed by hand ([breaking-changes.md](breaking-changes.md)).
+a one-time product writes `prices: { once: 49.99 }` and a subscription names its cadence.
+
+- Every product, the free tier included, names its `type`: `subscription` or `one-time`. Every reader takes `product.type` as written, with no default.
+  - A product with none fails as `config.payment.products[<i>] (<id>) has no type: a product is "subscription" or "one-time"`, and its price checks are skipped.
+  - Another value fails as `config.payment.products[<i>] (<id>) type "<value>" is not a product type: a product is "subscription" or "one-time"`.
+- A product's prices name only the keys its type sells: a subscription its cadences (`SUBSCRIPTION_CADENCES`, the one list: `daily`, `weekly`, `monthly`, `annually`), a one-time product `once`.
+- Any other key fails as `config.payment.products[<i>] (<id>) price "<key>" is not a <type> price key: a <type> product prices <allowed keys>`, so a misspelled cadence (`monthy`), a legacy `amount`, a cadence on a one-time product and `once` on a subscription all fail the load.
+- A one-time product with no `prices.once`, and a subscription whose `prices` names no cadence, fail as `config.payment.products[<i>] (<id>) has no <type> price`. A subscription with no `prices` at all is the free tier and passes.
+- The months each cadence spans live once beside that list, `MONTHS_PER_CADENCE` (`daily: 1 / 30`, `weekly: 1 / 4`, `monthly: 1`, `annually: 12`), in `@omega.js/config/payment-cadences`.
+  - A browser bundle reaches both through `@omega.js/client/modules/payment-cadences.js`: the checkout's `FREQUENCIES` is that `SUBSCRIPTION_CADENCES`, and the admin dashboard's revenue sum divides by `MONTHS_PER_CADENCE`.
+- In the browser every price is read through `productPrice(product, key)` in `core/js/libs/payment-config.js`: it answers the number, 0 included, and throws `Product "<id>" has no "<key>" price` when there is none, so a missing price never reads as free.
+- `npx omega migrate --execute` moves an `amount` to `once` inside its own product; a cadence key on a one-time product is renamed by hand ([breaking-changes.md](breaking-changes.md)).
 
 ## The features catalog (`features`) and a product's values — #647
 
@@ -1802,7 +1806,7 @@ can carry:
 schema defaults and writes the missing blocks through the comment-preserving editor, each key
 documented with the schema's own description. That description is what a brand reads in its
 own file, so it states what the key does and its default in the present tense: no em dash, no
-issue tag, no history (a config test walks every rule and fails on the first two). The rules:
+issue tag, no history (a config test walks every rule and fails on an issue tag). The rules:
 
 - **Never an overwrite.** Only keys the brand has NOT authored are written — a `false` a brand
   set (or a section it deliberately switched off) is a decision, and the heal never dives into it.
@@ -1996,11 +2000,15 @@ second, PATH-based half in the same file (`RETIRED_PATHS`): keys whose provider 
 own name one level down inside the new home, so a name test would false-positive. Each
 entry matches ONE exact path from the root, array positions ignored, and the report names the
 real path, index and all
-([#732](https://github.com/omegajs-dev/omega/issues/732)). A `targets.<name>` row names the
-TYPE, and the key is a NAME, so the row fires on EVERY target of that type: with `community:
-{ type: 'web' }` declared, `targets.community.meta.title` matches the
-`targets.web.meta.title` row and the report names the real path
-([#886](https://github.com/omegajs-dev/omega/issues/886)):
+([#732](https://github.com/omegajs-dev/omega/issues/732)):
+
+- A `targets.<name>` row names the TYPE, and the key is a NAME, so the row fires on EVERY target of that type: with `community: { type: 'web' }` declared, `targets.community.redirects` matches the `targets.web.redirects` row and the report names the real path ([#886](https://github.com/omegajs-dev/omega/issues/886)).
+- A shared row fires inside each framework target entry too, the entry read as the shared level it overrides: `targets.web.cloudflare` matches the `cloudflare` row, and its line names the replacement inside the entry, `targets.web.edge.providers.cloudflare`, with the row's reason ([#1341](https://github.com/omegajs-dev/omega/issues/1341)).
+  - A retired NAME found inside a framework target entry names its replacement there the same way: `targets.web.web_manager` is told `targets.web.client`.
+  - Only a key path moves under the entry (the replacement's first word, alone or before a parenthesis). One already under `targets.` (`seo.index`'s `targets.web.meta.index`) and one in prose (`nothing: ...`) print as written.
+  - A converting row writes its new key inside the same entry, and refuses when that entry already authors a different value there.
+  - An exact `targets.<type>` row wins over the shared row the same key matches, so one key is one finding, and its replacement prints as written, from the root on purpose (`targets.web.currency` is told `payment.currency`).
+  - A custom target entry, or one with no framework `type`, is never read this way: the same entries the strict-schema pass skips.
 
 | Retired path | New home |
 |---|---|

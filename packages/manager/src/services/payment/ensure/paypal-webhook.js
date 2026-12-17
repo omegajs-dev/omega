@@ -8,7 +8,7 @@
  * events). Requires OMEGA_WEBHOOK_KEY.
  */
 const chalk = require('chalk').default;
-const { buildWebhookUrl, diffEventSets, redactWebhookUrl, staleWebhookEndpoints } = require('../lib/payment-utils.js');
+const { resolveWebhookUrl, deleteStaleWebhooks, diffEventSets, redactWebhookUrl } = require('../lib/payment-utils.js');
 
 // Events the backend handles for PayPal subscription/payment processing
 const ENABLED_EVENTS = [
@@ -41,42 +41,25 @@ const ENABLED_EVENTS = [
 ];
 
 module.exports = async function ensurePayPalWebhook(context) {
-  const { brandConfig, paypalApi: api, options } = context;
-  const { dryRun = false, env = process.env } = options || {};
+  const { paypalApi: api, options } = context;
+  const { dryRun = false } = options || {};
 
   if (!api) {
     console.log(`      ${chalk.dim('⊘ PayPal not configured')}`);
     return {};
   }
 
-  // Shared Firebase project — no backend deploys from this brand, so api.{domain} doesn't exist
-  if (brandConfig.cloud?.shared === true) {
-    console.log(`      ${chalk.dim('⊘ Shared Firebase project: no brand API for webhooks')}`);
+  const resolved = resolveWebhookUrl(context, 'paypal');
+  if (resolved.skip) {
     return {};
   }
-
-  if (!env.OMEGA_WEBHOOK_KEY) {
-    // Unreachable by design: the key is OMEGA's own (`generated:` in
-    // the env schema) and the payment service's setup mints it through the
-    // shared contract before any operation runs. Absent here = broken wiring.
-    throw new Error('OMEGA_WEBHOOK_KEY absent after the payment setup ran: its REQUIRES entry or its requestServiceInput call is missing');
-  }
-
-  const desiredUrl = buildWebhookUrl(brandConfig, 'paypal', undefined, { env });
+  const desiredUrl = resolved.url;
 
   const { webhooks = [] } = await api.listWebhooks();
 
   // Exactly ONE endpoint on the brand's API host: the desired URL. Legacy twins
   // there receive every event and answer 400 forever.
-  for (const stale of staleWebhookEndpoints(webhooks, desiredUrl)) {
-    if (dryRun) {
-      console.log(`      ${chalk.cyan('-')} Would delete stale webhook ${chalk.dim(redactWebhookUrl(stale.url))} ${chalk.yellow('[DRY RUN]')}`);
-      continue;
-    }
-
-    await api.deleteWebhook(stale.id);
-    console.log(`      ${chalk.yellow('⚠')} Deleted stale webhook ${chalk.dim(`(${stale.id})`)} ${redactWebhookUrl(stale.url)}`);
-  }
+  await deleteStaleWebhooks({ webhooks, desiredUrl, remove: (id) => api.deleteWebhook(id), dryRun });
 
   const existing = webhooks.find((wh) => wh.url === desiredUrl);
 

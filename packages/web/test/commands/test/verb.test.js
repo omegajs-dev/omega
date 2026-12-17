@@ -28,8 +28,8 @@ const HOME_CASE = 'the home page was built';
 const OTHER_CASE = 'the other suite runs';
 
 // One small suite of the framework's own, as typed in a target that has it installed, and its one case.
-const FRAMEWORK_SUITE = 'node_modules/@omega.js/web/test/scaffold/em-dash.test.js';
-const FRAMEWORK_CASE = 'no scaffold file carries an em dash';
+const FRAMEWORK_SUITE = 'node_modules/@omega.js/web/test/package/suite-portability.test.js';
+const FRAMEWORK_CASE = 'every require and path the shipped suite reaches ships with the package';
 
 // A project suite as a brand writes one: it records the environment it saw and
 // whether the hook's setup had run, and passes only once the build wrote the home page.

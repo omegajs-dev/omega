@@ -31,7 +31,7 @@ async function resolveOrganization(context, api) {
     choices: () => api.listOrganizations(),
     getName: (org) => `${org.displayName} (${org.name.replace('organizations/', '')})`,
     getValue: (org) => org.name.replace('organizations/', ''),
-    optOut: { label: 'No organization — create it standalone' },
+    optOut: { label: 'No organization, create it standalone' },
   });
 }
 

@@ -19,6 +19,7 @@ const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 const { ownFirestore } = require('../../lib/_own-firestore.js');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
+const { stamp } = require('../../lib/_webhook-harness.js');
 
 // The config-hole message the email library actually throws (prepare.js).
 const EMAIL_CONFIG_HOLE = 'Missing brand.contact.email in config/omega.json5';
@@ -31,10 +32,6 @@ function codedError(message, code) {
 
 // No `url` — the push path's coded-400 config hole (notification.js throws it).
 const BRAND_WITHOUT_URL = { id: 'acme', name: 'Acme' };
-
-function stamp(now) {
-  return { timestamp: new Date(now * 1000).toISOString(), timestampUNIX: now };
-}
 
 const COLLECTION = 'marketing-campaigns';
 

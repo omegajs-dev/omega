@@ -13,7 +13,7 @@ const intentProvider = require('../../../dist/omega/routes/payments/intent/provi
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
-const { withPayPalRequest } = require('../../lib/_webhook-harness.js');
+const { withPayPalRequest, requestReturning, paypalPlanList } = require('../../lib/_webhook-harness.js');
 
 const UID = '_test-paypal-buyer';
 const ORDER_ID = '_test-order-paypal-1';
@@ -88,25 +88,20 @@ const SUBSCRIPTION_RESPONSE = {
 
 const { ctx } = ownContext(ownOmega());
 
-/** A stand-in that records every call and answers each endpoint with its fixture */
-function requestReturning(calls) {
-  return async (endpoint, options) => {
-    calls.push({ endpoint, options });
-
-    if (endpoint.startsWith('/v1/billing/plans')) {
-      return JSON.parse(JSON.stringify(PLANS_RESPONSE));
-    }
-
-    if (endpoint.startsWith('/v1/billing/subscriptions')) {
-      return JSON.parse(JSON.stringify(SUBSCRIPTION_RESPONSE));
-    }
-
-    return JSON.parse(JSON.stringify(ORDER_RESPONSE));
-  };
+/**
+ * PayPal answering each endpoint the checkout asks for with its fixture: the plan list of
+ * catalog product `productId` with `plans` (a body, or a function called)
+ */
+function paypalAnswering(calls, { productId = SUBSCRIPTION_PRODUCT.paypal.productId, plans = PLANS_RESPONSE } = {}) {
+  return requestReturning({
+    '/v2/checkout/orders': ORDER_RESPONSE,
+    '/v1/billing/subscriptions': SUBSCRIPTION_RESPONSE,
+    [paypalPlanList(productId)]: plans,
+  }, calls);
 }
 
 function createIntent(options, calls) {
-  return withPayPalRequest(requestReturning(calls), () => {
+  return withPayPalRequest(paypalAnswering(calls), () => {
     return intentProvider.createIntent({
       uid: UID,
       orderId: ORDER_ID,
@@ -146,18 +141,11 @@ function subscriptionBody(calls) {
 }
 
 /** A plan list from a product the manager has not re-walked yet: trial twin only */
-function trialTwinOnlyRequest(calls) {
-  const answer = requestReturning(calls);
-
-  return async (endpoint, options) => {
-    const response = await answer(endpoint, options);
-
-    if (endpoint.startsWith('/v1/billing/plans')) {
-      return { plans: response.plans.filter(p => p.billing_cycles.some(c => c.tenure_type === 'TRIAL')) };
-    }
-
-    return response;
-  };
+function trialTwinOnlyRequest(calls, productId) {
+  return paypalAnswering(calls, {
+    productId,
+    plans: () => ({ plans: structuredClone(PLANS_RESPONSE.plans.filter(p => p.billing_cycles.some(c => c.tenure_type === 'TRIAL'))) }),
+  });
 }
 
 /** How many days out a subscription's own billing was told to start */
@@ -287,7 +275,7 @@ describe('PayPal createIntent(): what the buyer is charged today', () => {
     let threw = null;
 
     try {
-      await withPayPalRequest(trialTwinOnlyRequest(calls), () => intentProvider.createIntent({
+      await withPayPalRequest(trialTwinOnlyRequest(calls, product.paypal.productId), () => intentProvider.createIntent({
         uid: UID,
         orderId: ORDER_ID,
         product,

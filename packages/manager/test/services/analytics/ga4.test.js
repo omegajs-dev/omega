@@ -693,7 +693,7 @@ describe('analytics', () => {
       const result = await run;
 
       assert.strictEqual(result.status, 'warned');
-      assert.deepStrictEqual(result.warned, [{ operation: 'google-firebase-link', reason: 'the Firebase link is not ready yet — rerun in a minute' }]);
+      assert.deepStrictEqual(result.warned, [{ operation: 'google-firebase-link', reason: 'the Firebase link is not ready yet: rerun in a minute' }]);
     } finally {
       tty.close();
     }

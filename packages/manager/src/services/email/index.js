@@ -77,7 +77,7 @@ module.exports.run = createServiceRunner({
       });
 
       if (!created) {
-        return { skip: true, reason: 'dry run — agent creation planned (from inbound.email.providers.replyify.templateAgentId)' };
+        return { skip: true, reason: 'dry run: agent creation planned (from inbound.email.providers.replyify.templateAgentId)' };
       }
 
       landValue(context, 'inbound.email.providers.replyify.agentId', created.id);
@@ -98,14 +98,14 @@ module.exports.run = createServiceRunner({
       });
     }
     if (!agentId) {
-      return { skip: true, reason: 'no inbound.email.providers.replyify.agentId configured — set inbound.email.providers.replyify.templateAgentId + the operator SA to mint one automatically, create one at https://replyify.app (paste back interactively), or set it in omega.json5' };
+      return { skip: true, reason: 'no inbound.email.providers.replyify.agentId configured: set inbound.email.providers.replyify.templateAgentId + the operator SA to mint one automatically, create one at https://replyify.app (paste back interactively), or set it in omega.json5' };
     }
 
     if (!db) {
       if (env.REPLYIFY_API_KEY) {
         return {
           skip: true,
-          reason: 'REPLYIFY_API_KEY recognized, but product-API management is not wired yet — use the operator SA (REPLYIFY_SERVICE_ACCOUNT) or the dashboard',
+          reason: 'REPLYIFY_API_KEY recognized, but product-API management is not wired yet: use the operator SA (REPLYIFY_SERVICE_ACCOUNT) or the dashboard',
         };
       }
 

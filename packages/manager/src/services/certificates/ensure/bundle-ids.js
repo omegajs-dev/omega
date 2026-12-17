@@ -48,7 +48,7 @@ module.exports = catchAgreements(async (context) => {
   });
 
   if (!prefix) {
-    console.log(`      ${chalk.yellow('⚠')} No ${chalk.cyan('certificates.providers.apple.bundleIdPrefix')} — the bundle ID is <prefix>.<brand.id with dashes as dots>`);
+    console.log(`      ${chalk.yellow('⚠')} No ${chalk.cyan('certificates.providers.apple.bundleIdPrefix')}: the bundle ID is <prefix>.<brand.id with dashes as dots>`);
     return { status: 'warned', reason: 'no certificates.providers.apple.bundleIdPrefix', output: { bundleIds: { skipped: 'no bundleIdPrefix' } } };
   }
 
@@ -86,7 +86,7 @@ module.exports = catchAgreements(async (context) => {
             if (result.success) {
               console.log(`          ${chalk.green('✓')} ${result.capability}`);
             } else {
-              console.log(`          ${chalk.yellow('⚠')} ${result.capability} — ${chalk.gray(result.error)}`);
+              console.log(`          ${chalk.yellow('⚠')} ${result.capability}: ${chalk.gray(result.error)}`);
             }
           }
           output = { capabilitiesAdded: results.filter((r) => r.success).length };

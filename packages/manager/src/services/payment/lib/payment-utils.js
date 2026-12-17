@@ -5,8 +5,10 @@
  * the stripe/paypal/chargebee handlers (and hardcoded the company CDN for
  * product images — the image is brand.images.brandmark config now).
  */
+const chalk = require('chalk').default;
 const { apiAddress } = require('@omega.js/config');
 const { absoluteBrandImage } = require('../../../lib/brand.js');
+const { requireGeneratedKey } = require('../../../lib/env-secret.js');
 
 /**
  * Products the providers manage: priced and not archived. Free tiers have
@@ -44,7 +46,7 @@ function productImage(brandConfig) {
 
 /**
  * The brand backend's payment webhook URL for a provider.
- * Requires OMEGA_WEBHOOK_KEY in the brand .env.
+ * Requires OMEGA_WEBHOOK_KEY, which the payment service's setup mints.
  *
  * @param {Object} brandConfig - Merged brand config
  * @param {string} provider - 'stripe' | 'paypal' | 'chargebee'
@@ -52,17 +54,40 @@ function productImage(brandConfig) {
  * @param {Object} [options]
  * @param {Object} [options.env] - The env object holding the key (default `process.env`)
  * @returns {string} Webhook URL, on the brand's `apiAddress`
- * @throws {Error} When the brand url derives no API address
+ * @throws {Error} When the key is absent, or the brand url derives no API address
  */
 function buildWebhookUrl(brandConfig, provider, brandId, { env = process.env } = {}) {
+  const key = requireGeneratedKey(env, 'OMEGA_WEBHOOK_KEY', 'payment');
   const api = apiAddress(brandConfig.brand.url, brandConfig.cloud?.config?.projectId);
   if (!api) {
     throw new Error(`brand.url ${brandConfig.brand.url} derives no API address for the ${provider} webhook: a default Pages host needs cloud.config.projectId`);
   }
-  const key = env.OMEGA_WEBHOOK_KEY;
   const brandParam = brandId ? `&brand=${brandId}` : '';
 
   return `${api}/omega/payments/webhook?provider=${provider}${brandParam}&key=${key}`;
+}
+
+/**
+ * Whether the brand can take a payment webhook, and its URL: the payment twin
+ * of `resolveParentHost` (lib/company-webhook.js). A brand on a shared Firebase
+ * project deploys no backend, so no api.{domain} exists to receive events.
+ * Prints the skip line itself, so every provider says it the same way.
+ *
+ * @param {Object} context - The operation context: `brandConfig` and `options.env`
+ * @param {string} provider - 'stripe' | 'paypal' | 'chargebee'
+ * @param {string} [brandId] - Included as &brand= (chargebee only)
+ * @returns {{ skip: 'shared' }|{ url: string }}
+ */
+function resolveWebhookUrl(context, provider, brandId) {
+  const { brandConfig, options } = context;
+  const { env = process.env } = options || {};
+
+  if (brandConfig.cloud?.shared === true) {
+    console.log(`      ${chalk.dim('⊘ Shared Firebase project: no brand API for webhooks')}`);
+    return { skip: 'shared' };
+  }
+
+  return { url: buildWebhookUrl(brandConfig, provider, brandId, { env }) };
 }
 
 /**
@@ -102,6 +127,28 @@ function staleWebhookEndpoints(endpoints, desiredUrl) {
 }
 
 /**
+ * Delete every stale endpoint on the brand's API host, one line each; a dry
+ * run names each and deletes nothing.
+ *
+ * @param {Object} params
+ * @param {Array} params.webhooks - The provider's endpoints, each carrying `id` and `url`
+ * @param {string} params.desiredUrl - A buildWebhookUrl() result
+ * @param {(id: string) => Promise<*>} params.remove - The provider's own delete call
+ * @param {boolean} [params.dryRun]
+ */
+async function deleteStaleWebhooks({ webhooks, desiredUrl, remove, dryRun }) {
+  for (const stale of staleWebhookEndpoints(webhooks, desiredUrl)) {
+    if (dryRun) {
+      console.log(`      ${chalk.cyan('-')} Would delete stale webhook ${chalk.dim(redactWebhookUrl(stale.url))} ${chalk.yellow('[DRY RUN]')}`);
+      continue;
+    }
+
+    await remove(stale.id);
+    console.log(`      ${chalk.yellow('⚠')} Deleted stale webhook ${chalk.dim(`(${stale.id})`)} ${redactWebhookUrl(stale.url)}`);
+  }
+}
+
+/**
  * Diff current webhook events against desired.
  *
  * @param {string[]} currentEvents - Events on the endpoint now
@@ -120,4 +167,12 @@ function diffEventSets(currentEvents, desiredEvents) {
     : null;
 }
 
-module.exports = { paidProducts, productDisplayName, productImage, buildWebhookUrl, redactWebhookUrl, staleWebhookEndpoints, diffEventSets };
+module.exports = {
+  paidProducts,
+  productDisplayName,
+  productImage,
+  resolveWebhookUrl,
+  redactWebhookUrl,
+  deleteStaleWebhooks,
+  diffEventSets,
+};

@@ -24,7 +24,7 @@ module.exports = async function ensureCustomFields(context) {
 
   const publicationId = serviceData.publicationId;
   if (!publicationId) {
-    console.log(chalk.dim('      ⊘ No publication yet — nothing to provision fields on'));
+    console.log(chalk.dim('      ⊘ No publication yet: nothing to provision fields on'));
     return {};
   }
 

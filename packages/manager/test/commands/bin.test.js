@@ -106,7 +106,7 @@ describe('bin', () => {
 
     const { stdout, stderr } = runBin('omega', [], scratch);
 
-    assert.match(stdout, /OMEGA — brand orchestration/, 'the manager\'s own help, not another package\'s');
+    assert.match(stdout, /OMEGA: brand orchestration/, 'the manager\'s own help, not another package\'s');
     assert.match(stdout, /omega onboard/, 'the verb a stranger with an empty clone needs');
     // The bootstrap note only the dispatcher prints — the bin routes through
     // omega-bin, it is not hard-wired straight to the manager CLI.

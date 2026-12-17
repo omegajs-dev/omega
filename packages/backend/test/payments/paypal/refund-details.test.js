@@ -45,7 +45,7 @@ describe('PayPal getRefundDetails() reads the refund PayPal answered for', () =>
     });
 
     assert.strictEqual(calls.length, 1, 'The refund is read once');
-    assert.strictEqual(calls[0], V2_ENDPOINT, 'A v2 capture refund reads at the v2 refunds endpoint');
+    assert.strictEqual(calls[0].endpoint, V2_ENDPOINT, 'A v2 capture refund reads at the v2 refunds endpoint');
     assert.strictEqual(details.amount, '9.99', 'The amount is PayPal\'s record of the refund');
     assert.strictEqual(details.currency, 'USD', 'And so is the currency');
   });
@@ -64,7 +64,7 @@ describe('PayPal getRefundDetails() reads the refund PayPal answered for', () =>
       });
     });
 
-    assert.strictEqual(calls[0], V1_ENDPOINT, 'A v1 sale refund reads at the v1 refund endpoint');
+    assert.strictEqual(calls[0].endpoint, V1_ENDPOINT, 'A v1 sale refund reads at the v1 refund endpoint');
     assert.strictEqual(details.amount, '4.99', 'The v1 `total` spelling still resolves');
     assert.strictEqual(details.currency, 'EUR', 'And the v1 `currency` spelling with it');
     assert.strictEqual(details.reason, 'REFUND', 'The reason comes off the refund record');
@@ -97,7 +97,7 @@ describe('PayPal getRefundDetails() reads the refund PayPal answered for', () =>
       });
     });
 
-    assert.strictEqual(calls[0], V1_ENDPOINT, 'The envelope\'s refund id is enough to ask PayPal');
+    assert.strictEqual(calls[0].endpoint, V1_ENDPOINT, 'The envelope\'s refund id is enough to ask PayPal');
   });
 
   test('an-event-naming-no-refund-reports-no-amount', async () => {

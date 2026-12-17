@@ -391,7 +391,7 @@ describe('edge', () => {
     // No SENDGRID_API_KEY (deleted for this file) and no injected client
     const noKey = await run({});
     assert.strictEqual(noKey.sendgridRecords.length, 0, 'nothing to build the host from');
-    assert.match(noKey.logs, /SendGrid records skipped — no /);
+    assert.match(noKey.logs, /SendGrid records skipped: no /);
     assert.match(noKey.logs, /SENDGRID_API_KEY/);
     assert.ok(noKey.api.calls.some((c) => c.method === 'POST' && c.body.name === DOMAIN), 'the platform records still land');
 

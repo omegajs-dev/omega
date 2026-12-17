@@ -14,6 +14,7 @@ const refundProvider = require('../../../dist/omega/routes/payments/refund/provi
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
+const { stamp } = require('../../lib/_webhook-harness.js');
 
 /** A completed one-time order, the shape the webhook pipeline writes */
 function order(provider, overrides) {
@@ -32,7 +33,7 @@ function order(provider, overrides) {
       payment: { provider: provider, orderId: '_test-order-refundability', resourceId: '8f783fa6', price: 49.99 },
     },
     requests: { cancellation: null, refund: null },
-    metadata: { created: { timestamp: new Date(nowUNIX * 1000).toISOString(), timestampUNIX: nowUNIX } },
+    metadata: { created: stamp(nowUNIX) },
     ...(overrides || {}),
   };
 }

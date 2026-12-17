@@ -29,7 +29,7 @@ function resolveBillingAccount(context, api) {
       url: 'https://console.cloud.google.com/billing/create',
       refreshChoices: true,
     },
-    optOut: { label: 'Stay on the Spark plan (free) — don\'t ask again' },
+    optOut: { label: 'Stay on the Spark plan (free), don\'t ask again' },
   });
 }
 
@@ -67,8 +67,8 @@ module.exports = async function ensureBilling(context) {
 
   // Tri-state: false = the user chose Spark, a clean state, not a warning
   if (brandConfig.cloud?.billingAccount === false) {
-    console.log(`      ${chalk.dim('⊘ Billing opted out (cloud.billingAccount: false) — staying on the Spark plan')}`);
-    return { output: { billing: { note: 'billing opted out — Spark plan' } } };
+    console.log(`      ${chalk.dim('⊘ Billing opted out (cloud.billingAccount: false): staying on the Spark plan')}`);
+    return { output: { billing: { note: 'billing opted out: Spark plan' } } };
   }
 
   console.log(`      ${chalk.yellow('⚠')} Project is on the Spark plan (free tier)`);
@@ -78,7 +78,7 @@ module.exports = async function ensureBilling(context) {
 
   // The flow may have just landed the opt-out
   if (brandConfig.cloud?.billingAccount === false) {
-    return { output: { billing: { note: 'billing opted out — Spark plan' } } };
+    return { output: { billing: { note: 'billing opted out: Spark plan' } } };
   }
 
   if (!billingAccountName) {

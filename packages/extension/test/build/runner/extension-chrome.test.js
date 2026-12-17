@@ -5,7 +5,8 @@
  * tab from the worker, run once by the real `omega test`; the first two record
  * the pid of the Chrome each page lives in. The launch itself is devkit's
  * `launchBrowser`, checked on a real Chrome with a probe extension, and the
- * harness extension's launch carries its fact's switches.
+ * harness extension's launch carries its fact's switches, its folder the one
+ * the harness launcher holds and the run's facts name.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -13,16 +14,15 @@ const assert = require('node:assert/strict');
 const {
   describe, test, before, mkTmp, writeTree, alive, marked, fileBlock, SPAWN_TIMEOUT, VERB_TIMEOUT, VERB_CASE_TIMEOUT,
 } = require('@omega.js/extension/test');
-const { launchChrome, loadPuppeteer, OFFLINE_ARGS } = require('../../../dist/test/runners/helpers.js');
-const { launchHarness } = require('../../../dist/test/runners/chromium.js');
+const { launchChrome, loadPuppeteer } = require('../../../dist/test/runners/helpers.js');
+const { OFFLINE_ARGS } = require('../../../dist/vendor/devkit/test/offline-args.js');
+const { launchHarness, HARNESS_DIR } = require('../../../dist/test/runners/chromium.js');
 const { closeChrome, chromeMissing, LAUNCH_ARGS } = require('../../../dist/vendor/devkit/test/browser.js');
+const { readRunFacts } = require('../../../dist/vendor/devkit/test/run-facts.js');
 const { extensionTarget, runVerb } = require('../../lib/_extension-target.js');
 
 // The env var naming the record each fixture case appends to.
 const RECORD_ENV = 'EXTENSION_CHROME_RECORD';
-
-// The harness extension the background and view layers load, as prepared.
-const HARNESS_DIR = path.join(__dirname, '..', '..', '..', 'dist', 'test', 'harness', 'extension');
 
 /**
  * A boot file whose every case opens a page through `extension()` and records
@@ -82,6 +82,12 @@ describe('the Chrome every layer launches', { skip: chromeMissing(__dirname) }, 
 
     const args = browser.process().spawnargs;
     assert.ok(args.includes('--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost'), args.join(' '));
+  });
+});
+
+describe('the harness extension of a run', () => {
+  test('the run\'s facts name the folder the harness launcher holds, so the background and view layers load it', () => {
+    assert.strictEqual(readRunFacts().harness.dir, HARNESS_DIR);
   });
 });
 

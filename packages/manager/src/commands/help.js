@@ -10,9 +10,9 @@ const { TEMPLATE_URL } = require('../lib/template-marker.js');
 // verb → what it does. Order is the story: reconcile, run, publish, then the
 // rest of the surface.
 const VERBS = [
-  ['omega manage', 'reconcile every service to config/omega.json5 — safe to rerun (`npm run manage`)'],
+  ['omega manage', 'reconcile every service to config/omega.json5; safe to rerun (`npm run manage`)'],
   ['omega dev', 'boot the local stack: website + backend emulator (`npm start`)'],
-  ['omega deploy', 'publish each target, backend first — deliberate, never automatic (`npm run deploy`)'],
+  ['omega deploy', 'publish each target, backend first; deliberate, never automatic (`npm run deploy`)'],
   ['omega onboard', 'create a NEW brand monorepo from scratch (the wizard)'],
   ['omega status', 'what this folder is, what it lacks, and the next command; writes nothing (`--json`)'],
   ['omega company', '`init` creates the shared company/ tree in the company brand (company: { id: "self" })'],
@@ -32,7 +32,7 @@ module.exports = async () => {
   const pad = Math.max(...VERBS.map(([verb]) => verb.length));
 
   console.log('');
-  console.log(chalk.bold('OMEGA — brand orchestration'));
+  console.log(chalk.bold('OMEGA: brand orchestration'));
   console.log(chalk.dim('Usage: omega <command> [options]   (`omg` and `mgr` are the same bin)'));
   console.log('');
   for (const [verb, what] of VERBS) {

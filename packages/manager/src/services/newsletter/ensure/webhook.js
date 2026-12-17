@@ -1,17 +1,18 @@
 /**
- * Ensure the publication's webhook delivers subscription events to the
- * parent @omega.js/backend's forwarder.
+ * Ensure the publication's webhook delivers subscription events to the parent
+ * @omega.js/backend's forwarder. Publications can be shared across sibling
+ * brands, so it points at the parent (the RESOLVED `company.url`, this brand's
+ * own when it names no company), which fans each event out.
  *
- * Publications can be shared across sibling brands, so the webhook always
- * points at the parent: the RESOLVED `company.url`, which is this
- * brand's own url when it names no company. The parent reads the brands
- * collection and fans each event out. The webhook is matched by its managed
- * description first (stable across parent moves), then by URL; drift in
- * url/event_types/enabled is patched with the minimum diff.
+ * Match order: the managed description, then the exact URL, then the first
+ * webhook on the forwarder route with `provider=beehiiv`, any host. A webhook
+ * on any other path is never touched. Drift in url/event_types/enabled/
+ * description is patched with the minimum diff.
  */
 const chalk = require('chalk').default;
 const { dryRunPlan } = require('../../../lib/run-gates.js');
-const { resolveParentHost } = require('../../../lib/company-webhook.js');
+const { FORWARD_PATH, resolveParentHost } = require('../../../lib/company-webhook.js');
+const { requireGeneratedKey } = require('../../../lib/env-secret.js');
 
 // Subscription events @omega.js/backend's consent pipeline consumes (they flip
 // consent.marketing.status to 'revoked' and propagate the unsub to SendGrid)
@@ -21,7 +22,21 @@ const DESIRED_EVENT_TYPES = [
   'subscription.paused',
 ];
 
-const WEBHOOK_DESCRIPTION = '@omega.js/backend consent pipeline (managed by OMEGA — do not edit manually)';
+const WEBHOOK_DESCRIPTION = '@omega.js/backend consent pipeline (managed by OMEGA: do not edit manually)';
+
+/**
+ * Whether `webhook` points at a parent's forwarder for Beehiiv, on any host:
+ * its URL path ends in `FORWARD_PATH` and its `provider` query value is `beehiiv`.
+ * @param {{ url?: string }} webhook - One webhook as Beehiiv lists it.
+ * @returns {boolean}
+ */
+function isForwarder(webhook) {
+  if (typeof webhook.url !== 'string' || !URL.canParse(webhook.url)) {
+    return false;
+  }
+  const url = new URL(webhook.url);
+  return url.pathname.endsWith(FORWARD_PATH) && url.searchParams.get('provider') === 'beehiiv';
+}
 
 module.exports = async function ensureWebhook(context) {
   const { beehiivApi: api, serviceData, options = {} } = context;
@@ -29,7 +44,7 @@ module.exports = async function ensureWebhook(context) {
 
   const publicationId = serviceData.publicationId;
   if (!publicationId) {
-    console.log(chalk.dim('      ⊘ No publication yet — nothing to configure a webhook on'));
+    console.log(chalk.dim('      ⊘ No publication yet: nothing to configure a webhook on'));
     return {};
   }
 
@@ -40,22 +55,17 @@ module.exports = async function ensureWebhook(context) {
     return {};
   }
 
-  if (!env.OMEGA_WEBHOOK_KEY) {
-    // Unreachable by design: the key is OMEGA's own (`generated:` in
-    // the env schema) and the newsletter service's setup mints it through the
-    // shared contract before any operation runs. Absent here = broken wiring.
-    throw new Error('OMEGA_WEBHOOK_KEY absent after the newsletter setup ran: its REQUIRES entry or its requestServiceInput call is missing');
-  }
-
+  const key = requireGeneratedKey(env, 'OMEGA_WEBHOOK_KEY', 'newsletter');
   const { parentApi } = parent;
-  const desiredUrl = `${parentApi}/omega/marketing/webhook/forward?provider=beehiiv&key=${env.OMEGA_WEBHOOK_KEY}`;
+  const desiredUrl = `${parentApi}${FORWARD_PATH}?provider=beehiiv&key=${key}`;
 
   const webhooks = await api.listWebhooks(publicationId);
 
-  // The managed description is the primary key — it survives URL changes
-  // when a brand moves parents
+  // The managed description survives a parent move, the exact URL a reworded
+  // description, and the forwarder route both at once
   const existing = webhooks.find((wh) => wh.description === WEBHOOK_DESCRIPTION)
-    || webhooks.find((wh) => wh.url === desiredUrl);
+    || webhooks.find((wh) => wh.url === desiredUrl)
+    || webhooks.find(isForwarder);
 
   if (existing) {
     const patch = {};
@@ -70,6 +80,9 @@ module.exports = async function ensureWebhook(context) {
     }
     if (existing.enabled === false) {
       patch.enabled = true;
+    }
+    if (existing.description !== WEBHOOK_DESCRIPTION) {
+      patch.description = WEBHOOK_DESCRIPTION;
     }
 
     if (Object.keys(patch).length === 0) {
@@ -97,7 +110,7 @@ module.exports = async function ensureWebhook(context) {
   });
   const newId = created?.data?.id || created?.id || '(unknown id)';
   console.log(`      ${chalk.green('✓')} Webhook created ${chalk.dim(`(${newId})`)}`);
-  console.log(`      ${chalk.dim('→')} ${chalk.dim(`${parentApi}/omega/marketing/webhook/forward`)}`);
+  console.log(`      ${chalk.dim('→')} ${chalk.dim(`${parentApi}${FORWARD_PATH}`)}`);
 
   return { output: { webhook: { id: newId, created: true } } };
 };
