@@ -1,4 +1,5 @@
 const powertools = require('node-powertools');
+const { INTERVAL_PER_CADENCE, CADENCE_PER_INTERVAL } = require('@omega.js/config');
 const fetchFailure = require('../fetch-failure.js');
 const assertRefundLinkage = require('../refund-linkage.js');
 const { toProduct, productById, unresolvedProduct, resolvePrice } = require('../products.js');
@@ -9,10 +10,6 @@ const instance = () => require('../../../index.js');
 const assertLicensedPayments = require('../license.js');
 const { LIVE_URL, SANDBOX_URL, sessionOf, keepToken, tryAuth } = require('../paypal-session.js');
 const { stamp } = require('../../stamp.js');
-
-// PayPal interval → unified frequency map
-const INTERVAL_TO_FREQUENCY = { YEAR: 'annually', MONTH: 'monthly', WEEK: 'weekly', DAY: 'daily' };
-const FREQUENCY_TO_INTERVAL = { annually: 'YEAR', monthly: 'MONTH', weekly: 'WEEK', daily: 'DAY' };
 
 // The statuses of a subscription transaction that took money, refunded since or not
 const PAID_TRANSACTION_STATUSES = ['COMPLETED', 'PARTIALLY_REFUNDED', 'REFUNDED'];
@@ -382,8 +379,8 @@ const PayPal = {
     });
     const plans = response.plans || [];
 
-    // Map frequency to PayPal interval unit
-    const intervalUnit = FREQUENCY_TO_INTERVAL[frequency] || 'MONTH';
+    // PayPal's interval unit is the cadence's billing unit, uppercased
+    const intervalUnit = INTERVAL_PER_CADENCE[frequency]?.toUpperCase() || 'MONTH';
 
     // Find matching active plan by interval + amount + trial-cycle presence
     for (const plan of plans) {
@@ -806,7 +803,7 @@ function resolveFrequency(raw) {
   const regularCycle = plan.billing_cycles?.find(c => c.tenure_type === 'REGULAR');
 
   if (regularCycle?.frequency?.interval_unit) {
-    return INTERVAL_TO_FREQUENCY[regularCycle.frequency.interval_unit] || null;
+    return CADENCE_PER_INTERVAL[regularCycle.frequency.interval_unit.toLowerCase()] || null;
   }
 
   // Fallback: try inline plan info from ?fields=plan
@@ -814,7 +811,7 @@ function resolveFrequency(raw) {
   if (inlinePlan?.billing_cycles) {
     const cycle = inlinePlan.billing_cycles.find(c => c.tenure_type === 'REGULAR');
     if (cycle?.frequency?.interval_unit) {
-      return INTERVAL_TO_FREQUENCY[cycle.frequency.interval_unit] || null;
+      return CADENCE_PER_INTERVAL[cycle.frequency.interval_unit.toLowerCase()] || null;
     }
   }
 

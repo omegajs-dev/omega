@@ -4,7 +4,7 @@
  * reads (`payments.products[id].*`) instead of recomputing it per case.
  */
 
-const FREQ_TO_INTERVAL = { daily: 'day', weekly: 'week', monthly: 'month', annually: 'year' };
+const { INTERVAL_PER_CADENCE } = require('@omega.js/config');
 
 /**
  * Each product's stripeProductId, frequency, interval and price, resolved from config.
@@ -25,7 +25,7 @@ function paymentsMeta(config) {
         type: p.type,
         stripeProductId: p.stripe?.productId || `_test_${p.id}`,
         frequency: freq,
-        interval: FREQ_TO_INTERVAL[freq] || null,
+        interval: INTERVAL_PER_CADENCE[freq] || null,
         price: freq ? p.prices[freq] : 0,
         trial: p.trial || null,
       }];

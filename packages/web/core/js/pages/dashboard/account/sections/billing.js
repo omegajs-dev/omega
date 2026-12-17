@@ -9,8 +9,7 @@ import { createLogger } from '__main_assets__/js/libs/logger.js';
 import { productPrice } from '__main_assets__/js/libs/payment-config.js';
 import initializeTooltips from '__main_assets__/js/libs/initialize-tooltips.js';
 import { event } from '__main_assets__/js/libs/analytics.js';
-import { FREQUENCIES } from '../../../payment/checkout/modules/state.js';
-import { soldCadences } from '@omega.js/client/modules/payment-cadences.js';
+import { SUBSCRIPTION_CADENCES, INTERVAL_PER_CADENCE, soldCadences } from '@omega.js/client/modules/payment-cadences.js';
 import { resolveFeatures, nextReset } from '@omega.js/client/modules/features.js';
 
 const logger = createLogger('account:billing');
@@ -53,8 +52,6 @@ const STATUS_CONFIG = {
   suspended:  { label: 'Suspended', badgeClass: 'omega-status omega-status--danger', dotClass: 'omega-dot omega-dot--danger' },
   cancelled:  { label: 'Cancelled', badgeClass: 'omega-status',                       dotClass: 'omega-dot omega-dot--muted' },
 };
-
-const FREQUENCY_LABELS = { daily: 'day', weekly: 'week', monthly: 'month', annually: 'year' };
 
 // The cadence toggle's segment copy — the same wording the pricing page's
 // billing toggle uses, for the same catalog frequencies.
@@ -587,7 +584,7 @@ function switchableProducts() {
 
 // Every cadence the brand actually sells a switchable plan at, shortest first.
 function availableCadences() {
-  return FREQUENCIES.filter(frequency => switchableProducts().some(product => soldCadences(product.prices).includes(frequency)));
+  return SUBSCRIPTION_CADENCES.filter(frequency => switchableProducts().some(product => soldCadences(product.prices).includes(frequency)));
 }
 
 // The cadence the modal opens on: the one the account is billed at, whenever
@@ -710,7 +707,7 @@ function populatePlanOptions($container) {
         <label class="omega-plan-card__head" for="${id}">
           <span class="omega-plan-card__name">${omega.utilities.escapeHTML(product.name || product.id)}</span>
           ${current ? '<span class="omega-chip omega-plan-card__badge">Current plan</span>' : ''}
-          <span class="omega-plan-card__price">${omega.utilities.escapeHTML(formatCurrency(productPrice(product, frequency), currency))}<span class="omega-plan-card__per"> / ${FREQUENCY_LABELS[frequency] || frequency}</span></span>
+          <span class="omega-plan-card__price">${omega.utilities.escapeHTML(formatCurrency(productPrice(product, frequency), currency))}<span class="omega-plan-card__per"> / ${INTERVAL_PER_CADENCE[frequency] || frequency}</span></span>
         </label>
         ${features}
       </div>
@@ -1198,7 +1195,7 @@ function discountWhenText(discount, frequency) {
     return 'Applied to every bill for as long as you stay';
   }
 
-  return `Applied to your next ${FREQUENCY_LABELS[frequency] || 'bill'}`;
+  return `Applied to your next ${INTERVAL_PER_CADENCE[frequency] || 'bill'}`;
 }
 
 // What the offer SAYS: the brand's own number and the cadence the subscription
@@ -1211,7 +1208,7 @@ function winbackHeadline(offer, frequency) {
     return `Take ${off} off for as long as you stay`;
   }
 
-  return `Take ${off} off your next ${FREQUENCY_LABELS[frequency] || 'cycle'}`;
+  return `Take ${off} off your next ${INTERVAL_PER_CADENCE[frequency] || 'cycle'}`;
 }
 
 // ─── Cancellation Form ──────────────────────────────────────

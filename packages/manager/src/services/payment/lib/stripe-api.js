@@ -7,7 +7,7 @@
  * Radar rules API — the stripe-radar operation is manual guidance).
  */
 const Stripe = require('stripe');
-const { STRIPE_API_VERSION } = require('@omega.js/config');
+const { STRIPE_API_VERSION, INTERVAL_PER_CADENCE } = require('@omega.js/config');
 
 class StripeAPI {
   constructor(secretKey) {
@@ -95,7 +95,7 @@ class StripeAPI {
       unit_amount: Math.round(amount * 100), // Stripe uses cents
       currency,
       recurring: {
-        interval: { annually: 'year', monthly: 'month', weekly: 'week', daily: 'day' }[interval] || 'month',
+        interval: INTERVAL_PER_CADENCE[interval] || 'month',
       },
     });
   }

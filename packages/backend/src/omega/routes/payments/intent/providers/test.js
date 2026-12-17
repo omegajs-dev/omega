@@ -1,6 +1,6 @@
 const fetch = require('wonderful-fetch');
 const powertools = require('node-powertools');
-const { DAYS_PER_CADENCE } = require('@omega.js/config');
+const { DAYS_PER_CADENCE, INTERVAL_PER_CADENCE } = require('@omega.js/config');
 const discountCodes = require('../../../../libraries/payment/discount-codes.js');
 const env = require('../../../../libraries/env.js');
 const TestLib = require('../../../../libraries/payment/providers/test.js');
@@ -63,9 +63,7 @@ async function createSubscriptionIntent({ uid, orderId, product, frequency, tria
   const eventId = `_test-evt-${timestamp}`;
   const invoiceId = `_test-in-${timestamp}`;
 
-  // Map frequency to Stripe interval
-  const FREQUENCY_TO_INTERVAL = { annually: 'year', monthly: 'month', weekly: 'week', daily: 'day' };
-  const interval = FREQUENCY_TO_INTERVAL[frequency] || 'month';
+  const interval = INTERVAL_PER_CADENCE[frequency] || 'month';
 
   // Build timestamps
   const now = Math.floor(timestamp / 1000);

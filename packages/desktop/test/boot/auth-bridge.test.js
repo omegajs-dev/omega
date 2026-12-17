@@ -56,14 +56,16 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
 
     /**
      * Run `fn` with a fresh window on the main view and what main's auth handlers were
-     * asked and answered, main's session staged as `mainUser`. `page(code, ...args)`
-     * runs a function in the window.
+     * asked and answered. `main` is main's staged session, signed out while the window
+     * boots so its first sync is due nothing; a case signs it in by setting `main.currentUser`.
+     * `page(code, ...args)` runs a function in the window.
      */
-    async function withWindow(mainUser, fn) {
+    async function withWindow(fn) {
       const { auth } = omega;
       const saved = { ...auth };
       const heard = { syncs: [], pushes: [], signOuts: 0 };
-      auth._firebaseAuth = mainUser && { currentUser: mainUser };
+      const main = { currentUser: null };
+      auth._firebaseAuth = main;
       auth._handleSyncRequest = async (contextUid) => {
         const answer = await saved._handleSyncRequest(contextUid);
         heard.syncs.push({ contextUid, answer });
@@ -84,7 +86,7 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
       try {
         // The view's entry initializes its own instance, the bridge wired before the shell.
         await waitFor(() => page(() => Boolean(window.__omegaInstance?.shell)));
-        return await fn({ page, heard });
+        return await fn({ page, heard, main });
       } finally {
         win.destroy();
         Object.assign(auth, saved);
@@ -111,14 +113,14 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
     const notice = () => document.querySelector('.alert')?.textContent || null;
 
     test('a window that opens signed out asks main with a null uid, once', async () => {
-      return withWindow(null, async ({ heard }) => heard.syncs.map(({ contextUid }) => contextUid));
+      return withWindow(async ({ heard }) => heard.syncs.map(({ contextUid }) => contextUid));
     }, (value) => assert.deepStrictEqual(value, [null]));
 
     // Main answers a sync-request that needs a token by POSTing /omega/user/token, the
     // app's first backend call, on a function that is cold at every launch. The ping goes
     // out before the bridge waits on anything, so the cold start burns down while auth settles.
     test('the bridge warms the backend first, then syncs', async () => {
-      return withWindow(null, async ({ page }) => {
+      return withWindow(async ({ page }) => {
         const before = pings.length;
         const timeline = await page(async (hosting) => {
           const instance = window.__omegaInstance;
@@ -142,8 +144,9 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
     });
 
     test('matching UIDs short-circuit in main\'s handler: no token round-trip, no local sign-in or sign-out', async () => {
-      return withWindow({ uid: bridge.account.uid }, async ({ page, heard }) => {
+      return withWindow(async ({ page, heard, main }) => {
         heard.syncs.length = 0;   // the window's own boot asked signed out
+        main.currentUser = { uid: bridge.account.uid };
         await page(stageSession, { uid: bridge.account.uid });
         await page(() => window.__omegaInstance._wireAuthBridge());
         return { syncs: heard.syncs, local: await page(() => window.__local) };
@@ -156,7 +159,7 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
     });
 
     test('a click on the signin and account triggers opens the sign-in flow and the account page', async () => {
-      return withWindow(null, async ({ page }) => {
+      return withWindow(async ({ page }) => {
         opened.length = 0;
         await page(click, 'omega-signin');
         await waitFor(() => opened.length === 1);
@@ -171,7 +174,7 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
     // desktop it signs MAIN out, and the window's own sign-out is the broadcast
     // listener's, so one click signs the window out exactly once.
     test('a click on the client\'s signout trigger signs main out once, and the window through the broadcast alone', async () => {
-      return withWindow(null, async ({ page, heard }) => {
+      return withWindow(async ({ page, heard }) => {
         await page(stageSession, { uid: bridge.account.uid });
         await page(() => { window.confirm = () => true; });
         await page(click, 'omega-signout');
@@ -186,7 +189,8 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
     });
 
     test('the signout trigger shows the failure notice when main\'s Firebase sign-out rejects', async () => {
-      return withWindow({ uid: bridge.account.uid }, async ({ page }) => {
+      return withWindow(async ({ page, main }) => {
+        main.currentUser = { uid: bridge.account.uid };
         omega.auth._firebaseModule = { signOut: async () => { throw new Error('boom'); } };
         await page(() => { window.confirm = () => true; });
         await page(click, 'omega-signout');
@@ -194,9 +198,10 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
       });
     }, (value) => assert.strictEqual(value, 'Failed to sign out. Please try again.'));
 
-    // Point the window's client at the suite's emulators, wire the bridge, then sign
-    // `account` in, or nobody: Firebase's own callback lands the state, and the client
-    // reads the account document from Firestore. Answers once that state has landed.
+    // Point the window's client at the suite's emulators, sign `account` in, or nobody,
+    // then wire the bridge on that state: Firebase's own callback lands it, the client
+    // reads the account document from Firestore, and the bridge pushes it. The window
+    // then matches main's session, so its sync is due nothing. Answers once the push has landed.
     const landState = async (firebase, account) => {
       const instance = window.__omegaInstance;
       window.__plans = [];
@@ -205,27 +210,49 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
       instance.config.dev = firebase.config.dev;
       const prior = instance.auth.state;
       await instance._initializeFirebase();
-      await instance._wireAuthBridge();
       if (account) await instance.auth.signInWithEmailAndPassword(account.email, account.password);
       await new Promise((resolve) => {
         instance.auth.listen((state) => {
           if (state !== prior && (account ? state.user.uid === account.uid : !state.user.authenticated)) resolve();
         });
       });
+      await instance._wireAuthBridge();
       // A round trip on the same channel pair: whatever was pushed before it has landed.
       await instance.getMainUser();
       return instance.auth.user.toJSON();
     };
 
+    // Sign `account` in on a window whose bridge is already wired, as the app does: the
+    // bridge's listener hears it live. Answers once that state's push has landed.
+    const signInLater = async (account) => {
+      const instance = window.__omegaInstance;
+      const landed = new Promise((resolve) => {
+        instance.auth.listen((state) => { if (state.user.uid === account.uid) resolve(); });
+      });
+      await instance.auth.signInWithEmailAndPassword(account.email, account.password);
+      await landed;
+      await instance.getMainUser();
+    };
+
     test('a window on the emulators with nobody signed in pushes nothing', async () => {
-      return withWindow(null, async ({ page, heard }) => {
+      return withWindow(async ({ page, heard }) => {
         await page(landState, bridge, null);
         return heard.pushes;
       });
     }, (value) => assert.deepStrictEqual(value, []));
 
+    test('a sign-in that lands after the bridge is wired, both sides signed out, is pushed once', async () => {
+      return withWindow(async ({ page, heard, main }) => {
+        await page(landState, bridge, null);
+        main.currentUser = { uid: bridge.account.uid };
+        await page(signInLater, bridge.account);
+        return heard.pushes.map(({ uid }) => uid);
+      });
+    }, (value) => assert.deepStrictEqual(value, [signedUp.uid]));
+
     test('a window signed in on the emulators pushes { uid, document, identity }, the document read from Firestore', async () => {
-      return withWindow({ uid: bridge.account.uid }, async ({ page, heard }) => {
+      return withWindow(async ({ page, heard, main }) => {
+        main.currentUser = { uid: bridge.account.uid };
         const rendererUser = await page(landState, bridge, bridge.account);
         return { pushes: heard.pushes, rendererUser };
       });
@@ -240,7 +267,8 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
     });
 
     test('main\'s auth.user is built from that push, and the window hears one plan-changed broadcast of it', async () => {
-      return withWindow({ uid: bridge.account.uid }, async ({ page }) => {
+      return withWindow(async ({ page, main }) => {
+        main.currentUser = { uid: bridge.account.uid };
         const { authenticated, plan } = omega.auth.user;
         const rendererUser = await page(landState, bridge, bridge.account);
         const { user } = omega.auth;
