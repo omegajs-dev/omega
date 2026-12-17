@@ -578,6 +578,8 @@ Consumer page frontmatter still overrides presentation per-page (hero copy,
 fictional defaults (the dispersal-era `### ALL PAGES ###` marker convention
 is dead — pinned by a contract test).
 
+`pricing.price_per_unit` divides the amount each toggle side shows by the plan's value for its feature, so the annual side divides the FLOORED monthly equivalent: $99 a year over 10 units reads $0.80, not $0.83.
+
 Trial and refund claims are GATED — the framework states neither on its own
 ([#273](https://github.com/omegajs-dev/omega/issues/273)). A trial is
 catalog data: `resolved.pricing.trialDays` is the one number a page may speak

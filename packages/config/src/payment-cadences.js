@@ -1,8 +1,9 @@
 /**
  * payment-cadences.js: the billing cadences a subscription product prices, in
- * the order the checkout lists them, and the months each one spans. A one-time
- * product prices `once` instead. The config validator, the pricing composer, the
- * backend's Chargebee library and, through @omega.js/client, the browser read these.
+ * the order the checkout lists them, the months and days each one spans, and the
+ * one rule for which of them a plan sells. A one-time product prices `once`
+ * instead. The config validator, the pricing composer, the backend and, through
+ * @omega.js/client, the browser read these.
  */
 
 const SUBSCRIPTION_CADENCES = Object.freeze(['daily', 'weekly', 'monthly', 'annually']);
@@ -10,4 +11,16 @@ const SUBSCRIPTION_CADENCES = Object.freeze(['daily', 'weekly', 'monthly', 'annu
 // A cadence's price over this is its monthly equivalent
 const MONTHS_PER_CADENCE = Object.freeze({ daily: 1 / 30, weekly: 1 / 4, monthly: 1, annually: 12 });
 
-module.exports = { SUBSCRIPTION_CADENCES, MONTHS_PER_CADENCE };
+// How long one billing period of each cadence runs
+const DAYS_PER_CADENCE = Object.freeze({ daily: 1, weekly: 7, monthly: 30, annually: 365 });
+
+/**
+ * The cadences a plan sells: those it prices above 0. A plan selling none is free.
+ * @param {object} [prices] - the plan's prices, by cadence; none sells nothing
+ * @returns {Array<string>} in SUBSCRIPTION_CADENCES order
+ */
+function soldCadences(prices) {
+  return SUBSCRIPTION_CADENCES.filter((cadence) => prices?.[cadence] > 0);
+}
+
+module.exports = { SUBSCRIPTION_CADENCES, MONTHS_PER_CADENCE, DAYS_PER_CADENCE, soldCadences };

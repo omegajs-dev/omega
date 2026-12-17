@@ -38,7 +38,7 @@ const { resolveWinbackOffer, WINBACK_OFFER_DEFAULTS, WINBACK_DURATIONS } = requi
 const { PAYMENT_PROVIDERS, paymentProvider, STRIPE_API_VERSION } = require('./payment-providers.js');
 const { EMAIL_PROVIDERS, emailProvider, emailProviderForRole } = require('./email-providers.js');
 const { ANALYTICS_PROVIDERS, analyticsProvider } = require('./analytics-providers.js');
-const { SUBSCRIPTION_CADENCES, MONTHS_PER_CADENCE } = require('./payment-cadences.js');
+const { SUBSCRIPTION_CADENCES, MONTHS_PER_CADENCE, DAYS_PER_CADENCE, soldCadences } = require('./payment-cadences.js');
 const { REPO_PROVIDERS, HOSTING_PROVIDERS, repoBlock, sourceRepo, repoDrift, repoMissing, releasesRepo, websiteRepo, hostingProvider, pagesHost, pagesAddress, defaultAddressReason, brandVisibility } = require('./repo.js');
 const { FUNCTIONS_REGION, isDefaultPagesHost, apiAddress } = require('./api-address.js');
 const { isDemoProject } = require('./demo.js');
@@ -237,6 +237,8 @@ module.exports = {
   paymentProvider,
   SUBSCRIPTION_CADENCES,
   MONTHS_PER_CADENCE,
+  DAYS_PER_CADENCE,
+  soldCadences,
   // The one Stripe API version: every Stripe client asks for it, and every
   // webhook endpoint the manager creates names it
   STRIPE_API_VERSION,

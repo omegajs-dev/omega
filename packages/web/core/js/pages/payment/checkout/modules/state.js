@@ -4,7 +4,7 @@
 import { calculatePrices } from './pricing.js';
 import { productPrice } from '__main_assets__/js/libs/payment-config.js';
 import omega from '@omega.js/web/runtime';
-import { SUBSCRIPTION_CADENCES } from '@omega.js/client/modules/payment-cadences.js';
+import { SUBSCRIPTION_CADENCES, DAYS_PER_CADENCE, soldCadences } from '@omega.js/client/modules/payment-cadences.js';
 
 // Every billing frequency a subscription sells, in the order the checkout lists them
 export const FREQUENCIES = SUBSCRIPTION_CADENCES;
@@ -126,13 +126,6 @@ export function offeredPaymentMethods(product, fullyDiscounted) {
   };
 }
 
-// The cadences a product sells: only the ones its prices name are asked, so a
-// cadence it does not sell is never read
-export function getAvailableFrequencies(product) {
-  if (!product?.prices) return [];
-  return FREQUENCIES.filter(f => Object.prototype.hasOwnProperty.call(product.prices, f) && productPrice(product, f) > 0);
-}
-
 // A cadence's price, or null when the product does not sell it
 function availablePrice(product, available, frequency) {
   return available.includes(frequency) ? productPrice(product, frequency) : null;
@@ -153,7 +146,7 @@ export function resolveFrequency(product, frequencyParam) {
     return ONE_TIME_FREQUENCY;
   }
 
-  const available = getAvailableFrequencies(product);
+  const available = soldCadences(product.prices);
 
   if (frequencyParam && FREQUENCIES.includes(frequencyParam) && available.includes(frequencyParam)) {
     return frequencyParam;
@@ -174,7 +167,7 @@ export function buildBindingsState() {
   const cycle = state.frequency;
 
   // Determine which frequencies are available for this product
-  const availableFrequencies = getAvailableFrequencies(product);
+  const availableFrequencies = soldCadences(product?.prices);
 
   // Only a cadence the product sells is read; one it does not sell binds null
   const monthlyPrice = availablePrice(product, availableFrequencies, 'monthly');
@@ -299,9 +292,6 @@ export function formatCurrency(amount) {
   return `$${Number(amount).toFixed(2)}`;
 }
 
-// Map frequency to renewal period in days
-const FREQUENCY_DAYS = { daily: 1, weekly: 7, monthly: 30, annually: 365 };
-
 // Build subscription terms text
 function buildTermsText(product, cycle, hasFreeTrial, prices, hasDiscount) {
   if (!product || product.type !== 'subscription') return '';
@@ -313,7 +303,7 @@ function buildTermsText(product, cycle, hasFreeTrial, prices, hasDiscount) {
   // charge lands on is the trial's own length, not a default one.
   const daysToAdd = hasFreeTrial
     ? product.trial.days
-    : (FREQUENCY_DAYS[cycle] || 30);
+    : (DAYS_PER_CADENCE[cycle] || 30);
   renewalDate.setDate(renewalDate.getDate() + daysToAdd);
 
   const formatted = renewalDate.toLocaleDateString('en-US', {

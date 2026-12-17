@@ -218,7 +218,7 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
     };
 
     test('a window on the emulators with nobody signed in pushes nothing', async () => {
-      return withWindow({ uid: bridge.account.uid }, async ({ page, heard }) => {
+      return withWindow(null, async ({ page, heard }) => {
         await page(landState, bridge, null);
         return heard.pushes;
       });

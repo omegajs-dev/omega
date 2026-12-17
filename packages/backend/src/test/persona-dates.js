@@ -4,12 +4,8 @@
  * the recent history (days or hours back) a persona has lived.
  */
 
+const { DAYS_PER_CADENCE } = require('@omega.js/config');
 const { stamp } = require('../omega/libraries/stamp.js');
-
-// How long each billing cadence runs: the SAME periods the test provider's
-// fabricated subscriptions are given (routes/payments/intent/providers/test.js
-// FREQUENCY_TO_PERIOD), so a seeded term matches what a real cycle records.
-const CYCLE_DAYS = { daily: 1, weekly: 7, monthly: 30, annually: 365 };
 
 // A moment `seconds` from now (negative for the past), as a stamp
 function fromNow(seconds) {
@@ -26,7 +22,7 @@ function fromNow(seconds) {
  * @param {string} [frequency] - Billing cadence ('monthly', 'annually', ...)
  */
 function getCycleExpires(frequency = 'monthly') {
-  const days = CYCLE_DAYS[frequency] || CYCLE_DAYS.monthly;
+  const days = DAYS_PER_CADENCE[frequency] || DAYS_PER_CADENCE.monthly;
   return fromNow(days * 86400);
 }
 
@@ -77,7 +73,6 @@ function getHoursAgo(hours) {
 }
 
 module.exports = {
-  CYCLE_DAYS,
   DEFAULT_TRIAL_DAYS,
   getCycleExpires,
   getTrialExpires,

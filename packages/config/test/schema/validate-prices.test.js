@@ -2,12 +2,13 @@
  * validate-prices.test.js: every product names its type, its prices name only
  * the keys that type sells (a subscription its cadences, a one-time product
  * `once`), and a paid product always names one, so no misspelled or missing
- * price reaches a page that would show it as free.
+ * price reaches a page that would show it as free. `soldCadences` is the one
+ * answer to which cadences a plan sells.
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
 
-const { validateConfig, SUBSCRIPTION_CADENCES } = require('../../src/index.js');
+const { validateConfig, SUBSCRIPTION_CADENCES, soldCadences } = require('../../src/index.js');
 
 const VALID = { brand: { id: 'sandbox-brand', name: 'Sandbox Brand' } };
 
@@ -64,6 +65,24 @@ describe('validate-prices', () => {
 
   test('the cadence keys are the one list the checkout and Chargebee price by', () => {
     assert.deepStrictEqual(SUBSCRIPTION_CADENCES, ['daily', 'weekly', 'monthly', 'annually']);
+  });
+
+  test('a plan sells each cadence it prices above 0, in the cadence list\'s order', () => {
+    assert.deepStrictEqual(soldCadences({ annually: 99.99, monthly: 9.99 }), ['monthly', 'annually']);
+  });
+
+  test('a cadence priced 0 is not sold, and a plan pricing only 0 sells nothing', () => {
+    assert.deepStrictEqual(soldCadences({ monthly: 0, annually: 50 }), ['annually']);
+    assert.deepStrictEqual(soldCadences({ monthly: 0 }), []);
+  });
+
+  test('a plan with no prices, or an empty prices object, sells nothing', () => {
+    assert.deepStrictEqual(soldCadences(undefined), []);
+    assert.deepStrictEqual(soldCadences({}), []);
+  });
+
+  test('a cadence key holding no number is not sold, never a throw', () => {
+    assert.deepStrictEqual(soldCadences({ monthly: null, weekly: 3 }), ['weekly']);
   });
 
   test('a subscription with no prices is the free tier and passes', () => {

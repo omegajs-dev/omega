@@ -133,7 +133,7 @@ describe('head-foot-fixes', () => {
     assert.ok(match, 'the pricing page emits the Product block');
     const product = JSON.parse(match[1]);
     assert.strictEqual(product['@type'], 'Product');
-    assert.strictEqual(Number(product.offers.price), 12, 'the Offer is the lowest plan price the page shows');
+    assert.strictEqual(Number(product.offers.price), 12, 'the Offer is the lowest monthly plan price');
     assert.strictEqual(product.offers.priceCurrency, 'EUR', 'in the catalog\'s own currency');
 
     assert.strictEqual(productBlock(pages.get('/')), null, 'the home page sells nothing');

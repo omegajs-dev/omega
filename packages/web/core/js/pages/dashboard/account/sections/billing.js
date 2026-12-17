@@ -9,7 +9,8 @@ import { createLogger } from '__main_assets__/js/libs/logger.js';
 import { productPrice } from '__main_assets__/js/libs/payment-config.js';
 import initializeTooltips from '__main_assets__/js/libs/initialize-tooltips.js';
 import { event } from '__main_assets__/js/libs/analytics.js';
-import { FREQUENCIES, getAvailableFrequencies } from '../../../payment/checkout/modules/state.js';
+import { FREQUENCIES } from '../../../payment/checkout/modules/state.js';
+import { soldCadences } from '@omega.js/client/modules/payment-cadences.js';
 import { resolveFeatures, nextReset } from '@omega.js/client/modules/features.js';
 
 const logger = createLogger('account:billing');
@@ -586,9 +587,7 @@ function switchableProducts() {
 
 // Every cadence the brand actually sells a switchable plan at, shortest first.
 function availableCadences() {
-  const sold = new Set(switchableProducts().flatMap(product => getAvailableFrequencies(product)));
-
-  return FREQUENCIES.filter(frequency => sold.has(frequency));
+  return FREQUENCIES.filter(frequency => switchableProducts().some(product => soldCadences(product.prices).includes(frequency)));
 }
 
 // The cadence the modal opens on: the one the account is billed at, whenever
@@ -650,7 +649,7 @@ function annualSavingsPercent() {
   let best = 0;
 
   for (const product of switchableProducts()) {
-    const sold = getAvailableFrequencies(product);
+    const sold = soldCadences(product.prices);
 
     if (!sold.includes('monthly') || !sold.includes('annually')) {
       continue;
@@ -680,7 +679,7 @@ function populatePlanOptions($container) {
   const frequency = switcherFrequency;
 
   const options = switchableProducts()
-    .filter(product => getAvailableFrequencies(product).includes(frequency))
+    .filter(product => soldCadences(product.prices).includes(frequency))
     .map(product => ({
       product: product,
       current: isCurrentPlan(product.id, frequency, currentProductId, currentFrequency),

@@ -11,7 +11,7 @@
  */
 
 const Logger = require('@omega.js/devkit/logger');
-const { SUBSCRIPTION_CADENCES, MONTHS_PER_CADENCE } = require('@omega.js/config');
+const { SUBSCRIPTION_CADENCES, MONTHS_PER_CADENCE, soldCadences } = require('@omega.js/config');
 
 const logger = new Logger('pricing');
 
@@ -61,15 +61,6 @@ function composeFeatures(product, catalog) {
       definition: catalog[id].definition || null,
       value: normalizeValue(values[id]),
     }));
-}
-
-/**
- * The cadences a plan sells: those it prices above 0. A plan selling none is free.
- * @param {object} prices - the plan's prices, by cadence
- * @returns {Array<string>} in SUBSCRIPTION_CADENCES order
- */
-function soldCadences(prices) {
-  return SUBSCRIPTION_CADENCES.filter((cadence) => prices[cadence] > 0);
 }
 
 /**
@@ -138,8 +129,8 @@ function composePlan(product, catalog) {
 }
 
 /**
- * A plan's rank in the catalog-order check: 0 for a free plan, else the cheapest
- * monthly equivalent across the cadences it sells.
+ * A plan's cheapest monthly equivalent across the cadences it sells, 0 for a free
+ * plan: its rank in the catalog-order check, and what the structured data offers.
  * @param {object} plan - a composed plan
  * @returns {number}
  */
@@ -243,7 +234,7 @@ function visibleProducts(payment) {
  * features catalog.
  * @param {object} payment - resolved config `payment` section
  * @param {object} [features] - resolved config `features` catalog
- * @returns {object|null} { plans, oneTime, enterprise, billing, savingsPercent, trialDays, lowestPrice (the lowest paid plan's at-rest price, 0 when every plan is free), comparison } or null when the catalog is empty
+ * @returns {object|null} { plans, oneTime, enterprise, billing, savingsPercent, trialDays, lowestPrice (the lowest paid plan's cheapest monthly equivalent, rounded to cents, 0 when every plan is free), comparison } or null when the catalog is empty
  */
 function composePricing(payment, features) {
   // Every lane below composes from what the page may show (a catalog of
@@ -288,30 +279,28 @@ function composePricing(payment, features) {
 
   // Billing toggle only exists when both cadences are actually purchasable
   const billing = {
-    monthly: plans.some((plan) => plan.prices.monthly > 0),
-    annually: plans.some((plan) => plan.prices.annually > 0),
+    monthly: plans.some((plan) => soldCadences(plan.prices).includes('monthly')),
+    annually: plans.some((plan) => soldCadences(plan.prices).includes('annually')),
   };
 
   // What a paid card shows at rest, before the visitor touches the toggle: the side the
-  // page checks at load, annual wherever annual billing exists. The page's structured
-  // data offers the lowest PAID one (a free tier is no offer), and 0 when every plan is free.
+  // page checks at load, annual wherever annual billing exists
   const sideAtRest = billing.annually ? 'annually' : 'monthly';
-  for (const plan of plans) {
-    if (plan.free) {
-      plan.billedAtRest = null;
-      continue;
-    }
-
-    plan.billedAtRest = plan.shown[sideAtRest].cadence;
+  const paidPlans = plans.filter((plan) => !plan.free);
+  for (const plan of paidPlans) {
     plan.prices.atRest = plan.shown[sideAtRest].amount;
   }
-  const paidAtRest = plans.filter((plan) => !plan.free).map((plan) => plan.prices.atRest);
-  const lowestPrice = plans.length === 0 ? null : (paidAtRest.length > 0 ? Math.min(...paidAtRest) : 0);
+
+  // The page's structured data offers ONE unit, a month: the lowest paid plan's cheapest
+  // monthly equivalent, in cents (a free tier is no offer), and 0 when every plan is free
+  const lowestMonthly = paidPlans.length > 0 ? Math.min(...paidPlans.map(planRank)) : 0;
+  const lowestPrice = plans.length === 0 ? null : Math.round(lowestMonthly * 100) / 100;
 
   // Honest annual-savings badge: the best real discount across paid plans
   let savingsPercent = 0;
   for (const plan of plans) {
-    if (plan.prices.monthly > 0 && plan.prices.annually > 0) {
+    const sold = soldCadences(plan.prices);
+    if (sold.includes('monthly') && sold.includes('annually')) {
       const percent = Math.round((1 - plan.prices.annually / (plan.prices.monthly * 12)) * 100);
       if (percent > savingsPercent) savingsPercent = percent;
     }
@@ -321,7 +310,6 @@ function composePricing(payment, features) {
   // UNIVERSAL ("every paid plan starts with a N-day free trial"), so it exists
   // only when every paid plan agrees; otherwise 0, and that copy renders nowhere.
   // `plan.trialDays` still states each plan's own truth.
-  const paidPlans = plans.filter((plan) => !plan.free);
   const trialDays = paidPlans.length > 0 && paidPlans.every((plan) => plan.trialDays === paidPlans[0].trialDays)
     ? paidPlans[0].trialDays
     : 0;

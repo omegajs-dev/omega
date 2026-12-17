@@ -1,4 +1,5 @@
 const powertools = require('node-powertools');
+const { DAYS_PER_CADENCE } = require('@omega.js/config');
 const TestLib = require('../../../../libraries/payment/providers/test.js');
 
 /**
@@ -22,7 +23,7 @@ module.exports = {
 
     const timestamp = Date.now();
     const now = Math.floor(timestamp / 1000);
-    const periodEnd = now + (30 * 86400);
+    const periodEnd = now + ((DAYS_PER_CADENCE[frequency] || 30) * 86400);
 
     // The TARGET product's Stripe ID — this is what makes the pipeline resolve the
     // new plan. Falls back to the "_test_<id>" sentinel when no real Stripe

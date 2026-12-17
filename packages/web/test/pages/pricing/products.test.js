@@ -465,6 +465,22 @@ describe('pricing', () => {
     assert.strictEqual(warnings.length, 0, '$3 a week sits below $20 a month');
   });
 
+  test('the Product Offer is the lowest MONTHLY price: $3 a week is $12 a month, so $8 a month wins', async () => {
+    const pages = await buildWith({
+      ...miniData,
+      payment: {
+        products: [
+          { id: 'monthly', name: 'Monthly', type: 'subscription', prices: { monthly: 8 } },
+          { id: 'weekly', name: 'Weekly', type: 'subscription', prices: { weekly: 3 } },
+        ],
+      },
+    }, { activeTheme: 'classy' });
+    const block = pages.get('/pricing').match(/<script id="omega-schema-product"[^>]*>([\s\S]*?)<\/script>/);
+
+    assert.ok(block, 'the pricing page emits the Product block');
+    assert.strictEqual(Number(JSON.parse(block[1]).offers.price), 8);
+  });
+
   test('classy: monthly-only catalog hides the billing toggle', async () => {
     const pages = await buildWith({
       ...miniData,

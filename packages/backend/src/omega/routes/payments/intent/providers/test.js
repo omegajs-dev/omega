@@ -1,5 +1,6 @@
 const fetch = require('wonderful-fetch');
 const powertools = require('node-powertools');
+const { DAYS_PER_CADENCE } = require('@omega.js/config');
 const discountCodes = require('../../../../libraries/payment/discount-codes.js');
 const env = require('../../../../libraries/env.js');
 const TestLib = require('../../../../libraries/payment/providers/test.js');
@@ -64,12 +65,11 @@ async function createSubscriptionIntent({ uid, orderId, product, frequency, tria
 
   // Map frequency to Stripe interval
   const FREQUENCY_TO_INTERVAL = { annually: 'year', monthly: 'month', weekly: 'week', daily: 'day' };
-  const FREQUENCY_TO_PERIOD = { annually: 365 * 86400, monthly: 30 * 86400, weekly: 7 * 86400, daily: 1 * 86400 };
   const interval = FREQUENCY_TO_INTERVAL[frequency] || 'month';
 
   // Build timestamps
   const now = Math.floor(timestamp / 1000);
-  const periodEnd = now + (FREQUENCY_TO_PERIOD[frequency] || 30 * 86400);
+  const periodEnd = now + ((DAYS_PER_CADENCE[frequency] || 30) * 86400);
 
   // Build Stripe-shaped subscription object.
   // Prefer the real Stripe product ID if configured; otherwise use a sentinel of the

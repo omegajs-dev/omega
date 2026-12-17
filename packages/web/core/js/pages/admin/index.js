@@ -168,12 +168,11 @@ async function loadSubscriberData() {
 
   // Get product list from _config.yml (available instantly via omega.config)
   const products = getProducts().filter((p) => p.id !== 'basic');
-  const frequencyIds = SUBSCRIPTION_CADENCES.filter((cadence) => products.some((p) => Object.prototype.hasOwnProperty.call(p.prices || {}, cadence)));
 
-  // Run count queries for each product × every frequency any product prices, in parallel,
-  // so a subscriber on a cadence their own product does not price is still counted
+  // Count every product × every cadence, in parallel: a subscriber billed on a cadence
+  // no product sells today (retired, or priced 0) is still counted
   const countQueries = products.flatMap((product) =>
-    frequencyIds.map((freq) =>
+    SUBSCRIPTION_CADENCES.map((freq) =>
       getCountFromServer(query(
         collection(db, 'users'),
         where('subscription.status', '==', 'active'),
