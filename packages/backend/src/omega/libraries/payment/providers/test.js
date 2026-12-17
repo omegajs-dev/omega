@@ -1,4 +1,4 @@
-const { INTERVAL_PER_CADENCE } = require('@omega.js/config');
+const { intervalFor } = require('@omega.js/config');
 const Stripe = require('./stripe.js');
 
 /**
@@ -213,7 +213,7 @@ function buildStripeSubscriptionFromUnified(unified, resourceId, eventType, conf
     metadata: { orderId: unified.payment?.orderId || null, uid: ownerUid || null },
     items: Test.subscriptionItems({
       product: stripeProductId,
-      interval: INTERVAL_PER_CADENCE[frequency] || 'month',
+      interval: intervalFor(frequency),
       periodStart: unified.payment?.startDate?.timestampUNIX || 0,
       periodEnd: unified.expires?.timestampUNIX || 0,
     }),

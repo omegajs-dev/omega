@@ -1,7 +1,8 @@
 /**
  * payment-cadences.js: the billing cadences a subscription product prices, in
  * the order the checkout lists them, the months and days each one spans, the
- * billing unit each renews on, and the one rule for which of them a plan sells.
+ * billing unit each renews on, the one UTC step that moves a date by such units,
+ * and the one rule for which of them a plan sells.
  * A one-time product prices `once` instead. The config validator, the pricing
  * composer, the backend and, through @omega.js/client, the browser read these.
  */
@@ -22,6 +23,63 @@ const CADENCE_PER_INTERVAL = Object.freeze(Object.fromEntries(
   Object.entries(INTERVAL_PER_CADENCE).map(([cadence, interval]) => [interval, cadence])
 ));
 
+// A cadence's row in one of the tables above; the config load refuses any other cadence
+function cadenceRow(table, cadence) {
+  if (!Object.hasOwn(table, cadence)) {
+    throw new Error(`Unknown cadence "${cadence}"`);
+  }
+
+  return table[cadence];
+}
+
+/**
+ * The billing unit a cadence renews on.
+ * @param {string} cadence - one of SUBSCRIPTION_CADENCES
+ * @returns {string} 'day', 'week', 'month' or 'year'
+ * @throws {Error} on a cadence the table lacks
+ */
+function intervalFor(cadence) {
+  return cadenceRow(INTERVAL_PER_CADENCE, cadence);
+}
+
+/**
+ * How many days one billing period of a cadence runs.
+ * @param {string} cadence - one of SUBSCRIPTION_CADENCES
+ * @returns {number}
+ * @throws {Error} on a cadence the table lacks
+ */
+function daysFor(cadence) {
+  return cadenceRow(DAYS_PER_CADENCE, cadence);
+}
+
+/**
+ * A date moved by whole billing units, in UTC, so the result is the same instant
+ * on every machine. A month past a short month's end rolls over (Jan 31 plus
+ * one month is Mar 3, or Mar 2 in a leap year).
+ * @param {Date|string|number} date - where to start
+ * @param {string} unit - 'day', 'week', 'month' or 'year'
+ * @param {number} [count] - how many units, negative to move back
+ * @returns {Date} a new Date
+ * @throws {Error} on any other unit
+ */
+function addInterval(date, unit, count = 1) {
+  const moved = new Date(date);
+
+  if (unit === 'day') {
+    moved.setUTCDate(moved.getUTCDate() + count);
+  } else if (unit === 'week') {
+    moved.setUTCDate(moved.getUTCDate() + (count * 7));
+  } else if (unit === 'month') {
+    moved.setUTCMonth(moved.getUTCMonth() + count);
+  } else if (unit === 'year') {
+    moved.setUTCFullYear(moved.getUTCFullYear() + count);
+  } else {
+    throw new Error(`Unknown billing unit "${unit}"`);
+  }
+
+  return moved;
+}
+
 /**
  * The cadences a plan sells: those it prices above 0. A plan selling none is free.
  * @param {object} [prices] - the plan's prices, by cadence; none sells nothing
@@ -37,5 +95,8 @@ module.exports = {
   DAYS_PER_CADENCE,
   INTERVAL_PER_CADENCE,
   CADENCE_PER_INTERVAL,
+  intervalFor,
+  daysFor,
+  addInterval,
   soldCadences,
 };

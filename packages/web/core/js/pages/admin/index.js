@@ -134,19 +134,7 @@ async function loadSignupsTrend() {
   const { collection, query, where, getCountFromServer } = await import('firebase/firestore');
   const db = await omega.loadFirebaseFirestore();
 
-  const DAYS = 14;
-  const dayMs = 24 * 60 * 60 * 1000;
-  const startOfToday = new Date();
-  startOfToday.setHours(0, 0, 0, 0);
-
-  const buckets = Array.from({ length: DAYS }, (_, i) => {
-    const start = new Date(startOfToday.getTime() - (DAYS - 1 - i) * dayMs);
-    return {
-      label: start.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
-      startUNIX: Math.floor(start.getTime() / 1000),
-      endUNIX: Math.floor((start.getTime() + dayMs) / 1000),
-    };
-  });
+  const buckets = dayBuckets(new Date(), 14);
 
   const counts = await Promise.all(buckets.map((bucket) =>
     getCountFromServer(query(
@@ -157,6 +145,23 @@ async function loadSignupsTrend() {
   ));
 
   await renderSignupsChart(buckets.map((b) => b.label), counts);
+}
+
+// The last `days` UTC days up to `now`, oldest first, each with its label and UNIX bounds.
+// UTC, since the bounds query stored timestamps; the label names the same UTC day.
+export function dayBuckets(now, days) {
+  const dayMs = 24 * 60 * 60 * 1000;
+  const startOfToday = new Date(now);
+  startOfToday.setUTCHours(0, 0, 0, 0);
+
+  return Array.from({ length: days }, (_, i) => {
+    const start = new Date(startOfToday.getTime() - (days - 1 - i) * dayMs);
+    return {
+      label: start.toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' }),
+      startUNIX: Math.floor(start.getTime() / 1000),
+      endUNIX: Math.floor((start.getTime() + dayMs) / 1000),
+    };
+  });
 }
 
 // ============================================

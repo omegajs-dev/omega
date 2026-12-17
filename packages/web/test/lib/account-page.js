@@ -25,13 +25,15 @@ const sectionModule = (name) => path.join(SECTIONS_DIR, `${name}.js`);
  * @param {string} [options.url] - the address, for a case about the query or the hash
  * @param {Object<string, object|Function>} [options.routes] - the backend's answers
  * @param {object} [options.config] - client config beside the quiet one
+ * @param {string} [options.timeZone] - the visitor's zone, an IANA name
  * @returns {Promise<object>} what `casePage` hands back
  */
-function accountPage({ html, modules, url = ACCOUNT_URL, routes = {}, config = {} }) {
+function accountPage({ html, modules, url = ACCOUNT_URL, routes = {}, config = {}, timeZone }) {
   return brandPage({
     url,
     html,
     routes,
+    timeZone,
     modules: { account: path.join(__dirname, 'page', 'account.js'), ...modules },
     config: { ...PAGE_CONFIG, ...config },
   });

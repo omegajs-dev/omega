@@ -101,10 +101,10 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   data.categories = data.categories;
   data.layout = data.layout;
   data.source = data.source || null;
-  data.date = moment(data.date || now).subtract(1, 'days').format('YYYY-MM-DD');
+  data.date = moment.utc(data.date || now).subtract(1, 'days').format('YYYY-MM-DD');
   data.id = data.id || Math.round(new Date(now).getTime() / 1000);
   data.target = target.name;
-  data.directory = `${target.path}/src/_posts/${moment(now).format('YYYY')}/${data.postPath}`;
+  data.directory = `${target.path}/src/_posts/${moment.utc(now).format('YYYY')}/${data.postPath}`;
   // Always the brand's own repo — caller-supplied values would let a blogger-role
   // user point the shared GH_TOKEN at any repo it can write
   data.githubUser = bemRepo.user;

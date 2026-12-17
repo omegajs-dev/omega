@@ -263,14 +263,14 @@ function withCampaignCron(api, options, fn) {
 }
 
 /**
- * Run with the clock pinned to the 1st of the CURRENT month: the prune cron
+ * Run with the clock pinned to the UTC 1st of the CURRENT month: the prune cron
  * acts on that day alone, so a case on any other day would return before
  * reaching what it asserts. The current month keeps relative ages honest.
  */
 async function onPruneDay(run) {
   const RealDate = Date;
   const today = new RealDate();
-  const frozen = new RealDate(today.getFullYear(), today.getMonth(), 1, 12, 0, 0).getTime();
+  const frozen = RealDate.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1, 12, 0, 0);
 
   class FrozenDate extends RealDate {
     constructor(...args) {

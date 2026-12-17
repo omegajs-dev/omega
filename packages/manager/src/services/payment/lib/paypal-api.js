@@ -4,7 +4,7 @@
  * omega-manager minus the subscription-inspection methods (they belong to
  * the migrations port) and the unused plan/webhook helpers.
  */
-const { INTERVAL_PER_CADENCE } = require('@omega.js/config');
+const { intervalFor } = require('@omega.js/config');
 
 const LIVE_URL = 'https://api-m.paypal.com';
 const SANDBOX_URL = 'https://api-m.sandbox.paypal.com';
@@ -260,7 +260,7 @@ class PayPalAPI {
    * @param {Object} options
    * @param {string} options.productId - PayPal catalog product ID
    * @param {string} options.name - Plan name (e.g. "Chatsy - Plus (Monthly)")
-   * @param {string} options.interval - 'monthly' or 'annually'
+   * @param {string} options.interval - a subscription cadence ('daily', 'weekly', 'monthly', 'annually'); any other throws
    * @param {number} options.amount - Price amount (e.g. 28)
    * @param {string} [options.currency='USD'] - Currency code
    * @param {number} [options.trialDays=0] - Trial period in days
@@ -290,7 +290,7 @@ class PayPalAPI {
     // Regular billing cycle
     billingCycles.push({
       frequency: {
-        interval_unit: INTERVAL_PER_CADENCE[interval]?.toUpperCase() || 'MONTH',
+        interval_unit: intervalFor(interval).toUpperCase(),
         interval_count: 1,
       },
       tenure_type: 'REGULAR',

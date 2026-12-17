@@ -4,7 +4,7 @@
 import { calculatePrices } from './pricing.js';
 import { productPrice } from '__main_assets__/js/libs/payment-config.js';
 import omega from '@omega.js/web/runtime';
-import { SUBSCRIPTION_CADENCES, DAYS_PER_CADENCE, soldCadences } from '@omega.js/client/modules/payment-cadences.js';
+import { SUBSCRIPTION_CADENCES, daysFor, soldCadences } from '@omega.js/client/modules/payment-cadences.js';
 
 // Every billing frequency a subscription sells, in the order the checkout lists them
 export const FREQUENCIES = SUBSCRIPTION_CADENCES;
@@ -303,7 +303,7 @@ function buildTermsText(product, cycle, hasFreeTrial, prices, hasDiscount) {
   // charge lands on is the trial's own length, not a default one.
   const daysToAdd = hasFreeTrial
     ? product.trial.days
-    : (DAYS_PER_CADENCE[cycle] || 30);
+    : daysFor(cycle);
   renewalDate.setDate(renewalDate.getDate() + daysToAdd);
 
   const formatted = renewalDate.toLocaleDateString('en-US', {

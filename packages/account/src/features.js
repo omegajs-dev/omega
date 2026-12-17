@@ -45,13 +45,13 @@ function featureMirrors(entry) {
 }
 
 /**
- * Days in the month the given date falls in.
+ * Days in the UTC month the given date falls in, the month the reset cron counts.
  * @param {Date} [date] - defaults to now
  * @returns {number}
  */
 function daysInMonth(date) {
   const d = date || new Date();
-  return new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
 }
 
 /**

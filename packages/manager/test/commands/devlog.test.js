@@ -6,7 +6,7 @@
  * resolution + dry-run path. No live GitHub or Ghostii calls.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, runOk, ownEnv, changedEnvNames } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, runOk, ownEnv, applyEnv, changedEnvNames } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -346,8 +346,9 @@ describe('devlog', () => {
     assert.ok(file.endsWith('---\n\nThe body.\n'));
   });
 
-  test('devlog: publish writes into the website target, commits ONLY the post file, and pushes', () => {
-    const tmp = mkTmp('omega-devlog-publish-');
+  /** A devlog brand whose monorepo is committed and pushed to a local bare remote. */
+  function pushedBrand(prefix) {
+    const tmp = mkTmp(prefix);
     const brandRoot = stageBrandDir(tmp, 'alpha', { config: devlogConfig('alpha') });
 
     const git = (args, cwd = brandRoot) => runOk('git', args, { cwd });
@@ -361,13 +362,19 @@ describe('devlog', () => {
     git(['remote', 'add', 'origin', bare]);
     git(['push', '-u', 'origin', 'main', '-q']);
 
+    return { brandRoot, git, bare };
+  }
+
+  test('devlog: publish writes into the website target, commits ONLY the post file, and pushes', () => {
+    const { brandRoot, git, bare } = pushedBrand('omega-devlog-publish-');
+
     // An unrelated dirty file must survive untouched and uncommitted
     fs.writeFileSync(path.join(brandRoot, 'scratch.txt'), 'dirty');
 
     const brand = loadBrand(brandRoot);
     const { postPath, url } = publishToWebsite({ brand, post: POST });
 
-    const year = String(new Date().getFullYear());
+    const year = String(new Date().getUTCFullYear());
     assert.ok(postPath.includes(path.join('targets', 'web', 'src', '_posts', year, 'devlog')));
     assert.ok(postPath.endsWith('-auth-round-trips.md'));
     assert.strictEqual(url, 'https://alpha.test/blog/auth-round-trips');
@@ -377,6 +384,18 @@ describe('devlog', () => {
     assert.deepStrictEqual(files, [path.relative(brandRoot, postPath).split(path.sep).join('/')]);
     assert.ok(git(['log', 'main', '--format=%s', '-1'], bare).includes('📦 Omega: Add devlog post'));
     assert.ok(git(['status', '--porcelain']).includes('scratch.txt'));
+  });
+
+  test('devlog: publish dates the post by the UTC day, wherever the run is', (t) => {
+    const { brandRoot } = pushedBrand('omega-devlog-utc-');
+    // TZ belongs to the whole process, so the case sets it and puts it back
+    t.after(applyEnv({ TZ: 'Pacific/Kiritimati' }));
+    // Already New Year's Day in Kiritimati, still New Year's Eve in UTC
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-31T12:00:00Z') });
+
+    const { postPath } = publishToWebsite({ brand: loadBrand(brandRoot), post: POST });
+
+    assert.strictEqual(path.relative(brandRoot, postPath), path.join('targets', 'web', 'src', '_posts', '2026', 'devlog', '2026-12-31-auth-round-trips.md'));
   });
 
   test('devlog: publish throws when the brand has no website target', () => {

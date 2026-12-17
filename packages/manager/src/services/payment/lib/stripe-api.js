@@ -7,7 +7,7 @@
  * Radar rules API — the stripe-radar operation is manual guidance).
  */
 const Stripe = require('stripe');
-const { STRIPE_API_VERSION, INTERVAL_PER_CADENCE } = require('@omega.js/config');
+const { STRIPE_API_VERSION, intervalFor } = require('@omega.js/config');
 
 class StripeAPI {
   constructor(secretKey) {
@@ -87,7 +87,7 @@ class StripeAPI {
   }
 
   /**
-   * Create a recurring price (monthly or annually)
+   * Create a recurring price on a subscription cadence's billing unit; any other cadence throws
    */
   async createRecurringPrice(productId, amount, interval, currency = 'usd') {
     return this.stripe.prices.create({
@@ -95,7 +95,7 @@ class StripeAPI {
       unit_amount: Math.round(amount * 100), // Stripe uses cents
       currency,
       recurring: {
-        interval: INTERVAL_PER_CADENCE[interval] || 'month',
+        interval: intervalFor(interval),
       },
     });
   }

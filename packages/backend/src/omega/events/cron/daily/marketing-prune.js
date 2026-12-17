@@ -1,5 +1,5 @@
 /**
- * Marketing contact pruning cron job: runs daily, acts on the 1st of each month,
+ * Marketing contact pruning cron job: runs daily, acts on the UTC 1st of each month,
  * and is on unless marketing.prune.enabled is false. Strictly per role: each
  * provider's own engagement decides its own removals, paying customers are kept,
  * and removal is a DELETE, never an unsubscribe.
@@ -14,7 +14,7 @@ import { stageReengage, stagePrune, stageNewsletterPrune } from '../helpers/mark
 import { marketingOn } from '@omega.js/config/env-when';
 
 export default async ({ ctx, omega }) => {
-  if (new Date().getDate() !== 1) {
+  if (new Date().getUTCDate() !== 1) {
     return;
   }
 

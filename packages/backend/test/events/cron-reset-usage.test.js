@@ -4,7 +4,7 @@
  *  - EVERY counter block under `usage` is reset, whatever its key: the framework's own
  *    anti-abuse gates count on the user doc and carry no catalog entry.
  *  - `usage.overrides` is NEVER touched: an admin granted those credits.
- *  - the day counter resets every day, the month counter only on the 1st.
+ *  - the day counter resets every day, the month counter only on the UTC 1st.
  *  - one write per user, however many counters moved.
  *
  * The real cron on a real instance, over a project of the case's own on the emulator.
@@ -15,7 +15,7 @@ const Context = require('../../dist/omega/context.js');
 const { bootOmega } = require('../lib/_boot-omega.js');
 const { ownFirestore } = require('../lib/_own-firestore.js');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/backend/test');
+const { describe, test, applyEnv } = require('@omega.js/backend/test');
 
 const CATALOG = {
   saves: { name: 'Saves', usage: {} },
@@ -65,11 +65,23 @@ describe('Daily usage reset cron', () => {
     assert.strictEqual(usage['email-preferences'].daily, 0, 'and so did the framework gate the catalog never defines');
   });
 
-  test('the month counter survives a day that is not the 1st', async (t) => {
+  test('the month counter survives a UTC day that is not the 1st, though the machine\'s zone says the 1st', async (t) => {
+    // The zone belongs to the whole process, so the case sets it and puts it back
+    t.after(applyEnv({ TZ: 'Pacific/Kiritimati' }));
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-01-31T12:00:00.000Z') });
     const { usage } = await runCron(t);
-    const isFirst = new Date().getDate() === 1;
 
-    assert.strictEqual(usage.saves.monthly, isFirst ? 0 : 40, 'the month resets on the 1st and only then');
+    assert.strictEqual(usage.saves.monthly, 40, 'January 31st in UTC keeps the month, whatever day it is at UTC+14');
+    assert.strictEqual(usage.saves.total, 900, 'the all-time counter never resets');
+  });
+
+  test('the month counter resets on the UTC 1st, though the machine\'s zone is still on the last day', async (t) => {
+    // The zone belongs to the whole process, so the case sets it and puts it back
+    t.after(applyEnv({ TZ: 'America/Los_Angeles' }));
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-02-01T03:00:00.000Z') });
+    const { usage } = await runCron(t);
+
+    assert.strictEqual(usage.saves.monthly, 0, 'February 1st in UTC resets the month, though it is still January 31st in Los Angeles');
     assert.strictEqual(usage.saves.total, 900, 'the all-time counter never resets');
   });
 

@@ -11,7 +11,7 @@
  * step closes with the sandbox-buyer reminder (see below).
  */
 const chalk = require('chalk').default;
-const { INTERVAL_PER_CADENCE } = require('@omega.js/config');
+const { intervalFor } = require('@omega.js/config');
 const { paidProducts, productDisplayName, productImage } = require('../lib/payment-utils.js');
 const { writeBrandConfig } = require('../../../lib/config-write.js');
 
@@ -129,12 +129,7 @@ async function ensurePlans(api, paypalProductId, product, brandConfig, dryRun) {
     }
 
     // PayPal's interval unit is the cadence's billing unit, uppercased
-    const intervalUnit = INTERVAL_PER_CADENCE[interval]?.toUpperCase();
-
-    // Skip 'once' — one-time products don't have plans
-    if (!intervalUnit) {
-      continue;
-    }
+    const intervalUnit = intervalFor(interval).toUpperCase();
 
     // Every active plan on this interval, split ONCE across the twins: a keeper
     // per twin, its extra matches are duplicates, and what no twin claims is

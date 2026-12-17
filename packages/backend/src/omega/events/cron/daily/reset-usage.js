@@ -75,7 +75,7 @@ async function clearUnauthenticatedUsage(ctx, omega) {
 }
 
 async function resetAuthenticated(omega, ctx) {
-  const isFirstOfMonth = new Date().getDate() === 1;
+  const isFirstOfMonth = new Date().getUTCDate() === 1;
 
   // The field paths to QUERY on: a Firestore query names a field, so the ids must be
   // enumerable. This list decides who is FOUND, never what is reset: below, every

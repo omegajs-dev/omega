@@ -2,6 +2,7 @@
  * PayPal intent provider
  * Creates PayPal subscriptions (Billing API) and one-time orders (Orders API v2)
  */
+const { intervalFor, addInterval } = require('@omega.js/config');
 const { instanceEnv } = require('../../../../libraries/env.js');
 const { chargeableAmount } = require('../../../../libraries/payment/discount-codes.js');
 
@@ -130,20 +131,7 @@ async function createSubscriptionIntent({ uid, orderId, product, productId, freq
  * @returns {Date}
  */
 function nextPeriodStart(frequency) {
-  const start = new Date();
-
-  if (frequency === 'annually') {
-    start.setFullYear(start.getFullYear() + 1);
-  } else if (frequency === 'weekly') {
-    start.setDate(start.getDate() + 7);
-  } else if (frequency === 'daily') {
-    start.setDate(start.getDate() + 1);
-  } else {
-    // Monthly is the fallback the plan lookup uses for an unknown cadence too
-    start.setMonth(start.getMonth() + 1);
-  }
-
-  return start;
+  return addInterval(new Date(), intervalFor(frequency));
 }
 
 /**

@@ -317,21 +317,31 @@ describe('build-config: generate electron-builder.yml from omega.json5', () => {
 
   test('expandYear: substitutes {YEAR} with current year', step(() => {
     const { expandYear } = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'gulp', 'tasks', 'build-config.js'));
-    const year = new Date().getFullYear();
+    const year = new Date().getUTCFullYear();
     assert.strictEqual(expandYear('© {YEAR}, Somiibo'), `© ${year}, Somiibo`);
     assert.strictEqual(expandYear('no token here'), 'no token here');
     assert.strictEqual(expandYear(null), null);
   }));
 
+  test('expandYear: the year is the UTC year, wherever the build runs', step((t) => {
+    const { expandYear } = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'gulp', 'tasks', 'build-config.js'));
+    // TZ belongs to the whole process, so the case sets it and puts it back
+    t.after(applyEnv({ TZ: 'Pacific/Kiritimati' }));
+    // Already New Year's Day in Kiritimati, still New Year's Eve in UTC
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-31T12:00:00Z') });
+
+    assert.strictEqual(expandYear('© {YEAR}, Somiibo'), '© 2026, Somiibo');
+  }));
+
   test('baseConfig: copyright derives from brand.name, never a hardcoded company', step(() => {
     const { baseConfig } = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'gulp', 'tasks', 'build-config.js'));
-    const year = new Date().getFullYear();
+    const year = new Date().getUTCFullYear();
     assert.strictEqual(baseConfig({ brand: { name: 'Somiibo' } }).copyright, `© ${year}, Somiibo`);
     assert.strictEqual(baseConfig({}).copyright, `© ${year}`);
   }));
 
   test('the build-config task under a parent company that resolves (company.credit true) and no app.copyright writes "© <year> <brand> by <company>" as copyright and legalTrademarks', step(async () => {
-    const year = new Date().getFullYear();
+    const year = new Date().getUTCFullYear();
     const written = await buildConfigUnderParent({
       brand: { id: 'acme-app', name: 'Acme', url: 'https://acme.example.com', contact: { email: 'support@acme.example.com' } },
       parent: { id: 'acme-holdings', name: 'Acme Holdings', url: 'https://acme-holdings.example.com' },
@@ -359,7 +369,7 @@ describe('build-config: generate electron-builder.yml from omega.json5', () => {
 
   test('baseConfig: company.credit true with no url credits the parent by name', step(() => {
     const { baseConfig } = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'gulp', 'tasks', 'build-config.js'));
-    const year = new Date().getFullYear();
+    const year = new Date().getUTCFullYear();
     const out = baseConfig({ brand: { name: 'Acme' }, company: { id: 'acme-holdings', name: 'Acme Holdings', url: null, credit: true } });
 
     assert.strictEqual(out.copyright, `© ${year} Acme by Acme Holdings`);
@@ -368,7 +378,7 @@ describe('build-config: generate electron-builder.yml from omega.json5', () => {
 
   test('baseConfig: company.credit false reads "© <year>, <brand>", whatever company.name holds', step(() => {
     const { baseConfig } = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'gulp', 'tasks', 'build-config.js'));
-    const year = new Date().getFullYear();
+    const year = new Date().getUTCFullYear();
     const brand = { name: 'Acme', url: 'https://acme.example.com' };
     const worlds = {
       'no company': { id: null, name: 'Acme', url: 'https://acme.example.com', credit: false },
@@ -385,7 +395,7 @@ describe('build-config: generate electron-builder.yml from omega.json5', () => {
 
   test('baseConfig: copyright {YEAR} token expanded when consumer overrides', step(() => {
     const { baseConfig } = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'gulp', 'tasks', 'build-config.js'));
-    const year = new Date().getFullYear();
+    const year = new Date().getUTCFullYear();
     const out = baseConfig({ app: { copyright: '© {YEAR}, MyCompany' } });
     assert.strictEqual(out.copyright, `© ${year}, MyCompany`);
   }));

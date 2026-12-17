@@ -12,7 +12,7 @@ const FIXTURE_ACTIVE = require('../../fixtures/paypal/subscription-active.json')
 const FIXTURE_CANCELLED = require('../../fixtures/paypal/subscription-cancelled.json');
 const FIXTURE_SUSPENDED = require('../../fixtures/paypal/subscription-suspended.json');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/backend/test');
+const { describe, test, applyEnv } = require('@omega.js/backend/test');
 const { assertUnresolvedProduct } = require('../../lib/_unresolved-product.js');
 const { withPayPalRequest, requestReturning } = require('../../lib/_webhook-harness.js');
 
@@ -289,6 +289,38 @@ describe('PayPal toUnifiedSubscription() transformation', () => {
     });
     assert.strictEqual(result.trial.claimed, true, 'Monthly trial → claimed');
     assert.ok(result.trial.expires.timestampUNIX > 0, 'Should have computed trial end');
+  });
+
+  test('a week or year trial runs its whole length past the start', async () => {
+    const trialOf = (unit, cycles) => toUnifiedSubscription({
+      start_time: '2026-01-01T00:00:00Z',
+      _plan: {
+        billing_cycles: [
+          { tenure_type: 'TRIAL', frequency: { interval_unit: unit, interval_count: 1 }, total_cycles: cycles },
+          { tenure_type: 'REGULAR', frequency: { interval_unit: 'MONTH', interval_count: 1 } },
+        ],
+      },
+    }).trial.expires.timestampUNIX;
+
+    assert.strictEqual(trialOf('WEEK', 2), Date.parse('2026-01-15T00:00:00Z') / 1000, 'two weekly trial cycles end fourteen days in');
+    assert.strictEqual(trialOf('YEAR', 1), Date.parse('2027-01-01T00:00:00Z') / 1000, 'a yearly trial cycle ends a year in');
+  });
+
+  test('a week or year trial ends on the same instant in any zone', async (t) => {
+    // The zone belongs to the whole process, so the case sets it and puts it back
+    t.after(applyEnv({ TZ: 'America/Los_Angeles' }));
+    const trialOf = (start, unit, cycles) => toUnifiedSubscription({
+      start_time: start,
+      _plan: {
+        billing_cycles: [
+          { tenure_type: 'TRIAL', frequency: { interval_unit: unit, interval_count: 1 }, total_cycles: cycles },
+          { tenure_type: 'REGULAR', frequency: { interval_unit: 'MONTH', interval_count: 1 } },
+        ],
+      },
+    }).trial.expires.timestampUNIX;
+
+    assert.strictEqual(trialOf('2026-03-01T00:00:00Z', 'WEEK', 2), Date.parse('2026-03-15T00:00:00Z') / 1000, 'fourteen UTC days, though Los Angeles moves its clocks on Mar 8');
+    assert.strictEqual(trialOf('2027-03-01T03:00:00Z', 'YEAR', 1), Date.parse('2028-03-01T03:00:00Z') / 1000, 'a UTC year from Mar 1, though Los Angeles is still on Feb 28');
   });
 
   // ─── Cancellation resolution ───
@@ -597,6 +629,31 @@ describe('PayPal toUnifiedSubscription() transformation', () => {
     assert.strictEqual(result.status, 'active', 'a paid period still runs to its end');
     assert.strictEqual(result.cancellation.pending, true, 'so the cancellation is pending, not done');
     assert.ok(result.expires.timestampUNIX > Math.floor(Date.now() / 1000), 'with the period end as the expiry');
+  });
+
+  test('combo-cancelled-period-end-is-the-same-instant-in-any-zone', async (t) => {
+    // The zone belongs to the whole process, so the case sets it and puts it back;
+    // 03:00 UTC on Mar 1 is still Feb 28 in Los Angeles
+    t.after(applyEnv({ TZ: 'America/Los_Angeles' }));
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-03-10T00:00:00Z') });
+
+    const result = toUnifiedSubscription({
+      id: 'I-ZONE-CANCEL',
+      status: 'CANCELLED',
+      status_update_time: '2026-03-09T00:00:00Z',
+      start_time: '2025-12-01T03:00:00Z',
+      billing_info: { last_payment: { amount: { currency_code: 'USD', value: '9.99' }, time: '2026-03-01T03:00:00Z' } },
+      _plan: {
+        product_id: 'PROD-plus',
+        billing_cycles: [
+          { tenure_type: 'REGULAR', frequency: { interval_unit: 'MONTH', interval_count: 1 } },
+        ],
+      },
+    });
+
+    assert.strictEqual(result.cancellation.pending, true, 'the paid month is still running');
+    assert.strictEqual(result.expires.timestampUNIX, Date.parse('2026-04-01T03:00:00Z') / 1000, 'it ends one UTC month after the payment');
+    assert.strictEqual(result.cancellation.date.timestampUNIX, result.expires.timestampUNIX, 'and the cancellation lands on the same instant');
   });
 
   test('combo-expired-subscription', async () => {

@@ -45,9 +45,11 @@ describe('renderer auth bridge: the window, the preload and main\'s own handlers
       });
       await new Promise((resolve) => api.listen(0, '127.0.0.1', resolve));
       omega.config.dev = { ports: { website: 4000 } };
-      // The app's own main window asks main too: let it finish before any case counts.
+      // The app's own main window asks main too: let it finish, then close it, so each
+      // case's window is the only one a broadcast of main's reaches.
       const main = await waitFor(() => omega.windows.get('main'));
       await waitFor(() => !main.webContents.isLoading() && main.webContents.executeJavaScript('Boolean(window.__omegaInstance?.shell)'));
+      main.destroy();
     });
     after(() => new Promise((resolve) => {
       api.closeAllConnections();

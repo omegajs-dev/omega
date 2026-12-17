@@ -20,6 +20,14 @@ const SEVERITY_COLORS = {
   EMERGENCY: 'redBright',
 };
 
+// Elapsed time per --since unit, so a window is the same length across a clock change
+const SINCE_UNIT_MS = {
+  m: 60 * 1000,
+  h: 60 * 60 * 1000,
+  d: 24 * 60 * 60 * 1000,
+  w: 7 * 24 * 60 * 60 * 1000,
+};
+
 class LogsCommand extends BaseCommand {
   async execute() {
     const argv = this.main.argv;
@@ -271,17 +279,8 @@ class LogsCommand extends BaseCommand {
     }
 
     const value = parseInt(match[1], 10);
-    const unit = match[2];
-    const now = new Date();
 
-    switch (unit) {
-      case 'm': now.setMinutes(now.getMinutes() - value); break;
-      case 'h': now.setHours(now.getHours() - value); break;
-      case 'd': now.setDate(now.getDate() - value); break;
-      case 'w': now.setDate(now.getDate() - (value * 7)); break;
-    }
-
-    return now.toISOString();
+    return new Date(Date.now() - (value * SINCE_UNIT_MS[match[2]])).toISOString();
   }
 
   /**

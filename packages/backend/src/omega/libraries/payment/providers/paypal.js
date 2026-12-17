@@ -1,5 +1,5 @@
 const powertools = require('node-powertools');
-const { INTERVAL_PER_CADENCE, CADENCE_PER_INTERVAL } = require('@omega.js/config');
+const { CADENCE_PER_INTERVAL, intervalFor, addInterval } = require('@omega.js/config');
 const fetchFailure = require('../fetch-failure.js');
 const assertRefundLinkage = require('../refund-linkage.js');
 const { toProduct, productById, unresolvedProduct, resolvePrice } = require('../products.js');
@@ -380,7 +380,7 @@ const PayPal = {
     const plans = response.plans || [];
 
     // PayPal's interval unit is the cadence's billing unit, uppercased
-    const intervalUnit = INTERVAL_PER_CADENCE[frequency]?.toUpperCase() || 'MONTH';
+    const intervalUnit = intervalFor(frequency).toUpperCase();
 
     // Find matching active plan by interval + amount + trial-cycle presence
     for (const plan of plans) {
@@ -647,19 +647,8 @@ function calculatePeriodEnd(raw) {
 
   const unit = regularCycle.frequency.interval_unit;
   const count = regularCycle.frequency.interval_count || 1;
-  const lastDate = new Date(lastPayment);
 
-  if (unit === 'YEAR') {
-    lastDate.setFullYear(lastDate.getFullYear() + count);
-  } else if (unit === 'MONTH') {
-    lastDate.setMonth(lastDate.getMonth() + count);
-  } else if (unit === 'WEEK') {
-    lastDate.setDate(lastDate.getDate() + (count * 7));
-  } else if (unit === 'DAY') {
-    lastDate.setDate(lastDate.getDate() + count);
-  }
-
-  return lastDate;
+  return addInterval(lastPayment, unit.toLowerCase(), count);
 }
 
 /**
@@ -775,13 +764,7 @@ function resolveTrial(raw) {
   // Calculate trial end based on trial cycle frequency
   const trialFreq = trialCycle.frequency;
   const trialCount = trialCycle.total_cycles || 1;
-  const trialEnd = new Date(startTime);
-
-  if (trialFreq?.interval_unit === 'DAY') {
-    trialEnd.setDate(trialEnd.getDate() + (trialFreq.interval_count || 1) * trialCount);
-  } else if (trialFreq?.interval_unit === 'MONTH') {
-    trialEnd.setMonth(trialEnd.getMonth() + (trialFreq.interval_count || 1) * trialCount);
-  }
+  const trialEnd = addInterval(startTime, trialFreq.interval_unit.toLowerCase(), (trialFreq.interval_count || 1) * trialCount);
 
   const trialEndStr = powertools.timestamp(trialEnd, { output: 'string' });
 

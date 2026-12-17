@@ -99,7 +99,7 @@ function updateReferralsList(referrals) {
   // Calculate stats
   const totalCount = referralData.length;
   const now = new Date();
-  const thisMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+  const thisMonth = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
   const recentCount = referralData.filter(ref => getReferralTime(ref) >= thisMonth).length;
 
   // Update stats

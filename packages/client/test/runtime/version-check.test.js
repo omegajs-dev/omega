@@ -48,4 +48,16 @@ describe('version-check', () => {
     await call(({ omega }) => { omega._checkVersion(); });
     await t.waitFor(() => assert.strictEqual(reloads(), 1, 'a newer build.json timestamp reloads'), { timeout: SPAWN_TIMEOUT });
   });
+
+  test('Version check > should add one real hour to the build time across a daylight saving change', async (t) => {
+    // 01:30 EDT on the night New York falls back: a wall-clock hour later is two real hours
+    const { call, requests } = await clientPage({
+      timeZone: 'America/New_York',
+      routes: { '/build.json': { json: { timestamp: '2026-11-01T07:00:00.000Z' } } },
+      config: { ...PAGE_CONFIG, environment: 'production', buildTime: '2026-11-01T05:30:00.000Z' },
+    });
+
+    await call(({ omega }) => { omega._checkVersion(); });
+    await t.waitFor(() => assert.strictEqual(requests('GET https://brand.test/').length, 1, 'a build 90 minutes newer reloads'), { timeout: SPAWN_TIMEOUT });
+  });
 });

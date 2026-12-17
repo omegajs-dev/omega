@@ -300,3 +300,24 @@ describe('Marketing campaign (an immediate send is the route\'s alone)', () => {
     assert.match(String(campaigns[0].error), /brand\.url/, 'with the message naming the missing key');
   });
 });
+
+describe('Marketing campaign (the send time is stored in UTC)', () => {
+  test('a send time with no offset is read as UTC, wherever the machine sits', async (t) => {
+    // The zone belongs to the whole process, so the case sets it and puts it back
+    t.after(applyEnv({ TZ: 'America/Los_Angeles' }));
+    const own = await ownFirestore();
+    const omega = ownOmega({ admin: own.admin, config: { brand: { id: 'acme', name: 'Acme' } } });
+
+    const answered = await postCampaign(omega, {
+      name: '[TEST] Scheduled with no offset',
+      subject: 'Due at three in the morning, UTC',
+      content: 'Scheduled content',
+      sendAt: '2099-01-01T03:00:00',
+    });
+    const campaigns = await campaignsOf(own);
+
+    assert.strictEqual(answered.code, 200, `the route answers 200; it answered ${JSON.stringify(answered)}`);
+    assert.strictEqual(campaigns[0].status, 'pending', 'a future campaign waits for the cron');
+    assert.strictEqual(campaigns[0].sendAt, 4070919600, 'due at 2099-01-01T03:00:00Z, never three in the morning in Los Angeles');
+  });
+});

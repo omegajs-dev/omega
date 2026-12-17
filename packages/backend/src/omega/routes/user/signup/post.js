@@ -479,7 +479,7 @@ async function sendDiscountNudgeEmail(ctx, uid, firstName) {
     subject: subject,
     template: 'card',
     copy: false,
-    sendAt: moment().add(24, 'hours').unix(),
+    sendAt: moment.utc().add(24, 'hours').unix(),
     data: {
       email: {
         preview: `Just checking in from ${omega.config.brand.name}, with a little thank-you for you.`,
@@ -519,7 +519,7 @@ async function sendCheckupEmail(ctx, uid, firstName) {
     subject: `How is your experience with ${omega.config.brand.name}?`,
     template: 'card',
     copy: false,
-    sendAt: moment().add(5, 'days').unix(),
+    sendAt: moment.utc().add(5, 'days').unix(),
     data: {
       email: {
         preview: `Checking in from ${omega.config.brand.name} to see how things are going. Let us know if you have any questions or feedback!`,
@@ -559,7 +559,7 @@ function sendFeedbackEmail(ctx, uid, firstName) {
     subject: `${first} + feedback = Amazon gift card 🎁`,
     template: 'feedback',
     copy: false,
-    sendAt: moment().add(10, 'days').unix(),
+    sendAt: moment.utc().add(10, 'days').unix(),
   })
     .then((result) => {
       ctx.log('sendFeedbackEmail(): Success', result.status);

@@ -858,10 +858,8 @@ class Omega {
       }
 
       const buildTimeLive = new Date(data.timestamp);
-      const buildTimeCurrent = new Date(this.config.buildTime);
-
-      // Add 1 hour to current build time to account for npm build process
-      buildTimeCurrent.setHours(buildTimeCurrent.getHours() + 1);
+      // One real hour past the current build time, to account for npm build process
+      const buildTimeCurrent = new Date(new Date(this.config.buildTime).getTime() + 3600000);
 
       // Log version info
       versionLogger.log(`Current build time: ${buildTimeCurrent.toISOString()}, Live build time: ${buildTimeLive.toISOString()}`);

@@ -1,5 +1,5 @@
 const powertools = require('node-powertools');
-const { STRIPE_API_VERSION, INTERVAL_PER_CADENCE, CADENCE_PER_INTERVAL } = require('@omega.js/config');
+const { STRIPE_API_VERSION, CADENCE_PER_INTERVAL, intervalFor } = require('@omega.js/config');
 const fetchFailure = require('../fetch-failure.js');
 const assertRefundLinkage = require('../refund-linkage.js');
 const { toProduct, productById, unresolvedProduct, resolvePrice } = require('../products.js');
@@ -412,7 +412,7 @@ const Stripe = {
 
     // Match by interval + amount
     if (productType === 'subscription') {
-      const interval = INTERVAL_PER_CADENCE[frequency] || 'month';
+      const interval = intervalFor(frequency);
       const match = prices.find(p =>
         p.recurring?.interval === interval
         && p.unit_amount === amountCents
