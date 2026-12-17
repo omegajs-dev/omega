@@ -11,16 +11,9 @@
  * step closes with the sandbox-buyer reminder (see below).
  */
 const chalk = require('chalk').default;
+const { INTERVAL_PER_CADENCE } = require('@omega.js/config');
 const { paidProducts, productDisplayName, productImage } = require('../lib/payment-utils.js');
 const { writeBrandConfig } = require('../../../lib/config-write.js');
-
-// Map config interval names to PayPal interval units
-const FREQUENCY_TO_INTERVAL = {
-  annually: 'YEAR',
-  monthly: 'MONTH',
-  weekly: 'WEEK',
-  daily: 'DAY',
-};
 
 // PayPal Developer Dashboard → Sandbox → Accounts (the only surface that mints
 // a sandbox buyer) and the drive runbook that documents the hoops
@@ -135,7 +128,8 @@ async function ensurePlans(api, paypalProductId, product, brandConfig, dryRun) {
       continue;
     }
 
-    const intervalUnit = FREQUENCY_TO_INTERVAL[interval];
+    // PayPal's interval unit is the cadence's billing unit, uppercased
+    const intervalUnit = INTERVAL_PER_CADENCE[interval]?.toUpperCase();
 
     // Skip 'once' — one-time products don't have plans
     if (!intervalUnit) {

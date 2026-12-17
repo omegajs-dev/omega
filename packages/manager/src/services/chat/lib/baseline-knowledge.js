@@ -11,6 +11,7 @@
  */
 const { join } = require('node:path');
 const fs = require('node:fs');
+const { INTERVAL_PER_CADENCE } = require('@omega.js/config');
 
 const BASELINE_KNOWLEDGE = fs.readFileSync(join(__dirname, '..', 'data', 'baseline-knowledge.md'), 'utf8').trimEnd();
 
@@ -55,13 +56,7 @@ function formatPrices(prices) {
     return '';
   }
 
-  const labels = {
-    daily: 'day',
-    weekly: 'week',
-    monthly: 'month',
-    annually: 'year',
-    once: 'one-time',
-  };
+  const labels = { ...INTERVAL_PER_CADENCE, once: 'one-time' };
 
   return Object.entries(prices)
     .map(([interval, amount]) => `$${amount}/${labels[interval] || interval}`)

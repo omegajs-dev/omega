@@ -10,6 +10,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { casePage, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const { clientConfig } = require('../../dist/vendor/config/index.js');
+const { NETWORK_CHECK } = require('../../dist/vendor/devkit/test/firebase-emulator.js');
 const { brandPage } = require('./brand-page.js');
 const { buildWith, miniData } = require('./build.js');
 const { builtBody } = require('./built-body.js');
@@ -28,8 +29,6 @@ const PROVIDER_CHECKOUT = 'https://provider.test/checkout/abc';
 // Firestore's, where the page reads a signed-in buyer's abandoned cart, then writes it.
 const CART_READ = 'POST https://firestore.googleapis.com/google.firestore.v1.Firestore/Listen/channel';
 const CART_WRITE = 'POST https://firestore.googleapis.com/google.firestore.v1.Firestore/Write/channel';
-// The network check Firestore's channel sends beside a read.
-const CHANNEL_CHECK = 'GET https://www.google.com/images/cleardot.gif';
 
 /** The brand's catalog as build config hands it over: $100/yr, also monthly, trial on offer. */
 const SUBSCRIPTION = {
@@ -75,7 +74,7 @@ async function sessionOf(firebase) {
         // Never answered: a refused read or write is sent again and again
         [CART_READ]: () => new Promise(() => {}),
         [CART_WRITE]: () => new Promise(() => {}),
-        [CHANNEL_CHECK]: { abort: true },
+        ...NETWORK_CHECK,
       },
       config: { environment: 'production', cloud: CLOUD },
       keep: kept.keep,

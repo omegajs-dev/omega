@@ -1,5 +1,5 @@
 const powertools = require('node-powertools');
-const { DAYS_PER_CADENCE } = require('@omega.js/config');
+const { DAYS_PER_CADENCE, INTERVAL_PER_CADENCE } = require('@omega.js/config');
 const TestLib = require('../../../../libraries/payment/providers/test.js');
 
 /**
@@ -30,8 +30,7 @@ module.exports = {
     // product is configured.
     const stripeProductId = product.stripe?.productId || `_test_${product.id}`;
 
-    const FREQUENCY_TO_INTERVAL = { annually: 'year', monthly: 'month', weekly: 'week', daily: 'day' };
-    const interval = FREQUENCY_TO_INTERVAL[frequency] || 'month';
+    const interval = INTERVAL_PER_CADENCE[frequency] || 'month';
 
     const eventType = 'customer.subscription.updated';
     const eventId = `_test-evt-plan-${timestamp}`;

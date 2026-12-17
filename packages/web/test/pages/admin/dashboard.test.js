@@ -4,13 +4,13 @@
  * their cadence at.
  *
  * The REAL page module runs over the real client, on Firestore and Auth emulators of
- * the suite's own under the framework's real Firestore rules: an admin signs in, and
+ * the case's own under the framework's real Firestore rules: an admin signs in, and
  * the subscribers are users documents the case seeds.
  */
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { startFirebase } = require('../../../dist/vendor/devkit/test/firebase-emulator.js');
-const { describe, test, before, after, needs, casePage, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
+const { describe, test, needs, casePage, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const { clientConfig } = require('../../../dist/vendor/config/index.js');
 const { RULES_SKIP, frameworkRules } = require('../../lib/framework-rules.js');
 const { CORE_DIR } = require('../../lib/web-target.js');
@@ -22,12 +22,7 @@ const DASHBOARD = path.join(CORE_DIR, 'js', 'pages', 'admin', 'index.js');
 const MARKUP = '<span id="stat-mrr"></span><span id="stat-mrr-count"></span>';
 
 describe('admin-dashboard', { skip: RULES_SKIP || needs('firebase', 'java') }, () => {
-  let firebase;
-
-  before(async () => {
-    firebase = await startFirebase({ projectId: 'demo-omega-web-admin-dashboard', prefix: 'omega-web-admin-dashboard-', rules: frameworkRules() });
-  });
-  after(() => firebase?.stop());
+  let projects = 0;
 
   /**
    * The dashboard for an admin of the case's own, over a brand selling `products`, its
@@ -35,6 +30,10 @@ describe('admin-dashboard', { skip: RULES_SKIP || needs('firebase', 'java') }, (
    * @returns {Promise<{mrr: string, count: string}>} the stat card once it is filled
    */
   async function dashboard(t, products, subscribers) {
+    projects += 1;
+    // The stat counts the whole users collection, so each case holds a project of its own
+    const firebase = await startFirebase({ projectId: `demo-omega-web-admin-dashboard-${projects}`, prefix: 'omega-web-admin-dashboard-', rules: frameworkRules() });
+    t.after(() => firebase.stop());
     const admin = await firebase.account({ doc: { roles: { admin: true } } });
     let seeded = 0;
 
@@ -86,5 +85,18 @@ describe('admin-dashboard', { skip: RULES_SKIP || needs('firebase', 'java') }, (
 
     assert.strictEqual(card.count, '4 subscribers', 'the grandfathered subscriber is counted');
     assert.strictEqual(card.mrr, '$30', 'and adds nothing: 2 x $10 monthly plus $120 a year over 12 months');
+  });
+
+  test('a subscriber on a cadence no product prices is counted, with no revenue', async (t) => {
+    // Neither product sells weekly; one subscriber still bills weekly on Premium.
+    const products = [
+      { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10 } },
+      { id: 'pro', name: 'Pro', type: 'subscription', prices: { annually: 120 } },
+    ];
+
+    const card = await dashboard(t, products, { 'premium:monthly': 1, 'premium:weekly': 1 });
+
+    assert.strictEqual(card.count, '2 subscribers', 'the weekly subscriber is counted');
+    assert.strictEqual(card.mrr, '$10', 'and adds nothing: only the $10 monthly subscriber pays');
   });
 });

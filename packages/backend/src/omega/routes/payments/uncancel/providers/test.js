@@ -1,4 +1,5 @@
 const powertools = require('node-powertools');
+const { INTERVAL_PER_CADENCE } = require('@omega.js/config');
 const TestLib = require('../../../../libraries/payment/providers/test.js');
 
 /**
@@ -50,8 +51,7 @@ module.exports = {
 
     // Carry the subscription's OWN billing frequency through: resuming a
     // subscription must never quietly re-bill it on a different interval.
-    const FREQUENCY_TO_INTERVAL = { annually: 'year', monthly: 'month', weekly: 'week', daily: 'day' };
-    const interval = FREQUENCY_TO_INTERVAL[subscription?.payment?.frequency] || 'month';
+    const interval = INTERVAL_PER_CADENCE[subscription?.payment?.frequency] || 'month';
 
     const eventType = 'customer.subscription.updated';
     const eventId = `_test-evt-uncancel-${timestamp}`;

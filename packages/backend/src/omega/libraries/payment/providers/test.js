@@ -1,3 +1,4 @@
+const { INTERVAL_PER_CADENCE } = require('@omega.js/config');
 const Stripe = require('./stripe.js');
 
 /**
@@ -192,14 +193,6 @@ function buildStripeSubscriptionFromUnified(unified, resourceId, eventType, conf
     cancelled: 'canceled',
   };
 
-  // Map unified frequency back to Stripe interval
-  const INTERVAL_MAP = {
-    monthly: 'month',
-    annually: 'year',
-    weekly: 'week',
-    daily: 'day',
-  };
-
   // Determine status: for payment failure events, force past_due regardless of current state
   // In production, Stripe would have already updated the subscription status
   let status = STATUS_MAP[unified.status] || 'active';
@@ -220,7 +213,7 @@ function buildStripeSubscriptionFromUnified(unified, resourceId, eventType, conf
     metadata: { orderId: unified.payment?.orderId || null, uid: ownerUid || null },
     items: Test.subscriptionItems({
       product: stripeProductId,
-      interval: INTERVAL_MAP[frequency] || 'month',
+      interval: INTERVAL_PER_CADENCE[frequency] || 'month',
       periodStart: unified.payment?.startDate?.timestampUNIX || 0,
       periodEnd: unified.expires?.timestampUNIX || 0,
     }),

@@ -1,5 +1,5 @@
 const powertools = require('node-powertools');
-const { STRIPE_API_VERSION } = require('@omega.js/config');
+const { STRIPE_API_VERSION, INTERVAL_PER_CADENCE, CADENCE_PER_INTERVAL } = require('@omega.js/config');
 const fetchFailure = require('../fetch-failure.js');
 const assertRefundLinkage = require('../refund-linkage.js');
 const { toProduct, productById, unresolvedProduct, resolvePrice } = require('../products.js');
@@ -10,10 +10,6 @@ const { stamp } = require('../../stamp.js');
 
 // The Stripe SDK instance of each env object, built on its first init()
 const stripeInstances = new WeakMap();
-
-// Stripe interval → unified frequency map
-const INTERVAL_TO_FREQUENCY = { year: 'annually', month: 'monthly', week: 'weekly', day: 'daily' };
-const FREQUENCY_TO_INTERVAL = { annually: 'year', monthly: 'month', weekly: 'week', daily: 'day' };
 
 /**
  * Stripe shared library
@@ -416,7 +412,7 @@ const Stripe = {
 
     // Match by interval + amount
     if (productType === 'subscription') {
-      const interval = FREQUENCY_TO_INTERVAL[frequency] || 'month';
+      const interval = INTERVAL_PER_CADENCE[frequency] || 'month';
       const match = prices.find(p =>
         p.recurring?.interval === interval
         && p.unit_amount === amountCents
@@ -677,7 +673,7 @@ function resolveFrequency(raw) {
   // Stripe stores the interval on the item's price
   const interval = raw.items?.data?.[0]?.price?.recurring?.interval || null;
 
-  return INTERVAL_TO_FREQUENCY[interval] || null;
+  return CADENCE_PER_INTERVAL[interval] || null;
 }
 
 /**

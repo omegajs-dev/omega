@@ -7,11 +7,8 @@ const { envReader, instanceEnv } = require('../../env.js');
 // index.js is still evaluating (a circular require), when its export is not whole yet
 const instance = () => require('../../../index.js');
 const assertLicensedPayments = require('../license.js');
-const { SUBSCRIPTION_CADENCES } = require('@omega.js/config');
+const { SUBSCRIPTION_CADENCES, CADENCE_PER_INTERVAL } = require('@omega.js/config');
 const { stamp } = require('../../stamp.js');
-
-// Chargebee billing_period_unit → unified frequency map
-const UNIT_TO_FREQUENCY = { year: 'annually', month: 'monthly', week: 'weekly', day: 'daily' };
 
 
 // The config of each env object, built on its first init()
@@ -666,7 +663,7 @@ function resolveFrequency(raw) {
   // Legacy Plans model: use billing_period_unit
   const unit = raw.billing_period_unit;
 
-  return UNIT_TO_FREQUENCY[unit] || null;
+  return CADENCE_PER_INTERVAL[unit] || null;
 }
 
 /**

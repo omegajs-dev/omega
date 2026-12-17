@@ -139,10 +139,13 @@ async function handOn({ method, url, query, headers, body }) {
   };
 }
 
+// How the SDK asks whether there is a network at all, once Firestore stops answering. A page
+// on Google's Firebase spreads it in its routes too.
+const NETWORK_CHECK = { 'https://www.google.com/images/cleardot.gif': { abort: true } };
+
 const HANDED_ON = {
   ...Object.fromEntries([TOKEN, LOOKUP, SIGN_IN, LISTEN, WRITE].map((key) => [key, handOn])),
-  // How the SDK asks whether there is a network at all, once Firestore stops answering.
-  'https://www.google.com/images/cleardot.gif': { abort: true },
+  ...NETWORK_CHECK,
 };
 
 const PASSWORD = 'a-test-password';
@@ -452,5 +455,5 @@ async function boot({ projectId, prefix }) {
 
 module.exports = {
   collectStrayEmulators, startEmulator, stopProcessGroup, startFirebase, OWNER, send, ask, seed, read,
-  handOn, TOKEN, LOOKUP, LISTEN,
+  handOn, TOKEN, LOOKUP, LISTEN, NETWORK_CHECK,
 };

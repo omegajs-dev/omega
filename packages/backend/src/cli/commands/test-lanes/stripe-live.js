@@ -10,6 +10,7 @@
  */
 const path = require('path');
 const { commandOnPath } = require('@omega.js/devkit/command-path');
+const { INTERVAL_PER_CADENCE } = require('@omega.js/config');
 const { spawnOnPath } = require('../../utils/spawn-shell');
 const { stripeListenArgs } = require('../../utils/stripe-listen');
 const chalk = require('chalk').default;
@@ -28,9 +29,6 @@ const TEST_KEY_PREFIX = 'sk_test_';
 
 // The tag every object this lane creates carries, and the key a rerun finds it by
 const FIXTURE_TAG_KEY = 'omega_lane';
-
-// Config frequency → Stripe recurring interval, the same map resolvePriceId uses
-const FREQUENCY_TO_INTERVAL = { daily: 'day', weekly: 'week', monthly: 'month', annually: 'year' };
 
 /**
  * Can this lane run here?
@@ -119,7 +117,7 @@ function planFixtures(products, currency) {
 
     if (type === 'subscription') {
       for (const [frequency, amount] of Object.entries(prices)) {
-        const interval = FREQUENCY_TO_INTERVAL[frequency];
+        const interval = INTERVAL_PER_CADENCE[frequency];
 
         if (!interval) {
           unsupported.push({ productId: product.id, reason: `unknown frequency '${frequency}'` });
@@ -380,7 +378,6 @@ module.exports = {
   LANE,
   TEST_KEY_PREFIX,
   FIXTURE_TAG_KEY,
-  FREQUENCY_TO_INTERVAL,
   resolveGate,
   findStripeCli,
   planFixtures,
