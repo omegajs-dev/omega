@@ -11,7 +11,7 @@
  */
 const intentProvider = require('../../../dist/omega/routes/payments/intent/providers/paypal.js');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/backend/test');
+const { describe, test, applyEnv } = require('@omega.js/backend/test');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
 const { withPayPalRequest, requestReturning, paypalPlanList } = require('../../lib/_webhook-harness.js');
 
@@ -222,6 +222,17 @@ describe('PayPal createIntent(): what the buyer is charged today', () => {
     assert.strictEqual(body.plan.payment_preferences.setup_fee.value, '180.00', '10% off $200.00');
     assert.ok(daysUntil(body.start_time) >= (360), 'A period out is a YEAR here, not a month');
     assert.ok(daysUntil(body.start_time) <= (370), 'A period out is a YEAR here, not a month');
+  });
+
+  test('a-discounted-plan-starts-one-utc-month-out-in-any-zone', async (t) => {
+    // The zone belongs to the whole process, so the case sets it and puts it back;
+    // Los Angeles moves its clocks on Mar 8, between the two dates
+    t.after(applyEnv({ TZ: 'America/Los_Angeles' }));
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-02-20T07:30:00.000Z') });
+    const calls = [];
+    await createSubscriptionIntent({ discount: { valid: true, code: 'SAVE10', percent: 10, amount: 0 } }, calls);
+
+    assert.strictEqual(subscriptionBody(calls).start_time, '2026-03-20T07:30:00.000Z', 'one UTC month after now, not an hour early from a local-time step');
   });
 
   test('a-free-trial-charges-nothing-today-even-with-a-code', async () => {

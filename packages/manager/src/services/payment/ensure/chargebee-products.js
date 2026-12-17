@@ -9,15 +9,16 @@
  * reported, and one-time 'once' prices aren't managed yet.
  */
 const chalk = require('chalk').default;
+const { INTERVAL_PER_CADENCE } = require('@omega.js/config');
 const { paidProducts, productDisplayName } = require('../lib/payment-utils.js');
 
 // Map config interval names to Chargebee period units
 // (Chargebee does not support daily billing cycles)
-const INTERVAL_MAP = {
-  annually: { period_unit: 'year', period: 1 },
-  monthly: { period_unit: 'month', period: 1 },
-  weekly: { period_unit: 'week', period: 1 },
-};
+const INTERVAL_MAP = Object.fromEntries(
+  Object.entries(INTERVAL_PER_CADENCE)
+    .filter(([cadence]) => cadence !== 'daily')
+    .map(([cadence, unit]) => [cadence, { period_unit: unit, period: 1 }])
+);
 
 // Map product types to Chargebee item types
 const TYPE_MAP = {

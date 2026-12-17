@@ -379,7 +379,7 @@ function isNewsletterInactive(subscription, now) {
 
 /**
  * Log a lane's deleted emails to Firestore for recoverability: one doc per brand
- * per month per lane (`suffix` keeps the two lanes apart). Non-fatal: a failed
+ * per UTC month per lane (`suffix` keeps the two lanes apart). Non-fatal: a failed
  * log must never abort a prune that already deleted.
  * @param {object} admin - firebase-admin instance
  * @param {object} ctx - Assistant (for logging)
@@ -390,7 +390,7 @@ function isNewsletterInactive(subscription, now) {
 async function logPrunedEmails(admin, ctx, brandId, suffix, payload) {
   try {
     const now = new Date();
-    const logKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const logKey = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
 
     await admin.firestore()
       .doc(`marketing-prune-logs/${brandId}/runs/${logKey}${suffix}`)

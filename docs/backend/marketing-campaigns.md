@@ -14,7 +14,7 @@
 ```javascript
 {
   settings: { name, subject, preheader, content, template, sender, segments, excludeSegments, ... },
-  sendAt: 1743465600,        // Unix timestamp (any format accepted, normalized on create)
+  sendAt: 1743465600,        // Unix timestamp (any format accepted, normalized on create; a date string with no offset is UTC)
   status: 'pending',         // pending | processing | sent | failed
   type: 'email',             // email | push
   recurrence: { pattern, day, hour, minute?, nth? },  // Optional — makes it recurring
@@ -215,7 +215,7 @@ Per-brand subusers provide full contact/segment/field isolation under one billin
 
 **Pruning is ON by default** ([#478](https://github.com/omegajs-dev/omega/issues/478), superseding #422's opt-in): the config schema's default supplies `marketing.prune.enabled: true` through the resolved chain, so a brand with no `marketing` block, no `prune` key, or `prune: {}` prunes. The ONLY shape that stops it is an explicit `enabled: false`, which logs the skip and deletes nothing. The per-provider safety floors below bound the blast radius of the on-default.
 
-`cron/daily/marketing-prune.js` — runs 1st of each month. Pruning is strictly PER-PROVIDER: each provider's own engagement decides that provider's removals, so a reader who opens every newsletter but ignores offer mail is never deleted from the newsletter on a SendGrid-only signal ([#365](https://github.com/omegajs-dev/omega/issues/365)). Three stages:
+`cron/daily/marketing-prune.js` runs on the UTC 1st of each month. Pruning is strictly PER-PROVIDER: each provider's own engagement decides that provider's removals, so a reader who opens every newsletter but ignores offer mail is never deleted from the newsletter on a SendGrid-only signal ([#365](https://github.com/omegajs-dev/omega/issues/365)). Three stages:
 1. **Re-engagement**: send email to `engagement_inactive_5m` (excluding `engagement_inactive_6m`), its text in `data.content.message`, through the `campaigns` role alone (`providers: ['campaigns']`): that provider holds the engagement segments, which Beehiiv cannot create by API.
 2. **Prune (SendGrid)**: export `engagement_inactive_6m` contacts, bulk delete from SendGrid only. Never prunes paying customers: the `subscription_paid` segment is excluded from the delete list, and when that exclusion cannot be built (the paid segment has no usable query, or its export fails) the stage logs one error line and deletes nothing that run. An export that comes back empty is no failure: nobody is paying, and the prune goes on.
 3. **Prune (Beehiiv)**: list the publication's active subscriptions with Beehiiv's own per-subscriber stats (`expand[]=stats`) and delete the ones that have received at least `NEWSLETTER_RECEIVED_FLOOR` newsletters, joined more than `NEWSLETTER_MIN_AGE_DAYS` ago, and have never opened or clicked. A quiet channel keeps everyone under the floor and prunes nobody, which is the guard working. Never prunes paying customers either: Beehiiv cannot see app subscriptions, so each candidate's email is resolved to its user doc and skipped when its `User` reads `active` (an active paid plan), which is the same `subscription_paid` rule stage 2 uses. A lookup that finds no user doc leaves the subscriber a delete target; a lookup that FAILS keeps the subscriber for that run, and the run logs how many it kept in one error line, their addresses only at the debug level. The skipped count rides the run log as `skippedPaid`, as it does for SendGrid.

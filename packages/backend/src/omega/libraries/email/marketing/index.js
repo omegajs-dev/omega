@@ -403,8 +403,8 @@ function summarizeResults(results) {
  * to nothing fails the campaign with a coded 400 naming it, and nothing is sent.
  *
  * @param {object} settings - name, subject, preheader, template, data, sender,
- *   segments/excludeSegments (keys), lists, all, sendAt ('now', a date, or none
- *   for a draft), group, categories, test, and providers (the roles to send through)
+ *   segments/excludeSegments (keys), lists, all, sendAt ('now', a time prepare.normalizeSendAt()
+ *   reads, or none for a draft), group, categories, test, and providers (the roles to send through)
  * @returns {{ campaigns?: object, newsletter?: object }}
  */
 Marketing.prototype.sendCampaign = async function (settings) {
@@ -425,7 +425,10 @@ Marketing.prototype.sendCampaign = async function (settings) {
   // --- 1. Resolve template variables ---
   const brand = omega.config?.brand;
   const templateContext = buildTemplateContext(brand, settings);
-  let resolved = resolveTemplateVars(settings, templateContext);
+  // Every role reads one send time: none is a draft, else 'now' or the UTC instant it is due
+  const dueAt = prepare.normalizeSendAt(settings.sendAt);
+  const sendAt = settings.sendAt && (dueAt === null ? 'now' : new Date(dueAt * 1000).toISOString());
+  let resolved = { ...resolveTemplateVars(settings, templateContext), sendAt };
 
   if (settings.test) {
     ctx.log('Marketing.sendCampaign(): TEST MODE — targeting test_admin segment only');
@@ -607,8 +610,7 @@ async function sendCampaignsEmail(ctx, settings, contentHtml, audience) {
     return { success: true, id: createResult.id, scheduled: false };
   }
 
-  const sendAt = settings.sendAt === 'now' ? 'now' : new Date(settings.sendAt).toISOString();
-  const scheduleResult = await provider.scheduleSingleSend(createResult.id, sendAt);
+  const scheduleResult = await provider.scheduleSingleSend(createResult.id, settings.sendAt);
 
   if (!scheduleResult.success) {
     return { success: false, id: createResult.id, error: scheduleResult.error };

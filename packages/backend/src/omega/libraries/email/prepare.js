@@ -6,10 +6,14 @@
  * This module builds that envelope once so the callers just do their path-specific work
  * (transactional: recipients + SendGrid Mail Send; marketing: audience targeting + Single Send).
  *
- * Used by: transactional/index.js, marketing/index.js
+ * Used by: transactional/index.js, marketing/index.js, routes/marketing/campaign/utils.js
  */
 const _ = require('lodash');
+const moment = require('moment');
 const MarkdownIt = require('markdown-it');
+
+// A send time past this is a millisecond count: as seconds it would be after 2100
+const LAST_SECOND_BEFORE_2100 = 4102444800;
 
 // Two renderers, one trust decision. UNTRUSTED is the default, raw HTML disabled, so
 // a `<script>` smuggled into the markdown renders as inert text. TRUSTED is opt-in
@@ -201,6 +205,32 @@ function buildCategories(type, brandId, extra) {
 }
 
 /**
+ * A send time as the unix second it is due, the one reading every send path takes.
+ * Accepts a unix second, a millisecond count (any number past 2100 as seconds), either
+ * as a digit string too, or a date string, where one with no offset is UTC.
+ *
+ * @param {number|string|Date} [sendAt]
+ * @returns {number|null} null for none, 'now' or an unreadable string: send now
+ */
+function normalizeSendAt(sendAt) {
+  if (!sendAt || sendAt === 'now') {
+    return null;
+  }
+
+  if (typeof sendAt === 'number') {
+    return sendAt > LAST_SECOND_BEFORE_2100 ? Math.floor(sendAt / 1000) : sendAt;
+  }
+
+  if (/^\d+$/.test(sendAt)) {
+    return normalizeSendAt(Number(sendAt));
+  }
+
+  const parsed = moment.utc(sendAt);
+
+  return parsed.isValid() ? parsed.unix() : null;
+}
+
+/**
  * Build an HMAC-signed unsubscribe URL for transactional emails.
  *
  * @param {object} options
@@ -299,6 +329,7 @@ module.exports = {
   internalOnlyFieldFault,
   resolveSignoff,
   buildCategories,
+  normalizeSendAt,
   buildUnsubscribeUrl,
   buildTemplateData,
   render,

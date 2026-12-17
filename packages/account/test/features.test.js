@@ -4,7 +4,7 @@
  * number a usage card draws can never be two different numbers.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, applyEnv } = require('@omega.js/devkit/test');
 
 const {
   isCountedFeature,
@@ -55,6 +55,16 @@ describe('features', () => {
     assert.strictEqual(dayShare(100, new Date('2026-02-10T12:00:00.000Z')), 4, 'ceil(100/28)');
     assert.strictEqual(dayShare(-1, IN_MARCH), -1, 'unlimited stays unlimited');
     assert.strictEqual(dayShare(0, IN_MARCH), 0, 'nothing stays nothing');
+  });
+
+  test('the month is the UTC month, wherever the machine sits', (t) => {
+    // The zone belongs to the whole process, so the case sets it and puts it back
+    t.after(applyEnv({ TZ: 'Pacific/Kiritimati' }));
+    const lastOfFebruary = new Date('2026-02-28T12:00:00.000Z');
+
+    assert.strictEqual(lastOfFebruary.getDate(), 1, 'the premise: at UTC+14 this instant is already March 1st');
+    assert.strictEqual(daysInMonth(lastOfFebruary), 28, 'February has 28 days, as the reset cron counts them');
+    assert.strictEqual(dayShare(30, lastOfFebruary), 2, 'ceil(30/28), never ceil(30/31)');
   });
 
   test('a counted feature resolves the plan number, the day share, and both counters', () => {

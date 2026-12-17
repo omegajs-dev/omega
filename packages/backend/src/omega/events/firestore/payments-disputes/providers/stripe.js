@@ -40,7 +40,7 @@ async function searchAndMatch(alert, ctx) {
 
   // Search charges by amount + date range, match card last4
   const amountCents = Math.round(alert.amount * 100);
-  const alertDate = moment(alert.transactionDate);
+  const alertDate = moment.utc(alert.transactionDate);
 
   if (!alertDate.isValid()) {
     throw new Error(`Invalid transactionDate: ${alert.transactionDate}`);

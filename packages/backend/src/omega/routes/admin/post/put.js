@@ -72,7 +72,7 @@ export default async ({ ctx, omega, user, data, analytics }) => {
 
   // Fix other values
   data.target = target.name;
-  data.postPath = `${target.path}/src/_posts/${moment(now).format('YYYY')}/${data.postPath}`;
+  data.postPath = `${target.path}/src/_posts/${moment.utc(now).format('YYYY')}/${data.postPath}`;
   // Always the brand's own repo — caller-supplied values would let a blogger-role
   // user point the shared GH_TOKEN at any repo it can write
   data.githubUser = bemRepo.user;

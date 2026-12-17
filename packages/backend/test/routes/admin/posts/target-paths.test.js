@@ -15,6 +15,7 @@ const jetpack = require('fs-jetpack');
 
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const createPost = loadHandler(require.resolve('../../../../dist/omega/routes/admin/post/post.js'));
+const editPost = loadHandler(require.resolve('../../../../dist/omega/routes/admin/post/put.js'));
 const writeContent = loadHandler(require.resolve('../../../../dist/omega/routes/admin/repo/content/post.js'));
 const { omegaOn } = require('../../../lib/_staged-omega.js');
 const {
@@ -26,13 +27,16 @@ const {
   imageDownloader,
 } = require('../../../lib/_cms-target-harness.js');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, ownEnv } = require('@omega.js/backend/test');
+const { describe, test, mkTmp, ownEnv, applyEnv } = require('@omega.js/backend/test');
 
 const ONE_WEBSITE = { web: { type: 'web' }, backend: { type: 'backend' } };
 const TWO_WEBSITES = { web: { type: 'web' }, community: { type: 'web' }, backend: { type: 'backend' } };
 
 // Fixed, so the composed year is the same everywhere the case runs
 const NOW = '2026-01-15T12:00:00.000Z';
+
+// New Year's Day in UTC, still New Year's Eve in Los Angeles
+const NEW_YEAR = '2026-01-01T03:00:00.000Z';
 
 const POST_SETTINGS = {
   title: 'A Post',
@@ -45,10 +49,10 @@ const POST_SETTINGS = {
 };
 
 /** Run the create route for a brand with these targets, returning what it sent and what GitHub saw. */
-async function createAgainst(targets, overrides) {
+async function createAgainst(targets, overrides, now = NOW) {
   const github = githubDouble();
   const omega = await cmsOmega(targets);
-  const { ctx, sent } = routeContext(omega, { now: NOW });
+  const { ctx, sent } = routeContext(omega, { now });
   const settings = { ...POST_SETTINGS, ...overrides };
 
   // The header image sits on somebody else's host, and the route reaches its downloader here
@@ -57,6 +61,21 @@ async function createAgainst(targets, overrides) {
   await withGithub(github, () => createPost({ ctx, omega, user: ADMIN_USER, data: settings, analytics: { event() {} } }));
 
   return { sent, calls: github.calls, settings: settings };
+}
+
+/** Run the edit route at `now` on a one-website brand, returning what it sent. */
+async function editAt(now) {
+  const github = githubDouble();
+  const omega = await cmsOmega(ONE_WEBSITE);
+  const { ctx, sent } = routeContext(omega, { now });
+  const existing = { path: 'targets/web/src/_posts/2025/guest/2025-12-30-a-post.md', sha: 'file-sha', frontmatter: 'title: A Post' };
+
+  // The route reads the existing post through the backend's own content route, a server of its own
+  omega.require = (name) => (name === 'wonderful-fetch' ? async () => existing : require(name));
+
+  await withGithub(github, () => editPost({ ctx, omega, user: ADMIN_USER, data: { url: 'a-post', body: 'The edited body.', postPath: 'guest' }, analytics: { event() {} } }));
+
+  return sent;
 }
 
 /** The tree the create route committed: `[{ path }]`. */
@@ -91,7 +110,7 @@ describe('CMS routes: every commit lands inside the web target', () => {
 
     const paths = committedTree(run.calls).map((item) => item.path);
     assert.strictEqual(paths.length, 2, `one header image and one post, got ${JSON.stringify(paths)}`);
-    // The date in the filename is the post's own (yesterday, local), so the
+    // The date in the filename is the post's own (yesterday, in UTC), so the
     // FOLDER is what this pins: the target, then the site-relative path.
     assert.match(paths[1], /^targets\/web\/src\/_posts\/2026\/guest\/\d{4}-\d{2}-\d{2}-a-post\.md$/, `the post lands in the target's own _posts folder, got ${paths[1]}`);
     assert.match(paths[0], /^targets\/web\/src\/assets\/images\/blog\/post-1234\//, 'the header image lands in the target\'s own assets folder');
@@ -173,5 +192,25 @@ describe('CMS routes: every commit lands inside the web target', () => {
 
     assert.strictEqual(run.sent.code, 200, `the write should succeed, got ${run.sent.code}: ${JSON.stringify(run.sent.body)}`);
     assert.match(writtenPath(run.calls), /^targets\/web\//, `the sandbox brand's post must land inside its web target, got ${writtenPath(run.calls)}`);
+  });
+});
+
+describe('CMS routes: a post\'s date and year folder are the UTC ones', () => {
+  test('create-dates-the-post-and-picks-its-folder-in-utc', async (t) => {
+    // The zone belongs to the whole process, so the case sets it and puts it back
+    t.after(applyEnv({ TZ: 'America/Los_Angeles' }));
+    const run = await createAgainst(ONE_WEBSITE, {}, NEW_YEAR);
+
+    assert.strictEqual(run.sent.code, 200, `the create should succeed, got ${run.sent.code}: ${JSON.stringify(run.sent.body)}`);
+    assert.strictEqual(committedTree(run.calls).map((item) => item.path)[1], 'targets/web/src/_posts/2026/guest/2025-12-31-a-post.md', 'the 2026 folder, dated the UTC day before, though Los Angeles is still in 2025');
+  });
+
+  test('edit-picks-the-year-folder-in-utc', async (t) => {
+    // The zone belongs to the whole process, so the case sets it and puts it back
+    t.after(applyEnv({ TZ: 'America/Los_Angeles' }));
+    const sent = await editAt(NEW_YEAR);
+
+    assert.strictEqual(sent.code, 200, `the edit should succeed, got ${sent.code}: ${JSON.stringify(sent.body)}`);
+    assert.strictEqual(sent.body.postPath, 'targets/web/src/_posts/2026/guest', 'the 2026 folder, though Los Angeles is still in 2025');
   });
 });

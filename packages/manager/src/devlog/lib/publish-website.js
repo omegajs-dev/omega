@@ -12,16 +12,15 @@ const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
 /**
- * Local YYYY-MM-DD stamp — local (not UTC) so a late-night run never
- * future-dates the post, which the site build would silently skip.
+ * UTC YYYY-MM-DD stamp.
  *
  * @param {Date} date - Date to stamp
  * @returns {string} YYYY-MM-DD
  */
-function localDateStamp(date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
+function utcDateStamp(date) {
+  const year = date.getUTCFullYear();
+  const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(date.getUTCDate()).padStart(2, '0');
 
   return `${year}-${month}-${day}`;
 }
@@ -68,8 +67,8 @@ function publishToWebsite({ brand, post, env = process.env }) {
   }
 
   const now = new Date();
-  const date = localDateStamp(now);
-  const relativePath = join(webTarget.dir, 'src', '_posts', String(now.getFullYear()), brand.config.devlog.providers.ghostii.postPath, `${date}-${post.slug}.md`);
+  const date = utcDateStamp(now);
+  const relativePath = join(webTarget.dir, 'src', '_posts', String(now.getUTCFullYear()), brand.config.devlog.providers.ghostii.postPath, `${date}-${post.slug}.md`);
   const postPath = join(brand.root, relativePath);
 
   jetpack.write(postPath, renderPostFile(brand.config, post));

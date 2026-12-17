@@ -7,6 +7,7 @@
  * derive: PayPal puts no period dates on a transaction. When the period cannot be
  * derived the refund REFUSES rather than guessing at somebody's money.
  */
+const { addInterval } = require('@omega.js/config');
 const { instanceEnv } = require('../../../../libraries/env.js');
 const { FULL_REFUND_DAYS } = require('../../../../libraries/payment/refund-policy.js');
 
@@ -28,8 +29,7 @@ module.exports = {
 
     // 1. Get subscription transactions to find the latest payment
     const now = new Date();
-    const oneYearAgo = new Date(now);
-    oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
+    const oneYearAgo = addInterval(now, 'year', -1);
 
     const transactions = await PayPalLib.listTransactions(resourceId, { startTime: oneYearAgo, env });
 
@@ -201,20 +201,12 @@ module.exports = {
       throw new Error(`PayPal plan ${sub.plan_id} exposes no REGULAR billing interval — the billing period cannot be derived`);
     }
 
-    // UTC arithmetic on purpose: the local-time setters shift the period by an
-    // hour across a DST boundary, and a billing period is not a wall clock.
-    const periodEnd = new Date(periodStart);
+    let periodEnd;
 
-    if (unit === 'YEAR') {
-      periodEnd.setUTCFullYear(periodEnd.getUTCFullYear() + count);
-    } else if (unit === 'MONTH') {
-      periodEnd.setUTCMonth(periodEnd.getUTCMonth() + count);
-    } else if (unit === 'WEEK') {
-      periodEnd.setUTCDate(periodEnd.getUTCDate() + (count * 7));
-    } else if (unit === 'DAY') {
-      periodEnd.setUTCDate(periodEnd.getUTCDate() + count);
-    } else {
-      throw new Error(`PayPal plan ${sub.plan_id} uses an unknown billing interval "${unit}" — the billing period cannot be derived`);
+    try {
+      periodEnd = addInterval(periodStart, unit.toLowerCase(), count);
+    } catch (error) {
+      throw new Error(`PayPal plan ${sub.plan_id} uses an unknown billing interval "${unit}": the billing period cannot be derived`, { cause: error });
     }
 
     ctx.log(`PayPal period end derived from plan ${sub.plan_id}: ${count} ${unit} after ${periodStart.toISOString()} → ${periodEnd.toISOString()}`);

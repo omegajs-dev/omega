@@ -4,7 +4,7 @@
  * purchase leaves, and the event that last wrote it.
  */
 
-const { DAYS_PER_CADENCE } = require('@omega.js/config');
+const { daysFor } = require('@omega.js/config');
 const {
   DEFAULT_TRIAL_DAYS,
   getCycleExpires,
@@ -195,8 +195,7 @@ function getLastWrite(subscription) {
   } else if (subscription.trial?.claimed) {
     date = stamp(expires.timestampUNIX - (DEFAULT_TRIAL_DAYS * 86400));
   } else {
-    const days = DAYS_PER_CADENCE[subscription.payment?.frequency] || DAYS_PER_CADENCE.monthly;
-    date = stamp(expires.timestampUNIX - (days * 86400));
+    date = stamp(expires.timestampUNIX - (daysFor(subscription.payment?.frequency) * 86400));
   }
 
   return {

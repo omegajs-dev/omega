@@ -185,7 +185,7 @@ describe('meta-files', () => {
     const security = pages.get('/.well-known/security.txt');
     assert.ok(security.includes('Contact: https://mini.example.com/contact'));
     const expires = security.match(/Expires: (\d{4})-12-31/);
-    assert.strictEqual(Number(expires[1]), new Date().getFullYear() + 1, 'expires one year out');
+    assert.strictEqual(Number(expires[1]), new Date().getUTCFullYear() + 1, 'expires one year out');
   });
 
   // llms.txt (llmstxt.org): the machine-readable site brief an LLM reads

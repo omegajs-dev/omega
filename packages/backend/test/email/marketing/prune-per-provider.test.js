@@ -35,10 +35,10 @@ const {
 const DAY = 24 * 60 * 60 * 1000;
 const BRAND = { id: 'acme', name: 'Acme' };
 
-/** The run doc id stage logs land under (year-month of the run). */
+/** The run doc id stage logs land under (the UTC year-month of the run). */
 function logKey() {
   const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
 /**
@@ -138,6 +138,23 @@ function sendgridSeam(contacts, deleted) {
     getSegmentContacts: async () => ({ success: true, contacts }),
     bulkDeleteContacts: async (ids) => { deleted.push(...ids); return { success: true }; },
   };
+}
+
+/** The whole cron entry on `ctx` over one cold contact in each provider; answers what each lane did. */
+async function pruneOneColdContact(ctx) {
+  const deleted = [];
+  const removals = [];
+  const sent = [];
+
+  await withProviders({
+    sendgrid: sendgridSeam([contact('cold@gmail.com', 'sg_1')], deleted),
+    beehiiv: {
+      listSubscriptions: async () => ({ success: true, subscriptions: [subscription({ email: 'cold@gmail.com' })] }),
+      removeContact: async (email) => { removals.push(email); return { success: true, deleted: true }; },
+    },
+  }, () => runEntry(ctx, sent));
+
+  return { deleted, removals, sent };
 }
 
 /**
@@ -714,5 +731,31 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
         `marketing-prune-logs/${BRAND.id}/runs/${logKey()}`,
         `marketing-prune-logs/${BRAND.id}/runs/${logKey()}-newsletter`,
       ], `Both lanes log their run doc, got ${JSON.stringify(writes.map((write) => write.path))}`);
+  });
+
+  // ─── 11. The prune day and the run key are UTC ───
+  test('entry: the UTC 1st runs every lane under the UTC month\'s key, though the machine\'s zone is still on the 31st', async (t) => {
+    // The zone belongs to the whole process, so the case sets it and puts it back
+    t.after(applyEnv({ TZ: 'America/Los_Angeles' }));
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-02-01T03:00:00.000Z') });
+    const { admin, logged } = await ownRun();
+    const run = await pruneOneColdContact(pruneCtx(admin, PRUNE_ENABLED).ctx);
+
+    assert.deepStrictEqual(run.deleted, ['sg_1'], `February 1st in UTC is the prune day, got ${JSON.stringify(run.deleted)}`);
+    assert.deepStrictEqual((await logged()).map((write) => write.path), [
+      `marketing-prune-logs/${BRAND.id}/runs/2026-02`,
+      `marketing-prune-logs/${BRAND.id}/runs/2026-02-newsletter`,
+    ], 'each lane logs under the UTC month, never the machine\'s January');
+  });
+
+  test('entry: a UTC 31st prunes nothing, though the machine\'s zone is already on the 1st', async (t) => {
+    // The zone belongs to the whole process, so the case sets it and puts it back
+    t.after(applyEnv({ TZ: 'Pacific/Kiritimati' }));
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-01-31T12:00:00.000Z') });
+    const { admin, logged } = await ownRun();
+    const run = await pruneOneColdContact(pruneCtx(admin, PRUNE_ENABLED).ctx);
+
+    assert.deepStrictEqual(run, { deleted: [], removals: [], sent: [] }, 'January 31st in UTC is no prune day, whatever day it is at UTC+14');
+    assert.deepStrictEqual(await logged(), [], 'nothing ran, so nothing is logged');
   });
 });

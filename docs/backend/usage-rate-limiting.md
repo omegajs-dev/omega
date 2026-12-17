@@ -44,7 +44,7 @@ Every counted feature carries two counters per user: **month** and **day**.
 
 | Field | What it is |
 |---|---|
-| `monthly` | This month's count, reset on the 1st by cron |
+| `monthly` | This month's count, reset on the UTC 1st by cron |
 | `daily` | Today's count, reset every day by cron |
 | `total` | All-time count, never resets |
 | `last` | `{ timestamp, timestampUNIX }` of the last time it moved |
@@ -129,7 +129,7 @@ It writes **that feature's counters only**, never the whole usage object, so two
 | Local storage | Daily | Cleared entirely |
 | `usage` collection (anonymous keys) | Daily | Deleted entirely |
 | User doc `usage.<feature>.daily` | Daily | Reset to 0 |
-| User doc `usage.<feature>.monthly` | Monthly (1st) | Reset to 0 |
+| User doc `usage.<feature>.monthly` | Monthly (UTC 1st) | Reset to 0 |
 | User doc `usage.overrides` | Never | Untouched — a reset is not a revoke |
 
 The daily cron (`events/cron/daily/reset-usage.js`) runs at midnight UTC, and performs a single write per user.

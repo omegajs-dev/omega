@@ -11,8 +11,14 @@
  * is real Firestore.
  */
 const capture = require('../../../../dist/test/utils/email-capture.js');
+const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
+const post = loadHandler(require.resolve('../../../../dist/omega/routes/user/signup/post.js'));
 const assert = require('node:assert/strict');
-const { describe, test, emulator, assertSuccess, steps } = require('@omega.js/backend/test');
+const path = require('node:path');
+const { describe, test, emulator, assertSuccess, steps, applyEnv, mkTmp } = require('@omega.js/backend/test');
+const { ownFirestore } = require('../../../lib/_own-firestore.js');
+const { ownOmega, ownContext } = require('../../../lib/_own-omega.js');
+const { recordingResponse } = require('../../../lib/_route-harness.js');
 
 const ACCOUNT = 'signup-emails';
 
@@ -88,4 +94,29 @@ describe('Signup sends the welcome email and schedules the follow-ups', () => {
 
     capture.clearCaptured(omega);
   }));
+});
+
+describe('Signup schedules the follow-ups in UTC', () => {
+  test('the checkup and the feedback request are due whole UTC days out in any zone', async (t) => {
+    const uid = '_test-signup-utc';
+    const email = 'signup-utc@test.dev';
+    const own = await ownFirestore({ docs: { [`users/${uid}`]: { auth: { uid, email } } }, authUids: [uid] });
+    const omega = ownOmega({ admin: own.admin, cwd: path.join(mkTmp('omega-signup-'), 'dist'), env: { TEST_EXTENDED_MODE: undefined } });
+    const res = recordingResponse();
+    const { ctx } = ownContext(omega, { req: { method: 'POST', headers: {}, query: {}, body: {} }, res });
+    // The zone belongs to the whole process, so the case sets it and puts it back;
+    // Los Angeles moves its clocks on Mar 8, inside both waits
+    t.after(applyEnv({ TZ: 'America/Los_Angeles' }));
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-03-05T12:00:00.000Z') });
+
+    await post({ ctx, omega, user: { authenticated: true, auth: { uid, email }, roles: {} }, data: { uid } });
+    const queued = [...(await own.all())].filter(([docPath]) => docPath.startsWith('emails-queue/'));
+
+    assert.strictEqual(res.sent.code, 200, `the signup went through; it answered ${JSON.stringify(res.sent.body)}`);
+    assert.deepStrictEqual(
+      Object.fromEntries(queued.map(([, data]) => [data.settings.categories[0], data.sendAt])),
+      { 'account/checkup': Date.parse('2026-03-10T12:00:00.000Z') / 1000, 'engagement/feedback': Date.parse('2026-03-15T12:00:00.000Z') / 1000 },
+      'five and ten UTC days out, never an hour early from a local-time step',
+    );
+  });
 });

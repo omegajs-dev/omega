@@ -944,7 +944,7 @@ function buildConfig(eleventyConfig, options) {
     // only ever sees the src dir. null leaves @omega.js/client on its build-stamp fallback
     // for the release tag.
     version: options.version || null,
-    date: { year: buildTime.getFullYear(), iso: site.time },
+    date: { year: buildTime.getUTCFullYear(), iso: site.time },
     placeholder: { src: 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==' },
     ...(config.omega || {}),
   };

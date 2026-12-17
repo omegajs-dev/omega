@@ -9,7 +9,7 @@
 const chalk = require('chalk').default;
 const { paidProducts, productDisplayName, productImage } = require('../lib/payment-utils.js');
 const { writeBrandConfig } = require('../../../lib/config-write.js');
-const { INTERVAL_PER_CADENCE } = require('@omega.js/config');
+const { intervalFor } = require('@omega.js/config');
 
 /**
  * Build desired product details from brand/product config.
@@ -76,7 +76,7 @@ async function ensurePrices(api, stripeProductId, product, dryRun) {
       }
 
       const expectedCents = Math.round(expectedAmount * 100);
-      const stripeInterval = INTERVAL_PER_CADENCE[interval] || 'month';
+      const stripeInterval = intervalFor(interval);
 
       const match = activePrices.find((p) =>
         p.active

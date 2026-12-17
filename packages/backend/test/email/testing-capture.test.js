@@ -15,7 +15,7 @@ const { isCapturing } = require('../../dist/omega/libraries/capture-gate.js');
 const capture = require('../../dist/test/utils/email-capture.js');
 const { TEMP_DIR_NAME } = require('../../dist/test/utils/test-mode-file.js');
 const assert = require('node:assert/strict');
-const { describe, test, emulator, ownEnv, mkTmp } = require('@omega.js/backend/test');
+const { describe, test, emulator, ownEnv, mkTmp, applyEnv } = require('@omega.js/backend/test');
 const { Omega } = require('../../dist/omega/index.js');
 const { ownOmega, ownContext } = require('../lib/_own-omega.js');
 
@@ -184,5 +184,29 @@ describe('Testing-mode email capture: the sink that stands in for SendGrid', () 
     assert.match(records[0].summary, /This email was never handed to SendGrid\./, 'the summary carries the rendered body text');
 
     capture.clearCaptured(omega);
+  });
+
+  test('a send time with no offset is read as UTC, wherever the machine sits', async (t) => {
+    const { omega, ctx } = await emulator();
+
+    // The zone belongs to the whole process, so the case sets it and puts it back
+    t.after(applyEnv({ TZ: 'America/Los_Angeles' }));
+    capture.clearCaptured(omega);
+
+    const result = await ctx.email.send({
+      sender: 'account',
+      to: '_test.capture-send-at@test.dev',
+      subject: 'Scheduled with no offset',
+      template: 'card',
+      categories: ['account/checkup'],
+      copy: false,
+      sendAt: '2026-01-01T03:00:00',
+      data: { content: { title: 'Scheduled', message: 'Due at three in the morning, UTC.' } },
+    });
+    const records = capture.readCaptured(omega);
+
+    capture.clearCaptured(omega);
+    assert.strictEqual(result.status, 'captured', `the send is recorded, got ${result.status}`);
+    assert.strictEqual(records[0].sendAt, 1767236400, 'due at 2026-01-01T03:00:00Z, never three in the morning in Los Angeles');
   });
 });

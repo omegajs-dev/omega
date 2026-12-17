@@ -3,6 +3,7 @@
  */
 const _ = require('lodash');
 const moment = require('moment');
+const { normalizeSendAt } = require('../../../libraries/email/prepare.js');
 
 // Fields that live at the doc level, not inside doc.settings
 const DOC_LEVEL_FIELDS = ['id', 'sendAt', 'type', 'recurrence', 'generator', 'recurringId'];
@@ -14,8 +15,8 @@ const DOC_LEVEL_FIELDS = ['id', 'sendAt', 'type', 'recurrence', 'generator', 're
 function buildCampaignDoc(data) {
   const now = moment();
 
-  // Extract doc-level fields
-  const sendAt = normalizeSendAt(data.sendAt, now);
+  // Extract doc-level fields; a campaign with no send time is due now
+  const sendAt = normalizeSendAt(data.sendAt) ?? now.unix();
   const type = data.type || 'email';
 
   const docFields = {
@@ -35,25 +36,4 @@ function buildCampaignDoc(data) {
   return { docFields, campaignSettings, now };
 }
 
-/**
- * Normalize sendAt to unix timestamp.
- * Accepts: 'now', ISO string, unix timestamp (number or string), undefined/empty.
- */
-function normalizeSendAt(sendAt, now) {
-  if (!sendAt || sendAt === 'now') {
-    return (now || moment()).unix();
-  }
-
-  if (typeof sendAt === 'number') {
-    return sendAt;
-  }
-
-  if (/^\d+$/.test(sendAt)) {
-    return parseInt(sendAt, 10);
-  }
-
-  const parsed = moment(sendAt);
-  return parsed.isValid() ? parsed.unix() : (now || moment()).unix();
-}
-
-module.exports = { DOC_LEVEL_FIELDS, buildCampaignDoc, normalizeSendAt };
+module.exports = { DOC_LEVEL_FIELDS, buildCampaignDoc };

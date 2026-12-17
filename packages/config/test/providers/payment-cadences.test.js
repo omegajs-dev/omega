@@ -1,0 +1,77 @@
+/**
+ * providers/payment-cadences.test.js: the one lookup of a cadence's billing unit
+ * and length, and the one UTC step that moves a date by billing units.
+ *
+ * This file runs under a zone far from UTC, with a daylight saving change, so a
+ * local-time setter would land on another instant than the UTC one asserted here.
+ */
+
+const assert = require('node:assert/strict');
+const { describe, test, applyEnv } = require('@omega.js/devkit/test');
+const { intervalFor, daysFor, addInterval } = require('../../src/index.js');
+
+// For the whole file: the process sits in Los Angeles, so a local setter shows.
+applyEnv({ TZ: 'America/Los_Angeles' });
+
+describe('payment-cadences', () => {
+  test('each cadence names its billing unit and its length in days', () => {
+    assert.deepStrictEqual(
+      ['daily', 'weekly', 'monthly', 'annually'].map((cadence) => [intervalFor(cadence), daysFor(cadence)]),
+      [['day', 1], ['week', 7], ['month', 30], ['year', 365]],
+    );
+  });
+
+  test('an unknown cadence throws instead of billing monthly', () => {
+    for (const cadence of ['fortnightly', 'once', undefined, 'constructor']) {
+      assert.throws(() => intervalFor(cadence), { message: `Unknown cadence "${cadence}"` });
+      assert.throws(() => daysFor(cadence), { message: `Unknown cadence "${cadence}"` });
+    }
+  });
+
+  test('addInterval moves a date by each unit, in UTC', () => {
+    const start = '2026-05-10T12:00:00.000Z';
+    const moved = (unit, count) => addInterval(start, unit, count).toISOString();
+
+    assert.strictEqual(moved('day'), '2026-05-11T12:00:00.000Z');
+    assert.strictEqual(moved('week'), '2026-05-17T12:00:00.000Z');
+    assert.strictEqual(moved('month'), '2026-06-10T12:00:00.000Z');
+    assert.strictEqual(moved('year'), '2027-05-10T12:00:00.000Z');
+    assert.strictEqual(moved('month', 3), '2026-08-10T12:00:00.000Z');
+  });
+
+  test('a month past a short month rolls over, as the providers bill it', () => {
+    assert.strictEqual(addInterval('2026-01-31T00:00:00.000Z', 'month').toISOString(), '2026-03-03T00:00:00.000Z');
+    assert.strictEqual(addInterval('2028-01-31T00:00:00.000Z', 'month').toISOString(), '2028-03-02T00:00:00.000Z');
+  });
+
+  test('a negative count moves back', () => {
+    assert.strictEqual(addInterval('2026-12-17T08:00:00.000Z', 'year', -1).toISOString(), '2025-12-17T08:00:00.000Z');
+    assert.strictEqual(addInterval('2026-03-01T00:00:00.000Z', 'day', -1).toISOString(), '2026-02-28T00:00:00.000Z');
+  });
+
+  test('across a daylight saving change the instant is the UTC one, never an hour off', () => {
+    // Each step crosses a Los Angeles clock change: spring forward, then fall back
+    assert.strictEqual(addInterval('2026-03-07T10:00:00.000Z', 'day').toISOString(), '2026-03-08T10:00:00.000Z');
+    assert.strictEqual(addInterval('2026-02-20T10:00:00.000Z', 'month').toISOString(), '2026-03-20T10:00:00.000Z');
+    assert.strictEqual(addInterval('2026-10-28T10:00:00.000Z', 'week').toISOString(), '2026-11-04T10:00:00.000Z');
+  });
+
+  test('the UTC date decides the step where the local date is the day before', () => {
+    // 03:00 UTC on Mar 1 is still Feb 28 in Los Angeles: a local step would end on Mar 28
+    assert.strictEqual(addInterval('2026-03-01T03:00:00.000Z', 'month').toISOString(), '2026-04-01T03:00:00.000Z');
+  });
+
+  test('addInterval returns a new Date and leaves its input as it was', () => {
+    const start = new Date('2026-05-10T12:00:00.000Z');
+    const moved = addInterval(start, 'day');
+
+    assert.notStrictEqual(moved, start);
+    assert.strictEqual(start.toISOString(), '2026-05-10T12:00:00.000Z');
+  });
+
+  test('an unknown unit throws', () => {
+    for (const unit of ['DAY', 'quarter', undefined]) {
+      assert.throws(() => addInterval('2026-05-10T12:00:00.000Z', unit), { message: `Unknown billing unit "${unit}"` });
+    }
+  });
+});

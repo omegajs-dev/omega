@@ -12,7 +12,8 @@
  */
 const paypalRefund = require('../../../../dist/omega/routes/payments/refund/providers/paypal.js');
 const assert = require('node:assert/strict');
-const { describe, test, emulator } = require('@omega.js/backend/test');
+const { describe, test, emulator, applyEnv } = require('@omega.js/backend/test');
+const { withPayPalRequest, requestReturning } = require('../../../lib/_webhook-harness.js');
 
 // A stand-in for the PayPal HTTP client: the external boundary. It answers plan
 // lookups from the fixture it was built with and records what was asked for.
@@ -127,5 +128,24 @@ describe('PayPal refund proration: the billing period is derived or refused', ()
     const oddPlan = { billing_cycles: [{ tenure_type: 'REGULAR', frequency: { interval_unit: 'FORTNIGHT', interval_count: 1 } }] };
 
     await assert.rejects(resolve({ sub, plan: oddPlan, ctx }), { message: /billing period cannot be derived/i }, 'An interval unit we cannot convert must refuse');
+  });
+});
+
+describe('PayPal refund: the transactions it reads', () => {
+  test('lists-one-utc-year-back-in-any-zone', async (t) => {
+    const { ctx } = await emulator();
+    // The zone belongs to the whole process, so the case sets it and puts it back;
+    // Los Angeles is on summer time this Mar 8 but was not on the last one
+    t.after(applyEnv({ TZ: 'America/Los_Angeles' }));
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-03-08T12:00:00.000Z') });
+    const calls = [];
+
+    await assert.rejects(
+      withPayPalRequest(requestReturning({}, calls), () => paypalRefund.processRefund({ resourceId: 'I-TEST-WINDOW', uid: '_test-refund-window', ctx })),
+      { message: /PayPal API 404/ },
+      'the stand-in answers no list, so the refund stops after asking',
+    );
+
+    assert.strictEqual(new URL(calls[0].endpoint, 'https://paypal.test').searchParams.get('start_time'), '2025-03-08T12:00:00.000Z', 'one UTC year before now, not an hour off from a local-time step');
   });
 });

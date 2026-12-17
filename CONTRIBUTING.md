@@ -31,6 +31,10 @@ A comment is a reminder or a direction: it says the one thing the code cannot.
 - **Never read:** Bootstrap's own source under `packages/web/themes/bootstrap/`, license files, the docs, the changelog and the READMEs, which link issues on purpose. A `.env` file is read for traces, not for length.
 - **The guard.** `scripts/tracking-marks.test.js` reads the comments of every tracked file by its kind (`scripts/code-comments.js`) and names each trace and each long run with its file and line. What a trace looks like is `scripts/tracking-marks.js`.
 
+## Dates
+
+Every date the code stores, sends to a provider, uses as a key or compares against stored data is computed in UTC: `getUTCDate()` and `Date.UTC()`, never `getDate()` or `new Date(year, month, day)`; `moment.utc()`, never `moment()` on a string or for a formatted day. Only text shown to a person, such as a log timestamp or an email's copy, may use local time.
+
 ## Status
 
 Live work is tracked as [GitHub issues](https://github.com/omegajs-dev/omega/issues): the queue is a query (`gh issue list`). Standing rulings live in [docs/shared/rulings.md](docs/shared/rulings.md).

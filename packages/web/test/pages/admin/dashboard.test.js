@@ -100,3 +100,18 @@ describe('admin-dashboard', { skip: RULES_SKIP || needs('firebase', 'java') }, (
     assert.strictEqual(card.mrr, '$10', 'and adds nothing: only the $10 monthly subscriber pays');
   });
 });
+
+describe('admin-dashboard-signup-days', () => {
+  test('the signup chart buckets UTC days, wherever the admin is', async () => {
+    // Already Dec 18 in Kiritimati, still Dec 17 in UTC
+    const { load, call } = await casePage({ url: 'https://brand.test/admin', timeZone: 'Pacific/Kiritimati' });
+    await load({ dashboard: DASHBOARD });
+    const buckets = await call(({ dashboard }, now) => dashboard.dayBuckets(new Date(now), 14), Date.parse('2026-12-17T12:00:00Z'));
+    const unix = (iso) => Date.parse(iso) / 1000;
+
+    assert.strictEqual(buckets.length, 14);
+    assert.strictEqual(buckets[0].startUNIX, unix('2026-12-04T00:00:00Z'), 'the first day starts at UTC midnight');
+    assert.deepStrictEqual([buckets[13].startUNIX, buckets[13].endUNIX], [unix('2026-12-17T00:00:00Z'), unix('2026-12-18T00:00:00Z')], 'today is the UTC day');
+    assert.match(buckets[13].label, /\b17\b/, 'and is labelled with its UTC date');
+  });
+});

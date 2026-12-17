@@ -4,7 +4,7 @@
  * the recent history (days or hours back) a persona has lived.
  */
 
-const { DAYS_PER_CADENCE } = require('@omega.js/config');
+const { daysFor, addInterval } = require('@omega.js/config');
 const { stamp } = require('../omega/libraries/stamp.js');
 
 // A moment `seconds` from now (negative for the past), as a stamp
@@ -22,8 +22,7 @@ function fromNow(seconds) {
  * @param {string} [frequency] - Billing cadence ('monthly', 'annually', ...)
  */
 function getCycleExpires(frequency = 'monthly') {
-  const days = DAYS_PER_CADENCE[frequency] || DAYS_PER_CADENCE.monthly;
-  return fromNow(days * 86400);
+  return fromNow(daysFor(frequency) * 86400);
 }
 
 // How long a seeded trial runs when the plan it is on names no length of its own:
@@ -47,8 +46,7 @@ function getTrialExpires(days) {
  * Helper to create a past expiration date for expired subscriptions
  */
 function getPastExpires(years = 1) {
-  const pastDate = new Date();
-  pastDate.setFullYear(pastDate.getFullYear() - years);
+  const pastDate = addInterval(new Date(), 'year', -years);
   return stamp(Math.floor(pastDate.getTime() / 1000));
 }
 

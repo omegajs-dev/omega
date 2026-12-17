@@ -58,11 +58,14 @@ function noInboundReferral() {
 /**
  * The referrals panel, once for each account in turn on ONE page: what it reads as
  * after each, the way the page re-renders when another account signs in.
+ * @param {object[]} documents - the accounts, in turn
+ * @param {{ timeZone?: string }} [page] - the visitor's zone
  */
-async function referralsPanels(...documents) {
+async function referralsPanels(documents, { timeZone } = {}) {
   const { call } = await accountPage({
     html: await accountSection('referrals'),
     modules: { referrals: sectionModule('referrals') },
+    timeZone,
   });
 
   return call(({ account, referrals }, accounts) => accounts.map((stored) => {
@@ -103,7 +106,7 @@ describe('account-persona-previews', () => {
       referral('_test-refunded', 51 * DAY),
     ];
 
-    const [panel] = await referralsPanels({ affiliate: { code: 'TESTREF', referrals } });
+    const [panel] = await referralsPanels([{ affiliate: { code: 'TESTREF', referrals } }]);
 
     for (const entry of referrals) {
       assert.ok(panel.list.includes(entry.uid), `the panel lists ${entry.uid}`);
@@ -121,24 +124,45 @@ describe('account-persona-previews', () => {
   });
 
   test('the referrals panel counts this month from the same timestamps', async () => {
-    // "This month" is a calendar month, so the recent referral is dated to keep
+    // "This month" is a UTC calendar month, so the recent referral is dated to keep
     // this assertion about the timestamp READ rather than about today's date.
-    const startOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime();
-    const withinThisMonth = Math.min(Date.now() - startOfMonth, 12 * HOUR);
+    const now = new Date();
+    const startOfMonth = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
+    const withinThisMonth = Math.min(now.getTime() - startOfMonth, 12 * HOUR);
 
-    const [panel] = await referralsPanels({
+    const [panel] = await referralsPanels([{
       affiliate: {
         code: 'TESTREF',
         referrals: [referral('_test-basic', withinThisMonth), referral('_test-refunded', 120 * DAY)],
       },
-    });
+    }]);
 
     assert.strictEqual(panel.total, '2', 'both referrals are counted in the total');
     assert.strictEqual(panel.recent, '1', 'only the recent one counts towards this month');
   });
 
+  test('the referrals panel starts this month at the UTC month start, wherever the visitor is', async () => {
+    // Kiritimati is UTC+14 all year, so its month starts 14 hours off UTC's, before
+    // it or, in the last 14 hours of a UTC month, after it. A referral between the
+    // two counts by the UTC start alone.
+    const AHEAD = 14 * HOUR;
+    const now = Date.now();
+    const utc = new Date(now);
+    const wall = new Date(now + AHEAD);
+    const utcStart = Date.UTC(utc.getUTCFullYear(), utc.getUTCMonth(), 1);
+    const localStart = Date.UTC(wall.getUTCFullYear(), wall.getUTCMonth(), 1) - AHEAD;
+    const between = (utcStart + localStart) / 2;
+
+    const [panel] = await referralsPanels(
+      [{ affiliate: { code: 'TESTREF', referrals: [referral('_test-basic', now - between)] } }],
+      { timeZone: 'Pacific/Kiritimati' },
+    );
+
+    assert.strictEqual(panel.recent, between >= utcStart ? '1' : '0', 'the referral counts as this month only if it came after the UTC month start');
+  });
+
   test('an account that referred nobody still renders its empty state', async () => {
-    const [panel] = await referralsPanels({ affiliate: { code: 'FRESH', referrals: [] } });
+    const [panel] = await referralsPanels([{ affiliate: { code: 'FRESH', referrals: [] } }]);
 
     assert.strictEqual(panel.total, '0', 'nothing is counted');
     assert.match(panel.list, /No referrals yet/, 'and the panel says so');
@@ -149,10 +173,10 @@ describe('account-persona-previews', () => {
     // account: Referred, then anyone else. Hiding is therefore an ACTIVE branch,
     // not the markup's default: without it the second account keeps reading
     // "Referred by TESTREF", a referral it never had.
-    const [referred, next] = await referralsPanels(
+    const [referred, next] = await referralsPanels([
       { affiliate: { code: 'OWNCODE', referrals: [] }, attribution: { affiliate: inboundReferral('TESTREF', 2 * DAY) } },
       { affiliate: { code: 'FRESH', referrals: [] }, attribution: { affiliate: noInboundReferral() } },
-    );
+    ]);
 
     assert.deepStrictEqual(referred.referredBy, { code: 'TESTREF', time: '2 days ago' }, 'the code the signup came in on, dated off the same ISO stamp the referrer\'s half carries');
     assert.strictEqual(next.referredBy, null, 'and it is hidden again for one nobody referred');

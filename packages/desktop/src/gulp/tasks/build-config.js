@@ -132,12 +132,12 @@ function resolveCategory(category) {
   return CATEGORY_MAP[category] || CATEGORY_MAP.productivity;
 }
 
-// Substitute the {YEAR} token in a copyright string with the current year. Idempotent
+// Substitute the {YEAR} token in a copyright string with the current UTC year. Idempotent
 // when no token is present. Called at YAML generation time so the year stays current
 // across releases without consumers ever editing config.
 function expandYear(str) {
   if (typeof str !== 'string') return str;
-  return str.replace(/\{YEAR\}/g, String(new Date().getFullYear()));
+  return str.replace(/\{YEAR\}/g, String(new Date().getUTCFullYear()));
 }
 
 // The name of the parent company a brand credits: the resolved company.name

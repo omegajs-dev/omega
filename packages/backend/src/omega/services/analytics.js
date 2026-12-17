@@ -89,7 +89,7 @@ class Analytics {
       // },
       age: {
         value: authUser?.personal?.birthday?.timestampUNIX
-          ? new Date().getFullYear() - new Date(authUser?.personal?.birthday?.timestampUNIX).getFullYear()
+          ? new Date().getUTCFullYear() - new Date(authUser.personal.birthday.timestampUNIX * 1000).getUTCFullYear()
           : 'None',
       },
       country: {
@@ -122,7 +122,7 @@ class Analytics {
         value: authUser?.subscription?.trial?.claimed || false,
       },
       activity_created: {
-        value: moment(authUser?.metadata?.created?.timestampUNIX
+        value: moment.utc(authUser?.metadata?.created?.timestampUNIX
           ? authUser?.metadata?.created?.timestamp
           : self.ctx.meta.startTime.timestamp).format('YYYY-MM-DD'),
       },

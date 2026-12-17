@@ -178,7 +178,7 @@ Transactional.prototype.build = async function (settings) {
   const rendered = await prepare.render({ brand, template: templateName, data: templateData });
 
   // --- 4. Assemble SendGrid object ---
-  const sendAt = normalizeSendAt(settings.sendAt);
+  const sendAt = prepare.normalizeSendAt(settings.sendAt);
 
   const email = {
     to,
@@ -426,29 +426,6 @@ function deduplicateRecipients(to, cc, bcc) {
 }
 
 // --- Scheduling + persistence ---
-
-function normalizeSendAt(sendAt) {
-  if (!sendAt && sendAt !== 0) {
-    return null;
-  }
-
-  if (typeof sendAt === 'number') {
-    if (sendAt > 4102444800) {
-      return Math.floor(sendAt / 1000);
-    }
-    return sendAt;
-  }
-
-  if (typeof sendAt === 'string') {
-    const parsed = moment(sendAt);
-
-    if (parsed.isValid()) {
-      return parsed.unix();
-    }
-  }
-
-  return null;
-}
 
 async function saveToEmailQueue(settings, sendAt, admin, ctx) {
   const emailId = pushid();

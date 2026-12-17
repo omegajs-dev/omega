@@ -16,7 +16,7 @@ const { subscriptionItems } = require('../../../dist/omega/libraries/payment/pro
 const { ownFirestore } = require('../../lib/_own-firestore.js');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/backend/test');
+const { describe, test, applyEnv } = require('@omega.js/backend/test');
 
 const UID = '_test-dispute-match-uid';
 const EMAIL = '_test.dispute-match@example.com';
@@ -82,7 +82,7 @@ function oneTimeAccount() {
 }
 
 /** The alert the dispute-alert route saved, as Chargeblast sends an `alert.created` */
-function pendingDispute() {
+function pendingDispute(transactionDate = new Date().toISOString().split('T')[0]) {
   return {
     id: ALERT_ID,
     provider: 'chargeblast',
@@ -91,7 +91,7 @@ function pendingDispute() {
       id: ALERT_ID,
       card: { last4: '4242', brand: 'visa' },
       amount: 9.99,
-      transactionDate: new Date().toISOString().split('T')[0],
+      transactionDate,
       provider: 'stripe',
       alertType: 'alert.created',
       customerEmail: EMAIL,
@@ -119,8 +119,8 @@ function subscriber() {
 }
 
 /** Run the real dispute trigger over the pending alert, Stripe answering from `stripe` */
-async function runDispute(stripe) {
-  const dispute = pendingDispute();
+async function runDispute(stripe, transactionDate) {
+  const dispute = pendingDispute(transactionDate);
   const own = await ownFirestore({
     docs: { [`payments-disputes/${ALERT_ID}`]: dispute, [`users/${UID}`]: subscriber() },
     authUids: [UID],
@@ -160,5 +160,17 @@ describe('A Stripe dispute alert reaches the charge and the subscription behind 
     assert.strictEqual(dispute.actions.refund, 'success', 'which the alert records');
     assert.deepStrictEqual(stripe.called('subscriptions.cancel'), [], 'there is no subscription to cancel');
     assert.notStrictEqual(dispute.actions.cancel, 'success', 'and the alert records none');
+  });
+
+  test('the charge search spans two UTC days either side of the transaction date, wherever the machine sits', async (t) => {
+    // The zone belongs to the whole process, so the case sets it and puts it back
+    t.after(applyEnv({ TZ: 'Pacific/Kiritimati' }));
+    const stripe = oneTimeAccount();
+
+    await runDispute(stripe, '2026-01-10');
+
+    assert.deepStrictEqual(stripe.called('charges.search').map(({ args: [params] }) => params.query), [
+      'amount:999 AND created>1767830400 AND created<1768176000',
+    ], 'from 2026-01-08T00:00:00Z to 2026-01-12T00:00:00Z, never midnight at UTC+14');
   });
 });
