@@ -186,7 +186,7 @@ describe('request', () => {
       pending: () => assert.deepStrictEqual(received, ['/never'], 'the request reached the server'),
     });
 
-    assert.deepStrictEqual([error.name, error.message], ['TimeoutError', 'signal timed out']);
+    assert.deepStrictEqual([error.name, error.code, error.message], ['TimeoutError', 'TIMEOUT', 'The server took too long to answer. Try again.']);
   });
 
   test('Request Module > a browser with no AbortSignal.timeout still aborts a body that never finishes at its limit', async (t) => {
@@ -203,7 +203,20 @@ describe('request', () => {
       pending: () => assert.strictEqual(answered, true, 'the headers arrived, and the body is being read'),
     });
 
-    assert.deepStrictEqual([error.name, error.message], ['TimeoutError', 'signal timed out']);
+    assert.deepStrictEqual([error.name, error.code, error.message], ['TimeoutError', 'TIMEOUT', 'The server took too long to answer. Try again.']);
+  });
+
+  test('Request Module > a native AbortSignal.timeout also throws the plain timeout error', async (t) => {
+    const url = await serve(t, () => {});
+    const request = createRequest({ getApiUrl: () => url, getIdToken: () => null });
+
+    const error = await request(`${url}/never`, { auth: false, timeout: 50 }).then(
+      () => { throw new Error('expected rejection'); },
+      (e) => e
+    );
+
+    assert.ok(error instanceof Error);
+    assert.deepStrictEqual([error.name, error.code, error.message], ['TimeoutError', 'TIMEOUT', 'The server took too long to answer. Try again.']);
   });
 
   test('Request Module > should throw on non-ok responses with code, message, and data attached', async (t) => {

@@ -113,6 +113,8 @@ function createRequest(deps) {
       }
 
       data = await parseBody(response);
+    } catch (e) {
+      throw toTimeoutError(e, timeout);
     } finally {
       timeout?.clear();
     }
@@ -198,6 +200,28 @@ async function parseBody(response) {
 // it from the request data it merges the query string into.
 function withWakeupParam(url) {
   return `${url}${url.includes('?') ? '&' : '?'}wakeup=true`;
+}
+
+// A request that ran out its own timeout fails with omega's plain words, not
+// the browser's "signal timed out"; `name` and `code` stay testable.
+const TIMEOUT_MESSAGE = 'The server took too long to answer. Try again.';
+
+function timeoutError() {
+  const error = new Error(TIMEOUT_MESSAGE);
+  error.name = 'TimeoutError';
+  error.code = 'TIMEOUT';
+  return error;
+}
+
+function toTimeoutError(error, timeout) {
+  if (!timeout?.signal.aborted) {
+    return error;
+  }
+  const reason = timeout.signal.reason;
+  if (reason?.name === 'TimeoutError' || error?.name === 'TimeoutError') {
+    return timeoutError();
+  }
+  return error;
 }
 
 // One attempt's abort signal. The native timeout signal is newer than the
