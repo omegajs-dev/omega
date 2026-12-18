@@ -7,7 +7,7 @@ const { envReader, instanceEnv } = require('../../env.js');
 // index.js is still evaluating (a circular require), when its export is not whole yet
 const instance = () => require('../../../index.js');
 const assertLicensedPayments = require('../license.js');
-const { SUBSCRIPTION_CADENCES, CADENCE_PER_INTERVAL } = require('@omega.js/config');
+const { SUBSCRIPTION_CADENCES, cadenceFor } = require('@omega.js/config');
 const { stamp } = require('../../stamp.js');
 
 
@@ -663,7 +663,15 @@ function resolveFrequency(raw) {
   // Legacy Plans model: use billing_period_unit
   const unit = raw.billing_period_unit;
 
-  return CADENCE_PER_INTERVAL[unit] || null;
+  if (!unit) {
+    return null;
+  }
+
+  try {
+    return cadenceFor(unit);
+  } catch (e) {
+    throw new Error(`Chargebee subscription "${raw.id}": ${e.message}`, { cause: e });
+  }
 }
 
 /**

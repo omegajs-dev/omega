@@ -1,5 +1,5 @@
 const powertools = require('node-powertools');
-const { CADENCE_PER_INTERVAL, paypalIntervalFor, intervalFromPaypal, addInterval } = require('@omega.js/config');
+const { paypalIntervalFor, intervalFromPaypal, cadenceFor, addInterval } = require('@omega.js/config');
 const fetchFailure = require('../fetch-failure.js');
 const assertRefundLinkage = require('../refund-linkage.js');
 const { toProduct, productById, unresolvedProduct, resolvePrice } = require('../products.js');
@@ -803,7 +803,7 @@ function resolveFrequency(raw) {
   const regularCycle = plan.billing_cycles?.find(c => c.tenure_type === 'REGULAR');
 
   if (regularCycle?.frequency?.interval_unit) {
-    return CADENCE_PER_INTERVAL[planUnit(plan, regularCycle.frequency.interval_unit)];
+    return cadenceFor(planUnit(plan, regularCycle.frequency.interval_unit));
   }
 
   // Fallback: try inline plan info from ?fields=plan
@@ -811,7 +811,7 @@ function resolveFrequency(raw) {
   if (inlinePlan?.billing_cycles) {
     const cycle = inlinePlan.billing_cycles.find(c => c.tenure_type === 'REGULAR');
     if (cycle?.frequency?.interval_unit) {
-      return CADENCE_PER_INTERVAL[planUnit(inlinePlan, cycle.frequency.interval_unit)];
+      return cadenceFor(planUnit(inlinePlan, cycle.frequency.interval_unit));
     }
   }
 

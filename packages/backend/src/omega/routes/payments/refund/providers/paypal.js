@@ -10,7 +10,7 @@
 const { addInterval } = require('@omega.js/config');
 const { instanceEnv } = require('../../../../libraries/env.js');
 const { FULL_REFUND_DAYS } = require('../../../../libraries/payment/refund-policy.js');
-const { planPeriodEnd } = require('../../../../libraries/payment/providers/paypal.js');
+const PayPalLib = require('../../../../libraries/payment/providers/paypal.js');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -25,7 +25,6 @@ module.exports = {
    * @returns {{ amount: number, currency: string, full: boolean }}
    */
   async processRefund({ resourceId, uid, ctx }) {
-    const PayPalLib = require('../../../../libraries/payment/providers/paypal.js');
     const env = instanceEnv(ctx.omega);
 
     // 1. Get subscription transactions to find the latest payment
@@ -65,7 +64,7 @@ module.exports = {
       // Prorated: remaining days / total days * amount — the same compute the
       // Stripe and Chargebee providers run, over a period PayPal makes us derive.
       const sub = await PayPalLib.request(`/v1/billing/subscriptions/${resourceId}`, { env });
-      const periodEnd = await this.resolvePeriodEnd({ sub, resourceId, periodStart: transactionDate, PayPalLib, ctx });
+      const periodEnd = await this.resolvePeriodEnd({ sub, resourceId, periodStart: transactionDate, ctx });
 
       const totalDays = (periodEnd - transactionDate) / DAY_MS;
 
@@ -131,7 +130,6 @@ module.exports = {
    * @returns {{ amount: number, currency: string, full: boolean }}
    */
   async processOneTimeRefund({ resourceId, uid, order, ctx }) {
-    const PayPalLib = require('../../../../libraries/payment/providers/paypal.js');
     const env = instanceEnv(ctx.omega);
 
     const paypalOrder = await PayPalLib.request(`/v2/checkout/orders/${resourceId}`, { env });
@@ -176,13 +174,13 @@ module.exports = {
    * A cancelled or suspended subscription has no `next_billing_time`, so the period is
    * rebuilt by the PayPal library's `planPeriodEnd()` from the payment's date.
    *
-   * @param {object} options - Also the `PayPalLib` for the plan lookup, and `resourceId` for the messages and `ctx` for both
+   * @param {object} options - Also `resourceId` for the messages, and `ctx` for the plan lookup and the log
    * @param {object} options.sub - The PayPal subscription resource
    * @param {Date} options.periodStart - Start of the period being refunded (the payment's own date)
    * @returns {Promise<Date>} The period end
    * @throws {Error} When the billing period cannot be derived
    */
-  async resolvePeriodEnd({ sub, resourceId, periodStart, PayPalLib, ctx }) {
+  async resolvePeriodEnd({ sub, resourceId, periodStart, ctx }) {
     const nextBilling = sub.billing_info?.next_billing_time;
 
     if (nextBilling) {
@@ -194,7 +192,7 @@ module.exports = {
     }
 
     const plan = await PayPalLib.request(`/v1/billing/plans/${sub.plan_id}`, { env: instanceEnv(ctx.omega) });
-    const periodEnd = planPeriodEnd(plan, periodStart);
+    const periodEnd = PayPalLib.planPeriodEnd(plan, periodStart);
 
     ctx.log(`PayPal period end derived from plan ${sub.plan_id}: ${periodStart.toISOString()} → ${periodEnd.toISOString()}`);
 

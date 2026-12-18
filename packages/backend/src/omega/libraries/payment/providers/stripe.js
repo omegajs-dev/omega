@@ -1,5 +1,5 @@
 const powertools = require('node-powertools');
-const { STRIPE_API_VERSION, CADENCE_PER_INTERVAL, intervalFor } = require('@omega.js/config');
+const { STRIPE_API_VERSION, intervalFor, cadenceFor } = require('@omega.js/config');
 const fetchFailure = require('../fetch-failure.js');
 const assertRefundLinkage = require('../refund-linkage.js');
 const { toProduct, productById, unresolvedProduct, resolvePrice } = require('../products.js');
@@ -671,9 +671,17 @@ function resolveTrial(raw) {
  */
 function resolveFrequency(raw) {
   // Stripe stores the interval on the item's price
-  const interval = raw.items?.data?.[0]?.price?.recurring?.interval || null;
+  const interval = raw.items?.data?.[0]?.price?.recurring?.interval;
 
-  return CADENCE_PER_INTERVAL[interval] || null;
+  if (!interval) {
+    return null;
+  }
+
+  try {
+    return cadenceFor(interval);
+  } catch (e) {
+    throw new Error(`Stripe subscription "${raw.id}": ${e.message}`, { cause: e });
+  }
 }
 
 /**

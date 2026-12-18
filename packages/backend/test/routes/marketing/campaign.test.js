@@ -357,4 +357,32 @@ describe('Marketing campaign (PUT edits only what it names)', () => {
     assert.strictEqual(campaign.sendAt, 4070919600, 'the campaign is never made due now');
     assert.strictEqual(campaign.type, 'push', 'and stays the type it was');
   });
+
+  test('an edit of only the subject keeps a campaign sending to the whole list', async () => {
+    const own = await ownFirestore({ docs: {
+      'marketing-campaigns/_test-put-keeps-all': { status: 'pending', sendAt: 4070919600, type: 'email', settings: { name: '[TEST] To all', subject: 'Before', all: true } },
+    } });
+    const omega = ownOmega({ admin: own.admin, config: { brand: { id: 'acme', name: 'Acme' } } });
+
+    const answered = await requestCampaign(omega, { id: '_test-put-keeps-all', subject: 'After' }, 'PUT');
+    const [campaign] = await campaignsOf(own);
+
+    assert.strictEqual(answered.code, 200, `the route answers 200; it answered ${JSON.stringify(answered)}`);
+    assert.strictEqual(campaign.settings.subject, 'After', 'the subject is edited');
+    assert.strictEqual(campaign.settings.all, true, 'and the campaign still goes to the whole list');
+  });
+
+  test('an edit that sends all as false stops a campaign sending to the whole list', async () => {
+    const own = await ownFirestore({ docs: {
+      'marketing-campaigns/_test-put-all-off': { status: 'pending', sendAt: 4070919600, type: 'email', settings: { name: '[TEST] To all', subject: 'Before', all: true } },
+    } });
+    const omega = ownOmega({ admin: own.admin, config: { brand: { id: 'acme', name: 'Acme' } } });
+
+    const answered = await requestCampaign(omega, { id: '_test-put-all-off', all: false }, 'PUT');
+    const [campaign] = await campaignsOf(own);
+
+    assert.strictEqual(answered.code, 200, `the route answers 200; it answered ${JSON.stringify(answered)}`);
+    assert.strictEqual(campaign.settings.all, false, 'the campaign no longer goes to the whole list');
+    assert.strictEqual(campaign.settings.subject, 'Before', 'and nothing it did not name changed');
+  });
 });

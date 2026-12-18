@@ -189,6 +189,14 @@ describe('Stripe toUnifiedSubscription() transformation', () => {
     assert.strictEqual(result.payment.frequency, null, 'Missing interval → null');
   });
 
+  test('frequency-unknown-interval-throws-naming-the-subscription', async () => {
+    assert.throws(
+      () => toUnifiedSubscription({ id: 'sub_test_quarter', ...item({ interval: 'quarter' }) }),
+      { message: 'Stripe subscription "sub_test_quarter": Unknown billing unit "quarter"' },
+      'an interval the table lacks is refused, never read as no cadence',
+    );
+  });
+
   // ─── Trial resolution ───
   test('trial-claimed-when-both-dates-present', async () => {
     const result = toUnifiedSubscription({ trial_start: 1700000000, trial_end: 1701209600 });

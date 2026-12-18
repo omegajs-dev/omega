@@ -9,7 +9,7 @@
 
 const assert = require('node:assert/strict');
 const { describe, test, applyEnv } = require('@omega.js/devkit/test');
-const { intervalFor, daysFor, addInterval, paypalIntervalFor, intervalFromPaypal } = require('../../src/index.js');
+const { intervalFor, cadenceFor, daysFor, addInterval, paypalIntervalFor, intervalFromPaypal } = require('../../src/index.js');
 
 // For the whole file: the process sits in Los Angeles, so a local setter shows.
 applyEnv({ TZ: 'America/Los_Angeles' });
@@ -87,5 +87,15 @@ describe('payment-cadences', () => {
     }
 
     assert.throws(() => paypalIntervalFor('fortnightly'), { message: 'Unknown cadence "fortnightly"' });
+  });
+
+  test('each billing unit reads back as the cadence it renews on', () => {
+    assert.deepStrictEqual(['day', 'week', 'month', 'year'].map((unit) => cadenceFor(unit)), ['daily', 'weekly', 'monthly', 'annually']);
+  });
+
+  test('a billing unit we do not know throws, case and all', () => {
+    for (const unit of ['fortnight', 'MONTH', 'Month', undefined]) {
+      assert.throws(() => cadenceFor(unit), { message: `Unknown billing unit "${unit}"` });
+    }
   });
 });
