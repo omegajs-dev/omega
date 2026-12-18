@@ -11,6 +11,13 @@ const PayPal = require('../../../dist/omega/libraries/payment/providers/paypal.j
 const FIXTURE_ACTIVE = require('../../fixtures/paypal/subscription-active.json');
 const FIXTURE_CANCELLED = require('../../fixtures/paypal/subscription-cancelled.json');
 const FIXTURE_SUSPENDED = require('../../fixtures/paypal/subscription-suspended.json');
+
+// The fixtures are the subscription alone: fetchResource attaches its plan, whose
+// REGULAR cycle a cancelled one's period end reads
+const FIXTURE_PLAN = {
+  id: 'P-4BS10577GL664413KNGUAJ5Q',
+  billing_cycles: [{ tenure_type: 'REGULAR', frequency: { interval_unit: 'MONTH', interval_count: 1 } }],
+};
 const assert = require('node:assert/strict');
 const { describe, test, applyEnv } = require('@omega.js/backend/test');
 const { assertUnresolvedProduct } = require('../../lib/_unresolved-product.js');
@@ -735,7 +742,7 @@ describe('PayPal toUnifiedSubscription() transformation', () => {
   });
 
   test('fixture-cancelled-produces-valid-shape', async () => {
-    const result = toUnifiedSubscription(FIXTURE_CANCELLED);
+    const result = toUnifiedSubscription({ ...FIXTURE_CANCELLED, _plan: FIXTURE_PLAN });
 
     assert.strictEqual(result.status, 'cancelled', 'CANCELLED fixture → cancelled');
     assert.strictEqual(result.payment.resourceId, 'I-MTPRX0B9LV4R', 'Resource ID from fixture');
@@ -756,11 +763,35 @@ describe('PayPal toUnifiedSubscription() transformation', () => {
     const expectedKeys = ['cancellation', 'expires', 'payment', 'product', 'status', 'trial'];
 
     for (let i = 0; i < fixtures.length; i++) {
-      const result = toUnifiedSubscription(fixtures[i]);
+      const result = toUnifiedSubscription({ ...fixtures[i], _plan: FIXTURE_PLAN });
       const keys = Object.keys(result).sort();
       assert.deepStrictEqual(keys, expectedKeys, `Fixture ${i} should have correct top-level keys`);
       assert.strictEqual(typeof result.payment.updatedBy.date.timestamp, 'string', `Fixture ${i}: updatedBy.date.timestamp is string`);
       assert.strictEqual(typeof result.payment.updatedBy.date.timestampUNIX, 'number', `Fixture ${i}: updatedBy.date.timestampUNIX is number`);
     }
+  });
+});
+
+describe('PayPal planPeriodEnd(): the one period end of a plan', () => {
+  const regular = (unit, count) => ({ tenure_type: 'REGULAR', frequency: { interval_unit: unit, interval_count: count } });
+  const trial = { tenure_type: 'TRIAL', frequency: { interval_unit: 'DAY', interval_count: 1 }, total_cycles: 7 };
+
+  test('a period ends the REGULAR cycle past its start, in UTC, the trial cycle aside', () => {
+    const plan = { id: 'P-QUARTERLY', billing_cycles: [trial, regular('MONTH', 3)] };
+
+    assert.strictEqual(PayPal.planPeriodEnd(plan, '2026-03-01T03:00:00Z').toISOString(), '2026-06-01T03:00:00.000Z');
+  });
+
+  test('a plan with no REGULAR cycle throws naming the plan', () => {
+    const plan = { id: 'P-TRIAL-ONLY', billing_cycles: [trial] };
+
+    assert.throws(() => PayPal.planPeriodEnd(plan, '2026-03-01T03:00:00Z'), { message: 'PayPal plan "P-TRIAL-ONLY" has no REGULAR billing cycle: the billing period cannot be derived' });
+  });
+
+  test('a unit PayPal does not bill by throws naming the plan, for the period and the trial alike', () => {
+    const plan = { id: 'P-ODD', billing_cycles: [{ ...trial, frequency: { interval_unit: 'FORTNIGHT', interval_count: 1 } }, regular('FORTNIGHT', 1)] };
+
+    assert.throws(() => PayPal.planPeriodEnd(plan, '2026-03-01T03:00:00Z'), { message: 'PayPal plan "P-ODD": Unknown billing unit "FORTNIGHT"' });
+    assert.throws(() => toUnifiedSubscription({ start_time: '2026-03-01T03:00:00Z', _plan: plan }), { message: 'PayPal plan "P-ODD": Unknown billing unit "FORTNIGHT"' });
   });
 });

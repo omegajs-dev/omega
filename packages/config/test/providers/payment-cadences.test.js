@@ -1,6 +1,7 @@
 /**
  * providers/payment-cadences.test.js: the one lookup of a cadence's billing unit
- * and length, and the one UTC step that moves a date by billing units.
+ * and length, PayPal's upper-case name for that unit both ways, and the one UTC
+ * step that moves a date by billing units.
  *
  * This file runs under a zone far from UTC, with a daylight saving change, so a
  * local-time setter would land on another instant than the UTC one asserted here.
@@ -8,7 +9,7 @@
 
 const assert = require('node:assert/strict');
 const { describe, test, applyEnv } = require('@omega.js/devkit/test');
-const { intervalFor, daysFor, addInterval } = require('../../src/index.js');
+const { intervalFor, daysFor, addInterval, paypalIntervalFor, intervalFromPaypal } = require('../../src/index.js');
 
 // For the whole file: the process sits in Los Angeles, so a local setter shows.
 applyEnv({ TZ: 'America/Los_Angeles' });
@@ -39,7 +40,7 @@ describe('payment-cadences', () => {
     assert.strictEqual(moved('month', 3), '2026-08-10T12:00:00.000Z');
   });
 
-  test('a month past a short month rolls over, as the providers bill it', () => {
+  test('a month past a short month rolls over', () => {
     assert.strictEqual(addInterval('2026-01-31T00:00:00.000Z', 'month').toISOString(), '2026-03-03T00:00:00.000Z');
     assert.strictEqual(addInterval('2028-01-31T00:00:00.000Z', 'month').toISOString(), '2028-03-02T00:00:00.000Z');
   });
@@ -73,5 +74,18 @@ describe('payment-cadences', () => {
     for (const unit of ['DAY', 'quarter', undefined]) {
       assert.throws(() => addInterval('2026-05-10T12:00:00.000Z', unit), { message: `Unknown billing unit "${unit}"` });
     }
+  });
+
+  test('each cadence names its PayPal unit, and each PayPal unit reads back as ours', () => {
+    assert.deepStrictEqual(['daily', 'weekly', 'monthly', 'annually'].map((cadence) => paypalIntervalFor(cadence)), ['DAY', 'WEEK', 'MONTH', 'YEAR']);
+    assert.deepStrictEqual(['DAY', 'WEEK', 'MONTH', 'YEAR'].map((unit) => intervalFromPaypal(unit)), ['day', 'week', 'month', 'year']);
+  });
+
+  test('a PayPal unit we do not know throws, and so does an unknown cadence', () => {
+    for (const unit of ['FORTNIGHT', 'month', undefined]) {
+      assert.throws(() => intervalFromPaypal(unit), { message: `Unknown billing unit "${unit}"` });
+    }
+
+    assert.throws(() => paypalIntervalFor('fortnightly'), { message: 'Unknown cadence "fortnightly"' });
   });
 });

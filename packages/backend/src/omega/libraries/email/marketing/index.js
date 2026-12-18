@@ -399,8 +399,8 @@ function summarizeResults(results) {
  * Create and optionally schedule a marketing campaign across the roles that are on:
  * resolve template variables, render the content (markdown in data.content.message,
  * or the internal `contentHtml`), resolve the segment keys on each role's provider
- * and then the campaigns audience, and dispatch. A key or an audience that resolves
- * to nothing fails the campaign with a coded 400 naming it, and nothing is sent.
+ * and then the campaigns audience, and dispatch. An unreadable send time (thrown), or a
+ * key or an audience that resolves to nothing, fails with a coded 400 naming it: nothing is sent.
  *
  * @param {object} settings - name, subject, preheader, template, data, sender,
  *   segments/excludeSegments (keys), lists, all, sendAt ('now', a time prepare.normalizeSendAt()

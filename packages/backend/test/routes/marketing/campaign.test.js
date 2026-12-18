@@ -16,8 +16,10 @@ const { ownFirestore } = require('../../lib/_own-firestore.js');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
 const { recordingResponse } = require('../../lib/_route-harness.js');
 
-const route = loadHandler(require.resolve('../../../dist/omega/routes/marketing/campaign/post.js'));
-const schema = loadHandler(require.resolve('../../../dist/omega/schemas/marketing/campaign/post.js'));
+const ROUTES = Object.fromEntries(['post', 'put'].map((method) => [method.toUpperCase(), {
+  route: loadHandler(require.resolve(`../../../dist/omega/routes/marketing/campaign/${method}.js`)),
+  schema: loadHandler(require.resolve(`../../../dist/omega/schemas/marketing/campaign/${method}.js`)),
+}]));
 const cron = loadHandler(require.resolve('../../../dist/omega/events/cron/frequent/marketing-campaigns.js'));
 
 applyEnv(PROVIDER_KEYS);
@@ -25,15 +27,17 @@ applyEnv(PROVIDER_KEYS);
 const ADMIN = { auth: { uid: '_test-campaign-route-admin', email: 'admin@acme.test' }, roles: { admin: true } };
 
 /**
- * POST /marketing/campaign served in-process: the real schema resolves the input and the
+ * /marketing/campaign served in-process: the real schema resolves the input and the
  * real handler answers it, a throw answered with its own code as the pipeline answers one.
  * @param {object} omega - The instance
  * @param {object} input - The request body
+ * @param {string} [method] - POST creates, PUT edits
  * @returns {Promise<{code: number, body: *}>} What the route answered
  */
-async function postCampaign(omega, input) {
+async function requestCampaign(omega, input, method = 'POST') {
+  const { route, schema } = ROUTES[method];
   const res = recordingResponse();
-  const { ctx } = ownContext(omega, { req: { method: 'POST', headers: {}, query: {}, body: input }, res }, { user: ADMIN });
+  const { ctx } = ownContext(omega, { req: { method, headers: {}, query: {}, body: input }, res }, { user: ADMIN });
   const { data, error } = validate(schema(), input);
 
   assert.strictEqual(error, undefined, 'the input is one the route takes');
@@ -253,7 +257,7 @@ describe('Marketing campaign (an immediate send is the route\'s alone)', () => {
 
     await withProviderApi(api, async () => {
       const { ctx, logs } = campaignCtx({ admin: own.admin });
-      const sending = postCampaign(ctx.omega, {
+      const sending = requestCampaign(ctx.omega, {
         name: '[TEST] Sent now',
         subject: 'Sent now',
         template: 'card',
@@ -285,7 +289,7 @@ describe('Marketing campaign (an immediate send is the route\'s alone)', () => {
     // A push is sent by FCM, which a testing run captures
     const omega = ownOmega({ admin: own.admin, config: { brand: { id: 'acme', name: 'Acme' } }, env: { TEST_EXTENDED_MODE: undefined } });
 
-    const answered = await postCampaign(omega, {
+    const answered = await requestCampaign(omega, {
       name: '[TEST] Push with no url',
       subject: 'Its brand has no url',
       type: 'push',
@@ -308,7 +312,7 @@ describe('Marketing campaign (the send time is stored in UTC)', () => {
     const own = await ownFirestore();
     const omega = ownOmega({ admin: own.admin, config: { brand: { id: 'acme', name: 'Acme' } } });
 
-    const answered = await postCampaign(omega, {
+    const answered = await requestCampaign(omega, {
       name: '[TEST] Scheduled with no offset',
       subject: 'Due at three in the morning, UTC',
       content: 'Scheduled content',
@@ -319,5 +323,38 @@ describe('Marketing campaign (the send time is stored in UTC)', () => {
     assert.strictEqual(answered.code, 200, `the route answers 200; it answered ${JSON.stringify(answered)}`);
     assert.strictEqual(campaigns[0].status, 'pending', 'a future campaign waits for the cron');
     assert.strictEqual(campaigns[0].sendAt, 4070919600, 'due at 2099-01-01T03:00:00Z, never three in the morning in Los Angeles');
+  });
+
+  test('an unreadable send time is answered 400 and nothing is stored or sent', async () => {
+    const own = await ownFirestore();
+    const omega = ownOmega({ admin: own.admin, config: { brand: { id: 'acme', name: 'Acme' } } });
+
+    const answered = await requestCampaign(omega, {
+      name: '[TEST] Unreadable send time',
+      subject: 'Never sent now',
+      content: 'Scheduled content',
+      sendAt: 'next tuesday',
+    });
+
+    assert.strictEqual(answered.code, 400, `the route answers 400; it answered ${JSON.stringify(answered)}`);
+    assert.match(JSON.stringify(answered.body), /next tuesday/, 'naming the value it could not read');
+    assert.deepStrictEqual(await campaignsOf(own), [], 'and no campaign was stored');
+  });
+});
+
+describe('Marketing campaign (PUT edits only what it names)', () => {
+  test('an edit of only the subject keeps the stored send time and type', async () => {
+    const own = await ownFirestore({ docs: {
+      'marketing-campaigns/_test-put-subject-only': { status: 'pending', sendAt: 4070919600, type: 'push', settings: { name: '[TEST] Edited', subject: 'Before' } },
+    } });
+    const omega = ownOmega({ admin: own.admin, config: { brand: { id: 'acme', name: 'Acme' } } });
+
+    const answered = await requestCampaign(omega, { id: '_test-put-subject-only', subject: 'After' }, 'PUT');
+    const [campaign] = await campaignsOf(own);
+
+    assert.strictEqual(answered.code, 200, `the route answers 200; it answered ${JSON.stringify(answered)}`);
+    assert.strictEqual(campaign.settings.subject, 'After', 'the subject is edited');
+    assert.strictEqual(campaign.sendAt, 4070919600, 'the campaign is never made due now');
+    assert.strictEqual(campaign.type, 'push', 'and stays the type it was');
   });
 });

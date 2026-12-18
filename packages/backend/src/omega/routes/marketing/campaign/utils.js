@@ -10,18 +10,16 @@ const DOC_LEVEL_FIELDS = ['id', 'sendAt', 'type', 'recurrence', 'generator', 're
 
 /**
  * Separate settings into doc-level fields and nested settings.
- * Returns { docFields, campaignSettings }.
+ * A doc-level field the caller did not give is left out, so an edit keeps what is
+ * stored; a send time of 'now' is the current second.
+ * Returns { docFields, campaignSettings, now }.
  */
 function buildCampaignDoc(data) {
   const now = moment();
 
-  // Extract doc-level fields; a campaign with no send time is due now
-  const sendAt = normalizeSendAt(data.sendAt) ?? now.unix();
-  const type = data.type || 'email';
-
   const docFields = {
-    sendAt,
-    type,
+    ...(data.sendAt ? { sendAt: normalizeSendAt(data.sendAt) ?? now.unix() } : {}),
+    ...(data.type ? { type: data.type } : {}),
     ...(data.recurrence ? { recurrence: data.recurrence } : {}),
     ...(data.generator ? { generator: data.generator } : {}),
     ...(data.recurringId ? { recurringId: data.recurringId } : {}),

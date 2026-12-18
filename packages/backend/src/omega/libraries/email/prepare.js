@@ -207,10 +207,12 @@ function buildCategories(type, brandId, extra) {
 /**
  * A send time as the unix second it is due, the one reading every send path takes.
  * Accepts a unix second, a millisecond count (any number past 2100 as seconds), either
- * as a digit string too, or a date string, where one with no offset is UTC.
+ * as a digit string too, or an ISO 8601 string, where one with no offset is UTC. Any
+ * other string throws, never read as a guessed date.
  *
  * @param {number|string|Date} [sendAt]
- * @returns {number|null} null for none, 'now' or an unreadable string: send now
+ * @returns {number|null} null for none or 'now': send now
+ * @throws {Error} a coded 400 naming a send time it cannot read
  */
 function normalizeSendAt(sendAt) {
   if (!sendAt || sendAt === 'now') {
@@ -225,9 +227,13 @@ function normalizeSendAt(sendAt) {
     return normalizeSendAt(Number(sendAt));
   }
 
-  const parsed = moment.utc(sendAt);
+  const parsed = moment.utc(sendAt, moment.ISO_8601, true);
 
-  return parsed.isValid() ? parsed.unix() : null;
+  if (!parsed.isValid()) {
+    throw errorWithCode(`Unreadable send time "${sendAt}": give a unix second, a millisecond count or an ISO 8601 string`, 400);
+  }
+
+  return parsed.unix();
 }
 
 /**

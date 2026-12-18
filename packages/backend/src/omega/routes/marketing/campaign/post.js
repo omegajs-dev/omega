@@ -41,7 +41,9 @@ export default async ({ ctx, omega, user, data, analytics }) => {
 
   const admin = omega.firebase.admin;
   const campaignId = data.id || pushid();
-  const { docFields, campaignSettings, now } = buildCampaignDoc(data);
+  const { docFields: given, campaignSettings, now } = buildCampaignDoc(data);
+  // A new campaign with no send time is due now, and is an email unless it names a type
+  const docFields = { sendAt: now.unix(), type: 'email', ...given };
 
   if (campaignSettings.test) {
     campaignSettings._testUid = user.auth.uid;

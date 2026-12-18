@@ -110,9 +110,9 @@ describe('PayPal refund proration: the billing period is derived or refused', ()
   test('refuses-when-the-plan-has-no-regular-cycle', async () => {
     const { ctx } = await emulator();
     const sub = { plan_id: 'P-TEST', billing_info: {} };
-    const trialOnlyPlan = { billing_cycles: [{ tenure_type: 'TRIAL', frequency: { interval_unit: 'DAY', interval_count: 7 } }] };
+    const trialOnlyPlan = { id: 'P-TEST', billing_cycles: [{ tenure_type: 'TRIAL', frequency: { interval_unit: 'DAY', interval_count: 7 } }] };
 
-    await assert.rejects(resolve({ sub, plan: trialOnlyPlan, ctx }), { message: /billing period cannot be derived/i }, 'A plan with no REGULAR cycle must refuse');
+    await assert.rejects(resolve({ sub, plan: trialOnlyPlan, ctx }), { message: 'PayPal plan "P-TEST" has no REGULAR billing cycle: the billing period cannot be derived' }, 'A plan with no REGULAR cycle must refuse');
   });
 
   test('refuses-when-the-plan-lookup-fails', async () => {
@@ -125,9 +125,9 @@ describe('PayPal refund proration: the billing period is derived or refused', ()
   test('refuses-an-unknown-interval-unit', async () => {
     const { ctx } = await emulator();
     const sub = { plan_id: 'P-TEST', billing_info: {} };
-    const oddPlan = { billing_cycles: [{ tenure_type: 'REGULAR', frequency: { interval_unit: 'FORTNIGHT', interval_count: 1 } }] };
+    const oddPlan = { id: 'P-TEST', billing_cycles: [{ tenure_type: 'REGULAR', frequency: { interval_unit: 'FORTNIGHT', interval_count: 1 } }] };
 
-    await assert.rejects(resolve({ sub, plan: oddPlan, ctx }), { message: /billing period cannot be derived/i }, 'An interval unit we cannot convert must refuse');
+    await assert.rejects(resolve({ sub, plan: oddPlan, ctx }), { message: 'PayPal plan "P-TEST": Unknown billing unit "FORTNIGHT"' }, 'An interval unit we cannot convert must refuse');
   });
 });
 

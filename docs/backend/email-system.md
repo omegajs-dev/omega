@@ -55,7 +55,7 @@ Both transactional and marketing paths share the same preparation layer:
 | `buildUnsubscribeUrl({ email, groupId, template, websiteUrl, env })` | HMAC-signed one-click unsubscribe URL |
 | `buildTemplateData({ brand, subject, ... })` | Deep-merges system defaults with caller data into the template data tree |
 | `render({ brand, template, data, utm })` | Compiles MJML template to email-safe HTML via `renderEmail()` |
-| `normalizeSendAt(sendAt)` | The one reader of a send time, for transactional mail, campaigns and `sendCampaign`: unix seconds, milliseconds (a number or digit string past 2100) or a date string, a string with no offset read as UTC. Empty, `'now'`, 0 or an unreadable value answers null, meaning send now |
+| `normalizeSendAt(sendAt)` | The one reader of a send time, for transactional mail, campaigns and `sendCampaign`: unix seconds, milliseconds (a number or digit string past 2100) or an ISO 8601 string, one with no offset read as UTC. Empty, `'now'` or 0 answers null: send now. Any other string throws a coded 400 naming it, never a guessed date, and nothing is sent |
 
 ### Identity is config, or it is an error
 
