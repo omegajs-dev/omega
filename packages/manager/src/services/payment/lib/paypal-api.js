@@ -4,7 +4,7 @@
  * omega-manager minus the subscription-inspection methods (they belong to
  * the migrations port) and the unused plan/webhook helpers.
  */
-const { intervalFor } = require('@omega.js/config');
+const { paypalIntervalFor } = require('@omega.js/config');
 
 const LIVE_URL = 'https://api-m.paypal.com';
 const SANDBOX_URL = 'https://api-m.sandbox.paypal.com';
@@ -290,7 +290,7 @@ class PayPalAPI {
     // Regular billing cycle
     billingCycles.push({
       frequency: {
-        interval_unit: intervalFor(interval).toUpperCase(),
+        interval_unit: paypalIntervalFor(interval),
         interval_count: 1,
       },
       tenure_type: 'REGULAR',

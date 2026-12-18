@@ -4,4 +4,4 @@
  * copy of each, carried to the bundle through this package's build (a published
  * install has no @omega.js/config of its own to import from).
  */
-export { SUBSCRIPTION_CADENCES, MONTHS_PER_CADENCE, DAYS_PER_CADENCE, INTERVAL_PER_CADENCE, daysFor, soldCadences } from '@omega.js/config/payment-cadences';
+export { SUBSCRIPTION_CADENCES, MONTHS_PER_CADENCE, INTERVAL_PER_CADENCE, daysFor, soldCadences } from '@omega.js/config/payment-cadences';

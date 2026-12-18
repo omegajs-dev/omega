@@ -1,7 +1,8 @@
 /**
  * payment-cadences.js: the billing cadences a subscription product prices, in
  * the order the checkout lists them, the months and days each one spans, the
- * billing unit each renews on, the one UTC step that moves a date by such units,
+ * billing unit each renews on (and PayPal's upper-case name for it, both ways),
+ * the one UTC step that moves a date by such units,
  * and the one rule for which of them a plan sells.
  * A one-time product prices `once` instead. The config validator, the pricing
  * composer, the backend and, through @omega.js/client, the browser read these.
@@ -40,6 +41,32 @@ function cadenceRow(table, cadence) {
  */
 function intervalFor(cadence) {
   return cadenceRow(INTERVAL_PER_CADENCE, cadence);
+}
+
+/**
+ * The billing unit a cadence renews on, as PayPal names it.
+ * @param {string} cadence - one of SUBSCRIPTION_CADENCES
+ * @returns {string} 'DAY', 'WEEK', 'MONTH' or 'YEAR'
+ * @throws {Error} on a cadence the table lacks
+ */
+function paypalIntervalFor(cadence) {
+  return intervalFor(cadence).toUpperCase();
+}
+
+/**
+ * A PayPal billing unit read back as ours.
+ * @param {string} paypalUnit - 'DAY', 'WEEK', 'MONTH' or 'YEAR'
+ * @returns {string} 'day', 'week', 'month' or 'year'
+ * @throws {Error} on any other unit
+ */
+function intervalFromPaypal(paypalUnit) {
+  const interval = Object.values(INTERVAL_PER_CADENCE).find((unit) => unit.toUpperCase() === paypalUnit);
+
+  if (!interval) {
+    throw new Error(`Unknown billing unit "${paypalUnit}"`);
+  }
+
+  return interval;
 }
 
 /**
@@ -92,10 +119,11 @@ function soldCadences(prices) {
 module.exports = {
   SUBSCRIPTION_CADENCES,
   MONTHS_PER_CADENCE,
-  DAYS_PER_CADENCE,
   INTERVAL_PER_CADENCE,
   CADENCE_PER_INTERVAL,
   intervalFor,
+  paypalIntervalFor,
+  intervalFromPaypal,
   daysFor,
   addInterval,
   soldCadences,

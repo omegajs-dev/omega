@@ -25,9 +25,10 @@ const CAMPAIGN = {
 };
 
 describe('normalizeSendAt: the unix second a send is due', () => {
-  test('a date string with no offset is UTC', () => {
+  test('an ISO 8601 string reads, one with no offset as UTC', () => {
     assert.strictEqual(normalizeSendAt('2099-01-01T03:00:00'), DUE, 'three in the morning UTC, never in Los Angeles');
     assert.strictEqual(normalizeSendAt('2099-01-01T03:00:00Z'), DUE, 'and the same instant written with its offset');
+    assert.strictEqual(normalizeSendAt('2099-01-01T05:00:00+02:00'), DUE, 'or with an offset of its own');
   });
 
   test('a unix second is kept, as a number or a digit string', () => {
@@ -40,10 +41,30 @@ describe('normalizeSendAt: the unix second a send is due', () => {
     assert.strictEqual(normalizeSendAt(String(DUE * 1000)), DUE);
   });
 
-  test('none, now and an unreadable string answer null: send now', () => {
-    for (const sendAt of [undefined, null, '', 0, 'now', 'next tuesday']) {
+  test('none and now answer null: send now', () => {
+    for (const sendAt of [undefined, null, '', 0, 'now']) {
       assert.strictEqual(normalizeSendAt(sendAt), null, `${JSON.stringify(sendAt)} sends now`);
     }
+  });
+
+  test('an unreadable send time throws a coded 400 naming it, never sending now', () => {
+    assert.throws(() => normalizeSendAt('next tuesday'), { code: 400, message: /"next tuesday"/ });
+  });
+
+  test('a string that is not ISO 8601 throws a coded 400, never read as a guessed date', () => {
+    for (const sendAt of ['next 5', 'tuesday 5', 'foo 2026', 'Jan 1 2099 03:00']) {
+      assert.throws(() => normalizeSendAt(sendAt), { code: 400, message: new RegExp(`"${sendAt}"`) }, `${sendAt} is refused`);
+    }
+  });
+});
+
+describe('sendCampaign: an unreadable send time sends nothing', () => {
+  test('the campaign fails with a coded 400 and no provider is called', async () => {
+    const api = fakeProviderApi();
+    const sent = withProviderApi(api, () => campaignCtx().ctx.email.sendCampaign({ ...CAMPAIGN, sendAt: 'next tuesday' }));
+
+    await assert.rejects(sent, { code: 400, message: /"next tuesday"/ });
+    assert.deepStrictEqual(api.calls, [], 'no provider was called');
   });
 });
 

@@ -1,5 +1,5 @@
 const powertools = require('node-powertools');
-const { CADENCE_PER_INTERVAL, intervalFor, addInterval } = require('@omega.js/config');
+const { CADENCE_PER_INTERVAL, paypalIntervalFor, intervalFromPaypal, addInterval } = require('@omega.js/config');
 const fetchFailure = require('../fetch-failure.js');
 const assertRefundLinkage = require('../refund-linkage.js');
 const { toProduct, productById, unresolvedProduct, resolvePrice } = require('../products.js');
@@ -379,8 +379,7 @@ const PayPal = {
     });
     const plans = response.plans || [];
 
-    // PayPal's interval unit is the cadence's billing unit, uppercased
-    const intervalUnit = intervalFor(frequency).toUpperCase();
+    const intervalUnit = paypalIntervalFor(frequency);
 
     // Find matching active plan by interval + amount + trial-cycle presence
     for (const plan of plans) {
@@ -543,7 +542,35 @@ const PayPal = {
 
     return up.href.split('/').filter(Boolean).pop() || null;
   },
+
+  /**
+   * The end of a PayPal plan's billing period: its REGULAR cycle's interval added
+   * to the start, in UTC. Every PayPal period end is read here.
+   *
+   * @param {object} plan - The PayPal plan resource
+   * @param {Date|string} start - When the period starts
+   * @returns {Date}
+   * @throws {Error} naming the plan, when it has no REGULAR cycle or bills by a unit we do not know
+   */
+  planPeriodEnd(plan, start) {
+    const cycle = (plan.billing_cycles || []).find((c) => c.tenure_type === 'REGULAR');
+
+    if (!cycle) {
+      throw new Error(`PayPal plan "${plan.id}" has no REGULAR billing cycle: the billing period cannot be derived`);
+    }
+
+    return addInterval(start, planUnit(plan, cycle.frequency.interval_unit), cycle.frequency.interval_count || 1);
+  },
 };
+
+// A plan's PayPal billing unit read back as ours, a failure naming the plan
+function planUnit(plan, paypalUnit) {
+  try {
+    return intervalFromPaypal(paypalUnit);
+  } catch (e) {
+    throw new Error(`PayPal plan "${plan.id}": ${e.message}`, { cause: e });
+  }
+}
 
 /**
  * The back-pointer a PayPal refund record carries to the payment it reversed
@@ -621,7 +648,7 @@ function isInTrial(raw) {
  * Used for cancelled subs to determine remaining access time
  *
  * @param {object} raw - Raw PayPal subscription (with _plan attached)
- * @returns {Date|null} Period end date, or null if cannot be calculated
+ * @returns {Date|null} Period end date, or null inside a trial or before any payment
  */
 function calculatePeriodEnd(raw) {
   // A TRIAL has no paid period to serve out, so cancelling one ends access NOW
@@ -638,17 +665,7 @@ function calculatePeriodEnd(raw) {
     return null;
   }
 
-  const plan = raw._plan;
-  const regularCycle = plan?.billing_cycles?.find(c => c.tenure_type === 'REGULAR');
-
-  if (!regularCycle) {
-    return null;
-  }
-
-  const unit = regularCycle.frequency.interval_unit;
-  const count = regularCycle.frequency.interval_count || 1;
-
-  return addInterval(lastPayment, unit.toLowerCase(), count);
+  return PayPal.planPeriodEnd(raw._plan, lastPayment);
 }
 
 /**
@@ -764,7 +781,7 @@ function resolveTrial(raw) {
   // Calculate trial end based on trial cycle frequency
   const trialFreq = trialCycle.frequency;
   const trialCount = trialCycle.total_cycles || 1;
-  const trialEnd = addInterval(startTime, trialFreq.interval_unit.toLowerCase(), (trialFreq.interval_count || 1) * trialCount);
+  const trialEnd = addInterval(startTime, planUnit(plan, trialFreq.interval_unit), (trialFreq.interval_count || 1) * trialCount);
 
   const trialEndStr = powertools.timestamp(trialEnd, { output: 'string' });
 
@@ -786,7 +803,7 @@ function resolveFrequency(raw) {
   const regularCycle = plan.billing_cycles?.find(c => c.tenure_type === 'REGULAR');
 
   if (regularCycle?.frequency?.interval_unit) {
-    return CADENCE_PER_INTERVAL[regularCycle.frequency.interval_unit.toLowerCase()] || null;
+    return CADENCE_PER_INTERVAL[planUnit(plan, regularCycle.frequency.interval_unit)];
   }
 
   // Fallback: try inline plan info from ?fields=plan
@@ -794,7 +811,7 @@ function resolveFrequency(raw) {
   if (inlinePlan?.billing_cycles) {
     const cycle = inlinePlan.billing_cycles.find(c => c.tenure_type === 'REGULAR');
     if (cycle?.frequency?.interval_unit) {
-      return CADENCE_PER_INTERVAL[cycle.frequency.interval_unit.toLowerCase()] || null;
+      return CADENCE_PER_INTERVAL[planUnit(inlinePlan, cycle.frequency.interval_unit)];
     }
   }
 

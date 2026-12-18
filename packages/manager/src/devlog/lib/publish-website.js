@@ -12,20 +12,6 @@ const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
 /**
- * UTC YYYY-MM-DD stamp.
- *
- * @param {Date} date - Date to stamp
- * @returns {string} YYYY-MM-DD
- */
-function utcDateStamp(date) {
-  const year = date.getUTCFullYear();
-  const month = String(date.getUTCMonth() + 1).padStart(2, '0');
-  const day = String(date.getUTCDate()).padStart(2, '0');
-
-  return `${year}-${month}-${day}`;
-}
-
-/**
  * Render the post file (blueprint front matter + markdown body).
  *
  * @param {object} brandConfig - Merged brand config
@@ -67,7 +53,7 @@ function publishToWebsite({ brand, post, env = process.env }) {
   }
 
   const now = new Date();
-  const date = utcDateStamp(now);
+  const date = now.toISOString().slice(0, 10);
   const relativePath = join(webTarget.dir, 'src', '_posts', String(now.getUTCFullYear()), brand.config.devlog.providers.ghostii.postPath, `${date}-${post.slug}.md`);
   const postPath = join(brand.root, relativePath);
 

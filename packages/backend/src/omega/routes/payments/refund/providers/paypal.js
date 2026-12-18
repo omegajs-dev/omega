@@ -10,6 +10,7 @@
 const { addInterval } = require('@omega.js/config');
 const { instanceEnv } = require('../../../../libraries/env.js');
 const { FULL_REFUND_DAYS } = require('../../../../libraries/payment/refund-policy.js');
+const { planPeriodEnd } = require('../../../../libraries/payment/providers/paypal.js');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -173,7 +174,7 @@ module.exports = {
    * Resolve the end of the billing period a PayPal payment bought.
    *
    * A cancelled or suspended subscription has no `next_billing_time`, so the period is
-   * rebuilt from the payment's date plus the plan's REGULAR billing interval.
+   * rebuilt by the PayPal library's `planPeriodEnd()` from the payment's date.
    *
    * @param {object} options - Also the `PayPalLib` for the plan lookup, and `resourceId` for the messages and `ctx` for both
    * @param {object} options.sub - The PayPal subscription resource
@@ -193,23 +194,9 @@ module.exports = {
     }
 
     const plan = await PayPalLib.request(`/v1/billing/plans/${sub.plan_id}`, { env: instanceEnv(ctx.omega) });
-    const cycle = (plan.billing_cycles || []).find(c => c.tenure_type === 'REGULAR');
-    const unit = cycle?.frequency?.interval_unit;
-    const count = cycle?.frequency?.interval_count || 1;
+    const periodEnd = planPeriodEnd(plan, periodStart);
 
-    if (!unit) {
-      throw new Error(`PayPal plan ${sub.plan_id} exposes no REGULAR billing interval — the billing period cannot be derived`);
-    }
-
-    let periodEnd;
-
-    try {
-      periodEnd = addInterval(periodStart, unit.toLowerCase(), count);
-    } catch (error) {
-      throw new Error(`PayPal plan ${sub.plan_id} uses an unknown billing interval "${unit}": the billing period cannot be derived`, { cause: error });
-    }
-
-    ctx.log(`PayPal period end derived from plan ${sub.plan_id}: ${count} ${unit} after ${periodStart.toISOString()} → ${periodEnd.toISOString()}`);
+    ctx.log(`PayPal period end derived from plan ${sub.plan_id}: ${periodStart.toISOString()} → ${periodEnd.toISOString()}`);
 
     return periodEnd;
   },
