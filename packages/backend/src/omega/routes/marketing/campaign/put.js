@@ -53,8 +53,11 @@ export default async ({ ctx, omega, user, data, analytics }) => {
     return ctx.respond(`Cannot edit campaign with status "${existing.status}"`, { code: 400 });
   }
 
-  // Build update from provided fields using shared utility
-  const { docFields, campaignSettings } = buildCampaignDoc(data);
+  // Only the keys the raw request carried: the schema fills an absent field with
+  // its type's empty value (a boolean as false), which would overwrite the stored one
+  const sent = Object.keys(ctx.request.data);
+  const edits = Object.fromEntries(Object.entries(data).filter(([key]) => sent.includes(key)));
+  const { docFields, campaignSettings } = buildCampaignDoc(edits);
 
   const update = {
     ...docFields,

@@ -197,6 +197,14 @@ describe('Chargebee toUnifiedSubscription() transformation', () => {
     assert.strictEqual(result.payment.frequency, null, 'Missing → null');
   });
 
+  test('frequency-unknown-legacy-unit-throws-naming-the-subscription', async () => {
+    assert.throws(
+      () => toUnifiedSubscription({ id: 'sub_test_quarter', billing_period_unit: 'quarter' }),
+      { message: 'Chargebee subscription "sub_test_quarter": Unknown billing unit "quarter"' },
+      'a billing period unit the table lacks is refused, never read as no cadence',
+    );
+  });
+
   // ─── Trial resolution ───
   test('trial-claimed-when-both-dates-present', async () => {
     const result = toUnifiedSubscription({ trial_start: 1700000000, trial_end: 1701209600 });

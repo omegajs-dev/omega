@@ -223,6 +223,9 @@ subscription: {
 ```
 
 - Each date pair a provider transform builds from a provider's UNIX second, and the epoch an empty date carries (`1970-01-01T00:00:00.000Z`, `0`), is `stamp(unix)` of `libraries/stamp.js`, the one builder whose two halves always name the same whole second.
+- `payment.frequency` is the provider's billing unit read back through `@omega.js/config`'s `cadenceFor(unit)` (`month` to `monthly`): Stripe's price `recurring.interval`, Chargebee's legacy `billing_period_unit` (an Items-model subscription names its cadence in its `item_price_id`), and PayPal's plan unit after `intervalFromPaypal`.
+  - A unit the table lacks throws, naming the subscription the way PayPal names its plan (`Stripe subscription "<id>": Unknown billing unit "<unit>"`, `Chargebee subscription "<id>": Unknown billing unit "<unit>"`, `PayPal plan "<id>": Unknown billing unit "<unit>"`), so the webhook fails rather than booking a subscription with no cadence.
+  - A subscription that carries no unit at all stays `frequency: null`.
 
 `trial.claimed` says only that a trial **happened** — a converted trial and a lapsed one carry identical dates — so `trial.outcome` is the one stored conversion signal. It is additive: the provider libraries never produce it (the unified transform's `trial` carries `claimed` + `expires` only, and the user-doc write is a merge), and it is mirrored in the `@omega.js/account` user schema. Whichever path sees the trial end stamps it: the webhook pipeline writes `converted` on the charge it books as the conversion ([Subscription Transitions](#subscription-transitions)), and the trial-lapse sweep stamps whatever the provider confirms when no webhook ever comes ([Payment Cron Jobs](#payment-cron-jobs)).
 

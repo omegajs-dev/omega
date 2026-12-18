@@ -61,7 +61,7 @@ Every due campaign is **claimed** before any work happens: the cron transactiona
   - A throw before the send starts (no `sendStartedAt`) is retried by the reclaim.
   - A throw after it is marked `failed` by the reclaim (a recurring campaign moves on), never resent: nothing can tell that the send did not go out.
 - `PUT /marketing/campaign` only edits `pending` campaigns, so a mid-flight campaign can't be edited out from under the cron
-- A `PUT` writes `sendAt` and `type` only when it names them, so an edit of the subject alone never makes a campaign due now; a `POST` with no `sendAt` is due now and with no `type` is an `email`
+- A `PUT` writes only the non-empty fields its request names (an empty string, list or object is dropped, so an edit cannot clear a field), so an edit of the subject alone never makes a campaign due now or stops a send to `all`; the calendar editor always sends `all`, so unticking the box turns it off. A `POST` with no `sendAt` is due now and with no `type` is an `email`
 
 ## Recurring Campaigns
 

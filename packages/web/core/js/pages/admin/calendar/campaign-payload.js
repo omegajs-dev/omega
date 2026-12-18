@@ -35,10 +35,8 @@ export function buildCampaignPayload(formData) {
     payload.providers = providers;
   }
 
-  // Targeting
-  if (c.all) {
-    payload.all = true;
-  }
+  // Targeting: `all` is always named, since an edit keeps whatever it is not sent
+  payload.all = Boolean(c.all);
   const lists = csvToArray(c.lists);
   if (lists.length) {
     payload.lists = lists;

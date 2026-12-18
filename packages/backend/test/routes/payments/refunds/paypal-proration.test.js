@@ -7,7 +7,7 @@
  * refunded plus the plan's own REGULAR billing interval; with neither, the
  * refund refuses rather than invent a number.
  *
- * PayPal's HTTP client is the one stand-in: the external boundary, every
+ * PayPal's HTTP call is the one stand-in: the external boundary, every
  * assertion about the arithmetic on this side of it.
  */
 const paypalRefund = require('../../../../dist/omega/routes/payments/refund/providers/paypal.js');
@@ -15,24 +15,8 @@ const assert = require('node:assert/strict');
 const { describe, test, emulator, applyEnv } = require('@omega.js/backend/test');
 const { withPayPalRequest, requestReturning } = require('../../../lib/_webhook-harness.js');
 
-// A stand-in for the PayPal HTTP client: the external boundary. It answers plan
-// lookups from the fixture it was built with and records what was asked for.
-function paypalClient(plan) {
-  const requested = [];
-
-  return {
-    requested,
-    async request(path) {
-      requested.push(path);
-
-      if (plan) {
-        return plan;
-      }
-
-      throw new Error('PayPal API 404: The specified resource does not exist.');
-    },
-  };
-}
+// The one plan path the stand-in answers: a lookup of any other path is PayPal's 404
+const PLAN_PATH = '/v1/billing/plans/P-TEST';
 
 const monthlyPlan = { billing_cycles: [{ tenure_type: 'TRIAL', frequency: { interval_unit: 'DAY', interval_count: 7 } }, { tenure_type: 'REGULAR', frequency: { interval_unit: 'MONTH', interval_count: 1 } }] };
 const annualPlan = { billing_cycles: [{ tenure_type: 'REGULAR', frequency: { interval_unit: 'YEAR', interval_count: 1 } }] };
@@ -41,15 +25,14 @@ const weeklyPlan = { billing_cycles: [{ tenure_type: 'REGULAR', frequency: { int
 const PERIOD_START = new Date('2026-03-01T00:00:00.000Z');
 
 function resolve({ sub, plan, periodStart, ctx }) {
-  const PayPalLib = paypalClient(plan);
+  const responses = plan ? { [PLAN_PATH]: plan } : {};
 
-  return paypalRefund.resolvePeriodEnd({
+  return withPayPalRequest(requestReturning(responses, []), () => paypalRefund.resolvePeriodEnd({
     sub,
     resourceId: 'I-TEST-PRORATION',
     periodStart: periodStart || PERIOD_START,
-    PayPalLib,
     ctx,
-  });
+  }));
 }
 
 describe('PayPal refund proration: the billing period is derived or refused', () => {

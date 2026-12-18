@@ -70,6 +70,20 @@ function intervalFromPaypal(paypalUnit) {
 }
 
 /**
+ * The cadence a billing unit renews on, as Stripe and Chargebee name the unit.
+ * @param {string} unit - 'day', 'week', 'month' or 'year'
+ * @returns {string} one of SUBSCRIPTION_CADENCES
+ * @throws {Error} on any other unit
+ */
+function cadenceFor(unit) {
+  if (!Object.hasOwn(CADENCE_PER_INTERVAL, unit)) {
+    throw new Error(`Unknown billing unit "${unit}"`);
+  }
+
+  return CADENCE_PER_INTERVAL[unit];
+}
+
+/**
  * How many days one billing period of a cadence runs.
  * @param {string} cadence - one of SUBSCRIPTION_CADENCES
  * @returns {number}
@@ -120,10 +134,10 @@ module.exports = {
   SUBSCRIPTION_CADENCES,
   MONTHS_PER_CADENCE,
   INTERVAL_PER_CADENCE,
-  CADENCE_PER_INTERVAL,
   intervalFor,
   paypalIntervalFor,
   intervalFromPaypal,
+  cadenceFor,
   daysFor,
   addInterval,
   soldCadences,
