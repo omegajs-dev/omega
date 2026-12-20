@@ -46,7 +46,7 @@ Over HTTP the connection's role is its caller's, resolved ONCE per request throu
 | `delete_campaign` | admin | `DELETE /omega/marketing/campaign` | Delete a pending campaign |
 | `create_contact` | admin | `POST /omega/marketing/contact` | Add a marketing contact |
 | `delete_contact` | admin | `DELETE /omega/marketing/contact` | Remove a marketing contact |
-| `run_cron` | admin | `POST /omega/admin/cron` | Trigger a cron job by ID |
+| `run_cron` | admin | `POST /omega/admin/cron` | Trigger one of the framework's cron jobs by ID, such as `daily/reset-usage` |
 | `create_post` | admin | `POST /omega/admin/post` | Create a blog post |
 | `update_post` | admin | `PUT /omega/admin/post` | Update an existing blog post |
 | `get_post` | public | `GET /omega/content/post` | Fetch a post's markdown + frontmatter by URL (pairs with `update_post`) |
@@ -55,8 +55,10 @@ Over HTTP the connection's role is its caller's, resolved ONCE per request throu
 | `generate_uuid` | admin | `POST /omega/general/uuid` | Generate a UUID |
 | `health_check` | public | `GET /omega/health` | Check server health |
 
-- `run_cron` and `run_hook` (`POST /omega/admin/cron`, `POST /omega/admin/hook`) load the named job or hook through the one handler loader: a file that is there but fails to load, or is still in the CommonJS form, fails the call loudly naming the file, never `Hook not found`.
-- `run_hook` runs the brand target's file at that path when it holds one (at the target's root, then under `hooks/`), else the framework's under its `events/`. An absolute path, or one that climbs out of its folder, answers a 400 saying so.
+- `run_cron` and `run_hook` (`POST /omega/admin/cron`, `POST /omega/admin/hook`) load the named job or hook through the one handler loader: a file that is there but fails to load, or is still in the CommonJS form, fails the call loudly naming the file. A name no file has answers a 404, `Hook not found` or `Cron job not found`.
+- An absolute path, or one that climbs out of its folder, answers a 400 saying so on both, and runs nothing.
+- `run_cron` runs the framework's jobs alone: a whole schedule (`daily`, `frequent`), which runs the brand's own jobs after the framework's, or one job in it (`daily/reset-usage`, `frequent/marketing-campaigns`). A brand's one job runs through `run_hook`.
+- `run_hook` runs the brand target's file at that path when it holds one (at the target's root, then under `hooks/`), else the framework's under its `events/`.
 
 ## Tool Annotations
 

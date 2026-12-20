@@ -108,6 +108,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - (no issue) - Every manager service reads its on/off switch by the config package's one rule, declared to the service runner, so a `false` at the switch or any section above it (`inbound.chat: false`) skips the service. The backend, env schema and manager read marketing switches through config's `marketingOn(key)`.
 
 ### Removed
+- [#1442](../../issues/1442) - `lodash` from `@omega.js/web`'s listed libraries, since nothing in the package uses it. A brand whose page code imports it lists it in its own web target. By-hand step in breaking-changes.
 - [#1422](../../issues/1422) - `input` on `POST /general/uuid` and the `generate_uuid` MCP tool: the text to hash is `name` alone, and a version 5 request with only `input` is refused with a 400. By-hand step in breaking-changes.
 - [#1423](../../issues/1423) - `notification.click_action` on `POST /admin/notification`: a push notification's link is `clickAction` alone. By-hand step in breaking-changes.
 - [#1424](../../issues/1424) - `{% omega_image %}` and `{% omega_video %}` read their width limit as `max_width` only. A tag still saying `max-width=` renders with no limit. By-hand step in breaking-changes.
@@ -122,6 +123,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - [#1159](../../issues/1159) - The root `test:*` scripts (`test:packages`, `test:corpus`, `test:e2e`, `test:e2e-desktop`, `test:e2e-extension`, `test:verts`, `test:auth`, `test:flows`, `test:journey`, `test:plugin`) and the `OMEGA_TEST_DEADLINE_SCALE` knob are gone: root `npm test` runs every suite, and one root suite runs alone with `npm test -- <file>`.
 
 ### Fixed
+- [#1441](../../issues/1441) - `POST /admin/cron` and the `run_cron` MCP tool take only the id of one of the framework's schedules or jobs: one that climbs out of their folder answers a 400, where the file ran, and an unknown one a 404. A job returning nothing answers `{ success: true }`.
+- [#1440](../../issues/1440) - A screen reader says which box opened for the website's exit popup and the styleguide's sample box: each is named by its own title.
+- [#1439](../../issues/1439) - Every app a desktop test run launches on macOS uses Chromium's pretend keychain, so no test reads the real one or raises its "Keychain Not Found" window.
 - [#1412](../../issues/1412) - The same settings in another key order no longer count as a change in `omega manage`, the backend's staged-manifest check, a web page's config line or desktop's plan-change event. A Cloudflare response-header rule with no `enabled` key keeps the live rule's, where every `omega manage` rewrote it.
 - [#1409](../../issues/1409) - `POST /admin/hook` and the `run_hook` MCP tool run the brand's own hook at a path before the framework's, where the framework's won. A path that climbs out of its folder answers a 400.
 - [#1432](../../issues/1432) - The manage migrations and the PSD templates read only a field the document or config really holds, through the one shared path reader, so a path named like `constructor` is never found on every object.

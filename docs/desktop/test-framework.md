@@ -255,7 +255,8 @@ describe('a forwarded launch exits as a duplicate', () => {
 ## A test run never touches the OS keychain, and a blocked boot reports
 
 - The harness resolves auth persistence to the **`none`** strategy on every layer before any config is read: a brand that declares `omega.authPersistence: 'safeStorage'` still runs its tests with Firebase auth in memory ([#907](https://github.com/omegajs-dev/omega/issues/907)).
-  - The boot layer spawns the raw, unsigned `Electron` binary, which carries no keychain ACL, so one `safeStorage` read would park the run behind a macOS SecurityAgent prompt.
+  - The boot layer spawns the raw, unsigned `Electron` binary, which carries no keychain ACL, so one read of the real keychain would park the run behind a macOS SecurityAgent prompt.
+- On macOS every launch passes `--use-mock-keychain` (`electronArgs` in `src/test/runners/app-child.js`), under `--extended` too, so a suite that calls `safeStorage` itself reads Chromium's pretend keychain.
 - The booted app reports the lane it runs in: the word baked into a production artifact no longer writes over the `OMEGA_ENVIRONMENT=testing` the launch names ([#925](https://github.com/omegajs-dev/omega/issues/925)).
 - A boot that blocks before it reports is ended by the idle budget (above), and its cases fail naming the last `logs/runtime.log` line, instead of hanging `npx omega test`.
 

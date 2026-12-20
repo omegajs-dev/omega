@@ -1,9 +1,13 @@
 import path from 'path';
 import { loadHandler } from '../../../libraries/load-handler.js';
+import findNamedFile from '../lib/named-file.js';
+
+// The framework's own jobs, the only ones an id may name
+const JOBS_DIR = path.resolve(import.meta.dirname, '../../../events/cron');
 
 /**
  * POST /admin/cron - Run cron job manually
- * Admin-only endpoint to trigger cron jobs
+ * Admin-only endpoint to trigger the framework's cron jobs (id="daily/reset-usage")
  */
 export default async ({ ctx, omega, user, data, analytics }) => {
 
@@ -24,9 +28,14 @@ export default async ({ ctx, omega, user, data, analytics }) => {
 
   ctx.log('Running cron job:', data.id);
 
+  const { found, error } = findNamedFile('Cron job', data.id, { frameworkRoot: JOBS_DIR });
+
+  if (error) {
+    return ctx.respond(error.message, { code: error.code });
+  }
+
   // Run the cron job
-  const cronPath = path.resolve(import.meta.dirname, `../../../events/cron/${data.id}.js`);
-  const cronHandler = loadHandler(cronPath);
+  const cronHandler = loadHandler(found.path);
   const result = await cronHandler({ ctx, omega, context: {} }).catch(e => e);
 
   if (result instanceof Error) {
@@ -36,5 +45,5 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   // Track analytics
   analytics.event('admin/cron', { id: data.id });
 
-  return ctx.respond(result);
+  return ctx.respond(result || { success: true });
 };
