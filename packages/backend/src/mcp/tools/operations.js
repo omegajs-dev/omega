@@ -12,7 +12,7 @@ module.exports = [
   },
   {
     name: 'run_cron',
-    description: 'Manually trigger a cron job by ID (e.g. "daily", "reset-usage", "marketing-campaigns")',
+    description: 'Manually trigger one of the framework\'s cron jobs by ID (e.g. "daily", "daily/reset-usage", "frequent/marketing-campaigns")',
     role: 'admin',
     method: 'POST',
     path: '/omega/admin/cron',

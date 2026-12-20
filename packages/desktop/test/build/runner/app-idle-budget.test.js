@@ -2,8 +2,8 @@
 // a whole budget of silence with a case still waiting ends the child and fails the
 // launch with a report, the same silence after every case reported only ends it,
 // and a crash quotes the child's last stderr lines. Each launch is a real Node
-// child standing in for Electron. Its env names no CI and an extended run, so the
-// launch adds no Chromium switch, which Node would refuse ahead of the app file.
+// child standing in for Electron, started without the Chromium switches of the
+// launch, which Node would refuse ahead of the app file.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -28,6 +28,19 @@ setInterval(() => {}, 1000);
 `;
 
 /**
+ * The program standing in for Electron: Node, run on the last arg alone. Windows runs no
+ * shell script, and its launch adds no switch under the extended env `launch` passes.
+ * @param {string} root - The folder the script is written to.
+ * @returns {string} Its path.
+ */
+function standIn(root) {
+  if (process.platform === 'win32') return process.execPath;
+  const bin = path.join(root, 'electron');
+  fs.writeFileSync(bin, `#!/bin/sh\nfor entry; do :; done\nexec "${process.execPath}" "$entry"\n`, { mode: 0o755 });
+  return bin;
+}
+
+/**
  * Launch the program <source> as an app under driveApp.
  * @param {string} source - The child's program text.
  * @param {object} options - driveApp's own: `cases` (none when left off), `idleMs`, `hint`.
@@ -39,7 +52,7 @@ function launch(source, options = {}) {
   fs.writeFileSync(entry, source);
   const lines = [];
   const drive = driveApp({
-    bin: process.execPath, entry, cwd: root, env: { PATH: process.env.PATH, TEST_EXTENDED_MODE: 'true' }, onLine: (line) => lines.push(line), label: 'boot', cases: [], ...options,
+    bin: standIn(root), entry, cwd: root, env: { PATH: process.env.PATH, TEST_EXTENDED_MODE: 'true' }, onLine: (line) => lines.push(line), label: 'boot', cases: [], ...options,
   });
   return { root, lines, drive };
 }

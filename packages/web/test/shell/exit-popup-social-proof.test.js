@@ -7,10 +7,12 @@
  *
  * The same popup's heading order: it mounts on every page, so a skip
  * inside it fails the heading-order rule on pages whose own content is clean.
+ * And its name: a screen reader reads the popup's own title out as it opens.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
+const cheerio = require('cheerio');
 const { describe, test } = require('@omega.js/web/test');
 
 const { PATHS } = require('../../dist/paths.js');
@@ -43,6 +45,16 @@ describe('exit-popup-social-proof', () => {
     // The popup titles itself h3 (it is a dialog inside a page that owns h1/h2),
     // and the offer box is its one subsection.
     assert.deepStrictEqual(levels, [3, 4], 'the offer title sits one level under the popup title, not two');
+  });
+
+  test('the popup is named by its own title', async () => {
+    const pages = await buildWith(miniData, {}, 'exit-popup-name');
+    const $ = cheerio.load(pages.get('/'));
+    const label = $('#modal-exit-popup').attr('aria-labelledby');
+    const named = $('[id]').filter((index, element) => $(element).attr('id') === label);
+
+    assert.strictEqual(named.length, 1, `aria-labelledby ${label} is the id of one element on the page`);
+    assert.ok(named.is('#modal-exit-popup .modal-exit-title'), 'and that element is the popup\'s title');
   });
 
   test('unconfigured: the four shipped portraits stand beside the subscriber line', async () => {

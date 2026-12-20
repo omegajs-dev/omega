@@ -5,8 +5,9 @@
  * Routes, schemas, events, cron jobs, auth hooks, payment transitions and the
  * consumer `mcp.js` each load a file through the one loader. Per site, an ES
  * module handler runs with the payload that site hands it, and a CommonJS one
- * is refused naming its file; so too the admin cron and hook routes. Every
- * handler is a real file in scratch, run by the real loader at its call site.
+ * is refused naming its file; so too the admin hook route. It and the admin cron
+ * route run a file inside their own folders alone. Every handler is a real file,
+ * in scratch or the framework's own, run by the real loader at its call site.
  */
 const path = require('node:path');
 const pipeline = require('../../dist/omega/pipeline.js');
@@ -18,6 +19,8 @@ const transitions = require('../../dist/omega/events/firestore/payments-webhooks
 const { loadConsumerTools } = require('../../dist/mcp/utils.js');
 const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const { bootOmega } = require('../lib/_boot-omega.js');
+const { ownFirestore } = require('../lib/_own-firestore.js');
+const { failLookups } = require('../lib/_firestore-faults.js');
 const { settle, serveOnce } = require('../lib/_handler-cases.js');
 const { recordingResponse } = require('../lib/_route-harness.js');
 const assert = require('node:assert/strict');
@@ -29,6 +32,9 @@ const HOOK_ROUTE = require.resolve('../../dist/omega/routes/admin/hook/post.js')
 
 // The folder the admin cron route reads `<id>.js` under
 const CRON_DIR = path.resolve(path.dirname(CRON_ROUTE), '../../../events/cron');
+
+// One of the framework's jobs there
+const RETRY_JOB = 'frequent/retry-failed-webhooks';
 
 // The one refusal every loader answers a CommonJS handler with
 const refusal = (file) => `${file} must be an ES module with one default export (export default async (...) => {})`;
@@ -196,22 +202,59 @@ describe('The handler loaders: an ES module runs, a module.exports handler is re
 
   // --- The admin cron and hook routes ---
 
-  // The route reads <events/cron>/<id>.js, so the id is the climb to the scratch job
-  test('admin-cron-route-runs-an-es-module-job-and-answers-its-result', async () => {
-    const dir = scratch({
-      'job.js': `export default async ({ ctx, omega, context }) => ({
-        hasCtx: typeof ctx.respond === 'function',
-        hasOmega: omega === ctx.omega,
-        context,
-      });
-      `,
-    });
-    const call = adminCall(makeOmega(), { id: path.relative(CRON_DIR, path.join(dir, 'job')) });
+  // The job puts a failed webhook back to pending, so the stored status tells that it ran.
+  // It returns nothing, so the route's own answer comes back, as the hook route's does.
+  test('admin-cron-route-runs-the-frameworks-job-by-its-id-with-or-without-the-extension', async () => {
+    for (const id of [RETRY_JOB, `${RETRY_JOB}.js`]) {
+      const { admin, read } = await ownFirestore({ docs: { 'payments-webhooks/evt_1': { status: 'failed' } } });
+      const omega = makeOmega();
+      omega.firebase.admin = admin;
+      const call = adminCall(omega, { id });
+
+      await loadHandler(CRON_ROUTE)(call.payload);
+
+      assert.deepStrictEqual([call.sent.code, call.sent.body], [200, { success: true }], id);
+      assert.deepStrictEqual(await read('payments-webhooks/evt_1'), { status: 'pending' }, id);
+    }
+  });
+
+  test('admin-cron-route-answers-400-for-an-id-that-climbs-or-is-absolute-and-runs-nothing', async () => {
+    const job = path.join(scratch({ 'job.js': 'export default async ({ omega }) => { omega.ranOutside = true; };\n' }), 'job');
+
+    for (const id of [path.relative(CRON_DIR, job), job]) {
+      const omega = makeOmega();
+      const call = adminCall(omega, { id });
+
+      await loadHandler(CRON_ROUTE)(call.payload);
+
+      assert.strictEqual(omega.ranOutside, undefined, 'the file it points at never ran');
+      assert.strictEqual(call.sent.code, 400);
+      assert.ok(call.sent.body.startsWith(`Level path ${id}.js must be relative and stay inside its level`), call.sent.body);
+      assert.deepStrictEqual(omega.reported, [], 'a typo is no fault of the server');
+    }
+  });
+
+  test('admin-cron-route-answers-404-naming-an-id-no-job-has', async () => {
+    const call = adminCall(makeOmega(), { id: 'daily/ghost' });
 
     await loadHandler(CRON_ROUTE)(call.payload);
 
-    assert.strictEqual(call.sent.code, 200);
-    assert.deepStrictEqual(call.sent.body, { hasCtx: true, hasOmega: true, context: {} });
+    assert.strictEqual(call.sent.code, 404);
+    assert.match(JSON.stringify(call.sent.body), /Cron job not found: daily\/ghost/);
+  });
+
+  // No emulator fails a query on demand: the job's one lookup, of the failed webhooks, throws
+  test('admin-cron-route-answers-500-with-the-message-of-a-job-that-throws', async () => {
+    const { admin } = await ownFirestore();
+    failLookups(admin, ['failed']);
+    const omega = makeOmega();
+    omega.firebase.admin = admin;
+    const call = adminCall(omega, { id: RETRY_JOB });
+
+    await loadHandler(CRON_ROUTE)(call.payload);
+
+    assert.strictEqual(call.sent.code, 500);
+    assert.match(JSON.stringify(call.sent.body), /firestore unavailable/);
   });
 
   test('admin-hook-route-fails-loudly-on-a-module-exports-hook-naming-the-file', async () => {

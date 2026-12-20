@@ -1,9 +1,11 @@
 // Main-process tests for lib/auth-persistence.js (pluggable session vault) and
 // lib/auth.js's desktop:auth:account-resolved intake (renderer → main account).
-// The safeStorage strategy runs REAL (OS keychain + real file under userData) when
-// encryption is available in the test environment; adapter logic is covered against
+// The safeStorage strategy runs REAL (Electron's own encryption + real file under
+// userData) when encryption is available in the test environment, on macOS over
+// Chromium's pretend keychain, never the login one; adapter logic is covered against
 // a real in-memory strategy either way.
 
+const crypto = require('node:crypto');
 const assert = require('node:assert/strict');
 const { describe, inApp } = require('@omega.js/desktop/test');
 const authPersistence = require('../../../dist/lib/auth-persistence.js');
@@ -29,6 +31,19 @@ const userFacts = (user) => ({
   betaTester: user.roles?.betaTester,
   displayName: user.profile?.displayName,
 });
+
+// What Chromium's pretend macOS keychain makes of a stored ciphertext: the text, or the
+// refusal of one the real keychain's key made. Its password is a constant in Chromium.
+function openWithPretendKey(stored) {
+  const key = crypto.pbkdf2Sync('mock_password', 'saltysalt', 1003, 16, 'sha1');
+  const decipher = crypto.createDecipheriv('aes-128-cbc', key, Buffer.alloc(16, ' '));
+  try {
+    // A 3-byte `v10` stands before the ciphertext
+    return { opened: Buffer.concat([decipher.update(stored.subarray(3)), decipher.final()]).toString('utf8') };
+  } catch (e) {
+    return { refused: e.message };
+  }
+}
 
 describe('auth-persistence (main)', () => {
   inApp('main', ({ test, steps, thrownBy, omega }) => {
@@ -129,17 +144,29 @@ describe('auth-persistence (main)', () => {
 
         // Garbage ciphertext → null (treated as signed out), not a throw.
         const map = JSON.parse(raw);
+        const stored = Buffer.from(map[KEY], 'base64');
         map[KEY] = Buffer.from('not-ciphertext').toString('base64');
         fs.writeFileSync(s._filePath(), JSON.stringify(map));
-        return { vault: true, readBack, plaintextOnDisk: raw.includes('hello'), garbage: await s.getItem(KEY) };
+        return {
+          vault: true,
+          readBack,
+          plaintextOnDisk: raw.includes('hello'),
+          garbage: await s.getItem(KEY),
+          pretendKey: process.platform === 'darwin' ? openWithPretendKey(stored) : null,
+        };
       } finally {
         await s.removeItem(KEY);
       }
-    }), ({ vault, readBack, plaintextOnDisk, garbage }) => {
+    }), ({ vault, readBack, plaintextOnDisk, garbage, pretendKey }) => {
+      // The pretend keychain is always there, so macOS never leaves the round trip out.
+      if (process.platform === 'darwin') assert.strictEqual(vault, true);
       if (!vault) return;
       assert.strictEqual(readBack, '{"hello":"world"}');
       assert.strictEqual(plaintextOnDisk, false);
       assert.strictEqual(garbage, null);
+      if (process.platform === 'darwin') {
+        assert.deepStrictEqual(pretendKey, { opened: '{"hello":"world"}' }, 'the pretend keychain\'s key opens it, so the real keychain was not asked');
+      }
     });
 
     test('auth account-resolved intake: uid-guarded, lands a User, broadcasts { document } once per change, dropped on sign-out', step(async () => {

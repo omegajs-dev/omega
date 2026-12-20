@@ -47,15 +47,17 @@ function resolveElectron(root) {
 /**
  * The args an Electron child launches with: a Linux CI runner gets `--no-sandbox`,
  * since Electron's SUID sandbox helper aborts where unprivileged user namespaces are restricted,
+ * and macOS gets `--use-mock-keychain`, so `safeStorage` never asks the real keychain;
  * then devkit's `chromeArgs(env)`, the offline switch on a normal run and none under
- * `--extended`, set before the app folder so Chromium reads it as its own.
+ * `--extended`. Each is set before the app folder so Chromium reads it as its own.
  * @param {string} entry - The app directory Electron loads.
  * @param {{env?: object, platform?: string}} [options] - The environment and platform to read.
  * @returns {string[]} The args.
  */
 function electronArgs(entry, { env = process.env, platform = process.platform } = {}) {
   const sandbox = isCI(env) && platform === 'linux' ? ['--no-sandbox'] : [];
-  return [...sandbox, ...chromeArgs(env), entry];
+  const keychain = platform === 'darwin' ? ['--use-mock-keychain'] : [];
+  return [...sandbox, ...keychain, ...chromeArgs(env), entry];
 }
 
 /**

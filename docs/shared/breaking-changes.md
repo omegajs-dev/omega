@@ -17,6 +17,11 @@ gap tables, not this file. Converter TOOLING is
 input, not its implementation. The legacy repos stay read-only reference
 (AGENTS.md HARD RULE 1): nothing here asks you to change them.
 
+## 2026-12-20: `@omega.js/web` no longer lists `lodash` ([#1442](https://github.com/omegajs-dev/omega/issues/1442))
+
+- A web target's page code could import `lodash` without listing it, because the framework did. It no longer does, so an undeclared import may fail the build.
+- By hand, for a brand whose page code imports `lodash`: run `npm install lodash` in its web target. Find the imports with `grep -rn "lodash" src/`.
+
 ## 2026-12-19: a brand's own Apple signing files win over its company's ([#1406](https://github.com/omegajs-dev/omega/issues/1406))
 
 - Each signing file is the brand's own under `.omega/certificates/apple/`, else its company's; the company's came first before. Nothing checks that a certificate and a key belong together, so a brand holding one half of a pair does not sign.

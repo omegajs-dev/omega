@@ -9,8 +9,8 @@
  * a `main(ctx)` method (`export default class { main(ctx) {} }`).
  */
 import path from 'path';
-import { levelFile } from '@omega.js/config';
 import { loadHandler } from '../../../libraries/load-handler.js';
+import findNamedFile from '../lib/named-file.js';
 
 // The framework's own events, the ones a hook path may name
 const EVENTS_DIR = path.resolve(import.meta.dirname, '../../../events');
@@ -31,21 +31,11 @@ export default async ({ ctx, omega, user, data, analytics }) => {
 
   ctx.log('Running hook:', data.path);
 
-  let found;
+  // No brand root: a hook runs inside the deployed function, where no company folder exists
+  const { found, error } = findNamedFile('Hook', data.path, { folders: ['hooks'], targetRoot: omega.cwd, frameworkRoot: EVENTS_DIR });
 
-  try {
-    found = findHook(omega, data.path);
-  } catch (e) {
-    // A path that climbs or is absolute is the caller's own mistake
-    if (e.code !== 'LEVEL_PATH') {
-      throw e;
-    }
-
-    return ctx.respond(e.message, { code: 400 });
-  }
-
-  if (!found) {
-    return ctx.respond(`Hook not found: ${data.path}`, { code: 404 });
+  if (error) {
+    return ctx.respond(error.message, { code: error.code });
   }
 
   ctx.log(`Running the ${found.level}'s hook file:`, found.path);
@@ -80,13 +70,6 @@ export default async ({ ctx, omega, user, data, analytics }) => {
     return ctx.respond(e.message, { code: 500 });
   }
 };
-
-function findHook(omega, hookPath) {
-  const file = `${hookPath.replace(/\.js$/, '')}.js`;
-
-  // No brand root: a hook runs inside the deployed function, where no company folder exists
-  return levelFile([file, path.join('hooks', file)], { targetRoot: omega.cwd, frameworkRoot: EVENTS_DIR });
-}
 
 function loadHook(file) {
   // A file that is there loads loudly: a CommonJS hook is refused by name
