@@ -12,6 +12,7 @@
 
 const Logger = require('@omega.js/devkit/logger');
 const { SUBSCRIPTION_CADENCES, MONTHS_PER_CADENCE, soldCadences } = require('@omega.js/config');
+const { isPlainObject } = require('@omega.js/config/merge');
 
 const logger = new Logger('pricing');
 
@@ -35,22 +36,9 @@ function normalizeValue(value) {
  * @param {object} product - catalog entry (payment.products)
  * @param {object} catalog - the top-level `features` catalog
  * @returns {Array<object>} [{ id, name, icon, definition, value }]
- * @throws {Error} on a features LIST (the old shape), naming the migration
  */
 function composeFeatures(product, catalog) {
   const values = (product && product.features) || {};
-
-  // On the old display LIST every key lookup below misses, so an unmigrated brand
-  // would get cards with no bullets and an empty comparison matrix. The config
-  // validator refuses the shape earlier; this is the backstop for readers that
-  // reach the composer without it.
-  if (Array.isArray(values)) {
-    throw new Error(
-      `payment.products "${(product && product.id) || 'unnamed'}" carries the old features LIST: `
-      + 'write `features: { requests: 100, support: true }` and define each feature ONCE in the '
-      + 'top-level `features` catalog (docs/shared/breaking-changes.md § Plan limits become the features catalog)',
-    );
-  }
 
   return Object.keys(catalog)
     .filter((id) => values[id] !== undefined && values[id] !== false)
@@ -244,7 +232,7 @@ function composePricing(payment, features) {
 
   // The one home of what a feature IS. A brand with products but no catalog
   // renders cards with no bullets rather than inventing copy for them.
-  const catalog = (features && typeof features === 'object' && !Array.isArray(features)) ? features : {};
+  const catalog = isPlainObject(features) ? features : {};
 
   // The enterprise tier is a product like any other, marked `enterprise: true`
   // — it leaves the grid so the cards stay peers of each other

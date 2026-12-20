@@ -6,6 +6,7 @@ const { toProduct, productById, unresolvedProduct, resolvePrice } = require('../
 const { envReader, instanceEnv } = require('../../env.js');
 const assertLicensedPayments = require('../license.js');
 const isAlreadyGone = require('../provider-errors.js');
+const namingResource = require('../naming-resource.js');
 const { stamp } = require('../../stamp.js');
 
 // The Stripe SDK instance of each env object, built on its first init()
@@ -37,6 +38,7 @@ const Stripe = {
         throw new Error('STRIPE_SECRET_KEY environment variable is required');
       }
 
+      // The Stripe SDK is heavy, so it loads on the first live Stripe call alone
       stripeInstances.set(env, new (require('stripe'))(secretKey, { apiVersion: STRIPE_API_VERSION }));
     }
 
@@ -677,11 +679,7 @@ function resolveFrequency(raw) {
     return null;
   }
 
-  try {
-    return cadenceFor(interval);
-  } catch (e) {
-    throw new Error(`Stripe subscription "${raw.id}": ${e.message}`, { cause: e });
-  }
+  return namingResource({ provider: 'stripe', resourceType: 'subscription', resourceId: raw.id }, () => cadenceFor(interval));
 }
 
 /**

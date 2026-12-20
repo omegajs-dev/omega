@@ -12,7 +12,7 @@ const { join } = require('node:path');
 
 const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
-const { loadEnvRoots, chosenProvider, resolveCompany } = require('@omega.js/config');
+const { loadEnv, chosenProvider } = require('@omega.js/config');
 
 const { resolveBrandRoot, loadBrand } = require('../lib/brand.js');
 const { gh, assertGhReady } = require('@omega.js/devkit/github-repo');
@@ -29,7 +29,7 @@ const { publishToWebsite, renderPostFile } = require('./lib/publish-website.js')
  * @param {string} startDir - Any directory inside a brand
  * @param {string} [explicitId] - Brand ID passed via --brand
  * @param {object} options - `env`, the environment the brand and its company load by
- * @returns {{ brand: object, brands: Array, companyDir: string|null }}
+ * @returns {{ brand: object, brands: Array }}
  */
 function resolveContext(startDir, explicitId, { env }) {
   const root = resolveBrandRoot(startDir);
@@ -47,7 +47,7 @@ function resolveContext(startDir, explicitId, { env }) {
     throw new Error(`--brand=${explicitId} does not match this brand root (${brand.id})`);
   }
 
-  return { brand, brands: [brand], companyDir: resolveCompany(root, undefined, { env }).dir };
+  return { brand, brands: [brand] };
 }
 
 /**
@@ -66,7 +66,7 @@ async function runDevlog(startDir, options = {}, deps = {}) {
   console.log('');
 
   const { env = process.env } = options;
-  const { brand, brands, companyDir } = resolveContext(startDir, options.brand, { env });
+  const { brand, brands } = resolveContext(startDir, options.brand, { env });
 
   if (!brand.config.devlog.enabled) {
     throw new Error(`Devlog is disabled for ${brand.id}: set devlog.enabled: true`);
@@ -87,7 +87,7 @@ async function runDevlog(startDir, options = {}, deps = {}) {
   // Secrets chain: shell env > brand .env > company .env, strongest first.
   // `production` is PINNED, never the shell's answer: a devlog run reads REAL
   // GitHub and publishes with the brand's real writer account.
-  loadEnvRoots([brand.root, companyDir], { environment: 'production', env });
+  loadEnv(brand.root, { environment: 'production', env });
 
   const days = Number(options.days || settings.lookbackDays);
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);

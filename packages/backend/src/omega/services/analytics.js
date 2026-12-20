@@ -1,8 +1,8 @@
 const fetch = require('wonderful-fetch');
 const moment = require('moment');
+const { v5: uuidv5 } = require('uuid');
 const { hashEmail, hashPhoneE164, hashGA4Name, hashGA4Street, ga4Place, ga4PostalCode, ga4Country } = require('../libraries/analytics/match-data.js');
 const printAs = require('../helpers/print-as.js');
-let uuidv5;
 
 // The identity the server itself sends as (the boot event)
 const SERVER_UUID = '11111111-1111-1111-1111-111111111111';
@@ -226,9 +226,6 @@ class Analytics {
     const userProperties = self.userProperties;
     const userData = self.userData;
 
-    // Load uuidv5
-    uuidv5 = uuidv5 || require('uuid').v5;
-
     // Get namespace
     const namespace = ctx.omega.env.get('OMEGA_NAMESPACE') || undefined;
 
@@ -292,7 +289,7 @@ class Analytics {
     payload.params.user_agent = request.userAgent;
     payload.params.page_referrer = request.referrer;
     // https://stackoverflow.com/questions/70708893/google-analytics-4-measurement-protocol-shows-events-but-no-users/71811327#71811327
-    payload.params.engagement_time_msec = new Date().getTime() - new Date(ctx.meta.startTime.timestamp).getTime();
+    payload.params.engagement_time_msec = Date.now() - ctx.startedAt;
     // payload.params.engagement_time_msec = 1;
     payload.params.debug_mode = false;
     payload.params.session_id = ctx.id;

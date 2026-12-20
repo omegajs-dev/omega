@@ -8,6 +8,7 @@
  * keys, and @omega.js/config hard-fails a secret-shaped key before any merge.
  */
 const { sourceRepo } = require('@omega.js/config');
+const { isPlainObject } = require('@omega.js/config/merge');
 
 // Block name → the brand-config section it publishes.
 const BLOCKS = {
@@ -31,10 +32,7 @@ const OWNED_SECTIONS = ['brand', 'github', ...Object.keys(BLOCKS)];
  * @returns {boolean}
  */
 function isDeclared(section) {
-  return Boolean(section)
-    && typeof section === 'object'
-    && !Array.isArray(section)
-    && Object.keys(section).length > 0;
+  return isPlainObject(section) && Object.keys(section).length > 0;
 }
 
 /**

@@ -126,6 +126,7 @@ async function acquireRefreshLease({ admin, uid, provider, id }) {
       return { won: false, missing: false, lease: held, updatedUNIX, token: record.token };
     }
 
+    // Never stamp(): holdsLease() tells two leases of one process apart by the milliseconds
     const lease = {
       instance: INSTANCE_ID,
       timestamp: new Date(nowMs).toISOString(),

@@ -187,11 +187,11 @@ A route tool's `path` is the HTTP path AS SERVED, and the client prefixes nothin
 
 ## Hosting Rewrites
 
-The target checks `npx omega test` runs automatically add the required Firebase Hosting rewrites for MCP OAuth:
+The target checks `npx omega test` runs automatically add the required Firebase Hosting rewrite for MCP OAuth (on a list of hosting sites where none carries it, it stops and names the rewrite instead):
 
 ```json
 {
-  "source": "{/omega,/omega/**,/.well-known/oauth-protected-resource,/.well-known/oauth-authorization-server,/authorize,/token}",
+  "source": "{/omega,/omega/**,/mcp,/mcp/**,/.well-known/oauth-protected-resource,/.well-known/oauth-authorization-server,/authorize,/token,/register}",
   "function": "omega_api"
 }
 ```
@@ -224,7 +224,7 @@ Add to `.claude/settings.json`:
 | Purpose | File |
 |---------|------|
 | Tool definitions (roles + annotations), one file per concern | `src/mcp/tools/` (`firestore.js`, `messaging.js`, `users.js`, `marketing.js`, `payments.js`, `posts.js`, `operations.js`), assembled by `src/mcp/tools/index.js` |
-| Shared utilities (auth, filtering, consumer loading) | `src/mcp/utils.js` |
+| Shared utilities (auth, filtering, consumer loading, a tool's inputs from its route schema) | `src/mcp/utils.js` |
 | HTTP handler (discovery, the caller's role, the protocol) | `src/mcp/handler.js` |
 | OAuth authorize, token, and client registration | `src/mcp/oauth.js` |
 | Tool call (handler tools in-process, route tools over HTTP) | `src/mcp/call-tool.js` |
@@ -239,10 +239,13 @@ Add to `.claude/settings.json`:
 
 ### Built-in tools (in @omega.js/backend itself)
 
-- Add a tool definition to its concern's file in `src/mcp/tools/` with `name`, `description`, `role`, `method`, `path`, `annotations`, and `inputSchema`.
+- Add a tool definition to its concern's file in `src/mcp/tools/` with `name`, `description`, `role`, `method`, `path` and `annotations`, and no `inputSchema`.
   - The concern files: `firestore.js` (documents), `messaging.js` (email, push), `users.js` (accounts, subscriptions), `marketing.js` (campaigns, contacts), `payments.js` (cancel, refund, portal), `posts.js` (blog posts), `operations.js` (stats, cron, backup, hooks, UUID, health).
-  - `src/mcp/tools/index.js` assembles them into the one list both transports serve.
-  - A module a definition reads is required at the top of its file: `marketing.js` takes `CAMPAIGN_TYPES` from the campaign cron's helper.
+  - `src/mcp/tools/index.js` assembles them into the one list both transports serve, through `withRouteInputs()` from `src/mcp/utils.js`.
+  - A module a definition reads is required at the top of its file.
+- Every built-in tool's `inputSchema` is its route schema's declaration, converted by `routeInputSchema(tool)` from the tool's `method` and `path`, so it offers every field the route takes, each with its `description`, and nothing else ([schemas.md](schemas.md#as-an-mcp-tools-inputs)).
+  - A built-in tool that types its own `inputSchema` throws at assembly, naming the tool; a field the tool should offer goes into the route's schema file, with its `description`.
+  - A GET tool's arguments ride the query string, so a field it offers is one a query string carries: a string, a number or a boolean.
 - The `path` is the route as served, `/omega/<route>` (e.g. `/omega/admin/firestore`), and the HTTP client calls it untouched.
 
 ### Consumer tools (in a consumer project)

@@ -72,8 +72,6 @@ async function mirrorRevokedConsent({ ctx, omega, email }) {
   }
 
   const uid = snapshot.docs[0].id;
-  const timestamp = ctx.meta.startTime.timestamp;
-  const timestampUNIX = ctx.meta.startTime.timestampUNIX;
 
   // Write consent.marketing.status = 'revoked' (preserve grantedAt — informational audit trail)
   await admin.firestore().doc(`users/${uid}`).set({
@@ -81,8 +79,7 @@ async function mirrorRevokedConsent({ ctx, omega, email }) {
       marketing: {
         status: 'revoked',
         revokedAt: {
-          timestamp,
-          timestampUNIX,
+          ...ctx.meta.startTime,
           source: 'admin',
           ip: null,
           text: null,

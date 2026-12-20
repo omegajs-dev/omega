@@ -6,8 +6,8 @@ their exports, the macOS/Windows app icons and the social profile icons.
 It runs on the BOOT lane too — `omega dev` and a brand-root `omega deploy` both redistribute
 it — because it is local file work the target legs consume.
 
-**Sources** are committed brand collateral in the brand repo: `assets/logo/*.svg` and
-`assets/templates/*.psd`. **Derived files** land in the gitignored `.omega/assets/`.
+- **Sources** are committed collateral: `assets/logo/*.svg` in the brand repo; `assets/templates/*.psd` and the `brand.font` file in the brand repo or its company tree.
+- **Derived files** land in the gitignored `.omega/assets/`.
 
 **What a deployed site gets.** Nothing from `.omega/assets/`. A web build takes its brand
 image through the one lookup order of [`@omega.js/devkit/brand-image`](../devkit/index.md):
@@ -24,7 +24,7 @@ web build share one social-square recipe (`makeSocialSquare`).
 |---|---|
 | `logo-gen` | Wordmark + combomark SVGs from the brandmark and `brand.font`, text rendered as PATH OUTLINES so the SVGs are self-contained. Missing-only: an existing (possibly hand-tuned) file is never overwritten. The service renders the path data itself, since opentype.js rounds a coordinate sitting within float noise of an integer to NaN and truncates the glyph there ([#916](https://github.com/omegajs-dev/omega/issues/916)), and a path that still carries NaN or Infinity fails the run naming the font file and the text rather than writing a sliver. |
 | `process` | Per logo source: the colour SVG as-is plus an all-black conversion, exported as SVG + PNGs at every ladder size. |
-| `templates` | Seeds the brand's PSDs from the company tree's `assets/templates/` when missing (a brand of a company, [#677](https://github.com/omegajs-dev/omega/issues/677)), replaces the logo and text layers, writes the PSD back, composites and exports the PNGs. |
+| `templates` | Resolves each `assets/templates/<name>.psd` at the strongest level holding it ([the ruling](../shared/rulings.md)): the brand's own, else its company's, never copied. Replaces the logo and text layers in memory, exports the PNGs, and writes the PSD back only when the brand holds it (replaced text shows once that PSD is saved in Photoshop). |
 | `icons` | macOS `.icns` and Windows `.ico`, from the composited `icon.png` the templates op produced when there is one, else the brandmark. |
 | `social-icons` | The square brandmark centred on white with padding, for profile pictures, through the shared `makeSocialSquare`. |
 | `reconcile` | Deletes the files inside the operations' own output dirs that the brand's current sources no longer derive ([#636](https://github.com/omegajs-dev/omega/issues/636)) — dropping `assets/logo/wordmark.svg` takes its variants and ladders with it. Runs last, so everything this walk generated is already derived; the derived NAMES come from the same lib the writers generate from (`lib/derived.js`). The brand's committed sources are never touched. |
@@ -32,8 +32,8 @@ web build share one social-square recipe (`makeSocialSquare`).
 ## Config
 
 - `assets.enabled: false` (or `assets: false`): skip.
-- `brand.font` — a font FILE NAME without extension, resolved from the brand repo's
-  `assets/fonts/` first, then the system font dirs. No font configured means nothing to
+- `brand.font`: a font FILE NAME without extension, resolved from `assets/fonts/` at the
+  strongest level holding it (the brand's, else its company's), then the system font dirs. No font configured means nothing to
   generate a wordmark with (noted and passed); configured but not found is an ERROR — the
   config intent failed. There is no default: omega-manager packaged the company's licensed
   fonts, this port ships none.

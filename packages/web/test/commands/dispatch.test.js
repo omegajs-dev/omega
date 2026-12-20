@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, mkTmp, verbEnv } = require('@omega.js/web/test');
 const { loadInitHooks } = require('../../dist/vendor/devkit/test/init-hooks.js');
 
 const Main = require('../../dist/cli.js');
@@ -202,7 +202,7 @@ describe('cli', () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  test('scaffold: a pre-marker .gitattributes and the old .gitignore boilerplate converge, consumer lines kept', () => {
+  test('scaffold: a pre-marker .gitattributes converges, consumer lines kept, and a marked .gitignore Custom section stays verbatim', () => {
     const root = tmpConsumer();
     const scaffoldDir = path.join(WEB, 'scaffold');
     const template = fs.readFileSync(path.join(scaffoldDir, '_.gitignore'), 'utf8');
@@ -210,13 +210,14 @@ describe('cli', () => {
     const oldAttributes = fs.readFileSync(path.join(scaffoldDir, '_.gitattributes'), 'utf8')
       .split('\n').filter((line) => !line.includes('==========')).join('\n').trim();
     fs.writeFileSync(path.join(root, '.gitattributes'), `${oldAttributes}\n*.psd binary\n`);
-    fs.writeFileSync(path.join(root, '.gitignore'), withCustom('# Add your custom ignore patterns below this line\n# ...\n'));
+    const boilerplate = withCustom('# Add your custom ignore patterns below this line\n# ...\n');
+    fs.writeFileSync(path.join(root, '.gitignore'), boilerplate);
 
     scaffoldDefaults({ outputDir: root, logger: quiet });
 
     const attributes = fs.readFileSync(path.join(root, '.gitattributes'), 'utf8');
     assert.strictEqual(attributes, `${fs.readFileSync(path.join(scaffoldDir, '_.gitattributes'), 'utf8')}*.psd binary\n`, 'the framework line under Default, the consumer line under Custom');
-    assert.strictEqual(fs.readFileSync(path.join(root, '.gitignore'), 'utf8'), template, 'a Custom section of only the shipped boilerplate strips to its marker');
+    assert.strictEqual(fs.readFileSync(path.join(root, '.gitignore'), 'utf8'), boilerplate, 'a Custom section of old boilerplate is the brand\'s, kept byte for byte');
 
     const mixed = withCustom('# Add your custom ignore patterns below this line\n# ...\n/my-custom-dir\n');
     fs.writeFileSync(path.join(root, '.gitignore'), mixed);
@@ -309,14 +310,13 @@ describe('cli', () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  test('scaffold: an old-template AGENTS.md converges, keeping the consumer notes under the Custom marker', () => {
+  test('scaffold: a hand-written unmarked AGENTS.md converges, keeping the consumer notes under the Custom marker', () => {
     const root = tmpConsumer();
-    fs.writeFileSync(path.join(root, 'AGENTS.md'),
-      '# ========== Default Values ==========\n# OMEGA Web consumer project\nframework guidance\n\n# ========== Custom Values ==========\n<!-- Add your project-specific notes below this line -->\nOur deploy needs the VPN up.\n');
+    fs.writeFileSync(path.join(root, 'AGENTS.md'), '# Acme notes\n\nOur deploy needs the VPN up.\n');
     const warnings = [];
     const result = scaffoldDefaults({ outputDir: root, logger: { ...quiet, warn: (m) => warnings.push(m) } });
 
-    assert.strictEqual(fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8'), '<!-- ========== Default Values ========== -->\n@node_modules/@omega.js/manager/AGENTS.md\n\n<!-- ========== Custom Values ========== -->\nOur deploy needs the VPN up.\n');
+    assert.strictEqual(fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8'), '<!-- ========== Default Values ========== -->\n@node_modules/@omega.js/manager/AGENTS.md\n\n<!-- ========== Custom Values ========== -->\n# Acme notes\n\nOur deploy needs the VPN up.\n');
     assert.ok(result.merged.includes('AGENTS.md'), 'the convergence is recorded');
     assert.ok(warnings.some((m) => m.includes('Converged AGENTS.md')), 'the convergence is loud');
     fs.rmSync(root, { recursive: true, force: true });
@@ -400,5 +400,16 @@ describe('cli', () => {
     assert.ok(!/^ {2}setup\b/m.test(out), 'setup is not in the command list');
     assert.ok(!fs.existsSync(path.join(root, 'config', 'omega.json5')), 'help is inert: nothing is scaffolded');
     fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  test("the .env overlay the CLI loads is its verb's, whichever terminal it is typed in", () => {
+    const root = tmpConsumer();
+    for (const overlay of ['', '.development', '.testing', '.production']) fs.writeFileSync(path.join(root, `.env${overlay}`), `BRAND_PROBE="${overlay}"\n`);
+    const boot = `require(${JSON.stringify(path.join(WEB, 'dist', 'cli.js'))}); process.stdout.write(process.env.BRAND_PROBE);`;
+    const probe = (verb, env) => execFileSync(process.execPath, ['-e', boot, 'omega', verb], { cwd: root, env: verbEnv(env), encoding: 'utf8' });
+
+    assert.strictEqual(probe('build', { TERM_PROGRAM: 'vscode' }), '.production');
+    assert.strictEqual(probe('dev', { TERM_PROGRAM: 'iTerm.app' }), '.development');
+    assert.strictEqual(probe('build', { TERM_PROGRAM: 'vscode', OMEGA_ENVIRONMENT: 'testing' }), '.testing', 'a lane that named an environment keeps it');
   });
 });

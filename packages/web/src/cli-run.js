@@ -13,7 +13,7 @@ async function run() {
 
   // Boot preludes: the cheap, non-interactive checks every verb passes through,
   // filtered by the verb about to run
-  require('@omega.js/devkit/preludes').runPreludes({ verb: process.argv[2], targetDir: process.cwd() });
+  require('@omega.js/devkit/preludes').runPreludes({ args: process.argv.slice(2), targetDir: process.cwd() });
 
   // The router owns --help/--version, so `-v`/`--version` reach our version
   // command through the alias table.

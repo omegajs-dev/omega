@@ -12,6 +12,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const Logger = require('@omega.js/devkit/logger');
 const { isProduction } = require('@omega.js/config/environment');
+const { isPlainObject } = require('@omega.js/config/merge');
 
 const logger = new Logger('limit-collections');
 
@@ -58,7 +59,7 @@ const DOCUMENT_EXT = /\.(md|html|liquid)$/;
 function readLimits(config, collections) {
   if (config === undefined || config === null) return null;
 
-  if (typeof config !== 'object' || Array.isArray(config)) {
+  if (!isPlainObject(config)) {
     throw new Error(
       `targets.web.dev.limitCollections must be a map of collection name → max documents `
       + `— got ${Array.isArray(config) ? 'array' : typeof config}`,

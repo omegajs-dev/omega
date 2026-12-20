@@ -10,6 +10,7 @@
  * - marketing-campaigns cron job (type: 'push')
  */
 const { isCapturing } = require('./capture-gate.js');
+const { errorWithCode } = require('../helpers/error-with-code.js');
 
 const PATH_NOTIFICATIONS = 'notifications';
 const BAD_TOKEN_REASONS = [
@@ -70,11 +71,8 @@ function buildPayload(brand, { title, body, icon, clickAction }) {
   const clickTarget = clickAction || brand?.url;
 
   if (!clickTarget) {
-    // Coded 400 like the email library's config-hole throws — a code-less Error
-    // would respond as a 500 and capture to Sentry for what is a brand-config fault.
-    const err = new Error('Missing brand.url in config/omega.json5 — required to send a push notification (or pass clickAction)');
-    err.code = 400;
-    throw err;
+    // A brand-config fault: a code-less Error would answer 500 and capture to Sentry
+    throw errorWithCode('Missing brand.url in config/omega.json5: required to send a push notification (or pass clickAction)', 400);
   }
 
   const notification = { title, body, click_action: clickTarget };

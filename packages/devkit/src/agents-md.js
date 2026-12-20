@@ -3,36 +3,28 @@
  * used alone alike, written through the one marker engine: the Default section
  * imports the installed manager's AGENTS.md (which imports the omega map from
  * the docs the manager ships), the Custom section holds the project's own
- * notes, verbatim. Every older shape converges once, its notes kept under
- * Custom. A brand target carries none: its brand root is the doc home.
+ * notes, verbatim. An unmarked file converges once, every line but the import
+ * kept under Custom. A brand target carries none: its brand root is the doc home.
  */
 const { join } = require('node:path');
-const fs = require('node:fs');
 const jetpack = require('fs-jetpack');
-const { mergeLineBasedFiles, hasSectionMarkers, getCustomSection, isShipped, sectionMarkers, DEFAULT_MARKER } = require('./merge-line-files');
+const { mergeLineBasedFiles, hasSectionMarkers, getCustomSection, sectionMarkers } = require('./merge-line-files');
 
 const FILE_NAME = 'AGENTS.md';
 const GUIDE_SUBPATH = 'node_modules/@omega.js/manager/AGENTS.md';
 const IMPORT_LINE = `@${GUIDE_SUBPATH}`;
-// The retired scope-level link: an import of it is healed away and the link
-// itself removed.
-const RETIRED_SUBPATH = 'node_modules/@omega.js/AGENTS.md';
 
 const SCOPE_PREFIXES = ['', '../', '../../', '../../../'];
 
-// The skeleton heading earlier builders wrote under the import.
-const NOTES_HEADING = /^# .+: (project|brand) notes$/;
-
 /**
- * Is this line an import of the manager's AGENTS.md or the retired scope link
- * (any relative depth)?
+ * Is this line an import of the manager's AGENTS.md (any relative depth)?
  *
  * @param {string} line - A single file line
  * @returns {boolean}
  */
 function isImportLine(line) {
   const trimmed = line.trim();
-  return trimmed.startsWith('@') && (trimmed.endsWith(GUIDE_SUBPATH) || trimmed.endsWith(RETIRED_SUBPATH));
+  return trimmed.startsWith('@') && trimmed.endsWith(GUIDE_SUBPATH);
 }
 
 /**
@@ -68,26 +60,6 @@ function resolveImportLine(root) {
 }
 
 /**
- * Remove the retired `node_modules/@omega.js/AGENTS.md` link (or a stale file
- * in its place) from the scope serving this brand.
- *
- * @param {string} brandRoot - Absolute brand monorepo root
- * @param {{ dryRun?: boolean }} [options] - dryRun: the same verdict, nothing removed
- * @returns {'removed'|'absent'} - What happened
- */
-function removeRetiredLink(brandRoot, { dryRun = false } = {}) {
-  const scope = findScope(brandRoot);
-  const link = scope && join(scope.scopeDir, 'AGENTS.md');
-  if (!link || !fs.lstatSync(link, { throwIfNoEntry: false })) {
-    return 'absent';
-  }
-  if (!dryRun) {
-    fs.rmSync(link, { force: true });
-  }
-  return 'removed';
-}
-
-/**
  * Render a fresh project-root AGENTS.md: the import under the Default marker,
  * then the Custom marker and nothing below it.
  *
@@ -100,31 +72,16 @@ function renderAgentsMd(importLine = IMPORT_LINE) {
 }
 
 /**
- * Is this the retired per-framework template? It OPENS with the `#` Default
- * marker; a file that merely quotes the markers in its notes is not one.
+ * The notes a consumer wrote in an AGENTS.md, trimmed: the Custom section of a
+ * marked file, else the whole file, minus every import line.
  *
  * @param {string} content - The AGENTS.md content
- * @returns {boolean}
- */
-function isRetiredTemplate(content) {
-  return content.split('\n')[0].trim() === DEFAULT_MARKER && hasSectionMarkers(content);
-}
-
-/**
- * The notes a consumer wrote in an AGENTS.md of any shape, trimmed: the Custom
- * section of a marked or retired-template file, else the whole file, minus
- * every line a framework wrote (the import, the skeleton heading, shipped
- * boilerplate).
- *
- * @param {string} content - The AGENTS.md content
- * @returns {string} - '' when the file holds nothing the framework did not write
+ * @returns {string} - '' when the file holds nothing but the import
  */
 function consumerNotes(content) {
-  const source = hasSectionMarkers(content, FILE_NAME)
-    ? getCustomSection(content, FILE_NAME)
-    : isRetiredTemplate(content) ? getCustomSection(content) : content;
+  const source = hasSectionMarkers(content, FILE_NAME) ? getCustomSection(content, FILE_NAME) : content;
   return source.split('\n')
-    .filter((line) => !isImportLine(line) && !NOTES_HEADING.test(line.trim()) && !isShipped(line, FILE_NAME))
+    .filter((line) => !isImportLine(line))
     .join('\n')
     .trim();
 }
@@ -221,11 +178,9 @@ function scaffoldAgentsMd({ outputDir, standalone, result, logger = console }) {
 module.exports = {
   GUIDE_SUBPATH,
   IMPORT_LINE,
-  RETIRED_SUBPATH,
   isImportLine,
   findScope,
   resolveImportLine,
-  removeRetiredLink,
   renderAgentsMd,
   ensureAgentsMd,
   retireAgentsMd,

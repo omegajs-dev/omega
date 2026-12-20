@@ -130,7 +130,6 @@ async function build(options) {
 
   const result = await buildSite({
     consumerDir: paths.src,
-    siteAssetsDir: paths.assets,
     siteData,
     outDir: paths.out,
     clientEntry: resolveClientEntry(),

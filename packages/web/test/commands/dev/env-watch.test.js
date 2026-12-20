@@ -54,7 +54,7 @@ describe('dev-env-watch', () => {
     const watcher = dev.watchEnvSources(targetDir, { environment: 'development', env });
     t.after(() => watcher.close());
 
-    assert.deepStrictEqual(watcher.inputs.map((input) => input.path), [
+    assert.deepStrictEqual(watcher.inputs.map((input) => input.file), [
       path.join(companyDir, '.env'),
       path.join(companyDir, '.env.development'),
       path.join(brandRoot, '.env'),
@@ -63,7 +63,7 @@ describe('dev-env-watch', () => {
       path.join(targetDir, '.env.development'),
     ], 'company, brand and target: each layer with the overlay that wins over it, resolved through the chain');
 
-    assert.deepStrictEqual(watcher.inputs.map((input) => input.layer), [
+    assert.deepStrictEqual(watcher.inputs.map((input) => input.level), [
       'company', 'company', 'brand', 'brand', 'target', 'target',
     ]);
   });
@@ -74,7 +74,7 @@ describe('dev-env-watch', () => {
     const watcher = dev.watchEnvSources(root, { environment: 'development' });
     t.after(() => watcher.close());
 
-    assert.deepStrictEqual(watcher.inputs.map((input) => input.path), [
+    assert.deepStrictEqual(watcher.inputs.map((input) => input.file), [
       path.join(root, '.env'),
       path.join(root, '.env.development'),
     ], 'nothing above a standalone target: nothing extra to watch');

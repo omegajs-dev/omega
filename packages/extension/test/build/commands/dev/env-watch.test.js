@@ -40,7 +40,7 @@ describe('env-watch: the dev lane watches every layer of the .env chain', () => 
     const watcher = serveTask.watchEnvSources(targetDir, { environment: 'development' });
 
     try {
-      assert.deepStrictEqual(watcher.inputs.map((input) => input.path), [
+      assert.deepStrictEqual(watcher.inputs.map((input) => input.file), [
         path.join(companyRoot, ENV_FILE),
         path.join(companyRoot, '.env.development'),
         path.join(brandRoot, ENV_FILE),
@@ -48,7 +48,7 @@ describe('env-watch: the dev lane watches every layer of the .env chain', () => 
         path.join(targetDir, ENV_FILE),
         path.join(targetDir, '.env.development'),
       ]);
-      assert.deepStrictEqual(watcher.inputs.map((input) => input.layer), [
+      assert.deepStrictEqual(watcher.inputs.map((input) => input.level), [
         'company', 'company', 'brand', 'brand', 'target', 'target',
       ]);
     } finally {
@@ -61,7 +61,7 @@ describe('env-watch: the dev lane watches every layer of the .env chain', () => 
     const watcher = serveTask.watchEnvSources(root, { environment: 'development' });
 
     try {
-      assert.deepStrictEqual(watcher.inputs.map((input) => input.path), [
+      assert.deepStrictEqual(watcher.inputs.map((input) => input.file), [
         path.join(root, ENV_FILE),
         path.join(root, '.env.development'),
       ]);

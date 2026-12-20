@@ -9,7 +9,7 @@ const { describe, test, mkTmp, run: runChild, describeRun, captureConsole } = re
 const fs = require('fs');
 const path = require('path');
 
-const { findTarget, isBrandRoot, verbOf, isBoxVerbArgv, TARGET_SUBDIRS, MANAGER, run } = require('../../../src/omega-bin.js');
+const { findTarget, isBrandRoot, isBoxVerbArgv, TARGET_SUBDIRS, MANAGER, run } = require('../../../src/omega-bin.js');
 
 const FIXTURES = path.join(__dirname, '..', '..', 'fixtures', 'local');
 const BRAND = path.join(FIXTURES, 'brand');
@@ -650,15 +650,6 @@ describe('omega-bin', () => {
       assert.strictEqual(out.status, 0, `${args.join(' ') || '(bare)'} must still run: ${describeRun(out)}`);
       assert.ok(out.stdout.includes('HOST-RAN'), `${args.join(' ') || '(bare)'} reaches the host CLI`);
     }
-  });
-
-  test('verbOf: --help wins over a positional, then the positional, then a flag alias', () => {
-    assert.strictEqual(verbOf([]), null);
-    assert.strictEqual(verbOf(['deploy', '--yes']), 'deploy');
-    assert.strictEqual(verbOf(['--yes', 'deploy']), 'deploy');
-    assert.strictEqual(verbOf(['deploy', '--help']), 'help');
-    assert.strictEqual(verbOf(['-h']), 'help');
-    assert.strictEqual(verbOf(['--deploy']), '--deploy');
   });
 
   test('run(): brand root dispatches to @omega.js/manager\'s ./cli', async () => {

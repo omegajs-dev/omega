@@ -11,6 +11,7 @@
 
 const { User } = require('../helpers/account.js');
 const printAs = require('../helpers/print-as.js');
+const { stamp } = require('../libraries/stamp.js');
 
 // @omega.js/account is a private workspace package, and the vendor hook rewrites this
 // specifier in dist/ only: where src/ runs without the workspace link, fall back to the
@@ -400,10 +401,7 @@ class Usage {
       monthly: (counters.monthly || 0) + amount,
       daily: (counters.daily || 0) + amount,
       total: (counters.total || 0) + amount,
-      last: {
-        timestamp: now.toISOString(),
-        timestampUNIX: Math.floor(now.getTime() / 1000),
-      },
+      last: stamp(Math.floor(now.getTime() / 1000)),
     };
 
     // Log the counter this moved, not the whole user document

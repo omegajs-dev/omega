@@ -13,6 +13,7 @@ const { describe, test, writeTree, alive, SPAWN_TIMEOUT } = require('@omega.js/w
 const audit = require('../../dist/commands/audit.js');
 // The one reader of a Chrome's lock folder, as the built audit loads it
 const { lockFolderOf } = require('../../dist/vendor/devkit/chrome-lock.js');
+const { parseArgv } = require('../../dist/vendor/devkit/argv.js');
 const { NO_LOCK_FOLDER } = require('../../dist/vendor/devkit/test/browser.js');
 
 const LIVE = /^(1|true)$/i.test(process.env.OMEGA_AUDIT_LIVE || '');
@@ -62,17 +63,10 @@ describe('commands-audit', () => {
     assert.deepStrictEqual(audit.parseThresholds({ _: ['audit'] }), {});
   });
 
-  test('parseThresholds: dashed and camelized flags both arm their category', () => {
-    const thresholds = audit.parseThresholds({
-      _: ['audit'],
-      'min-performance': 90,
-      minPerformance: 90,
-      'min-best-practices': 80,
-      minBestPractices: 80,
-      'min-seo': '95',
-      minSeo: '95',
-    });
+  test('parseThresholds: each --min-<category> flag the parse lands arms its category', () => {
+    assert.deepStrictEqual(audit.parseThresholds(parseArgv(['audit', '--min-best-practices=80'])), { 'best-practices': 80 });
 
+    const thresholds = audit.parseThresholds(parseArgv(['audit', '--min-performance=90', '--min-best-practices', '80', '--min-seo=95']));
     assert.deepStrictEqual(thresholds, {
       performance: 90,
       'best-practices': 80,
@@ -81,8 +75,8 @@ describe('commands-audit', () => {
   });
 
   test('parseThresholds: a non-score value fails loudly, before any build runs', () => {
-    assert.throws(() => audit.parseThresholds({ _: ['audit'], 'min-performance': 'high' }), { message: /--min-performance must be a score between 0 and 100 \(got "high"\)/ });
-    assert.throws(() => audit.parseThresholds({ _: ['audit'], 'min-seo': 101 }), { message: /--min-seo must be a score between 0 and 100/ });
+    assert.throws(() => audit.parseThresholds({ _: ['audit'], minPerformance: 'high' }), { message: /--min-performance must be a score between 0 and 100 \(got "high"\)/ });
+    assert.throws(() => audit.parseThresholds({ _: ['audit'], minSeo: 101 }), { message: /--min-seo must be a score between 0 and 100/ });
   });
 
   // ─── The LCP bar: --max-lcp arms the 1s interactive gate ────────────────────
@@ -90,15 +84,14 @@ describe('commands-audit', () => {
     assert.strictEqual(audit.parseMaxLcp({ _: ['audit'] }), null);
   });
 
-  test('parseMaxLcp: dashed and camelized flags both arm the gate', () => {
-    assert.strictEqual(audit.parseMaxLcp({ _: ['audit'], 'max-lcp': 1000 }), 1000);
-    assert.strictEqual(audit.parseMaxLcp({ _: ['audit'], maxLcp: '1000' }), 1000);
-    assert.strictEqual(audit.parseMaxLcp({ _: ['audit'], 'max-lcp': 1000, maxLcp: 1000 }), 1000);
+  test('parseMaxLcp: --max-lcp as the parse lands it arms the gate, its value after = or a space', () => {
+    assert.strictEqual(audit.parseMaxLcp(parseArgv(['audit', '--max-lcp=1000'])), 1000);
+    assert.strictEqual(audit.parseMaxLcp(parseArgv(['audit', '--max-lcp', '1500'])), 1500);
   });
 
   test('parseMaxLcp: a non-duration value fails loudly, before any build runs', () => {
-    assert.throws(() => audit.parseMaxLcp({ _: ['audit'], 'max-lcp': 'fast' }), { message: /--max-lcp must be a duration in milliseconds above 0 \(got "fast"\)/ });
-    assert.throws(() => audit.parseMaxLcp({ _: ['audit'], 'max-lcp': 0 }), { message: /--max-lcp must be a duration in milliseconds above 0/ });
+    assert.throws(() => audit.parseMaxLcp({ _: ['audit'], maxLcp: 'fast' }), { message: /--max-lcp must be a duration in milliseconds above 0 \(got "fast"\)/ });
+    assert.throws(() => audit.parseMaxLcp({ _: ['audit'], maxLcp: 0 }), { message: /--max-lcp must be a duration in milliseconds above 0/ });
   });
 
   // ─── Pages: the home page always, plus the args ─────────────────────────────

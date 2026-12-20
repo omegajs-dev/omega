@@ -49,8 +49,6 @@ export default async ({ ctx, omega, user, data }) => {
 
   // Create the request document
   const requestId = uuidv4();
-  const now = ctx.meta.startTime.timestamp;
-  const nowUNIX = ctx.meta.startTime.timestampUNIX;
 
   const docData = {
     status: 'pending',
@@ -59,10 +57,7 @@ export default async ({ ctx, omega, user, data }) => {
     owner: uid,
     metadata: {
       ...ctx.metadata({ tag: 'user/data-request' }),
-      created: {
-        timestamp: now,
-        timestampUNIX: nowUNIX,
-      },
+      created: ctx.meta.startTime,
       completed: {
         timestamp: null,
         timestampUNIX: 0,

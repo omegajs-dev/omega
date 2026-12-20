@@ -28,9 +28,7 @@ describe('migrations', () => {
   test('migrations: registered after account, before bookmark, with every collection handler', () => {
     assert.strictEqual(SERVICE_ORDER[SERVICE_ORDER.indexOf('account') + 1], 'migrations');
     assert.strictEqual(SERVICE_ORDER[SERVICE_ORDER.indexOf('migrations') + 1], 'bookmark');
-    assert.deepStrictEqual(OPERATIONS.migrations.map((o) => o.name), ['targets-rename', 'platform-names', 'notifications', 'users', 'orders', 'payments-intents', 'payment-provider', 'state-retirement']);
-    // the three LOCAL migrations: the brand's own files, not Firestore
-    assert.deepStrictEqual(OPERATIONS.migrations.filter((o) => o.local).map((o) => o.name), ['targets-rename', 'platform-names', 'state-retirement']);
+    assert.deepStrictEqual(OPERATIONS.migrations.map((o) => o.name), ['notifications', 'users', 'orders', 'payments-intents', 'payment-provider']);
   });
 
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
@@ -57,7 +55,7 @@ describe('migrations', () => {
   test('migrations: unknown --migration name skips with the available list', async () => {
     const result = await runService(brandConfig(), { options: { migration: 'nope' } });
     assert.strictEqual(result.status, 'skipped');
-    assert.match(result.reason, /migration "nope" not found/);
+    assert.strictEqual(result.reason, 'migration "nope" not found');
   });
 
   test('migrations: missing service account skips with firebase-service guidance', async () => {
@@ -140,14 +138,9 @@ describe('migrations', () => {
       ]);
       assert.deepStrictEqual(project.writes(), []);
       assert.deepStrictEqual(Object.keys(result.output), [
-        // The folder shape comes first: nothing to rename under the fixture root,
-        // and no retired platform key in its config either
-        'targetsRename', 'platformNames',
         'notifications', 'users', 'payments-orders', 'payments-intents',
         'payment-provider:users', 'payment-provider:payments-orders', 'payment-provider:payments-intents',
         'payment-provider:payments-webhooks', 'payment-provider:payments-disputes',
-        // The one local migration: no .omega/state.json under the fixture root
-        'stateRetirement',
       ]);
     });
 

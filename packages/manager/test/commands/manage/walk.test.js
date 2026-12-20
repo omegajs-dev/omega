@@ -25,6 +25,7 @@ const { installedMachine } = require('../../lib/fake-claude.js');
 const { liveSite } = require('../../lib/live-site.js');
 const { toolProbe } = require('../../lib/tool-probe.js');
 const { CREDENTIAL_NAMES } = require('../../lib/credential-names.js');
+const { snapshot: snapshotTree } = require('../../lib/tree-snapshot.js');
 
 // Fixture brands must never reach a real Cloudflare/Namecheap/Google account
 // via shell-exported credentials: those services must skip in every e2e run
@@ -204,28 +205,18 @@ describe('manage', () => {
     assert.strictEqual(brand.config.brand.contact.email, 'support@fixture-brand.test');
   });
 
-  test('discoverTargets: a brand still on apps/ fails LOUD with the migration pointer, never a zero-target walk', () => {
+  test('a brand whose targets sit under apps/ discovers none, and the walk stops at the structure check', async () => {
     const root = stageLegacyBrand();
+    const before = snapshotTree(path.join(root, 'apps'));
 
-    assert.throws(() => discoverTargets(root), { message: /still carries apps\/ instead of targets\/: run / });
-    assert.throws(() => loadBrand(root), { message: /--migration=targets-rename --execute/ });
-  });
+    assert.deepStrictEqual(discoverTargets(root), []);
 
-  test('runManage: --migration=targets-rename runs the rename ALONE — the one brand discovery refuses to walk', async () => {
-    const root = stageLegacyBrand();
+    const report = await runManage(root, { execFn: toolProbe() });
 
-    const audit = await runManage(root, { migration: 'targets-rename' });
-    assert.strictEqual(audit.hasErrors, false);
-    assert.strictEqual(audit.results.migrations.output.targetsRename.audit, true);
-    assert.ok(fs.existsSync(path.join(root, 'apps', 'web')), 'the default run moved nothing');
-
-    const report = await runManage(root, { migration: 'targets-rename', execute: true });
-    assert.strictEqual(report.hasErrors, false);
-    assert.ok(!fs.existsSync(path.join(root, 'apps')), 'apps/ is gone');
-    assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).workspaces, ['targets/*']);
-
-    // …and the brand the migration fixed now loads like any other
-    assert.deepStrictEqual(loadBrand(root).targets.map((entry) => entry.name), ['web']);
+    assert.strictEqual(report.results.workspace.status, 'error');
+    assert.match(report.results.workspace.error, /workspaces must include "targets\/\*"/);
+    assert.match(report.results.workspace.error, /declared target "web" has no dir, create targets\/web\//);
+    assert.deepStrictEqual(snapshotTree(path.join(root, 'apps')), before, 'nothing under apps/ moves');
   });
 
   // A key living only in an overlay must be visible to the walk, or the mint lane
@@ -245,21 +236,54 @@ describe('manage', () => {
     assert.strictEqual(env.FIXTURE_OVERLAY_KEY, 'from-the-production-overlay', 'the manage lane pins production: a development shell never swaps the overlay');
   });
 
-  test('runManage: a key the workspace service mints is in env for the later update service and in the brand .env, never in process.env', async (t) => {
-    const root = stageBrand();
+  test("runManage: a target's build folds its own cascade: the walk's load never bakes the company's secret or another target's key", async () => {
+    const GA = 'GOOGLE_ANALYTICS_SECRET';
+    const root = stageBrand({ config: BRAND_CONFIG.replace('targets:', "company: { id: 'fold-co' },\n  targets:") });
     const web = path.join(root, 'targets', 'web');
-    // The update service runs this build on the walk's env
-    fs.appendFileSync(path.join(web, 'build.js'), "fs.writeFileSync(path.join(__dirname, 'dist', 'key.txt'), process.env.OMEGA_WEBHOOK_KEY || '');\n");
+    const parentRoot = mkTmp('omega-manager-walk-company-');
+    fs.mkdirSync(path.join(parentRoot, 'config'));
+    fs.writeFileSync(path.join(parentRoot, 'config', 'omega.json5'), "{ brand: { id: 'fold-co' }, company: { id: 'self' } }");
+    fs.mkdirSync(path.join(parentRoot, 'company'));
+    fs.writeFileSync(path.join(parentRoot, 'company', '.env'), `${GA}="company-made-up"\n`);
+    fs.writeFileSync(path.join(root, '.env'), `${GA}_WEB="brand-made-up"\nCHROME_CLIENT_ID="chrome-made-up"\n`);
+
+    // The target's `omega` on its npm-script PATH, folding as the web CLI does on boot
+    const pkg = JSON.parse(WEBSITE_PKG);
+    fs.writeFileSync(path.join(web, 'package.json'), JSON.stringify({ ...pkg, scripts: { build: 'omega build' } }));
+    const bin = path.join(web, 'node_modules', '.bin', 'omega');
+    fs.mkdirSync(path.dirname(bin), { recursive: true });
+    fs.writeFileSync(bin, `#!/usr/bin/env node
+require(${JSON.stringify(require.resolve('@omega.js/config'))}).loadEnv(process.cwd(), { target: 'web' });
+require('node:fs').writeFileSync('held.json', JSON.stringify([process.env.${GA} || null, process.env.CHROME_CLIENT_ID || null]));
+`, { mode: 0o755 });
+
+    const env = ownEnv({ OMEGA_HOME: mkTmp('omega-manager-walk-home-'), [GA]: undefined, [`${GA}_WEB`]: undefined, CHROME_CLIENT_ID: undefined });
+    recordBrand({ id: 'fold-co', root: parentRoot, name: 'Fold Co', url: 'https://fold-co.test' }, { env });
+
+    const report = await runManage(root, { service: 'update', env, execFn: toolProbe() });
+
+    assert.strictEqual(report.hasErrors, false);
+    assert.strictEqual(env.CHROME_CLIENT_ID, 'chrome-made-up', "the walk's load landed in its own env");
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(web, 'held.json'), 'utf8')), ['brand-made-up', null]);
+  });
+
+  test('runManage: a key the workspace service mints is in env for the later update service and in the brand .env, never in process.env', async (t) => {
+    const root = stageBrand({ config: BRAND_CONFIG.replace("web: { type: 'web' },", "web: { type: 'web' }, backend: { type: 'backend' },") });
+    const backend = path.join(root, 'targets', 'backend');
+    // The update service runs this build: it reads the key the walk wrote to the brand .env
+    fs.mkdirSync(backend);
+    fs.writeFileSync(path.join(backend, 'package.json'), JSON.stringify({ name: 'fixture-backend', private: true, scripts: { build: 'node build.js' } }));
+    fs.writeFileSync(path.join(backend, 'build.js'), `${WEBSITE_BUILD}fs.writeFileSync(path.join(__dirname, 'dist', 'key.txt'), process.env.OMEGA_WEBHOOK_KEY || '');\n`);
     const env = ownEnv(Object.keys(generatedEnvKeys()));
     const before = { ...process.env };
 
-    const report = await runManage(root, { fetch: await liveSite(t, LIVE), env });
+    const report = await runManage(root, { fetch: await liveSite(t, LIVE), env, execFn: toolProbe(), continueOnError: true });
 
-    assert.strictEqual(report.hasErrors, false);
+    assert.strictEqual(report.results.update.status, 'success');
     const written = parseEnv(fs.readFileSync(path.join(root, '.env'), 'utf8')).OMEGA_WEBHOOK_KEY;
     assert.ok(written, 'the brand .env holds the minted key');
     assert.ok(env.OMEGA_WEBHOOK_KEY === written, 'the env handed in holds it');
-    assert.ok(fs.readFileSync(path.join(web, 'dist', 'key.txt'), 'utf8') === written, 'the later service read it');
+    assert.ok(fs.readFileSync(path.join(backend, 'dist', 'key.txt'), 'utf8') === written, 'the later service read it');
     assert.ok(!('OMEGA_WEBHOOK_KEY' in process.env), 'process.env has no such name');
     assert.deepStrictEqual(changedEnvNames(before), []);
   });
@@ -572,6 +596,84 @@ describe('manage', () => {
     assert.deepStrictEqual(Object.keys(report.results), ['workspace']);
 
     await assert.rejects((() => runManage(root, { service: 'nope' }))(), { message: /Unknown service/ });
+  });
+
+  // ─── The migration lane ───────────────────────────────────────────────
+
+  /** A brand with no backend, a .env and a state file holding a retired section beside its deploy record. */
+  function stageMigrationBrand() {
+    const root = stageBrand();
+    fs.writeFileSync(path.join(root, '.env'), 'FIXTURE_KEY="kept"\n');
+    fs.mkdirSync(path.join(root, '.omega'));
+    fs.writeFileSync(path.join(root, '.omega', 'state.json'), JSON.stringify({ edge: { zoneId: 'zone-abc' }, deploy: { web: { version: '1.0.0' } } }, null, 2));
+    return root;
+  }
+
+  /** The brand files a walk could write, as their text. */
+  const brandFiles = (root) => Object.fromEntries(['config/omega.json5', '.env', '.omega/state.json'].map((rel) => [rel, fs.readFileSync(path.join(root, rel), 'utf8')]));
+
+  test('runManage: --migration=<name> walks the migrations service alone, and its audit writes nothing', async () => {
+    const root = stageMigrationBrand();
+    const before = brandFiles(root);
+
+    const report = await runManage(root, { migration: 'users' });
+
+    assert.deepStrictEqual(Object.keys(report.results), ['migrations']);
+    assert.strictEqual(report.results.migrations.status, 'skipped');
+    assert.strictEqual(report.results.migrations.reason, 'no backend target');
+    assert.strictEqual(report.hasErrors, false);
+    assert.deepStrictEqual(brandFiles(root), before);
+
+    const runsDir = path.join(root, '.omega', 'runs');
+    const run = JSON.parse(fs.readFileSync(path.join(runsDir, fs.readdirSync(runsDir)[0]), 'utf8'));
+    assert.deepStrictEqual(run.services.map((s) => s.service), ['migrations']);
+  });
+
+  test('runManage: bare --migration walks the migrations service alone, and leaves the state file as it was', async () => {
+    const root = stageMigrationBrand();
+    const before = brandFiles(root);
+
+    const report = await runManage(root, { migration: true });
+
+    assert.deepStrictEqual(Object.keys(report.results), ['migrations']);
+    assert.deepStrictEqual(brandFiles(root), before);
+  });
+
+  test('runManage: --execute widens no walk: --migration still runs the migrations service alone', async () => {
+    const report = await runManage(stageMigrationBrand(), { migration: 'users', execute: true });
+
+    assert.deepStrictEqual(Object.keys(report.results), ['migrations']);
+  });
+
+  test('runManage: --service=migrations with --migration is the same ask', async () => {
+    const report = await runManage(stageMigrationBrand(), { migration: 'users', service: 'migrations' });
+
+    assert.deepStrictEqual(Object.keys(report.results), ['migrations']);
+    assert.strictEqual(report.results.migrations.reason, 'no backend target');
+  });
+
+  test('runManage: --migration with another --service is refused before any service runs', async () => {
+    const root = stageMigrationBrand();
+
+    await assert.rejects(runManage(root, { migration: 'users', service: 'edge' }), { message: '--migration runs the migrations service alone; drop --service=edge' });
+    assert.ok(!fs.existsSync(path.join(root, '.omega', 'runs')), 'no run record: no service ran');
+  });
+
+  test('runManage: a refused option pair or lane is refused before any brand is looked for', async () => {
+    const empty = mkTmp('manage-no-brand-');
+
+    await assert.rejects(runManage(empty, { migration: 'users', service: 'edge' }), { message: '--migration runs the migrations service alone; drop --service=edge' });
+    await assert.rejects(runManage(empty, { lane: 'full' }), { message: 'Unknown lane "full" (lanes: boot)' });
+  });
+
+  test('runManage: --strict with --migration judges the migrations service alone, so edge\'s missing token fails nothing', async (t) => {
+    const lines = captureConsole(t);
+    const report = await runManage(stageMigrationBrand(), { migration: 'users', strict: true });
+    const log = lines.join('\n');
+
+    assert.doesNotMatch(log, /⚑ Preflight/, 'the walkthrough never names a service this run does not walk');
+    assert.doesNotMatch(log, /edge: missing CLOUDFLARE_TOKEN/);
+    assert.strictEqual(report.hasErrors, false);
   });
 
   test('runManage: dry-run reports what update would do without building', async () => {

@@ -225,6 +225,7 @@ subscription: {
 - Each date pair a provider transform builds from a provider's UNIX second, and the epoch an empty date carries (`1970-01-01T00:00:00.000Z`, `0`), is `stamp(unix)` of `libraries/stamp.js`, the one builder whose two halves always name the same whole second.
 - `payment.frequency` is the provider's billing unit read back through `@omega.js/config`'s `cadenceFor(unit)` (`month` to `monthly`): Stripe's price `recurring.interval`, Chargebee's legacy `billing_period_unit` (an Items-model subscription names its cadence in its `item_price_id`), and PayPal's plan unit after `intervalFromPaypal`.
   - A unit the table lacks throws, naming the subscription the way PayPal names its plan (`Stripe subscription "<id>": Unknown billing unit "<unit>"`, `Chargebee subscription "<id>": Unknown billing unit "<unit>"`, `PayPal plan "<id>": Unknown billing unit "<unit>"`), so the webhook fails rather than booking a subscription with no cadence.
+    - Each library names its record through `libraries/payment/naming-resource.js`: `namingResource({ provider, resourceType, resourceId }, read)` returns what `read()` returns, and on its throw leads the message with the provider's registry `name`, the resource and its id, keeping the config error as `cause`. No library types a provider's display name into this refusal.
   - A subscription that carries no unit at all stays `frequency: null`.
 
 `trial.claimed` says only that a trial **happened** — a converted trial and a lapsed one carry identical dates — so `trial.outcome` is the one stored conversion signal. It is additive: the provider libraries never produce it (the unified transform's `trial` carries `claimed` + `expires` only, and the user-doc write is a merge), and it is mirrored in the `@omega.js/account` user schema. Whichever path sees the trial end stamps it: the webhook pipeline writes `converted` on the charge it books as the conversion ([Subscription Transitions](#subscription-transitions)), and the trial-lapse sweep stamps whatever the provider confirms when no webhook ever comes ([Payment Cron Jobs](#payment-cron-jobs)).
@@ -775,7 +776,8 @@ payment: {
 ```
 
 Key rules:
-- `features` on a product is a MAP of `<catalog id>: value` — the number is the monthly limit (`-1` unlimited), and the name, icon, definition and pacing live once in the top-level `features` catalog. The retired `limits`, the per-product `features` ARRAY and the product-wide `rateLimit` are validation errors naming their replacement ([docs/shared/config.md](../shared/config.md#the-features-catalog-features-and-a-products-values--647))
+- `features` on a product is a MAP of `<catalog id>: value` — the number is the monthly limit (`-1` unlimited), and the name, icon, definition and pacing live once in the top-level `features` catalog.
+  - The retired `limits`, the per-product `features` ARRAY and the product-wide `rateLimit` are named by the brand-root `npx omega migrate`, and `--execute` moves `limits` and the ARRAY into the catalog and each product's map ([docs/shared/config.md](../shared/config.md#the-features-catalog-features-and-a-products-values--647))
 - `prices` contains **flat numbers only** — no provider-specific IDs
 - `type` is **`subscription` or `one-time` on every product**, the free tier included
   - A product with none, or another value, fails the config load naming it ([docs/shared/config.md](../shared/config.md#validation))

@@ -15,6 +15,16 @@ const { VERBS } = require('./verbs.js');
 const SCRIPT_KEYS = { dev: 'start' };
 
 /**
+ * The package.json script a verb runs in a target.
+ *
+ * @param {string} verb - The verb's row name ('dev', 'deploy', ...).
+ * @returns {string} The script's name.
+ */
+function scriptName(verb) {
+  return SCRIPT_KEYS[verb] || verb;
+}
+
+/**
  * The verb scripts a framework owns.
  *
  * @param {string} framework - The framework package name ('@omega.js/web', ...).
@@ -23,7 +33,7 @@ const SCRIPT_KEYS = { dev: 'start' };
 function verbScripts(framework) {
   return Object.fromEntries(VERBS
     .filter((row) => row.owners.includes(framework) && (row.fanout === 'each' || row.name in SCRIPT_KEYS))
-    .map((row) => [SCRIPT_KEYS[row.name] || row.name, `omega ${row.name}`]));
+    .map((row) => [scriptName(row.name), `omega ${row.name}`]));
 }
 
 /**
@@ -37,4 +47,4 @@ function projectScripts(manifest) {
   return { ...verbScripts(manifest.name), ...(manifest.projectScripts || {}) };
 }
 
-module.exports = { verbScripts, projectScripts };
+module.exports = { scriptName, verbScripts, projectScripts };

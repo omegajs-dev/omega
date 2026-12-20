@@ -16,9 +16,8 @@ const assert = require('node:assert/strict');
 const { describe, test, after, mkTmp } = require('@omega.js/web/test');
 const sass = require('sass');
 
-const { collectLayered, resolveThemeLayers } = require('../../dist/layers.js');
+const { activeThemeOf, collectLayered, layerRoots, resolveThemeLayers } = require('../../dist/layers.js');
 const { consumerPaths } = require('../../dist/consumer.js');
-const { resolveAssetThemeLayers } = require('../../dist/commands/dev.js');
 const { buildAssets, firstPaintFontFaces, layeredFileImporter, sectionsImporter } = require('../../dist/assets.js');
 const { checkThemeVocabulary } = require('../../dist/theme-vocabulary.js');
 const { buildWith: sharedBuildWith, miniData, MINI } = require('../lib/build.js');
@@ -99,7 +98,7 @@ describe('themes', () => {
 
     // classy is a skin like the others: it rides over base too
     assert.deepStrictEqual(resolveThemeLayers({ activeTheme: 'classy', consumerDir: MINI, themesDir }), [path.join(themesDir, 'classy'), path.join(themesDir, 'base')]);
-    assert.deepStrictEqual(resolveThemeLayers({ themesDir }), [path.join(themesDir, 'classy'), path.join(themesDir, 'base')]);
+    assert.deepStrictEqual(resolveThemeLayers({ activeTheme: activeThemeOf({}), themesDir }), [path.join(themesDir, 'classy'), path.join(themesDir, 'base')]);
   });
 
   test('the dev asset lane resolves the consumer-local theme the engine renders', () => {
@@ -112,7 +111,9 @@ describe('themes', () => {
     fs.mkdirSync(path.join(themeDir, 'css'), { recursive: true });
     fs.writeFileSync(path.join(themeDir, 'css', 'main.scss'), '.toy { color: red; }');
 
-    const layers = resolveAssetThemeLayers(consumerPaths(root), 'toy-theme');
+    const layers = layerRoots('assets', { consumerDir: consumerPaths(root).src, siteData: { theme: { id: 'toy-theme' } } })
+      .filter((entry) => entry.layer.startsWith('theme:'))
+      .map((entry) => entry.dir);
 
     assert.deepStrictEqual(layers, [themeDir, BASE_THEME]);
     // The consequence: the theme's stylesheet is what the css lane compiles.

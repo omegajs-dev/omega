@@ -8,6 +8,7 @@ const crypto = require('node:crypto');
 const { mapLimited } = require('@omega.js/devkit/map-limited');
 const { assertEmulator } = require('./emulator-admin.js');
 const { GOOGLE_ACCOUNTS, getAccountDefinitions } = require('./account-table.js');
+const { errorWithCode } = require('../omega/helpers/error-with-code.js');
 
 // Deterministic password for EVERY seeded persona: boot the emulators, open an
 // emulator-connected dev site, and sign in as any persona with email + this
@@ -110,9 +111,7 @@ async function createAccount(admin, account, limit = TRIGGER_LIMIT_MS) {
   // A persona that never completed means the trigger is not running: reporting it
   // created would hide a dead backend behind a green seed.
   if (left === 0) {
-    const error = new Error(`auth:on-create never completed for ${account.email} within ${Math.round(limit / 1000)}s: the functions emulator loaded no functions, or the trigger failed (see dist/emulator.log)`);
-    error.code = ON_CREATE_NEVER_COMPLETED;
-    throw error;
+    throw errorWithCode(`auth:on-create never completed for ${account.email} within ${Math.round(limit / 1000)}s: the functions emulator loaded no functions, or the trigger failed (see dist/emulator.log)`, ON_CREATE_NEVER_COMPLETED);
   }
 
   // Merge test-specific properties (roles, subscription, etc.)

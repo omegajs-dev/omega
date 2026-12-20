@@ -32,7 +32,7 @@ The package RUNS from `dist/`: its prepare copies `src/` there and vendors the d
 | [src/cli.js](../../packages/mcp-router/src/cli.js) | `omega-mcp` — list/enable/disable/add/remove/refresh, all writing the overlay |
 | [src/lib/oneshot.js](../../packages/mcp-router/src/lib/oneshot.js) | The connect timeout every spawn runs under, and the one-shot spawn-connect-list-close both refresh surfaces share, plus the user's `MCP_ROUTER_SPAWN_TIMEOUT_MS` setting for it |
 | [src/lib/kill-tree.js](../../packages/mcp-router/src/lib/kill-tree.js) | `captureTree(pid)` (the child and every descendant with its command line, deepest first and the root last, from devkit's one process-table read) and `sameProcess(captured, rows)`, the check a captured pid passes before it is forced |
-| [src/lib/registry.js](../../packages/mcp-router/src/lib/registry.js) | The layered registry: bundled + overlay, the shallow merge, the overlay-only write path |
+| [src/lib/registry.js](../../packages/mcp-router/src/lib/registry.js) | The layered registry: bundled + overlay, merged by the one config merge, the overlay-only write path |
 | [src/lib/env.js](../../packages/mcp-router/src/lib/env.js) | `.env` loading, `${NAME}` / `${NAME:-default}` interpolation including the reserved `${MCP_ROUTER_ROOT}`, and the bare `node`/`npm`/`npx` bin resolution every spawn shape goes through |
 | [src/lib/paths.js](../../packages/mcp-router/src/lib/paths.js) | Where the layers are, plus the two `MCP_ROUTER_*` settings that move them |
 | [src/launch-cft.js](../../packages/mcp-router/src/launch-cft.js) | Finds the newest Chrome for Testing in puppeteer's cache (platform-aware) and execs the MCP server against it |
@@ -85,9 +85,10 @@ Each ships with its tool schemas cached, so a fresh install lists tools without 
 
 ## Config layering
 
-Bundled defaults inside the package, then the user's overlay at `~/.omega/mcp-router/servers/<name>/config.json`. The merge is **shallow, field-level, overlay-wins**:
+Bundled defaults inside the package, then the user's overlay at `~/.omega/mcp-router/servers/<name>/config.json`. The merge is the one config merge, **overlay-wins** ([docs/shared/config.md](../shared/config.md#merge-rules), [#1405](https://github.com/omegajs-dev/omega/issues/1405)): objects merge key by key, and every other value replaces.
 
 - `{"enabled": false}` alone turns a bundled default off and keeps everything else.
+- An object both layers carry (an `env` block) merges key by key; for today's flat bundled entries this reads exactly as a field-level merge.
 - A partial entry re-points one field (`args`, `command`, `default`, `tools`).
 - A full entry under a new name adds a private upstream.
 

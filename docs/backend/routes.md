@@ -11,7 +11,8 @@ A route is an **ES module whose one default export is an async function receivin
 - Every handler file (routes, schemas, events, cron jobs, auth hooks, payment transitions) loads through ONE loader, `loadHandler(filePath)` (`src/omega/libraries/load-handler.js`), which reads the default export.
 - A file still in the CommonJS form (`module.exports = ...`) is refused by name: `<file> must be an ES module with one default export (export default async (...) => {})`. There is no second read.
 - The consumer `mcp.js` is read by the same devkit check with the array kind (`src/mcp/utils.js`); its refusal: [mcp.md](mcp.md#consumer-mcp-tools).
-- Inside a handler, packages and helpers come in with `import`, a lazy load inside a function is `await import()`, and the file's own folder is `import.meta.dirname`. A helper module beside it may stay CommonJS; the handler imports it.
+- Inside a handler, packages and helpers come in with `import`, and the file's own folder is `import.meta.dirname`. A helper module beside it may stay CommonJS; the handler imports it.
+- Where a load sits (top of file, or a lazy `await import()` in a brand handler) is the load rule of [index.md § The handler contracts](index.md#the-handler-contracts).
 - No top-level `await`: the file is loaded by `require()`, which refuses an async module. An `await` goes inside the default export.
 
 ```javascript

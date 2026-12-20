@@ -41,8 +41,8 @@ const FRESHNESS = `Checking if ${package.name} is up to date`;
  * URL, so the signing check asks no keychain.
  * @param {object} [answers] - What that `gh` answers, as `recordTools` takes it
  * @param {object} [vars] - More vars of that laptop's env
- * @returns {{projectDir: string, precheck: function(object=): Promise<object>, ran: function(): string[], lines: string[]}}
- *   `precheck(options)`, the precheck run in the target, `ran`, each `gh` call so far, and `lines`, all it logged
+ * @returns {{projectDir: string, precheck: function(object=): Promise<object>, ran: function(): string[], lines: string[], env: object}}
+ *   `precheck(options)`, the precheck run in the target on `env`, `ran`, each `gh` call so far, and `lines`, all it logged
  */
 function deployable(answers = {}, vars = {}) {
   const { env: { PATH }, ran } = recordTools({ gh: answers });
@@ -79,6 +79,7 @@ function deployable(answers = {}, vars = {}) {
     precheck: (options = {}) => inProject(projectDir, ({ deployPrecheck }) => deployPrecheck({ projectDir, options, logger, env }), 'commands/lib/deploy-precheck.js', { env }),
     ran,
     lines,
+    env,
   };
 }
 
@@ -177,6 +178,15 @@ describe('ensure-target: the local half every verb runs', () => {
       'gh secret set MY_KEY',
       'gh secret set MY_OTHER_KEY',
     ]);
+  });
+
+  // The CLI loaded the deploy's cascade at boot; the build module's own `development` picks no second overlay.
+  test("deploy precheck: no development overlay key reaches the deploy's env", { skip: NO_RECORDED_TOOLS }, async () => {
+    const { projectDir, precheck, env } = deployable({}, { OMEGA_ENVIRONMENT: 'development' });
+    jetpack.write(path.join(projectDir, '..', '..', `${ENV_FILE}.development`), 'DEV_ONLY_KEY="made-up"\n');
+
+    await precheck();
+    assert.strictEqual('DEV_ONLY_KEY' in env, false);
   });
 
   test('deploy precheck: a failed framework check and a refused releases repo only warn', { skip: NO_RECORDED_TOOLS }, async () => {

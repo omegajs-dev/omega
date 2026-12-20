@@ -18,21 +18,14 @@ let normalizeEmail;
 let normalizeExternalId;
 let metaPhone;
 let tiktokPhone;
+let campaignParams;
 try {
   ({ normalizeEmail, normalizeExternalId, metaPhone, tiktokPhone } = require('@omega.js/analytics/identity'));
+  ({ campaignParams } = require('@omega.js/analytics/attribution'));
 } catch (e) {
   ({ normalizeEmail, normalizeExternalId, metaPhone, tiktokPhone } = require('../../../../dist/vendor/analytics/identity.js'));
+  ({ campaignParams } = require('../../../../dist/vendor/analytics/attribution.js'));
 }
-
-// The campaign params GA4's Measurement Protocol reads, and the utm key each one
-// is captured under by the landing-page capture (`web core/js/core/query-strings.js`).
-const CAMPAIGN_PARAMS = {
-  source: 'utm_source',
-  medium: 'utm_medium',
-  campaign: 'utm_campaign',
-  term: 'utm_term',
-  content: 'utm_content',
-};
 
 /**
  * SHA256 hex, the hashing every platform's match spec asks for.
@@ -350,15 +343,10 @@ function buildAttributionContext(attribution) {
   const touch = resolveTouch(attribution);
   const cookies = attribution?.cookies || {};
   const clickIds = touch.clickIds || {};
-  const tags = touch.tags || {};
 
   const context = {
     // GA4's campaign vocabulary (the adapter lifts these into the event params)
-    ...Object.fromEntries(
-      Object.entries(CAMPAIGN_PARAMS)
-        .map(([param, utmKey]) => [param, tags[utmKey]])
-        .filter(([, value]) => !!value)
-    ),
+    ...campaignParams(touch.tags || {}),
 
     // Meta's match keys: the real cookie wins, and a click id constructs one.
     fbc: cookies.fbc || constructFbc(touch),

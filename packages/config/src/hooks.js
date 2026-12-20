@@ -2,52 +2,39 @@
  * Company/brand hooks: owner-supplied code the frameworks call at named hook
  * points, so company-specific logic (a password formula) lives in the OWNER'S
  * tree. One versioned file per point, its path mirroring the call site:
- * `config/hooks/account/password.js`. The brand root's file wins, else the
- * company tree's, the one inheritance rule. A hook is an ES module whose one
+ * `config/hooks/account/password.js`. The strongest level holding it wins,
+ * the brand's over the company's (levels.js). A hook is an ES module whose one
  * default export IS the hook function, read by devkit's `defaultExport`; each
  * call site documents its hook's signature. The why: docs/shared/config.md.
  */
 
-const fs = require('node:fs');
 const path = require('node:path');
 
 const { defaultExport } = require('@omega.js/devkit/run-consumer-hook');
 
-const { resolveCompany } = require('./company.js');
+const { levelFile } = require('./levels.js');
 
 // Hook points are code-owned kebab-case path constants ('account/password') —
 // enforce the shape so a typo'd or traversal-shaped path fails loudly.
 const HOOK_PATH_PATTERN = /^[a-z0-9-]+(\/[a-z0-9-]+)*$/;
 
 /**
- * The candidate file for one hook point under one root.
- */
-function hookFile(root, hookPath) {
-  return `${path.join(root, 'config', 'hooks', ...hookPath.split('/'))}.js`;
-}
-
-/**
- * Resolve a hook point to the file that defines it: the brand root's own
- * `config/hooks/<hookPath>.js`, else the company tree's.
+ * Resolve a hook point to the file that defines it: `config/hooks/<hookPath>.js`
+ * at the strongest level holding it, the brand's over the company's.
  *
  * @param {string} startRoot - Brand (or standalone-project) root
  * @param {string} hookPath - Call-site-mirroring hook point, e.g. 'account/password'
  * @param {object} [options]
  * @param {object} [options.env] - The env object that names the machine home (default `process.env`)
- * @returns {string|null} Absolute hook file path, or null when neither root defines it
+ * @returns {string|null} Absolute hook file path, or null when no level defines it
  */
 function resolveHook(startRoot, hookPath, { env = process.env } = {}) {
   if (!HOOK_PATH_PATTERN.test(hookPath)) {
-    throw new Error(`Invalid hook path ${JSON.stringify(hookPath)} — kebab-case segments joined by '/', e.g. 'account/password'`);
+    throw new Error(`Invalid hook path ${JSON.stringify(hookPath)}: kebab-case segments joined by '/', e.g. 'account/password'`);
   }
 
-  const brandRoot = path.resolve(startRoot);
-  const own = hookFile(brandRoot, hookPath);
-  if (fs.existsSync(own)) return own;
-
-  // One relative path, one rule: whatever the child lacks resolves from the
-  // company tree at the same place.
-  return resolveCompany(brandRoot, undefined, { env }).file(path.relative(brandRoot, own));
+  const found = levelFile(`${path.join('config', 'hooks', ...hookPath.split('/'))}.js`, { brandRoot: path.resolve(startRoot), env });
+  return found ? found.path : null;
 }
 
 /**

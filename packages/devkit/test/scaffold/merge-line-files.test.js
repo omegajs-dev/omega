@@ -5,15 +5,18 @@ const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
 const { mergeLineBasedFiles, normalizeEnvLine, hasSectionMarkers, getCustomSection, sectionMarkers, DEFAULT_MARKER, CUSTOM_MARKER } = require('../../src/merge-line-files');
 
-// ─── test/README.md: the texts the frameworks shipped before the markers ─────
+// ─── test/README.md: today's framework templates ─────────────────────────────
 
 const jetpack = require('fs-jetpack');
 const path = require('path');
 
 const REPO = path.join(__dirname, '..', '..', '..', '..');
-const shippedReadme = (name) => jetpack.read(path.join(__dirname, '..', 'fixtures', 'shipped-readme', `${name}.md`));
 const readmeTemplate = (framework) => jetpack.read(path.join(REPO, 'packages', framework, 'src', 'defaults', 'test', 'README.md'));
 const README_CUSTOM = sectionMarkers('README.md').customMarker;
+const README_MARKERS = Object.values(sectionMarkers('README.md'));
+
+// Today's template as an unmarked file holds it: the framework text with no marker line.
+const unmarkedReadme = (framework) => readmeTemplate(framework).split('\n').filter((line) => !README_MARKERS.includes(line.trim())).join('\n');
 
 // The Default part of a merged README (through the Custom marker line), and what follows it.
 function splitReadme(content) {
@@ -23,8 +26,8 @@ function splitReadme(content) {
 
 // ─── test/README.md: the first converge reads blocks, not lines ─────────────
 
-// The extension's old shipped text with the brand's own section after it, converged against today's template.
-const convergeExtension = (brand) => splitReadme(mergeLineBasedFiles(`${shippedReadme('extension-b9d9aeda').trimEnd()}\n\n${brand}\n`, readmeTemplate('extension'), 'README.md')).custom;
+// The extension's framework text with the brand's own section after it, unmarked, converged against today's template.
+const convergeExtension = (brand) => splitReadme(mergeLineBasedFiles(`${unmarkedReadme('extension').trimEnd()}\n\n${brand}\n`, readmeTemplate('extension'), 'README.md')).custom;
 
 // ─── .env: the value dotenv reads never changes ──────────────────────────────
 
@@ -250,22 +253,7 @@ describe('merge-line-files', () => {
     assert.strictEqual(getCustomSection(merged, 'AGENTS.md'), `\n# My notes\n\nKeep ${DEFAULT_MARKER} quoted.\n`);
   });
 
-  // ─── The shipped Custom boilerplate leaves ───────────────────────────────────
-  test('a marked Custom section that is exactly a shipped boilerplate block strips to its marker', () => {
-    const incoming = `${DEFAULT_MARKER}\nnode_modules/\n\n${CUSTOM_MARKER}\n`;
-    const generations = [
-      `${CUSTOM_MARKER}\n# Add your custom ignore patterns below this line\n# ...\n`,
-      `${CUSTOM_MARKER}\n\n# Add your own ignores below. This section is preserved across framework re-syncs.\n`,
-      `${CUSTOM_MARKER}\n\n# Add your own ignores below. This section is preserved across \`npx omega setup\` runs.\n`,
-      `${CUSTOM_MARKER}\n\n# Add your own ignores below. This section is preserved across \`npx mgr setup\` runs.\n`,
-      `${CUSTOM_MARKER}\n# ...\n`,
-    ];
-    for (const custom of generations) {
-      const merged = mergeLineBasedFiles(`${DEFAULT_MARKER}\nnode_modules/\n\n${custom}`, incoming, '.gitignore');
-      assert.strictEqual(merged, incoming, JSON.stringify(custom));
-    }
-  });
-
+  // ─── A marked Custom section is the brand's ─────────────────────────────────
   test('a marked Custom section holding anything beyond the boilerplate stays verbatim on every run', () => {
     const incoming = `${DEFAULT_MARKER}\nnode_modules/\n\n${CUSTOM_MARKER}\n`;
     for (const custom of [
@@ -312,39 +300,25 @@ describe('merge-line-files', () => {
     assert.strictEqual(mergeLineBasedFiles('', incoming, '.gitattributes'), incoming);
   });
 
-  test('unmarked README: backend\'s old shipped text at b9d9aeda converges to the template with an empty Custom section', () => {
+  test('unmarked README: today\'s framework text converges to the template with an empty Custom section', () => {
     const template = readmeTemplate('backend');
-    const merged = mergeLineBasedFiles(shippedReadme('backend-b9d9aeda'), template, 'README.md');
-    const { head, custom } = splitReadme(merged);
+    const { head, custom } = splitReadme(mergeLineBasedFiles(unmarkedReadme('backend'), template, 'README.md'));
     assert.strictEqual(head, splitReadme(template).head, 'the Default section is the template\'s');
-    assert.strictEqual(custom.trim(), '', `no old framework line lands under Custom: ${JSON.stringify(custom)}`);
+    assert.strictEqual(custom.trim(), '');
   });
 
-  test('unmarked README: every other old shipped text converges against its own template with an empty Custom section', () => {
-    for (const [fixture, framework] of [['backend-6c7d9c96', 'backend'], ['desktop-b9d9aeda', 'desktop'], ['extension-b9d9aeda', 'extension']]) {
-      const merged = mergeLineBasedFiles(shippedReadme(fixture), readmeTemplate(framework), 'README.md');
-      const { custom } = splitReadme(merged);
-      assert.strictEqual(custom.trim(), '', `${fixture}: ${JSON.stringify(custom)}`);
-    }
-  });
-
-  test('unmarked README: an old shipped text plus a paragraph the brand wrote keeps exactly that paragraph under Custom', () => {
+  test('unmarked README: an old framework text and a brand paragraph land under Custom, every line today\'s template does not carry', () => {
+    const old = 'Drop your project test suites here. The framework auto-runs them alongside its own when you run `npx mgr test`.\n\n| `test/routes/` | Custom HTTP route handlers (`functions/routes/<verb>/<path>.js`) |';
     const paragraph = 'Our staging suites need the VPN up.\nRun `npm run seed` before `npm test`.';
-    const existing = `${shippedReadme('backend-b9d9aeda').trimEnd()}\n\n${paragraph}\n`;
+    const existing = `${unmarkedReadme('backend').trimEnd()}\n\n${old}\n\n${paragraph}\n`;
     const merged = mergeLineBasedFiles(existing, readmeTemplate('backend'), 'README.md');
-    assert.strictEqual(splitReadme(merged).custom.trim(), paragraph);
+    assert.strictEqual(splitReadme(merged).custom.trim(), `${old}\n\n${paragraph}`);
   });
 
-  test('marked README: a Custom section holding an old shipped line stays verbatim', () => {
+  test('marked README: a Custom section holding an old framework line stays verbatim', () => {
     const template = readmeTemplate('backend');
     const existing = `${template}Drop your project test suites here. The framework auto-runs them alongside its own when you run \`npx mgr test\`.\n| \`test/routes/\` | Custom HTTP route handlers (\`functions/routes/<verb>/<path>.js\`) |\n`;
     assert.strictEqual(mergeLineBasedFiles(existing, template, 'README.md'), existing);
-  });
-
-  test('the shipped README lines apply only to README.md: a .gitignore keeps one', () => {
-    const incoming = `${DEFAULT_MARKER}\nnode_modules/\n\n${CUSTOM_MARKER}\n`;
-    const existing = 'node_modules/\n\n# Project tests\ntest/.output/\n';
-    assert.strictEqual(mergeLineBasedFiles(existing, incoming, '.gitignore'), `${incoming}# Project tests\ntest/.output/\n`);
   });
 
   test('unmarked README: a brand code block whose lines equal framework lines lands whole under Custom', () => {
@@ -396,18 +370,18 @@ describe('merge-line-files', () => {
 
   test('unmarked README: a brand row added to a framework table lands alone under Custom', () => {
     const row = '| `test/fixtures/` | Plain Node | Static data the build suites read |';
-    const shipped = shippedReadme('extension-b9d9aeda');
-    const after = '| `test/boot/` | Consumer\'s actual built extension | End-to-end smoke tests (does the extension load, does the background register, do views render) |\n';
-    assert.ok(shipped.includes(after), 'the fixture still holds the row the brand row follows');
-    const merged = mergeLineBasedFiles(shipped.replace(after, `${after}${row}\n`), readmeTemplate('extension'), 'README.md');
+    const framework = unmarkedReadme('extension');
+    const after = framework.split('\n').find((line) => line.startsWith('| `test/boot/` |'));
+    assert.ok(after, 'the template still holds the row the brand row follows');
+    const merged = mergeLineBasedFiles(framework.replace(after, `${after}\n${row}`), readmeTemplate('extension'), 'README.md');
     assert.strictEqual(splitReadme(merged).custom.trim(), row);
   });
 
   test('unmarked README: a framework heading over a body all the brand\'s lands with that body under Custom', () => {
-    const shipped = shippedReadme('extension-b9d9aeda');
-    const frameworkSeeAlso = shipped.slice(shipped.indexOf('## See also'));
+    const framework = unmarkedReadme('extension');
+    const frameworkSeeAlso = framework.slice(framework.indexOf('## See also'));
     const brandSeeAlso = '## See also\n\nOur runbook at `docs/testing.md` covers the staging store.\n';
-    const merged = mergeLineBasedFiles(shipped.replace(frameworkSeeAlso, brandSeeAlso), readmeTemplate('extension'), 'README.md');
+    const merged = mergeLineBasedFiles(framework.replace(frameworkSeeAlso, brandSeeAlso), readmeTemplate('extension'), 'README.md');
     assert.strictEqual(splitReadme(merged).custom.trim(), '## See also\n\nOur runbook at `docs/testing.md` covers the staging store.');
   });
 
@@ -499,25 +473,13 @@ describe('merge-line-files', () => {
     assert.ok(merged.endsWith(`${CUSTOM_MARKER}\n# my note\nMINE="x"\n`), merged);
   });
 
-  test('.env: an old generated header strips only on an unmarked file\'s first converge', () => {
-    const header = '# Acme: brand secrets (gitignored; loaded before every omega run).\n# my note\n';
+  test('.env first converge: an old brand-secrets header lands under Custom with the unknown key, in file order', () => {
+    const header = [
+      '# Acme \u2014 brand secrets (gitignored; loaded before every omega run).',
+      '# Uncomment and fill what this brand uses. Services without their credentials',
+      '# skip cleanly, so add these as the brand adopts each service.',
+    ].join('\n');
     const incoming = `${DEFAULT_MARKER}\n# KNOWN=\n\n${CUSTOM_MARKER}\n`;
-    assert.strictEqual(mergeLineBasedFiles(header, incoming, '.env'), `${incoming}# my note\n`);
-
-    const marked = `${incoming}${header}`;
-    assert.strictEqual(mergeLineBasedFiles(marked, incoming, '.env'), marked, 'a marked Custom section stays verbatim');
-    assert.strictEqual(mergeLineBasedFiles(header, `${DEFAULT_MARKER}\nnode_modules/\n\n${CUSTOM_MARKER}\n`, '.gitignore').endsWith(header), true, 'a .gitignore never strips the .env header');
-  });
-
-  test('a shipped block strips only in the file type that shipped it', () => {
-    const env = `${DEFAULT_MARKER}\n# KNOWN=\n\n${CUSTOM_MARKER}\n# ...\n`;
-    assert.strictEqual(mergeLineBasedFiles(env, `${DEFAULT_MARKER}\n# KNOWN=\n\n${CUSTOM_MARKER}\n`, '.env'), env, 'a .env never shipped `# ...`');
-
-    const gitignore = `${DEFAULT_MARKER}\nnode_modules/\n\n${CUSTOM_MARKER}\n<!-- Add your project-specific notes below this line -->\n`;
-    assert.strictEqual(mergeLineBasedFiles(gitignore, `${DEFAULT_MARKER}\nnode_modules/\n\n${CUSTOM_MARKER}\n`, '.gitignore'), gitignore, 'the AGENTS.md block is not a .gitignore one');
-
-    const md = sectionMarkers('AGENTS.md');
-    const agents = `${md.defaultMarker}\n@x\n\n${md.customMarker}\n# ...\n`;
-    assert.strictEqual(mergeLineBasedFiles(agents, `${md.defaultMarker}\n@x\n\n${md.customMarker}\n`, 'AGENTS.md'), agents, 'nor is `# ...` an AGENTS.md one');
+    assert.strictEqual(mergeLineBasedFiles(`${header}\n\nMINE="x"\n`, incoming, '.env'), `${incoming}${header}\n\nMINE="x"\n`);
   });
 });

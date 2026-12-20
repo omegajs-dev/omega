@@ -493,7 +493,9 @@ describe('vendor', () => {
     assert.match(rewritten, /import '\.\/vendor\/account\/subscription\.js'/);
     assert.match(rewritten, /import\('\.\/vendor\/account\/schema\.js'\)/);
     assert.ok(!rewritten.includes('@omega.js'));
-    assert.deepStrictEqual(Object.keys(result.vendored).sort(), ['account', 'devkit']);
+    // account's features.js requires @omega.js/config/merge, so config rides the closure
+    assert.deepStrictEqual(Object.keys(result.vendored).sort(), ['account', 'config', 'devkit']);
+    assert.ok(fs.existsSync(path.join(root, 'dist', 'vendor', 'config', 'merge.js')));
 
     // The rewritten ESM file actually loads — named imports from the vendored
     // CommonJS account modules must work through Node's CJS/ESM interop

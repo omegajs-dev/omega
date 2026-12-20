@@ -6,15 +6,14 @@
  * passed; the Custom section is its bare marker. The engine rewrites Default
  * (a set value kept on its key's line), keeps Custom verbatim, and moves a key
  * the template does not know under Custom with its value. A guard makes it
- * loss-proof: the effective values dotenv reads (the loader's reader; an empty
- * value never claims a key) must match before and after, or the file is left
+ * loss-proof: the values the file holds (config's `envFileValues`, the fold's
+ * reader) must match before and after, or the file is left
  * as it was and the caller is told why.
  */
 
-const dotenv = require('dotenv');
 const { mergeLineBasedFiles, DEFAULT_MARKER, CUSTOM_MARKER } = require('@omega.js/devkit/merge-line-files');
 const { ENV_FILE } = require('@omega.js/devkit/env-file');
-const { envFileGroups, envKeysByGroup, envLine } = require('@omega.js/config');
+const { envFileGroups, envKeysByGroup, envLine, envFileValues } = require('@omega.js/config');
 
 // One header for the brand and the company file alike, so a writer never
 // needs to know which of the two it holds.
@@ -65,11 +64,6 @@ function renderEnvTemplate(values = {}) {
   return `${out.join('\n')}\n`;
 }
 
-/** The values the loader sees: dotenv's parse, empty values dropped. */
-function effectiveValues(content) {
-  return Object.entries(dotenv.parse(content)).filter(([, value]) => value !== '');
-}
-
 /**
  * Converge .env content onto the marker template through the marker engine.
  *
@@ -81,9 +75,9 @@ function convergeEnv(content) {
   let merged = mergeLineBasedFiles(content, renderEnvTemplate(), ENV_FILE);
   if (!merged.endsWith('\n')) merged += '\n';
 
-  const before = new Map(effectiveValues(content));
-  const after = effectiveValues(merged);
-  if (before.size !== after.length || after.some(([key, value]) => before.get(key) !== value)) {
+  const before = envFileValues(content);
+  const after = Object.entries(envFileValues(merged));
+  if (Object.keys(before).length !== after.length || after.some(([key, value]) => before[key] !== value)) {
     return { content, changed: false, skipped: 'converging would change an effective value' };
   }
 

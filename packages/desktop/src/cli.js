@@ -2,15 +2,19 @@
 const path = require('path');
 const { createCliRouter } = require('@omega.js/devkit/cli-router');
 const { isBoxVerbArgv } = require('@omega.js/devkit/omega-bin');
+const { verbOf, verbEnvironment } = require('@omega.js/devkit/verbs');
+const { setEnvironment } = require('@omega.js/config/environment');
 
-// The .env cascade and the signing paths, for every verb but the signing box's.
-// `runner` and `sign-windows` belong to a MACHINE, not a project: they read the
-// shell and `<runner home>\.env` and nothing else, so a brand's GH_TOKEN can
-// never register the box's runners.
+// The verb's environment, named before any command loads, so its .env overlay and the
+// config overlay build.js composes are one word
+const environment = verbEnvironment(verbOf(process.argv.slice(2)));
+if (environment) setEnvironment(environment);
+
+// The .env cascade and the signing paths. Not for the signing box's `runner` and
+// `sign-windows`: they belong to a MACHINE and read its own .env alone, so a brand's
+// GH_TOKEN can never register its runners.
 if (!isBoxVerbArgv(process.argv.slice(2))) {
-  require('./utils/load-env.js').loadDesktopEnv(process.cwd(), {
-    logger: new (require('@omega.js/devkit/logger'))('env'),
-  });
+  require('./utils/load-env.js').loadDesktopEnv(process.cwd(), { logger: new (require('@omega.js/devkit/logger'))('env') });
 }
 
 // Dispatch is the shared devkit router; this file owns only the alias table and

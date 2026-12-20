@@ -19,9 +19,9 @@ const SANDBOX = path.join(__dirname, '..', '..', '..', '..', '..', 'brands', 'sa
 
 /**
  * The sandbox's tracked shape the workspace service reads (never its .env or
- * key files), plus a manager install and the retired scope link so the agents
- * op has work, and the drift the other writing ops heal. The brand has no
- * .claude/ at all, so the Claude settings have work too.
+ * key files), plus a manager install, so the agents op has an AGENTS.md to
+ * plan, and the drift the other writing ops heal. The brand has no .claude/ at
+ * all, so the Claude settings have work too.
  */
 function stageBrand() {
   const root = mkTmp('omega-workspace-dry-run-');
@@ -35,8 +35,6 @@ function stageBrand() {
   jetpack.copy(path.join(SANDBOX, 'targets', 'backend', 'config'), path.join(root, 'targets', 'backend', 'config'));
 
   jetpack.write(path.join(root, 'node_modules', '@omega.js', 'manager', 'package.json'), { name: '@omega.js/manager', version: '1.0.0' });
-  // The retired scope link, so the agents op has a removal to plan.
-  fs.symlinkSync(path.join(root, 'nowhere.md'), path.join(root, 'node_modules', '@omega.js', 'AGENTS.md'));
 
   jetpack.write(path.join(root, '.gitignore'), 'node_modules/\n');
   jetpack.write(path.join(root, '.env'), 'ZZZ_BRAND_OWN="z"\nANTHROPIC_API_KEY=""\n');
@@ -88,7 +86,7 @@ describe('workspace-dry-run', () => {
     const { output } = result;
     assert.ok(output.defaults.planned.length > 0);
     assert.strictEqual(output.gitignore.brand, 'planned');
-    assert.deepStrictEqual([output.link, output.agents], ['planned', 'planned']);
+    assert.strictEqual(output.agents, 'planned');
     assert.match(JSON.stringify(output.claudeSettings), /planned/);
     assert.strictEqual(output.scripts, 'planned');
     assert.strictEqual(output.envOrder.brand, 'planned');

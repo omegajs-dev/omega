@@ -73,8 +73,7 @@ const STEPS = [
   },
   {
     name: 'provision-repos',
-    run: async ({ projectDir, log, warn, dryRun, env }) => {
-      require('@omega.js/config').loadEnv(projectDir, { env });
+    run: async ({ log, warn, dryRun, env }) => {
       // The same token chain the dispatch resolves (`GH_TOKEN` →
       // `GITHUB_TOKEN` → `gh auth token`): a machine signed in with `gh` and
       // no variable exported can provision its repos like any other.

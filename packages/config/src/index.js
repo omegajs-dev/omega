@@ -17,20 +17,21 @@ const { findSecretKeys, SECRET_KEY_PATTERN } = require('./secrets.js');
 const { chosenProvider } = require('./providers.js');
 const { validateConfig, undeclaredPaths, undeclaredAuthoredPaths, undeclaredLine, runSchema, formatErrors } = require('./validate.js');
 const { resolvedBrandHost } = require('./brand-host.js');
-const { keyPath, itemPath, pathSteps, spellSteps } = require('./paths.js');
+const { keyPath, itemPath, pathSteps, spellSteps, getAtPath } = require('./paths.js');
 const { loadConfig, composeTargetConfig, hasOmegaConfig, resolveConfigPath, overlayPath, seoSidecarPath, getEnabledTargets, findBrandRoot, findBrandConfigPath, resolveBrandRoot, FILE_NAME, CONFIG_LOCATIONS } = require('./load.js');
 const { ENV_ENVIRONMENTS, ENVIRONMENT_VAR, getEnvironment, isDevelopment, isProduction, isTesting, setEnvironment, buildLaneEnvironment } = require('./environment.js');
-const { loadEnv, reloadEnv, envEnvironment, resolveEnvChain, envLayerFiles, loadEnvChain, loadEnvRoots, applyDeliverAs, composeTargetEnv, assertEnvReadsBack, envLine, serializeEnv } = require('./env.js');
+const { loadEnv, reloadEnv, envEnvironment, resolveEnvChain, envLayerFiles, envLevelFiles, envFileValues, applyDeliverAs, composeTargetEnv, assertEnvReadsBack, envLine, serializeEnv } = require('./env.js');
 const { ENV_SCHEMA, ENV_GROUPS, DELIVERY_MODES, envFileGroups, envSchemaEntry, envKeysForTarget, generatedEnvKeys, envKeysByGroup } = require('./env-schema.js');
 const { WORKFLOW_OWNED_KEYS, deliveredKeys, workflowSecretKeys, envFileKeys, artifactEnvValues, bakeKeys, publishSecretKeys, renderSecretsBlock, renderEnvFileKeys } = require('./env-delivery.js');
 const { ENV_VERBS, SHIP_SERVICE, missingEnvKeys, baseMissingKeys, missingConfigKeys, serviceAskedKeys } = require('./env-needs.js');
-const { resolveCompany, companySection, recordBrand, readRegistry, registryFile, COMPANY_DIR, COMPANY_RESOLVED_FILE, COMPANY_SELF } = require('./company.js');
+const { resolveCompany, companySection, companyDir, recordBrand, readRegistry, registryFile, COMPANY_DIR, COMPANY_RESOLVED_FILE, COMPANY_SELF } = require('./company.js');
 const { MINT_ROOT, LOGO_SOURCES_DIR, BRANDMARK_SOURCE, FAVICON_DEST, BRANDMARK_SVG_DEST, BRANDMARK_PNG_DEST, SOCIAL_PNG_DEST, hasLogoSources } = require('./mint-bridge.js');
-const { applyConfigEdits, writeConfigValues, writeConfigFileValues, applyConfigRemovals, removeConfigValues, removeConfigFileValues, getAtPath } = require('./edit.js');
+const { applyConfigEdits, writeConfigValues, writeConfigFileValues, applyConfigRemovals, removeConfigValues, removeConfigFileValues } = require('./edit.js');
 const { schemaDefaults, missingDefaults, defaultComments, planMerge, setAtPath } = require('./defaults.js');
 const { applyCanonicalOrder, CANONICAL_TOP_LEVEL_ORDER } = require('./order.js');
 const { resolveSeedMode } = require('./seed.js');
 const { resolveHook, loadHook } = require('./hooks.js');
+const { LEVELS, levelFile } = require('./levels.js');
 const { toSiteGlobal } = require('./site-global.js');
 const { PLATFORMS, FORMATS, enabledFormats, formatKeys, windowsCloudProviderKeys, snapName, snapNameError, formatKeysSet, desktopProductName, sanitizeProductName, desktopArtifactName, desktopArtifactNames } = require('./platforms.js');
 const { WINDOWS_SIGNING_STRATEGIES, DEFAULT_WINDOWS_SIGNING_STRATEGY, WINDOWS_CLOUD_PROVIDERS, windowsSigningStrategy } = require('./windows-signing.js');
@@ -63,16 +64,18 @@ module.exports = {
   FILE_NAME,
   CONFIG_LOCATIONS,
 
-  // .env cascade (shell > local .env > brand .env > company .env), each layer
-  // overlaid by its own `.env.<environment>` file
+  // .env cascade (shell > target .env > brand .env > company .env), each level
+  // overlaid by its own `.env.<environment>` file: the process half of the one fold
   loadEnv,
-  // The reload half: drops what a file layer owns, then loads again, so an
+  // The reload half: drops what a file level owns, then loads again, so an
   // EDITED value lands and the shell still wins
   reloadEnv,
   resolveEnvChain,
   envLayerFiles,
-  loadEnvChain,
-  loadEnvRoots,
+  // The chain's files by level, the one list the fold and every watcher read
+  envLevelFiles,
+  // The values one .env file holds: an empty value claims no key
+  envFileValues,
 
   // The ONE environment vocabulary ('development' | 'testing' | 'production'):
   // the overlay's file suffix and every framework's own environment answer
@@ -94,11 +97,11 @@ module.exports = {
   envEnvironment,
 
   // The schema's `deliverAs` rename: the ONE place a brand-level name
-  // becomes the name a target's runtime reads
+  // becomes the name a target's runtime reads, applied one level at a time
   applyDeliverAs,
 
-  // The dist/.env composition: FILES only (company ← brand ← target),
-  // schema-filtered per target, written by every verb that stages an artifact
+  // The artifact half of the one fold: FILES only (company ← brand ← target),
+  // the shared levels filtered per target, written by every verb that stages one
   composeTargetEnv,
 
   // The .env serializer SSOT — every writeback renders through these
@@ -141,14 +144,20 @@ module.exports = {
   missingConfigKeys,
   serviceAskedKeys,
 
+  // The ONE cascade: the levels weakest first, and the lookup that answers
+  // which level's file wins (owner hooks, worker scripts, PSD templates,
+  // brand fonts)
+  LEVELS,
+  levelFile,
+
   // The ONE company resolver: `company: { id }` in, the company's public
-  // facts plus its tree on this machine out. The config chain, the .env chain,
-  // owner hooks and the desktop signing tree all inherit through its `file()`,
-  // so a new kind of inherited file needs no code anywhere
+  // facts plus its tree on this machine out; `file()` reads the company level alone
   resolveCompany,
   // The resolved `company` section picked from a resolveCompany() answer: the
   // one shape the loader and the deploy snapshot's generated layer both write
   companySection,
+  // A root's own company tree (`<root>/company`), else null
+  companyDir,
   // The machine registry `~/.omega/brands.json` every loadConfig refreshes its
   // own line in, which is what makes a sibling's `company: { id }` resolvable
   recordBrand,
@@ -193,7 +202,7 @@ module.exports = {
   // Layer-aware consumer seeding (brand target = no local-layer config at all)
   resolveSeedMode,
 
-  // Owner hooks (config/hooks/<call-site>.js — brand root, then company root)
+  // Owner hooks (config/hooks/<call-site>.js, resolved by levelFile)
   resolveHook,
   loadHook,
 

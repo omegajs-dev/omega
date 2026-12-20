@@ -95,7 +95,7 @@ export default ({ body }) => {
 
 | Key | What it does |
 |---|---|
-| `type` | One of `string`, `number`, `boolean`, `array`, `object`, `any`, or a LIST of them (`type: ['string', 'number']`) |
+| `type` | One of `string`, `number`, `boolean`, `array`, `object`, `any`, or a LIST of them (`type: ['string', 'number']`). A SENT value of another type is refused, bar the legal string forms below ([How a value resolves](#how-a-value-resolves)) |
 | `required` | A boolean, computed in the function when it depends on the request. A key counts as missing when it is `undefined` or `''` (null, 0 and false pass). Never paired with `default` (see the footgun below) |
 | `default` | The value when the caller sends none; a value or a function (`default: () => Date.now()`), cloned per request |
 | `min` / `max` | Numbers clamp to the range. Strings and arrays truncate at `max`; one shorter than `min` is REFUSED, sent or defaulted. Enforced only when declared: a declared `0` is a real bound |
@@ -105,23 +105,46 @@ export default ({ body }) => {
 | `of` | The declaration every item of a `type: 'array'` passes through |
 | `fields` | The nested declaration of a `type: 'object'`. Without `fields`, an object passes through whole (an open object) |
 | `path` | `true` on a top-level field: filled from the request path (see below), never from the input |
-| `value` | A forced value: it wins over the input and the default, so the caller cannot set the field |
+| `value` | A forced value: it wins over the input and the default, so the caller cannot set the field, and what the caller sends there is never judged |
 | `sanitize` | `false` keeps the field's HTML when the route opts in to the pipeline's HTML strip (see [sanitization.md](sanitization.md)) |
+| `description` | A string saying what the field is. Validation ignores it; an MCP tool's inputs carry it (see below) |
 
-A malformed field throws at the request, naming its dot-path: an unknown key (a typo such as `types` or `requried`), a `type` outside the list, `of` on a non-array, `fields` on a non-object, `path` below the top level.
+A malformed field throws at the request, naming its dot-path:
+
+- a field or a `fields` group that is not a plain object, an unknown key (a typo such as `types` or `requried`), a `type` outside the list;
+- a `required` that is not a boolean, `required` paired with `default`, `of` on a non-array, `fields` on a non-object;
+- a `path` that is not `true` or sits below the top level, a `description` that is not a string.
 
 ## How a value resolves
 
-Defaults coerce and never reject. For each field, in order:
+A value the caller SENT is kept, converted from a legal form or refused by its type; the author's default coerces and is never judged. For each field, in order:
 
 1. `required` reads the RAW input, before any default.
-2. The sent value (or the default) is forced to a single `type`; with a type LIST, a value matching none takes the default. A non-finite number takes the default.
-3. Numbers clamp to `min` / `max`; strings and arrays truncate at `max`.
-4. A forced `value` wins.
-5. `clean` runs.
-6. The refusals: an `enum` miss or a `pattern` miss on a sent value, and a string or array shorter than `min`.
+2. The type step, skipped by a field with a forced `value`: it ignores what the caller sent, so a sent value of the wrong type is never refused there. A field counts as sent when the raw input carries its key with a value other than `undefined`.
+   - A sent value is kept when it is of the declared type, converted when it is one of that type's legal forms (the strings a query string or a form carries), and otherwise refused:
 
-Nested `fields` resolve the same way, level by level, and unknown keys strip at every level. A refusal answers 400 with one message: `Required key {x} is missing in settings`, or `Invalid settings {x}: <why>` (`must be one of [quick, full]`, `must match /^\d{5}$/`, `must be at least 1 character`, `must have at least 1 item`).
+     | Declared type | Kept as sent | Legal conversion | Refused |
+     |---|---|---|---|
+     | `string` | a string | a finite number, to its text (`5` to `'5'`) | a boolean, `null`, an object, a list, a non-finite number |
+     | `number` | a finite number | a string that is a finite number in full once trimmed (`'42'`, `' 2.5 '`, `'-1'`, `'1e3'`) | `''`, `'abc'`, `'5px'`, `'Infinity'`, a boolean, `null`, an object, a list, a non-finite number |
+     | `boolean` | a boolean | `'true'` and `'1'` to `true`, `'false'` and `'0'` to `false` | any other string, a number, `null`, an object, a list |
+     | `array` | a list | a string, split on commas, each entry trimmed, empty ones dropped (`'a, b,,c'` to `['a', 'b', 'c']`, `''` to `[]`) | a number, a boolean, `null`, an object |
+     | `object` with `fields` | a plain object | none | anything else, `null` and a list included |
+     | `object` (open) | whatever `typeof` calls an object: a plain object, a list, `null` | none | a string, a number, a boolean |
+     | `any` | anything | none | nothing |
+     | a type list | a value one member keeps as sent | else the first member, in declared order, whose conversion applies (`'true'` on `['boolean', 'object']` to `true`) | a value no member keeps or converts |
+
+   - The refusal answers `Invalid settings {<field>}: must be a string` (`a number`, `a boolean`, `an array`, `an object`), or `must be one of the types [string, number]` for a type list, before the route runs. An item of an `of` list and a key of a `fields` object are judged the same way and named by their path (`{rows.1}`, `{address.zip}`).
+   - A field left out takes its default, else its type's empty value, forced to a single `type` and never judged (`{ type: 'string', default: null }` resolves to `''`); a type list's default is kept as written.
+3. Numbers clamp to `min` / `max`; strings and arrays truncate at `max`.
+4. A forced `value` wins, whatever the caller sent.
+5. `clean` runs.
+6. The refusals: an `enum` miss or a `pattern` miss on a sent value, a string or array shorter than `min`, and a sent value passed through whole that holds an empty-string key at any depth.
+   - Passed through whole is an open object, an `array` with no `of`, `any`, or a type list's value of one of those. Firestore cannot store an empty key, so no route ever hands it one.
+   - The refusal names the object holding the key, a list item by its index: `Invalid settings {data.content}: holds an empty key`, `Invalid settings {whitelist.0}: holds an empty key`.
+   - A declared `fields` object strips an empty key as it strips any unknown one.
+
+Nested `fields` resolve the same way, level by level, and unknown keys strip at every level. A refusal answers 400 with one message: `Required key {x} is missing in settings`, or `Invalid settings {x}: <why>` (`must be a number`, `must be one of [quick, full]`, `must match /^\d{5}$/`, `must be at least 1 character`, `must have at least 1 item`, `holds an empty key`).
 
 ### The `required` and `default` footgun
 
@@ -161,6 +184,39 @@ export default () => ({
   startAfter: { type: 'string', default: '' },
 });
 ```
+
+## Edits: the fields the caller sent
+
+- The adapter fills every declared field the caller left out (its `default`, or its type's empty value), so a route handed `data` cannot tell "left out" from "sent empty".
+- An edit route needs exactly that, and reads it from ONE helper beside the adapter, `sentFields(data, raw)` in `src/omega/helpers/schema.js`, never from its own reading of the raw request:
+
+```javascript
+import { sentFields } from '../../helpers/schema.js';
+
+const edits = sentFields(data, ctx.request.data);
+```
+
+- It returns each entry of `data` whose key `raw` carries with a value other than `undefined`, the adapter's own test of a sent value: a field sent empty counts as sent, a key carried as `undefined` does not, and a key the schema stripped stays stripped.
+- A sent value of the wrong type never reaches it: the request is refused 400 before the route runs.
+- A `raw` that is not a plain object is a programmer error and throws.
+- Its users: the campaign PUT ([marketing-campaigns.md](marketing-campaigns.md)) and the verts PUT ([verts.md](verts.md)).
+
+## As an MCP tool's inputs
+
+- A built-in MCP tool offers exactly what its route takes by reading the route's schema, never a list typed beside it ([mcp.md](mcp.md)).
+- `toJsonSchema(declaration)` in `src/omega/helpers/schema.js` turns a declaration into JSON Schema, the adapter's second reader of the one field vocabulary. It throws on a malformed declaration as validation does.
+  - Each field keeps its declared `type` (a list stays a list, `any` gives none), never its legal string forms: a tool sends JSON, and those forms exist for a query string or a form.
+  - `null` joins the type exactly where a sent `null` is kept ([the type step](#how-a-value-resolves)): an open `object` and a type list holding `object`, so a tool offers the null that clears a recurrence. One predicate, `keepsAsSent()`, answers both the adapter and this offer, so the two never disagree.
+  - It also keeps its `description`, `enum`, `pattern` (as its source) and a `default` that is not a function. A default read off the request or the environment is a function default (`default: () => user.uid`, `default: () => env.get('OMEGA_NAMESPACE')`), so it is computed per request and no tool offers it: a tool listing never shows a caller's value or a secret.
+  - A `pattern` with flags (`/^a/i`) throws naming the field: JSON Schema has no flags, and dropping them would offer a stricter rule than the route enforces.
+  - A bound is stated only where the route refuses past it: `min` on a single-type `string` becomes `minLength`, on a single-type `array` `minItems`. `max`, and `min` on a number, are left out, since the route clamps or cuts there and never refuses.
+  - `of` becomes `items`, and `fields` nested `properties`. A `required: true` field joins its level's `required`.
+  - A `value` or `path` field is left out, since the caller cannot set it through the body; so are `clean` and `sanitize`.
+- `routeInputSchema(tool)` in `src/mcp/utils.js` takes a tool's `method` (`GET`) and served `path` (`/omega/admin/firestore`), and names the schema with the router's own `resolveRoutePath()` (`framework-dirs.js`).
+  - It reads the schema through `Settings.declarationOf()`, the loader `Settings.resolve()` uses (`<method>.js`, else `index.js`), with a signed-out user and empty request parts, and converts it.
+  - A route with no schema file throws (`No schema for GET request`).
+- `withRouteInputs(tools)`, beside it, gives every built-in tool `inputSchema: routeInputSchema(tool)`; `src/mcp/tools/index.js` exports the list it assembles. A built-in tool that types its own `inputSchema` throws there, naming the tool.
+- Each schema file behind a tool opens with a line saying its descriptions are also the tool's, and every field it declares carries a `description`; an open object or list names the keys the route reads in its `description`.
 
 ## Webhook routes
 

@@ -10,9 +10,11 @@
  */
 const crypto = require('crypto');
 const fetch = require('wonderful-fetch');
+const JSON5 = require('json5');
 
 const { parseFeed, extractArticleContent } = require('./feed-parser.js');
 const env = require('../env.js');
+const { stamp } = require('../stamp.js');
 
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36';
 const FEED_PREFIX = '$feed:';
@@ -444,8 +446,7 @@ function shuffle(array) {
 
 async function trackContentSource(admin, { url, origin, feedUrl, itemId, itemTitle, usedBy, brandId, postUrl, postSlug, postTitle }) {
   const docId = contentSourceHash(origin || '', url || '');
-  const nowISO = new Date().toISOString();
-  const nowUNIX = Math.round(Date.now() / 1000);
+  const now = stamp();
 
   await admin.firestore().doc(`${CONTENT_SOURCES_COLLECTION}/${docId}`).set({
     url: url || null,
@@ -459,8 +460,8 @@ async function trackContentSource(admin, { url, origin, feedUrl, itemId, itemTit
     postUrl: postUrl || null,
     postSlug: postSlug || null,
     metadata: {
-      created: { timestamp: nowISO, timestampUNIX: nowUNIX },
-      updated: { timestamp: nowISO, timestampUNIX: nowUNIX },
+      created: now,
+      updated: now,
     },
   });
 }
@@ -549,7 +550,7 @@ function extractBodyContent(text) {
 
 function tryParse(json) {
   try {
-    return require('json5').parse(json);
+    return JSON5.parse(json);
   } catch (e) {
     return null;
   }

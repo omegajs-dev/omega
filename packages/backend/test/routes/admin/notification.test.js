@@ -132,6 +132,19 @@ describe('Admin send notification (FCM)', () => {
     assert.strictEqual(response.data.sent, 0, 'and nothing was sent');
   });
 
+  // A null object is a value the schema keeps: a null notification names nothing to send, null filters filter nothing
+  test('a-null-notification-is-refused-and-null-filters-are-no-filters', { skip: CAPTURE_SKIP }, async () => {
+    const http = (await emulator()).http.as('admin');
+    const refused = await http.post('omega/admin/notification', { notification: null });
+    const unfiltered = await http.post('omega/admin/notification', {
+      notification: { title: 'Unfiltered Notification', body: 'Testing null filters', clickAction: 'https://example.com/test' },
+      filters: null,
+    });
+
+    assertError(refused, 400, 'A null notification is refused');
+    assertSuccess(unfiltered, 'Null filters send as no filters');
+  });
+
   // Test 8: The owner filter decides what is captured, and no record is deleted as a bad token
   test('stored-tokens-are-captured-by-owner', { skip: CAPTURE_SKIP }, async () => {
     const { firestore, http } = await emulator();

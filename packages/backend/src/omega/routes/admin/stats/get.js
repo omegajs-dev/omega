@@ -2,7 +2,7 @@ import _ from 'lodash';
 
 /**
  * GET /admin/stats - Get application stats
- * Admin-only endpoint to retrieve and optionally update app statistics
+ * Admin-only endpoint to retrieve app statistics, recalculating every one first on `update`
  */
 export default async ({ ctx, omega, user, data }) => {
   const admin = omega.firebase.admin;
@@ -37,9 +37,9 @@ export default async ({ ctx, omega, user, data }) => {
     current = { users: { total: 0 } };
   }
 
-  // Update stats if requested
+  // Recalculate every stat if requested
   if (data.update) {
-    const error = await updateStats(ctx, current, data.update);
+    const error = await updateStats(ctx);
 
     if (error) {
       return ctx.respond(error.message, { code: 500 });
@@ -58,7 +58,7 @@ export default async ({ ctx, omega, user, data }) => {
   return ctx.respond(current);
 };
 
-async function updateStats(ctx, existingData, update) {
+async function updateStats(ctx) {
   const omega = ctx.omega;
   const admin = omega.firebase.admin;
   const stats = admin.firestore().doc('meta/stats');
@@ -71,18 +71,16 @@ async function updateStats(ctx, existingData, update) {
   let error = null;
 
   // Update notification stats
-  if (update === true || update?.notifications) {
-    const count = await getAllNotifications(ctx).catch((e) => e);
+  const count = await getAllNotifications(ctx).catch((e) => e);
 
-    if (count instanceof Error) {
-      error = new Error(`Failed getting notifications: ${count.message}`);
-    } else {
-      _.set(newData, 'notifications.total', count);
-    }
+  if (count instanceof Error) {
+    error = new Error(`Failed getting notifications: ${count.message}`);
+  } else {
+    _.set(newData, 'notifications.total', count);
   }
 
   // Update subscription stats
-  if (!error && (update === true || update?.subscriptions)) {
+  if (!error) {
     const subscriptions = await getAllSubscriptions(ctx).catch((e) => e);
 
     if (subscriptions instanceof Error) {
@@ -93,7 +91,7 @@ async function updateStats(ctx, existingData, update) {
   }
 
   // Update user stats
-  if (!error && (!existingData?.users?.total || update === true || update?.users)) {
+  if (!error) {
     const users = await getAllUsers(ctx).catch((e) => e);
 
     if (users instanceof Error) {
@@ -104,7 +102,7 @@ async function updateStats(ctx, existingData, update) {
   }
 
   // Update online users
-  if (!error && (update === true || update?.online)) {
+  if (!error) {
     const online = await countOnlineUsers(ctx);
 
     _.set(newData, 'users.online', online);

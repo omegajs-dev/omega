@@ -4,6 +4,7 @@
  */
 const { instanceEnv } = require('../../../../libraries/env.js');
 const isAlreadyGone = require('../../../../libraries/payment/provider-errors.js');
+const ChargebeeLib = require('../../../../libraries/payment/providers/chargebee.js');
 
 module.exports = {
   /**
@@ -19,23 +20,21 @@ module.exports = {
    * @returns {object} { id, url, raw }
    */
   async createIntent({ uid, orderId, product, productId, frequency, trial, discount, confirmationUrl, cancelUrl, ctx }) {
-    const ChargebeeLib = require('../../../../libraries/payment/providers/chargebee.js');
-
     const productType = product.type;
     const metaData = ChargebeeLib.buildMetaData(uid, orderId, productType === 'one-time' ? productId : undefined);
 
     // Resolve Chargebee coupon if discount is present
     let chargebeeCouponId = null;
     if (discount) {
-      chargebeeCouponId = await resolveChargebeeCoupon(ChargebeeLib, discount, ctx);
+      chargebeeCouponId = await resolveChargebeeCoupon(discount, ctx);
     }
 
     let hostedPage;
 
     if (productType === 'subscription') {
-      hostedPage = await createSubscriptionCheckout({ ChargebeeLib, uid, orderId, product, productId, frequency, trial, metaData, chargebeeCouponId, confirmationUrl, cancelUrl, ctx });
+      hostedPage = await createSubscriptionCheckout({ uid, orderId, product, productId, frequency, trial, metaData, chargebeeCouponId, confirmationUrl, cancelUrl, ctx });
     } else {
-      hostedPage = await createOneTimeCheckout({ ChargebeeLib, uid, orderId, product, productId, metaData, chargebeeCouponId, confirmationUrl, cancelUrl, ctx });
+      hostedPage = await createOneTimeCheckout({ uid, orderId, product, productId, metaData, chargebeeCouponId, confirmationUrl, cancelUrl, ctx });
     }
 
     ctx.log(`Chargebee hosted page created: id=${hostedPage.id}, type=${productType}, url=${hostedPage.url}`);
@@ -51,7 +50,7 @@ module.exports = {
 /**
  * Create a Chargebee Hosted Page for a new subscription
  */
-async function createSubscriptionCheckout({ ChargebeeLib, uid, orderId, product, productId, frequency, trial, metaData, chargebeeCouponId, confirmationUrl, cancelUrl, ctx }) {
+async function createSubscriptionCheckout({ uid, orderId, product, productId, frequency, trial, metaData, chargebeeCouponId, confirmationUrl, cancelUrl, ctx }) {
   const chargebeeItemId = product.chargebee?.itemId;
 
   if (!chargebeeItemId) {
@@ -100,7 +99,7 @@ async function createSubscriptionCheckout({ ChargebeeLib, uid, orderId, product,
 /**
  * Create a Chargebee Hosted Page for a one-time charge
  */
-async function createOneTimeCheckout({ ChargebeeLib, uid, orderId, product, productId, metaData, chargebeeCouponId, confirmationUrl, cancelUrl, ctx }) {
+async function createOneTimeCheckout({ uid, orderId, product, productId, metaData, chargebeeCouponId, confirmationUrl, cancelUrl, ctx }) {
   const price = product.prices?.once;
 
   if (!price) {
@@ -142,7 +141,7 @@ async function createOneTimeCheckout({ ChargebeeLib, uid, orderId, product, prod
  * The id is deterministic, so the same code always finds the same coupon. Never change
  * its form: coupons live in a brand's Chargebee site would stop resolving.
  */
-async function resolveChargebeeCoupon(ChargebeeLib, discount, ctx) {
+async function resolveChargebeeCoupon(discount, ctx) {
   const env = instanceEnv(ctx.omega);
   const isAmount = discount.amount > 0;
   const currency = (ctx.omega?.config?.payment?.currency || 'USD').toUpperCase();

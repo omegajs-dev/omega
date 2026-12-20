@@ -10,6 +10,7 @@
  * pipeline processes into the plan-changed transition.
  */
 const { instanceEnv } = require('../../../../libraries/env.js');
+const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
 
 module.exports = {
   /**
@@ -24,7 +25,6 @@ module.exports = {
    * @param {object} options.ctx - Assistant instance for logging
    */
   async switchPlan({ resourceId, uid, product, productType, frequency, ctx }) {
-    const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
     const env = instanceEnv(ctx.omega);
     const stripe = StripeLib.init({ env });
 

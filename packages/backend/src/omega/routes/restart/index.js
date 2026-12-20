@@ -1,4 +1,5 @@
 import jetpack from 'fs-jetpack';
+import { exec } from 'child_process';
 
 export default async ({ ctx, user, analytics }) => {
 
@@ -22,8 +23,8 @@ export default async ({ ctx, user, analytics }) => {
   jetpack.remove('node_modules');
 
   // Perform delayed refresh to allow a successful response
-  setTimeout(async function () {
-    (await import('child_process')).exec('refresh', (error, stdout, stderr) => {
+  setTimeout(function () {
+    exec('refresh', (error, stdout, stderr) => {
       // Quit the process if there is an error
       if (error || stderr) {
         console.log(`error: ${error ? error.message : stderr}`);

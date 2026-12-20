@@ -47,8 +47,8 @@ describe('Verts admin CRUD', () => {
     assert.deepStrictEqual(doc.targeting, { sites: [], categories: ['testing'], keywords: [] }, 'targeting should normalize to the full shape');
     assert.deepStrictEqual(doc.whitelist, [], 'whitelist should default empty');
     assert.deepStrictEqual(doc.blacklist, [], 'blacklist should default empty');
-    assert.notStrictEqual(doc.metadata.created.timestamp, undefined, 'metadata.created should be set');
-    assert.notStrictEqual(doc.metadata.updated.timestamp, undefined, 'metadata.updated should be set');
+    assert.deepStrictEqual(doc.metadata.updated, doc.metadata.created, 'a new vert is updated when it is created');
+    assert.strictEqual(doc.metadata.created.timestamp, new Date(doc.metadata.created.timestampUNIX * 1000).toISOString(), 'both halves name one whole second');
   }));
 
   test('create-rejects-missing-title', step(async () => {
@@ -147,4 +147,89 @@ describe('Verts admin CRUD', () => {
 
     assertError(response, 404, 'Unknown id should 404');
   }));
+});
+
+describe('Verts PUT replaces each field it sends whole', () => {
+  const CREATED = { timestamp: '2026-01-01T00:00:00.000Z', timestampUNIX: 1767225600 };
+
+  /**
+   * A vert of the case's own, stored with targeting and a whitelist, removed after the case.
+   * @param {object} t - The case
+   * @param {string} id - The vert's id
+   * @returns {Promise<{edit: function(object): Promise<{response: object, vert: object}>, stored: object}>}
+   */
+  async function storedVert(t, id) {
+    const { http, firestore } = await emulator();
+    const stored = {
+      enabled: true, title: 'Whole-field vert', link: 'https://whole.example', weight: 1,
+      targeting: { sites: [], categories: ['a'], keywords: ['k'] },
+      whitelist: ['a.example', 'b.example'], blacklist: [],
+      metadata: { created: CREATED, updated: CREATED },
+    };
+
+    await firestore.set(`verts/${id}`, stored);
+    t.after(() => firestore.delete(`verts/${id}`));
+
+    const edit = async (fields) => {
+      const response = await http.as('admin').put('omega/verts', { id, ...fields });
+
+      return { response, vert: await firestore.get(`verts/${id}`) };
+    };
+
+    return { edit, stored };
+  }
+
+  test('a sent targeting is stored exactly as sent', async (t) => {
+    const { edit } = await storedVert(t, '_test-verts-put-targeting');
+    const { response, vert } = await edit({ targeting: { categories: ['b'] } });
+
+    assertSuccess(response, 'Update should succeed');
+    assert.deepStrictEqual(vert.targeting, { categories: ['b'] }, 'no key the edit left out is kept');
+    assert.deepStrictEqual(vert.metadata.created, CREATED, 'metadata.created is untouched');
+    assert.notDeepStrictEqual(vert.metadata.updated, CREATED, 'metadata.updated is the edit\'s time');
+    assert.strictEqual(vert.metadata.updated.timestamp, new Date(vert.metadata.updated.timestampUNIX * 1000).toISOString(), 'both halves name one whole second');
+  });
+
+  test('a targeting sent empty is stored empty', async (t) => {
+    const { edit } = await storedVert(t, '_test-verts-put-targeting-empty');
+    const { response, vert } = await edit({ targeting: {} });
+
+    assertSuccess(response, 'Update should succeed');
+    assert.deepStrictEqual(vert.targeting, {});
+  });
+
+  test('an edit that leaves targeting out keeps the stored one', async (t) => {
+    const { edit, stored } = await storedVert(t, '_test-verts-put-title-only');
+    const { response, vert } = await edit({ title: 'Retitled' });
+
+    assertSuccess(response, 'Update should succeed');
+    assert.strictEqual(vert.title, 'Retitled');
+    assert.deepStrictEqual(vert.targeting, stored.targeting);
+  });
+
+  test('a sent whitelist replaces the stored one', async (t) => {
+    const { edit } = await storedVert(t, '_test-verts-put-whitelist');
+    const { response, vert } = await edit({ whitelist: ['a.example'] });
+
+    assertSuccess(response, 'Update should succeed');
+    assert.deepStrictEqual(vert.whitelist, ['a.example']);
+  });
+
+  test('a targeting holding an empty key is refused naming it and the stored vert is unchanged', async (t) => {
+    const { edit, stored } = await storedVert(t, '_test-verts-put-empty-key');
+    const { response, vert } = await edit({ targeting: { '': ['a'] } });
+
+    assertError(response, 400, 'An empty key should 400');
+    assert.match(`${response.error}`, /Invalid settings \{targeting\}: holds an empty key/, 'naming where the empty key sits');
+    assert.deepStrictEqual(vert, stored);
+  });
+
+  test('a targeting of the wrong type is refused naming it and the stored vert is unchanged', async (t) => {
+    const { edit, stored } = await storedVert(t, '_test-verts-put-wrong-type');
+    const { response, vert } = await edit({ targeting: 'x' });
+
+    assertError(response, 400, 'A wrong type should 400');
+    assert.match(`${response.error}`, /Invalid settings \{targeting\}: must be an object/, 'naming the field');
+    assert.deepStrictEqual(vert, stored);
+  });
 });

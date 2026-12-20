@@ -343,7 +343,7 @@ await email.send({
   subject: 'Welcome!',
   to: 'user@example.com',
   sender: 'hello',
-  data: { body: { title: 'Welcome', message: '# Hello!\n\nWelcome aboard.' } },
+  data: { content: { title: 'Welcome', message: '# Hello!\n\nWelcome aboard.' } },
 });
 ```
 

@@ -11,7 +11,7 @@ Two lifecycle hooks let consumers run custom logic during the build pipeline.
 
 Hooks are optional: `gulp/tasks/package.js` runs each through devkit's one hook runner (`runConsumerHook`, shared with @omega.js/desktop), which checks for the file's presence and runs it if present.
 
-The NESTED path above is the one path the runner reads: it is what `src/defaults/hooks/build/` scaffolds and what the brand root's `omega migrate --execute` moves a flat `hooks/build:pre.js` to.
+The NESTED path above is the one path the runner reads: it is what `src/defaults/hooks/build/` scaffolds, and a flat `hooks/build:pre.js` moves there by hand, from the register's [2026-12-17 section](../shared/breaking-changes.md#2026-12-17-old-shapes-move-by-hand-and-what-the-bulk-aid-gets-wrong-1388) (the brand root's `omega migrate --execute` moves it only on an installed 2.0.0 or lower).
 
 ## Hook shape
 

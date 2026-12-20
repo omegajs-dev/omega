@@ -7,7 +7,7 @@
  *     re-stamp must not rewrite a document's birth time).
  *   - `tag` is caller-supplied when given, otherwise a fresh uuid — it is the
  *     idempotency handle events dedupe on.
- *   - timestamp and timestampUNIX describe the SAME instant.
+ *   - timestamp and timestampUNIX name the SAME whole second.
  */
 const Metadata = require('../../dist/omega/services/metadata.js');
 const assert = require('node:assert/strict');
@@ -28,12 +28,11 @@ describe('Metadata.set() document stamping', () => {
     assert.strictEqual(doc.metadata, metadata, 'the stamp is written onto the document');
   });
 
-  test('timestamp-and-timestampUNIX-describe-the-same-instant', async () => {
+  test('timestamp-and-timestampUNIX-name-the-same-whole-second', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-01-15T12:00:00.700Z') });
     const metadata = new Metadata(ctx).set({}, {});
-    const iso = metadata.updated.timestamp;
 
-    assert.strictEqual(iso.endsWith('Z'), true, 'ISO-8601 in UTC');
-    assert.strictEqual(Math.floor(new Date(iso).getTime() / 1000), metadata.updated.timestampUNIX);
+    assert.deepStrictEqual(metadata.updated, { timestamp: '2026-01-15T12:00:00.000Z', timestampUNIX: 1768478400 });
   });
 
   // ─── The tag ───

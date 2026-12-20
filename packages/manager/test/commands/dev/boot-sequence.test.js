@@ -12,6 +12,7 @@ const jetpack = require('fs-jetpack');
 const { EventEmitter } = require('node:events');
 const childProcess = require('node:child_process');
 const { CI_FLAGS } = require('@omega.js/devkit/ci');
+const { loadEnv, reloadEnv, composeTargetEnv, recordBrand } = require('@omega.js/config');
 
 // ─── Boot-sequence instrumentation ───────────────────────────────────────────
 // Every boundary dev.js binds at load time (child_process.spawn, manage's
@@ -115,12 +116,17 @@ stubModule(require.resolve('@omega.js/devkit/local-https'), {
   },
 });
 
+// The real cycle, for the cases about the .env load it does at the brand root. Its
+// `disperse` service holds no operation, so nothing else of the walk runs.
+const { runManage: realRunManage } = require('../../../src/manage.js');
+const realManageLoad = (brandRoot, env) => realRunManage(brandRoot, { lane: 'boot', service: 'disperse', env });
+
 stubModule(require.resolve('../../../src/manage.js'), {
   runManage: async (startDir, { env, ...asked }) => {
     boot.push(`manage:${startDir}`);
     nonInteractiveAt.manage.push(env.OMEGA_NON_INTERACTIVE);
     manageOptions.push(asked);
-    manageSideEffect(startDir);
+    await manageSideEffect(startDir, env);
     return manageReport;
   },
 });
@@ -613,6 +619,62 @@ describe('dev', () => {
     } finally {
       manageSideEffect = () => {};
     }
+  });
+
+  test("a leg folds its own .env cascade: the manage cycle's brand load never rides into it as shell", async (t) => {
+    resetRecorders();
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const GA = 'GOOGLE_ANALYTICS_SECRET';
+    const GA_WEB = 'GOOGLE_ANALYTICS_SECRET_WEB';
+    const root = stageBrand();
+    const parentRoot = mkTmp('omega-manager-dev-company-');
+    jetpack.write(path.join(parentRoot, 'config', 'omega.json5'), `{ brand: { id: 'fold-co' }, company: { id: 'self' } }`);
+    jetpack.write(path.join(parentRoot, 'company', '.env'), `${GA}="company-made-up"\n`);
+    jetpack.write(path.join(root, 'config', 'omega.json5'), `{ brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' }, company: { id: 'fold-co' }, targets: { web: { type: 'web' } } }`);
+    jetpack.write(path.join(root, '.env'), `${GA_WEB}="brand-made-up"\nCHROME_CLIENT_ID="chrome-made-up"\n`);
+    const env = ownEnv({ OMEGA_HOME: mkTmp('omega-manager-dev-home-'), OMEGA_NON_INTERACTIVE: undefined, [GA]: undefined, [GA_WEB]: undefined, CHROME_CLIENT_ID: undefined });
+    recordBrand({ id: 'fold-co', root: parentRoot, name: 'Fold Co', url: 'https://fold-co.test' }, { env });
+
+    manageSideEffect = realManageLoad;
+    t.after(() => { manageSideEffect = () => {}; });
+
+    await bootDev(root, { target: 'web', env });
+
+    assert.strictEqual(env.CHROME_CLIENT_ID, 'chrome-made-up', "the cycle's load landed in its own env");
+    const webDir = path.join(root, 'targets', 'web');
+    const leg = { ...legEnvs[0] };
+    loadEnv(webDir, { target: 'web', environment: 'development', env: leg });
+    const composed = composeTargetEnv({ targetDir: webDir, target: 'web', environment: 'development', env });
+    const held = (values) => ({ [GA]: values[GA], [GA_WEB]: values[GA_WEB], CHROME_CLIENT_ID: values.CHROME_CLIENT_ID });
+
+    assert.deepStrictEqual(held(leg), held(composed.values), 'the leg holds what its artifact is composed from');
+
+    jetpack.write(path.join(root, '.env'), `${GA_WEB}="brand-edited"\nCHROME_CLIENT_ID="chrome-made-up"\n`);
+    reloadEnv(webDir, { target: 'web', environment: 'development', env: leg });
+
+    assert.strictEqual(leg[GA], 'brand-edited', "a brand .env edit lands on the leg's reload");
+  });
+
+  test("a custom target's leg starts with every brand key, read for development: nothing in it can fold them", async (t) => {
+    resetRecorders();
+    resetSweep();
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const names = ['CUSTOM_PROBE', 'CUSTOM_OVERLAY_PROBE', 'CHROME_CLIENT_ID'];
+    const root = stageFanOutBrand({ types: ['web'], custom: 'api' });
+    jetpack.write(path.join(root, '.env'), 'CUSTOM_PROBE="brand-made-up"\nCUSTOM_OVERLAY_PROBE="base-made-up"\nCHROME_CLIENT_ID="chrome-made-up"\n');
+    jetpack.write(path.join(root, '.env.development'), 'CUSTOM_OVERLAY_PROBE="development-made-up"\n');
+    jetpack.write(path.join(root, '.env.production'), 'CUSTOM_OVERLAY_PROBE="production-made-up"\n');
+    const env = ownEnv({ OMEGA_HOME: mkTmp('omega-manager-dev-home-'), OMEGA_NON_INTERACTIVE: undefined, ...Object.fromEntries(names.map((name) => [name, undefined])) });
+    manageSideEffect = realManageLoad;
+    t.after(() => { manageSideEffect = () => {}; });
+
+    await bootDev(root, { env });
+
+    const held = Object.fromEntries(legCommands.map((line, index) => [line.split(':')[0], names.map((name) => legEnvs[index][name])]));
+    assert.deepStrictEqual(held, {
+      web: [undefined, undefined, undefined],
+      api: ['brand-made-up', 'development-made-up', 'chrome-made-up'],
+    }, 'the framework leg folds for itself; the custom leg has been folded for');
   });
 
   test('the freshness sweep runs ONCE, before the manage cycle and before any leg spawns', async () => {

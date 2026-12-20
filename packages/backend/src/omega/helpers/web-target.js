@@ -7,15 +7,7 @@
  * it is REQUIRED, and a missing or unknown name fails with the declared list.
  */
 const { targetsOfType, targetPath, sourceRepo, repoMissing } = require('@omega.js/config');
-
-/**
- * A 400-shaped error: the routes answer with `e.code`.
- * @param {string} message - What the caller has to fix.
- * @returns {Error} The error, carrying `code: 400`.
- */
-function badRequest(message) {
-  return Object.assign(new Error(message), { code: 400 });
-}
+const { errorWithCode } = require('./error-with-code.js');
 
 /**
  * The web target a CMS request addresses, as a name and its folder.
@@ -29,21 +21,21 @@ function resolveWebTarget(config, requested) {
   const names = targetsOfType(config, 'web').map((entry) => entry.name);
 
   if (!names.length) {
-    throw badRequest('This brand declares no web target: content has nowhere to land (declare one under `targets` in config/omega.json5).');
+    throw errorWithCode('This brand declares no web target: content has nowhere to land (declare one under `targets` in config/omega.json5).', 400);
   }
 
   const name = typeof requested === 'string' ? requested.trim() : '';
 
   if (!name) {
     if (names.length > 1) {
-      throw badRequest(`Missing required parameter: target (this brand runs ${names.length} web targets: [${names.join(', ')}])`);
+      throw errorWithCode(`Missing required parameter: target (this brand runs ${names.length} web targets: [${names.join(', ')}])`, 400);
     }
 
     return { name: names[0], path: targetPath(config, names[0]) };
   }
 
   if (!names.includes(name)) {
-    throw badRequest(`Unknown target "${name}": this brand's web targets are [${names.join(', ')}]`);
+    throw errorWithCode(`Unknown target "${name}": this brand's web targets are [${names.join(', ')}]`, 400);
   }
 
   return { name, path: targetPath(config, name) };
@@ -63,10 +55,7 @@ function cmsContext(config, requested) {
   const source = sourceRepo(config);
 
   if (!source) {
-    throw Object.assign(
-      new Error(`GitHub repo not configured. ${repoMissing('source')}`),
-      { code: 500 },
-    );
+    throw errorWithCode(`GitHub repo not configured. ${repoMissing('source')}`, 500);
   }
 
   return { source, target: resolveWebTarget(config, requested) };

@@ -12,17 +12,8 @@
 import omega from '@omega.js/web/runtime';
 
 import { analytics } from '@omega.js/client/modules/analytics.js';
+import { campaignParams } from '@omega.js/client/modules/attribution.js';
 import { getTrackingConsent } from '__main_assets__/js/libs/tracking-consent.js';
-
-// The captured touch's utm keys → the flat campaign params the GA4 adapter
-// lifts into the event payload (query-strings.js writes the utm names).
-const CAMPAIGN_PARAMS = {
-  source: 'utm_source',
-  medium: 'utm_medium',
-  campaign: 'utm_campaign',
-  term: 'utm_term',
-  content: 'utm_content',
-};
 
 // The ad platforms' own cookies, and the attribution key each rides under. Read
 // FRESH at fire time and never persisted: a stale `_fbc` would match the wrong
@@ -252,16 +243,12 @@ function buildAttributionContext() {
   // TAGGED visit, so the fallback is what gives an organic-then-direct
   // visitor their campaign back.
   const touch = attribution?.last || attribution?.first || {};
-  const tags = touch.tags || {};
   const clickIds = touch.clickIds || {};
   const cookies = readPlatformCookies();
 
   const context = {
-    ...Object.fromEntries(
-      Object.entries(CAMPAIGN_PARAMS)
-        .map(([param, utmKey]) => [param, tags[utmKey]])
-        .filter(([, value]) => !!value)
-    ),
+    // The captured utm tags as the flat campaign params the GA4 adapter lifts
+    ...campaignParams(touch.tags || {}),
     fbc: cookies.fbc,
     fbp: cookies.fbp,
     ttclid: clickIds.ttclid,

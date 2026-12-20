@@ -4,9 +4,9 @@
  * ladders, PSD template exports, macOS/Windows app icons and social profile
  * icons. A target's build derives its own brand image (devkit's brand-image).
  *
- * Sources are committed at `assets/logo/*.svg` and `assets/templates/*.psd`;
- * derived files land in the gitignored `.omega/assets/`. Every operation is
- * mtime-diffed, and `--reset-assets` clears the cache first (lib/reset.js).
+ * Sources are committed at `assets/logo/*.svg`; a PSD template and the font
+ * resolve at the strongest level holding them, never copied. Derived files land
+ * in `.omega/assets/`, mtime-diffed; `--reset-assets` clears them (lib/reset.js).
  * A missing brandmark is generated through MrLogo when a credential resolves
  * (lib/brandmark-api.js), else the service skips with guidance.
  */

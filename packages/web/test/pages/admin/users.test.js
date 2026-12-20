@@ -1,21 +1,33 @@
 /**
- * The admin users page's on-demand user read (`core/js/pages/admin/users/`,
- * `fetchFullUser`) over the client's REAL Firestore wrapper.
+ * The admin users page (`core/js/pages/admin/users/`) over the client's REAL Firestore wrapper.
  *
- * The wrapper's snapshot exposes `exists()` as a FUNCTION, so a property read
- * is always truthy and turns a missing user into `{ id }` instead of null. The
- * page module, the wrapper and the booted SDK run in a page; the SDK's one read is
- * stood in for, since it goes to a cloud and the emulator's helper ships in no
- * package a web suite may require (suite-portability).
+ * `fetchFullUser`: the wrapper's snapshot exposes `exists()` as a FUNCTION, so a property
+ * read is always truthy and turns a missing user into `{ id }` instead of null. Its one
+ * read is stood in for, since it goes to a cloud.
+ *
+ * The edit form's save runs the whole page on Firestore and Auth emulators of the case's
+ * own under the framework's real rules: an admin signs in and edits a seeded user.
  */
 const assert = require('node:assert/strict');
-const { describe, test, PAGE_CONFIG } = require('@omega.js/web/test');
+const { startFirebase } = require('../../../dist/vendor/devkit/test/firebase-emulator.js');
+const { describe, test, needs, casePage, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const path = require('node:path');
 const { brandPage } = require('../../lib/brand-page.js');
-const { CORE_DIR } = require('../../lib/web-target.js');
+const { RULES_SKIP, frameworkRules } = require('../../lib/framework-rules.js');
+const { CORE_DIR, THEMES_DIR } = require('../../lib/web-target.js');
 const { CLOUD } = require('../../lib/google-auth.js');
 
 const USERS_PAGE = path.join(CORE_DIR, 'js', 'pages', 'admin', 'users', 'index.js');
+
+// The search form, the directory table and the edit modal's form, as the page's layout names them
+const MARKUP = `<form id="user-search-form"><input type="search" name="search.query"></form>
+<table id="users-table"><tbody id="users-tbody"></tbody></table>
+<div class="modal" id="user-edit-modal"><div class="modal-dialog"><div class="modal-content"><div class="modal-body"><form id="user-edit-form">
+  <input type="checkbox" id="edit-role-admin" name="roles.admin">
+  <input type="text" id="edit-plan" name="subscription.product.id">
+  <input type="date" id="edit-expires" name="subscription.expires.date">
+  <button type="submit">Save changes</button>
+</form></div></div></div></div>`;
 
 describe('admin-users', () => {
   test('a missing user resolves to null, not a bare { id }', async () => {
@@ -37,5 +49,46 @@ describe('admin-users', () => {
 
     assert.strictEqual(read.ghost, null);
     assert.deepStrictEqual(read.present, { id: 'u1', auth: { email: 'a@x.test' } }, 'a present user still reads in full');
+  });
+});
+
+describe('admin-users-edit', { skip: RULES_SKIP || needs('firebase', 'java') }, () => {
+  test('the edit form saves the expiry as the end of its UTC day, wherever the admin is', async (t) => {
+    const firebase = await startFirebase({ projectId: 'demo-omega-web-admin-users-edit', prefix: 'omega-web-admin-users-edit-', rules: frameworkRules() });
+    t.after(() => firebase.stop());
+    const admin = await firebase.account({ doc: { roles: { admin: true } } });
+    const member = await firebase.account({ doc: { subscription: { product: { id: 'premium' } } } });
+
+    // Still Dec 31 in Los Angeles when it is already Jan 1 in UTC
+    const { load, call } = await casePage({
+      url: 'https://brand.test/admin/users',
+      html: MARKUP,
+      timeZone: 'America/Los_Angeles',
+      routes: { ...firebase.routes, 'GET /omega/admin/users/list': { json: { users: [{ uid: member.uid, email: member.email, plan: 'premium' }] } } },
+    });
+
+    await load({ theme: path.join(THEMES_DIR, 'bootstrap', '_theme.js'), users: USERS_PAGE });
+    await call(async ({ omega, users }, config, signIn) => {
+      await omega.initialize(config);
+      await omega.auth.signInWithEmailAndPassword(signIn.email, signIn.password);
+      await new Promise((resolve) => omega.auth.listen((state) => state.user.authenticated && resolve()));
+      await users.default();
+    }, { ...PAGE_CONFIG, ...firebase.config }, { email: admin.email, password: admin.password });
+
+    // Open the member's editor, and change the expiry once their document has filled it
+    await t.waitFor(() => call(() => document.querySelector('.btn-edit-user').click()), { timeout: SPAWN_TIMEOUT });
+    await t.waitFor(async () => assert.deepStrictEqual(await call(() => [document.getElementById('edit-plan').value, document.getElementById('user-edit-form').dataset.formState]), ['premium', 'ready']), { timeout: SPAWN_TIMEOUT });
+    await call(() => {
+      document.getElementById('edit-expires').value = '2026-12-31';
+      document.getElementById('user-edit-form').requestSubmit();
+    });
+
+    const expires = await t.waitFor(async () => {
+      const doc = await firebase.read(`users/${member.uid}`);
+      assert.ok(doc?.subscription?.expires, 'the edit is saved');
+      return doc.subscription.expires;
+    }, { timeout: SPAWN_TIMEOUT });
+
+    assert.deepStrictEqual(expires, { timestamp: '2026-12-31T23:59:59.000Z', timestampUNIX: Date.UTC(2026, 11, 31, 23, 59, 59) / 1000 });
   });
 });

@@ -11,8 +11,8 @@ const OPERATIONS = {
     { name: 'defaults', ensure: true },   // Schema-defaulted blocks the brand file lacks are materialized
     { name: 'company', ensure: true },    // The ONE key joining this brand to its company, asked when the file carries none
     { name: 'gitignore', ensure: true },  // brand + company .gitignore marker sections (state and secrets never committed)
-    { name: 'scripts', ensure: true },    // Root scripts say `omega` + deploy exists; target scripts fill from framework projectScripts
-    { name: 'agents', ensure: true },     // AGENTS.md manager import; the retired scope link removed
+    { name: 'scripts', ensure: true },    // Root manage + deploy minted when missing; target scripts fill from framework projectScripts
+    { name: 'agents', ensure: true },     // AGENTS.md manager import
     { name: 'claude-settings', ensure: true }, // The brand's .claude settings turn the omega plugin on and declare no marketplace; the machine install is checked
     { name: 'workflows', ensure: true },  // Composed .github/workflows/<target>-*.yml for targets the config does not enable are removed
     { name: 'env-keys', ensure: true },   // Brand-generated keys (the OMEGA_* trio + UNSUBSCRIBE_HMAC_KEY) minted into the brand .env when the cascade has none
@@ -148,7 +148,7 @@ const OPERATIONS = {
   assets: [
     { name: 'logo-gen', ensure: true },     // Wordmark + combomark from brandmark + brand.font (missing-only)
     { name: 'process', write: true },       // Color/black SVG variants + PNG size ladders per logo source
-    { name: 'templates', write: true },     // Brand PSDs seeded from the company + logo/text layers refreshed + PNG exports
+    { name: 'templates', write: true },     // The winning PSD (brand, else company) + logo/text layers refreshed + PNG exports
     { name: 'icons', write: true },         // macOS .icns + Windows .ico app icons (composited icon.png when the templates op made one)
     { name: 'social-icons', write: true },  // Brandmark-on-white social profile icons
     { name: 'reconcile', write: true },     // Derived files the brand's current sources do not name are deleted
@@ -189,14 +189,11 @@ const OPERATIONS = {
   ],
 
   migrations: [
-    { name: 'targets-rename', ensure: true, local: true }, // The brand's apps/ → targets/, workspaces glob following (runs ALONE, see manage.js)
-    { name: 'platform-names', ensure: true, local: true }, // The brand's own `platforms.win` → `platforms.windows`, `linux.snap` → `linux.formats.snap`, config/icons/macos/ → mac/
     { name: 'notifications', ensure: true }, // uid→owner + metadata/context/attribution + validate schema
     { name: 'users', ensure: true },         // plan→subscription + @omega.js/backend-schema backfill + orphan cleanup + validate
     { name: 'orders', ensure: true },        // payments-orders: legacy attribution.utm blob → first/last touches
     { name: 'payments-intents', ensure: true }, // payments-intents: legacy attribution.utm blob → first/last touches
     { name: 'payment-provider', ensure: true }, // Word rename: the stored `processor` field → `provider`, across all five payment collections
-    { name: 'state-retirement', ensure: true, local: true }, // The retired .omega/state.json content → config/omega.json5 + .env; the file's machine records stay
   ],
 
   bookmark: [

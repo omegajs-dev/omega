@@ -14,6 +14,8 @@
 // Libraries
 import { ready as domReady } from './dom.js';
 import { createLogger } from './logger.js';
+import { CLICK_ID_KEYS } from './attribution.js';
+import { isPlainObject } from '@omega.js/config/merge';
 
 const logger = createLogger('form-manager');
 
@@ -204,13 +206,12 @@ export class FormManager {
     const data = {};
 
     for (const [key, value] of params) {
-      // Skip tracking/UTM params and common non-form params
+      // Skip tracking/UTM params, every ad click id, and common non-form params
       if (
         key.startsWith('utm_')
         || key.startsWith('itm_')
         || key === 'cb'
-        || key === 'fbclid'
-        || key === 'gclid'
+        || CLICK_ID_KEYS.includes(key)
       ) {
         continue;
       }
@@ -1512,11 +1513,9 @@ export class FormManager {
     for (const [key, value] of Object.entries(obj)) {
       const path = prefix ? `${prefix}.${key}` : key;
 
-      if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+      if (isPlainObject(value)) {
         // Check if this is a checkbox group (object with boolean values)
-        const isCheckboxGroup = Object.values(value).every((v) => typeof v === 'boolean');
-
-        if (isCheckboxGroup) {
+        if (Object.values(value).every((v) => typeof v === 'boolean')) {
           // Keep as object for checkbox group handling
           result[path] = value;
         } else {

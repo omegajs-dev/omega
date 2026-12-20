@@ -4,6 +4,7 @@ const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
 const { commandOnPath } = require('@omega.js/devkit/command-path');
 const { spawnOnPath } = require('../utils/spawn-shell');
+const { STAGED_DIR } = require('../utils/stage-functions');
 const { PACKAGE_ROOT } = require('../../utils/package-root.js');
 
 /**
@@ -52,7 +53,7 @@ class WatchCommand extends BaseCommand {
    */
   getConfig() {
     const projectDir = this.main.firebaseProjectPath;
-    const functionsDir = path.join(projectDir, 'dist');
+    const functionsDir = path.join(projectDir, STAGED_DIR);
     const bemDir = PACKAGE_ROOT;
     const bemSrcDir = path.join(bemDir, 'src');
     const triggerFile = path.join(functionsDir, 'omega-reload-trigger.js');

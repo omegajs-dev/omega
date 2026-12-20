@@ -82,11 +82,9 @@ const omegaSocial = {
     const platform = resolveInput(ctx.lookup, markup.trim()) || markup.trim();
     if (!ctx.page) return '';
 
-    // Two shapes of the same scope: a migrated page may carry `resolved` INSIDE
-    // it; @omega.js/web's data cascade puts it beside `page` (its migrate
-    // rule 1: `page.resolved.` → `resolved.`). Config keys live under
-    // `resolved.config`, and `socials` is one of them.
-    const resolved = ctx.page.resolved || ctx.lookup('resolved');
+    // @omega.js/web's data cascade puts `resolved` beside `page`; config keys
+    // live under `resolved.config`, and `socials` is one of them.
+    const resolved = ctx.lookup('resolved');
     const socials = resolved && resolved.config && resolved.config.socials;
     const entry = socials && socials[platform];
     // An entry is a handle, or { handle, redirect } when the shortlink goes

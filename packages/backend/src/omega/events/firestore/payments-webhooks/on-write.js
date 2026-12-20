@@ -1,5 +1,6 @@
 import path from 'path';
 import powertools from 'node-powertools';
+import { titleCase } from '@omega.js/client/modules/text-case.js';
 import transitions from './transitions/index.js';
 import { trackPayment, isTrialConversion, resolveFirstCharge } from './analytics.js';
 import { acknowledgeRefusal, refuseRefundWithoutOrder, refuseResourceNotFound, refuseUidMismatch, refuseRefundNotLinked, refuseUserWithoutAuth } from './refusals.js';
@@ -508,7 +509,7 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
 
   // Auto-fill user name from payment provider if not already set
   if (!userData?.personal?.name?.first) {
-    const customerName = await extractCustomerName(resource, resourceType);
+    const customerName = extractCustomerName(resource, resourceType);
     if (customerName?.first) {
       await admin.firestore().doc(`users/${uid}`).set({
         personal: { name: customerName },
@@ -787,7 +788,7 @@ function applyRefundToPurchase(purchase, { refundDetails, updatedBy, now, nowUNI
  * @param {string} resourceType - 'subscription' | 'session' | 'invoice'
  * @returns {{ first: string, last: string }|null}
  */
-async function extractCustomerName(resource, resourceType) {
+function extractCustomerName(resource, resourceType) {
   let fullName = null;
 
   // Checkout sessions have customer_details.name
@@ -806,10 +807,9 @@ async function extractCustomerName(resource, resourceType) {
     const surname = resource.payer?.name?.surname;
 
     if (givenName) {
-      const { capitalize } = await import('../../../libraries/infer-contact.js');
       return {
-        first: capitalize(givenName) || null,
-        last: capitalize(surname) || null,
+        first: titleCase(givenName),
+        last: surname ? titleCase(surname) : null,
       };
     }
   }
@@ -818,10 +818,9 @@ async function extractCustomerName(resource, resourceType) {
   if (resourceType === 'subscription') {
     const addr = resource.shipping_address || resource.billing_address;
     if (addr?.first_name) {
-      const { capitalize } = await import('../../../libraries/infer-contact.js');
       return {
-        first: capitalize(addr.first_name) || null,
-        last: capitalize(addr.last_name) || null,
+        first: titleCase(addr.first_name),
+        last: addr.last_name ? titleCase(addr.last_name) : null,
       };
     }
   }
@@ -830,10 +829,9 @@ async function extractCustomerName(resource, resourceType) {
     return null;
   }
 
-  const { capitalize } = await import('../../../libraries/infer-contact.js');
   const parts = fullName.trim().split(/\s+/);
   return {
-    first: capitalize(parts[0]) || null,
-    last: capitalize(parts.slice(1).join(' ')) || null,
+    first: titleCase(parts[0]) || null,
+    last: titleCase(parts.slice(1).join(' ')) || null,
   };
 }

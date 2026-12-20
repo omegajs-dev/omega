@@ -1,5 +1,6 @@
 const path = require('path');
 const BaseCommand = require('./base-command');
+const { STAGED_DIR } = require('../utils/stage-functions');
 
 class McpCommand extends BaseCommand {
   async execute() {
@@ -9,7 +10,7 @@ class McpCommand extends BaseCommand {
     // lacks. The stage and the read below must name the same environment, or this
     // process reads an overlay its own stage never composed.
     await this.ensureStaged({ environment: 'development' });
-    const functionsDir = path.join(self.firebaseProjectPath, 'dist');
+    const functionsDir = path.join(self.firebaseProjectPath, STAGED_DIR);
 
     // Load the .env cascade so OMEGA_ADMIN_KEY is available
     require('@omega.js/config').loadEnv(functionsDir, { environment: 'development', env: this.env });

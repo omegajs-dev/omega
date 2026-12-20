@@ -28,6 +28,7 @@ const { captureTree, sameProcess } = require('./lib/kill-tree.js');
 const registry = require('./lib/registry.js');
 const { STOP_SIGNALS } = require('@omega.js/devkit/stop-signals');
 const { readProcessTable } = require('@omega.js/devkit/process-tree');
+const { isPlainObject } = require('@omega.js/config/merge');
 
 // ---------- Upstream registry (from disk) ----------
 
@@ -326,7 +327,7 @@ const callMetaTool = async (name, args) => {
     // Optional per-session env override for the child (e.g. a debug port).
     // A running child was spawned WITHOUT it — restart so the values apply.
     let envNote = '';
-    if (args?.env && typeof args.env === 'object' && !Array.isArray(args.env)) {
+    if (isPlainObject(args?.env)) {
       const bad = Object.entries(args.env).find(([, value]) => typeof value !== 'string');
       if (bad) return errorResult(`env values must be strings (got ${typeof bad[1]} for "${bad[0]}")`);
       session[target].envOverride = { ...args.env };

@@ -9,6 +9,7 @@ const { envReader, instanceEnv } = require('../../env.js');
 const instance = () => require('../../../index.js');
 const assertLicensedPayments = require('../license.js');
 const { LIVE_URL, SANDBOX_URL, sessionOf, keepToken, tryAuth } = require('../paypal-session.js');
+const namingResource = require('../naming-resource.js');
 const { stamp } = require('../../stamp.js');
 
 // The statuses of a subscription transaction that took money, refunded since or not
@@ -565,11 +566,7 @@ const PayPal = {
 
 // A plan's PayPal billing unit read back as ours, a failure naming the plan
 function planUnit(plan, paypalUnit) {
-  try {
-    return intervalFromPaypal(paypalUnit);
-  } catch (e) {
-    throw new Error(`PayPal plan "${plan.id}": ${e.message}`, { cause: e });
-  }
+  return namingResource({ provider: 'paypal', resourceType: 'plan', resourceId: plan.id }, () => intervalFromPaypal(paypalUnit));
 }
 
 /**

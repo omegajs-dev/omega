@@ -11,6 +11,7 @@
  */
 const { envSchemaEntry, baseMissingKeys, missingConfigKeys } = require('@omega.js/config');
 const { getEnvironment } = require('@omega.js/config/environment');
+const { errorWithCode } = require('../helpers/error-with-code.js');
 
 /** How a missing key gets fixed, by who is supposed to provide it. */
 function remedy(entry) {
@@ -69,11 +70,9 @@ function require_(name, options) {
   if (value) { return value; }
 
   const entry = envSchemaEntry(name);
-  // code 500 like the libraries' other faults (errorWithCode): a missing key
-  // is the server's misconfiguration, never the caller's input
-  const error = new Error(`${name} is missing from the .env cascade — ${entry.description} ${remedy(entry)}`);
+  // A missing key is the server's misconfiguration, never the caller's input
+  const error = errorWithCode(`${name} is missing from the .env cascade: ${entry.description} ${remedy(entry)}`, 500);
   error.name = 'MissingEnvKeyError';
-  error.code = 500;
   throw error;
 }
 
@@ -91,12 +90,12 @@ function assertRequired(target = 'backend', { env = process.env } = {}) {
   if (missing.length === 0) { return; }
 
   const lines = missing.map((name) => `  - ${name}: ${envSchemaEntry(name).description}`);
-  const error = new Error(
+  const error = errorWithCode(
     `${missing.length} required env ${missing.length === 1 ? 'key is' : 'keys are'} missing from the .env cascade:\n${lines.join('\n')}\n`
     + `${remedy(envSchemaEntry(missing[0]))}`,
+    500,
   );
   error.name = 'MissingEnvKeysError';
-  error.code = 500;
   error.keys = missing;
   throw error;
 }
@@ -119,12 +118,12 @@ function assertRules(config, target = 'backend', { env = process.env } = {}) {
   if (missing.length === 0) { return; }
 
   const named = missing.map((row) => row.text).join(', ');
-  const error = new Error(
+  const error = errorWithCode(
     `${missing.length} env ${missing.length === 1 ? 'key this brand\'s config requires is' : 'keys this brand\'s config requires are'} missing from the .env cascade: ${named}. `
     + `${remedy(envSchemaEntry(missing[0].key))}`,
+    500,
   );
   error.name = 'MissingConditionalEnvKeysError';
-  error.code = 500;
   error.keys = missing.map((row) => row.key);
   throw error;
 }

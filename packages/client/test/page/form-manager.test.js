@@ -94,6 +94,20 @@ describe('form-manager', () => {
     });
   }
 
+  test('FormManager Module > a field fills from the query string, and no ad click id fills one', async () => {
+    const { call } = await clientPage({
+      url: 'https://brand.test/contact?name=Ada&ttclid=abc&msclkid=def',
+      html: '<form id="form"><input name="name"><input name="ttclid"><input name="msclkid"><button type="submit">Send</button></form>',
+      modules: { forms: SRC_PATH },
+    });
+    const values = await call(({ omega, forms }) => {
+      new forms.FormManager(omega, '#form', { autoReady: false });
+      return ['name', 'ttclid', 'msclkid'].map((name) => document.querySelector(`[name="${name}"]`).value);
+    });
+
+    assert.deepStrictEqual(values, ['Ada', '', '']);
+  });
+
   test('FormManager Module > constructor fails loud when the form is missing', async () => {
     const { call } = await clientPage({ modules: { forms: SRC_PATH } });
     await assert.rejects(call(({ omega, forms }) => { new forms.FormManager(omega, '#definitely-not-a-form'); }), { message: /Form not found/ });

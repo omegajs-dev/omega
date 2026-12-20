@@ -5,7 +5,7 @@ const fs = require('fs');
 
 const build = require('../../../dist/build.js');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/desktop/test');
+const { describe, test, mkTmp, run, verbEnv } = require('@omega.js/desktop/test');
 const { ENV_FILE } = require('../../../dist/vendor/devkit/env-file.js');
 const root = build.getRootPath('main');
 
@@ -122,6 +122,33 @@ describe('CLI', () => {
         throw new Error(`\`omega ${argv.join(' ')}\` applied the project .env (GH_TOKEN=${boxed.stdout}): the box reads only the shell and its own file.`);
       }
     }
+  });
+
+  test("the .env overlay the CLI loads is its verb's, whichever terminal it is typed in", () => {
+    const projectDir = mkTmp('omega-cli-overlay-');
+    for (const overlay of ['', '.development', '.testing', '.production']) fs.writeFileSync(path.join(projectDir, `${ENV_FILE}${overlay}`), `BRAND_PROBE="${overlay}"\n`);
+    const boot = `require(${JSON.stringify(path.join(root, 'dist', 'cli.js'))}); process.stdout.write(process.env.BRAND_PROBE);`;
+    const probe = (verb, env) => run(process.execPath, ['-e', boot, 'omega', verb], { cwd: projectDir, env: verbEnv(env) }).output;
+
+    assert.strictEqual(probe('build', { TERM_PROGRAM: 'vscode' }), '.production');
+    assert.strictEqual(probe('dev', { TERM_PROGRAM: 'iTerm.app' }), '.development');
+    assert.strictEqual(probe('build', { TERM_PROGRAM: 'vscode', OMEGA_ENVIRONMENT: 'testing' }), '.testing');
+  });
+
+  test("the config overlay a verb composes is its verb's too, so a laptop never ships the development one", () => {
+    const projectDir = mkTmp('omega-cli-config-');
+    const config = (name) => `{ brand: { id: 'acme', name: '${name}' }, targets: { desktop: { type: 'desktop' } } }`;
+    fs.mkdirSync(path.join(projectDir, 'config'));
+    fs.writeFileSync(path.join(projectDir, 'config', 'omega.json5'), config('base'));
+    for (const overlay of ['development', 'testing', 'production']) fs.writeFileSync(path.join(projectDir, 'config', `omega.${overlay}.json5`), `{ brand: { name: '${overlay}' } }`);
+    const boot = `require(${JSON.stringify(path.join(root, 'dist', 'cli.js'))}); process.stdout.write(require(${JSON.stringify(path.join(root, 'dist', 'build.js'))}).getConfig().brand.name);`;
+    const probe = (verb, env = {}) => run(process.execPath, ['-e', boot, 'omega', verb], { cwd: projectDir, env: verbEnv({ TERM_PROGRAM: 'vscode', OMEGA_HOME: path.join(projectDir, 'home'), ...env }) }).output;
+
+    assert.deepStrictEqual(Object.fromEntries(['deploy', 'release', 'validate-certs', 'sign-windows', 'build', 'dev', 'test', 'clean'].map((verb) => [verb, probe(verb)])), {
+      deploy: 'production', release: 'production', 'validate-certs': 'production', 'sign-windows': 'production', build: 'production',
+      dev: 'development', test: 'testing', clean: 'development',
+    });
+    assert.strictEqual(probe('deploy', { OMEGA_ENVIRONMENT: 'testing' }), 'testing');
   });
 
   test('update: --dry-run reaches devkit runUpdate as dryRun, and a bare run installs', async () => {

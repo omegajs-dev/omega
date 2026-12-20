@@ -4,12 +4,13 @@
  * and every verb runs the local scaffold itself.
  */
 const path = require('node:path');
+const { verbOf, verbEnvironment } = require('@omega.js/devkit/verbs');
 
 // Resolve the .env cascade from the consumer project before any command runs
-// (shell > local .env > brand .env > company .env). The target name delivers
-// the schema's `deliverAs` renames into process.env: the brand's
-// GOOGLE_ANALYTICS_SECRET_WEB arrives as GOOGLE_ANALYTICS_SECRET.
-require('@omega.js/config').loadEnv(process.cwd(), { target: 'web' });
+// (shell > target .env > brand .env > company .env), with the verb's own overlay.
+// The target name keeps the shared levels to web's keys, as its CI build gets them,
+// and delivers GOOGLE_ANALYTICS_SECRET_WEB as GOOGLE_ANALYTICS_SECRET.
+require('@omega.js/config').loadEnv(process.cwd(), { target: 'web', environment: verbEnvironment(verbOf(process.argv.slice(2))) });
 
 const { createCliRouter } = require('@omega.js/devkit/cli-router');
 

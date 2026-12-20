@@ -7,6 +7,7 @@
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const { setEnvironment, buildLaneEnvironment } = require('@omega.js/config/environment');
+const { isPlainObject } = require('@omega.js/config/merge');
 const fs = require('fs');
 const JSON5 = require('json5');
 const { force } = require('node-powertools');
@@ -163,7 +164,7 @@ function triggerRebuild(files, log) {
     files = [files];
   } else if (Array.isArray(files)) {
     // already an array
-  } else if (typeof files === 'object' && files !== null) {
+  } else if (isPlainObject(files)) {
     files = Object.keys(files);
   } else {
     log.error('Invalid files for triggerRebuild()');

@@ -7,7 +7,10 @@
  * lodash of its own. `temporary` stores live under the OS tmpdir, the rest under
  * `./.data/`; both are namespaced by `uniqueAppName`.
  */
+const os = require('os');
 const jetpack = require('fs-jetpack');
+const { LowSync } = require('lowdb');
+const { JSONFileSync } = require('lowdb/node');
 const { writeJson } = require('@omega.js/devkit/write-json');
 const { get: _get, set: _set } = require('lodash');
 
@@ -47,10 +50,8 @@ class Storage {
     const subfolder = `storage/${omega.options.uniqueAppName || 'primary'}/${options.name}`;
 
     // Setup lowdb
-    const { LowSync } = require('lowdb');
-    const { JSONFileSync } = require('lowdb/node');
     const location = options.temporary
-      ? `${require('os').tmpdir()}/${subfolder}.json`
+      ? `${os.tmpdir()}/${subfolder}.json`
       : `./.data/${subfolder}.json`;
 
     // Log

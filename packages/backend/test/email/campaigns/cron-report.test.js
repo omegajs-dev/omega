@@ -88,6 +88,18 @@ describe('The newsletter run reports after the send, and keeps the report out of
     assert.strictEqual(new Map(campaigns).get(`marketing-campaigns/${CAMPAIGN_ID}`).status, 'failed', 'the campaign is marked failed');
   });
 
+  test('a config naming a newsletter template omega lacks fails the campaign in one pass, so no later run pays for it again', async () => {
+    const config = brandConfig();
+    config.marketing.newsletter.content.template = 'mosaic';
+
+    const { api, campaigns, logged } = await runCron({ ...newsletterCampaign(), recurrence: { pattern: 'weekly', hour: 10, minute: 0, day: 1 } }, config);
+    const campaign = new Map(campaigns).get(`marketing-campaigns/${CAMPAIGN_ID}`);
+
+    assert.strictEqual(api.beehiivPosts().length, 0, 'nothing is posted');
+    assert.strictEqual(campaign.status, 'failed', `the campaign ends as a permanent fault; the cron logged: ${logged}`);
+    assert.match(campaign.error, /Unknown newsletter template "mosaic"/, 'and its document names the template');
+  });
+
   test('a brand whose newsletter names its categories alone sends once, and the run is stored', async () => {
     // `tone` and `template` are optional, and Firestore refuses a history holding an undefined
     const config = brandConfig();

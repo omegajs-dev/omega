@@ -106,6 +106,13 @@ describe('readTestArgs', () => {
     }
   });
 
+  test('a kebab flag with a digit is refused by the name typed, never by its camel twin', () => {
+    // `--1-2` lands as `1-2` plus its twin `12`, an integer key that object order lists first.
+    for (const [args, named] of [[['--1-2'], '--1-2'], [['--foo-2x'], '--foo-2x']]) {
+      assert.strictEqual(readLine(args).refused.split(':')[0], `omega test refuses ${named}`, args.join(' '));
+    }
+  });
+
   test('--extended, --continue, --key and --webhook-key are flags a run takes', () => {
     assert.strictEqual(readLine(['--extended', '--continue', '--key=a', '--webhook-key=b']).refused, null);
   });

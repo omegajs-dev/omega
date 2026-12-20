@@ -10,7 +10,8 @@
 
 // Libraries
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
-import { formatTimeAgo, capitalize, setStatValue, setStatSubValue } from '__main_assets__/js/libs/admin-helpers.js';
+import { formatTimeAgo, setStatValue, setStatSubValue } from '__main_assets__/js/libs/admin-helpers.js';
+import { upperFirst } from '@omega.js/client/modules/text-case.js';
 import omega from '@omega.js/web/runtime';
 import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
 
@@ -196,9 +197,7 @@ function renderRow(row) {
   const auth = row.auth;
 
   // Plan cell — accent chip for paid plans, quiet chip for basic
-  const planChip = isPaid
-    ? `<span class="omega-chip omega-chip--accent">${escape(capitalize(plan))}</span>`
-    : `<span class="omega-chip">${escape(capitalize(plan))}</span>`;
+  const planChip = `<span class="omega-chip${isPaid ? ' omega-chip--accent' : ''}">${escape(upperFirst(plan))}</span>`;
   const subStatus = row.subscriptionStatus && isPaid
     ? `<div class="text-muted mt-1" style="font-size: 0.7rem;">${escape(row.subscriptionStatus)}</div>`
     : '';
@@ -604,7 +603,7 @@ function initEditForm() {
     // Handle expiry date
     const expiresDate = data?.subscription?.expires?.date;
     if (expiresDate) {
-      const expiresTimestamp = Math.floor(new Date(expiresDate + 'T23:59:59').getTime() / 1000);
+      const expiresTimestamp = Math.floor(new Date(`${expiresDate}T23:59:59Z`).getTime() / 1000);
       update.subscription.expires = {
         timestamp: new Date(expiresTimestamp * 1000).toISOString(),
         timestampUNIX: expiresTimestamp,

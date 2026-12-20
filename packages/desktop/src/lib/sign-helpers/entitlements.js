@@ -1,11 +1,12 @@
 // Generate dist/config/entitlements.mac.plist from @omega.js/desktop defaults + consumer overrides.
 //
-// The overrides are config/omega.json5's `entitlements.mac`, one key per entitlement:
+// The overrides are config/omega.json5's `platforms.mac.entitlements`, one key per entitlement:
 //   'com.apple.security.cs.allow-jit': false
-// A key set to `null` or `undefined` drops that default entitlement.
+// They merge over the defaults by the one merge rule, and a key set to `null` drops that default.
 
 const path    = require('path');
 const jetpack = require('fs-jetpack');
+const { deepMerge, isPlainObject, withoutNulls } = require('@omega.js/config/merge');
 
 // @omega.js/desktop's canonical mac entitlement defaults. Mirrors the legacy build/entitlements.mac.plist.
 const DEFAULT_MAC_ENTITLEMENTS = {
@@ -26,17 +27,10 @@ const DEFAULT_MAC_ENTITLEMENTS = {
 };
 
 function mergeMacEntitlements(consumerOverrides) {
-  const merged = { ...DEFAULT_MAC_ENTITLEMENTS };
-  if (consumerOverrides && typeof consumerOverrides === 'object') {
-    for (const [key, value] of Object.entries(consumerOverrides)) {
-      if (value === null || value === undefined) {
-        delete merged[key];                  // explicit removal
-      } else {
-        merged[key] = value;
-      }
-    }
+  if (consumerOverrides != null && !isPlainObject(consumerOverrides)) {
+    throw new Error(`[@omega.js/desktop:entitlements] platforms.mac.entitlements is a ${Array.isArray(consumerOverrides) ? 'list' : typeof consumerOverrides}: it is a map of entitlement key → value, with null removing a default`);
   }
-  return merged;
+  return withoutNulls(deepMerge(DEFAULT_MAC_ENTITLEMENTS, consumerOverrides));
 }
 
 function renderPlist(entitlements) {

@@ -18,10 +18,18 @@ const { stripVTControlCharacters } = require('node:util');
 // bins write to, and no service walk ever touches a fixture brand.
 const manageCalls = [];
 let manageReport = { hasErrors: false, results: {}, brand: {} };
+// What the walk does to the env it is handed before it reports (a case's brand .env load)
+let manageSideEffect = () => {};
+
+// The real walk, for the cases about the .env load it does at the brand root. Its
+// `disperse` service holds no operation, so nothing else of the walk runs.
+const { runManage: realRunManage } = require('../../src/manage.js');
+const realManageLoad = (brandRoot, env) => realRunManage(brandRoot, { lane: 'boot', service: 'disperse', env });
 
 stubModule(require.resolve('../../src/manage.js'), {
   runManage: async (startDir, options) => {
     manageCalls.push({ startDir, options });
+    await manageSideEffect(startDir, options.env);
     fs.appendFileSync(path.join(startDir, 'calls.log'), `${JSON.stringify({ name: 'delivery-lane', cwd: startDir, argv: [] })}\n`);
     return manageReport;
   },
@@ -100,7 +108,10 @@ require('../lib/machine-floor.js');
 
 const deployCommand = require('../../src/commands/deploy.js');
 const { selectTargets, buildForwardedFlags } = deployCommand;
+const { parseArgv } = require('@omega.js/devkit/argv');
 const { BOOT_SERVICES } = require('../../src/config.js');
+// The walk refuses a brand whose frameworks are not on this manager's version
+const { version: FAMILY_VERSION } = require('../../package.json');
 
 // ─── Fixture staging (commands/test.test.js pattern) ─────────────────────────
 
@@ -126,6 +137,7 @@ const record = (phase) => fs.appendFileSync(path.join(brandRoot, 'calls.log'), J
   phase: phase,
   cwd: process.cwd(),
   argv: process.argv.slice(2),
+  ...('DEPLOY_FOLD_PROBE' in process.env ? { probe: process.env.DEPLOY_FOLD_PROBE } : {}),
 }) + '\\n');
 record('start');
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -214,7 +226,7 @@ function stageBrand(extra = []) {
 
     const pkgDir = path.join(brand, 'node_modules', `@omega.js/${type}`);
     jetpack.write(path.join(pkgDir, 'package.json'), JSON.stringify({
-      name: `@omega.js/${type}`, bin: { omega: './bin.js' },
+      name: `@omega.js/${type}`, version: FAMILY_VERSION, bin: { omega: './bin.js' },
     }));
     jetpack.write(path.join(pkgDir, 'bin.js'), fakeBinSource(type));
     jetpack.write(path.join(pkgDir, 'ensure-target.js'), fakeEnsureTargetSource(type));
@@ -309,6 +321,37 @@ describe('deploy-command', () => {
     const web = readCalls(brand).find((call) => call.name === 'web');
     assert.ok(web.argv.includes('--snapshot=sha1234567890abcdef'), 'while the framework\'s own `omega deploy` still hears them');
     assert.strictEqual(code, undefined);
+  });
+
+  test("a target's deploy starts from the shell: the delivery lane's brand .env load never rides into it", async (t) => {
+    const { brand } = stageBrand();
+    jetpack.write(path.join(brand, '.env'), 'DEPLOY_FOLD_PROBE="brand-made-up"\n');
+    const env = ownEnv({ OMEGA_HOME: mkTmp('mgr-deploy-home-'), DEPLOY_FOLD_PROBE: undefined });
+    manageSideEffect = realManageLoad;
+    t.after(() => { manageSideEffect = () => {}; });
+
+    const code = await runDeployCommand(brand, { env });
+
+    assert.strictEqual(code, undefined, 'all targets green');
+    assert.strictEqual(env.DEPLOY_FOLD_PROBE, 'brand-made-up', "the lane's load landed in its own env");
+    assert.deepStrictEqual(readCalls(brand).map((call) => [call.name, call.probe]), [['backend', undefined], ['web', undefined]], 'no target starts with a brand .env value as a shell key: it folds its own cascade');
+  });
+
+  test("a custom target's deploy starts with the brand's keys, read for production: nothing in it can fold them", async (t) => {
+    const { brand } = stageBrand();
+    const record = `node -e "require('fs').appendFileSync(require('path').join(process.cwd(),'..','..','calls.log'), JSON.stringify({name:'api',phase:'start',argv:['deploy'],probe:process.env.DEPLOY_FOLD_PROBE})+'\\n')"`;
+    addCustomTarget(brand, 'api', { deploy: record });
+    jetpack.write(path.join(brand, '.env'), 'DEPLOY_FOLD_PROBE="base-made-up"\n');
+    jetpack.write(path.join(brand, '.env.development'), 'DEPLOY_FOLD_PROBE="development-made-up"\n');
+    jetpack.write(path.join(brand, '.env.production'), 'DEPLOY_FOLD_PROBE="production-made-up"\n');
+    manageSideEffect = realManageLoad;
+    t.after(() => { manageSideEffect = () => {}; });
+
+    const code = await runDeployCommand(brand, { env: ownEnv({ OMEGA_HOME: mkTmp('mgr-deploy-home-'), DEPLOY_FOLD_PROBE: undefined }) });
+
+    assert.strictEqual(code, undefined, 'all targets green');
+    const probes = Object.fromEntries(readCalls(brand).map((call) => [call.name, call.probe]));
+    assert.deepStrictEqual(probes, { backend: undefined, web: undefined, api: 'production-made-up' });
   });
 
   test('bare run fans out to every target, BACKEND FIRST, each spawned `deploy` in its own cwd', async () => {
@@ -760,6 +803,15 @@ describe('deploy-command', () => {
       platforms: 'mac,win',
     });
     assert.deepStrictEqual(flags, ['--dry-run', '--no-secrets', '--platforms=mac,win']);
+  });
+
+  test('buildForwardedFlags: a kebab flag with a digit forwards once, its camel twin skipped', () => {
+    assert.deepStrictEqual(buildForwardedFlags(parseArgv(['deploy', '--foo-2x=1'])), ['--foo-2x=1']);
+  });
+
+  test('buildForwardedFlags: a camel twin is skipped, a camel key with no dashed original forwards', () => {
+    assert.deepStrictEqual(buildForwardedFlags({ 'dry-run': true, dryRun: true }), ['--dry-run']);
+    assert.deepStrictEqual(buildForwardedFlags({ _: ['deploy'], dryRun: true }), ['--dryRun']);
   });
 
   test('buildForwardedFlags: the run\'s env never reaches a target\'s command line', () => {

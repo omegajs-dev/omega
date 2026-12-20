@@ -1,6 +1,9 @@
 const path = require('path');
+const { isPlainObject } = require('@omega.js/config/merge');
 const { validate, pathParams } = require('../helpers/schema.js');
+const { User } = require('../helpers/account.js');
 const { loadHandler } = require('../libraries/load-handler.js');
+const { errorWithCode } = require('../helpers/error-with-code.js');
 
 // The module that issues a schema's require: a resolution failure it issues is a missing schema file
 const LOADER = require.resolve('../libraries/load-handler.js');
@@ -44,22 +47,8 @@ class Settings {
     dir = dir || `${ctx.omega.cwd}/schemas`;
     routePath = typeof routePath === 'undefined' ? schemaName : routePath;
 
-    // The raw parts, by name: the route receives the validated merge as `data`
-    const factory = loadSchema(ctx, path.resolve(dir, schemaName), (request.method || '').toLowerCase(), schemaName);
-    const declaration = factory({
-      user: user || ctx.user,
-      body: request.body || {},
-      query: request.query || {},
-      path: request.path || '',
-      method: request.method || '',
-      headers: request.headers || {},
-      geolocation: request.geolocation || {},
-    });
-
-    if (Object.prototype.toString.call(declaration) !== '[object Object]') {
-      throw ctx.report(`Invalid schema ${schemaName}: the schema function must return a plain field declaration`, {code: 500});
-    }
-
+    // The route receives the validated merge as `data`
+    const declaration = Settings.declarationOf({ dir, schema: schemaName, request, user: user || ctx.user, log: (...args) => ctx.log(...args) });
     const { data, error } = validate(declaration, typeof input === 'undefined' ? request.data : input, {
       pathParams: pathParams(request.path, routePath),
     });
@@ -72,10 +61,41 @@ class Settings {
 
     return data;
   }
+
+  /**
+   * A route schema's declaration: its file (`<schema>/<method>.js`, else
+   * `<schema>/index.js`) called with the request's raw parts by name. resolve()
+   * validates against it, and an MCP tool offers it (mcp/utils.js routeInputSchema()).
+   * @param {object} options - `dir`, the schemas directory, and the rest below.
+   * @param {string} options.schema - the schema name, without `.js`.
+   * @param {object} [options.request] - the request the parts are read off (default: none, every part empty).
+   * @param {object} [options.user] - the `User` the schema receives (default: a signed-out one).
+   * @param {Function} [options.log] - told which file loaded.
+   * @returns {object} the declaration.
+   * @throws {Error} a `code: 500` Error when no schema file exists or it returns no plain declaration.
+   */
+  static declarationOf({ dir, schema, request = {}, user = new User(), log = () => {} }) {
+    const factory = loadSchema(path.resolve(dir, schema), (request.method || '').toLowerCase(), schema, log);
+    const declaration = factory({
+      user,
+      body: request.body || {},
+      query: request.query || {},
+      path: request.path || '',
+      method: request.method || '',
+      headers: request.headers || {},
+      geolocation: request.geolocation || {},
+    });
+
+    if (!isPlainObject(declaration)) {
+      throw errorWithCode(`Invalid schema ${schema}: the schema function must return a plain field declaration`, 500);
+    }
+
+    return declaration;
+  }
 }
 
 // The schema module: the method file (post.js) first, then index.js
-function loadSchema(ctx, schemaDir, method, schemaName) {
+function loadSchema(schemaDir, method, schemaName, log) {
   const methodFile = `${method}.js`;
 
   // Fall back only when THIS file is missing; one that loads and throws surfaces.
@@ -89,7 +109,7 @@ function loadSchema(ctx, schemaDir, method, schemaName) {
 
   try {
     const factory = loadHandler(path.resolve(schemaDir, methodFile));
-    ctx.log(`Settings.resolve(): Loaded method-specific schema: ${schemaName}/${methodFile}`);
+    log(`Settings.resolve(): Loaded method-specific schema: ${schemaName}/${methodFile}`);
 
     return factory;
   } catch (methodErr) {
@@ -100,7 +120,7 @@ function loadSchema(ctx, schemaDir, method, schemaName) {
 
   try {
     const factory = loadHandler(path.resolve(schemaDir, 'index.js'));
-    ctx.log(`Settings.resolve(): Method-specific schema not found, using main schema fallback`);
+    log(`Settings.resolve(): Method-specific schema not found, using main schema fallback`);
 
     return factory;
   } catch (indexErr) {
@@ -108,10 +128,7 @@ function loadSchema(ctx, schemaDir, method, schemaName) {
       throw indexErr;
     }
 
-    throw ctx.report(
-      `No schema for ${method.toUpperCase()} request: expected ${schemaName}/${methodFile} or ${schemaName}/index.js`,
-      {code: 500},
-    );
+    throw errorWithCode(`No schema for ${method.toUpperCase()} request: expected ${schemaName}/${methodFile} or ${schemaName}/index.js`, 500);
   }
 }
 

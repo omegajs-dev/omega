@@ -1,12 +1,13 @@
 /**
  * Schema for POST /marketing/contact
+ * Each description is also the create_contact MCP tool's (routeInputSchema()).
  */
 export default() => ({
-  email: { type: 'string', required: true },
-  firstName: { type: 'string', default: '' },
-  lastName: { type: 'string', default: '' },
-  source: { type: 'string', default: 'unknown' },
-  tags: { type: 'array', default: [] },
-  skipValidation: { type: 'boolean', default: false },
-  'g-recaptcha-response': { type: 'string' },
+  email: { type: 'string', required: true, description: 'Contact email address' },
+  firstName: { type: 'string', default: '', description: 'First name' },
+  lastName: { type: 'string', default: '', description: 'Last name' },
+  source: { type: 'string', default: 'unknown', description: 'Contact source (e.g. "manual", "import")' },
+  tags: { type: 'array', of: { type: 'string' }, default: [], description: 'Contact tags (admin only)' },
+  skipValidation: { type: 'boolean', default: false, description: 'Skip email validation but the format check (admin only)' },
+  'g-recaptcha-response': { type: 'string', description: 'The reCAPTCHA token a public sign-up sends; an admin caller skips the check' },
 });

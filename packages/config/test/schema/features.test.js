@@ -117,11 +117,11 @@ describe('features', () => {
   });
 
   // ─── the shapes the validator refuses ───
-  test('a product `features` ARRAY is refused: it is a map of values', () => {
+  test('a product `features` ARRAY is refused like any other non-map', () => {
     const { errors } = validate({
       payment: { products: [{ id: 'basic', name: 'Basic', type: 'subscription', features: [{ id: 'saves', name: 'Saves', value: 100 }] }] },
     });
 
-    assert.ok(errors.some((e) => e.includes('config.payment.products[0]') && e.includes('must be a map of values')), `expected an array-shape error, got ${JSON.stringify(errors)}`);
+    assert.ok(errors.includes('config.payment.products[0] (basic) features must be a map of feature id → value, got array'), `expected the map error, got ${JSON.stringify(errors)}`);
   });
 });

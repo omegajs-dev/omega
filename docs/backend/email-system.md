@@ -247,7 +247,7 @@ resolveEmailTemplate('card')         // → card | plain | order | feedback
 resolveNewsletterTemplate('clean')   // → clean | editorial | field-report
 ```
 
-No aliases. Callers use direct template names. Unknown email templates fall back to `card` with a console warning.
+No aliases. Callers use direct template names, and a send that names none renders `card`. An unknown name never renders as another template: `resolveEmailTemplate` throws a 400 naming the four, and `resolveNewsletterTemplate` throws naming its three.
 
 ### Template Builder Signature
 

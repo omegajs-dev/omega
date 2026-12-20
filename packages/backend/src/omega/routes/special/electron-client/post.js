@@ -2,6 +2,7 @@
  * POST /special/electron-client - Setup a @omega.js/desktop client
  * Returns client configuration with optional auth
  */
+import { v5 as uuidv5 } from 'uuid';
 import { buildPublicConfig } from '../../brand/public-config.js';
 
 export default async ({ ctx, omega, data, analytics }) => {
@@ -30,9 +31,8 @@ export default async ({ ctx, omega, data, analytics }) => {
 
   // Generate UUID if uid is available
   if (uid) {
-    const uuidLib = omega.require('uuid');
     const NAMESPACE = '6ba7b810-9dad-11d1-80b4-00c04fd430c8';
-    uuid = uuidLib.v5(uid, NAMESPACE);
+    uuid = uuidv5(uid, NAMESPACE);
   }
 
   // Validate config — kept only when the REQUEST is admin-authenticated (the

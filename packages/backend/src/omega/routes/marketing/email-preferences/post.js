@@ -55,19 +55,17 @@ async function handleAuthenticated({ ctx, omega, user, data, analytics }) {
   const uid = user.auth.uid;
   const email = user.auth.email;
   const ip = ctx.request.geolocation?.ip || null;
-  const timestamp = ctx.meta.startTime.timestamp;
-  const timestampUNIX = ctx.meta.startTime.timestampUNIX;
 
   // Build the consent.marketing mutation
   const marketingPatch = action === 'subscribe'
     ? {
       status: 'granted',
-      grantedAt: { timestamp, timestampUNIX, source: 'account', ip, text: null },
+      grantedAt: { ...ctx.meta.startTime, source: 'account', ip, text: null },
       // Leave revokedAt untouched — informational record of most recent revoke
     }
     : {
       status: 'revoked',
-      revokedAt: { timestamp, timestampUNIX, source: 'account', ip, text: null },
+      revokedAt: { ...ctx.meta.startTime, source: 'account', ip, text: null },
       // Leave grantedAt untouched — informational record of original grant
     };
 
@@ -239,17 +237,15 @@ async function mirrorAnonymousToUserDoc({ ctx, omega, email, action }) {
 
   const userDoc = snapshot.docs[0];
   const uid = userDoc.id;
-  const timestamp = ctx.meta.startTime.timestamp;
-  const timestampUNIX = ctx.meta.startTime.timestampUNIX;
 
   const marketingPatch = action === 'unsubscribe'
     ? {
       status: 'revoked',
-      revokedAt: { timestamp, timestampUNIX, source: 'sendgrid', ip: null, text: null },
+      revokedAt: { ...ctx.meta.startTime, source: 'sendgrid', ip: null, text: null },
     }
     : {
       status: 'granted',
-      grantedAt: { timestamp, timestampUNIX, source: 'sendgrid', ip: null, text: null },
+      grantedAt: { ...ctx.meta.startTime, source: 'sendgrid', ip: null, text: null },
     };
 
   await admin.firestore().doc(`users/${uid}`).set({

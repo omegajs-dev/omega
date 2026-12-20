@@ -10,6 +10,7 @@
  * The profile URL derives from template-kit's platform patterns. The object form
  * is for a destination that is NOT the profile URL, which sameAs still points at.
  */
+const { isPlainObject } = require('@omega.js/config/merge');
 const { SOCIAL_URLS } = require('@omega.js/template-kit/data/social-urls');
 const { redirectPage } = require('./redirect-page.js');
 
@@ -49,7 +50,7 @@ function profileUrl(key, handle) {
 function readSocials(config) {
   if (config === undefined || config === null) return [];
 
-  if (typeof config !== 'object' || Array.isArray(config)) {
+  if (!isPlainObject(config)) {
     throw new Error(
       `socials must be a map of platform → handle — got ${Array.isArray(config) ? 'array' : typeof config}`,
     );
@@ -83,7 +84,7 @@ function readSocial(key, value) {
     return url ? { key, handle: value, url, redirect: url } : null;
   }
 
-  if (typeof value !== 'object' || Array.isArray(value)) {
+  if (!isPlainObject(value)) {
     throw new Error(`${at} must be a handle string or { handle, redirect } — got ${Array.isArray(value) ? 'array' : typeof value}`);
   }
 

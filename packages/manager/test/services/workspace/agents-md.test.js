@@ -2,9 +2,9 @@
 // op writes the brand root through devkit's one AGENTS.md builder (its own
 // cases: packages/devkit/test/scaffold/agents-md.test.js), so its Default section imports
 // the installed manager's AGENTS.md, which imports the omega map from the docs the
-// manager ships. The retired scope link is removed and a CLAUDE.md is never
-// written or read. A linked brand's full chain is proved with devkit's
-// docs-sync prelude, which keeps a linked manager's docs current.
+// manager ships. A CLAUDE.md is never written or read. A linked brand's full
+// chain is proved with devkit's docs-sync prelude, which keeps a linked
+// manager's docs current.
 
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/devkit/test');
@@ -67,12 +67,11 @@ describe('agents-md', () => {
 
   // ─── The whole chain on a linked brand ──────────────────────────────────────
   test('agents-md: a linked brand resolves the two-import chain (three files) to the live map', async () => {
-    const { brand, monorepo } = linkFixture();
-    fs.symlinkSync(path.join(monorepo, 'AGENTS.md'), path.join(brand, 'node_modules', '@omega.js', 'AGENTS.md'));
+    const { brand } = linkFixture();
 
     assert.strictEqual(docsSync.run({ brandRoot: brand, log: () => {} }).synced, true);
     const result = await agentsOp({ brandRoot: brand, brand: { id: 'fixture', config: {} } });
-    assert.deepStrictEqual(result.output, { link: 'removed', agents: 'created' });
+    assert.deepStrictEqual(result.output, { agents: 'created' });
 
     const chain = followChain(path.join(brand, 'AGENTS.md'));
     assert.strictEqual(chain.length, 3, 'brand AGENTS.md, then the manager\'s, then the map');
@@ -86,7 +85,7 @@ describe('agents-md', () => {
     const context = { brandRoot: dir, brand: { id: 'fixture', config: { brand: { name: 'Fixture' } } } };
 
     const first = await agentsOp(context);
-    assert.deepStrictEqual(first.output, { link: 'absent', agents: 'created' });
+    assert.deepStrictEqual(first.output, { agents: 'created' });
     assert.strictEqual(read(dir, 'AGENTS.md'), BRAND_AGENTS_MD, 'the builder\'s file, no generated heading');
     assert.strictEqual(fs.existsSync(path.join(dir, 'CLAUDE.md')), false, 'a manage run writes no CLAUDE.md');
 
@@ -104,15 +103,12 @@ describe('agents-md', () => {
     }
   });
 
-  test('agents-md: op under --dry-run plans the link removal and AGENTS.md, and writes nothing', async () => {
-    const { brand, monorepo } = linkFixture();
-    const link = path.join(brand, 'node_modules', '@omega.js', 'AGENTS.md');
-    fs.symlinkSync(path.join(monorepo, 'AGENTS.md'), link);
+  test('agents-md: op under --dry-run plans AGENTS.md and writes nothing', async () => {
+    const { brand } = linkFixture();
 
     const planned = await agentsOp({ brandRoot: brand, brand: { id: 'fixture', config: {} }, options: { dryRun: true } });
 
-    assert.deepStrictEqual(planned.output, { link: 'planned', agents: 'planned' });
+    assert.deepStrictEqual(planned.output, { agents: 'planned' });
     assert.deepStrictEqual(fs.readdirSync(brand), ['node_modules']);
-    assert.ok(fs.lstatSync(link).isSymbolicLink(), 'the retired link is still there');
   });
 });

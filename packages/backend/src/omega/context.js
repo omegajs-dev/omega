@@ -18,6 +18,7 @@ const Metadata = require('./services/metadata.js');
 const Email = require('./libraries/email/index.js');
 const AI = require('./libraries/ai/index.js');
 const { instanceEnv } = require('./libraries/env.js');
+const { stamp } = require('./libraries/stamp.js');
 const printAs = require('./helpers/print-as.js');
 const logging = require('./context/logging.js');
 const respond = require('./context/respond.js');
@@ -41,7 +42,8 @@ class Context {
     const env = instanceEnv(omega);
     options.fileSavePath = options.fileSavePath || env.npm_package_name || '';
 
-    const now = new Date();
+    // The invocation's start in milliseconds, for a duration: `meta.startTime` names its whole second
+    this.startedAt = Date.now();
 
     this.omega = omega;
     this.req = req;
@@ -52,10 +54,7 @@ class Context {
 
     // Outside a function invocation (CLI lane, internal helpers) the module is the manager core
     this.meta = {
-      startTime: {
-        timestamp: now.toISOString(),
-        timestampUNIX: Math.round(now.getTime() / 1000),
-      },
+      startTime: stamp(),
       name: options.functionName || env.FUNCTION_TARGET || 'manager',
       environment: options.environment || this.getEnvironment(),
       type: options.functionType || env.FUNCTION_SIGNATURE_TYPE || 'unknown',
@@ -69,7 +68,7 @@ class Context {
         || headers['X-Cloud-Trace-Context']
         || omega.utilities.randomId();
     } catch {
-      this.id = now.getTime();
+      this.id = this.startedAt;
     }
 
     this.tag = `${this.meta.name}/${this.id}`;

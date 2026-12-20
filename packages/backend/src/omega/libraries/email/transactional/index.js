@@ -10,7 +10,8 @@ const moment = require('moment');
 const powertools = require('node-powertools');
 const pushid = require('pushid');
 
-const { SEND_AT_LIMIT, errorWithCode } = require('../constants.js');
+const { SEND_AT_LIMIT } = require('../constants.js');
+const { errorWithCode } = require('../../../helpers/error-with-code.js');
 const prepare = require('../prepare.js');
 const { instanceEnv } = require('../../env.js');
 const { isCapturing } = require('../../capture-gate.js');
@@ -123,11 +124,6 @@ Transactional.prototype.build = async function (settings) {
     websiteUrl: omega.project.websiteUrl,
     env: instanceEnv(omega),
   });
-
-  // TEMPORARY: shim for emails queued before the MJML migration (data.body → data.content)
-  if (settings?.data?.body && !settings?.data?.content) {
-    settings.data.content = settings.data.body;
-  }
 
   // Render markdown content to HTML (if provided)
   const utmCampaign = (settings.categories && settings.categories[0]) || settings.sender || templateName;
@@ -251,7 +247,7 @@ Transactional.prototype.send = async function (settings) {
     return { status: 'captured', options: email, response: null };
   }
 
-  // Initialize SendGrid
+  // Initialize SendGrid: its SDK loads for a real send alone, never a captured one
   const sendgrid = omega.require('@sendgrid/mail');
   sendgrid.setApiKey(omega.env.get('SENDGRID_API_KEY'));
 
@@ -281,20 +277,17 @@ Transactional.prototype.send = async function (settings) {
 
 // --- Templates ---
 
-// TEMPORARY: shim for emails queued before the MJML migration (old template names)
-const LEGACY_TEMPLATE_MAP = { 'default': 'card', 'core/engagement/feedback': 'feedback' };
-
 /**
  * The template that actually renders these settings.
  *
  * Its own function because build() renders through it and the testing-mode capture
- * records it — a second copy of the legacy map would drift from the render.
+ * records it, so the two always name the same template.
  *
  * @param {object} settings - Email settings
  * @returns {string} The resolved template name
  */
 function resolveTemplateName(settings) {
-  return LEGACY_TEMPLATE_MAP[settings.template] || settings.template || 'card';
+  return settings.template || 'card';
 }
 
 // --- Recipients (transactional-only) ---

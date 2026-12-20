@@ -1,19 +1,22 @@
 /**
  * The `.env` pass of `omega migrate`: the brand root's `.env` and its
- * environment overlays, then each target's own, the files the loader reads.
- * Lines name keys only: a value never reaches the report.
+ * environment overlays, then the company tree's the brand root holds, then
+ * each target's own, the files the loader reads. Lines name keys only: a value
+ * never reaches the report.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const dotenv = require('dotenv');
 
-const { ENV_ENVIRONMENTS, envLayerFiles } = require('@omega.js/config');
+const { ENV_ENVIRONMENTS, envLayerFiles, companyDir } = require('@omega.js/config');
 const { ENV_FILE } = require('@omega.js/devkit/env-file');
+const { AGAIN } = require('@omega.js/devkit/migrate-move');
 const { findRetiredEnvKeys } = require('./retired-env.js');
 
 /**
  * Every `.env` file of the brand that exists: the brand root's and its
- * overlays, then each discovered target's and its overlays.
+ * overlays, then its company tree's when it holds one, then each discovered
+ * target's and its overlays.
  * @param {string} brandRoot
  * @param {Array<object>} targets - discoverTargets entries.
  * @returns {string[]}
@@ -21,8 +24,9 @@ const { findRetiredEnvKeys } = require('./retired-env.js');
 function envFiles(brandRoot, targets) {
   const layer = (dir) => [...new Set(ENV_ENVIRONMENTS.flatMap((environment) => envLayerFiles(path.join(dir, ENV_FILE), environment)))]
     .filter((file) => fs.existsSync(file));
+  const company = companyDir(brandRoot);
 
-  return [...layer(brandRoot), ...targets.flatMap((entry) => layer(entry.path))];
+  return [...layer(brandRoot), ...(company ? layer(company) : []), ...targets.flatMap((entry) => layer(entry.path))];
 }
 
 /**
@@ -37,9 +41,10 @@ function migrateEnv(envPath, execute) {
   const source = fs.readFileSync(envPath, 'utf8');
   const present = dotenv.parse(source);
   const result = { due: [], changed: [], errors: [] };
+  const retired = findRetiredEnvKeys(present);
   let written = source;
 
-  for (const { key, replacement, why, home } of findRetiredEnvKeys(present)) {
+  for (const { key, replacement, why, home } of retired) {
     if (!replacement) {
       result.due.push(`delete ${key} by hand: retired outright, nothing replaces it (${why})`);
       continue;
@@ -51,8 +56,13 @@ function migrateEnv(envPath, execute) {
     }
 
     // Two lines for one name would let dotenv's last-wins pick the value
-    if (replacement in present) {
-      result.errors.push(`refused ${key} → ${replacement}: ${replacement} is already in this file; keep one of the two lines by hand, then run \`omega migrate --execute\` again`);
+    if (Object.hasOwn(present, replacement)) {
+      result.errors.push(`refused ${key} → ${replacement}: ${replacement} is already in this file; keep one of the two lines by hand, ${AGAIN}`);
+      continue;
+    }
+    const twin = retired.find((other) => other.key !== key && other.home === 'env' && other.replacement === replacement);
+    if (twin) {
+      result.errors.push(`refused ${key} → ${replacement}: ${twin.key} in this file renames to ${replacement} too; keep one of the two lines by hand, ${AGAIN}`);
       continue;
     }
 

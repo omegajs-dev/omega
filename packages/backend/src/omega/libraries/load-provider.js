@@ -39,6 +39,7 @@ function providerPath(dir, name) {
  * @throws {Error} When the name is not a valid provider name
  */
 function loadProvider(dir, name) {
+  // A path known only at the call
   return require(providerPath(dir, name));
 }
 
@@ -57,6 +58,7 @@ function loadTemplate(dir, id) {
     throw new Error(`Invalid template id: ${id}`);
   }
 
+  // A path known only at the call
   return require(path.join(dir, `${id.split(':').join('/')}.js`));
 }
 

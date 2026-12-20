@@ -2,18 +2,16 @@
  * PUT /admin/post - Edit blog post
  * Admin/blogger endpoint to edit existing blog posts via GitHub
  */
-import moment from 'moment';
-import powertools from 'node-powertools';
 import { Octokit } from '@octokit/rest';
+import fetch from 'wonderful-fetch';
 
+import { cleanBody } from './clean-body.js';
 import dispatchDeploy from './dispatch-deploy.js';
 import { uploadPost } from './upload-post.js';
 import { cmsContext } from '../../../helpers/web-target.js';
 import env from '../../../libraries/env.js';
 
 export default async ({ ctx, omega, user, data, analytics }) => {
-  const fetch = omega.require('wonderful-fetch');
-
   // Require authentication
   if (!user.authenticated) {
     return ctx.respond('Authentication required', { code: 401 });
@@ -42,7 +40,6 @@ export default async ({ ctx, omega, user, data, analytics }) => {
 
   ctx.log('main(): settings', data);
 
-  const now = ctx.meta.startTime.timestamp;
   const bemRepo = { user: source.owner, name: source.name };
 
   // Setup Octokit
@@ -65,14 +62,10 @@ export default async ({ ctx, omega, user, data, analytics }) => {
     .trim();
 
   // Fix body
-  data.body = data.body
-    .replace(powertools.regexify(`/# ${data.title}/i`), '')
-    .replace(/\n\n\n+/g, '\n\n')
-    .trim();
+  data.body = cleanBody(data.body, data.title);
 
   // Fix other values
   data.target = target.name;
-  data.postPath = `${target.path}/src/_posts/${moment.utc(now).format('YYYY')}/${data.postPath}`;
   // Always the brand's own repo — caller-supplied values would let a blogger-role
   // user point the shared GH_TOKEN at any repo it can write
   data.githubUser = bemRepo.user;
@@ -106,7 +99,6 @@ export default async ({ ctx, omega, user, data, analytics }) => {
 // Helper: Fetch existing post
 async function fetchPost(ctx, url, target) {
   const omega = ctx.omega;
-  const fetch = omega.require('wonderful-fetch');
 
   // Use NEW API format
   const result = await fetch(`${omega.getApiUrl()}/omega/content/post`, {

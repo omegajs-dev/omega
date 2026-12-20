@@ -12,37 +12,15 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { resolveEnvChain, envLayerFiles, envEnvironment, reloadEnv } = require('@omega.js/config');
+const { envLevelFiles, envEnvironment, reloadEnv } = require('@omega.js/config');
 
 // Long enough to collapse an editor's save burst into one reload — the same
 // settle the other dev watchers use.
 const DEBOUNCE_MS = 250;
 
 /**
- * The `.env` files a dev watcher treats as inputs, weakest layer first: each
- * layer of the chain and the overlay that wins over it. Existence is not checked
- * here: a layer's file can appear mid-session. Not the backend's `envWatchInputs`,
- * which is brand and company only.
- * @param {string} projectDir - The target root (its .env is the local layer).
- * @param {object} [options]
- * @param {string} [options.environment] - The environment whose overlay counts
- *   (defaults to the running one, the same answer loadEnv resolves).
- * @param {object} [options.env] - What names the running one and the machine's brand registry (default: process.env).
- * @returns {Array<{ layer: 'company'|'brand'|'target', path: string }>} Absolute paths.
- */
-function envChainWatchInputs(projectDir, { env = process.env, environment = envEnvironment({ env }) } = {}) {
-  const chain = resolveEnvChain(projectDir, { env });
-
-  return [
-    ...envLayerFiles(chain.company, environment).map((file) => ({ layer: 'company', path: file })),
-    ...envLayerFiles(chain.brand, environment).map((file) => ({ layer: 'brand', path: file })),
-    ...envLayerFiles(chain.local, environment).map((file) => ({ layer: 'target', path: file })),
-  ];
-}
-
-/**
- * Watch the whole `.env` chain and reload the cascade into `env` on a change, so the
- * NEXT rebuild reads the new values: added, edited and dropped keys alike. A SHELL-set
+ * Watch every file config's `envLevelFiles` lists and reload the cascade into `env` on a
+ * change, so the NEXT rebuild reads the added, edited and dropped keys alike. A SHELL-set
  * value always wins. A directory that does not exist is skipped.
  * @param {object} options - Beside the keys below, `env`, the environment reloaded (default: process.env).
  * @param {string} options.projectDir - The target root.
@@ -50,21 +28,21 @@ function envChainWatchInputs(projectDir, { env = process.env, environment = envE
  * @param {string} [options.environment] - The environment whose overlay is an input (default: the running one).
  * @param {function} [options.log] - Line logger (silent by default).
  * @param {number} [options.debounceMs]
- * @returns {{ inputs: Array<{ layer: string, path: string }>, close: function }}
+ * @returns {{ inputs: Array<{ level: string, file: string }>, close: function }} `inputs`: absolute paths, weakest level first.
  */
 function watchEnvChain(options) {
   const { projectDir, env = process.env } = options;
   const environment = options.environment || envEnvironment({ env });
   const log = options.log || (() => {});
   const debounceMs = options.debounceMs || DEBOUNCE_MS;
-  const inputs = envChainWatchInputs(projectDir, { env, environment });
+  const inputs = envLevelFiles(projectDir, { environment, env });
 
   // dir → the file names that dir contributes to the chain
   const byDir = new Map();
   for (const input of inputs) {
-    const dir = path.dirname(input.path);
+    const dir = path.dirname(input.file);
     if (!byDir.has(dir)) byDir.set(dir, new Set());
-    byDir.get(dir).add(path.basename(input.path));
+    byDir.get(dir).add(path.basename(input.file));
   }
 
   const watchers = [];
@@ -100,4 +78,4 @@ function watchEnvChain(options) {
   };
 }
 
-module.exports = { envChainWatchInputs, watchEnvChain, DEBOUNCE_MS };
+module.exports = { watchEnvChain, DEBOUNCE_MS };

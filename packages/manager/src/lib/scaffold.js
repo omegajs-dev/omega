@@ -22,9 +22,8 @@ const { ENV_ENVIRONMENTS, envLayerFiles, targetType } = require('@omega.js/confi
 // the generated keys minted: a scaffolded .env is already converged.
 const { renderEnvTemplate } = require('./env-order.js');
 const { generatedEnvKeys } = require('@omega.js/config');
-// The heal's value is the SSOT for the manage script — a scaffolded brand
-// must never be born needing the migration the heal just learned
-const { MANAGE_SCRIPT } = require('./package-scripts.js');
+// The one home of each root script value: the scaffold writes what the heal mints
+const { START_SCRIPT, MANAGE_SCRIPT, DEPLOY_SCRIPT } = require('./package-scripts.js');
 // The marked .gitignore the workspace service heals every manage
 const { renderBrandGitignore } = require('./gitignore.js');
 const { TEMPLATE_URL, carriesTemplateMarker } = require('./template-marker.js');
@@ -266,10 +265,10 @@ function renderRootPackageJson(answers) {
     // `npm start` boots the dev stack (`dev` stays as its alias); the bare
     // manage cycle is `npm run manage`
     scripts: {
-      start: 'omega dev',
-      dev: 'omega dev',
+      start: START_SCRIPT,
+      dev: START_SCRIPT,
       manage: MANAGE_SCRIPT,
-      deploy: 'omega deploy',
+      deploy: DEPLOY_SCRIPT,
     },
     // Brand-level verbs resolve @omega.js/manager FROM THE BRAND ROOT: without
     // this nothing installs it outside the monorepo and every brand-root command

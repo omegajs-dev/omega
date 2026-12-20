@@ -74,7 +74,7 @@ function mtimes(root, files) {
   return files.map((file) => fs.statSync(path.join(root, '.omega', 'assets', file)).mtimeMs);
 }
 
-/** Build a real minimal font (glyphs for A + B) and stage it in the brand. */
+/** Build a real minimal font (glyphs for A + B) and stage it under a level's root. */
 function stageFont(root) {
   const box = (width) => {
     const p = new opentype.Path();
@@ -97,7 +97,7 @@ function stageFont(root) {
   fs.writeFileSync(path.join(root, 'assets', 'fonts', 'TestFont-Regular.otf'), Buffer.from(font.toArrayBuffer()));
 }
 
-// ─── PSD templates (seed from the company + layer replacement + exports) ─────
+// ─── PSD templates (resolved by level + layer replacement + exports) ─────
 
 const { readPsd, writePsdBuffer, initializeCanvas } = require('ag-psd');
 const { createCanvas } = require('canvas');
@@ -147,10 +147,10 @@ function fixturePsd(width, height, { textLayers = [] } = {}) {
 
 /**
  * The company brand, its `company/` tree carrying the shared templates, and
- * the brand's ONE key naming it: the seed resolves through the same
- * `file('assets/templates')` rule every inherited file does.
+ * the brand's ONE key naming it: each template resolves through the same
+ * level lookup every file held at two levels does.
  */
-function stageCompany(brandRoot, templates) {
+function stageCompany(brandRoot, templates = {}) {
   const companyBrandRoot = mkTmp('omega-assets-company-');
   const templatesDir = path.join(companyBrandRoot, 'company', 'assets', 'templates');
   fs.mkdirSync(templatesDir, { recursive: true });
@@ -174,8 +174,28 @@ function writeBrandConfig(brandRoot, extra = {}) {
   );
 }
 
+/** The brand's own PSDs, at the brand level of the lookup. */
+function stageBrandTemplates(root, templates) {
+  const templatesDir = path.join(root, 'assets', 'templates');
+  fs.mkdirSync(templatesDir, { recursive: true });
+  for (const [name, buffer] of Object.entries(templates)) {
+    fs.writeFileSync(path.join(templatesDir, `${name}.psd`), buffer);
+  }
+}
+
+/** A company template's path inside the company brand's tree. */
+function companyPsdPath(companyBrandRoot, name) {
+  return path.join(companyBrandRoot, 'company', 'assets', 'templates', `${name}.psd`);
+}
+
 function readBrandPsd(root, name) {
   return readPsd(fs.readFileSync(path.join(root, 'assets', 'templates', `${name}.psd`)));
+}
+
+/** One pixel of an exported PNG, as [r, g, b]. */
+async function pixelAt(pngPath, x, y) {
+  const raw = await require('sharp')(pngPath).extract({ left: x, top: y, width: 1, height: 1 }).removeAlpha().raw().toBuffer();
+  return [...raw];
 }
 
 // ─── AI brandmark generation (MrLogo product ladder) ────────────────────────
@@ -266,7 +286,7 @@ describe('assets', () => {
     for (const expected of [
       'logo/brandmark/color-x.svg', 'logo/brandmark/black-x.svg',
       'logo/brandmark/color-16.png', 'logo/brandmark/color-2048.png', 'logo/brandmark/black-1024.png',
-      'app/macos/icon.icns', 'app/windows/icon.ico',
+      'app/mac/icon.icns', 'app/windows/icon.ico',
       'social/brandmark/color-x.svg', 'social/brandmark/color-2048.png',
     ]) {
       assert.ok(files.includes(expected), `missing ${expected}`);
@@ -285,7 +305,7 @@ describe('assets', () => {
     assert.strictEqual(colorSvg, BRANDMARK_SVG);
 
     // Container formats carry their magic bytes
-    const icns = fs.readFileSync(path.join(root, '.omega', 'assets', 'app', 'macos', 'icon.icns'));
+    const icns = fs.readFileSync(path.join(root, '.omega', 'assets', 'app', 'mac', 'icon.icns'));
     assert.strictEqual(icns.subarray(0, 4).toString('ascii'), 'icns');
   });
 
@@ -396,6 +416,31 @@ describe('assets', () => {
     assert.match(result.error, /font "Missing-Font" not found/);
   });
 
+  test('assets: brand.font held only by the company tree generates the wordmark from it', async () => {
+    const root = stageBrand();
+    stageFont(path.join(stageCompany(root), 'company'));
+
+    const result = await runService(root, brandConfig({ font: 'TestFont-Regular' }));
+
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(result.output.logos.generated, ['wordmark', 'combomark']);
+    assert.match(fs.readFileSync(path.join(root, 'assets', 'logo', 'wordmark.svg'), 'utf8'), /<path d="M/);
+  });
+
+  test('assets: the brand\'s own font of the same name wins over the company\'s', async () => {
+    const root = stageBrand();
+    // An unreadable company font: parsing it would fail the step
+    const companyFonts = path.join(stageCompany(root), 'company', 'assets', 'fonts');
+    fs.mkdirSync(companyFonts, { recursive: true });
+    fs.writeFileSync(path.join(companyFonts, 'TestFont-Regular.otf'), 'not a font');
+    stageFont(root);
+
+    const result = await runService(root, brandConfig({ font: 'TestFont-Regular' }));
+
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(result.output.logos.generated, ['wordmark', 'combomark']);
+  });
+
   test('assets: dry run reports the planned wordmark/combomark without a font file', async () => {
     // The plan is reported before font resolution — dry run needs no font
     const root = stageBrand();
@@ -427,46 +472,59 @@ describe('assets', () => {
     assert.ok(!black.includes('ff0000') && !black.includes('00ff00'));
   });
 
-  test('templates: seeded from the company, logo layer re-rastered, PNG exported, icons consume the composite', async () => {
+  test('templates: a company PSD exports the PNGs, writes nothing under the brand and stays byte for byte', async () => {
     const root = stageBrand();
-    stageCompany(root, { 'app-macos-icon': fixturePsd(1024, 1024) });
+    const companyRoot = stageCompany(root, { 'app-mac-icon': fixturePsd(1024, 1024) });
+    const companyBytes = fs.readFileSync(companyPsdPath(companyRoot, 'app-mac-icon'));
 
     const result = await runService(root, brandConfig());
     assert.strictEqual(result.status, 'success');
-    assert.strictEqual(result.output.templates.seeded, 1);
     assert.strictEqual(result.output.templates.processed, 1);
     assert.strictEqual(result.output.templates.missing.length, Object.keys(TEMPLATE_CONFIG).length - 1);
 
-    // The seeded PSD is now brand collateral with the brandmark in its logo layer
-    const psd = readBrandPsd(root, 'app-macos-icon');
-    const logo = psd.children.find((l) => l.name === 'Main')
-      .children.find((l) => l.name === 'Logo').children[0];
-    const logoSize = Math.floor(0.575 * 1024);
-    assert.strictEqual(logo.canvas.width, logoSize);
-    assert.strictEqual(logo.canvas.height, logoSize);
-    // Centered inside the configured bounds — not the fixture's 100,100
-    assert.ok(logo.left > 79 && logo.top > 90, `logo at ${logo.left},${logo.top}`);
-    // The re-raster carries the brandmark's red, not the fixture's green
-    const px = logo.canvas.getContext('2d').getImageData(logoSize / 2, logoSize / 2, 1, 1).data;
-    assert.ok(px[0] > 200 && px[1] < 100, `center pixel rgb(${px[0]},${px[1]},${px[2]})`);
+    assert.ok(!fs.existsSync(path.join(root, 'assets', 'templates')));
+    assert.deepStrictEqual(fs.readFileSync(companyPsdPath(companyRoot, 'app-mac-icon')), companyBytes);
 
     // The export composite exists at template dimensions
-    const iconPng = path.join(root, '.omega', 'assets', 'app', 'macos', 'icon.png');
-    assert.ok(fs.existsSync(iconPng));
-    const sharp = require('sharp');
-    const meta = await sharp(iconPng).metadata();
+    const iconPng = path.join(root, '.omega', 'assets', 'app', 'mac', 'icon.png');
+    const meta = await require('sharp')(iconPng).metadata();
     assert.strictEqual(meta.width, 1024);
     assert.strictEqual(meta.height, 1024);
 
+    // The logo layer was re-rastered in memory: the canvas center carries the
+    // brandmark's red, where the fixture's own logo leaves white
+    const [r, g] = await pixelAt(iconPng, 512, 512);
+    assert.ok(r > 200 && g < 100, `center pixel rgb(${r},${g})`);
+
     // The icons op ran AFTER templates and used the composited icon.png
     // (its .icns must be newer than the composite it derives from)
-    const icns = path.join(root, '.omega', 'assets', 'app', 'macos', 'icon.icns');
+    const icns = path.join(root, '.omega', 'assets', 'app', 'mac', 'icon.icns');
     assert.ok(fs.statSync(icns).mtimeMs >= fs.statSync(iconPng).mtimeMs);
+  });
+
+  test('templates: the brand PSD is processed and written back, and the company one of the same name is never read', async () => {
+    const root = stageBrand();
+    // An unreadable company PSD: reading it would fail the step
+    const companyRoot = stageCompany(root, { 'app-mac-icon': Buffer.from('not a psd') });
+    stageBrandTemplates(root, { 'app-mac-icon': fixturePsd(1024, 1024) });
+
+    const result = await runService(root, brandConfig());
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.output.templates.processed, 1);
+    assert.strictEqual(fs.readFileSync(companyPsdPath(companyRoot, 'app-mac-icon'), 'utf8'), 'not a psd');
+
+    // Written back with the brandmark in its logo layer, centered inside the
+    // configured bounds and not at the fixture's 100,100
+    const logo = readBrandPsd(root, 'app-mac-icon').children.find((l) => l.name === 'Main')
+      .children.find((l) => l.name === 'Logo').children[0];
+    const logoSize = Math.floor(0.575 * 1024);
+    assert.strictEqual(logo.canvas.width, logoSize);
+    assert.ok(logo.left > 79 && logo.top > 90, `logo at ${logo.left},${logo.top}`);
   });
 
   test('templates: text layers take brandConfig values and overflow shrinks the font', async () => {
     const root = stageBrand();
-    stageCompany(root, {
+    stageBrandTemplates(root, {
       'social-og-image': fixturePsd(1200, 630, { textLayers: ['Brand Name', 'Brand Tagline'] }),
     });
 
@@ -493,36 +551,35 @@ describe('assets', () => {
     assert.strictEqual(meta.height, 630);
   });
 
-  test('templates: converged rerun is zero-work; a touched PSD reprocesses', async () => {
+  test('templates: a converged rerun from a company PSD exports nothing; a touched company PSD re-exports', async () => {
     const root = stageBrand();
-    stageCompany(root, { 'app-macos-icon': fixturePsd(1024, 1024) });
+    const companyRoot = stageCompany(root, { 'app-mac-icon': fixturePsd(1024, 1024) });
     await runService(root, brandConfig());
 
-    const psdPath = path.join(root, 'assets', 'templates', 'app-macos-icon.psd');
-    const pngPath = path.join(root, '.omega', 'assets', 'app', 'macos', 'icon.png');
-    const before = [fs.statSync(psdPath).mtimeMs, fs.statSync(pngPath).mtimeMs];
+    const psdPath = companyPsdPath(companyRoot, 'app-mac-icon');
+    const pngPath = path.join(root, '.omega', 'assets', 'app', 'mac', 'icon.png');
+    const before = fs.statSync(pngPath).mtimeMs;
 
     const rerun = await runService(root, brandConfig());
     assert.strictEqual(rerun.output.templates.processed, 0);
-    assert.strictEqual(rerun.output.templates.seeded, 0);
     assert.strictEqual(rerun.output.templates.fresh, 1);
-    assert.deepStrictEqual([fs.statSync(psdPath).mtimeMs, fs.statSync(pngPath).mtimeMs], before);
+    assert.strictEqual(fs.statSync(pngPath).mtimeMs, before);
 
-    // A manual Photoshop edit (mtime bump) → the logo refresh + export rerun
+    // A company edit (mtime bump) reaches the brand: the export reruns
     const future = new Date(Date.now() + 5000);
     fs.utimesSync(psdPath, future, future);
     const touched = await runService(root, brandConfig());
     assert.strictEqual(touched.output.templates.processed, 1);
-    assert.ok(fs.statSync(pngPath).mtimeMs > before[1]);
+    assert.ok(fs.statSync(pngPath).mtimeMs > before);
   });
 
-  test('templates: dry-run plans the seed + process and writes nothing', async () => {
+  test('templates: dry-run plans the process and writes nothing', async () => {
     const root = stageBrand();
-    stageCompany(root, { 'app-macos-icon': fixturePsd(1024, 1024) });
+    stageCompany(root, { 'app-mac-icon': fixturePsd(1024, 1024) });
 
     const result = await runService(root, brandConfig(), { options: { dryRun: true } });
     assert.strictEqual(result.status, 'success');
-    assert.deepStrictEqual(result.output.templates.planned, ['app-macos-icon (seed + process)']);
+    assert.deepStrictEqual(result.output.templates.planned, ['app-mac-icon']);
     assert.ok(!fs.existsSync(path.join(root, 'assets', 'templates')));
     assert.deepStrictEqual(derivedFiles(root), []);
   });
@@ -645,7 +702,7 @@ describe('assets', () => {
 
   test('reset: clearing one kind leaves the other kind and the brand sources alone', async () => {
     const root = stageBrand();
-    stageCompany(root, { 'app-macos-icon': fixturePsd(1024, 1024) });
+    stageBrandTemplates(root, { 'app-mac-icon': fixturePsd(1024, 1024) });
     await runService(root, brandConfig());
     const outDir = path.join(root, '.omega', 'assets');
 
@@ -653,18 +710,18 @@ describe('assets', () => {
 
     assert.ok(logos.removed.includes('logo/brandmark'));
     assert.ok(logos.removed.includes('social/brandmark'));
-    assert.ok(logos.removed.includes(path.join('app', 'macos', 'icon.icns')));
+    assert.ok(logos.removed.includes(path.join('app', 'mac', 'icon.icns')));
     // The templates kind's export survives; only it is left
-    assert.deepStrictEqual(derivedFiles(root), ['app/macos/icon.png']);
+    assert.deepStrictEqual(derivedFiles(root), ['app/mac/icon.png']);
 
     const templates = resetAssetsCache({ outDir, kinds: ['templates'] });
 
-    assert.ok(templates.removed.includes(path.join('app', 'macos', 'icon.png')));
+    assert.ok(templates.removed.includes(path.join('app', 'mac', 'icon.png')));
     assert.deepStrictEqual(derivedFiles(root), []);
 
     // Only .omega/assets/ is cache: the brand's committed sources are never touched
     assert.ok(fs.existsSync(path.join(root, 'assets', 'logo', 'brandmark.svg')));
-    assert.ok(fs.existsSync(path.join(root, 'assets', 'templates', 'app-macos-icon.psd')));
+    assert.ok(fs.existsSync(path.join(root, 'assets', 'templates', 'app-mac-icon.psd')));
   });
 
   test('assets: --reset-assets regenerates the derived set a converged rerun skips', async () => {
@@ -693,19 +750,17 @@ describe('assets', () => {
 
   test('assets: --reset-assets=templates re-exports the PSD and leaves the logo variants fresh', async () => {
     const root = stageBrand();
-    stageCompany(root, { 'app-macos-icon': fixturePsd(1024, 1024) });
+    stageCompany(root, { 'app-mac-icon': fixturePsd(1024, 1024) });
     await runService(root, brandConfig());
 
     const logoSvg = path.join(root, '.omega', 'assets', 'logo', 'brandmark', 'color-x.svg');
-    const iconPng = path.join(root, '.omega', 'assets', 'app', 'macos', 'icon.png');
+    const iconPng = path.join(root, '.omega', 'assets', 'app', 'mac', 'icon.png');
     const before = { logo: fs.statSync(logoSvg).mtimeMs, icon: fs.statSync(iconPng).mtimeMs };
 
     const result = await runService(root, brandConfig(), { options: { resetAssets: 'templates' } });
 
     assert.strictEqual(result.status, 'success');
     assert.strictEqual(result.output.templates.processed, 1);
-    // The PSD is brand collateral, not cache: it is re-processed, never re-seeded
-    assert.strictEqual(result.output.templates.seeded, 0);
     assert.strictEqual(result.output.process.synced, true);
     assert.strictEqual(fs.statSync(logoSvg).mtimeMs, before.logo);
     assert.ok(fs.statSync(iconPng).mtimeMs > before.icon);
@@ -777,22 +832,30 @@ describe('assets', () => {
     assert.ok(files.includes('logo/brandmark/color-x.svg'));
   });
 
+  test('reconcile: exports derived from a company PSD stay', async () => {
+    const root = stageBrand();
+    stageCompany(root, { 'app-mac-icon': fixturePsd(1024, 1024) });
+
+    const result = await runService(root, brandConfig());
+
+    assert.strictEqual(result.output.reconcile.removed, 0);
+    assert.ok(derivedFiles(root).includes('app/mac/icon.png'));
+  });
+
   test('reconcile: a removed PSD takes its exports with it, the app icon stays', async () => {
     const root = stageBrand();
-    stageCompany(root, { 'app-macos-icon': fixturePsd(1024, 1024) });
+    stageBrandTemplates(root, { 'app-mac-icon': fixturePsd(1024, 1024) });
     await runService(root, brandConfig());
-    assert.ok(derivedFiles(root).includes('app/macos/icon.png'));
+    assert.ok(derivedFiles(root).includes('app/mac/icon.png'));
 
-    // Drop the brand's PSD and the company key that would re-seed it
-    fs.rmSync(path.join(root, 'assets', 'templates', 'app-macos-icon.psd'));
-    writeBrandConfig(root);
+    fs.rmSync(path.join(root, 'assets', 'templates', 'app-mac-icon.psd'));
 
     const result = await runService(root, brandConfig());
 
     assert.strictEqual(result.output.reconcile.removed, 1);
     const files = derivedFiles(root);
-    assert.ok(!files.includes('app/macos/icon.png'));
-    assert.ok(files.includes('app/macos/icon.icns'));
+    assert.ok(!files.includes('app/mac/icon.png'));
+    assert.ok(files.includes('app/mac/icon.icns'));
   });
 
   test('reconcile: set → unset → rerun converges once and stays converged', async () => {

@@ -28,11 +28,11 @@ const { isTemplateCopy } = require('./lib/template-marker.js');
 const { askOwner } = require('./lib/github-owners.js');
 const { writeBrandConfig } = require('./lib/config-write.js');
 const { startProgram } = require('@omega.js/devkit/start-program');
+const { kebabTitle } = require('@omega.js/client/modules/text-case.js');
 const { stopError } = require('@omega.js/devkit/stop-signals');
 const { npmInstall } = require('./lib/npm-install.js');
 const { ONBOARD_TARGETS, NO_TARGETS, NO_TARGETS_LINE } = require('./lib/default-targets.js');
 const { canPrompt } = require('./lib/run-gates.js');
-const { convertLegacyOAuthSecret } = require('./lib/legacy-oauth.js');
 const { machinePluginState, ensureMachinePlugin } = require('./lib/claude-machine.js');
 const { PLUGIN_ID } = require('./lib/claude-settings.js');
 
@@ -93,14 +93,6 @@ function deriveId(dirName) {
  */
 function idFromRepoName(name) {
   return deriveId(String(name).replace(/-omega$/i, ''));
-}
-
-/** 'acme-demo' → 'Acme Demo' */
-function deriveName(id) {
-  return id
-    .split('-')
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-    .join(' ');
 }
 
 /** omega-manager's onboarding default: dashes drop out of the domain. */
@@ -296,11 +288,11 @@ async function collectAnswers(options, interactive, brandRoot, origin) {
     name = interactive
       ? (await input({
         message: 'Brand name:',
-        default: deriveName(id),
+        default: kebabTitle(id),
         validate: (value) => (value.trim().length > 0 ? true : 'Required'),
         env,
       })).trim()
-      : deriveName(id);
+      : kebabTitle(id);
   }
 
   let url = options.url ?? null;
@@ -415,7 +407,7 @@ function answersFromBrand(brand) {
 
   return {
     id,
-    name: brand.config.brand?.name || deriveName(id),
+    name: brand.config.brand?.name || kebabTitle(id),
     // The brand's own answer: the loader FILLS `company` on every config, so
     // only an authored id means anything here
     company: brand.config.company?.id ? { id: brand.config.company.id } : null,
@@ -655,15 +647,6 @@ async function runOnboard(cwd, options = {}) {
     return { brandRoot, mode, firstRun, ...results, valid: true, added, devExitCode: null };
   }
 
-  // Port-time conversion: a carried legacy oauth.json becomes the canonical
-  // google-oauth.json once, here, so nothing downstream dual-reads it
-  const legacyOAuth = convertLegacyOAuthSecret(brandRoot);
-  if (legacyOAuth.converted) {
-    console.log(`  ${chalk.green('✓')} google-oauth.json ${chalk.dim('← the carried legacy oauth.json (converted, legacy file removed)')}`);
-  } else if (legacyOAuth.reason) {
-    console.log(`  ${chalk.yellow('⚠')} legacy oauth.json not converted ${chalk.dim(`(${legacyOAuth.reason})`)}`);
-  }
-
   // Prove the brand actually loads before calling it done
   const brand = loadBrand(brandRoot, { env });
   const valid = !brand.configError && brand.configErrors.length === 0;
@@ -720,14 +703,13 @@ async function runOnboard(cwd, options = {}) {
     manageExitCode = await spawnManage(brandRoot, { env });
   }
 
-  return { brandRoot, mode, firstRun, ...results, valid, git, legacyOAuth, claudePlugin, added, installed, manageExitCode, devExitCode };
+  return { brandRoot, mode, firstRun, ...results, valid, git, claudePlugin, added, installed, manageExitCode, devExitCode };
 }
 
 module.exports = {
   runOnboard,
   answersFromBrand,
   deriveId,
-  deriveName,
   deriveUrl,
   deriveEmail,
   idFromRepoName,

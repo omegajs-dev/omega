@@ -14,8 +14,10 @@ const jetpack = require('fs-jetpack');
 const targetChecks = require('../../../dist/cli/utils/target-checks.js');
 const { RULES_VERSION } = targetChecks;
 const { BRAND_RULES_SEED, compileRules } = require('../../../dist/cli/utils/compile-rules.js');
+const RealtimeRulesFileTest = require('../../../dist/cli/commands/setup-tests/realtime-rules-file.js');
+const { driveChecks } = require('../../lib/_target-checks.js');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/backend/test');
+const { describe, test, mkTmp } = require('@omega.js/backend/test');
 
 const SETUP_SOURCE = path.join(__dirname, '..', '..', '..', 'dist', 'cli', 'utils', 'target-checks.js');
 const COMPILER_SOURCE = path.join(__dirname, '..', '..', '..', 'dist', 'cli', 'utils', 'compile-rules.js');
@@ -77,5 +79,22 @@ describe('Generated rules stamp: the rules schema version, not the package versi
     assert.strictEqual(line.includes('RULES_VERSION'), true, 'the version check must build its regex from RULES_VERSION');
     assert.strictEqual(line.includes('self.default.version'), false, 'the version check must not read the package version');
     assert.strictEqual(/RULES_VERSION.*require\('\.\/compile-rules'\)/.test(source), true, 'RULES_VERSION must come from the compiler, not a second copy');
+  });
+
+  test('a-realtime-rules-file-with-no-family-block-stops-the-run-untouched', async (t) => {
+    const targetPath = mkTmp('omega-realtime-no-block-');
+    const contents = '{\n  "rules": {\n    "sessions": { ".read": false }\n  }\n}\n';
+    jetpack.write(path.join(targetPath, 'database.rules.json'), contents);
+
+    const { exitCode, output } = await driveChecks(t, [RealtimeRulesFileTest], targetPath, {
+      prepare: (main) => {
+        main.default = {};
+        targetChecks.getRulesFile(main);
+      },
+    });
+
+    assert.strictEqual(exitCode, 1, 'the run stops with exit 1');
+    assert.ok(output.includes('database.rules.json has no "// ========== OMEGA Rules (vX.Y.Z) ==========" block: add the template\'s block, or delete the file so the next verb writes it'), `the stop names the missing block, got: ${output}`);
+    assert.strictEqual(jetpack.read(path.join(targetPath, 'database.rules.json')), contents, 'the file is byte for byte as before');
   });
 });

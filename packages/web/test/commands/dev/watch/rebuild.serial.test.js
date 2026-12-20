@@ -18,8 +18,10 @@ const { describe, test, mkTmp, writeLinkedTree } = require('@omega.js/web/test')
 
 const { configureOmega } = require('../../../../dist/index.js');
 const { buildAssets } = require('../../../../dist/assets.js');
-const { registerTemplateWatchTargets, watchAssetSources } = require('../../../../dist/commands/dev.js');
+const { assetWatchDirs, registerTemplateWatchTargets, watchAssetSources } = require('../../../../dist/commands/dev.js');
+const { assetLayers } = require('../../../../dist/layers.js');
 const { refreshLiveManifest } = require('../../../../dist/live-manifest.js');
+const { CLIENT_ENTRY } = require('../../../lib/web-target.js');
 
 // A rebuild is chokidar's write-settle window (150ms) plus one build of the
 // fixture; the timeout is the point at which "the edit never landed" is the
@@ -316,7 +318,7 @@ describe('dev-watch', () => {
     const fixture = app();
 
     // The consumer-local theme layer the dev asset lane compiles
-    // (resolveAssetThemeLayers): its own main.scss, its own vendored face.
+    // (assetLayers): its own main.scss, its own vendored face.
     const themeLayer = path.join(fixture.src, 'themes', ACTIVE_THEME);
     const face = (name) => `@font-face { font-family: ${name}; src: url(/assets/fonts/${name}.woff2); unicode-range: U+0000-00FF; }`;
     fs.mkdirSync(path.join(themeLayer, 'css'), { recursive: true });
@@ -366,6 +368,54 @@ describe('dev-watch', () => {
       declareBoth,
     );
     assert.match(fs.readFileSync(manifestPath, 'utf8'), /mmm\.woff2/, 'the manifest file (the courier whose change is what Eleventy watches) carries it too');
+  });
+
+  // A brand hero animation sits outside every asset tree (src/_hero), so only the
+  // watcher's own list can see its script. The bundle the next page load fetches
+  // must carry the edit.
+  test('a brand hero animation script edit rebuilds the main bundle', { timeout: caseTimeoutMs() }, async (t) => {
+    const fixture = app();
+    t.after(() => fixture.cleanup());
+    fixture.write('assets/js/main.js', 'export default function main() {}\n');
+    // The one core module the boot runtime imports, through the `__main_assets__` alias
+    fixture.writePackaged('core/js/libs/dev.js', 'export default function dev() {}\n');
+    fixture.write('_hero/toy-hero/index.html', '<canvas data-toy-hero></canvas>');
+    const script = (marker) => fixture.write('_hero/toy-hero/script.js', `export default function init() { return '${marker}'; }\n`);
+    script('HERO-BEFORE');
+
+    const layering = { consumerDir: fixture.src, siteData: SITE_DATA, themesDir: fixture.themesDir, coreDir: fixture.coreDir };
+    const builds = buildRecorder();
+    const build = async (only) => {
+      builds.onStart();
+      const next = await buildAssets({
+        ...assetLayers(layering),
+        themesDir: fixture.themesDir,
+        coreDir: fixture.coreDir,
+        outDir: fixture.out,
+        clientEntry: CLIENT_ENTRY,
+        dev: true,
+        only,
+      });
+      builds.onFinish();
+      return next;
+    };
+
+    const manifest = await build();
+    const bundle = () => fs.readFileSync(path.join(fixture.out, manifest.js.main.slice(1)), 'utf8');
+    assert.match(bundle(), /HERO-BEFORE/, 'the first build bundles the brand hero animation\'s script');
+
+    const watcher = watchAssetSources({ dirs: assetWatchDirs(layering), build });
+    t.after(() => watcher.close());
+
+    const edit = () => script('HERO-AFTER');
+    edit();
+    await waitForRebuild({
+      read: bundle,
+      pattern: /HERO-AFTER/,
+      message: 'the hero script edit rebuilds the bundle the next page load serves',
+      builds,
+      nudge: edit,
+    });
   });
 
   test('a css rebuild folds its font preloads into the live manifest', { timeout: caseTimeoutMs() }, () => {

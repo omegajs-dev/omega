@@ -10,7 +10,7 @@
  * off for that ask).
  */
 
-const { getPath } = require('./validate.js');
+const { getAtPath } = require('./paths.js');
 const { chosenProvider } = require('./providers.js');
 const { hasTargetOfType } = require('./targets.js');
 const { isDemoProject } = require('./demo.js');
@@ -39,7 +39,7 @@ function rule(test, { text, note = null, path = null, switches = [] }) {
  * @returns {function} The rule.
  */
 function holds(path) {
-  return rule((config) => getPath(config, path), { text: path, path });
+  return rule((config) => getAtPath(config, path), { text: path, path });
 }
 
 /**
@@ -56,7 +56,7 @@ function onUnlessOff(path) {
     for (const part of parts) {
       if (node === false) return false;
       if (node == null || typeof node !== 'object') return true;
-      node = node[part];
+      node = Object.hasOwn(node, part) ? node[part] : undefined;
     }
     return node !== false;
   };
@@ -84,7 +84,7 @@ function marketingOn(key) {
  */
 function chosen(path, name) {
   const test = (config) => {
-    const value = getPath(config, path);
+    const value = getAtPath(config, path);
     const picked = value && typeof value === 'object' ? chosenProvider(value) : value;
     return name === undefined ? Boolean(picked) : picked === name;
   };
@@ -126,8 +126,8 @@ function targetViews(config, type) {
  * @returns {boolean}
  */
 function formatShips(view, platform, format) {
-  return getPath(view, `platforms.${platform}`) !== false
-    && getPath(view, `platforms.${platform}.formats.${format}`) !== false;
+  return getAtPath(view, `platforms.${platform}`) !== false
+    && getAtPath(view, `platforms.${platform}.formats.${format}`) !== false;
 }
 
 /**
@@ -170,7 +170,7 @@ function signsWith(strategy, provider) {
   const providerPath = 'platforms.windows.signing.cloud.provider';
   const test = (config) => viewsShipping(config, 'windows', 'nsis')
     .some((view) => windowsSigningStrategy(view) === strategy
-      && (provider === undefined || getPath(view, providerPath) === provider));
+      && (provider === undefined || getAtPath(view, providerPath) === provider));
   const installer = `platforms.windows.formats.nsis is ${ON_BY_DEFAULT}`;
 
   if (provider !== undefined) {
@@ -188,7 +188,7 @@ function signsWith(strategy, provider) {
  */
 function realProject() {
   const path = 'cloud.config.projectId';
-  return rule((config) => !isDemoProject(getPath(config, path)), { text: `${path} is not a demo- id`, path });
+  return rule((config) => !isDemoProject(getAtPath(config, path)), { text: `${path} is not a demo- id`, path });
 }
 
 /**

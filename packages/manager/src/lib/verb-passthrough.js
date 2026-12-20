@@ -72,7 +72,7 @@ async function runPassThrough(token, argv, deps = {}) {
   const forwarded = rest.filter((_, index) => index !== rest.indexOf(token));
   // Read the way every fan-out reads it; the flag itself still forwards to the framework's own CLI
   const options = parseArgv(rest, { booleans: ['dry-run', 'dryRun'] });
-  const dryRun = !!(options['dry-run'] || options.dryRun);
+  const dryRun = !!options.dryRun;
 
   const targets = discoverTargets(brandRoot).filter((entry) => entry.target || entry.custom);
   const { selected: picked } = selectTargets({ targets, target: tokens.join(',') });

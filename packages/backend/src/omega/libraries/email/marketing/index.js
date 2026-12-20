@@ -8,16 +8,19 @@
  * keep syncing. remove() is always safe and stays ungated.
  */
 const _ = require('lodash');
+const { template } = require('node-powertools');
 
 const { tagLinks } = require('../utm.js');
 const { validate } = require('../validation.js');
 const prepare = require('../prepare.js');
-const { errorWithCode } = require('../constants.js');
+const { errorWithCode } = require('../../../helpers/error-with-code.js');
 const { providerModule } = require('../providers/index.js');
 const { EMAIL_PROVIDERS, emailProviderForRole } = require('@omega.js/config/email-providers');
 const { marketingOn } = require('@omega.js/config/env-when');
+const { isPlainObject } = require('@omega.js/config/merge');
 const { envReader, instanceEnv } = require('../../env.js');
 const { isCapturing } = require('../../capture-gate.js');
+const discountCodes = require('../../payment/discount-codes.js');
 
 // The role words (campaigns, newsletter), one per provider row
 const ROLES = Object.values(EMAIL_PROVIDERS).map((row) => row.role);
@@ -768,7 +771,6 @@ function buildTemplateContext(brand, settings) {
   const now = new Date();
   const month = now.getMonth();
 
-  const discountCodes = require('../../payment/discount-codes.js');
   const discountCode = settings?.data?.content?.discountCode || settings?.discountCode;
   const discount = discountCode
     ? discountCodes.validate(discountCode)
@@ -791,8 +793,6 @@ function buildTemplateContext(brand, settings) {
 }
 
 function resolveTemplateVars(obj, context) {
-  const template = require('node-powertools').template;
-
   if (typeof obj === 'string') {
     if (!obj.includes('{')) {
       return obj;
@@ -806,14 +806,8 @@ function resolveTemplateVars(obj, context) {
     return obj.map(item => resolveTemplateVars(item, context));
   }
 
-  if (obj && typeof obj === 'object') {
-    const result = {};
-
-    for (const [key, value] of Object.entries(obj)) {
-      result[key] = resolveTemplateVars(value, context);
-    }
-
-    return result;
+  if (isPlainObject(obj)) {
+    return Object.fromEntries(Object.entries(obj).map(([key, value]) => [key, resolveTemplateVars(value, context)]));
   }
 
   return obj;

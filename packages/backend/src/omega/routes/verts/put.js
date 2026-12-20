@@ -1,9 +1,12 @@
 /**
  * PUT /omega/verts - Update a house vert
- * Admin-only. Only provided fields are updated; id and metadata.created
- * are immutable.
+ * Admin-only. A sent field replaces the stored one whole, and a field it does
+ * not send is kept; id and metadata.created are immutable.
  */
+import { FieldPath } from 'firebase-admin/firestore';
 import { isHttpUrl, resetInventoryCache } from './utils.js';
+import { sentFields } from '../../helpers/schema.js';
+import { stamp } from '../../libraries/stamp.js';
 
 // Fields a PUT may update (id + metadata are immutable)
 const EDITABLE_FIELDS = ['enabled', 'title', 'description', 'button', 'link', 'image', 'footer', 'weight', 'targeting', 'whitelist', 'blacklist'];
@@ -24,12 +27,9 @@ export default async ({ ctx, omega, user, data, analytics }) => {
     return ctx.respond('Vert ID is required', { code: 400 });
   }
 
-  // Presence comes from the RAW request data (the schema engine coerces
-  // absent fields to type-empty values, so settings alone can't distinguish
-  // "absent" from "cleared")
-  const provided = Object.keys(ctx.request.data || {});
+  const sent = sentFields(data, ctx.request.data);
 
-  if (provided.includes('link') && !isHttpUrl(data.link)) {
+  if ('link' in sent && !isHttpUrl(sent.link)) {
     return ctx.respond('link must be a valid http(s) URL', { code: 400 });
   }
 
@@ -40,28 +40,16 @@ export default async ({ ctx, omega, user, data, analytics }) => {
     return ctx.respond('Vert not found', { code: 404 });
   }
 
-  // Build update from provided fields only
-  const update = {
-    metadata: {
-      updated: {
-        timestamp: ctx.meta.startTime.timestamp,
-        timestampUNIX: ctx.meta.startTime.timestampUNIX,
-      },
-    },
-  };
+  // One FieldPath per sent field, so a sent object replaces the stored one whole
+  const fields = EDITABLE_FIELDS.filter((field) => field in sent);
+  const writes = fields.flatMap((field) => [new FieldPath(field), sent[field]]);
 
-  for (const field of EDITABLE_FIELDS) {
-    if (provided.includes(field) && data[field] !== undefined) {
-      update[field] = data[field];
-    }
-  }
-
-  await docRef.set(update, { merge: true });
+  await docRef.update(...writes, new FieldPath('metadata', 'updated'), stamp());
 
   // Same-instance inventory freshness
   resetInventoryCache();
 
-  ctx.log('verts updated:', { vertId, update });
+  ctx.log('verts updated:', { vertId, fields });
 
   analytics.event('verts', { action: 'update' });
 

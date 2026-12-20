@@ -27,6 +27,7 @@ const { resolveBrandRoot, discoverTargets } = require('../lib/brand.js');
 const { resolveTargetRun, resolveTargetCommand, resolveFrameworkPackage } = require('../lib/framework-bin.js');
 const { PICKER_FLAG, assertPickerFlags, selectTargets, buildForwardedFlags } = require('../lib/target-selection.js');
 const { runCommand } = require('../lib/run-command.js');
+const { targetEnv } = require('../lib/target-env.js');
 
 // The brand's own e2e suites: every suite file in this folder, on the kit's runner.
 const BRAND_E2E_DIR = path.join('test', 'e2e');
@@ -126,7 +127,7 @@ async function runBrandScript(run, filter, { env }) {
   const scratch = makeTempDir('omega-brand-script-');
   try {
     const files = { [SUMMARY_ENV]: scratch.path('summary'), ...(filter === null ? {} : { [NO_MATCH_ENV]: scratch.path('no-match') }) };
-    const result = await runCommand(run.command, run.args, run.entry.path, { [FANOUT_ENV]: '1', ...files }, { env });
+    const result = await runCommand(run.command, run.args, run.entry.path, { [FANOUT_ENV]: '1', ...files }, { env: targetEnv(run.entry, 'test', { shell: env }) });
     const written = (name) => (fs.existsSync(files[name]) ? fs.readFileSync(files[name], 'utf8') : '');
     // A root run that handed this process files of its own still hears what the script wrote.
     for (const name of Object.keys(files)) {

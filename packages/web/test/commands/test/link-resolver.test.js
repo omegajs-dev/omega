@@ -209,13 +209,6 @@ describe('link-resolver', () => {
     assert.deepStrictEqual(loadLinkExceptions(root), { 'blog/tags.html': ['/blog/tags/a-and-r'] });
   });
 
-  test('a leftover strict-JSON exception list is named, never silently ignored', () => {
-    const { root } = tmpTarget(CLEAN);
-    jetpack.write(path.join(root, path.join('config', 'link-exceptions.json')), { 'admin.html': ['/admin/legacy'] });
-
-    assert.throws(() => loadLinkExceptions(root), { message: /link-exceptions\.json5/ });
-  });
-
   test('`omega test` surfaces the check as smoke-check failures', () => {
     const { root, out } = tmpTarget({ ...CLEAN, 'index.html': page('/', '/spotify') });
 

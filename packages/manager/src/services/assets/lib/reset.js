@@ -31,7 +31,7 @@ const RESET_KINDS = ['logos', 'templates'];
  */
 function kindPaths(kind) {
   if (kind === 'templates') {
-    // Files, not dirs: `app/macos` also holds the icons operation's .icns
+    // Files, not dirs: `app/mac` also holds the icons operation's .icns
     return Object.values(TEMPLATE_CONFIG).flatMap(templateExportFiles);
   }
 

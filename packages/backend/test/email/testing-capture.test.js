@@ -186,6 +186,24 @@ describe('Testing-mode email capture: the sink that stands in for SendGrid', () 
     capture.clearCaptured(omega);
   });
 
+  test('a send naming no template renders card', async () => {
+    const { omega, ctx } = await emulator();
+    capture.clearCaptured(omega);
+
+    await ctx.email.send({
+      sender: 'account',
+      to: '_test.capture-no-template@test.dev',
+      subject: 'No template named',
+      categories: ['account/checkup'],
+      copy: false,
+      data: { content: { title: 'Defaulted', message: 'This one names no template.' } },
+    });
+    const records = capture.readCaptured(omega);
+
+    capture.clearCaptured(omega);
+    assert.strictEqual(records[0].template, 'card', `the send renders card, got ${records[0].template}`);
+  });
+
   test('a send time with no offset is read as UTC, wherever the machine sits', async (t) => {
     const { omega, ctx } = await emulator();
 

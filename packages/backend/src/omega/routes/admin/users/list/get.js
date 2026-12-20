@@ -2,12 +2,8 @@
  * GET /admin/users/list - Paginated user directory with the AUTH-record join
  * the client can never do itself (provider, disabled, email verification,
  * last sign-in come from Firebase Auth, not Firestore). Powers the admin
- * users table and the list_users MCP tool.
- *
- * Params (query):
- *   limit      - page size (default 20, max 100)
- *   search     - email/uid prefix filter (Firestore range scan on auth.email)
- *   startAfter - uid cursor from the previous page's nextCursor
+ * users table and the list_users MCP tool. Its params (query): the schema,
+ * schemas/admin/users/list/get.js.
  */
 export default async ({ ctx, omega, user, data, analytics }) => {
   const admin = omega.firebase.admin;
@@ -22,7 +18,7 @@ export default async ({ ctx, omega, user, data, analytics }) => {
     return ctx.respond('Admin required.', { code: 403 });
   }
 
-  const limit = Math.min(Math.max(parseInt(data.limit, 10) || 20, 1), 100);
+  const limit = Math.trunc(data.limit); // Firestore takes a whole number
   const search = String(data.search || '').trim().toLowerCase();
   const startAfter = String(data.startAfter || '').trim();
 

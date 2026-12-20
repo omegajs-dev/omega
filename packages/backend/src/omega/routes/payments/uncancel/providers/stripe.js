@@ -7,6 +7,7 @@
  * sends customer.subscription.updated, which the existing pipeline processes.
  */
 const { instanceEnv } = require('../../../../libraries/env.js');
+const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
 
 module.exports = {
   /**
@@ -19,7 +20,6 @@ module.exports = {
    * @param {object} options.ctx - Assistant instance for logging
    */
   async uncancel({ resourceId, uid, ctx }) {
-    const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
     const stripe = StripeLib.init({ env: instanceEnv(ctx.omega) });
 
     await stripe.subscriptions.update(resourceId, { cancel_at_period_end: false });

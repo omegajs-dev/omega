@@ -15,6 +15,7 @@ const { suitePaths } = require('@omega.js/devkit/test/run-kit');
 const { writeTestMode, captureSyncedEnv } = require('../../test/utils/test-mode-file');
 const { declaredLanes, LANE_ENV } = require('../../utils/test-lanes.js');
 const { runEnv } = require('../utils/test-run.js');
+const { STAGED_DIR } = require('../utils/stage-functions');
 const { decideEmulatorAdoption, readHubLocatorProjectId } = require('../utils/emulator-adoption.js');
 const EmulatorCommand = require('./emulator');
 const { isCustomProject, refuseWhenToolsMissing } = require('../utils/project-type');
@@ -44,7 +45,7 @@ const stackMethods = {
 
     // Determine the project directory
     const projectDir = self.firebaseProjectPath;
-    const functionsDir = path.join(projectDir, 'dist');
+    const functionsDir = path.join(projectDir, STAGED_DIR);
 
     // The allowlisted env subset (test-mode-file.js) goes to `<projectDir>/.temp/test-mode.json`:
     // the running emulator watches it and matches its own `process.env` within ~50ms,

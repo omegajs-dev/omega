@@ -9,14 +9,14 @@
  * Real files on disk, run through the real command. The brand's framework
  * packages are stubs whose `migrate` entry IS the framework's real library.
  */
-const { describe, test, mkTmp } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv } = require('@omega.js/devkit/test');
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const JSON5 = require('json5');
-const { loadConfig } = require('@omega.js/config');
+const { loadConfig, registryFile, readRegistry } = require('@omega.js/config');
 
 const { stageBrand: stageSource, runMigrate, block } = require('../../lib/migrate-harness.js');
 
@@ -370,6 +370,19 @@ describe('migrate-command', () => {
     assert.strictEqual(code, undefined);
   });
 
+  test('migrate: a bare run writes no machine registry line, and --execute records the brand', async (t) => {
+    const brand = stageBrand(`{\n  brand: { id: 'b', name: 'B', url: 'https://b.test' },\n  targets: { web: { type: 'web' } },\n}\n`);
+    const env = ownEnv({ OMEGA_HOME: path.join(mkTmp('mgr-migrate-home-'), 'home') });
+
+    await runMigrate(t, brand, { env });
+    assert.strictEqual(fs.existsSync(registryFile({ env })), false, 'a report touches no machine state');
+
+    await runMigrate(t, brand, { env, execute: true });
+    const line = readRegistry({ env }).b;
+    assert.ok(line, 'the converting run records the brand as every writing verb does');
+    assert.strictEqual(fs.realpathSync(line.root), fs.realpathSync(brand));
+  });
+
   test('migrate: a config the loader refuses fails the run in a config load block, even with nothing due', async (t) => {
     // A secret-shaped key under a declared block: no retired row and no undeclared path
     const secret = `{\n  brand: { id: 'b', name: 'B', url: 'https://b.test' },\n  connections: { google: { clientSecret: 'x' } },\n  targets: { web: { type: 'web' } },\n}\n`;
@@ -478,7 +491,26 @@ describe('migrate-command', () => {
     assert.match(block(text, 'config/omega.json5'), /due\s+remove slapform → forms\.providers\.slapform/);
     assert.match(block(text, 'web'), /due\s+convert src\/_config\.yml into the brand root config\/omega\.json5/);
     assert.match(block(text, 'web'), /due\s+remove Gemfile/);
-    assert.match(block(text, 'extension'), /due\s+move hooks\/build:pre\.js to hooks\/build\/pre\.js/);
+    assert.match(block(text, 'extension'), /due\s+move hooks\/build:pre\.js → hooks\/build\/pre\.js/);
+  });
+
+  test('migrate: an extension hook move whose nested file exists is refused in both modes, and the run exits 1', async (t) => {
+    const brand = stageLegacyBrand();
+    const hooks = path.join(brand, 'targets', 'extension', 'hooks');
+    jetpack.write(path.join(hooks, 'build', 'pre.js'), 'export default async () => "nested";\n');
+    jetpack.write(path.join(hooks, 'middleware:request.js'), 'module.exports = async () => "request";\n');
+    const refusal = 'error   refused hooks/build:pre.js → hooks/build/pre.js: hooks/build/pre.js is already there; compare the two, keep one by hand, then run `omega migrate --execute` again';
+
+    const report = await runMigrate(t, brand);
+    assert.ok(block(report.text, 'extension').includes(refusal), report.text);
+    assert.strictEqual(report.code, 1);
+
+    const executed = await runMigrate(t, brand, { execute: true });
+    assert.ok(block(executed.text, 'extension').includes(refusal), executed.text);
+    assert.strictEqual(fs.readFileSync(path.join(hooks, 'build:pre.js'), 'utf8'), 'module.exports = async () => {};\n');
+    assert.strictEqual(fs.readFileSync(path.join(hooks, 'build', 'pre.js'), 'utf8'), 'export default async () => "nested";\n');
+    assert.strictEqual(fs.readFileSync(path.join(hooks, 'middleware', 'request.js'), 'utf8'), 'module.exports = async () => "request";\n', 'the other move still ran');
+    assert.strictEqual(executed.code, 1);
   });
 
   test('migrate --execute: converts the config and every target in one run, then a rerun reports nothing', async (t) => {
@@ -492,7 +524,7 @@ describe('migrate-command', () => {
     assert.ok(!fs.existsSync(path.join(brand, 'targets', 'web', 'config', 'omega.json5')), 'into the brand root, never a config of its own');
     assert.ok(!fs.existsSync(path.join(brand, 'targets', 'web', 'Gemfile')), 'and its legacy files went');
     assert.ok(fs.existsSync(path.join(brand, 'targets', 'extension', 'hooks', 'build', 'pre.js')), 'the extension hook moved');
-    assert.match(block(first.text, 'extension'), /changed\s+moved hooks\/build:pre\.js to hooks\/build\/pre\.js/);
+    assert.match(block(first.text, 'extension'), /changed\s+moved hooks\/build:pre\.js → hooks\/build\/pre\.js/);
 
     const second = await runMigrate(t, brand, { execute: true });
     assert.strictEqual(second.code, undefined, second.text);
@@ -540,7 +572,7 @@ describe('migrate-command', () => {
 
     assert.strictEqual(code, 1, 'a failed leg is a failed run');
     assert.match(block(text, 'web'), /error\s+@omega\.js\/web migrate failed: /, text);
-    assert.match(block(text, 'extension'), /changed\s+moved hooks\/build:pre\.js to hooks\/build\/pre\.js/, 'the later target still ran');
+    assert.match(block(text, 'extension'), /changed\s+moved hooks\/build:pre\.js → hooks\/build\/pre\.js/, 'the later target still ran');
     assert.match(text.trimEnd().split('\n').pop(), /docs\/shared\/breaking-changes\.md/, 'and the report still ends on the register line');
   });
 
@@ -672,5 +704,325 @@ describe('migrate-command', () => {
 
     assert.match(block(text, 'web'), /due\s+src\/_layouts\/post\.html:1: Jekyll-only tag/, text);
     assert.strictEqual(code, undefined, 'only a refusal fails an --execute run');
+  });
+});
+
+// ─── The retired platform keys move with their settings ──────────────────────
+
+const CARRIES_WIN = `// Fixture Brand
+{
+  brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
+  targets: {
+    // The desktop app
+    desktop: {
+      type: 'desktop',
+      platforms: {
+        win: { signing: { strategy: 'cloud' } },
+      },
+    },
+  },
+}
+`;
+
+// A brand whose desktop target runs the desktop framework's real migrate leg
+function stageDesktopBrand(source = CARRIES_WIN) {
+  const brand = stageBrand(source);
+  jetpack.write(path.join(brand, 'targets', 'desktop', 'package.json'), JSON.stringify({ name: 'desktop', private: true, dependencies: { '@omega.js/desktop': '*' } }));
+  installFramework(brand, 'desktop', 'desktop/src/commands/lib/migrate.js');
+  return brand;
+}
+
+// The desktop target's own config/omega.json5, holding <snap> as platforms.linux.snap
+function stageSnap(snap) {
+  const brand = stageDesktopBrand(CARRIES_WIN.replace("win: { signing: { strategy: 'cloud' } },", ''));
+  const file = path.join(brand, 'targets', 'desktop', 'config', 'omega.json5');
+  jetpack.write(file, `{\n  // Linux formats\n  platforms: { linux: { snap: ${snap} } },\n}\n`);
+  return file;
+}
+
+describe('migrate-platforms', () => {
+  test('migrate: a bare run names the Windows block\'s move with its settings, writes nothing and exits 1', async (t) => {
+    const brand = stageDesktopBrand();
+
+    const { text, code } = await runMigrate(t, brand);
+
+    assert.ok(block(text, 'config/omega.json5').includes('due     move targets.desktop.platforms.win → targets.desktop.platforms.windows = {"signing":{"strategy":"cloud"}}'), text);
+    assert.strictEqual(readConfig(brand), CARRIES_WIN);
+    assert.strictEqual(code, 1);
+  });
+
+  test('migrate --execute: platforms.win moves to platforms.windows, comments kept, and a rerun is byte-identical', async (t) => {
+    const brand = stageDesktopBrand();
+
+    const first = await runMigrate(t, brand, { execute: true });
+    const written = readConfig(brand);
+    assert.deepStrictEqual(JSON5.parse(written).targets.desktop.platforms, { windows: { signing: { strategy: 'cloud' } } }, first.text);
+    assert.ok(written.startsWith("// Fixture Brand\n{\n  brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },\n  targets: {\n    // The desktop app\n"), written);
+
+    await runMigrate(t, brand, { execute: true });
+    assert.strictEqual(readConfig(brand), written, 'the rerun rewrote the file');
+  });
+
+  test('migrate --execute: a different platforms.windows beside platforms.win refuses the row, both kept', async (t) => {
+    const both = CARRIES_WIN.replace("win: { signing: { strategy: 'cloud' } },", "win: { signing: { strategy: 'cloud' } },\n        windows: { signing: { strategy: 'self-hosted' } },");
+    const brand = stageDesktopBrand(both);
+
+    const { text, code } = await runMigrate(t, brand, { execute: true });
+
+    assert.match(block(text, 'config/omega.json5'), /error\s+refused targets\.desktop\.platforms\.win → targets\.desktop\.platforms\.windows: /, text);
+    assert.strictEqual(readConfig(brand), both);
+    assert.strictEqual(code, 1);
+  });
+
+  test('migrate --execute: platforms.win in an environment overlay is converted in place', async (t) => {
+    const brand = stageDesktopBrand(CARRIES_WIN.replace("win: { signing: { strategy: 'cloud' } },", ''));
+    const overlay = path.join(brand, 'config', 'omega.production.json5');
+    jetpack.write(overlay, "{\n  targets: { desktop: { platforms: { win: { signing: { strategy: 'cloud' } } } } },\n}\n");
+
+    const { text } = await runMigrate(t, brand, { execute: true });
+
+    assert.deepStrictEqual(JSON5.parse(fs.readFileSync(overlay, 'utf8')).targets.desktop.platforms, { windows: { signing: { strategy: 'cloud' } } }, text);
+  });
+
+  test('migrate --execute: a desktop target\'s own platforms.linux.snap moves inside formats, its enabled flag gone', async (t) => {
+    const file = stageSnap("{ enabled: true, confinement: 'strict' }");
+    const brand = path.resolve(file, '..', '..', '..', '..');
+
+    const { text } = await runMigrate(t, brand, { execute: true });
+
+    const written = fs.readFileSync(file, 'utf8');
+    assert.deepStrictEqual(JSON5.parse(written).platforms.linux, { formats: { snap: { confinement: 'strict' } } }, text);
+    assert.ok(written.includes('// Linux formats'), 'its comments survive');
+  });
+
+  test('migrate --execute: a snap that is off, by `false` or `enabled: false`, lands as `false`; `true` as {}', async (t) => {
+    for (const [snap, expected] of [["{ enabled: false, grade: 'stable' }", false], ['false', false], ['true', {}]]) {
+      const file = stageSnap(snap);
+
+      const { text } = await runMigrate(t, path.resolve(file, '..', '..', '..', '..'), { execute: true });
+
+      assert.deepStrictEqual(JSON5.parse(fs.readFileSync(file, 'utf8')).platforms.linux, { formats: { snap: expected } }, `${snap}: ${text}`);
+    }
+  });
+
+  test('migrate --execute: a snap that is neither an object nor a boolean is refused, and the key stays', async (t) => {
+    const file = stageSnap("'yes'");
+    const source = fs.readFileSync(file, 'utf8');
+
+    const { text, code } = await runMigrate(t, path.resolve(file, '..', '..', '..', '..'), { execute: true });
+
+    assert.ok(block(text, 'targets/desktop/config/omega.json5').includes('refused platforms.linux.snap: platforms.linux.snap is neither an object nor a boolean; write platforms.linux.formats.snap by hand'), text);
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), source);
+    assert.strictEqual(code, 1);
+  });
+
+  test('migrate --execute: a converted value inside a list item lands in its own item', async (t) => {
+    const brand = stageBrand(`{
+  brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
+  seo: { github: { content: [{ name: 'first-tool', owner: 'First-Org' }, { name: 'second-tool', org: 'Second-Org' }] } },
+  payment: { products: [{ id: 'kit', type: 'one-time', prices: { amount: 9.99 } }] },
+}
+`);
+
+    const { text } = await runMigrate(t, brand, { execute: true });
+
+    const parsed = JSON5.parse(readConfig(brand));
+    assert.deepStrictEqual(parsed.seo.github.content, [{ name: 'first-tool', owner: 'First-Org' }, { name: 'second-tool', owner: 'Second-Org' }], text);
+    assert.deepStrictEqual(parsed.payment.products[0].prices, { once: 9.99 }, text);
+  });
+});
+
+// ─── Values that land unchanged move, and emptied blocks go ──────────────────
+
+const REPO_BLOCK = `// Fixture Brand
+{
+  brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
+
+  // Where the source lives
+  repo: {
+    providers: {
+      github: {
+        org: 'acme-org', // the GitHub org
+        repo: 'acme-omega',
+        shared: true,
+        private: true,
+      },
+    },
+  },
+
+  targets: { web: { type: 'web' } }, // keep me
+}
+`;
+
+// The REPO_BLOCK brand with its old block's org line replaced by <line>
+const repoBrand = (line) => REPO_BLOCK.replace("org: 'acme-org', // the GitHub org", line);
+
+// The lines of the config block that name a by-hand step
+const byHand = (text) => block(text, 'config/omega.json5').split('\n').filter((line) => line.includes('by hand') && !line.includes('refused'));
+
+describe('migrate-moves', () => {
+  test('migrate --execute: the old repo block becomes repo.owner, the block and its emptied parent go, every other byte kept', async (t) => {
+    const brand = stageBrand(REPO_BLOCK);
+
+    const { text, code } = await runMigrate(t, brand, { execute: true });
+
+    const written = readConfig(brand);
+    assert.deepStrictEqual(JSON5.parse(written).repo, { owner: 'acme-org' }, text);
+    const lines = block(text, 'config/omega.json5');
+    assert.ok(lines.includes('moved repo.providers.github → repo.owner = "acme-org"'), text);
+    assert.ok(lines.includes('removed repo.providers: left empty by the lines above'), text);
+    assert.ok(!written.includes('the GitHub org'), 'the comment beside org went with the block');
+    assert.ok(written.startsWith(REPO_BLOCK.slice(0, REPO_BLOCK.indexOf('  repo: {'))), written);
+    assert.ok(written.endsWith(REPO_BLOCK.slice(REPO_BLOCK.indexOf('\n  targets:'))), written);
+    assert.deepStrictEqual(byHand(text), [], text);
+    assert.strictEqual(code, undefined, text);
+  });
+
+  test('migrate: a bare run prints the repo block\'s move, its other keys\' lines and the emptied parent, and writes nothing', async (t) => {
+    const brand = stageBrand(REPO_BLOCK);
+
+    const { text, code } = await runMigrate(t, brand);
+
+    const lines = block(text, 'config/omega.json5');
+    assert.ok(lines.includes('move repo.providers.github → repo.owner = "acme-org"'), text);
+    for (const key of ['repo', 'shared', 'private']) assert.ok(lines.includes(`remove repo.providers.github.${key} → `), `${key}: ${text}`);
+    assert.ok(lines.includes('remove repo.providers: left empty by the lines above'), text);
+    assert.strictEqual(readConfig(brand), REPO_BLOCK);
+    assert.strictEqual(code, 1);
+  });
+
+  test('migrate --execute: a converted repo block reruns byte-identical', async (t) => {
+    const brand = stageBrand(REPO_BLOCK);
+    await runMigrate(t, brand, { execute: true });
+    const written = readConfig(brand);
+
+    await runMigrate(t, brand, { execute: true });
+    assert.strictEqual(readConfig(brand), written);
+  });
+
+  test('migrate --execute: a repo block that says enabled: false is refused whole, every key kept, on every run', async (t) => {
+    const source = repoBrand("org: 'acme-org',\n        enabled: false,");
+    const brand = stageBrand(source);
+
+    for (const run of [1, 2]) {
+      const { text, code } = await runMigrate(t, brand, { execute: true });
+      assert.ok(block(text, 'config/omega.json5').includes("refused repo.providers.github: the block says enabled: false, and the repo block's presence is the switch now: delete the whole repo block by hand to keep the repo service off"), `run ${run}: ${text}`);
+      assert.strictEqual(readConfig(brand), source, `run ${run}`);
+      assert.strictEqual(code, 1, `run ${run}`);
+    }
+  });
+
+  test('migrate --execute: a repo block with no org is refused, and it stays', async (t) => {
+    const source = repoBrand('');
+    const brand = stageBrand(source);
+
+    const { text, code } = await runMigrate(t, brand, { execute: true });
+
+    assert.ok(block(text, 'config/omega.json5').includes('refused repo.providers.github: no org to move: write repo.owner by hand'), text);
+    assert.strictEqual(readConfig(brand), source);
+    assert.strictEqual(code, 1);
+  });
+
+  test('migrate --execute: the repo block beside a different repo.owner is refused, both kept', async (t) => {
+    const source = REPO_BLOCK.replace('  repo: {\n', "  repo: {\n    owner: 'other-org',\n");
+    const brand = stageBrand(source);
+
+    const { text, code } = await runMigrate(t, brand, { execute: true });
+
+    assert.match(block(text, 'config/omega.json5'), /refused repo\.providers\.github → repo\.owner: repo\.owner is already authored here/, text);
+    assert.strictEqual(readConfig(brand), source);
+    assert.strictEqual(code, 1);
+  });
+
+  test('migrate --execute: two old keys moving different values to one key are both refused, each naming the other', async (t) => {
+    const source = "{\n  brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },\n  repo: { org: 'a', providers: { github: { org: 'b' } } },\n  targets: { web: { type: 'web' } },\n}\n";
+    const brand = stageBrand(source);
+
+    const { text, code } = await runMigrate(t, brand, { execute: true });
+
+    const lines = block(text, 'config/omega.json5');
+    const again = 'keep one of the two by hand, then run `omega migrate --execute` again';
+    assert.ok(lines.includes(`refused repo.org → repo.owner: repo.providers.github in this file moves a different value to repo.owner; ${again}`), text);
+    assert.ok(lines.includes(`refused repo.providers.github → repo.owner: repo.org in this file moves a different value to repo.owner; ${again}`), text);
+    assert.strictEqual(readConfig(brand), source);
+    assert.strictEqual(code, 1);
+  });
+
+  test('migrate --execute: two old keys moving one value to one key write it once, and both go', async (t) => {
+    const brand = stageBrand("{\n  brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },\n  repo: { org: 'a', providers: { github: { org: 'a' } } },\n  targets: { web: { type: 'web' } },\n}\n");
+
+    const { text, code } = await runMigrate(t, brand, { execute: true });
+
+    assert.deepStrictEqual(JSON5.parse(readConfig(brand)).repo, { owner: 'a' }, text);
+    assert.strictEqual(code, undefined, text);
+  });
+
+  test('migrate --execute: a github block whose every key is removed goes whole, with no by-hand line', async (t) => {
+    const brand = stageBrand("{\n  brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },\n  targets: { web: { type: 'web' } },\n  github: { user: 'acme', website: 'https://github.com/acme/acme-site' },\n}\n");
+
+    const { text, code } = await runMigrate(t, brand, { execute: true });
+
+    assert.strictEqual(JSON5.parse(readConfig(brand)).github, undefined, text);
+    assert.ok(block(text, 'config/omega.json5').includes('removed github: left empty by the lines above'), text);
+    assert.deepStrictEqual(byHand(text), [], text);
+    assert.strictEqual(code, undefined, text);
+  });
+
+  test('migrate --execute: an emptied block the schema declares stays: releases: {} is the download links\' switch', async (t) => {
+    const brand = stageBrand("{\n  brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },\n  targets: { web: { type: 'web' }, desktop: { type: 'desktop', releases: { owner: 'x', repo: 'y' } } },\n}\n");
+
+    const { text } = await runMigrate(t, brand, { execute: true });
+
+    assert.deepStrictEqual(JSON5.parse(readConfig(brand)).targets.desktop.releases, {}, text);
+  });
+
+  test('migrate --execute: an empty undeclared block the brand wrote itself stays a by-hand line', async (t) => {
+    const source = "{\n  brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },\n  targets: { web: { type: 'web' } },\n  github: { user: 'acme' },\n  bogus: {},\n}\n";
+    const brand = stageBrand(source);
+
+    const { text, code } = await runMigrate(t, brand, { execute: true });
+
+    const parsed = JSON5.parse(readConfig(brand));
+    assert.deepStrictEqual(parsed.bogus, {}, text);
+    assert.strictEqual(parsed.github, undefined, text);
+    assert.deepStrictEqual(byHand(text), ['  due     config.bogus is not a key the schema declares; remove it by hand'], text);
+    assert.strictEqual(code, 1);
+  });
+
+  test('migrate --execute: the settings a provider block reads move into it unchanged, a web entry\'s DSN inside that entry', async (t) => {
+    const brand = stageBrand(`{
+  brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
+  monitoring: { dsn: 'https://k@sentry.test/1', environment: 'production' },
+  marketing: { campaigns: { listId: 'lst_1' }, newsletter: { publicationId: 'pub_1' } },
+  devlog: { orgs: ['acme'], lookbackDays: 7 },
+  targets: { web: { type: 'web', currency: 'EUR', monitoring: { dsn: 'https://w@sentry.test/2' } } },
+}
+`);
+
+    const { text } = await runMigrate(t, brand, { execute: true });
+
+    const parsed = JSON5.parse(readConfig(brand));
+    assert.deepStrictEqual(parsed.monitoring, { providers: { sentry: { dsn: 'https://k@sentry.test/1', environment: 'production' } } }, text);
+    assert.deepStrictEqual(parsed.marketing, { campaigns: { providers: { sendgrid: { listId: 'lst_1' } } }, newsletter: { providers: { beehiiv: { publicationId: 'pub_1' } } } }, text);
+    assert.deepStrictEqual(parsed.devlog, { providers: { ghostii: { orgs: ['acme'], lookbackDays: 7 } } }, text);
+    assert.strictEqual(parsed.payment.currency, 'EUR', text);
+    assert.deepStrictEqual(parsed.targets.web, { type: 'web', monitoring: { providers: { sentry: { dsn: 'https://w@sentry.test/2' } } } }, text);
+  });
+
+  test('migrate --execute: a noindex site stays noindex in its web entry, and the payment processors become its providers', async (t) => {
+    const brand = stageBrand(`{
+  brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
+  payment: { processors: { stripe: { publishableKey: 'pk_test_x' } } },
+  seo: { index: false },
+  targets: { site: { type: 'web' } },
+}
+`);
+
+    const { text } = await runMigrate(t, brand, { execute: true });
+
+    const parsed = JSON5.parse(readConfig(brand));
+    assert.deepStrictEqual(parsed.targets.site, { type: 'web', meta: { index: false } }, text);
+    assert.strictEqual(parsed.seo?.index, undefined, text);
+    assert.deepStrictEqual(parsed.payment, { providers: { stripe: { publishableKey: 'pk_test_x' } } }, text);
   });
 });

@@ -1,6 +1,6 @@
 const BaseTest = require('./base-test');
 const jetpack = require('fs-jetpack');
-const { stageDependencies } = require('../../utils/stage-functions');
+const { stageDependencies, STAGED_DIR } = require('../../utils/stage-functions');
 
 /**
  * The TARGET MANIFEST (target-root package.json — scripts + runtime deps; src/dist
@@ -22,7 +22,7 @@ class FunctionsPackageTest extends BaseTest {
     // The staged derivation: main + engines + the target's runtime deps, nothing
     // else. An earlier verb's stage wrote it (test and dev run the checks before
     // their own stage), so a fresh target fails here once and heals by restaging
-    const staged = jetpack.read(`${this.self.firebaseProjectPath}/dist/package.json`, 'json');
+    const staged = jetpack.read(`${this.self.firebaseProjectPath}/${STAGED_DIR}/package.json`, 'json');
     return !!staged
       && staged.main === 'index.js'
       && !!(staged.engines && staged.engines.node)

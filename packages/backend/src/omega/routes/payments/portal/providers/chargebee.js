@@ -6,6 +6,7 @@
  * Once accessed, the session remains valid until the user logs out.
  */
 const { instanceEnv } = require('../../../../libraries/env.js');
+const ChargebeeLib = require('../../../../libraries/payment/providers/chargebee.js');
 
 module.exports = {
   /**
@@ -19,7 +20,6 @@ module.exports = {
    * @returns {object} { url }
    */
   async createPortalSession({ uid, email, returnUrl, ctx }) {
-    const ChargebeeLib = require('../../../../libraries/payment/providers/chargebee.js');
     const env = instanceEnv(ctx.omega);
 
     // Chargebee portal sessions require a customer ID.

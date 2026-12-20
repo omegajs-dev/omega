@@ -10,6 +10,7 @@
  * plan-changed transition.
  */
 const { instanceEnv } = require('../../../../libraries/env.js');
+const ChargebeeLib = require('../../../../libraries/payment/providers/chargebee.js');
 
 module.exports = {
   /**
@@ -23,7 +24,6 @@ module.exports = {
    * @param {object} options.ctx - Assistant instance for logging
    */
   async switchPlan({ resourceId, uid, product, frequency, ctx }) {
-    const ChargebeeLib = require('../../../../libraries/payment/providers/chargebee.js');
     const env = instanceEnv(ctx.omega);
 
     const chargebeeItemId = product.chargebee?.itemId;

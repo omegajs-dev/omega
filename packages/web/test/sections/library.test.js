@@ -141,6 +141,18 @@ describe('sections', () => {
     assert.ok(warnings.some((w) => w.includes('"items" should be array')), warnings.join(' | '));
   });
 
+  test('an args schema that is a list warns, since no arg can be checked against it', async () => {
+    const root = mkTmp('omega-args-list-');
+    const dir = path.join(root, '_sections', 'listed');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'section.html'), '<p>{{ args.title }}</p>');
+    fs.writeFileSync(path.join(dir, 'section.json5'), "{ args: ['title'] }");
+
+    const { engine, warnings } = makeEngine([root]);
+    assert.ok((await engine.parseAndRender('{% section "listed", titel: "oops" %}', SITE)).includes('<p>'), 'render still succeeds');
+    assert.ok(warnings.some((w) => w.includes('"listed"') && w.includes('args schema must be an object')), warnings.join(' | '));
+  });
+
   // ─── resolution ──────────────────────────────────────────────────────────────
   test('layer precedence: consumer _sections beats the theme; theme serves when consumer absent', async () => {
     const layered = makeEngine([CONSUMER, THEME]);

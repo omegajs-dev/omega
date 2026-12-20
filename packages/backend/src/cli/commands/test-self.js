@@ -149,10 +149,10 @@ const selfTestMethods = {
    * gitignored like the service account, never committed.
    */
   ensureFixtureEnv(fixture) {
-    const { baseMissingKeys, serializeEnv, assertEnvReadsBack } = require('@omega.js/config');
+    const { baseMissingKeys, serializeEnv, assertEnvReadsBack, envFileValues } = require('@omega.js/config');
     const envPath = path.join(fixture, ENV_FILE);
     const existing = jetpack.exists(envPath) ? jetpack.read(envPath) : '';
-    const present = require('dotenv').parse(existing);
+    const present = envFileValues(existing);
 
     const values = Object.fromEntries(baseMissingKeys(present, { target: 'backend', verb: 'start' })
       .map(({ key }) => [key, this.env[key] || `fixture-${key.toLowerCase().replace(/_/g, '-')}`]));

@@ -148,10 +148,9 @@ describe('ensure-target', () => {
     assert.ok(composed.some((line) => line.trim() === 'working-directory: targets/web'), 'the composed workflow runs in the target');
   });
 
-  test('ensureTarget: the AGENTS.md builder\'s warnings reach the verb, as a converged old template shows', () => {
+  test('ensureTarget: the AGENTS.md builder\'s warnings reach the verb, as a converged hand-written file shows', () => {
     const root = tmpConsumer();
-    fs.writeFileSync(path.join(root, 'AGENTS.md'),
-      '# ========== Default Values ==========\nframework guidance\n\n# ========== Custom Values ==========\nOur deploy needs the VPN up.\n');
+    fs.writeFileSync(path.join(root, 'AGENTS.md'), '# Acme notes\n\nOur deploy needs the VPN up.\n');
     const warnings = [];
 
     ensureTarget({ projectDir: root, warn: (line) => warnings.push(line) });

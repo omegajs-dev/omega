@@ -20,9 +20,6 @@ const { loadConfig, resolveConfigPath, getEnabledTargets, resolveBrandRoot, back
 const { DEFAULTS, templateObject } = require('../config.js');
 const { customTargetNames } = require('./custom-target.js');
 
-// The code on discovery's refusal of the old `apps/` folder shape, for a caller that reads the shape
-const APPS_SHAPE = 'OMEGA_APPS_SHAPE';
-
 /**
  * Read a target's raw omega.json5 (no merge, no validation) purely to see which
  * targets it declares. Discovery must never throw — validation is the
@@ -42,15 +39,13 @@ function readDeclaredTargets(targetPath) {
 }
 
 /**
- * Discover the targets under {brandRoot}/targets. A brand still carrying
- * `apps/` fails LOUDLY: walked as a brand with zero targets it would quietly do
- * the wrong thing in every service, and only the one-time migration fixes it.
+ * Discover the targets under {brandRoot}/targets. A brand with no `targets/`
+ * folder discovers none.
  *
  * @param {string} brandRoot - Absolute brand-monorepo root
  * @returns {Array<{ name, dir, path, target, projectType, declaredTargets }>} -
  *   One entry per target directory; `target` is null when unmapped (workspace
  *   warns), and `projectType` rides the backend entry only.
- * @throws {Error} when the brand is still on the old `apps/` shape (its `code` is APPS_SHAPE)
  */
 function discoverTargets(brandRoot) {
   // The brand file's own raw view, read here (never through loadBrand, which
@@ -77,16 +72,7 @@ function discoverTargets(brandRoot) {
   }
 
   const targetsDir = path.join(brandRoot, 'targets');
-  if (!fs.existsSync(targetsDir)) {
-    if (fs.existsSync(path.join(brandRoot, 'apps'))) {
-      throw Object.assign(new Error(
-        `${brandRoot} still carries apps/ instead of targets/: `
-        + 'run `npx omega manage --migration=targets-rename --execute` once, then `npm install`.',
-      ), { code: APPS_SHAPE });
-    }
-
-    return [];
-  }
+  if (!fs.existsSync(targetsDir)) return [];
 
   const targets = [];
 
@@ -196,4 +182,4 @@ function absoluteBrandImage(brandConfig, key) {
   return base ? `${base}${value.startsWith('/') ? '' : '/'}${value}` : null;
 }
 
-module.exports = { resolveBrandRoot, loadBrand, discoverTargets, absoluteBrandImage, APPS_SHAPE };
+module.exports = { resolveBrandRoot, loadBrand, discoverTargets, absoluteBrandImage };

@@ -69,13 +69,13 @@ const { getAuth } = await import('firebase/auth');
 
 ## 6. Configuration Deep Merge
 
-User config is deep-merged with defaults in `_processConfiguration()`. Only override what you need:
+User config is deep-merged with defaults in `_processConfiguration()`, through `mergeValue` of `@omega.js/config/merge`, the one merge rule ([docs/shared/config.md § Merge rules](../shared/config.md#merge-rules)). Only override what you need:
 
 ```javascript
 // Defaults defined in _processConfiguration()
 const defaults = {
-  environment: 'production',
-  firebase: { app: { enabled: true, config: {} } },
+  auth: { enabled: true, config: { policy: null } },
+  pushNotifications: { enabled: true, config: { autoRequest: 1000 * 60 } },
   // ...
 };
 ```

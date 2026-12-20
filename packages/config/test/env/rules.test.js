@@ -22,6 +22,11 @@ describe('env-when', () => {
     assert.strictEqual(rule({ captcha: { providers: { recaptcha: { siteKey: null } } } }), false);
   });
 
+  test('holds(path): only what the config itself holds counts, never an inherited property', () => {
+    assert.strictEqual(holds('features.constructor')({ features: { blog: true } }), false);
+    assert.strictEqual(chosen('features.toString')({ features: {} }), false);
+  });
+
   test('holds(path): an object at the path holds, even an empty one, and false does not', () => {
     const rule = holds('certificates.providers.apple');
 
@@ -83,6 +88,12 @@ describe('env-when', () => {
     assert.strictEqual(rule({}), true, 'a config that says nothing has the feature on');
     assert.strictEqual(rule({ captcha: { providers: { recaptcha: { enabled: true } } } }), true);
     assert.strictEqual(rule({ captcha: { providers: { recaptcha: { enabled: false } } } }), false);
+  });
+
+  test('onUnlessOff(path): only a false the config itself holds turns it off, never an inherited one', () => {
+    const recaptcha = Object.create({ enabled: false });
+
+    assert.strictEqual(onUnlessOff('captcha.providers.recaptcha.enabled')({ captcha: { providers: { recaptcha } } }), true);
   });
 
   test('marketingOn(key): the marketing.<key>.enabled switch, on when absent, off at the switch or any section above it', () => {

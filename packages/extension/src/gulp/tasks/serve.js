@@ -21,7 +21,7 @@ const rootPathProject = build.getRootPath('project');
  * @param {object} [options]
  * @param {string} [options.environment] - the environment whose overlay counts
  * @param {object} [options.env] - the environment reloaded (default: process.env)
- * @returns {{ inputs: Array<{ layer: string, path: string }>, close: function }}
+ * @returns {{ inputs: Array<{ level: string, file: string }>, close: function }}
  */
 function watchEnvSources(root, { environment, env } = {}) {
   return watchEnvChain({

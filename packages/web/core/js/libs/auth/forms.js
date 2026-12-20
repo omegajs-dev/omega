@@ -100,8 +100,9 @@ function captureSignupConsent(data) {
   // stash below.
   clearOrphanMarkers();
 
-  const legalLabel = document.querySelector('label[for="consent-legal"]')?.innerText?.trim() || null;
-  const marketingLabel = document.querySelector('label[for="consent-marketing"]')?.innerText?.trim() || null;
+  // A string always: the signup route's `text` is a string field, and refuses a null
+  const legalLabel = document.querySelector('label[for="consent-legal"]')?.innerText?.trim() || '';
+  const marketingLabel = document.querySelector('label[for="consent-marketing"]')?.innerText?.trim() || '';
 
   omega.storage.set('consent', {
     legal: {

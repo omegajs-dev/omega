@@ -192,7 +192,11 @@ describe('Stripe toUnifiedSubscription() transformation', () => {
   test('frequency-unknown-interval-throws-naming-the-subscription', async () => {
     assert.throws(
       () => toUnifiedSubscription({ id: 'sub_test_quarter', ...item({ interval: 'quarter' }) }),
-      { message: 'Stripe subscription "sub_test_quarter": Unknown billing unit "quarter"' },
+      (e) => {
+        assert.strictEqual(e.message, 'Stripe subscription "sub_test_quarter": Unknown billing unit "quarter"');
+        assert.strictEqual(e.cause.message, 'Unknown billing unit "quarter"');
+        return true;
+      },
       'an interval the table lacks is refused, never read as no cadence',
     );
   });

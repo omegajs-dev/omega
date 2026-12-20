@@ -9,7 +9,7 @@
  */
 
 const chalk = require('chalk').default;
-const { loadEnvRoots, resolveCompany, targetEntries } = require('@omega.js/config');
+const { loadEnv, resolveCompany, targetEntries } = require('@omega.js/config');
 const { missingMachineTools, machineToolLine } = require('@omega.js/devkit/machine-tools');
 const { unknownLane } = require('@omega.js/devkit/test/unknown-lane');
 
@@ -18,7 +18,6 @@ const { resolveBrandRoot, loadBrand } = require('./lib/brand.js');
 const { writeRunOutput } = require('./lib/run-output.js');
 const { formatDuration } = require('./lib/duration.js');
 const { runPreflight, assertFamilyVersions } = require('./lib/preflight.js');
-const ensureTargetsRename = require('./services/migrations/ensure/targets-rename.js');
 const { CONSENT_REQUIRED } = require('./lib/google-auth.js');
 const { RunSummary } = require('./lib/run-summary.js');
 
@@ -96,15 +95,32 @@ async function runService(serviceName, brand, options = {}) {
  * @param {string} startDir - Any directory inside the brand monorepo
  * @param {Object} options - { service?, lane? ('boot' = the local slice a dev boot needs),
  *   continueOnError?, dryRun?, verbose?, strict? (a preflight failure fails hard),
- *   migration? (true = all, string = one), execute? (without it the migrations only audit),
- *   limit?, ids? (migrations), resetAssets? (true = both kinds, or 'logos'/'templates'),
- *   force? (rebuild every target, ignoring the update cache), execFn? (the machine-tool
- *   probe; tests inject it), env? (what the run reads its secrets from and lands a minted
- *   one in, each service at `context.options.env`; default process.env) }
+ *   migration? (true = all, string = one; either walks the migrations service alone),
+ *   execute? (without it the migrations only audit), limit?, ids? (migrations),
+ *   resetAssets? (true = both kinds, or 'logos'/'templates'), force? (rebuild every
+ *   target, ignoring the update cache), execFn? (the machine-tool probe; tests inject it),
+ *   env? (the secrets source a minted key lands in too, `context.options.env`; default process.env) }
  * @returns {{ hasErrors: boolean, results: Object, brand: Object }}
  */
 async function runManage(startDir, options = {}) {
   const { env = process.env } = options;
+
+  // The options are judged first, so a refused run loads nothing, records nothing and prints no banner.
+  // A lane narrows the walk to its slice; 'boot' is the local one `omega dev` runs before its legs.
+  if (options.lane && options.lane !== 'boot') {
+    throw new Error(unknownLane(options.lane, ['boot']));
+  }
+
+  // --migration narrows the walk to the migrations service, so its audit
+  // touches nothing live; a --service naming another one cannot be met too.
+  if (options.migration && options.service && options.service !== 'migrations') {
+    throw new Error(`--migration runs the migrations service alone; drop --service=${options.service}`);
+  }
+
+  if (options.service && !SERVICE_ORDER.includes(options.service)) {
+    throw new Error(`Unknown service: ${options.service}. Available: ${SERVICE_ORDER.join(', ')}`);
+  }
+
   const brandRoot = resolveBrandRoot(startDir);
 
   if (!brandRoot) {
@@ -112,20 +128,6 @@ async function runManage(startDir, options = {}) {
       `No brand monorepo found at or above ${startDir}: `
       + `expected a config/omega.json5 at the brand root (see docs/shared/config.md).`,
     );
-  }
-
-  // The apps/ → targets/ rename runs ALONE, ahead of the brand load: discovery
-  // fails loud on the old shape, so a walk could never reach the migration that
-  // fixes it. It is registered like every other one too, so a bare `--migration`
-  // re-checks it on a converged brand.
-  if (options.migration === ensureTargetsRename.MIGRATION_NAME) {
-    console.log('');
-    console.log(chalk.bold.cyan(`🚀 Omega Manager ${chalk.dim(`(migration: ${ensureTargetsRename.MIGRATION_NAME})`)}`));
-    console.log(`  ${chalk.dim('Root:')}     ${brandRoot}`);
-
-    const result = await ensureTargetsRename({ brandRoot, options });
-
-    return { hasErrors: false, results: { migrations: result }, brand: null };
   }
 
   // A brand naming `company: { id }` inherits that company's `company/` tree: its
@@ -137,19 +139,17 @@ async function runManage(startDir, options = {}) {
   // `production` is PINNED, never the shell's answer: manage reconciles REAL
   // infrastructure, and a key that lives only in an overlay must be visible here
   // or the mint lane would re-mint it.
-  loadEnvRoots([
-    brandRoot,
-    company.dir,
-  ], { environment: 'production', env });
+  const shell = { ...env }; // before the load: a service starts a target's script from it (lib/target-env.js)
+  loadEnv(brandRoot, { environment: 'production', env });
 
   // The company layer itself is folded by @omega.js/config off the same
-  // `company: { id }`: loadBrand takes no company argument, and what
-  // we resolved here is provenance and the .env chain.
+  // `company: { id }`, like the .env chain above: loadBrand takes no company
+  // argument, and what we resolved here is provenance.
   const brand = loadBrand(brandRoot, { env });
 
-  // Company-shared resources (Apple signing material, the shared PSD
-  // templates) live in the company TREE, which services resolve via
-  // context.companyRoot
+  // The company TREE for the services that read it directly (Apple signing
+  // material, the workspace's .env order and gitignore); a file two levels
+  // can hold resolves through @omega.js/config's levelFile instead
   brand.companyRoot = company.dir;
 
   // The inheritable company layer itself rides along for provenance: its
@@ -170,22 +170,13 @@ async function runManage(startDir, options = {}) {
     return { hasErrors: false, results: {}, brand, skipped: true };
   }
 
-  // Determine which services to run. --service is the most specific ask and
-  // wins outright; a lane narrows the walk to its slice, and 'boot' is the
-  // local one `omega dev` runs before its legs, in SERVICE_ORDER order.
-  if (options.lane && options.lane !== 'boot') {
-    throw new Error(unknownLane(options.lane, ['boot']));
-  }
-
-  const servicesToRun = options.service
-    ? [options.service]
-    : (options.lane === 'boot'
+  // Determine which services to run. --migration outranks every other ask,
+  // then --service picks one, then the lane's slice, in SERVICE_ORDER order.
+  const askedServices = options.migration ? ['migrations'] : (options.service ? [options.service] : null);
+  const servicesToRun = askedServices
+    || (options.lane === 'boot'
       ? SERVICE_ORDER.filter((serviceName) => BOOT_SERVICES.includes(serviceName))
       : SERVICE_ORDER);
-
-  if (options.service && !SERVICE_ORDER.includes(options.service)) {
-    throw new Error(`Unknown service: ${options.service}. Available: ${SERVICE_ORDER.join(', ')}`);
-  }
 
   console.log(chalk.cyan('━'.repeat(70)));
   console.log(`  ${chalk.bold.white(brand.config.brand?.name || brand.id)} ${chalk.cyan(brand.config.brand?.url || '')} ${chalk.dim(`@ ${new Date().toLocaleTimeString()}`)}`);
@@ -216,7 +207,7 @@ async function runManage(startDir, options = {}) {
   // boot names what the full setup still owes. Only a walked service's gate is
   // consulted, so an unwalked finding fails nothing.
   const preflight = runPreflight({
-    services: options.service ? [options.service] : SERVICE_ORDER,
+    services: askedServices || SERVICE_ORDER,
     brandConfig: brand.config,
     brandRoot,
     company,
@@ -256,7 +247,7 @@ async function runManage(startDir, options = {}) {
       };
     } else {
       const startedAt = Date.now();
-      result = await runService(serviceName, brand, options);
+      result = await runService(serviceName, brand, { ...options, shell });
       // Wall time for the services that actually ran — the gated branches
       // above step aside instantly, so timing them is noise
       result.durationMs = Date.now() - startedAt;

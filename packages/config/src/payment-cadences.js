@@ -24,13 +24,36 @@ const CADENCE_PER_INTERVAL = Object.freeze(Object.fromEntries(
   Object.entries(INTERVAL_PER_CADENCE).map(([cadence, interval]) => [interval, cadence])
 ));
 
-// A cadence's row in one of the tables above; the config load refuses any other cadence
-function cadenceRow(table, cadence) {
-  if (!Object.hasOwn(table, cadence)) {
-    throw new Error(`Unknown cadence "${cadence}"`);
+// PayPal's upper-case name for each billing unit, read back to the unit
+const INTERVAL_PER_PAYPAL_UNIT = Object.freeze(Object.fromEntries(
+  Object.values(INTERVAL_PER_CADENCE).map((interval) => [interval.toUpperCase(), interval])
+));
+
+// The one UTC step per billing unit, so a date moves by the same instant on every machine
+const STEP_PER_UNIT = Object.freeze({
+  day: (moved, count) => moved.setUTCDate(moved.getUTCDate() + count),
+  week: (moved, count) => moved.setUTCDate(moved.getUTCDate() + (count * 7)),
+  month: (moved, count) => moved.setUTCMonth(moved.getUTCMonth() + count),
+  year: (moved, count) => moved.setUTCFullYear(moved.getUTCFullYear() + count),
+});
+
+// A key's row in one of the tables above; a key it lacks, a prototype name included, throws
+function rowOf(table, key, kind) {
+  if (!Object.hasOwn(table, key)) {
+    throw new Error(`Unknown ${kind} "${key}"`);
   }
 
-  return table[cadence];
+  return table[key];
+}
+
+// A cadence's row; the config load refuses any other cadence
+function cadenceRow(table, cadence) {
+  return rowOf(table, cadence, 'cadence');
+}
+
+// A billing unit's row, case-strict
+function unitRow(table, unit) {
+  return rowOf(table, unit, 'billing unit');
 }
 
 /**
@@ -60,13 +83,7 @@ function paypalIntervalFor(cadence) {
  * @throws {Error} on any other unit
  */
 function intervalFromPaypal(paypalUnit) {
-  const interval = Object.values(INTERVAL_PER_CADENCE).find((unit) => unit.toUpperCase() === paypalUnit);
-
-  if (!interval) {
-    throw new Error(`Unknown billing unit "${paypalUnit}"`);
-  }
-
-  return interval;
+  return unitRow(INTERVAL_PER_PAYPAL_UNIT, paypalUnit);
 }
 
 /**
@@ -76,11 +93,7 @@ function intervalFromPaypal(paypalUnit) {
  * @throws {Error} on any other unit
  */
 function cadenceFor(unit) {
-  if (!Object.hasOwn(CADENCE_PER_INTERVAL, unit)) {
-    throw new Error(`Unknown billing unit "${unit}"`);
-  }
-
-  return CADENCE_PER_INTERVAL[unit];
+  return unitRow(CADENCE_PER_INTERVAL, unit);
 }
 
 /**
@@ -104,19 +117,10 @@ function daysFor(cadence) {
  * @throws {Error} on any other unit
  */
 function addInterval(date, unit, count = 1) {
+  const step = unitRow(STEP_PER_UNIT, unit);
   const moved = new Date(date);
 
-  if (unit === 'day') {
-    moved.setUTCDate(moved.getUTCDate() + count);
-  } else if (unit === 'week') {
-    moved.setUTCDate(moved.getUTCDate() + (count * 7));
-  } else if (unit === 'month') {
-    moved.setUTCMonth(moved.getUTCMonth() + count);
-  } else if (unit === 'year') {
-    moved.setUTCFullYear(moved.getUTCFullYear() + count);
-  } else {
-    throw new Error(`Unknown billing unit "${unit}"`);
-  }
+  step(moved, count);
 
   return moved;
 }

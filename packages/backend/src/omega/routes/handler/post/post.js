@@ -2,11 +2,10 @@
  * POST /handler/post - Create post handler (with invoice and notification)
  * Admin-only endpoint that creates invoices and sends notifications for guest posts
  */
+import fetch from 'wonderful-fetch';
 import env from '../../../libraries/env.js';
 
 export default async ({ ctx, omega, user, data, analytics }) => {
-  const fetch = omega.require('wonderful-fetch');
-
   // Require authentication
   if (!user.authenticated) {
     return ctx.respond('Authentication required', { code: 401 });

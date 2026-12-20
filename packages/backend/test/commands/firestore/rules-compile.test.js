@@ -14,14 +14,10 @@ const jetpack = require('fs-jetpack');
 const {
   BRAND_RULES_SEED,
   COMPILED_RULES_FILE,
-  RETIRED_NAMES,
-  RULES_MIGRATION_COMMAND,
   RULES_VERSION,
   compileRules,
   compileFirestoreRules,
-  ensureBrandRulesSource,
   extractDocumentsBody,
-  needsRulesMigration,
 } = require('../../../dist/cli/utils/compile-rules.js');
 const { stageFunctions } = require('../../../dist/cli/utils/stage-functions.js');
 const assert = require('node:assert/strict');
@@ -33,68 +29,6 @@ const FIXTURE_DIR = path.join(PACKAGE_DIR, 'dist', 'test', 'fixtures', 'firebase
 
 // The dash the shipped rules files and the artifact header are written with.
 const DASH = String.fromCharCode(0x2014);
-
-// A marker-era consumer file: the brand's own rules above the managed block.
-const LEGACY_SOURCE = [
-  'rules_version = \'2\';',
-  'service cloud.firestore {',
-  '  match /databases/{database}/documents {',
-  '    // Custom rules',
-  '    match /leaderboards/{id} {',
-  '      allow read: if true;',
-  '      allow write: if isAdmin();',
-  '    }',
-  '',
-  '    // ========== OMEGA Rules (v1.0.0) ==========',
-  '    match /users/{uid} {',
-  '      allow read: if belongsTo(uid);',
-  '      allow write: if belongsTo(uid) && !isWritingProtectedUserField();',
-  '    }',
-  '    // ========== End OMEGA Rules ==========',
-  '  }',
-  '}',
-  '',
-].join('\n');
-
-// A v2 (0.36.0) consumer file: the hook era. `protectedFields()` still carries
-// the shipped default; `canWriteUser()` carries the brand's own code, and calls
-// a helper v3 renamed.
-const HOOK_ERA_SOURCE = [
-  '// ============================================================================',
-  `// YOUR Firestore rules. This file is the SOURCE and it is yours ${DASH} @omega.js/backend`,
-  '// never rewrites it (it only appends a framework hook back if one goes missing).',
-  '//',
-  '//   isAuthenticated()   authUid()            authEmail()',
-  '//   belongsTo(id)       isAdmin()            emailVerified()',
-  '// ============================================================================',
-  'rules_version = \'2\';',
-  'service cloud.firestore {',
-  '  match /databases/{database}/documents {',
-  '    // ─── Your rules ──────────────────────────────────────────────────────────',
-  '    match /leaderboards/{id} {',
-  '      allow read: if true;',
-  '      allow write: if isAdmin();',
-  '    }',
-  '',
-  '    // ─── Framework hooks ─────────────────────────────────────────────────────',
-  '    // Both are REQUIRED. The compiler lints for them; a missing hook is',
-  '    // re-seeded with the default below and reported loudly.',
-  '',
-  '    // Top-level `users/{uid}` keys ONLY your backend may write.',
-  '    //   e.g. return [\'xp\', \'credits\'];',
-  '    function protectedFields() {',
-  '      return [];',
-  '    }',
-  '',
-  '    // Extra condition ANDed into the framework\'s `users/{uid}` write rule.',
-  '    //   e.g. return emailVerified();',
-  '    function canWriteUser() {',
-  '      return emailVerified() && incomingData().keys().hasAny([\'profile\']);',
-  '    }',
-  '  }',
-  '}',
-  '',
-].join('\n');
 
 /**
  * The shipped seed with `rules` written into its own rules region.
@@ -319,96 +253,6 @@ describe('Compiled Firestore rules: two sources, one artifact, merged by match',
     assert.match(block, /allow get: if true;/, 'get: if true stays by design (token-as-capability)');
   });
 
-  // Migration off the v2 hook era: a default-bodied hook is deleted, a hook
-  // with the brand's own code is KEPT as a plain function and reported, and
-  // calls to renamed helpers are fixed, since an undefined function won't load.
-  test('a-hook-era-source-drops-default-hooks-and-keeps-a-customized-one', async () => {
-    const targetPath = seedTarget('omega-rules-hooks-', HOOK_ERA_SOURCE);
-
-    const result = ensureBrandRulesSource({ projectDir: targetPath });
-    const migrated = jetpack.read(path.join(targetPath, 'firestore.rules'));
-
-    assert.strictEqual(result.migrated, true, 'the hook era must be detected');
-    assert.deepStrictEqual(result.strippedHooks, ['protectedFields'], 'the default-bodied hook must be reported as stripped');
-    assert.deepStrictEqual(result.keptHooks, ['canWriteUser'], 'the customized hook must be reported as kept');
-
-    assert.strictEqual(migrated.includes('function protectedFields('), false, 'the default-bodied hook must be gone');
-    assert.match(migrated, /function canWriteUser\(\) \{/, 'the customized hook must survive as a plain function');
-    assert.match(migrated, /getIncomingData\(\)\.keys\(\)\.hasAny\(\['profile'\]\)/, 'the brand\'s own condition must survive, with only its renamed calls rewritten');
-    assert.match(migrated, /Kept from the retired `canWriteUser\(\)` framework hook/, 'the kept function must say why it is still there');
-    assert.match(migrated, /isEmailVerified\(\)/, 'a call to a renamed helper must be renamed with it');
-    assert.strictEqual(/\bemailVerified\(\)/.test(migrated.replace(/isEmailVerified/g, '')), false, 'no call to the old name may survive');
-
-    assert.match(migrated, /match \/leaderboards\/\{id\}/, 'the brand\'s own rules must survive the migration');
-    assert.strictEqual(migrated.includes('─── Framework hooks ───'), false, 'the hook section header must go with the hooks');
-    assert.strictEqual(migrated.includes('Both are REQUIRED'), false, 'the hook-era instructions must go with them');
-    assert.match(migrated, /MERGE-BY-MATCH/, 'the stale header must be replaced with the current one');
-
-    // Idempotent: a second setup has nothing left to do.
-    const second = ensureBrandRulesSource({ projectDir: targetPath });
-    assert.strictEqual(second.migrated, false, 'the migration must run once');
-    assert.strictEqual(jetpack.read(path.join(targetPath, 'firestore.rules')), migrated, 'a second setup must not touch the file');
-
-    // And the question SETTLES: the kept function is the brand's own code now,
-    // so a migrated file stops answering "unmigrated" and re-warning forever.
-    assert.strictEqual(needsRulesMigration(migrated), false, 'a migrated file must stop reporting as unmigrated');
-
-    // And what it produced compiles.
-    const { compiled } = compileRules({ brandSource: migrated });
-    assert.match(compiled, /match \/leaderboards\/\{id\}/, 'the compiled artifact carries the brand rules');
-    assert.match(compiled, /match \/notifications\/\{token\}/, 'the compiled artifact carries the framework rules');
-  });
-
-  // Migration: a marker-era file converts ONCE, custom region intact, markers gone.
-  test('legacy-marker-file-migrates-once-and-keeps-the-custom-region', async () => {
-    const targetPath = seedTarget('omega-rules-legacy-', LEGACY_SOURCE);
-
-    const first = ensureBrandRulesSource({ projectDir: targetPath });
-    const migrated = jetpack.read(path.join(targetPath, 'firestore.rules'));
-
-    assert.strictEqual(first.migrated, true, 'the legacy marker block must be detected');
-    assert.match(migrated, /match \/leaderboards\/\{id\}/, 'the brand\'s custom region must be preserved');
-    assert.strictEqual(migrated.includes('OMEGA Rules (v'), false, 'the managed marker block must be gone');
-    assert.strictEqual(migrated.includes('End OMEGA Rules'), false, 'the closing marker must be gone too');
-    assert.strictEqual(migrated.includes('function protectedFields('), false, 'the migration must seed no hooks: they are retired');
-
-    const second = ensureBrandRulesSource({ projectDir: targetPath });
-    assert.strictEqual(second.migrated, false, 'migration must run once');
-    assert.strictEqual(jetpack.read(path.join(targetPath, 'firestore.rules')), migrated, 'a second setup must not touch the file');
-
-    // The migrated file still compiles, and the framework half comes back.
-    const compiled = compileRules({ brandSource: migrated }).compiled;
-    assert.match(compiled, /match \/leaderboards\/\{id\}/, 'the compiled artifact carries the brand rules');
-    assert.match(compiled, /match \/notifications\/\{token\}/, 'the compiled artifact carries the framework rules');
-  });
-
-  // Until that migration runs, the compile REFUSES: a marker file still carries
-  // the framework's own functions, so splicing it in emits each twice, a
-  // ruleset Firestore will not load.
-  test('a-legacy-marker-source-is-refused-instead-of-compiled', async () => {
-    const targetPath = seedTarget('omega-rules-refuse-', LEGACY_SOURCE);
-    const warnings = [];
-
-    const result = compileFirestoreRules({ projectDir: targetPath, onWarn: (message) => warnings.push(message) });
-
-    assert.strictEqual(result.refused, true, 'the build must report the refusal');
-    assert.strictEqual(jetpack.exists(path.join(targetPath, COMPILED_RULES_FILE)), false, 'an unmigrated source must leave no artifact behind');
-    assert.strictEqual(warnings.length, 1, `expected one warning, got ${warnings.length}`);
-    assert.match(warnings[0], /legacy OMEGA Rules marker block/, 'the refusal must name what it found');
-    assert.match(warnings[0], /npx omega (test|migrate:rules)/, 'the refusal must name the command that moves the tree forward');
-
-    // The pure compile refuses at the break point too, so no other caller
-    // can talk it into the duplicate-function artifact.
-    assert.throws(() => compileRules({ brandSource: LEGACY_SOURCE }), /npx omega migrate:rules/, 'compiling an unmigrated source must throw, naming the run-alone migration verb');
-
-    // The STAGE only reports it, because setup stages before its checks run:
-    // a throw here would kill the very run that migrates the file.
-    const { staged } = stageFunctions({ projectDir: targetPath });
-
-    assert.strictEqual(staged.some((step) => step.includes('firestore.rules')), false, 'the stage must not claim a compile it refused');
-    assert.strictEqual(jetpack.exists(path.join(targetPath, COMPILED_RULES_FILE)), false, 'and it must still leave no artifact');
-  });
-
   // The build step: every stage rebuilds the artifact, because the stage
   // wipes dist/ and firebase.json points at what is left behind.
   test('every-stage-recompiles-the-artifact-from-the-brand-source', async () => {
@@ -447,9 +291,8 @@ describe('Compiled Firestore rules: two sources, one artifact, merged by match',
     compileFirestoreRules({ projectDir: targetPath, onWarn: (message) => warnings.push(message) });
 
     assert.strictEqual(warnings.length, 1, `expected one warning, got ${warnings.length}`);
-    assert.match(warnings[0], /firebase\.json points firestore\.rules at "firestore\.rules"/, 'the warning must name the stale target');
-    // Setup DEFERS on this tree, so the warning names the command that moves it.
-    assert.ok(warnings[0].includes(RULES_MIGRATION_COMMAND), `the warning must say how to fix it (${RULES_MIGRATION_COMMAND})`);
+    assert.strictEqual(warnings[0], 'firebase.json points firestore.rules at "firestore.rules": it must be "dist/firestore.rules" or the framework rules never load.', 'the warning must name the stale target and the one value that loads the framework half');
+    assert.strictEqual(jetpack.exists(path.join(targetPath, COMPILED_RULES_FILE)), 'file', 'the artifact is written all the same');
   });
 
   // The brand source is a teaching surface: it has to tell a brand how the
@@ -465,34 +308,5 @@ describe('Compiled Firestore rules: two sources, one artifact, merged by match',
       assert.strictEqual(seed.includes(`${helper}(`), true, `the seed must name the ${helper}() helper as callable`);
     }
     assert.match(seed, /TOP-LEVEL: protecting `xp\.total` means listing `'xp'`/, 'the seed must warn that the field list is top-level');
-  });
-
-  // Only the compiler spells a name it migrates: no other RULES surface (the
-  // shipped halves, their artifact, the CLI code that writes them) may. Not a
-  // whole-tree grep: those names are ordinary words elsewhere.
-  test('no-rules-surface-spells-a-name-the-compiler-migrates', async () => {
-    const exempt = [path.join(PACKAGE_DIR, 'dist', 'cli', 'utils', 'compile-rules.js')];
-    const files = [
-      ...jetpack.find(TEMPLATES_DIR, { matching: '*.rules' }).map((file) => path.resolve(file)),
-      ...jetpack.find(path.join(PACKAGE_DIR, 'dist', 'cli'), { matching: '*.js' }).map((file) => path.resolve(file)),
-    ].filter((file) => !exempt.includes(file));
-
-    const offenders = [];
-    for (const file of files) {
-      const contents = jetpack.read(file);
-      for (const name of RETIRED_NAMES) {
-        if (new RegExp(`\\b${name}\\b`).test(contents)) {
-          offenders.push(`${path.relative(PACKAGE_DIR, file)}: ${name}`);
-        }
-      }
-    }
-
-    assert.deepStrictEqual(offenders, [], `retired names still in the tree: ${offenders.join(', ')}`);
-
-    // And the artifact a consumer deploys names none of them either.
-    const compiled = compileSeed();
-    for (const name of RETIRED_NAMES) {
-      assert.strictEqual(new RegExp(`\\b${name}\\b`).test(compiled), false, `the compiled ruleset must not name ${name}`);
-    }
   });
 });

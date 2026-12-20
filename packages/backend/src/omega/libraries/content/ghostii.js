@@ -8,6 +8,7 @@
  */
 const fetch = require('wonderful-fetch');
 const powertools = require('node-powertools');
+const { withoutNulls } = require('@omega.js/config/merge');
 const env = require('../env.js');
 
 /**
@@ -125,7 +126,8 @@ async function publishArticle(ctx, { brand, article, id, author, postPath, sourc
   const headerImageUrl = post.headerImageUrl || article.headerImageUrl;
   const body = article.json ? post.body : article.body;
 
-  const postBody = {
+  // The route refuses a sent null, and Ghostii may answer one: an absent value is left out
+  const postBody = withoutNulls({
     title: title,
     url: title,
     description: article.description,
@@ -136,8 +138,8 @@ async function publishArticle(ctx, { brand, article, id, author, postPath, sourc
     categories: article.categories,
     tags: article.keywords,
     postPath: postPath || 'ghostii',
-    source: source || null,
-  };
+    source: source,
+  });
 
   console.log(`[@omega.js/backend:ghostii] publishArticle() source=${postBody.source}`);
 

@@ -10,6 +10,7 @@
  */
 const { instanceEnv } = require('../../../../libraries/env.js');
 const { FULL_REFUND_DAYS } = require('../../../../libraries/payment/refund-policy.js');
+const ChargebeeLib = require('../../../../libraries/payment/providers/chargebee.js');
 
 module.exports = {
   /**
@@ -23,7 +24,6 @@ module.exports = {
    * @returns {{ amount: number, currency: string, full: boolean }}
    */
   async processRefund({ resourceId, uid, ctx }) {
-    const ChargebeeLib = require('../../../../libraries/payment/providers/chargebee.js');
     const env = instanceEnv(ctx.omega);
 
     // 1. Retrieve subscription
@@ -115,7 +115,6 @@ module.exports = {
    * @returns {{ amount: number, currency: string, full: boolean }}
    */
   async processOneTimeRefund({ resourceId, uid, order, ctx }) {
-    const ChargebeeLib = require('../../../../libraries/payment/providers/chargebee.js');
     const env = instanceEnv(ctx.omega);
 
     const invoiceResult = await ChargebeeLib.request(`/invoices/${resourceId}`, { env });

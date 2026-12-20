@@ -151,9 +151,9 @@ const COMMANDS = [
     run: (self) => new McpCommand(self).execute(),
   },
   {
-    // The one-time move onto the compiled rules model — run ALONE and
-    // deliberately, because it changes what the live project enforces. Setup
-    // defers to it instead of healing the tree on the way to a deploy.
+    // The one-time move onto the compiled rules model, run ALONE and deliberately,
+    // because it changes what the live project enforces. While firebase.json names
+    // another rules file the target checks stop; none converts or repoints.
     name: 'migrate:rules',
     aliases: ['migrate:firestore-rules'],
     description: 'migrate legacy firestore.rules onto the compiled model (changes live posture)',
@@ -161,8 +161,7 @@ const COMMANDS = [
   },
   {
     // The one-time conversion of the PRE-FAMILY marker formats an older tree
-    // still holds. Evergreen verbs speak only the family grammar,
-    // so they detect those shapes and point here instead of converting.
+    // still holds. Every other verb reads only the family grammar.
     name: 'migrate:markers',
     description: 'convert pre-family marker formats ({{ backend-manager }}, # BEM>>>, ///---…---///) to the family grammar',
     run: (self) => new MigrateMarkersCommand(self).execute(),

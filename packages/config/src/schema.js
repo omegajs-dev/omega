@@ -19,7 +19,7 @@ const { EDGE_RULES } = require('./schema-edge.js');
 const { LISTING_RULES } = require('./schema-listings.js');
 const { OVERRIDE_RULES } = require('./schema-overrides.js');
 const { WINDOWS_SIGNING_STRATEGIES, WINDOWS_CLOUD_PROVIDERS } = require('./windows-signing.js');
-const { TARGET_TYPE_ROWS } = require('./target-types.js');
+const { TARGET_TYPE_ROWS, assertTargetType } = require('./target-types.js');
 
 // The durations a winback coupon can be built for on every provider that supports the
 // offer. Stripe's 'repeating' needs a duration_in_months nothing here asks for. It lives
@@ -1161,14 +1161,14 @@ const SHARED_SCHEMA = [
   },
   {
     path:        'translation.include',
-    type:        'array',
+    type:        'boolean|array',
     required:    false,
     default:     TRANSLATION_INCLUDE_DEFAULT,
     // Resolution only: the list is the FRAMEWORK's answer to "what is worth
     // paying a provider for", and a copy in every brand config is a copy that
     // drifts from it. A brand that wants a different answer writes one.
     materialize: false,
-    description: "Web only: the page routes to translate, as globs with `!` negation, read in order like a .gitignore: the LAST pattern that matches a route decides it, and a route no pattern matches is not translated. A folder pattern covers the folder itself (`!blog/**` excludes `/blog` and everything under it). The default ['**', '!blog/**'] translates the whole site except the blog, which is where the words (and the cost) pile up. A brand list REPLACES the default outright. A page overrides it for itself with `translation.include: true`/`false` in its own frontmatter, the same key name one level down (docs/web/frontmatter.md). The framework's own default pages carry their own exclusion and are never in this list's hands.",
+    description: "Web only: the page routes to translate, as `true` (every route, the list ['**']), `false` (none, the list []) or globs with `!` negation, read in order like a .gitignore: the LAST pattern that matches a route decides it, and a route no pattern matches is not translated. A folder pattern covers the folder itself (`!blog/**` excludes `/blog` and everything under it). The default ['**', '!blog/**'] translates the whole site except the blog, which is where the words (and the cost) pile up. A brand value REPLACES the default outright. A page overrides it for itself with `translation.include` in its own frontmatter: the same key, the same shape, one level down, answered for the page's own URL (docs/web/frontmatter.md). The framework's own default pages carry their own exclusion and are never in this value's hands.",
   },
 
   // ── client (the @omega.js/client runtime blob): its own file ────────────
@@ -1746,4 +1746,4 @@ function configSections(target) {
   return [...new Set([...sectionsOf(SHARED_SCHEMA), ...sectionsOf(TARGET_SCHEMAS[target] || [])])].sort();
 }
 
-module.exports = { TRANSLATION_INCLUDE_DEFAULT, TARGETS, CUSTOM_TARGET_TYPE, isCustomTargetEntry, BACKEND_PROJECT_TYPES, backendProjectType, SHARED_SECTIONS, CLIENT_SECTIONS, SHARED_SCHEMA, TARGET_SCHEMAS, BRAND_ID_PATTERN, WINBACK_DURATIONS, REPO_PROVIDERS, HOSTING_PROVIDERS, AMO_CATEGORIES, configSections };
+module.exports = { TRANSLATION_INCLUDE_DEFAULT, TARGETS, assertTargetType, CUSTOM_TARGET_TYPE, isCustomTargetEntry, BACKEND_PROJECT_TYPES, backendProjectType, SHARED_SECTIONS, CLIENT_SECTIONS, SHARED_SCHEMA, TARGET_SCHEMAS, BRAND_ID_PATTERN, WINBACK_DURATIONS, REPO_PROVIDERS, HOSTING_PROVIDERS, AMO_CATEGORIES, configSections };

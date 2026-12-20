@@ -165,7 +165,7 @@ describe('deploy lane: the default is a CI dispatch, --direct is the firebase de
 
     // `--no-secrets` keeps the precheck (a `gh` call) out of a unit run;
     // the dry run below sends nothing either way.
-    const run = await runDeploy(t, dir, { 'dry-run': true, secrets: false });
+    const run = await runDeploy(t, dir, { dryRun: true, secrets: false });
 
     assert.match(run.output, /DRY RUN/, 'a dry run prints the plan it would send');
     assert.match(run.output, /actions\/workflows\/deploy\.yml\/dispatches/, 'the plan names the backend workflow');
@@ -176,7 +176,7 @@ describe('deploy lane: the default is a CI dispatch, --direct is the firebase de
 
   test('inside a brand the dispatch names the COMPOSED workflow, the only one GitHub runs', { skip: NO_RECORDED_TOOLS }, async (t) => {
     const { root, dir } = targetDir({ brandRoot: true });
-    const run = await runDeploy(t, dir, { 'dry-run': true, secrets: false });
+    const run = await runDeploy(t, dir, { dryRun: true, secrets: false });
 
     assert.match(run.output, /actions\/workflows\/backend-deploy\.yml\/dispatches/, 'the composed name is what the brand root carries');
     assert.strictEqual(fs.existsSync(path.join(root, '.github', 'workflows', 'backend-deploy.yml')), true, 'the verb composes it on the way past, so the dispatch can never name a file that is not there');
@@ -205,7 +205,7 @@ describe('deploy lane: the default is a CI dispatch, --direct is the firebase de
 
   test('--direct --dry-run prints the plan and deploys nothing, like the other three', { skip: NO_RECORDED_TOOLS }, async (t) => {
     const { dir } = targetDir();
-    const run = await runDeploy(t, dir, { direct: true, 'dry-run': true });
+    const run = await runDeploy(t, dir, { direct: true, dryRun: true });
 
     assert.match(run.output, /DRY RUN, would run: firebase deploy/, 'the plan names the command');
     assert.deepStrictEqual(run.shell, [], 'and nothing shells out');
@@ -220,6 +220,23 @@ describe('deploy lane: the default is a CI dispatch, --direct is the firebase de
     assert.strictEqual(fs.existsSync(path.join(dir, 'dist', 'index.js')), true, 'and stages the upload first');
   });
 
+  // A brand may declare codebases of its own beside the backend's, in any order
+  test('--direct packs local packages into the staged dist/, never into another functions codebase', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    const { dir } = targetDir();
+    fs.writeFileSync(path.join(dir, 'firebase.json'), JSON.stringify({
+      hosting: { public: 'dist/public' },
+      functions: [{ source: 'other', codebase: 'other' }, { source: 'dist', codebase: 'default' }],
+    }));
+    // A local dependency with no package.json, so the pack stops naming it
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ ...manifest, dependencies: { ...manifest.dependencies, '@fixture/broken': 'file:./broken' } }));
+    fs.mkdirSync(path.join(dir, 'broken'));
+    fs.mkdirSync(path.join(dir, 'other'));
+    fs.writeFileSync(path.join(dir, 'other', 'package.json'), JSON.stringify({ name: 'other', version: '1.0.0' }));
+
+    await assert.rejects(runDeploy(t, dir, { direct: true }), { message: /Local dependency @fixture\/broken has no package\.json/ });
+  });
+
   // The local scaffold belongs to every lane: web, desktop and extension all run
   // it before they split on `--direct`, and this verb's own header says every run
   // starts with it.
@@ -228,7 +245,7 @@ describe('deploy lane: the default is a CI dispatch, --direct is the firebase de
 
     // A dry run: the scaffold is local and writes what a real run writes,
     // and nothing else about this lane reaches a shell.
-    const run = await runDeploy(t, dir, { direct: true, 'dry-run': true });
+    const run = await runDeploy(t, dir, { direct: true, dryRun: true });
 
     assert.strictEqual(fs.existsSync(path.join(dir, '.github', 'workflows', 'deploy.yml')), true, 'the scaffold composed this target\'s workflow on the way past');
     assert.deepStrictEqual(run.shell, [], 'and the lane still sends nothing');
@@ -309,7 +326,7 @@ describe('deploy lane: the default is a CI dispatch, --direct is the firebase de
     // The check is a READ, so it sits ahead of the lane split: neither the
     // dispatch (which would push secrets) nor `--direct` may ship a target
     // carrying a number the brand never released.
-    for (const argv of [{ 'dry-run': true, secrets: false }, { direct: true, 'dry-run': true }]) {
+    for (const argv of [{ dryRun: true, secrets: false }, { direct: true, dryRun: true }]) {
       await assert.rejects(runDeploy(t, dir, argv), (error) => {
         assert.strictEqual(error.refusal, true, 'a refusal prints its message alone');
         assert.match(error.message, /targets\/backend is 0\.0\.0 but the brand is 0\.0\.3/, 'names the target and both numbers');
@@ -327,7 +344,7 @@ describe('deploy lane: the default is a CI dispatch, --direct is the firebase de
 
     // The dispatch lane, the direct lane (what CI runs) and a dry run of
     // it: one answer for all three, because the project is the reason.
-    for (const argv of [{ 'dry-run': true, secrets: false }, { direct: true }, { direct: true, 'dry-run': true }]) {
+    for (const argv of [{ dryRun: true, secrets: false }, { direct: true }, { direct: true, dryRun: true }]) {
       const run = await runDeploy(t, dir, argv);
       const printed = run.output.split('\n').filter((line) => line.trim());
 

@@ -4,12 +4,13 @@ const jetpack = require('fs-jetpack');
 const { shownPath } = require('@omega.js/devkit/typed-path');
 const BaseCommand = require('./base-command');
 const { omegaAllRulesRegex } = require('./setup-tests/helpers');
+const { BRAND_RULES_FILE } = require('../utils/compile-rules');
 const {
-  BRAND_RULES_FILE,
+  deferredRulesTarget,
   isPreFamilyMarkerFile,
   migratePreFamilyMarkerFile,
   preFamilyPlaceholderRegex,
-} = require('../utils/compile-rules');
+} = require('../utils/rules-migration');
 const { TEMPLATES_DIR } = require('../../utils/package-root.js');
 
 // The realtime rules file, at the target root, is marker-managed (only
@@ -35,15 +36,10 @@ function bemGitignoreBlockRegex() {
 // folded the version into the open marker's label, so the two collapse into one.
 const PRE_FAMILY_VERSION_LINE = /\/\/\/---version=(.*?)---\/\/\//;
 
-/**
- * `omega migrate:markers`: the one-time conversion of PRE-FAMILY marker formats
- * onto the family grammar. Four shapes predate it: the `{{ backend-manager }}`
- * placeholder, the `# BEM>>>` gitignore block, and the
- * `///---backend-manager---///` and `///---omega---///` rules blocks. The other
- * verbs match none of them: they report the shape and point here rather than
- * convert behind the brand's back. Idempotent: a target already on the family
- * grammar is left byte for byte.
- */
+// `omega migrate:markers`: the one-time conversion of the pre-family markers in .gitignore,
+// firestore.rules and database.rules.json (the `{{ backend-manager }}` placeholder, the `# BEM>>>`
+// block, the `///---backend-manager---///` and `///---omega---///` blocks) to the family grammar.
+// No other verb reads those shapes. A target already on the family grammar is left byte for byte.
 class MigrateMarkersCommand extends BaseCommand {
   async execute() {
     const projectDir = this.main.firebaseProjectPath;
@@ -67,8 +63,14 @@ class MigrateMarkersCommand extends BaseCommand {
       return;
     }
 
+    // The target checks stop while firebase.json names the old rules file, and migrate:rules is what repoints it
+    const oldRules = deferredRulesTarget({ projectDir, firebaseJSON });
+    const next = oldRules
+      ? `run ${chalk.bold('npx omega migrate:rules')}: ${shownPath('firebase.json', { env: this.env })} still names ${shownPath(oldRules, { env: this.env })}, and the target checks stop until that verb repoints it.`
+      : `run ${chalk.bold('npx omega test')}: the target checks converge the core rules and the Default zones from here.`;
+
     this.ui.blank();
-    this.ui.status('running', `Next: read the diff (${chalk.bold(`git diff ${converted.join(' ')}`)}), then run ${chalk.bold('npx omega test')} — the target checks converge the core rules and the Default zones from here.`);
+    this.ui.status('running', `Next: read the diff (${chalk.bold(`git diff ${converted.join(' ')}`)}), then ${next}`);
   }
 
   /**

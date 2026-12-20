@@ -14,6 +14,7 @@
 const fs = require('node:fs');
 const { join, basename } = require('node:path');
 const chalk = require('chalk').default;
+const { isPlainObject } = require('@omega.js/config/merge');
 
 const { needsInteractiveSkip } = require('./run-gates.js');
 const { CONSENT_REQUIRED } = require('./google-auth.js');
@@ -98,7 +99,7 @@ function splitReturn(result, operationName = 'unknown') {
   if (result === undefined || result === null) {
     return { state: null, output: null };
   }
-  if (typeof result !== 'object' || Array.isArray(result)) {
+  if (!isPlainObject(result)) {
     throw new Error(
       `Handler "${operationName}" returned ${Array.isArray(result) ? 'an array' : typeof result}. `
       + `Returns must be undefined or an object with shape { state?, output?, status?, error?, reason? }.`,

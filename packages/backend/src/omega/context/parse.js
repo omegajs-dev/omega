@@ -3,14 +3,14 @@
  * reconstruction, and multipart/form-data uploads (busboy).
  */
 
+const fs = require('fs');
 const path = require('path');
-
-let JSON5;
+const busboy = require('busboy');
+const jetpack = require('fs-jetpack');
+const JSON5 = require('json5');
 
 // Tolerant parse: JSON5 when it parses, the raw input otherwise
 function tryParse(input) {
-  JSON5 = JSON5 || require('json5');
-
   try {
     return JSON5.parse(input);
   } catch (e) {
@@ -73,13 +73,7 @@ const methods = {
       options = options || {};
 
       // Set headers
-      const fs = require('fs');
       const req = self.req;
-
-      // Node.js doesn't have a built-in multipart/form-data parsing library.
-      // Instead, we can use the 'busboy' library from NPM to parse these requests.
-      const busboy = require('busboy');
-      const jetpack = require('fs-jetpack');
 
       options.headers = options.headers || req.headers;
       options.limits = options.limits || {};

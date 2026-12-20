@@ -5,6 +5,8 @@
  * inspection and unused price/plan helpers (they belong to the migrations
  * port).
  */
+const { isPlainObject } = require('@omega.js/config/merge');
+
 class ChargebeeAPI {
   constructor(site, apiKey) {
     this.site = site;
@@ -321,7 +323,7 @@ function flattenParams(obj, prefix = '') {
 
     const fullKey = prefix ? `${prefix}[${key}]` : key;
 
-    if (typeof value === 'object' && !Array.isArray(value)) {
+    if (isPlainObject(value)) {
       Object.assign(result, flattenParams(value, fullKey));
     } else {
       result[fullKey] = String(value);

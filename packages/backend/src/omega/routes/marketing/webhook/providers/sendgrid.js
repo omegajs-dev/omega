@@ -7,6 +7,7 @@
  * An unsubscribe group is global to the SendGrid account, so a 'group_unsubscribe'
  * takes the user off marketing for every brand sharing that account, on purpose.
  */
+const { isPlainObject } = require('@omega.js/config/merge');
 const { isCapturing } = require('../../../../libraries/capture-gate.js');
 const { stamp } = require('../../../../libraries/stamp.js');
 
@@ -41,7 +42,7 @@ function parseWebhook(req) {
   if (Array.isArray(body)) {
     // Real SendGrid: array body
     events = body;
-  } else if (body && typeof body === 'object' && typeof body['0'] === 'object' && body['0'] !== null) {
+  } else if (isPlainObject(body) && isPlainObject(body['0'])) {
     // Array serialized as object-with-numeric-keys (test clients, some proxies)
     events = [];
     let i = 0;
@@ -57,7 +58,7 @@ function parseWebhook(req) {
   return events.map((event) => {
     // sg_event_id is SendGrid's per-event unique ID, retained for log context.
     // smtp-id is another stable identifier we fall back to.
-    const eventId = event.sg_event_id || event['smtp-id'] || event.smtpId || null;
+    const eventId = event.sg_event_id || event['smtp-id'] || null;
     const eventType = event.event;
     const email = typeof event.email === 'string' ? event.email.trim().toLowerCase() : null;
     const timestamp = typeof event.timestamp === 'number' ? event.timestamp : null;

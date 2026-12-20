@@ -63,6 +63,7 @@ If these need to become configurable later, promote to `config/omega.json5` rath
 
 ## Key Details
 
+- The layout prints the title itself, so a `# <title>` heading line equal to it (case ignored) is stripped from the body, on create and edit alike. Every other heading stays, and an edit sent with no `title` strips nothing
 - Image filenames are derived from `hyphenate(alt_text)` + downloaded extension
 - Only `.jpg` is accepted; other formats reject with a 400
 - Header image (`headerImageURL`) is uploaded but NOT rewritten in the body (it's in frontmatter)
@@ -73,8 +74,9 @@ If these need to become configurable later, promote to `config/omega.json5` rath
 
 - `src/omega/routes/admin/post/post.js`: POST handler (create), includes the `downloadImage()` helper
 - `src/omega/routes/admin/post/images.js`: the image helpers and constants (`applyImageCDNParams`, `formatImageDownloadError`, `convertToJpeg`, `resizeImage`, `IMAGE_MAX_DIMENSION`, `IMAGE_JPEG_QUALITY`)
+- `src/omega/routes/admin/post/clean-body.js`: `cleanBody()`, the one body rule create and edit share (the title heading, blank runs)
 - `src/omega/routes/admin/post/commit-all.js`: `commitAll()`, the one Git Trees commit; `upload-post.js` holds the edit's `uploadPost()`
-- `src/omega/routes/admin/post/put.js`: PUT handler (edit); does NOT download images, just edits frontmatter/body in place
+- `src/omega/routes/admin/post/put.js`: PUT handler (edit); does NOT download images; it replaces the body where the post was read from and keeps its frontmatter
 - `src/omega/routes/admin/post/templates/post.html`: Post template
 - `src/omega/helpers/web-target.js`: `resolveWebTarget()`, the one-or-many rule every CMS route resolves its target through, and `cmsContext()`, the one call each route makes for both facts it needs before touching content (the source repo it commits to, and that target): a response-shaped 500 when the brand names no repo, the same 400s otherwise
 - `test/content/web-target.test.js`, `test/routes/admin/posts/target-paths.test.js`, `test/routes/content/post-target-scope.test.js`: the target rule, the committed paths, and the scoped read

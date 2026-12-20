@@ -3,6 +3,7 @@
  * Creates Stripe Checkout Sessions for subscription and one-time purchases
  */
 const { instanceEnv } = require('../../../../libraries/env.js');
+const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
 
 module.exports = {
   /**
@@ -19,7 +20,6 @@ module.exports = {
    */
   async createIntent({ uid, orderId, product, productId, frequency, trial, discount, confirmationUrl, cancelUrl, ctx }) {
     // Initialize Stripe SDK
-    const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
     const env = instanceEnv(ctx.omega);
     const stripe = StripeLib.init({ env });
 

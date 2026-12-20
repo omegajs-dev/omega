@@ -16,6 +16,7 @@ const {
   TARGETS,
   AMO_CATEGORIES,
 } = require('../../src/index.js');
+const { assertTargetType } = require('../../src/schema.js');
 
 // ─── validateConfig: shared schema ───
 
@@ -447,7 +448,16 @@ describe('validate', () => {
   });
 
   test('unknown options.target throws (programmer error, not a config error)', () => {
-    assert.throws(() => validateConfig(VALID, { target: 'website' }), { message: /Unknown target "website"/ });
+    assert.throws(() => validateConfig(VALID, { target: 'website' }), { message: `Unknown target "website": must be one of [${TARGETS.join(', ')}]` });
+  });
+
+  // ─── assertTargetType: the one target-type check ───
+  test('assertTargetType accepts every type in TARGETS', () => {
+    for (const type of TARGETS) assert.equal(assertTargetType(type), undefined);
+  });
+
+  test('assertTargetType refuses a word outside TARGETS with the one message', () => {
+    assert.throws(() => assertTargetType('website'), { message: `Unknown target "website": must be one of [${TARGETS.join(', ')}]` });
   });
 
   // ─── validateConfig: secrets ───

@@ -6,6 +6,7 @@ const { readProcessRow, readProcessTable, descendantsOf, endProcesses } = requir
 const { shownPath } = require('@omega.js/devkit/typed-path');
 const { spawnOnPath } = require('../utils/spawn-shell');
 const { stripeListenArgs } = require('../utils/stripe-listen');
+const { stageFunctions, watchAndStage, STAGED_DIR } = require('../utils/stage-functions');
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const ui = require('../utils/ui');
@@ -81,7 +82,7 @@ class BaseCommand {
    */
   getLogsPath(filename) {
     const projectDir = this.main.firebaseProjectPath;
-    const logsDir = path.join(projectDir, 'dist');
+    const logsDir = path.join(projectDir, STAGED_DIR);
     return filename ? path.join(logsDir, filename) : logsDir;
   }
 
@@ -163,15 +164,13 @@ class BaseCommand {
    * verb calls this before it touches dist/. Each one names its environment
    * itself, never the shell's: an exported ENVIRONMENT would stage production
    * credentials into a local boot.
-   * @param {object} [options]
-   * @param {string} [options.environment] - Whose `.env.<environment>` overlay
-   *   dist/.env composes with; omitted (`omega build`) = envEnvironment().
+   * @param {object} options
+   * @param {string} options.environment - Whose `.env.<environment>` overlay
+   *   dist/.env composes with.
    * @param {'licensed'|'keyless'} [options.licenseStatus] - The deploy lane's
    *   license verdict, staged as OMEGA_LICENSE_STATUS; no local lane passes it.
    */
   async ensureStaged({ environment, licenseStatus } = {}) {
-    const { stageFunctions } = require('../utils/stage-functions');
-
     await this.runEnsureTarget();
 
     stageFunctions({
@@ -195,7 +194,6 @@ class BaseCommand {
    *   can never swap the artifact's overlay mid-run.
    */
   startStageWatch({ environment } = {}) {
-    const { watchAndStage } = require('../utils/stage-functions');
     return watchAndStage({
       projectDir: this.main.firebaseProjectPath,
       environment,
@@ -423,7 +421,7 @@ class BaseCommand {
    */
   startStripeWebhookForwarding(forwardPort, { stop } = {}) {
     const projectDir = this.main.firebaseProjectPath;
-    const functionsDir = path.join(projectDir, 'dist');
+    const functionsDir = path.join(projectDir, STAGED_DIR);
 
     // Quit early here because its not supported yet
     this.log(chalk.gray('  (Stripe webhook forwarding is currently disabled - coming soon!)\n'));

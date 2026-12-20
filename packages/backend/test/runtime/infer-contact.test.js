@@ -4,42 +4,13 @@
  *
  * AI tests only run when TEST_EXTENDED_MODE is set.
  */
-const { inferContact, capitalize } = require('../../dist/omega/libraries/infer-contact.js');
+const { inferContact } = require('../../dist/omega/libraries/infer-contact.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, ownEnv } = require('@omega.js/backend/test');
 const Context = require('../../dist/omega/context.js');
 const { ownOmega, ownContext } = require('../lib/_own-omega.js');
 
 describe('Infer contact from email', () => {
-  // ─── capitalize ───
-  test('capitalize-single-word', async () => {
-    assert.strictEqual(capitalize('john'), 'John', 'Should capitalize first letter');
-  });
-
-  test('capitalize-multiple-words', async () => {
-    assert.strictEqual(capitalize('john doe'), 'John Doe', 'Should capitalize each word');
-  });
-
-  test('capitalize-all-uppercase', async () => {
-    assert.strictEqual(capitalize('JOHN'), 'John', 'Should lowercase after first letter');
-  });
-
-  test('capitalize-mixed-case', async () => {
-    assert.strictEqual(capitalize('jOHN dOE'), 'John Doe', 'Should normalize mixed case');
-  });
-
-  test('capitalize-empty-string', async () => {
-    assert.strictEqual(capitalize(''), '', 'Empty string should return empty');
-  });
-
-  test('capitalize-null', async () => {
-    assert.strictEqual(capitalize(null), '', 'Null should return empty');
-  });
-
-  test('capitalize-undefined', async () => {
-    assert.strictEqual(capitalize(undefined), '', 'Undefined should return empty');
-  });
-
   // ─── inferContact: returns empty without AI key ───
   test('infer-contact-no-ai-returns-none', async () => {
     // Without OPENAI_API_KEY, should return empty result

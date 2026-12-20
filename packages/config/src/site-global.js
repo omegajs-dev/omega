@@ -12,6 +12,7 @@
 
 const { FORMATS, enabledFormats, desktopProductName, desktopArtifactNames, snapName } = require('./platforms.js');
 const { releasesRepo } = require('./repo.js');
+const { isPlainObject } = require('./merge.js');
 
 // Keys that are resolution machinery, not site content
 const MACHINERY_KEYS = ['targets', 'enabled'];
@@ -126,7 +127,7 @@ function desktopDownloadKinds(downloads) {
  * @returns {boolean}
  */
 function isTargetOfType(entry, type, curatedKey) {
-  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
+  if (!isPlainObject(entry)) return false;
   return entry.type === type || entry[curatedKey] !== undefined;
 }
 
@@ -188,7 +189,7 @@ function toSiteGlobal(config) {
 
   // Curated targets view: raw machinery stays stripped above.
   const targets = config?.targets;
-  if (targets && typeof targets === 'object') {
+  if (isPlainObject(targets)) {
     site.targets = {};
     for (const [name, entry] of Object.entries(targets)) {
       site.targets[name] = curateTarget(entry, config);

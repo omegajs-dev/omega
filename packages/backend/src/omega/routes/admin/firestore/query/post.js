@@ -1,5 +1,6 @@
 import _ from 'lodash';
 import powertools from 'node-powertools';
+import { errorWithCode } from '../../../../helpers/error-with-code.js';
 
 /**
  * POST /admin/firestore/query - Query Firestore collections
@@ -18,7 +19,7 @@ export default async ({ ctx, omega, user, data }) => {
     return ctx.respond('Admin required.', { code: 403 });
   }
 
-  const queries = powertools.arrayify(data.queries);
+  const queries = powertools.arrayify(data.queries).map((query) => ({ ...query, filter: parseFilters(query?.filter) }));
 
   ctx.log('main(): Queries', queries);
 
@@ -26,13 +27,11 @@ export default async ({ ctx, omega, user, data }) => {
   const docs = [];
 
   const runQuery = async (query) => {
-    query = query || {};
     query.where = powertools.arrayify(query.where || []);
-    query.filter = powertools.arrayify(query.filter || []);
     query.orderBy = powertools.arrayify(query.orderBy || []);
 
     if (!query.collection) {
-      return [];
+      return;
     }
 
     let collection = admin.firestore().collection(query.collection);
@@ -76,16 +75,6 @@ export default async ({ ctx, omega, user, data }) => {
         });
       }
     });
-
-    // Apply filter index if provided
-    if (query.filterIndex) {
-      const iS = query.filterIndex[0];
-      let iF = query.filterIndex[1];
-      iF = iF > docs.length ? docs.length - 1 : iF;
-      return docs.slice(iS, iF);
-    }
-
-    return docs;
   };
 
   // Run all queries in parallel
@@ -99,12 +88,19 @@ export default async ({ ctx, omega, user, data }) => {
   return ctx.respond(docs);
 };
 
-function checkFilter(data, filters) {
-  for (const filter of filters) {
-    const fields = powertools.arrayify(`${filter.field}`.split(' || '));
-    const matches = filter.matches || '';
-    const regex = powertools.regexify(matches);
+// A query's filters, each `matches` parsed before anything runs: one the parser refuses is the caller's fault
+function parseFilters(filters) {
+  return powertools.arrayify(filters || []).map(({ field, matches }) => {
+    try {
+      return { fields: `${field}`.split(' || '), regex: powertools.regexify(matches || '') };
+    } catch (e) {
+      throw errorWithCode(`Invalid filter matches "${matches}": write a regular expression as /pattern/flags (${e.message})`, 400);
+    }
+  });
+}
 
+function checkFilter(data, filters) {
+  for (const { fields, regex } of filters) {
     let innerPassed = false;
 
     for (const field of fields) {

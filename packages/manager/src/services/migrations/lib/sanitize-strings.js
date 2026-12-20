@@ -8,6 +8,7 @@
  * stores literals, so this only trims.
  */
 const chalk = require('chalk').default;
+const { isPlainObject } = require('@omega.js/config/merge');
 
 /**
  * Recursively walk an object and trim all string leaf values.
@@ -78,7 +79,7 @@ function walkAndTrim(value, prefix, result) {
     return result;
   }
 
-  if (value !== null && typeof value === 'object') {
+  if (isPlainObject(value)) {
     for (const [key, child] of Object.entries(value)) {
       const childPath = prefix ? `${prefix}.${key}` : key;
       walkAndTrim(child, childPath, result);

@@ -9,12 +9,6 @@ module.exports = [
     method: 'GET',
     path: '/omega/admin/stats',
     annotations: { title: 'Get system statistics', readOnlyHint: true },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        update: { description: 'Pass true to force recalculation, or an object for specific stat options' },
-      },
-    },
   },
   {
     name: 'run_cron',
@@ -23,27 +17,14 @@ module.exports = [
     method: 'POST',
     path: '/omega/admin/cron',
     annotations: { title: 'Trigger a cron job', readOnlyHint: false, destructiveHint: false },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        id: { type: 'string', description: 'Cron job ID to trigger' },
-      },
-      required: ['id'],
-    },
   },
   {
     name: 'create_backup',
-    description: 'Create a Firestore data backup. Optionally filter with a deletion regex.',
+    description: 'Create a Firestore data backup.',
     role: 'admin',
     method: 'POST',
     path: '/omega/admin/backup',
     annotations: { title: 'Create a Firestore backup', readOnlyHint: false, destructiveHint: false },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        deletionRegex: { type: 'string', description: 'Regex pattern to filter documents for deletion (optional)' },
-      },
-    },
   },
   {
     name: 'run_hook',
@@ -52,13 +33,6 @@ module.exports = [
     method: 'POST',
     path: '/omega/admin/hook',
     annotations: { title: 'Run hook or cron', readOnlyHint: false, destructiveHint: false },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        path: { type: 'string', description: 'Hook path (e.g. "cron/daily/blog-auto-publisher", "cron/daily/reset-usage", "cron/frequent/marketing-campaigns", or a consumer hook path)' },
-      },
-      required: ['path'],
-    },
   },
   {
     name: 'generate_uuid',
@@ -67,15 +41,6 @@ module.exports = [
     method: 'POST',
     path: '/omega/general/uuid',
     annotations: { title: 'Generate a UUID', readOnlyHint: true },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        name: { type: 'string', description: 'Name for v5 UUID generation' },
-        input: { type: 'string', description: 'Input string for v5 UUID' },
-        version: { description: 'UUID version (default: "5")', default: '5' },
-        namespace: { type: 'string', description: 'UUID namespace' },
-      },
-    },
   },
   {
     name: 'health_check',
@@ -84,9 +49,5 @@ module.exports = [
     method: 'GET',
     path: '/omega/health',
     annotations: { title: 'Check server health', readOnlyHint: true },
-    inputSchema: {
-      type: 'object',
-      properties: {},
-    },
   },
 ];

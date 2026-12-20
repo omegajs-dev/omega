@@ -1,4 +1,5 @@
 import { createLogger } from './logger.js';
+import { isPlainObject } from '@omega.js/config/merge';
 
 const logger = createLogger('device');
 
@@ -62,10 +63,7 @@ class Device {
 
     // Stored data is raw JSON.parse output — only a plain object is usable;
     // a primitive or array entry falls through to the first-time payload
-    if (existing && typeof existing !== 'object') {
-      existing = null;
-    }
-    if (Array.isArray(existing)) {
+    if (!isPlainObject(existing)) {
       existing = null;
     }
 

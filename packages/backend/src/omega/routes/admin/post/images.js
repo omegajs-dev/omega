@@ -61,6 +61,7 @@ function formatImageDownloadError(src, e) {
 // to the new .jpg file and removes the original, so the rest of the pipeline
 // (resize, base64, GitHub path) only ever sees JPGs.
 async function convertToJpeg(ctx, result) {
+  // sharp is a heavy native library, loaded for an image to convert alone
   const sharp = ctx.omega.require('sharp');
   sharp.cache(false);
 
@@ -89,6 +90,7 @@ async function convertToJpeg(ctx, result) {
 // progressive JPEG at IMAGE_JPEG_QUALITY. sharp's pixel cache is off so decoded
 // buffers free at once: several large images in a row can OOM a 256MB function.
 async function resizeImage(ctx, filepath) {
+  // sharp is a heavy native library, loaded for an image to resize alone
   const sharp = ctx.omega.require('sharp');
   sharp.cache(false);
 

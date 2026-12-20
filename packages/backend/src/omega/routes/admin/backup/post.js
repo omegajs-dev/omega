@@ -2,13 +2,11 @@
  * POST /admin/backup - Backup Firestore
  * Admin-only endpoint to export Firestore to Cloud Storage, in production alone
  */
-import moment from 'moment';
-import powertools from 'node-powertools';
 import { Storage } from '@google-cloud/storage';
 
 const storage = new Storage();
 
-export default async ({ ctx, omega, user, data, analytics }) => {
+export default async ({ ctx, omega, user, analytics }) => {
   const admin = omega.firebase.admin;
 
   // Require authentication (allow in dev)
@@ -27,11 +25,6 @@ export default async ({ ctx, omega, user, data, analytics }) => {
     ctx.log(`admin/backup: Skipping the export (OMEGA_ENVIRONMENT=${ctx.getEnvironment()})`);
     return ctx.respond({ skipped: true, reason: 'No backup outside production: the export always runs on the live project' });
   }
-
-  // Parse deletion regex if provided
-  data.deletionRegex = data.deletionRegex
-    ? powertools.regexify(data.deletionRegex)
-    : data.deletionRegex;
 
   // Setup Firestore Admin Client
   const client = new admin.firestore.v1.FirestoreAdminClient({});
@@ -79,10 +72,7 @@ async function setMetaStats(ctx, error) {
     .set({
       backups: {
         lastBackup: {
-          date: {
-            timestamp: ctx.meta.startTime.timestamp,
-            timestampUNIX: ctx.meta.startTime.timestampUNIX,
-          },
+          date: ctx.meta.startTime,
           status: {
             success: !isError,
             error: isError ? error.message : null,

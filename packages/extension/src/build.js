@@ -12,6 +12,7 @@ const { parseArgv } = require('@omega.js/devkit/argv');
 const { spawn } = require('child_process');
 const { force } = require('node-powertools');
 const { setEnvironment, buildLaneEnvironment } = require('@omega.js/config/environment');
+const { isPlainObject } = require('@omega.js/config/merge');
 const { getEnvironment, isDevelopment, isProduction, isTesting, getVersion } = require('./utils/mode-helpers.js');
 const { PACKAGE_ROOT, PACKAGE_JSON } = require('./utils/package-root.js');
 
@@ -191,7 +192,7 @@ function triggerRebuild(files, log) {
     files = [files]; // Single string file name
   } else if (Array.isArray(files)) {
     // Already an array, no changes needed
-  } else if (typeof files === 'object' && files !== null) {
+  } else if (isPlainObject(files)) {
     files = Object.keys(files); // Extract keys from object
   } else {
     log.error('Invalid files for triggerRebuild()');

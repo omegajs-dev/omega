@@ -11,7 +11,7 @@
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
-const { composeTargetConfig, composeTargetEnv, artifactEnvValues, serializeEnv, resolveEnvChain, findBrandRoot, envLayerFiles, ENV_ENVIRONMENTS } = require('@omega.js/config');
+const { composeTargetConfig, composeTargetEnv, artifactEnvValues, serializeEnv, envLevelFiles, findBrandRoot, envLayerFiles, ENV_ENVIRONMENTS } = require('@omega.js/config');
 const { ENV_FILE } = require('@omega.js/devkit/env-file');
 const { writeJson, formatJson } = require('@omega.js/devkit/write-json');
 const { shownPath } = require('@omega.js/devkit/typed-path');
@@ -22,6 +22,9 @@ const { isCustomProject } = require('./project-type');
 // when a target manifest carries none (never the ambient node: staging must produce
 // the same artifact under any shell)
 const { PACKAGE_JSON, TEMPLATES_DIR } = require('../../utils/package-root.js');
+
+// The staged tree, under the target root: what firebase.json deploys functions from
+const STAGED_DIR = 'dist';
 
 // dist/ entries that survive a re-stage (runtime artifacts, never authored)
 const PRESERVE = [/^node_modules$/, /\.log$/];
@@ -82,7 +85,7 @@ function stageFunctions(options) {
   const { projectDir, env = process.env } = options;
   const log = options.log || (() => {});
   const srcDir = path.join(projectDir, 'src');
-  const distDir = path.join(projectDir, 'dist');
+  const distDir = path.join(projectDir, STAGED_DIR);
   const staged = [];
 
   const targetPackage = jetpack.read(path.join(projectDir, 'package.json'), 'json');
@@ -192,9 +195,10 @@ function stageFunctions(options) {
 
   // ─── Firestore rules: the brand's source + the framework half, compiled ───
   //     Rebuilt on every stage: the wipe above took the last artifact, and
-  //     firebase.json points the emulator and the deploy at it. A refused
-  //     (unmigrated) source stages nothing; a custom server reads no rules.
-  if (!isCustomProject(projectDir, { env }) && !compileFirestoreRules({ projectDir }).refused) {
+  //     firebase.json points the emulator and the deploy at it. A custom
+  //     server reads no rules.
+  if (!isCustomProject(projectDir, { env })) {
+    compileFirestoreRules({ projectDir });
     staged.push(`${COMPILED_RULES_FILE.replace('dist/', '')} (compiled)`);
   }
 
@@ -210,23 +214,18 @@ function stageFunctions(options) {
 }
 
 /**
- * The .env layers ABOVE the target that feed the composed dist/.env — the
- * brand root's and the company root's, resolved through the chain
- * (@omega.js/config resolveEnvChain), never a hard-coded `../../.env`. The
- * target's own .env is watched by name with the other target-root inputs. A
- * standalone target has neither, so the list is empty.
+ * The .env files of the levels ABOVE the target that feed the composed dist/.env,
+ * weakest first, from the list the fold reads (@omega.js/config envLevelFiles):
+ * each level's base and the lane's own overlay. The target's own files are watched
+ * by name with the other target-root inputs; a standalone target has none above it.
  * @param {string} projectDir - The target root.
  * @param {object} [options]
+ * @param {string} [options.environment] - The lane's, whose overlays its stage composes; absent = bases only.
  * @param {object} [options.env] - The environment the chain is resolved in (default: process.env).
- * @returns {Array<{ layer: string, path: string }>} Absolute .env paths.
+ * @returns {Array<{ level: string, file: string }>} Absolute .env paths.
  */
-function envWatchInputs(projectDir, { env = process.env } = {}) {
-  const chain = resolveEnvChain(projectDir, { env });
-
-  return [
-    { layer: 'brand', path: chain.brand },
-    { layer: 'company', path: chain.company },
-  ].filter((input) => input.path);
+function envWatchInputs(projectDir, { environment, env = process.env } = {}) {
+  return envLevelFiles(projectDir, { environment, env }).filter(({ level }) => level !== 'target');
 }
 
 /**
@@ -279,13 +278,14 @@ function watchAndStage(options) {
     if (TARGET_ROOT_INPUTS.has(filename)) restage(filename)();
   });
 
-  // The composed .env's upper layers: a brand-root edit restages like a target .env
-  // edit. Only the lane's OWN overlay counts: another environment's file is not in
-  // this artifact and must not re-stage it.
-  const laneNames = new Set(envLayerFiles(ENV_FILE, options.environment));
-  for (const input of envWatchInputs(projectDir, { env })) {
-    watch(path.dirname(input.path), (event, filename) => {
-      if (laneNames.has(filename)) restage(`${input.layer} ${filename}`)();
+  // The composed .env's upper levels: a brand-root edit restages like a target .env
+  // edit. Only the lane's OWN overlay is an input: another environment's file is not
+  // in this artifact and must not re-stage it. One watch per folder, by file name.
+  const upperInputs = envWatchInputs(projectDir, { environment: options.environment, env });
+  for (const dir of new Set(upperInputs.map((input) => path.dirname(input.file)))) {
+    watch(dir, (event, filename) => {
+      const input = upperInputs.find((entry) => entry.file === path.join(dir, filename || ''));
+      if (input) restage(`${input.level} ${filename}`)();
     });
   }
 
@@ -305,4 +305,4 @@ function watchAndStage(options) {
   };
 }
 
-module.exports = { stageFunctions, stageDependencies, watchAndStage, envWatchInputs, assertFirebaseEnvSafe, resolveServiceAccountPath, PRESERVE };
+module.exports = { stageFunctions, stageDependencies, watchAndStage, envWatchInputs, assertFirebaseEnvSafe, resolveServiceAccountPath, PRESERVE, STAGED_DIR };

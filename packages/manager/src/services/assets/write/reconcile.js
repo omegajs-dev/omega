@@ -13,7 +13,7 @@ module.exports = async function writeReconcile(context) {
   const { brandRoot, outDir, options } = context;
   const dryRun = options?.dryRun || false;
 
-  const { removed } = reconcileAssets({ brandRoot, outDir, dryRun });
+  const { removed } = reconcileAssets({ brandRoot, outDir, dryRun, env: options?.env });
 
   if (removed.length === 0) {
     console.log(`      ${chalk.green('✓')} No leftovers ${chalk.dim('(.omega/assets/ matches the brand\'s sources)')}`);

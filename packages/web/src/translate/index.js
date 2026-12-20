@@ -21,7 +21,7 @@ const {
 } = require('@omega.js/devkit/translate');
 const { collectTextNodes } = require('./collect-text-nodes.js');
 const { defaultExcludedRoutes, isRedirectPage } = require('./default-routes.js');
-const { routeIncluded, includePatterns, readTranslateStamp } = require('./route-include.js');
+const { routeIncluded, configInclude, readTranslateStamp } = require('./route-include.js');
 const { packagedLanguages, loadPackaged, resolvePackaged, pageNamespace } = require('./packaged-defaults.js');
 const { updateSitemap } = require('./sitemap.js');
 const { readPathPrefixStamp, stripPathPrefix } = require('../path-prefix.js');
@@ -73,7 +73,7 @@ function buildFrameworkExclusionTest(config, redirectRoutes = new Set()) {
 
 /**
  * Is this route one of the BRAND's own translated pages? The
- * `translation.include` globs decide, unless the page stamped its own
+ * `translation.include` decides, unless the page stamped its own
  * answer on `<html>`, which wins. Framework routes are not this test's
  * business: buildExclusionTest asks that first.
  * @param {object} config - resolved config (translation.include)
@@ -81,9 +81,9 @@ function buildFrameworkExclusionTest(config, redirectRoutes = new Set()) {
  * @returns {Function} (route: string) → boolean
  */
 function buildIncludeTest(config, stamps) {
-  const patterns = includePatterns(config);
+  const include = configInclude(config);
 
-  return (route) => (stamps.has(route) ? stamps.get(route) : routeIncluded(route, patterns));
+  return (route) => (stamps.has(route) ? stamps.get(route) : routeIncluded(route, include));
 }
 
 /**

@@ -264,13 +264,15 @@ The workflow base64-decodes secrets into temp files inside `config/certs/` at jo
 ### "Hardened runtime requires entitlements"
 - @omega.js/desktop generates `dist/config/entitlements.mac.plist` from defaults + your overrides at build time.
 - Defaults cover Electron's needs (allow-jit, network client/server, library validation off, etc.).
-- To override or add: set the `entitlements.mac` block in `config/omega.json5`. Setting a key to `null` removes a default.
+- To override or add: set the `platforms.mac.entitlements` block in `config/omega.json5`. It merges over the defaults by the one merge rule ([docs/shared/config.md](../shared/config.md#merge-rules)), and a key set to `null` is left out of the plist, removing a default.
   ```json5
-  entitlements: {
+  platforms: {
     mac: {
-      'com.apple.security.cs.allow-jit': false,           // override default
-      'com.apple.security.device.camera': true,           // add a key
-      'com.apple.security.network.server': null,          // remove a default
+      entitlements: {
+        'com.apple.security.cs.allow-jit': false,         // override default
+        'com.apple.security.device.camera': true,         // add a key
+        'com.apple.security.network.server': null,        // remove a default
+      },
     },
   }
   ```

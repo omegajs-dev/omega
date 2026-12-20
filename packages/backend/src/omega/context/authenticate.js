@@ -9,6 +9,7 @@
  * ONCE per request, and a later `ctx.usage` resolve reads that same answer.
  */
 
+const { jwtDecode } = require('jwt-decode');
 const safeCompare = require('../helpers/safe-compare.js');
 const redactSecret = require('../helpers/redact-secret.js');
 const { User } = require('../helpers/account.js');
@@ -222,8 +223,6 @@ async function resolveCaller(self, options) {
 }
 
 const isJWT = (token) => {
-  const { jwtDecode } = require('jwt-decode');
-
   try {
     // Decode the token and request the header
     const decoded = jwtDecode(token, { header: true });

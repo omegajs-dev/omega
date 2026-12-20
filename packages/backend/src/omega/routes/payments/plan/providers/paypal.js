@@ -10,6 +10,7 @@
  */
 const isTrialing = require('../../cancel/_is-trialing.js');
 const { instanceEnv } = require('../../../../libraries/env.js');
+const PayPalLib = require('../../../../libraries/payment/providers/paypal.js');
 
 module.exports = {
   /**
@@ -24,7 +25,6 @@ module.exports = {
    * @param {object} options.ctx - Assistant instance for logging
    */
   async switchPlan({ resourceId, uid, subscription, product, frequency, ctx }) {
-    const PayPalLib = require('../../../../libraries/payment/providers/paypal.js');
     const env = instanceEnv(ctx.omega);
 
     // The twin is a property of the TARGET product: a trial-less product has

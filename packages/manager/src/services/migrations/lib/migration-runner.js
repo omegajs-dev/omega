@@ -11,6 +11,7 @@
 const { join } = require('node:path');
 const chalk = require('chalk').default;
 const { writeJson } = require('@omega.js/devkit/write-json');
+const { isPlainObject } = require('@omega.js/config/merge');
 
 // Field-deletion sentinel — replaces firebase-admin's FieldValue.delete().
 // In a REST patch, a path in the updateMask with no value in the body IS the
@@ -262,10 +263,7 @@ async function runMigration(context, options) {
           const ancestorKeys = Object.keys(mergedUpdates)
             .filter((k) => {
               const value = mergedUpdates[k];
-              return value !== DELETE
-                && value !== null
-                && typeof value === 'object'
-                && !Array.isArray(value);
+              return value !== DELETE && isPlainObject(value);
             })
             .sort((a, b) => a.split('.').length - b.split('.').length);
 

@@ -13,6 +13,7 @@
 const { ENV_SCHEMA, envSchemaEntry } = require('./env-schema.js');
 const { hasValue } = require('./env-has-value.js');
 const { formatShips, ships } = require('./env-when.js');
+const { isPlainObject } = require('./merge.js');
 
 // The Snap Store's name rule: lowercase letters, digits and single hyphens,
 // at least one letter, at most 40 characters
@@ -143,7 +144,7 @@ function enabledFormats(config, target) {
       if (!formatShips(config, platform, format)) continue;
 
       const declaration = config?.platforms?.[platform]?.formats?.[format];
-      enabled.push({ platform, format, options: declaration && typeof declaration === 'object' ? declaration : {} });
+      enabled.push({ platform, format, options: isPlainObject(declaration) ? declaration : {} });
     }
   }
 

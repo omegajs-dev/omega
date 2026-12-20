@@ -2,8 +2,8 @@
  * agents-md: the one builder of every project-root AGENTS.md, brand root or a
  * framework used alone. The Default section imports the installed manager's
  * AGENTS.md, the Custom section holds the project's notes and survives every
- * path, every older shape converges, and a brand target keeps none. Real
- * directories in a temp-dir scratch, no mocks.
+ * path, an unmarked file converges with every line but the import kept, and a
+ * brand target keeps none. Real directories in a temp-dir scratch, no mocks.
  */
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/devkit/test');
@@ -13,7 +13,7 @@ const path = require('node:path');
 const agentsMd = require('../../src/agents-md.js');
 const { DEFAULT_MARKER, CUSTOM_MARKER, sectionMarkers } = require('../../src/merge-line-files.js');
 
-const { IMPORT_LINE, GUIDE_SUBPATH, RETIRED_SUBPATH, ensureAgentsMd, removeRetiredLink, resolveImportLine, retireAgentsMd, scaffoldAgentsMd } = agentsMd;
+const { IMPORT_LINE, GUIDE_SUBPATH, ensureAgentsMd, resolveImportLine, retireAgentsMd, scaffoldAgentsMd } = agentsMd;
 const MD = sectionMarkers('AGENTS.md');
 
 // The one project-root shape: the import under Default, the notes under Custom.
@@ -25,8 +25,8 @@ function read(dir, file) {
   return fs.readFileSync(path.join(dir, file), 'utf8');
 }
 
-// The retired per-framework template's shape: a framework section above the
-// Custom marker, its shipped boilerplate below it.
+// An old per-framework template's shape: it opens with the `#` Default marker,
+// a framework section above the Custom marker, its boilerplate below it.
 function oldTemplate(customBody) {
   return `${DEFAULT_MARKER}\n# OMEGA Backend consumer project\n\n## Framework\n\nframework guidance\n\n${CUSTOM_MARKER}\n\n## Project-specific notes\n\nAdd anything specific to THIS project here. Edits below this line are preserved across runs.\n${customBody}`;
 }
@@ -69,29 +69,13 @@ describe('agents-md', () => {
     assert.strictEqual(resolveImportLine(targetDir), `@../../${GUIDE_SUBPATH}`);
   });
 
-  // ─── The retired scope link ──────────────────────────────────────────────────
-  test('agents-md: the retired import line converges to the manager import, notes kept', () => {
+  // ─── An old import line is a line like any other ────────────────────────────
+  test('agents-md: an import of the old scope-level AGENTS.md lands under Custom with the notes', () => {
     const dir = mkTmp('omega-agents-md-');
-    fs.writeFileSync(path.join(dir, 'AGENTS.md'), `@${RETIRED_SUBPATH}\n\n# Notes survive\n`);
+    fs.writeFileSync(path.join(dir, 'AGENTS.md'), '@node_modules/@omega.js/AGENTS.md\n\n# Notes survive\n');
 
     assert.strictEqual(ensureAgentsMd(dir), 'converged');
-    assert.strictEqual(read(dir, 'AGENTS.md'), shaped('# Notes survive\n'));
-  });
-
-  test('agents-md: removeRetiredLink removes the old scope link once, dangling or not', () => {
-    const brand = mkTmp('omega-agents-md-');
-    const scope = path.join(brand, 'node_modules', '@omega.js');
-    fs.mkdirSync(path.join(scope, 'manager'), { recursive: true });
-    const link = path.join(scope, 'AGENTS.md');
-    fs.symlinkSync(path.join(brand, 'gone.md'), link);
-
-    assert.strictEqual(removeRetiredLink(brand, { dryRun: true }), 'removed');
-    assert.ok(fs.lstatSync(link).isSymbolicLink(), 'a dry run removes nothing');
-
-    assert.strictEqual(removeRetiredLink(brand), 'removed');
-    assert.strictEqual(fs.lstatSync(link, { throwIfNoEntry: false }), undefined);
-    assert.strictEqual(removeRetiredLink(brand), 'absent');
-    assert.strictEqual(removeRetiredLink(mkTmp('omega-agents-md-')), 'absent', 'no scope at all');
+    assert.strictEqual(read(dir, 'AGENTS.md'), shaped('@node_modules/@omega.js/AGENTS.md\n\n# Notes survive\n'));
   });
 
   // ─── ensureAgentsMd ──────────────────────────────────────────────────────────
@@ -113,23 +97,13 @@ describe('agents-md', () => {
     assert.strictEqual(ensureAgentsMd(dir), 'present');
   });
 
-  test('agents-md: the import-on-line-1 shape converges: the skeleton heading drops, every other line lands under Custom in order', () => {
-    for (const heading of ['# OMEGA Playground: brand notes', '# acme-site: project notes']) {
-      const dir = mkTmp('omega-agents-md-');
-      fs.writeFileSync(path.join(dir, 'AGENTS.md'), `@../../${GUIDE_SUBPATH}\n<!-- keep this -->\n\n${heading}\n\nOur deploy needs the VPN up.\n\n## Later\n`);
-
-      assert.strictEqual(ensureAgentsMd(dir), 'converged');
-      assert.strictEqual(read(dir, 'AGENTS.md'), shaped('<!-- keep this -->\n\nOur deploy needs the VPN up.\n\n## Later\n'));
-      assert.strictEqual(ensureAgentsMd(dir), 'present', 'a second run writes nothing');
-    }
-  });
-
-  test('agents-md: a heading-only file converges to the fresh file', () => {
+  test('agents-md: an unmarked file with the import, an old notes heading and a note converges: the import goes, the heading and the note land under Custom', () => {
     const dir = mkTmp('omega-agents-md-');
-    fs.writeFileSync(path.join(dir, 'AGENTS.md'), `${IMPORT_LINE}\n\n# The Daily Build: brand notes\n`);
+    fs.writeFileSync(path.join(dir, 'AGENTS.md'), `@../../${GUIDE_SUBPATH}\n\n# Acme: brand notes\n\nOur deploy needs the VPN up.\n`);
 
     assert.strictEqual(ensureAgentsMd(dir), 'converged');
-    assert.strictEqual(read(dir, 'AGENTS.md'), shaped());
+    assert.strictEqual(read(dir, 'AGENTS.md'), shaped('# Acme: brand notes\n\nOur deploy needs the VPN up.\n'));
+    assert.strictEqual(ensureAgentsMd(dir), 'present', 'a second run writes nothing');
   });
 
   test('agents-md: a hand-written file without the import converges, every line kept under Custom', () => {
@@ -151,34 +125,15 @@ describe('agents-md', () => {
     assert.strictEqual(content, shaped('# Notes\n\nMore notes.\n'));
   });
 
-  // ─── The retired per-framework template converges ────────────────────────────
-  test('agents-md: an old-template AGENTS.md converges: framework section gone, consumer notes kept under Custom', () => {
+  // ─── A file opening with the # markers is notes like any other ──────────────
+  test('agents-md: a file opening with the # Default marker converges whole under the markdown Custom marker', () => {
     const dir = mkTmp('omega-agents-md-');
-    fs.writeFileSync(path.join(dir, 'AGENTS.md'), oldTemplate('\nOur deploy needs the VPN up.\n'));
+    const old = oldTemplate('\nOur deploy needs the VPN up.\n');
+    fs.writeFileSync(path.join(dir, 'AGENTS.md'), old);
 
     assert.strictEqual(ensureAgentsMd(dir), 'converged');
-    assert.strictEqual(read(dir, 'AGENTS.md'), shaped('Our deploy needs the VPN up.\n'));
-
-    assert.strictEqual(ensureAgentsMd(dir), 'present', 'a converged file is the one shape: the next run is a no-op');
-  });
-
-  test('agents-md: an old template carrying only its shipped boilerplate converges to the fresh file', () => {
-    for (const custom of [oldTemplate(''), `${DEFAULT_MARKER}\nguidance\n\n${CUSTOM_MARKER}\n<!-- Add your project-specific notes below this line -->\n`]) {
-      const dir = mkTmp('omega-agents-md-');
-      fs.writeFileSync(path.join(dir, 'AGENTS.md'), custom);
-
-      assert.strictEqual(ensureAgentsMd(dir), 'converged');
-      assert.strictEqual(read(dir, 'AGENTS.md'), shaped());
-    }
-  });
-
-  test('agents-md: notes quoting the # markers converge once as plain notes, never as the retired template', () => {
-    const dir = mkTmp('omega-agents-md-');
-    fs.writeFileSync(path.join(dir, 'AGENTS.md'), `${IMPORT_LINE}\n\n# Acme: project notes\n\nThe old template split on:\n${DEFAULT_MARKER}\n${CUSTOM_MARKER}\n`);
-
-    assert.strictEqual(ensureAgentsMd(dir), 'converged');
-    assert.strictEqual(read(dir, 'AGENTS.md'), shaped(`The old template split on:\n${DEFAULT_MARKER}\n${CUSTOM_MARKER}\n`));
-    assert.strictEqual(ensureAgentsMd(dir), 'present');
+    assert.strictEqual(read(dir, 'AGENTS.md'), shaped(`${old.trim()}\n`));
+    assert.strictEqual(ensureAgentsMd(dir), 'present', 'a second run writes nothing');
   });
 
   test('agents-md: notes quoting the markdown markers inline take the converge path and lose nothing', () => {
@@ -200,15 +155,6 @@ describe('agents-md', () => {
     assert.strictEqual(ensureAgentsMd(dir), 'present');
   });
 
-  test('agents-md: a Custom section holding the import converges once, then is present', () => {
-    const dir = mkTmp('omega-agents-md-');
-    fs.writeFileSync(path.join(dir, 'AGENTS.md'), oldTemplate(`\n${IMPORT_LINE}\n\n# Acme: project notes\n\nOur deploy needs the VPN up.\n`));
-
-    assert.strictEqual(ensureAgentsMd(dir), 'converged');
-    assert.strictEqual(read(dir, 'AGENTS.md'), shaped('Our deploy needs the VPN up.\n'));
-    assert.strictEqual(ensureAgentsMd(dir), 'present');
-  });
-
   test('agents-md: a dry run reports the convergence and the heal, and writes nothing', () => {
     const dir = mkTmp('omega-agents-md-');
     const content = oldTemplate('\nkeep me\n');
@@ -225,7 +171,7 @@ describe('agents-md', () => {
 
   // ─── A brand target keeps none ───────────────────────────────────────────────
   test('agents-md: retireAgentsMd removes a copy holding nothing the consumer wrote', () => {
-    for (const content of [shaped(), `${IMPORT_LINE}\n\n# web: project notes\n`, oldTemplate('')]) {
+    for (const content of [shaped(), `${IMPORT_LINE}\n`]) {
       const dir = mkTmp('omega-agents-md-');
       fs.writeFileSync(path.join(dir, 'AGENTS.md'), content);
       assert.strictEqual(retireAgentsMd(dir), 'removed');
@@ -236,7 +182,7 @@ describe('agents-md', () => {
   });
 
   test('agents-md: retireAgentsMd keeps a copy carrying consumer notes, any shape', () => {
-    for (const content of [shaped('Our deploy needs the VPN up.\n'), oldTemplate('\nOur deploy needs the VPN up.\n'), `${IMPORT_LINE}\n\n# web: project notes\n\nOur deploy needs the VPN up.\n`, '# Hand-written\n']) {
+    for (const content of [shaped('Our deploy needs the VPN up.\n'), oldTemplate(''), `${IMPORT_LINE}\n\n# web: project notes\n`, '# Hand-written\n']) {
       const dir = mkTmp('omega-agents-md-');
       fs.writeFileSync(path.join(dir, 'AGENTS.md'), content);
 
@@ -262,17 +208,22 @@ describe('agents-md', () => {
     assert.deepStrictEqual(again, { written: [], merged: [], skipped: ['AGENTS.md'], removed: [] }, 'a rerun writes nothing');
   });
 
-  test('agents-md: scaffoldAgentsMd converges a standalone old template loudly', () => {
+  test('agents-md: scaffoldAgentsMd converges a standalone file opening with the # Default marker whole, loudly, then writes nothing', () => {
     const dir = path.join(mkTmp('omega-agents-md-'), 'acme-site');
     fs.mkdirSync(dir);
-    fs.writeFileSync(path.join(dir, 'AGENTS.md'), oldTemplate('\nOur deploy needs the VPN up.\n'));
+    const old = oldTemplate('\nOur deploy needs the VPN up.\n');
+    fs.writeFileSync(path.join(dir, 'AGENTS.md'), old);
     const result = engineResult();
     const { lines, logger } = recordingLogger();
 
     scaffoldAgentsMd({ outputDir: dir, standalone: true, result, logger });
     assert.deepStrictEqual(result.merged, ['AGENTS.md']);
     assert.ok(lines.warn.some((m) => /Converged AGENTS\.md/.test(m)), 'the convergence warns');
-    assert.strictEqual(read(dir, 'AGENTS.md'), shaped('Our deploy needs the VPN up.\n'));
+    assert.strictEqual(read(dir, 'AGENTS.md'), shaped(`${old.trim()}\n`));
+
+    const again = engineResult();
+    scaffoldAgentsMd({ outputDir: dir, standalone: true, result: again, logger });
+    assert.deepStrictEqual(again.skipped, ['AGENTS.md'], 'a second verb changes nothing');
   });
 
   test('agents-md: scaffoldAgentsMd keeps a brand target free of AGENTS.md, never destroying notes', () => {
@@ -283,14 +234,14 @@ describe('agents-md', () => {
     scaffoldAgentsMd({ outputDir: dir, standalone: false, result, logger });
     assert.strictEqual(fs.existsSync(path.join(dir, 'AGENTS.md')), false, 'a brand target never gets one');
 
-    fs.writeFileSync(path.join(dir, 'AGENTS.md'), oldTemplate(''));
+    fs.writeFileSync(path.join(dir, 'AGENTS.md'), shaped());
     scaffoldAgentsMd({ outputDir: dir, standalone: false, result, logger });
     assert.deepStrictEqual(result.removed, ['AGENTS.md']);
     assert.ok(lines.warn.some((m) => /Retired AGENTS\.md/.test(m)));
 
-    fs.writeFileSync(path.join(dir, 'AGENTS.md'), oldTemplate('\nOur deploy needs the VPN up.\n'));
+    fs.writeFileSync(path.join(dir, 'AGENTS.md'), '# Acme: project notes\n');
     scaffoldAgentsMd({ outputDir: dir, standalone: false, result, logger });
-    assert.match(read(dir, 'AGENTS.md'), /VPN/);
+    assert.strictEqual(read(dir, 'AGENTS.md'), '# Acme: project notes\n');
     assert.ok(lines.warn.some((m) => m.includes('consumer content')), 'a move-it-to-the-brand-root warning prints');
   });
 

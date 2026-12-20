@@ -162,8 +162,7 @@ export default async ({ ctx, omega, user, data }) => {
   };
 
   if (!request.metadata.completed?.timestampUNIX) {
-    updateData['metadata.completed.timestamp'] = ctx.meta.startTime.timestamp;
-    updateData['metadata.completed.timestampUNIX'] = ctx.meta.startTime.timestampUNIX;
+    updateData['metadata.completed'] = ctx.meta.startTime;
   }
 
   await admin.firestore()

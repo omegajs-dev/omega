@@ -5,6 +5,7 @@
  */
 
 import omega from '@omega.js/web/runtime';
+import { upperFirst } from '@omega.js/client/modules/text-case.js';
 import { VIEW_MODES, DAY_ABBREVS, MONTH_NAMES, TYPE_COLORS, formatDateUTC, formatTimeUTC, parseDateUTC } from './calendar-core.js';
 
 export default class CalendarRenderer {
@@ -63,7 +64,7 @@ export default class CalendarRenderer {
           <button type="button"
                   class="btn btn-sm btn-outline-adaptive ${core.viewMode === mode ? 'active' : ''}"
                   data-calendar-view="${mode}">
-            ${this._getViewIcon(mode)} ${mode.charAt(0).toUpperCase() + mode.slice(1)}
+            ${this._getViewIcon(mode)} ${upperFirst(mode)}
           </button>
         `).join('')}
       </div>
@@ -770,9 +771,8 @@ export default class CalendarRenderer {
   _getHours() {
     const hours = [];
     for (let h = 0; h < 24; h++) {
-      const period = h >= 12 ? 'PM' : 'AM';
       const display = h === 0 ? 12 : h > 12 ? h - 12 : h;
-      hours.push({ value: h, label: `${display} ${period}` });
+      hours.push({ value: h, label: `${display} ${h >= 12 ? 'PM' : 'AM'}` });
     }
     return hours;
   }

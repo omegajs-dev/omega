@@ -341,7 +341,7 @@ module.exports = async function (options) {
   options = options || {};
   // The one environment of the whole deploy, its steps and every program it starts
   const { env = process.env } = options;
-  const dryRun = options.dryRun || options['dry-run'];
+  const dryRun = options.dryRun;
 
   // The whole verb goes to the target's own deploy log, from its first line:
   // the scaffold,

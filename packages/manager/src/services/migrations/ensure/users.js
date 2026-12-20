@@ -8,8 +8,11 @@
  * historical damage repairs stay in omega-manager: this converges the schema.
  */
 const { randomUUID, randomBytes } = require('node:crypto');
+const { isDeepStrictEqual } = require('node:util');
 
 const chalk = require('chalk').default;
+const { upperFirst } = require('@omega.js/client/modules/text-case.js');
+const { mergeValue } = require('@omega.js/config/merge');
 
 const { runMigration, isExecute, FieldValue } = require('../lib/migration-runner.js');
 const { createMetadataFix } = require('../lib/ensure-metadata.js');
@@ -32,55 +35,6 @@ function generateId(size = 7) {
     result += alphabet[bytes[i] % alphabet.length];
   }
   return result;
-}
-
-/**
- * Deep merge defaults under existing data (existing values take precedence)
- */
-function deepMergeDefaults(existing, defaults) {
-  const result = { ...defaults };
-
-  for (const [key, value] of Object.entries(existing)) {
-    if (value && typeof value === 'object' && !Array.isArray(value)
-      && defaults[key] && typeof defaults[key] === 'object' && !Array.isArray(defaults[key])) {
-      result[key] = deepMergeDefaults(value, defaults[key]);
-    } else {
-      result[key] = value;
-    }
-  }
-
-  return result;
-}
-
-/**
- * Deep equality check (key-order insensitive)
- */
-function deepEqual(a, b) {
-  if (a === b) {
-    return true;
-  }
-
-  if (a === null || b === null || typeof a !== typeof b) {
-    return false;
-  }
-
-  if (Array.isArray(a)) {
-    if (!Array.isArray(b) || a.length !== b.length) {
-      return false;
-    }
-    return a.every((item, i) => deepEqual(item, b[i]));
-  }
-
-  if (typeof a === 'object') {
-    const keysA = Object.keys(a);
-    const keysB = Object.keys(b);
-    if (keysA.length !== keysB.length) {
-      return false;
-    }
-    return keysA.every((key) => key in b && deepEqual(a[key], b[key]));
-  }
-
-  return false;
 }
 
 /**
@@ -109,16 +63,6 @@ function splitOneLevelConnection(entry) {
   }
 
   return { old, beside };
-}
-
-/**
- * Capitalize first letter of a string
- */
-function capitalize(str) {
-  if (!str) {
-    return '';
-  }
-  return str.charAt(0).toUpperCase() + str.slice(1);
 }
 
 /**
@@ -211,7 +155,7 @@ module.exports = async function ensureUsers(context) {
         const id = data.subscription.id;
         const name = (typeof data.subscription.name === 'string')
           ? data.subscription.name
-          : capitalize(id);
+          : upperFirst(id);
 
         const updates = {
           'subscription.product': { id, name },
@@ -544,13 +488,13 @@ module.exports = async function ensureUsers(context) {
 
       // Fix 14: Backfill all missing fields with defaults
       (data) => {
-        const merged = deepMergeDefaults(data, DEFAULT_USER);
+        const merged = mergeValue(DEFAULT_USER, data);
 
         // Build flat update object for only the top-level keys that changed
-        // Uses deepEqual to avoid false positives from key-order differences
+        // Compared deeply, so a key-order difference is not drift
         const updates = {};
         for (const key of Object.keys(DEFAULT_USER)) {
-          if (!deepEqual(data[key], merged[key])) {
+          if (!isDeepStrictEqual(data[key], merged[key])) {
             updates[key] = merged[key];
           }
         }

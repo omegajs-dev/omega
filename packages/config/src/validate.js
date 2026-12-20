@@ -11,9 +11,9 @@
  * migrate verb is the one code that knows an old name.
  */
 
-const { TARGETS, SHARED_SCHEMA, TARGET_SCHEMAS, isCustomTargetEntry } = require('./schema.js');
+const { TARGETS, assertTargetType, SHARED_SCHEMA, TARGET_SCHEMAS, isCustomTargetEntry } = require('./schema.js');
 const { findSecretKeys } = require('./secrets.js');
-const { keyPath, itemPath } = require('./paths.js');
+const { keyPath, itemPath, getAtPath } = require('./paths.js');
 const { CLIENT_FACT_KEYS } = require('./client-config.js');
 const { RESOLVED_COMPANY_KEYS } = require('./company.js');
 const { isPlainObject } = require('./merge.js');
@@ -35,30 +35,11 @@ const RESOLVED_PATHS = RESOLVED_COMPANY_KEYS.map((key) => `company.${key}`);
 // `decorated: true`, the re-validation of a baked config (a desktop boot).
 const BUILD_FACT_PATHS = CLIENT_FACT_KEYS;
 
-/**
- * Read a dotted path out of a config object — the path resolver the schema
- * walk and the env rules (env-when.js) share.
- *
- * @param {object} obj - The (resolved) config object.
- * @param {string} dottedPath - e.g. 'analytics.providers.google.id'.
- * @returns {*} The value, or undefined when any segment is missing.
- */
-function getPath(obj, dottedPath) {
-  if (!obj) return undefined;
-  const parts = String(dottedPath).split('.');
-  let cur = obj;
-  for (const p of parts) {
-    if (cur == null) return undefined;
-    cur = cur[p];
-  }
-  return cur;
-}
-
 function isPresent(v) {
   if (v == null) return false;
   if (typeof v === 'string' && v.length === 0) return false;
   if (Array.isArray(v) && v.length === 0) return false;
-  if (typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 0) return false;
+  if (isPlainObject(v) && Object.keys(v).length === 0) return false;
   return true;
 }
 
@@ -72,7 +53,7 @@ function runSchema(config, schema) {
   const errors = [];
 
   for (const rule of schema) {
-    const value = getPath(config, rule.path);
+    const value = getAtPath(config, rule.path);
     const present = isPresent(value);
 
     // ─── Required check ─────────────────────────────────────────────────────
@@ -215,13 +196,13 @@ function validateRepo(config) {
  * @returns {string[]} Errors; empty when the config passes.
  */
 function validateAuthDomain(config) {
-  const authDomain = getPath(config, 'cloud.config.authDomain');
+  const authDomain = getAtPath(config, 'cloud.config.authDomain');
 
   if (typeof authDomain !== 'string' || !authDomain.trim()) {
     return [];
   }
 
-  if (isDemoProject(getPath(config, 'cloud.config.projectId'))) {
+  if (isDemoProject(getAtPath(config, 'cloud.config.projectId'))) {
     return [];
   }
 
@@ -262,7 +243,7 @@ function validateAuthDomain(config) {
  */
 function validateFeatures(config) {
   const errors = [];
-  const catalog = config ? getPath(config, 'features') : undefined;
+  const catalog = config ? getAtPath(config, 'features') : undefined;
 
   if (isPresent(catalog) && !isPlainObject(catalog)) {
     return [`config.features must be a map of feature id → definition — got ${Array.isArray(catalog) ? 'array' : typeof catalog}`];
@@ -301,7 +282,7 @@ function validateFeatures(config) {
     }
   });
 
-  const products = config ? getPath(config, 'payment.products') : undefined;
+  const products = config ? getAtPath(config, 'payment.products') : undefined;
 
   if (!Array.isArray(products)) {
     return errors;
@@ -311,20 +292,12 @@ function validateFeatures(config) {
     const values = isPlainObject(product) ? product.features : undefined;
     const label = `config.payment.products[${index}] (${(product && product.id) || 'unnamed'})`;
 
-    if (Array.isArray(values)) {
-      errors.push(
-        `${label} features must be a map of values, not a list: `
-        + `write \`features: { saves: 100, support: true }\` and define each feature ONCE in the top-level \`features\` catalog`,
-      );
-      return;
-    }
-
     if (values === undefined || values === null) {
       return;
     }
 
     if (!isPlainObject(values)) {
-      errors.push(`${label} features must be a map of feature id → value — got ${typeof values}`);
+      errors.push(`${label} features must be a map of feature id → value, got ${Array.isArray(values) ? 'array' : typeof values}`);
       return;
     }
 
@@ -375,7 +348,7 @@ function validateFeatures(config) {
  * @returns {string[]} Errors; empty when the config passes.
  */
 function validateConnectionLimits(config) {
-  const connections = config ? getPath(config, 'connections') : undefined;
+  const connections = config ? getAtPath(config, 'connections') : undefined;
 
   if (!isPlainObject(connections)) {
     return [];
@@ -450,9 +423,7 @@ function undeclaredLine(path) {
  * @returns {object[]}
  */
 function schemaFor(target) {
-  if (target && !TARGETS.includes(target)) {
-    throw new Error(`Unknown target "${target}": must be one of [${TARGETS.join(', ')}]`);
-  }
+  if (target) assertTargetType(target);
 
   return target ? [...SHARED_SCHEMA, ...TARGET_SCHEMAS[target]] : SHARED_SCHEMA;
 }
@@ -570,7 +541,7 @@ function validateConfig(config, options) {
   // ─── the winback offer is ONE shape ────────────────────────────────────
   // The schema walker checks fields one at a time, so the pair rule lives here: two
   // shapes on one offer would leave a provider to pick, so it fails the config instead.
-  const winback = config ? getPath(config, 'payment.winback') : undefined;
+  const winback = config ? getAtPath(config, 'payment.winback') : undefined;
   if (isPlainObject(winback) && typeof winback.percent === 'number' && typeof winback.amount === 'number') {
     errors.push('config.payment.winback sets both percent and amount — a save offer is one shape or the other, never both');
   }
@@ -579,7 +550,7 @@ function validateConfig(config, options) {
   // Every reader takes the bare number. The browser bundle and the deployed backend share
   // no resolver to settle the shape in, so it is settled HERE, in the one place both
   // sides' catalog comes from: docs/shared/config.md § Validation.
-  const products = config ? getPath(config, 'payment.products') : undefined;
+  const products = config ? getAtPath(config, 'payment.products') : undefined;
   if (Array.isArray(products)) {
     products.forEach((product, index) => {
       if (!isPlainObject(product)) {
@@ -657,4 +628,4 @@ function formatErrors(errors) {
   return errors.map((e, i) => `  ${i + 1}. ${e}`).join('\n');
 }
 
-module.exports = { validateConfig, undeclaredPaths, undeclaredAuthoredPaths, undeclaredLine, runSchema, formatErrors, getPath };
+module.exports = { validateConfig, undeclaredPaths, undeclaredAuthoredPaths, undeclaredLine, runSchema, formatErrors };

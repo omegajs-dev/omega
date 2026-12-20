@@ -18,10 +18,11 @@ const { deepMerge, isPlainObject } = require('./merge.js');
 const { resolveCompany, companySection, recordBrand, RESOLVED_COMPANY_KEYS } = require('./company.js');
 const { findSecretKeys } = require('./secrets.js');
 const { validateConfig } = require('./validate.js');
-const { TARGETS } = require('./schema.js');
+const { assertTargetType } = require('./schema.js');
 const { schemaDefaults } = require('./defaults.js');
 const { targetNameFromDir, targetUrl } = require('./targets.js');
 const { pagesAddress } = require('./repo.js');
+const { LEVELS } = require('./levels.js');
 
 const FILE_NAME = 'omega.json5';
 const SEO_FILE_NAME = 'seo.json5';
@@ -211,17 +212,16 @@ function companyHostRoot(projectDir) {
 }
 
 /**
- * The inheritable company layer: the company file minus `brands` (the discovery
- * roots mean nothing inside a brand) and minus each `targets` entry the brand
- * never declares, so a company gives values to a brand's targets and never
- * declares one. With no entry left, the layer has no `targets` at all.
+ * The inheritable company layer: the company file minus each `targets` entry
+ * the brand never declares, so a company gives values to a brand's targets and
+ * never declares one. With no entry left, the layer has no `targets` at all.
  * @param {object|null} config - A company file or its overlay, already gated raw.
  * @param {string[]} declared - The target names the brand's own layers hold.
  * @returns {object|null} The layer to merge, or null with no file.
  */
 function stripCompanyPlumbing(config, declared) {
   if (!config) return null;
-  const { brands, targets, ...inheritable } = config;
+  const { targets, ...inheritable } = config;
   const kept = Object.keys(targets || {}).filter((name) => declared.includes(name));
   if (!kept.length) return inheritable;
 
@@ -260,12 +260,7 @@ function resolveBrandRoot(startDir) {
     // functions/ is.
     if (!TARGET_SUBDIRS.includes(path.basename(dir)) && resolveConfigPath(dir)) {
       const grandparent = path.dirname(path.dirname(dir));
-      // `apps` here is DETECTION, not compatibility: a brand with the old folder name must
-      // resolve to its TRUE root so discovery fails loud with the targets-rename pointer.
-      // Stopping at a config-carrying target dir would load that target AS the brand, and
-      // let the migration itself no-op when run from inside one.
-      const parentName = path.basename(path.dirname(dir));
-      const isTargetOfBrand = (parentName === 'targets' || parentName === 'apps')
+      const isTargetOfBrand = path.basename(path.dirname(dir)) === 'targets'
         && fs.existsSync(path.join(grandparent, 'config', FILE_NAME));
 
       if (!isTargetOfBrand) {
@@ -422,7 +417,7 @@ function targetLayerOf(layer, name) {
  */
 function getEnabledTargets(config) {
   const targets = config ? config.targets : undefined;
-  return targets && typeof targets === 'object' ? Object.keys(targets) : [];
+  return isPlainObject(targets) ? Object.keys(targets) : [];
 }
 
 /**
@@ -462,6 +457,73 @@ function fillPagesBrandUrl(config, targets) {
 }
 
 /**
+ * The config chain's file layers, weakest first in the ONE level order: each
+ * level's base, then the brand level's seo sidecar, then its environment overlay.
+ * The local file is the target level under a brand, else the brand level itself.
+ * @param {object} options
+ * @param {string|null} options.localPath - The local layer's omega.json5, or null.
+ * @param {string|null} options.brandPath - The brand root's omega.json5 above it, or null.
+ * @param {string} options.hostRoot - The brand root the company is named from.
+ * @param {string|null} options.environment - The overlay to read, or null for none.
+ * @param {object} options.env - The env object that names the machine home.
+ * @returns {{ layers: Array<{ level: string, layer: object|null }>, company: object, files: { local: string|null, brand: string|null, company: string|null } }}
+ */
+function configLayers({ localPath, brandPath, hostRoot, environment, env }) {
+  const local = localPath ? readConfigFile(localPath) : {};
+  const brand = brandPath ? readConfigFile(brandPath) : null;
+
+  // The company layer comes from the brand's typed `company: { id }` through the
+  // ONE resolver, which also answers for a runner that received a
+  // generated layer instead of a machine to resolve on.
+  const company = resolveCompany(hostRoot, brand || local, { env });
+  const companyPath = company.configFile;
+
+  const { companyOverlay, brandOverlay, localOverlay, brandSeo, localSeo } = resolveLayerFiles({
+    companyPath, company: company.config, brandPath, brand, localPath, local, environment,
+  });
+  const ownTargets = ownTargetNames(brand, brandOverlay, local, localOverlay);
+
+  const byLevel = {
+    company: [stripCompanyPlumbing(company.config, ownTargets), stripCompanyPlumbing(companyOverlay, ownTargets)],
+    brand: brandPath ? [brand, brandSeo, brandOverlay] : [local, localSeo, localOverlay],
+    target: brandPath ? [local, localOverlay] : [],
+  };
+  const layers = LEVELS.flatMap((level) => (byLevel[level] || []).map((layer) => ({ level, layer })));
+
+  return { layers, company, files: { local: localPath, brand: brandPath, company: companyPath } };
+}
+
+/**
+ * Merge the chain: the framework level's `defaults` whole, then each layer's
+ * shared keys and its `targets[name]` entry, or each layer whole with no name.
+ * @param {object} options
+ * @param {Array<object|undefined>} [options.defaults] - The framework level, weakest first.
+ * @param {Array<{ layer: object|null }>} options.layers - configLayers()'s layers.
+ * @param {string|null} [options.name] - The target name, null for a whole merge.
+ * @returns {object} The merged config.
+ */
+function foldLayers({ defaults = [], layers, name = null }) {
+  const files = layers.map(({ layer }) => layer);
+  if (!name) return deepMerge(...defaults, ...files);
+
+  return deepMerge(...defaults, ...files.flatMap((layer) => [stripTargets(layer), targetLayerOf(layer, name)]));
+}
+
+/**
+ * The brand level's own `brand.url`: the strongest one stated at the company
+ * or the brand level, the base a target derives its own url from.
+ * @param {Array<{ level: string, layer: object|null }>} layers - configLayers()'s layers.
+ * @returns {string|null}
+ */
+function brandLevelUrl(layers) {
+  const stated = layers
+    .filter(({ level, layer }) => (level === 'company' || level === 'brand') && layer && isPlainObject(layer.brand) && layer.brand.url)
+    .map(({ layer }) => layer.brand.url);
+
+  return stated.length ? stated[stated.length - 1] : null;
+}
+
+/**
  * Load + resolve a project's omega.json5. Schema findings come back as `errors`, never thrown.
  * @param {string} projectDir - The project root (target root in a brand monorepo).
  * @param {string} [target] - The framework TYPE this project runs; omitted = a whole merge.
@@ -477,9 +539,7 @@ function loadConfig(projectDir, target, options) {
   options = options || {};
   const { env = process.env } = options;
 
-  if (target && !TARGETS.includes(target)) {
-    throw new Error(`Unknown target "${target}" — must be one of [${TARGETS.join(', ')}]`);
-  }
+  if (target) assertTargetType(target);
 
   // From a TARGET_SUBDIR (functions/, dist/) the local layer is its own config/omega.json5
   // (the STAGED compose, the deployed runtime's view). Before any stage exists, fall back
@@ -499,44 +559,16 @@ function loadConfig(projectDir, target, options) {
     throw new Error(`No ${FILE_NAME} found under ${projectDir} (looked in ${CONFIG_LOCATIONS.join(', ')}) — probe with hasOmegaConfig() first; legacy configs must be migrated (see docs/shared/config.md)`);
   }
 
-  const local = localPath ? readConfigFile(localPath) : {};
-  const brand = brandPath ? readConfigFile(brandPath) : null;
-
-  // The company layer comes from the brand's typed `company: { id }` through the
-  // ONE resolver, which also answers for a runner that received a
-  // generated layer instead of a machine to resolve on.
-  const company = resolveCompany(companyHostRoot(projectDir), brand || local, { env });
-  const companyPath = company.configFile;
-
   // Each layer's environment overlay: the environment the CALLER named, else this
   // machine's ambient answer, which is what a dev boot and a deployed runtime both want.
   // lazy require: env.js depends on this module (findBrandRoot)
   const { envEnvironment } = require('./env.js');
   const environment = resolveOverlayEnvironment(options.environment, envEnvironment({ env }));
-  const { companyOverlay, brandOverlay, localOverlay, brandSeo, localSeo } = resolveLayerFiles({
-    companyPath, company: company.config, brandPath, brand, localPath, local, environment,
-  });
+  const { layers, files } = configLayers({ localPath, brandPath, hostRoot: companyHostRoot(projectDir), environment, env });
 
-  const ownTargets = ownTargetNames(brand, brandOverlay, local, localOverlay);
-  const inherited = stripCompanyPlumbing(company.config, ownTargets);
-
-  // ─── Resolve ─────────────────────────────────────────────────────────────
-  // The chain, weakest first: every layer's base file, the brand root's seo
-  // sidecar in its slot, then its overlay, which beats both and loses to the
-  // layer above. Each entry contributes shared, then targets[name], below.
-  const layers = [
-    inherited,
-    stripCompanyPlumbing(companyOverlay, ownTargets),
-    brand,
-    brandSeo,
-    brandOverlay,
-    local,
-    localSeo,
-    localOverlay,
-  ];
-
-  const hasTargets = layers.some((layer) => !!(layer && layer.targets));
-  const targets = deepMerge(...layers.map((layer) => (layer ? layer.targets : null)));
+  const fileLayers = layers.map(({ layer }) => layer);
+  const hasTargets = fileLayers.some((layer) => !!(layer && layer.targets));
+  const targets = deepMerge(...fileLayers.map((layer) => (layer ? layer.targets : null)));
 
   // WHICH target this is comes from its dir name: targets/community is
   // the `community` entry. Only brand-monorepo targets resolve through the
@@ -551,13 +583,7 @@ function loadConfig(projectDir, target, options) {
     throw new Error(`targets.${name} is type ${declared.type}; this project runs the ${target} framework`);
   }
 
-  const config = target
-    ? deepMerge(
-        schemaDefaults(target),
-        options.defaults,
-        ...layers.flatMap((layer) => [stripTargets(layer), targetLayerOf(layer, name)]),
-      )
-    : deepMerge(schemaDefaults(), options.defaults, ...layers);
+  const config = foldLayers({ defaults: [schemaDefaults(target), options.defaults], layers, name });
 
   // Keep the merged targets map on the resolved config (presence = enabled)
   if (target && hasTargets) {
@@ -571,20 +597,8 @@ function loadConfig(projectDir, target, options) {
   // a base to stack the name on (shop.shop.acme.test, https://admin.localhost:4000).
   // The rules: docs/shared/config.md § Targets.
   if (target && name !== target && !config.url) {
-    // A layer's environment overlay IS that layer's statement of brand.url,
-    // so a development brand.url is a brand-layer value like any
-    // other: the targets under it keep deriving their own names off it.
     // A filled Pages address IS the brand layer's url: no layer stated one.
-    const brandLayerUrl = (filledBrandUrl ? config.brand.url : null)
-      || (brandOverlay && brandOverlay.brand && brandOverlay.brand.url)
-      || (brand && brand.brand && brand.brand.url)
-      || (companyOverlay && companyOverlay.brand && companyOverlay.brand.url)
-      || (inherited && inherited.brand && inherited.brand.url)
-      // A standalone project has no brand layer above it, so its OWN shared
-      // brand.url IS the brand's: only a target entry below it overrides.
-      || (!brandPath && localOverlay && localOverlay.brand ? localOverlay.brand.url : null)
-      || (!brandPath && local.brand ? local.brand.url : null)
-      || null;
+    const brandLayerUrl = (filledBrandUrl ? config.brand.url : null) || brandLevelUrl(layers);
     const resolvedUrl = (config.brand && config.brand.url) || null;
 
     const resolvedTargetUrl = resolvedUrl && resolvedUrl !== brandLayerUrl
@@ -620,7 +634,7 @@ function loadConfig(projectDir, target, options) {
     }, { env });
   }
 
-  return { config, errors, warnings, enabled, name, files: { local: localPath, brand: brandPath, company: companyPath } };
+  return { config, errors, warnings, enabled, name, files };
 }
 
 /**
@@ -639,9 +653,7 @@ function composeTargetConfig(projectDir, target, options) {
   options = options || {};
   const { env = process.env } = options;
 
-  if (!TARGETS.includes(target)) {
-    throw new Error(`Unknown target "${target}" — must be one of [${TARGETS.join(', ')}]`);
-  }
+  assertTargetType(target);
 
   // No fallback: an unnamed environment composes NO overlay (see above).
   const environment = resolveOverlayEnvironment(options.environment, null);
@@ -661,39 +673,20 @@ function composeTargetConfig(projectDir, target, options) {
     throw new Error(`No ${FILE_NAME} found under ${projectDir} (looked in ${CONFIG_LOCATIONS.join(', ')})`);
   }
 
-  const local = localPath ? readConfigFile(localPath) : {};
-  const brand = brandPath ? readConfigFile(brandPath) : null;
-
-  const company = resolveCompany(companyHostRoot(targetRoot), brand || local, { env });
-  const companyPath = company.configFile;
-
-  // Each layer's overlay for THIS environment and the brand root's seo sidecar,
-  // read and gated by the same one helper loadConfig uses.
-  const { companyOverlay, brandOverlay, localOverlay, brandSeo, localSeo } = resolveLayerFiles({
-    companyPath, company: company.config, brandPath, brand, localPath, local, environment,
-  });
-
-  const ownTargets = ownTargetNames(brand, brandOverlay, local, localOverlay);
-  const inherited = stripCompanyPlumbing(company.config, ownTargets);
-  const inheritedOverlay = stripCompanyPlumbing(companyOverlay, ownTargets);
-
-  // The chain, weakest first: every layer's base file, the brand root's seo
-  // sidecar in its slot, then its environment overlay, exactly the order
-  // loadConfig folds them in.
-  const layers = [inherited, inheritedOverlay, brand, brandSeo, brandOverlay, local, localSeo, localOverlay];
+  // The same chain loadConfig folds, with no framework level: framework
+  // defaults evolve with the shipped package, so none is baked in.
+  const { layers, files } = configLayers({ localPath, brandPath, hostRoot: companyHostRoot(targetRoot), environment, env });
 
   // Same collapse as loadConfig: the target dir NAMES the entry that is this
   // compose's target layer (outside a brand, the file's single target of this
   // framework's type).
-
-  const mergedTargets = deepMerge(...layers.map((layer) => (layer ? layer.targets : null)));
+  const fileLayers = layers.map(({ layer }) => layer);
+  const mergedTargets = deepMerge(...fileLayers.map((layer) => (layer ? layer.targets : null)));
   const name = targetNameFromDir(targetRoot) || standaloneTargetName(mergedTargets, target);
 
-  const config = deepMerge(
-    ...layers.flatMap((layer) => [stripTargets(layer), targetLayerOf(layer, name)]),
-  );
+  const config = foldLayers({ layers, name });
 
-  const hasTargets = layers.some((layer) => !!(layer && layer.targets));
+  const hasTargets = fileLayers.some((layer) => !!(layer && layer.targets));
   if (hasTargets) {
     config.targets = Object.fromEntries(Object.keys(mergedTargets).map((entryName) => {
       const entry = mergedTargets[entryName];
@@ -708,7 +701,7 @@ function composeTargetConfig(projectDir, target, options) {
   // be frozen in here.
   config.company = companyFacts(companyHostRoot(targetRoot), config, { env });
 
-  return { config, files: { local: localPath, brand: brandPath, company: companyPath } };
+  return { config, files };
 }
 
 module.exports = { loadConfig, composeTargetConfig, assertNoTypedCompany, hasOmegaConfig, resolveConfigPath, overlayPath, seoSidecarPath, getEnabledTargets, findBrandRoot, findBrandConfigPath, resolveBrandRoot, FILE_NAME, CONFIG_LOCATIONS, TARGET_SUBDIRS };

@@ -69,8 +69,11 @@ describe('restart-manager protocol SSOT (build)', () => {
     assert.strictEqual(protocol.validateRuntime({ ...base, port: 70000 }).valid, false);
     assert.strictEqual(protocol.validateRuntime({ ...base, port: '80' }).valid, false);
     assert.strictEqual(protocol.validateRuntime({ ...base, pid: undefined }).valid, false);
-    assert.strictEqual(protocol.validateRuntime(null).valid, false);
-    assert.strictEqual(protocol.validateRuntime([]).valid, false);
+    for (const notObject of [null, []]) {
+      assert.deepStrictEqual(protocol.validateRuntime(notObject), {
+        valid: false, errors: [{ field: '', message: 'runtime must be an object' }],
+      });
+    }
 
     // Errors carry field names so callers can log precisely.
     const bad = protocol.validateRuntime({ ...base, port: 0, pid: -1 });
@@ -114,11 +117,21 @@ describe('restart-manager protocol SSOT (build)', () => {
     }
   }));
 
+  test('validateRegisterPayload: a null or array payload is not an object', step(() => {
+    for (const notObject of [null, []]) {
+      assert.deepStrictEqual(protocol.validateRegisterPayload(notObject), {
+        valid: false, errors: [{ field: '', message: 'payload must be an object' }],
+      });
+    }
+  }));
+
   test('validateDeregisterPayload: id + pid required', step(() => {
     assert.strictEqual(protocol.validateDeregisterPayload({ id: 'app', pid: 12 }).valid, true);
     assert.strictEqual(protocol.validateDeregisterPayload({ id: '', pid: 12 }).valid, false);
     assert.strictEqual(protocol.validateDeregisterPayload({ id: 'app' }).valid, false);
-    assert.strictEqual(protocol.validateDeregisterPayload(null).valid, false);
+    assert.deepStrictEqual(protocol.validateDeregisterPayload(null), {
+      valid: false, errors: [{ field: '', message: 'payload must be an object' }],
+    });
   }));
 
   test('buildRegisterPayload stamps protocolVersion and round-trips validation', step(() => {

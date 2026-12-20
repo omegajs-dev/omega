@@ -28,6 +28,7 @@ interop.
 | `adapters/google.js` · `meta.js` · `tiktok.js` | One file per provider: where attribution attaches |
 | `transports/browser.js` | Executes a descriptor against the page globals, guarded ([#306](https://github.com/omegajs-dev/omega/issues/306)) |
 | `consent.js` | The consent seam — `createConsentGate(providerFn)`, categories, `GRANT_ALL` |
+| `attribution.js` | The campaign URL parameters: `UTM_KEYS`, `CLICK_ID_KEYS`, `CAMPAIGN_PARAMS` (GA4's name to its utm key) and `campaignParams(tags)` |
 | `core.js` | GA4 Measurement Protocol semantics (device_id/client_id/user_id derivation, payload shape) |
 | `logger.js` | This package's `[@omega.js/analytics:<module>]` tag ([logging.md](logging.md)) |
 
@@ -382,6 +383,10 @@ Attribution is captured once and CARRIED; no event assembles its own.
 - **The shape**: `attribution: { first, last, affiliate }` in client storage — first-touch
   written on the first visit ever seen and never overwritten, last-touch replaced only by a
   TAGGED visit, both timestamped (any lookback window is computed at read time).
+- **The captured parameters**: `@omega.js/analytics/attribution` is their one list.
+  - A touch stores the `UTM_KEYS` it landed with under `tags` and the `CLICK_ID_KEYS` under `clickIds`; `campaignParams(tags)` gives GA4's campaign fields (`source`, `medium`, ...), derived from the utm list.
+  - Every reader takes them from there: the landing capture, the web host, the backend's match data, the GA4 adapter, the admin calendar's utm fields, and `FormManager`, which never fills a field from a click id.
+  - A page reaches it through `@omega.js/client/modules/attribution.js`.
 - **Where it attaches**: the user doc at signup, `payments-intents` at creation, and
   `payments-orders` via the intent fold. The tracking-consent snapshot rides the same
   payloads under `trackingConsent`.

@@ -389,6 +389,19 @@ describe('verts', () => {
     assert.strictEqual(frame.className, 'omega-vert-promo');
   });
 
+  test('Verts Module > house unit: no fill > no-fill then promo bubble from the host as omega-vert:<name> DOM events, for a page that set no callback', async () => {
+    const { call } = await vertPage({ config: NO_SOURCE });
+    const events = await call(({ omega, page }) => {
+      const seen = [];
+      for (const name of ['no-fill', 'promo']) {
+        document.addEventListener(`omega-vert:${name}`, (event) => seen.push([event.type, event.target === page.host(), event.detail]));
+      }
+      omega.verts.renderHouse(page.host(), {});
+      return seen;
+    });
+    assert.deepStrictEqual(events, [['omega-vert:no-fill', true, {}], ['omega-vert:promo', true, {}]]);
+  });
+
   test('Verts Module > element binding (data-omega-vert) > parseElementOptions reads the data-omega-vert vocabulary, a bare element a display unit', async () => {
     const { call } = await vertPage({
       html: '<div id="host"></div><div id="full" data-omega-vert="house" data-omega-vert-size="banner" data-omega-vert-id="promo1" data-omega-vert-tags=" dev, news ,"></div>',

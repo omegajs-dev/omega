@@ -42,7 +42,7 @@ JSON5: comments, trailing commas, unquoted keys, single quotes all allowed.
   monitoring:     { enabled, providers: { sentry: { org, dsn, environment, sampleRate, tracesSampleRate, replaysSessionSampleRate, replaysOnErrorSampleRate, scrubEmail, attachScreenshot, bundlePatterns: [] } } },   // #425: the monitor is a KEY under `providers`. dsn presence IS the runtime enable signal; environment unset = the host's gate names it; scrubEmail defaults true (email OFF), attachScreenshot is desktop-only, bundlePatterns + the two replay rates browser-only (replay defaults to 0 — opt-in, #485). docs/shared/monitoring.md
   connections:    { <provider>: { enabled, max, scope: [], name, logo, description } },   // #771/#788: per-provider USER-CONNECTION settings, keyed by provider name; public values only (the credentials are the CONNECTIONS_<PROVIDER>_CLIENT_ID/_SECRET env pair). The provider set is OPEN — a brand ships its own as `targets/backend/src/connections/<name>.js` — so the section stays free-form. See below
   theme:          { id, appearance },            // project-owned; seeded at onboarding
-  translation:    { enabled, default, languages: [], providers: { claude: {} } | { chatgpt: {} }, model, include: [] }, // presence picks the engine; absent = claude. `include` is the web route list (#858): globs with `!` negation, read in .gitignore order, default ['**', '!blog/**'], a brand list REPLACES it, and a page overrides it for itself with `translation.include: true`/`false` in frontmatter. docs/shared/translation.md
+  translation:    { enabled, default, languages: [], providers: { claude: {} } | { chatgpt: {} }, model, include: [] }, // presence picks the engine; absent = claude. `include` is the web route answer (#858): `true` (every route), `false` (none) or globs with `!` negation, read in .gitignore order, default ['**', '!blog/**'], a brand value REPLACES it, and a page overrides it for itself with `translation.include` in frontmatter: the same key, the same shape, one level down. docs/shared/translation.md
   socials:        { twitter: 'somiibo', spotify: { handle, redirect } },   // platform → handle. The handle derives the profile URL every surface reads (JSON-LD sameAs, the footer row, omega_social) and @omega.js/web emits a shortlink redirect page at /<platform> per entry (#429); the object form adds a redirect target that WINS for the shortlink when it is not the profile URL. Blank handle = no entry, no page. Not a disperse-owned SHARED_SECTION — brand-level content, read by the web target
 
   // MANAGER-read brand-level sections (#277). Schema-known at the TOP level: the
@@ -92,6 +92,10 @@ JSON5: comments, trailing commas, unquoted keys, single quotes all allowed.
 schema defaults ← framework defaults ← company ← company.<environment> ← brand shared ← brand targets[name] ← brand root config/seo.json5 ← brand.<environment> ← local shared ← local targets[name] ← root config/seo.json5 (no brand layer) ← local.<environment>
 ```
 
+- The chain is the ONE cascade's level order ([the ruling](rulings.md)): framework (the two defaults), company, brand, target, each level's environment overlay beating its own base.
+- A target's own file is the target level under a brand; a brand root's own load or a standalone project's file IS the brand level, so its `brand.url` beats the company's.
+- `loadConfig` and `composeTargetConfig` build the layers through one function and fold them through one more, so a deployed upload composes the same levels in the same order.
+
 The brand root's `config/seo.json5` is the brand's `seo` section: the loader reads it with the same merge and the same two checks as the brand root's `omega.json5`, right after it. From a target it is the brand layer's; at the brand root, or in a standalone project, it is the local layer's. A target's own `config/seo.json5` is not a layer and is never read.
 
 - **The bottom layer is the SCHEMA's own defaults** ([#478](https://github.com/omegajs-dev/omega/issues/478)) —
@@ -118,8 +122,10 @@ The brand root's `config/seo.json5` is the brand's `seo` section: the loader rea
   names one for the `.env` overlay beside it. So a production build never carries a
   development override, even though the machine that runs it answers `development` in a
   terminal: the web build and both web deploy lanes name it, the desktop and extension
-  bakes name it under their own `OMEGA_BUILD_MODE` word, and the backend deploy stage names
-  it for both halves of the upload at once. The ambient answer (`envEnvironment()`) is what
+  bakes name it under their own `OMEGA_BUILD_MODE` word, their other shipping verbs (`deploy`,
+  `release`, `validate-certs`) by the verb itself, and the backend deploy stage names
+  it for both halves of the upload at once. The `.env` a verb loads follows
+  [the same word](#the-environment-srcenvironmentjs-817). The ambient answer (`envEnvironment()`) is what
   a DEV boot and a deployed runtime take, which is the whole point of it; an environment
   outside the three names throws. A compose asks outright: told nothing,
   `composeTargetConfig` freezes the authored base layers and no overlay at all.
@@ -144,8 +150,7 @@ The brand root's `config/seo.json5` is the brand's `seo` section: the loader rea
   `config.platforms`; frameworks never read through `config.targets.<name>.…`.
 - **Any shared key inside a target entry overrides it for that surface** — a desktop-only
   Sentry DSN is just `targets.desktop.monitoring.providers.sentry.dsn`; disabling any integration per-surface is
-  uniformly `<key>: { enabled: false }`. One agnostic deep merge everywhere (objects merge,
-  arrays/scalars replace, `null` replaces, `undefined` is skipped).
+  uniformly `<key>: { enabled: false }`. One merge rule everywhere ([Merge rules](#merge-rules)).
 - **A global value and its specific override share ONE name**: the standing rule is recorded in
   [docs/shared/rulings.md](rulings.md) (Ian 2026-09-09).
 - **@omega.js/web adds one MORE layer, per page** ([#607](https://github.com/omegajs-dev/omega/issues/607)):
@@ -164,6 +169,27 @@ The brand root's `config/seo.json5` is the brand's `seo` section: the loader rea
   'desktop')` throws `targets.backend is type backend; this project runs the desktop framework`
   rather than silently merging somebody else's layer.
 - No target argument → whole-file merge (the shape omega-manager's disperse works with).
+
+### Merge rules
+
+- Every object omega builds from levels (a framework default, then each more specific level) is merged by ONE rule with ONE home, `@omega.js/config/merge` ([#1405](https://github.com/omegajs-dev/omega/issues/1405)). The more specific level wins.
+- Plain objects merge key by key. Every other value (an array, a scalar, `null`) REPLACES: a later `payment.products` array wins whole, and a `null` clears the value below it.
+- An `undefined` value is skipped, so the level below shows through.
+- A writer whose format has no null (a plist, a browser manifest) leaves a null key out (`withoutNulls`): a null in a merged result means "no value" at every level, as an empty `.env` value does.
+- `deepMerge(...layers)` folds whole layers (a falsy layer is skipped) and returns a copy sharing nothing with its inputs: the config chain.
+- `mergeValue(base, over)` merges two VALUES and never clones, so an untouched branch is shared: the per-page lanes, where a copy of the whole config on every render would cost a walk.
+- The sites that merge through it:
+  - the config chain above, and over it a web page's `config:` block, layout chain, sidecar and own frontmatter (`resolved`), and a section's `defaults ← data ← args`;
+  - the browser client: its own defaults under the baked config, whose `client` section lies over the same keys ([docs/client/index.md](../client/index.md));
+  - the extension manifest: the framework defaults under the brand's `src/manifest.json`, so `side_panel: null` ships no side panel ([docs/extension/index.md](../extension/index.md));
+  - the desktop mac entitlements: the framework defaults under `platforms.mac.entitlements` ([docs/desktop/signing.md](../desktop/signing.md));
+  - the MCP router registry: a bundled server's config under the user's overlay ([docs/mcp-router/index.md](../mcp-router/index.md));
+  - the scaffold seed of a target's `config/omega.json5`: the framework's seed under the target's own file, so every value and key the target wrote stays ([docs/devkit/index.md](../devkit/index.md)).
+- Four merges keep a rule of their own, because each is a JOIN, not a shadow:
+  - `mergeSchemas` (backend email generators): a newsletter template's required fields ADD to the base schema's, and both apply.
+  - `mergeSafelist` (web assets): a brand's PurgeCSS patterns add to the framework's, which protect the classes the framework's own runtime adds.
+  - `resolveOptions` (devkit defaults engine): one owner's file-rule table, the last matching pattern winning; there are no levels.
+  - The line-file Default and Custom sections (devkit `merge-line-files.js`): the framework owns and rewrites its own block.
 
 ## Targets: every key is a NAME (#886)
 
@@ -203,7 +229,9 @@ targets: {
   `--cached-only`: web, extension). Every reader derives from the rows: the schema's `TARGETS`
   (and so `TARGET_TYPES`), the manager's framework lookups, the pipeline's deploy and publish
   gate, the verify sweep, the publishing service's ship set (the rows that publish), the update
-  service's cached-only builds, and both default lists. The pipeline keeps the command for each
+  service's cached-only builds, both default lists, and `assertTargetType(target)` (re-exported
+  by `schema.js`), the one refusal of a type word no row has, `Unknown target "<x>": must be one
+  of [<ids>]`, which `loadConfig`, `composeTargetConfig` and `validateConfig` all throw. The pipeline keeps the command for each
   deploy mode; the rows say only which mode. `custom` is no row: it carries no rules. The
   dispatcher cannot depend on this package, so `@omega.js/devkit`'s `src/verbs.js` keeps a
   stdlib twin of the `id`, `framework` and `walkRank` facts, `TARGET_TYPE_TWIN` (its
@@ -370,13 +398,11 @@ targets: {
   is spelled only in its `gulp/tasks/build-config.js`; GitHub's runner labels only in the
   generated workflow. `APPLE_*` and `SNAPCRAFT_*` env names stay as they are: they name
   vendors, not platforms.
-- **Retired, with a migration**: `platforms.win` and `platforms.linux.snap` are undeclared, so
-  a brand still carrying either fails the strict load, and `omega migrate` names the replacement.
-  `npx omega manage --migration=platform-names --execute` performs the rewrite at the brand
-  root (every omega.json5 it owns, brand file and target files alike) and renames
-  `config/icons/macos/` to `config/icons/mac/` with it. Run it BEFORE `omega migrate --execute`,
-  which DELETES a retired key rather than moving it. `snap.enabled: false` becomes
-  `formats.snap: false`, because presence is the switch now.
+- **Retired, with a migration**: `platforms.win` and `platforms.linux.snap` are undeclared, so a brand still carrying either fails the strict load, naming `npx omega migrate`.
+  - `npx omega migrate --execute` at the brand root moves both with their settings, in every omega file its config pass judges ([#1376](https://github.com/omegajs-dev/omega/issues/1376)); a different value already at the new key refuses the move.
+  - `platforms.win` moves to `platforms.windows` unchanged.
+  - `platforms.linux.snap` moves to `platforms.linux.formats.snap`: `false` or `enabled: false` becomes `false`, `true` becomes `{}`, and any other object keeps its settings without `enabled`, because presence is the switch now.
+  - Its desktop leg moves each desktop target's `config/icons/macos/` to `config/icons/mac/`.
 
 ## Custom targets (#603)
 
@@ -398,11 +424,10 @@ targets: {
   The manager runs each through `npm run <verb>` when the script is present and skips it
   loudly when it is absent — nothing is inferred or defaulted.
 - **No framework service reconciles it.** The only manage op that sees a custom target is the
-  workspace service (structure, agent docs, settings). Nothing is composed into a `.env` of its
-  own; it INHERITS the brand keys — the manager loads the env chain into `process.env` before it
-  spawns anything, so a custom target started by `omega dev`/`omega deploy` has them. A standalone
-  run inside the target dir does not (there is no `@omega.js/config` in there to walk the cascade).
-  Full contract: [docs/manager/index.md](../manager/index.md) § Custom targets.
+  workspace service (structure, agent docs, settings).
+- **It starts with the brand's keys.** It holds no `@omega.js/config` to walk the cascade, so the brand root folds it for each script it starts (`omega dev`, `deploy`, `build`, `test`, `clean`): every company and brand key, under its own name, unfiltered ([§ The .env cascade](#the-env-cascade-secrets--d15)).
+  - Nothing is written to a `.env` of its own, so a script run by hand inside the target dir has the shell's keys alone.
+- Full contract: [docs/manager/index.md](../manager/index.md) § Custom targets.
 
 ## Backend project type (#584)
 
@@ -469,15 +494,12 @@ company: { id: 'self' },                 // the company brand itself, kept visib
 - **`company.name` / `.url` / `.images` / `.credit` / `.cloud` are RESOLVED, never typed.**
   - One authored in a company file, in the brand file a target's load reads, or in a brand root's own file read as the local layer fails the load naming the key, so the brand root (with a target named or none) and `targets/<name>` refuse alike.
   - The local layer is a brand root's own file when its folder holds a `targets/` tree. A target's staged compose output and a deployed upload carry the facts on purpose and hold no `targets/` tree, so they stay exempt.
-- **The company's shared files live in `company/` inside the company brand's own repo**
-  (`company/config/omega.json5`, `company/.env`, `company/.omega/certificates/apple/`), and
-  inheritance is ONE rule: a brand-level file the child lacks resolves from there at the same
-  relative path (`resolveCompany(brandRoot).file(relPath)`). A new kind of inherited file
-  costs zero code. The manage walk's preflight SENDS an operator there
-  ([#910](https://github.com/omegajs-dev/omega/issues/910)): once a company resolves,
-  every fix line it prints for a missing key names that `company/.env` by path, with the
-  brand `.env` as the override, so a credential every sibling brand needs is pasted once.
-- **The doctrine line: a brand with a company reuses the company tree first, always.**
+- **The company's shared files live in `company/` inside the company brand's own repo** (`company/config/omega.json5`, `company/.env`, `company/.omega/certificates/apple/`).
+  - The company is one level of the ONE cascade ([the ruling](rulings.md)): a file the brand holds at the same relative path wins, and one it lacks resolves from there through `levelFile(relPath, { brandRoot, env })`. Nothing is copied down a level; [company.md](../manager/company.md) lists every reader.
+  - The manage walk's preflight SENDS an operator there ([#910](https://github.com/omegajs-dev/omega/issues/910)): once a company resolves, every fix line it prints for a missing key names that `company/.env` by path, with the brand `.env` as the override, so a credential every sibling brand needs is pasted once.
+- **The company file is read like any layer.**
+  - The loader drops only its `targets` entries the brand never declares; every other key reaches the merged config, so one the schema does not declare fails the load naming `npx omega migrate`.
+  - A leftover `brands` (the discovery roots of an earlier company design) is such a key, and `omega migrate` in the company brand deletes it ([#1375](https://github.com/omegajs-dev/omega/issues/1375)).
 - **WHERE that repo is on this machine is a cache, never configuration**: `~/.omega/brands.json`
   (`OMEGA_HOME` moves it), keyed by `brand.id`, which every `loadConfig()` refreshes for its
   own brand, and nobody maintains it. A company that has never been loaded here prints ONE line
@@ -522,11 +544,10 @@ reads it:
 Six public identifiers moved out of `.env` with #893. There is no dual-read, so
 a stale line is a value nothing consults. The `.env` layer itself stays OPEN
 (an `.env` may carry keys outside omega, [#859](https://github.com/omegajs-dev/omega/issues/859)),
-so running code never names one: the brand-root `omega migrate` does. Its report
-lists every retired key the brand root's `.env` and each `.env.<environment>`
-overlay carry, by NAME only (a value never reaches a report), and `--execute`
-renames an env-side rename in place with the value's bytes untouched. A value
-that moved into config, and a key retired outright, stay by-hand steps.
+so running code never names one: the brand-root `omega migrate` does:
+
+- Its report names every retired key by NAME only (a value never reaches a report): in the brand root's `.env` and each `.env.<environment>` overlay, then the company tree's (`company/.env` and its overlays, when the brand root holds one), then each target's.
+- `--execute` renames an env-side rename in place with the value's bytes untouched. A value that moved into config, and a key retired outright, stay by-hand steps.
 
 | Retired `.env` key | Its config home |
 |---|---|
@@ -545,42 +566,88 @@ store API credential stay in `.env`.
 The same table carries the keys that stayed secrets and only changed NAME
 ([#845](https://github.com/omegajs-dev/omega/issues/845)): the env schema does
 not know the old name, so the value reaches nothing. The fix is renaming the
-line, not deleting it, which is what `omega migrate --execute` does (it refuses
-when the new name is already in the file). Rows are exact names, one per provider.
+line, not deleting it, which is what `omega migrate --execute` does:
+
+- It refuses when the new name is already in the file.
+- It refuses when two old names in one file rename to the same new name: both lines, each naming the other, so dotenv's last line never picks the value.
 
 | Renamed `.env` key | Its new `.env` name |
 |---|---|
-| `OAUTH2_GOOGLE_CLIENT_ID` | `CONNECTIONS_GOOGLE_CLIENT_ID` |
-| `OAUTH2_GOOGLE_CLIENT_SECRET` | `CONNECTIONS_GOOGLE_CLIENT_SECRET` |
+| `OMEGA_OPENAI_API_KEY`, `BACKEND_MANAGER_OPENAI_API_KEY` | `OPENAI_API_KEY` ([#639](https://github.com/omegajs-dev/omega/issues/639)) |
+| `OMEGA_ANTHROPIC_API_KEY`, `BACKEND_MANAGER_ANTHROPIC_API_KEY` | `ANTHROPIC_API_KEY` |
+| `BACKEND_MANAGER_KEY` | `OMEGA_ADMIN_KEY` |
+| `BACKEND_MANAGER_WEBHOOK_KEY` | `OMEGA_WEBHOOK_KEY` |
+| `OAUTH2_<PROVIDER>_CLIENT_ID`, `OAUTH2_<PROVIDER>_CLIENT_SECRET` | `CONNECTIONS_<PROVIDER>_CLIENT_ID`, `CONNECTIONS_<PROVIDER>_CLIENT_SECRET` |
+
+- The connections pair is one FAMILY row (`RETIRED_ENV_FAMILIES`): a pattern over the whole key, in the shape the env schema declares the new family with, so every provider is covered, a brand's own included. `OAUTH2_REDIRECT_URI` and `MY_OAUTH2_GOOGLE_CLIENT_ID` match nothing.
+- Names left out of the table on purpose, so nobody adds them back:
+
+| `.env` key | Why migrate never names it |
+|---|---|
+| `WIN_CSC_LINK` | electron-builder reads its own variable of the same name, so a rename would break a working signer. The by-hand step in [breaking-changes.md](breaking-changes.md) is the only path |
 
 And it carries the keys retired OUTRIGHT
 ([#819](https://github.com/omegajs-dev/omega/issues/819), Ian 2026-09-13): no config
 path and no new env name, because a MECHANISM took the key's place rather than another
 value. Such a row declares `replacement: null` and its report line reads as a deletion
-with nowhere to move the value to. The test-lane pair is the whole set today: web, desktop and
+with nowhere to move the value to. The test-lane pair is one such set: web, desktop and
 extension each test their own sign-in against a persona the backend emulator seeds
 ([#904](https://github.com/omegajs-dev/omega/issues/904)), so no suite holds a
-credential of its own and the `testing` schema group is gone with them.
+credential of its own and the `testing` schema group is gone with them. The signing box's logon pair is another, and the backend's old test-runner and https-port pair the last.
 
 | Retired `.env` key | What replaced it |
 |---|---|
 | `OMEGA_TEST_FIREBASE_ADMIN_KEY` | Nothing to move: delete the line. The seeded persona (#904) replaces the minted custom token |
 | `OMEGA_TEST_USER_UID` | Nothing to move: delete the line. The emulator's roster names the persona (#904) |
+| `WIN_RUNNER_LOGON_ACCOUNT`, `WIN_RUNNER_LOGON_PASSWORD` | Nothing to move: delete the lines. The signing runner starts in the logged-in user's own session, so no second account is named ([#337](https://github.com/omegajs-dev/omega/issues/337)) |
+| `BEM_TEST_RUNNER`, `BEM_HTTPS_PORT` | Nothing to move: delete the lines. The test runner sets `OMEGA_ENVIRONMENT=testing` and `omega serve` sets `OMEGA_HTTPS_PORT`, each in the child it starts; a `.env` line would tell every process it sits behind the https proxy ([#1394](https://github.com/omegajs-dev/omega/issues/1394)) |
 
 ## The .env cascade (secrets) — D15
 
-Secrets mirror the config hierarchy (`src/env.js`), weakest → strongest:
+Secrets mirror the config hierarchy (`src/env.js`), weakest → strongest, in the level
+order `src/levels.js` holds for every cascade:
 
 ```
-company .env ← brand .env ← local .env ← shell env
+company .env ← brand .env ← target .env ← shell env
 ```
 
-Every layer is TWO files: its `.env`, and the `.env.<environment>` overlay that wins
-over it.
+Every level is TWO files: its `.env`, and the `.env.<environment>` overlay that wins
+over it. The `.env` cascade has no framework level: no env-schema entry carries a
+`default`, and nothing reads one.
 
 ```
 .env  ←  .env.development | .env.testing | .env.production
 ```
+
+- **ONE fold builds every `.env` result** ([#1402](https://github.com/omegajs-dev/omega/issues/1402)):
+  `foldEnv({ startDir, target, environment, env, shell })` reads the files
+  `envLevelFiles(startDir, { environment, env })` lists, weakest first, and lays each over
+  the last. Its two callers state only their inputs:
+  - `loadEnv` fills a running process: the env object's shell-owned keys are the `shell`,
+    the strongest level. A key already in the object stays, whether the shell brought it or
+    an earlier load into the same object placed it.
+  - `composeTargetEnv` builds what a target ships or publishes: files only, no shell, so a
+    build produces the same artifact under any terminal.
+  - Each file is judged at its own level. With a `target`, a shared level (company,
+    brand) keeps only the declared keys delivered to that target, and the `deliverAs`
+    renames apply to that file alone. So the more specific file wins whichever name it
+    states a key under: a brand `GOOGLE_ANALYTICS_SECRET_WEB` beats a company
+    `GOOGLE_ANALYTICS_SECRET`, a target overlay beats its own base, and the shell beats
+    every file. The target's own level and the shell are never filtered: placement there IS
+    the targeting.
+  - So with no shell, a target's process holds exactly what its artifact is composed from.
+    Two things still differ by design: the shell, which only a process puts on top, and the
+    overlay, which a process reads for [its verb's environment](#the-environment-srcenvironmentjs-817)
+    while a publish pins `production`.
+  - The backend's process loads name no target, so nothing is filtered or renamed there:
+    - The runtime, the emulator, the test lane and `omega mcp` load `dist/`: their target level is the
+      composed `dist/.env`, so the brand and company files above it only add keys the
+      artifact leaves out.
+    - `omega deploy` (`packages/backend/src/cli/commands/deploy.js`) and the `auth:*` and `firestore:*` verbs (`packages/backend/src/cli/commands/firebase-init.js`) load the target root, with no composed file under them. They name none because the target filter would drop a brand's developer-tooling keys, such as `CLAUDE_CODE_OAUTH_TOKEN`.
+  - A script the brand root starts in a target gets its keys from this fold too. The manager's `targetEnv` (`packages/manager/src/lib/target-env.js`) answers the env it starts with, always from the shell as it was before the manager loaded the brand's files for its own work:
+    - A script that is exactly `omega <verb>` starts from that shell alone: the framework's CLI folds its target's cascade on boot.
+    - Any other script cannot fold, so the manager folds for it, with the overlay the framework's CLI reads for the same verb ([§ The environment](#the-environment-srcenvironmentjs-817)).
+    - There, a custom target gets every key, unfiltered. A framework target on the brand's own script (a custom-mode backend's `start` and `deploy`) gets its own target's keys, renamed, as its artifact does.
 
 - **Same walk as the config cascade**: `{brand}/targets/{target}` layers the brand root's `.env`
   under the target's; a brand naming a company (`company: { id }`) layers that company's
@@ -602,8 +669,8 @@ over it.
   composes everywhere (base `.env` and `.env.production` alike) and rides the same pipeline
   to GitHub Actions as every declared one. Want it on one target only? Put it in that
   target's own `.env`, the per-key override that was always unfiltered.
-- **Precedence via dotenv's no-override semantics**: files load strongest-first and never
-  overwrite keys already set, so the shell always wins and local beats brand beats company.
+- **Precedence is the fold's order**: each file overwrites the weaker ones, so the shell
+  always wins and target beats brand beats company.
 - **A RELOAD honors edits, because ownership is remembered**
   ([#724](https://github.com/omegajs-dev/omega/issues/724)). After a boot load every key
   is "already set", so presence can no longer tell a shell value from a file value — which
@@ -613,9 +680,11 @@ over it.
   - `reloadEnv(startDir, options?)` drops the file-owned keys, then loads again: a NEW key and an EDITED value both land, a key dropped from the file is dropped from the object, and a shell-set value is never touched.
   - The dev lanes' `.env` watchers ([#681](https://github.com/omegajs-dev/omega/issues/681)) are its one caller.
 - **Empty file values never claim a key (cp95a, friction #20)**: `KEY=` / `KEY=""` in any
-  `.env` FILE means "documented here, value supplied by another layer" — a scaffolded local
-  file full of placeholders can't shadow the brand root's real values. Only the shell can
-  deliberately set a key to empty. The brand root's `.env` stub ships `# KEY=""` commented
+  `.env` FILE means "documented here, value supplied by another level", so a hand-written
+  `KEY=""` line in a target `.env` can't shadow the brand root's real value. Only the shell
+  can deliberately set a key to empty. `envFileValues(content)` (`src/env.js`) is the one
+  home of the values a `.env` file holds, this rule included: the fold, the manager's `.env`
+  converge guard and `scripts/copy-legacy-env.js` read through it. The brand root's `.env` stub ships `# KEY=""` commented
   placeholders in its `Default Values` section, rendered from the env schema (the merge
   protocol keeps set values on their line, converges empties to the placeholder, and keeps
   the `Custom Values` section verbatim); no framework scaffolds a target `.env` at all.
@@ -636,16 +705,16 @@ over it.
   never a regex of its own.
 - **Defined at the source, resolved at runtime/build**: a brand-wide `GH_TOKEN` lives once
   in the brand `.env`; every framework CLI/build resolves the chain at boot
-  (`loadEnv(process.cwd())` in the web/desktop/extension CLIs + gulp pipelines,
+  (`loadEnv(process.cwd(), { target, environment })` in the web/desktop/extension CLIs, the same load in the gulp pipelines,
   `loadEnv(functionsDir)` in the @omega.js/backend CLI and runtime). Nothing is copied
   between `.env` files just to be visible.
-  - **The backend's `omega deploy` is the one exception**: it loads from the target root, never `dist/`, once, before either lane, with the `production` overlay.
+  - **The backend's `omega deploy` is an exception**, like its `auth:*` and `firestore:*` verbs: it loads from the target root, never `dist/`, once, before either lane, with the `production` overlay.
   - The staged `dist/.env` leaves `OMEGA_LICENSE_KEY` out and may be a development build's, and a backend used alone has no brand root above `dist/` to fill the gap.
   - So the license check reads the target's own `.env` over the brand's, and `--direct` and the workflow dispatch run on the same values.
 - **The brand root's `.env` is the ONE file humans and the manager edit**
   ([#678](https://github.com/omegajs-dev/omega/issues/678)). A target's own `.env` is
   optional and overrides PER KEY, by hand; no machine ever writes one.
-- **Backend's local layer is the target-root `.env`** (`targets/backend/.env`) — the layer a
+- **Backend's target layer is the target-root `.env`** (`targets/backend/.env`): the layer a
   human uses to override one key for that surface. What physically ships is the STAGED
   `dist/.env`: it rides the Firebase deploy artifact (the cloud can't walk up), so every verb
   that produces one (`omega build`, `dev`, `test`, `deploy`) composes it from the file layers,
@@ -660,8 +729,9 @@ over it.
   behind them, so the onboard stub writes them for a fresh brand and the workspace
   service's `env-keys` step mints any the cascade doesn't serve on every manage
   ([#569](https://github.com/omegajs-dev/omega/issues/569)). The env schema below is
-  the one list feeding both, a company-served value is never shadowed by a brand-level
-  one, and nothing prints a minted value.
+  the one list feeding both, and nothing prints a minted value. A key some level already
+  serves, the company's included, is never minted; a brand that sets its own value still
+  shadows the company's, like every key.
 - Missing files and unreadable/stale markers skip silently — `loadEnv` never throws for
   an absent layer.
 
@@ -738,6 +808,7 @@ own list derives from it, so a new key is **one entry**, never four edits.
   its own code reads (`GOOGLE_ANALYTICS_SECRET`). One entry, both names.
   - The GA4 secrets carry one brand-level name per target because a brand holds one secret per stream, while a target only ever has one stream.
   - `applyDeliverAs` (`src/env.js`) is the one place the rename happens, on every verb: composed into `dist/.env` for the backend, loaded into `process.env` at CLI boot for every other target.
+  - The fold applies it to one file at a time, so a renamed key is judged at its own level like every other key: the more specific file wins whichever of the two names it uses. Inside one file holding both, the runtime name is that file's answer, and the source name never reaches the result.
   - An entry with no `deliverAs` is delivered under its own name.
 - **`delivery:` says HOW a value reaches each target**
   ([#627](https://github.com/omegajs-dev/omega/issues/627)): `'env'` (read from the
@@ -921,7 +992,7 @@ Who derives from it:
 |---|---|
 | `@omega.js/manager` workspace `env-keys` + the onboard `.env` stub | `generatedEnvKeys()` — name → the function that mints a value |
 | `@omega.js/manager` `lib/env-order.js` (the brand and company `.env` marker template) | `envFileGroups()` + `envKeysByGroup()`: the groups of the `Default Values` section, their comments, their keys |
-| `@omega.js/config` `composeTargetEnv()` (the delivery composition every verb runs) | `ENV_SCHEMA` + `envFileGroups()`: a DECLARED brand key rides down when its entry claims it (by `name` or by `match`), its `targets` include the target, and its group renders into a file; a key no entry knows at all is the consumer's own and rides down to every target ([#835](https://github.com/omegajs-dev/omega/issues/835)); `deliverAs` is applied on arrival, and each layer's `.env.<environment>` overlay composes above its own base (#586) |
+| `@omega.js/config` `foldEnv()` (the one fold: `composeTargetEnv()` for the artifact every verb composes, `loadEnv()` with a target for the running process) | `ENV_SCHEMA` + `envFileGroups()`: a DECLARED key at a shared level rides down when its entry claims it (by `name` or by `match`), its `targets` include the target, and its group renders into a file; a key no entry knows at all is the consumer's own and rides down to every target ([#835](https://github.com/omegajs-dev/omega/issues/835)); `deliverAs` is applied per file, and each level's `.env.<environment>` overlay folds above its own base (#586) |
 | `@omega.js/config` `envKeysForTarget(target)` (the rendering lane's list) | `ENV_SCHEMA` + `envFileGroups()` — the NAMED keys a target reads, which placeholders a brand `.env` carries |
 | `@omega.js/backend` `libraries/env.js` (the one reader) | `envSchemaEntry()` for every read, `baseMissingKeys(…, { verb: 'start' })` for the boot guard, and `getEnvironment()` re-exported under its own name ([docs/backend/index.md](../backend/index.md)) |
 | `@omega.js/manager` `lib/scaffold.js` (the onboard stub) + `lib/gitignore.js` (the brand `.gitignore` template and its heal) | `ENV_ENVIRONMENTS`: one empty `.env.<environment>` per name, and the `.env.*` ignore |
@@ -961,6 +1032,7 @@ with what:
 |---|---|
 | `@omega.js/backend`'s boot (`initialize()`, right after the `.env` cascade loads) | `envEnvironment()`, the AMBIENT answer (below) |
 | `@omega.js/desktop` / `@omega.js/extension` `src/build.js`, at load | `buildLaneEnvironment(isBuildMode())`: `production` under `OMEGA_BUILD_MODE` (which WINS over an inherited value, so a production build spawned from a test run still bakes production), else an already-named value, else `development`. That rule is ONE exported helper beside `setEnvironment`, not a copy of the expression per framework, and those two build lanes are its only callers |
+| the `@omega.js/desktop` / `@omega.js/extension` CLI, before `src/build.js` loads | the typed verb's word (below), when it has one |
 | `@omega.js/desktop`'s main process, at `initialize()` | the `environment` its baked config carries, for a packaged app that has no parent lane |
 | `@omega.js/web`'s verbs | `production` for `omega build`, `development` for `omega dev`, `testing` for `omega test` |
 | the desktop test runners, the extension `test` verb | `testing` |
@@ -971,6 +1043,23 @@ second reader of it: it is the sniff a lane runs ONCE to decide what to set, and
 the default for the two overlay selections (`.env.<environment>` and
 `config/omega.<environment>.json5`). An already-set `OMEGA_ENVIRONMENT` wins
 inside it too, so the producer and the reader can never disagree in one process.
+
+**A verb names the overlay it reads, never the terminal it is typed in**
+([#1402](https://github.com/omegajs-dev/omega/issues/1402)). A CLI loads its `.env` before any
+lane above has run, so the word comes from the verb: `verbEnvironment(verb, { env }?)`, beside the
+verb table in devkit's `src/verbs.js`.
+
+| Verb | Overlay |
+|---|---|
+| `dev`, `serve` | `.env.development` |
+| `test` | `.env.testing` |
+| `build`, `audit` (it builds first), `deploy`, `package`, `publish`, `release`, `finalize-release`, `validate-certs` (it checks what a release signs with), `sign-windows` (the config overlay alone: it reads no brand `.env`) | `.env.production` |
+| any other | the ambient answer's |
+
+- An `OMEGA_ENVIRONMENT` already set wins over the verb, so a test lane that starts a build keeps `.env.testing`.
+- The desktop and extension CLIs also write the verb's word to `OMEGA_ENVIRONMENT` before any command loads, so `src/build.js` composes the same environment's config overlay: `omega deploy` typed on a laptop never reads `omega.development.json5`. Everywhere else it picks the `.env` overlay alone, and the lanes above write the variable.
+- Its readers: the web, desktop and extension CLIs, the backend's `omega build` (for both halves of what it stages), and the manager's `targetEnv` for a script that does not run omega.
+- The backend's other verbs pin their own word: `development` for the emulator, `serve` and `mcp`, `testing` for `omega test`, `production` for `omega deploy`.
 
 ## Owner hooks (`config/hooks/`) — cp91
 
@@ -988,8 +1077,8 @@ step loads `config/hooks/account/password.js`; a future onboarding hook would li
   to keep a hook out of git anyway, add your own `config/hooks/` ignore line.
 - **Resolution order**: the brand root's own `config/hooks/<point>.js`, else the company
   tree's `company/config/hooks/<point>.js` (via `company: { id }`, #677): a company-wide
-  hook covers every brand, a single brand can still override it. It is the ONE inheritance
-  rule applied to one more relative path, and costs the hook loader no code of its own.
+  hook covers every brand, a single brand can still override it. It is one `levelFile`
+  call ([the ruling](rulings.md)), and costs the hook loader no code of its own.
 - **Contract**: an ES module whose one default export is the hook function, `export default ({ … }) => …` (async fine), read by devkit's `defaultExport`, the check every file-based handler takes. Each call site documents its hook's signature/return.
   - Absent hook: `loadHook` returns null and the caller uses its default behavior.
   - A hook that EXISTS but is broken throws, so an owner who wrote a hook never gets silent fallback.
@@ -1276,7 +1365,7 @@ definition can be written:
 | Key | Type | What it does |
 |-----|------|--------------|
 | `features.<id>.name` | string, **required** | The label every surface prints: pricing rows, the comparison matrix, the account's usage cards |
-| `features.<id>.icon` | string | Font Awesome icon name ([icons.md](icons.md)) |
+| `features.<id>.icon` | string | Font Awesome class string (`fa-solid fa-robot`, [icons.md](icons.md)) |
 | `features.<id>.definition` | string | The dotted-underline tooltip. Authored ONCE — every card, row and bar renders this one |
 | `features.<id>.usage` | object | Its presence makes the feature **counted** (metered per user). Absent = a **perk**, never counted |
 | `features.<id>.usage.pace` | `'daily'` \| `false` | Day pacing is the DEFAULT. `false` opts out to a plain monthly counter |
@@ -1318,9 +1407,9 @@ used to buy.
 ### What this replaces
 
 `payment.products[].limits`, the per-product `features` ARRAY, and the product-wide
-`rateLimit` are **retired**. The ARRAY is a validation error naming its replacement;
+`rateLimit` are **retired**. The ARRAY fails validation like any features value that is not a map;
 `limits` and `rateLimit` sit inside the open `payment.products` subtree, so the loader does
-not judge them and the brand-root `omega migrate` is what names both.
+not judge them, and the brand-root `omega migrate` names all three: `--execute` moves `limits` and the ARRAY into the catalog and each product's map.
 The cross-product definition BACKFILL retires with them: nothing repeats, so nothing needs
 unifying. The mapping is in [breaking-changes.md](breaking-changes.md).
 
@@ -1933,7 +2022,7 @@ steps are the register's
 
 | Retired path | New home |
 |---|---|
-| `repo.providers.github.org` | **`repo.owner`** |
+| `repo.providers.github` (its `org`) | **`repo.owner`**: `omega migrate --execute` moves the `org` and removes the block whole, unless the block says `enabled: false` (then delete the whole `repo` block by hand to keep the repo service off) |
 | `repo.providers.github.repo` | nothing: the source repo IS `<brand.id>-omega`. A name that must differ is a brand id that must differ |
 | `repo.providers.github.private` | the brand root `package.json` `private` field (absent = private) |
 | `repo.providers.github.shared` | nothing: an org may host many brands, and no brand rewrites an org profile |
@@ -1968,14 +2057,26 @@ the key, its subtree, and the comment documenting it, with every other byte unto
 per key naming its replacement, a bare `omega migrate` for the plan, idempotent (a converged brand's rerun
 is byte-identical). It removes the dead key; moving the setting into the home named in the tables
 below is still by hand, EXCEPT where a row carries a converter
-([#858](https://github.com/omegajs-dev/omega/issues/858)): then the new value is written
-first, through the same comment-preserving editor, and the old key is deleted in the same
-run, so a brand never sits between the two shapes. A bare run prints both halves. The
-same pass then lists every key the strict schema still refuses and no row covers
-(config's `undeclaredAuthoredPaths()`: the whole file, then each framework target entry as
-its own load sees it), as a by-hand line:
-judged after converting under `--execute`, so it is what the brand still owes, and it
-exits 1 in both modes while any remains.
+([#858](https://github.com/omegajs-dev/omega/issues/858)):
+
+- **A converter writes first.** The new value is written through the same comment-preserving editor, and the old key is deleted in the same run, so a brand never sits between the two shapes. A bare run prints both halves.
+- **What converts.** Every row whose value lands unchanged at a declared key shares one converter (`unchanged`), so the value moves to the key its line names:
+  - the nine devlog settings into `devlog.providers.ghostii`, the eight Sentry settings into `monitoring.providers.sentry`;
+  - `marketing.campaigns.listId` and `marketing.newsletter.publicationId` into their provider blocks, `targets.web.currency` to `payment.currency`;
+  - an `org` written directly under `repo`, a seo item's `org`, `payment.products[].prices.amount`, `platforms.win` and `payment.processors`.
+  - `seo.index` moves as it is to the `meta.index` of every web target it applied to, written in the file it sits in:
+    - inside an entry (a framework entry in any file, or the root of a target's own file), that entry's `meta.index` when the entry is a web target;
+    - at the root of any other file, `targets.<name>.meta.index` for every name the file's types give `web` (an overlay's or a company file's brand types, else the file's own typed entries), one write each;
+    - refused in the `config/seo.json5` sidecar (it holds the `seo` section only) and wherever no web target reads it, so no write declares a target.
+  - The old repo block converts whole (§ The one repo block), and so do a product's `limits` and old features list ([§ The features catalog](#the-features-catalog-features-and-a-products-values--647)).
+- **A converter may write several keys.** A row's `convert(value, at)` answers its list of writes, `[{ path, value, from? }]`; `at` is the parsed file, the finding's path and its destination, and the file's kind: `target`, `name`, `types` and `section`.
+  - `from` names the old keys a write replaces, and a write with none is an addition (`added features.credits = {…}`).
+  - A row may carry `when(value)`, firing only when it answers true: the products' features row fires on a list, never on a map.
+- **One key, one value.** Two findings writing the same value to one key write it once; two writing different values are both refused, each line naming the other, and both stay. A write never lands over a different value already authored, except at a path another finding of the same file retires.
+- **A refused row keeps its inside.** Every key inside a refused finding stays as written, so a rerun finds it unchanged.
+- **Emptied blocks go.** An object the run's moves and removals leave empty that the strict schema does not declare is removed too, up the tree, one `removed <path>: left empty by the lines above` line each; an emptied object the schema declares (`targets.desktop.releases: {}`) stays, and an empty one the run did not empty stays a by-hand line.
+- **What stays by hand.** A removal row whose value does not move unchanged (a provider string, a block whose inner shape changed, prose replacements) still only removes.
+- **What the brand still owes.** The same pass then lists every key the strict schema still refuses and no row covers (config's `undeclaredAuthoredPaths()`: the whole file, then each framework target entry as its own load sees it), as a by-hand line, judged after converting, so it is what the brand still owes, and it exits 1 in both modes while any remains.
 
 `subdomains` is the newest name ([#588](https://github.com/omegajs-dev/omega/issues/588),
 Ian 2026-09-01). The key was READ by exactly one thing, the cloud hosting op, which ensured an
@@ -2016,6 +2117,7 @@ real path, index and all
   - A converting row writes its new key inside the same entry, and refuses when that entry already authors a different value there.
   - An exact `targets.<type>` row wins over the shared row the same key matches, so one key is one finding, and its replacement prints as written, from the root on purpose (`targets.web.currency` is told `payment.currency`).
   - A custom target entry, or one with no framework `type`, is never read this way: the same entries the strict-schema pass skips.
+  - A target's own file and its overlays are that target's entry, its root keys and its own `targets.<name>` entry alike: at the root an exact `targets.<type>` row matches first, then the shared row, each replacement as written, since the root is the entry's level (`currency` moves to the root `payment.currency`).
 
 | Retired path | New home |
 |---|---|
@@ -2040,7 +2142,7 @@ ratified exception. Full rationale + the by-hand step per row:
 
 | Retired path | New home |
 |---|---|
-| `payment.providers` | **`payment.providers`** — contents identical. The SINGULAR `provider` (Firestore document fields, the intent schema, the payments route params, the email merge field, `libraries/payment/providers/`) is a live data contract and is unchanged |
+| `payment.processors` | **`payment.providers`**: contents identical, so `omega migrate --execute` moves the block as it is. The SINGULAR `provider` (Firestore document fields, the intent schema, the payments route params, the email merge field, `libraries/payment/providers/`) is a live data contract and is unchanged |
 | `certificates.apple` | **`certificates.providers.apple`** — no bare vendor keys; Windows signing sits beside it later |
 | `domain.provider` | **`domain.providers.<registrar>`** — `{ namecheap: {} }` / `{ squarespace: {} }` |
 | `domain.email.provider` | **`domain.email.providers.<provider>`** — `domain.email.forwarding` stays role-level (provider-agnostic) |
@@ -2075,7 +2177,7 @@ authored path AND at the `targets.web` overlay — never by key NAME, because
 | Retired path | New home |
 |---|---|
 | `meta.title`, `meta.description` (and the same two under `targets.web.meta`) | **`brand.name` / `brand.description`** for the site-wide default, and that page's own `meta:` frontmatter for anything per-page ([docs/web/frontmatter.md](../web/frontmatter.md)) |
-| `seo.index` | **`targets.web.meta.index`** ([#564](https://github.com/omegajs-dev/omega/issues/564), Ian's same-name ruling 2026-09-09): the site-wide default and the page override are ONE name at both levels, so `meta.index` is what a page writes and `targets.web.meta.index` is what the site writes. `targets.web.meta` itself is LIVE for that key; only `title` and `description` are retired under it |
+| `seo.index` | **`targets.web.meta.index`** ([#564](https://github.com/omegajs-dev/omega/issues/564), Ian's same-name ruling 2026-09-09): the site-wide default and the page override are ONE name at both levels, so `meta.index` is what a page writes and `targets.web.meta.index` is what the site writes. `targets.web.meta` itself is LIVE for that key; only `title` and `description` are retired under it. `omega migrate --execute` moves the value as it is to the `meta.index` of every web target it applied to, in the file it sits in, and refuses it in the seo sidecar and wherever no web target reads it |
 
 `translation.exclude` is the same ruling's second fold ([#858](https://github.com/omegajs-dev/omega/issues/858),
 Ian 2026-09-13). The key named what NOT to translate and defaulted to nothing, so a brand
@@ -2154,6 +2256,7 @@ config carries those three keys legitimately, so the validator treats the loader
 | `brand.images.companyWordmark` | **`company.images.wordmark`**, resolved from the parent's own `brand.images.wordmark` |
 | `company.url` (typed) | **`company.url`** (resolved): type `company: { id }` and the loader fills it; an authored one fails the load |
 | `parent` (every value) | The key is RETIRED outright ([#677](https://github.com/omegajs-dev/omega/issues/677)): the topology is **`company: { id: 'self' }`** / **`company: { id: '<parent brand.id>' }`**, and the opt-out `parent: false` is **`company: { webhooks: false }`**. A config still carrying `parent` fails the strict load, and `omega migrate` names `company.webhooks` |
+| `brands` (a company file's discovery roots) | Nothing: the machine registry `~/.omega/brands.json` says where each brand sits, and a brand finds its company through `company: { id }`. A company file still carrying it fails the load, and `omega migrate` in the company brand deletes it ([#1375](https://github.com/omegajs-dev/omega/issues/1375)) |
 
 Two top-level sections nothing reads any more are rows too
 ([#859](https://github.com/omegajs-dev/omega/issues/859)), found on a live brand that
@@ -2207,7 +2310,7 @@ the backend target's local file carries only `targets.backend`.
 | `firebaseConfig` | **`cloud: { provider: 'firebase', config: {…} }`** (D12) |
 | `sentry` | **`monitoring: { providers: { sentry: { dsn } } }`** ([#425](https://github.com/omegajs-dev/omega/issues/425)) |
 | custom keys (`liveReloadPort`, …) | REFUSED: the schema is strict ([#859](https://github.com/omegajs-dev/omega/issues/859)), so a key no rule declares fails the load |
-| `analytics.providers.google.secret` | **`.env` → `GOOGLE_ANALYTICS_SECRET`** (secrets never in omega.json5; loader hard-fails) |
+| `analytics.providers.google.secret` | **the brand `.env` → `GOOGLE_ANALYTICS_SECRET_EXTENSION`**, delivered to the extension as `GOOGLE_ANALYTICS_SECRET` (secrets never in omega.json5; loader hard-fails) |
 | *(no extension-specific keys yet)* | `targets.extension: {}` — presence = enabled; extension-specific settings land here |
 
 Notes: `build.getConfig()` (`require('@omega.js/extension/build')`) returns the RESOLVED config (missing file → `{}`; schema
@@ -2230,8 +2333,8 @@ brand config itself: the brand-root config pass is the one place that does
 | `brand`, `theme` | top level, verbatim |
 | `oauth2` | **`connections`** — same block, new name ([#788](https://github.com/omegajs-dev/omega/issues/788)) |
 | `analytics.{google,meta,tiktok}` (flat scalars) | `analytics.providers.<p>.id` — the unified spelling; the web chrome emits the client's flat shape from it |
-| `web_manager.firebase.app.config` | **`cloud: { provider: 'firebase', config: {…} }`** (top level); the engine composes `cloud.config` back into `client.firebase.app.config` at build |
-| `web_manager.payment` | **`payment`** (top level); composed back into `client.payment` (pricing layouts + the client read it there); credential keys set to `false` (legacy "disabled") are dropped |
+| `web_manager.firebase.app.config` | **`cloud: { provider: 'firebase', config: {…} }`** (top level), where the client and the service worker read it |
+| `web_manager.payment` | **`payment`** (top level), where the pricing pages and the client read it; credential keys set to `false` (legacy "disabled") are dropped |
 | `web_manager` (rest: auth, exitPopup, …) | **`targets.web.client`** — the client-runtime settings blob, whole, under its new name (#1: `web_manager` → `client`, since it configures `@omega.js/client`; WebManager is not an OMEGA concept). No dual-read: the old key name is not honored anywhere |
 | `web_manager.sentry` (`{ enabled, config: {…} }`) | **`monitoring: { enabled, providers: { sentry: {…} } }`** (top level) — the SDK knobs inside `config` ARE the provider block ([#485](https://github.com/omegajs-dev/omega/issues/485)). Leaving them in the client blob meant the converted brand had no `monitoring` key at all, so the manager's monitoring service skipped every run and no Sentry project was ever reconciled |
 | `web_manager.cookieConsent` (incl. `palette`, `theme`, `type`, `content.dismiss`) | **`targets.web.client.consent`** — the block that became a real gate (#383). `palette`/`theme` are gone (the panel paints from the `--omega-*` tokens); `type` is gone (the visitor's region picks opt-in vs opt-out); `content.dismiss` is now `content.accept`, beside `content.customize`, `content.panelIntro`, `content.acceptAll` and `content.acceptNone` (#391 retired `content.save` with the Save button) |
@@ -2268,7 +2371,7 @@ its Phase-3 cutover (enumerating `SHARED_SECTIONS`, per-surface values into
 - **It is handed on** to everything the call runs: under `loadConfig(dir, target, { env })`, the company lookup, the parent's own load and the registry line all use that one object.
 - **Who takes it**:
   - loading: `loadConfig`, `composeTargetConfig`, `resolveHook`, `loadHook`;
-  - the `.env` cascade: `resolveEnvChain`, `loadEnvChain`, `loadEnvRoots`, `loadEnv`, `reloadEnv`, `composeTargetEnv`;
+  - the `.env` cascade: `resolveEnvChain`, `envLevelFiles`, `loadEnv`, `reloadEnv`, `composeTargetEnv` (inside `src/env.js`, `foldEnv` takes `env` only for the machine home and the default environment; the values a process holds come in as its `shell`);
   - the environment: `envEnvironment`, `getEnvironment`, `isDevelopment`, `isProduction`, `isTesting`, `setEnvironment`, `buildLaneEnvironment`;
   - the company: `resolveCompany`, `recordBrand`, `readRegistry`, `registryFile`;
   - ports: `envPort`, `envPorts`, and the five functions of `@omega.js/client/modules/dev-ports.js`.
@@ -2290,12 +2393,16 @@ const {
   findBrandRoot,       // (projectDir) → brand root | null — CLASSIFIES one target dir (THE hierarchy rule)
   findBrandConfigPath, // (projectDir) → the BRAND layer's omega.json5 | null — the file a target with no local-layer file rides
   resolveBrandRoot,    // (startDir) → brand root | null — SEARCHES upward from anywhere (standalone → itself), bounded at the nearest .git
-  loadEnv,             // (startDir, { target, environment, env }?) → { chain, loaded } — resolve + load the .env cascade
-  reloadEnv,           // (startDir, options?) → same — drops the FILE-owned keys, then loads again, so an EDITED value lands and the shell still wins (#724)
+  loadEnv,             // (startDir, { target, environment, env }?) → { chain, loaded }: the fold into an env object, its shell on top; a target filters the shared levels to its keys
+  reloadEnv,           // (startDir, options?) → same: drops the FILE-owned keys, then loads again, so an EDITED value lands and the shell still wins (#724)
   resolveEnvChain,     // (startDir, { env }?) → { local, brand, company } .env paths (no loading)
-  loadEnvChain,        // (paths, { env }?) → loaded[] — dotenv strongest-first, nulls/missing skip
-  resolveCompany,      // (brandRoot, brandConfig?, { env }?) → { id, name, url, images, credit, cloud: { config }, webhooks, root, dir, file(relPath), config }: the ONE company resolver (#677); a parent on this machine is read through loadConfig
+  envLevelFiles,       // (startDir, { environment, env }?) → [{ level, file }], weakest first: the one list of the chain's .env files (no environment = base files only)
+  envFileValues,       // (content) → { KEY: value }: the values one .env file holds, an empty value dropped
+  LEVELS,              // ['framework', 'company', 'brand', 'target']: the ONE cascade's levels, weakest first
+  levelFile,           // (relPath | relPath[], { brandRoot, frameworkRoot?, env }) → { path, level } | null: the strongest level holding a FILE at the path, never a folder (docs/shared/rulings.md); an empty path, an absolute one and one that climbs out throw
+  resolveCompany,      // (brandRoot, brandConfig?, { env }?) → { id, name, url, images, credit, cloud: { config }, webhooks, root, dir, file(relPath), config }: the ONE company resolver (#677); file() is the company level's own file at a path, or null; a parent on this machine is read through loadConfig
   companySection,      // (company) → { id, name, url, images, credit, cloud: { config }, webhooks }: the RESOLVED `company` section a config carries, picked from a resolveCompany() answer
+  companyDir,          // (root) → the abs company/ folder under root when it is a directory | null: the ONE way to find a company tree (resolveCompany and the migrate config pass both find it through here)
   recordBrand,         // ({ id, root, name, url }, { env }?) → wrote?: the machine registry line every loadConfig refreshes, unless it is passed `record: false` (`omega status`, a parent company's read, the backend's own templates)
   readRegistry,        // ({ env }?) → { <brand.id>: { root, name, url, updatedAt } }: ~/.omega/brands.json (OMEGA_HOME moves it)
   COMPANY_RESOLVED_FILE, // 'config/company-resolved.json5': the generated layer a deploy hands a runner
@@ -2330,7 +2437,9 @@ const {
   planMerge,           // (incoming, present) → { added: [{ path, value }], kept: [{ path, value, incoming }] }: filling `present` from `incoming`, never overwriting (missingDefaults' planner; the web migrate leg's root merge)
   setAtPath,           // (object, dotted, value) → sets the value at a dot-path, creating the objects on the way
   defaultComments,     // (target?) → { 'dot.path': description } — the guiding comments a materialized block carries
-  deepMerge,           // agnostic layer merge
+  deepMerge,           // (...layers) → the one merge rule over whole layers, a fresh copy (Merge rules, above)
+  // `@omega.js/config/merge` alone: isPlainObject(value) → whether it is an object and no array or null: the merge's own test of what merges recursively, and the ONE plain-object test for every package, Node and browser alike (the file requires nothing, so devkit and account load it without config's index)
+  // also there: mergeValue(base, over) → the same rule on two values, sharing untouched branches; withoutNulls(value) → a copy with every null-valued key left out, for a writer whose format has no null
   // The targets map (targets.js: every key is a NAME, #886)
   targetEntries,       // (config) → [{ name, type, …entry }] in config order; throws on a missing/unknown type
   targetsOfType,       // (config, 'web') → the same entries, that type only

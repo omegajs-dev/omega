@@ -3,6 +3,7 @@
  * Admin-only. Saves to the verts collection (the serve route's inventory).
  */
 import { isHttpUrl, resetInventoryCache } from './utils.js';
+import { stamp } from '../../libraries/stamp.js';
 
 export default async ({ ctx, omega, user, data, analytics }) => {
 
@@ -19,6 +20,7 @@ export default async ({ ctx, omega, user, data, analytics }) => {
 
   const admin = omega.firebase.admin;
   const vertId = data.id;
+  const created = stamp();
 
   const doc = {
     id: vertId,
@@ -34,14 +36,8 @@ export default async ({ ctx, omega, user, data, analytics }) => {
     whitelist: data.whitelist,
     blacklist: data.blacklist,
     metadata: {
-      created: {
-        timestamp: ctx.meta.startTime.timestamp,
-        timestampUNIX: ctx.meta.startTime.timestampUNIX,
-      },
-      updated: {
-        timestamp: ctx.meta.startTime.timestamp,
-        timestampUNIX: ctx.meta.startTime.timestampUNIX,
-      },
+      created,
+      updated: created,
     },
   };
 

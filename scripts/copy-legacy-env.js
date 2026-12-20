@@ -14,8 +14,7 @@
 // Libraries
 const fs = require('node:fs');
 const path = require('node:path');
-const dotenv = require('dotenv');
-const { envLine, assertEnvReadsBack } = require('@omega.js/config');
+const { envLine, envFileValues, assertEnvReadsBack } = require('@omega.js/config');
 const { setEnvLines } = require('@omega.js/devkit/env-lines');
 
 // Defaults
@@ -91,12 +90,11 @@ function selectKeys(args) {
  * @returns {{ content: string, actions: Array<{ key: string, action: 'copied'|'replaced'|'kept'|'missing' }>, changed: boolean }}
  */
 function planCopy(sourceContent, destContent, keys, options = {}) {
-  const source = dotenv.parse(sourceContent);
-  const dest = dotenv.parse(destContent);
+  const source = envFileValues(sourceContent);
+  const dest = envFileValues(destContent);
   const actions = [];
   const copied = {};
 
-  // An empty value never claims a key, the rule composeTargetEnv applies
   for (const key of keys) {
     if (!source[key]) {
       actions.push({ key, action: 'missing' });

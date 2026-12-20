@@ -12,15 +12,11 @@
 const { parseArgs } = require('node:util');
 const { VERBS, findVerb } = require('./verbs.js');
 const { refusal } = require('./scaffold-guard.js');
+const { camelCase } = require('./camel-case.js');
 
 // The value-less flags of every verb that takes paths, declared for every CLI:
 // one read as taking a value would swallow the path after it.
 const PATH_SWITCHES = VERBS.flatMap((row) => (row.paths === null ? [] : row.paths.switches));
-
-/** `signed-dir` becomes `signedDir`, the spelling most commands read. */
-function camelCase(name) {
-  return name.replace(/-([a-z0-9])/g, (match, character) => character.toUpperCase());
-}
 
 /**
  * The options map for THIS line: the declarations plus every flag the value

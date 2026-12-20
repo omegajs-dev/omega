@@ -5,11 +5,11 @@
  *
  * Today it carries one: flat hook files into the nested layout of 2.0.0.
  * Report only by default (`due` names each move); `execute` moves them
- * (`changed`). A `file:` install is skipped: a linked consumer is already current.
+ * (`changed`); a nested file already there refuses its move (`errors`).
+ * A `file:` install is skipped: a linked consumer is already current.
  */
-const path = require('path');
-const jetpack = require('fs-jetpack');
 const version = require('wonderful-version');
+const { migrateMove } = require('@omega.js/devkit/migrate-move');
 const { readProject } = require('./dependencies.js');
 const { PACKAGE_JSON } = require('../../utils/package-root.js');
 
@@ -39,18 +39,8 @@ function migrateTarget(targetDir, options = {}) {
   }
 
   for (const migration of HOOK_MIGRATIONS) {
-    const oldPath = path.join(targetDir, 'hooks', migration.old);
-    const newPath = path.join(targetDir, 'hooks', migration.new);
-    if (!jetpack.exists(oldPath)) continue;
-
-    const move = `hooks/${migration.old} to hooks/${migration.new}${jetpack.exists(newPath) ? ', overwriting the file already there' : ''}`;
-    if (!execute) {
-      result.due.push(`move ${move}`);
-      continue;
-    }
-
-    jetpack.move(oldPath, newPath, { overwrite: true });
-    result.changed.push(`moved ${move}`);
+    const move = migrateMove({ root: targetDir, from: `hooks/${migration.old}`, to: `hooks/${migration.new}`, execute });
+    if (move) result[move.kind].push(move.line);
   }
 
   return result;

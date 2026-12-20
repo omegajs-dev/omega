@@ -9,6 +9,7 @@ const fs = require('fs');
 const { isDeepStrictEqual } = require('node:util');
 const jetpack = require('fs-jetpack');
 const { minimatch } = require('minimatch');
+const { deepMerge, isPlainObject } = require('@omega.js/config/merge');
 const { mergeLineBasedFiles, hasSectionMarkers, getCustomSection } = require('./merge-line-files');
 const { renderTokens } = require('./tokens');
 const { pruneEmptyDirs } = require('./ci-workflows');
@@ -193,11 +194,8 @@ function applyDefaults(config) {
       }
     }
 
-    // Preserve the consumer's file unless a rule says otherwise — except a
-    // prior-generation marker artifact, which the framework owns and heals to
-    // the current template even under `overwrite: false` (the standalone twin
-    // of the retire sweep below).
-    if (exists && !options.overwrite && !didMerge && !isLegacyMarkerArtifact(jetpack.read(destination), contents)) {
+    // Preserve the consumer's file unless a rule says otherwise
+    if (exists && !options.overwrite && !didMerge) {
       result.skipped.push(finalRelative);
       continue;
     }
@@ -221,24 +219,13 @@ function applyDefaults(config) {
 }
 
 // Judge whether an existing consumer file is framework-owned-only (safe to
-// retire). Marker files are judged by their Custom section — empty,
-// whitespace-only, or exactly the template's shipped boilerplate all count as
-// untouched. Marker-less files must match the rendered template outright.
+// retire): it equals the rendered template, or both are marked and its Custom
+// section is empty, whitespace-only, or exactly the template's own.
 function isFrameworkOwned(existing, rendered) {
-  if (hasSectionMarkers(existing)) {
-    if (isLegacyMarkerArtifact(existing, rendered)) return true;
-    const existingCustom = getCustomSection(existing).trim();
-    return existingCustom === '' || existingCustom === getCustomSection(rendered).trim();
-  }
-  return existing.trim() === rendered.trim();
-}
-
-// A generation change: the destination carries the OMEGA marker grammar (only
-// this framework's scaffold writes it) while the current template dropped it.
-// That file is a PRIOR GENERATION's copy: it can never match the current
-// render, and the framework, not the consumer, owns it.
-function isLegacyMarkerArtifact(existing, rendered) {
-  return hasSectionMarkers(existing) && !hasSectionMarkers(rendered);
+  if (existing.trim() === rendered.trim()) return true;
+  if (!hasSectionMarkers(existing) || !hasSectionMarkers(rendered)) return false;
+  const existingCustom = getCustomSection(existing).trim();
+  return existingCustom === '' || existingCustom === getCustomSection(rendered).trim();
 }
 
 // Depth-first file walk that never follows symlinks.
@@ -276,95 +263,44 @@ function resolveOptions(relativePath, fileMap) {
   return options;
 }
 
-// Framework defaults give shape and order; the consumer's values win, and its own
-// keys survive at every level, unless the value is the literal 'default', the
-// framework's unset marker. A JSON5 file has no framework block, so that sentinel is
-// the only signal telling a key the framework retired from one the consumer added.
-function mergeJson5Defaults(existingConfig, newConfig) {
-  const merged = { ...newConfig };
-
-  function mergeNested(target, source, newDefaults) {
-    for (const key in newDefaults) {
-      if (Object.prototype.hasOwnProperty.call(newDefaults, key)) {
-        const newValue = newDefaults[key];
-        const existingValue = source[key];
-
-        if (typeof newValue === 'object' && newValue !== null && !Array.isArray(newValue)) {
-          target[key] = target[key] || {};
-          mergeNested(target[key], existingValue || {}, newValue);
-        } else if (Object.prototype.hasOwnProperty.call(source, key) && existingValue !== 'default') {
-          target[key] = existingValue;
-        } else {
-          target[key] = newValue;
-        }
-      }
-    }
-
-    // Consumer-only keys survive at every level, except a leftover 'default'
-    // sentinel: that is the framework's unset marker for a key it dropped from
-    // its defaults, so it leaves with the key.
-    for (const key in source) {
-      if (!Object.prototype.hasOwnProperty.call(newDefaults, key) && source[key] !== 'default') {
-        target[key] = source[key];
-      }
-    }
-  }
-
-  mergeNested(merged, existingConfig, newConfig);
-
-  return merged;
-}
-
-// The merge WRITE: the consumer's JSON5 is hand-edited, so the merged object is never
-// re-stringified over it, which would strip every comment. Only the differences go
-// through @omega.js/config's comment-preserving editor; an unchanged merge returns the
-// source untouched, so the engine skips the write.
+// The merge WRITE: the framework's seed fills what the consumer's file leaves out, by the
+// one merge rule, so every consumer value and key stays. The consumer's JSON5 is
+// hand-edited, so the merged object is never re-stringified over it: only the
+// differences go through @omega.js/config's comment-preserving editor.
 function mergeJson5Text(existingText, defaultsText) {
   const JSON5 = require('json5');
-  const { applyConfigEdits, applyConfigRemovals } = require('@omega.js/config');
+  const { applyConfigEdits } = require('@omega.js/config');
 
   const existing = JSON5.parse(existingText);
-  const merged = mergeJson5Defaults(existing, JSON5.parse(defaultsText));
+  const merged = deepMerge(JSON5.parse(defaultsText), existing);
 
   const edits = {};
-  const removals = [];
-  diffConfigPaths(existing, merged, '', edits, removals);
+  diffConfigPaths(existing, merged, '', edits);
 
   // Nothing to change is not a write: the file goes back byte for byte, final
   // newline included or not, so a rerun never touches it.
-  if (removals.length === 0 && Object.keys(edits).length === 0) {
+  if (Object.keys(edits).length === 0) {
     return existingText;
   }
 
-  const written = applyConfigEdits(applyConfigRemovals(existingText, removals), edits);
-
-  return written.replace(/\n*$/, '\n');
+  return applyConfigEdits(existingText, edits).replace(/\n*$/, '\n');
 }
 
-// Diff the merged object against the one on disk into editor operations: dot-paths
-// to set and dot-paths to delete (a key the merge dropped). Two objects at the same
-// path recurse; anything else (a primitive, an array, a branch landing where the
-// file has no object) is one value the editor writes whole.
-function diffConfigPaths(existing, merged, prefix, edits, removals) {
-  const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-
+// Diff the merged object against the one on disk into dot-paths to set. Two objects at
+// the same path recurse; anything else (a primitive, an array, a branch landing where
+// the file has no object) is one value the editor writes whole.
+function diffConfigPaths(existing, merged, prefix, edits) {
   for (const key of Object.keys(merged)) {
     const keyPath = prefix ? `${prefix}.${key}` : key;
     const nextValue = merged[key];
     const priorValue = existing[key];
 
-    if (isObject(nextValue) && isObject(priorValue)) {
-      diffConfigPaths(priorValue, nextValue, keyPath, edits, removals);
+    if (isPlainObject(nextValue) && isPlainObject(priorValue)) {
+      diffConfigPaths(priorValue, nextValue, keyPath, edits);
     } else if (!isDeepStrictEqual(priorValue, nextValue)) {
       edits[keyPath] = nextValue;
     }
   }
-
-  for (const key of Object.keys(existing)) {
-    if (!Object.prototype.hasOwnProperty.call(merged, key)) {
-      removals.push(prefix ? `${prefix}.${key}` : key);
-    }
-  }
 }
 
-module.exports = { applyDefaults, mergeJson5Defaults };
+module.exports = { applyDefaults };

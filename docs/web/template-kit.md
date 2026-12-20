@@ -23,7 +23,7 @@ Two consumption paths (plan §4 A0):
 | `omega_json_escape` | pure | JSON-escape, no surrounding quotes |
 | `omega_random` | pure | `Math.floor(random * n)` |
 | `omega_hash` | pure | **byte-parity with Ruby verified**: full 128-bit MD5 as BigInt, mod max (`'hello'→994@1000`, `'somiibo'→305@360`, checked against ruby 4.0.0) |
-| `omega_title_case` | pure | Ruby per-word `capitalize` parity ("hello WORLD" → "Hello World") |
+| `omega_title_case` | pure | client's `titleCase` rule (`@omega.js/client/modules/text-case.js`), Ruby per-word `capitalize` parity ("hello WORLD" → "Hello World"); the input is stringified first, so a number renders as itself |
 | `omega_jsonify` | pure | compact JSON; `omega_jsonify: 2` pretty-prints at that indent; an absent value is `null` |
 | `omega_append_param` | pure | `?`/`&`-aware query param append |
 | `omega_cachebreak` | pure | appends `cb=<process-consistent ms timestamp>` |
@@ -43,7 +43,7 @@ Two consumption paths (plan §4 A0):
 | `omega_readtime` | inline | page content default; 269 wpm, min 1 |
 | `omega_fake_comments` | inline | words % 13 |
 | `omega_external` | inline | `site.url` |
-| `omega_social` | inline | `page.resolved.socials.*` + SOCIAL_URLS data |
+| `omega_social` | inline | `resolved.config.socials.*` from the scope + SOCIAL_URLS data |
 | `omega_language` | inline | LANGUAGES data (184 codes, machine-extracted from the Ruby) |
 | `omega_translation_url` | inline | `site.translation` {default, languages, exclude} |
 | `omega_logo` | inline | `options.logos.dir`; per-instance SVG id prefixing (url()/href/xlink:href refs rewritten) |

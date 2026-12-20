@@ -2,9 +2,9 @@
  * Test: every local lane NAMES the environment it stages for. dist/.env is
  * composed for ONE environment, and only the lane knows which: an
  * emulator/serve/mcp boot is `development`, `omega test`'s auto-start `testing`,
- * a deploy `production`. Left to the SHELL's incidental signal, a CI shell could
- * stage production credentials into a local run. Each lane is driven for real
- * up to its staging call and stopped there by a sentinel: nothing boots.
+ * a build or a deploy `production`. Left to the SHELL's incidental signal, a CI
+ * shell could stage production credentials into a local run. Each lane is driven
+ * for real up to its staging call and stopped there: nothing boots.
  *
  * Run (from packages/backend): npm test -- test/commands/lane-environments.test.js
  */
@@ -12,11 +12,13 @@ const fs = require('fs');
 const path = require('path');
 const jetpack = require('fs-jetpack');
 
+const BuildCommand = require('../../dist/cli/commands/build.js');
 const EmulatorCommand = require('../../dist/cli/commands/emulator.js');
 const ServeCommand = require('../../dist/cli/commands/serve.js');
 const McpCommand = require('../../dist/cli/commands/mcp.js');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/backend/test');
+const { signalEnv } = require('../lib/_signal-env.js');
 
 // Thrown from the LAST staging seam a lane calls: the boot stops there, so no
 // port is bound, no child spawns, and no server listens.
@@ -32,6 +34,27 @@ function makeProject() {
   jetpack.write(path.join(projectDir, 'firebase.json'), JSON.stringify({ emulators }, null, 2));
 
   return { projectDir, cleanup: () => jetpack.remove(projectDir) };
+}
+
+/**
+ * A custom-mode backend target whose brand root states one key per environment. The brand
+ * has no url, so a persona seeding ends once it has read its env and config.
+ */
+function makeBrandTarget() {
+  const root = fs.realpathSync(mkTmp('omega-lane-brand-'));
+  const projectDir = path.join(root, 'targets', 'backend');
+
+  jetpack.write(path.join(root, 'config', 'omega.json5'), JSON.stringify({
+    brand: { id: 'fixture', name: 'Fixture Brand' },
+    targets: { backend: { type: 'backend', projectType: 'custom' } },
+  }));
+  for (const environment of ['development', 'testing', 'production']) {
+    jetpack.write(path.join(root, `.env.${environment}`), `BRAND_PROBE="${environment}"\n`);
+  }
+  jetpack.write(path.join(projectDir, 'package.json'), JSON.stringify({ name: 'fixture-backend', version: '0.0.0' }));
+  jetpack.write(path.join(projectDir, 'src', 'index.js'), '// fixture backend entry\n');
+
+  return projectDir;
 }
 
 /** Run a lane until its sentinel; anything else propagates. */
@@ -133,5 +156,29 @@ describe('Every local lane stages for the environment it pins', () => {
       config.loadEnv = realLoadEnv;
       cleanup();
     }
+  });
+
+  test('the-emulator-s-seeding-reads-the-development-overlay-in-any-terminal', async () => {
+    const projectDir = makeBrandTarget();
+    const env = signalEnv({ TERM_PROGRAM: 'iTerm.app' });
+    const command = new EmulatorCommand({ firebaseProjectPath: projectDir, argv: {}, options: {}, env });
+    command.log = () => {};
+    command.logWarning = () => {};
+
+    await command.seedPersonas({});
+
+    assert.strictEqual(env.BRAND_PROBE, 'development');
+  });
+
+  test('omega-build-stages-the-production-overlay-in-any-terminal', async () => {
+    const projectDir = makeBrandTarget();
+    const command = new BuildCommand({ firebaseProjectPath: projectDir, argv: {}, options: {}, env: signalEnv({ TERM_PROGRAM: 'vscode' }) });
+    command.log = () => {};
+    command.attachVerbLog = () => '';
+    command.runEnsureTarget = async () => {};
+
+    await command.execute();
+
+    assert.match(jetpack.read(path.join(projectDir, 'dist', '.env')), /^BRAND_PROBE="production"$/m);
   });
 });

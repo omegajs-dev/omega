@@ -8,6 +8,8 @@ const { envReader, instanceEnv } = require('../../env.js');
 const instance = () => require('../../../index.js');
 const assertLicensedPayments = require('../license.js');
 const { SUBSCRIPTION_CADENCES, cadenceFor } = require('@omega.js/config');
+const { isPlainObject } = require('@omega.js/config/merge');
+const namingResource = require('../naming-resource.js');
 const { stamp } = require('../../stamp.js');
 
 
@@ -554,7 +556,7 @@ function encodeFormData(params, prefix) {
       continue;
     }
 
-    if (typeof value === 'object' && !Array.isArray(value)) {
+    if (isPlainObject(value)) {
       parts.push(encodeFormData(value, fullKey));
     } else if (Array.isArray(value)) {
       for (let i = 0; i < value.length; i++) {
@@ -667,11 +669,7 @@ function resolveFrequency(raw) {
     return null;
   }
 
-  try {
-    return cadenceFor(unit);
-  } catch (e) {
-    throw new Error(`Chargebee subscription "${raw.id}": ${e.message}`, { cause: e });
-  }
+  return namingResource({ provider: 'chargebee', resourceType: 'subscription', resourceId: raw.id }, () => cadenceFor(unit));
 }
 
 /**

@@ -1,5 +1,6 @@
 const isTrialing = require('../_is-trialing.js');
 const { instanceEnv } = require('../../../../libraries/env.js');
+const ChargebeeLib = require('../../../../libraries/payment/providers/chargebee.js');
 
 /**
  * Chargebee cancel provider
@@ -20,7 +21,6 @@ module.exports = {
    * @param {object} options.ctx - Assistant instance for logging
    */
   async cancelAtPeriodEnd({ resourceId, uid, subscription, ctx }) {
-    const ChargebeeLib = require('../../../../libraries/payment/providers/chargebee.js');
     const env = instanceEnv(ctx.omega);
 
     if (isTrialing(subscription)) {

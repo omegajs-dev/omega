@@ -12,6 +12,7 @@
 
 import { createLogger } from './logger.js';
 import { replaceChildren } from './dom.js';
+import { camelCase, upperFirst } from './text-case.js';
 import {
   renderVertDocument,
   applyVertUtm,
@@ -170,6 +171,29 @@ function trackClick(omega, detail, options, lane) {
     });
   } catch (e) {
     logger.error('vert_click analytics error:', e);
+  }
+}
+
+/**
+ * Tell a host about one vert event: its `on<Name>` callback, then a bubbling
+ * `omega-vert:<name>` DOM event, so `no-fill` reaches `onNoFill`.
+ * @param {Element} $el - the element the event bubbles from
+ * @param {object} options - the mount options holding the callbacks
+ * @param {string} name - the kebab event name
+ * @param {object} detail - the callback argument and the event's detail
+ */
+function emitVertEvent($el, options, name, detail) {
+  const callback = options[`on${upperFirst(camelCase(name))}`];
+  if (typeof callback === 'function') {
+    try {
+      callback(detail);
+    } catch (e) {
+      logger.error(`on${name} callback error:`, e);
+    }
+  }
+
+  if (typeof CustomEvent !== 'undefined' && typeof $el.dispatchEvent === 'function') {
+    $el.dispatchEvent(new CustomEvent(`omega-vert:${name}`, { detail, bubbles: true }));
   }
 }
 
@@ -617,18 +641,7 @@ class VertUnit {
   }
 
   _emit(name, detail) {
-    const callback = this.options[`on${name.replace(/(^|-)(\w)/g, (m, sep, ch) => ch.toUpperCase())}`];
-    if (typeof callback === 'function') {
-      try {
-        callback(detail);
-      } catch (e) {
-        logger.error(`on${name} callback error:`, e);
-      }
-    }
-
-    if (typeof CustomEvent !== 'undefined' && typeof this.$el.dispatchEvent === 'function') {
-      this.$el.dispatchEvent(new CustomEvent(`omega-vert:${name}`, { detail, bubbles: true }));
-    }
+    emitVertEvent(this.$el, this.options, name, detail);
   }
 }
 
@@ -831,7 +844,7 @@ class Verts {
 
     const status = await this._awaitFill($ins, options.fillTimeout || DEFAULT_FILL_TIMEOUT);
     if (status === 'filled') {
-      this._emitHost($el, options, 'fill', { lane: 'provider' });
+      emitVertEvent($el, options, 'fill', { lane: 'provider' });
       return { lane: 'provider' };
     }
 
@@ -895,14 +908,14 @@ class Verts {
     $el.style.removeProperty('overflow');
 
     const unit = new PromoUnit(this.omega, $el, options, (name, detail) => {
-      this._emitHost($el, options, name, detail);
+      emitVertEvent($el, options, name, detail);
     }).load();
 
     $el.__omegaVertUnit = unit;
     this._promoUnits.add(unit);
     this._watchPageTheme();
 
-    this._emitHost($el, options, 'promo', {});
+    emitVertEvent($el, options, 'promo', {});
 
     return { lane: 'promo', unit };
   }
@@ -962,23 +975,8 @@ class Verts {
    * @returns {{ lane: string }}
    */
   _exhausted($el, options) {
-    this._emitHost($el, options, 'no-fill', {});
+    emitVertEvent($el, options, 'no-fill', {});
     return this.renderPromo($el, options);
-  }
-
-  _emitHost($el, options, name, detail) {
-    const callback = options[`on${name.replace(/(^|-)(\w)/g, (m, sep, ch) => ch.toUpperCase())}`];
-    if (typeof callback === 'function') {
-      try {
-        callback(detail);
-      } catch (e) {
-        logger.error(`on${name} callback error:`, e);
-      }
-    }
-
-    if (typeof CustomEvent !== 'undefined' && typeof $el.dispatchEvent === 'function') {
-      $el.dispatchEvent(new CustomEvent(`omega-vert:${name}`, { detail, bubbles: true }));
-    }
   }
 
   _loadAdSenseScript(client) {

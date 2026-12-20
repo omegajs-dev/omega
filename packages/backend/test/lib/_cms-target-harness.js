@@ -11,7 +11,6 @@
  * `_`-prefixed, so the runner never discovers it as a suite.
  */
 const path = require('node:path');
-const jetpack = require('fs-jetpack');
 const { mkTmp, writeTree, applyEnv, emulator } = require('@omega.js/backend/test');
 
 const { loadConfig } = require('./_shared-config.js');
@@ -171,23 +170,16 @@ async function withGithub(github, fn) {
 }
 
 /**
- * A `wonderful-fetch` stand-in for the post route's image downloader: it writes
- * a REAL 8x8 JPEG at the requested destination, so sharp's metadata read and
- * the base64 encode downstream are the real ones.
+ * The image host's reply to the post route's download: a REAL 8x8 JPEG, so the
+ * download, sharp's metadata read and the base64 encode downstream are the real ones.
  *
- * @returns {Function} The downloader.
+ * @returns {Promise<Response>} The reply.
  */
-function imageDownloader() {
+async function imageResponse() {
   const sharp = require('sharp');
+  const buffer = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#ffffff' } }).jpeg().toBuffer();
 
-  return async (url, options) => {
-    const destination = `${options.download}.jpg`;
-    const buffer = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#ffffff' } }).jpeg().toBuffer();
-
-    jetpack.write(destination, buffer);
-
-    return { path: destination };
-  };
+  return new Response(buffer, { status: 200, headers: { 'content-type': 'image/jpeg' } });
 }
 
 /** An admin user the CMS routes accept. */
@@ -201,5 +193,5 @@ module.exports = {
   jsonResponse,
   githubDouble,
   withGithub,
-  imageDownloader,
+  imageResponse,
 };

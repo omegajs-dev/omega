@@ -202,27 +202,7 @@ async function copyDefaults(projectDir, engineLogger, { env } = {}) {
     });
   }
 
-  removeRetiredCertsIgnore(projectDir, engineLogger);
-
   return applied;
-}
-
-/**
- * Remove the retired `config/certs/.gitignore`: a nested ignore file beats the
- * parent's, so it keeps hiding the directory's tracked README. Only the exact
- * shape the framework wrote is removed; anything a consumer wrote stays.
- *
- * @param {string} projectDir - The target root.
- * @param {object} engineLogger - `{ log, warn }`.
- */
-function removeRetiredCertsIgnore(projectDir, engineLogger) {
-  const siblingPath = path.join(projectDir, 'config', 'certs', '.gitignore');
-  const sibling = jetpack.read(siblingPath);
-
-  if (sibling && sibling.replace(/\r\n/g, '\n').trim() === '*\n!.gitignore') {
-    jetpack.remove(siblingPath);
-    engineLogger.log('Healed → config/certs/.gitignore (retired: the target .gitignore owns this directory)');
-  }
 }
 
 /**

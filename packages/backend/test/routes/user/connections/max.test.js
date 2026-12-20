@@ -200,13 +200,13 @@ describe('Connections: several accounts of one provider', () => {
             type: 'oauth2',
             token: { access_token: 'access-sub-alpha', refresh_token: 'refresh-sub-alpha', token_type: 'Bearer', expires_in: 3600, scope: 'openid email' },
             identity: { id: 'sub-alpha', name: 'Alpha Channel' },
-            updated: wired.ctx.meta.startTime,
+            updated: stamp(wired.ctx.meta.startTime.timestampUNIX),
           },
         },
       },
     }, 'the document is created holding the account under its id');
     assert.strictEqual(metadata.tag, 'user/connections', 'and the metadata stamp');
-    assert.ok(Date.parse(metadata.updated.timestamp) >= Date.parse(wired.ctx.meta.startTime.timestamp), `stamped as it was written: ${JSON.stringify(metadata)}`);
+    assert.ok(metadata.updated.timestampUNIX >= Math.floor(Date.parse(wired.ctx.meta.startTime.timestamp) / 1000), `stamped as it was written: ${JSON.stringify(metadata)}`);
   });
 
   test('refresh-with-only-provider-serves-the-one-account-a-user-holds', async () => {

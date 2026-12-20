@@ -684,7 +684,7 @@ function dropSelfMetaReads(text) {
     }
   }
 
-  // An emptied key is a NULL key, not an absent one, and this engine's deepMerge
+  // An emptied key is a NULL key, not an absent one, and the one merge rule
   // lets a null REPLACE the config defaults. So every key the drop emptied goes
   // with it, up to `meta:` itself: a fixed point, since dropping one empties its
   // parent.

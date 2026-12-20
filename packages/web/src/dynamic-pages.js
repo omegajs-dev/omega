@@ -9,6 +9,8 @@
  * because Eleventy reads it RAW when it expands pagination. The documents are
  * consumer FILES: this module only fills their data cascade.
  */
+const { isPlainObject } = require('@omega.js/config/merge');
+const { kebabTitle } = require('@omega.js/client/modules/text-case.js');
 const { BUILT_IN_COLLECTIONS } = require('./collections.js');
 const { CONFIG_SECTIONS, SITE_FACT_KEYS } = require('./config-sections.js');
 
@@ -39,7 +41,7 @@ const escapeYaml = (value) => yaml(value).slice(1, -1);
 function readCollections(config) {
   if (config === undefined || config === null) return [];
 
-  if (typeof config !== 'object' || Array.isArray(config)) {
+  if (!isPlainObject(config)) {
     throw new Error(
       `targets.web.collections must be a map of collection name → settings `
       + `— got ${Array.isArray(config) ? 'array' : typeof config}`,
@@ -92,7 +94,7 @@ function readCollection(name, value) {
     );
   }
 
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+  if (!isPlainObject(value)) {
     throw new Error(`${at} must be an object of settings (field, size, title, description, permalink) — got ${Array.isArray(value) ? 'array' : typeof value}`);
   }
 
@@ -121,7 +123,7 @@ function readCollection(name, value) {
     );
   }
 
-  const title = value.title || titleCase(name);
+  const title = value.title || kebabTitle(name);
 
   return {
     name,
@@ -139,16 +141,6 @@ function readCollection(name, value) {
     title,
     description: value.description || `Browse the ${title} collection.`,
   };
-}
-
-/**
- * Title-case a collection name for the default page title ('case-studies' →
- * 'Case Studies').
- * @param {string} name
- * @returns {string}
- */
-function titleCase(name) {
-  return name.split('-').map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
 }
 
 /**
@@ -223,7 +215,7 @@ function applyDocumentData(collection, data, brandName) {
   // a bare `title` is the flat spelling. A title-cased slug is the last resort,
   // since a page with no name must not answer to the site's.
   const entry = (collection.namespace && data[collection.namespace]) || {};
-  const title = entry.title || entry.name || data.title || titleCase(String(data.page.fileSlug || ''));
+  const title = entry.title || entry.name || data.title || kebabTitle(String(data.page.fileSlug || ''));
   const meta = data.meta || {};
 
   // The layout's h1 falls back through `resolved.title`; fill it so an

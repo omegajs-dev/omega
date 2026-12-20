@@ -65,14 +65,8 @@ const itemData = {
   id: data.id,
   owner: user.uid,
   metadata: {
-    created: {
-      timestamp: ctx.meta.startTime.timestamp,
-      timestampUNIX: ctx.meta.startTime.timestampUNIX,
-    },
-    updated: {
-      timestamp: ctx.meta.startTime.timestamp,
-      timestampUNIX: ctx.meta.startTime.timestampUNIX,
-    },
+    created: ctx.meta.startTime,
+    updated: ctx.meta.startTime,
   },
 };
 
@@ -80,10 +74,7 @@ const itemData = {
 const updated = _.merge({}, existing, data, {
   metadata: {
     created: existing.metadata.created,
-    updated: {
-      timestamp: ctx.meta.startTime.timestamp,
-      timestampUNIX: ctx.meta.startTime.timestampUNIX,
-    },
+    updated: ctx.meta.startTime,
   },
 });
 
@@ -94,7 +85,7 @@ const itemData = {
 };
 ```
 
-The stamp is the route's, never the schema's: a schema declares input, and the caller cannot set `metadata`. `ctx.meta.startTime` is the request's one instant, so `created` and `updated` agree; `ctx.metadata({ tag }, document)` re-stamps `updated` and a `tag` on a later write and never touches `created`.
+The stamp is the route's, never the schema's: a schema declares input, and the caller cannot set `metadata`. `ctx.meta.startTime` is the request's one instant, a `{ timestamp, timestampUNIX }` pair naming one whole second, passed whole, so `created` and `updated` agree; `ctx.metadata({ tag }, document)` re-stamps `updated` and a `tag` on a later write and never touches `created`.
 
 ## Response Format
 

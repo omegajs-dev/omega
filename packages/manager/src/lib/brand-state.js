@@ -12,16 +12,15 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { missingEnvKeys, loadEnvRoots, resolveCompany, resolveConfigPath } = require('@omega.js/config');
+const { missingEnvKeys, loadEnv, resolveConfigPath } = require('@omega.js/config');
 const { resolvePackageDir } = require('@omega.js/devkit/local');
 const { missingMachineTools } = require('@omega.js/devkit/machine-tools');
 const { isInside } = require('@omega.js/devkit/typed-path');
 
-const { resolveBrandRoot, loadBrand, discoverTargets, APPS_SHAPE } = require('./brand.js');
+const { resolveBrandRoot, loadBrand, discoverTargets } = require('./brand.js');
 const { buildScaffoldPlan } = require('./scaffold.js');
 const { isTemplateCopy } = require('./template-marker.js');
-const { authoredConfigFiles, readAuthoredConfig } = require('../migrate/config-pass.js');
-const { findRetiredKeys } = require('../migrate/retired-keys.js');
+const { authoredConfigFiles, readAuthoredConfig, judgeAuthoredConfig } = require('../migrate/config-pass.js');
 const { answersFromBrand } = require('../onboard.js');
 const { serviceInputs } = require('../config.js');
 
@@ -39,24 +38,16 @@ const NEXT = {
 };
 
 /**
- * Is the brand legacy: a retired key in any authored omega file, or the
- * `apps/` folder shape target discovery refuses? `omega migrate` names each one.
+ * Is the brand legacy: a retired key the migrate config pass judges in any
+ * authored omega file? `omega migrate` names each one.
  *
  * @param {string} brandRoot - The brand root.
  * @returns {boolean}
  */
 function isLegacy(brandRoot) {
-  let targets;
-  try {
-    targets = discoverTargets(brandRoot);
-  } catch (error) {
-    if (error.code === APPS_SHAPE) return true;
-    throw error;
-  }
-
-  return authoredConfigFiles(resolveConfigPath(brandRoot), targets).some((authored) => {
+  return authoredConfigFiles(resolveConfigPath(brandRoot), discoverTargets(brandRoot)).some((authored) => {
     try {
-      return findRetiredKeys(readAuthoredConfig(authored)).length > 0;
+      return judgeAuthoredConfig(readAuthoredConfig(authored), authored).findings.length > 0;
     } catch {
       // A file that does not parse is the config gap's to report, not a retired key
       return false;
@@ -149,7 +140,7 @@ function brandGaps(brandRoot, brand, { env }) {
  * @returns {Array<{ key: string, service: string, optional: boolean }>}
  */
 function missingEnv(brandRoot, config, { env }) {
-  loadEnvRoots([brandRoot, resolveCompany(brandRoot, undefined, { env }).dir], { environment: 'production', env });
+  loadEnv(brandRoot, { environment: 'production', env });
   const inputs = {};
   return missingEnvKeys(config, env, { verb: 'manage' }).map(({ key, service }) => {
     inputs[service] ||= serviceInputs(service);

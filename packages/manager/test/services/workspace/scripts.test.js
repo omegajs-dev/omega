@@ -1,9 +1,8 @@
 /**
- * Workspace `scripts` ensure op + the package-scripts heal lib — a `deploy`
- * script is guaranteed and the legacy `start: 'omega'` shape migrates to the
- * dev-stack convention (`start: 'omega dev'` + `manage: 'omega'`), nothing
- * else is ever touched (the retired `omega-manager` bin name is not rewritten:
- * brands edit it by hand), and a converged file rewrites nothing (idempotence
+ * Workspace `scripts` ensure op + the package-scripts heal lib: a missing
+ * `manage` and `deploy` script is minted, no existing value is ever rewritten,
+ * a target's framework keys take their framework values while every other key
+ * is the brand's own, and a converged file rewrites nothing (idempotence
  * proven by bytes).
  */
 const assert = require('node:assert/strict');
@@ -82,70 +81,16 @@ const REAL_BACKEND_DIR = path.join(__dirname, '..', '..', '..', '..', 'backend')
 const REAL_BACKEND = require(path.join(REAL_BACKEND_DIR, 'package.json'));
 const { CUSTOM_OWNED_SCRIPTS } = require('@omega.js/backend/ensure-target');
 
-// ─── The retired `npx omega setup` migration ──────────────────────────
-
-// A legacy backend target verbatim: every framework script chains the retired
-// `setup` command, so the dev fan-out dies at `Unknown command "setup"`
-const STALE_BACKEND_SCRIPTS = {
-  start: 'npx omega setup && omega serve',
-  deploy: 'npx omega setup && omega deploy',
-  emulator: 'npx omega setup && omega emulator',
-  test: "node --require ./test/_helpers/connect-trap.js --test 'test/_unit/**/*.test.js'",
-  'test:static': 'npm test',
-  'test:emulator': 'npx omega setup && omega test',
-  setup: 'npx omega setup',
-};
-
 describe('workspace-scripts', () => {
   // ─── The heal lib (pure) ─────────────────────────────────────────────────────
   test('healPackageScripts: adds deploy when absent, keeps an existing deploy, never rewrites an unrelated value', () => {
     const healed = healPackageScripts({ scripts: { start: 'omega-manager', build: 'echo hi' } });
-    assert.deepStrictEqual(healed.scripts, { start: 'omega-manager', build: 'echo hi', manage: MANAGE_SCRIPT, deploy: DEPLOY_SCRIPT }, 'the retired bin name is left verbatim — it is not the legacy shape this migration knows; manage is minted beside it');
+    assert.deepStrictEqual(healed.scripts, { start: 'omega-manager', build: 'echo hi', manage: MANAGE_SCRIPT, deploy: DEPLOY_SCRIPT }, 'an existing start is never rewritten; manage is minted beside it');
     assert.deepStrictEqual(healed.changes, [`manage: '${MANAGE_SCRIPT}'`, `deploy: '${DEPLOY_SCRIPT}'`]);
 
     const kept = healPackageScripts({ scripts: { start: START_SCRIPT, manage: MANAGE_SCRIPT, deploy: 'my-own-deploy' } });
     assert.strictEqual(kept.scripts.deploy, 'my-own-deploy', 'an existing deploy script is never overwritten');
     assert.deepStrictEqual(kept.changes, []);
-  });
-
-  test('healPackageScripts: migrates the legacy `start: omega` shape to the dev stack + a manage script', () => {
-    const migrated = healPackageScripts({
-      scripts: { start: 'omega', dev: 'omega dev', deploy: DEPLOY_SCRIPT, pipeline: 'omega pipeline' },
-    });
-    assert.deepStrictEqual(migrated.scripts, {
-      start: START_SCRIPT,
-      dev: 'omega dev',
-      deploy: DEPLOY_SCRIPT,
-      pipeline: 'omega pipeline',
-      manage: MANAGE_SCRIPT,
-    }, 'npm start boots the dev stack; the bare manage cycle moves to `manage`; every other script survives');
-    assert.deepStrictEqual(migrated.changes, [`start: '${START_SCRIPT}'`, `manage: '${MANAGE_SCRIPT}'`]);
-
-    // Second pass over the migrated shape: nothing left to do
-    assert.deepStrictEqual(healPackageScripts({ scripts: migrated.scripts }).changes, []);
-
-    // An existing manage script is never overwritten
-    const ownManage = healPackageScripts({ scripts: { start: 'omega', manage: 'my-own-manage', deploy: DEPLOY_SCRIPT } });
-    assert.strictEqual(ownManage.scripts.manage, 'my-own-manage');
-    assert.deepStrictEqual(ownManage.changes, [`start: '${START_SCRIPT}'`]);
-  });
-
-  test('healPackageScripts: migrates the legacy `manage: omega` to the named verb, idempotently', () => {
-    const migrated = healPackageScripts({
-      scripts: { start: START_SCRIPT, manage: 'omega', deploy: DEPLOY_SCRIPT },
-    });
-
-    assert.strictEqual(MANAGE_SCRIPT, 'omega manage', 'a bare `omega` prints help now — the script must name the verb');
-    assert.strictEqual(migrated.scripts.manage, MANAGE_SCRIPT);
-    assert.deepStrictEqual(migrated.changes, [`manage: '${MANAGE_SCRIPT}'`]);
-
-    // Second pass over the migrated shape: nothing left to do
-    assert.deepStrictEqual(healPackageScripts({ scripts: migrated.scripts }).changes, []);
-
-    // A brand that customized its manage script keeps it
-    const own = healPackageScripts({ scripts: { start: START_SCRIPT, manage: 'node tools/manage.js', deploy: DEPLOY_SCRIPT } });
-    assert.strictEqual(own.scripts.manage, 'node tools/manage.js');
-    assert.deepStrictEqual(own.changes, []);
   });
 
   test('healPackageScripts: a customized start value is left alone; manage is still minted so the retry hints answer', () => {
@@ -158,32 +103,33 @@ describe('workspace-scripts', () => {
   });
 
   // ─── The ensure op ───────────────────────────────────────────────────────────
-  test('scripts op: heals a legacy brand root (deploy + the start/manage migration), leaves every other value verbatim', async () => {
+  test('scripts op: mints a missing deploy and rewrites no value, `omega` start and manage included', async () => {
     const root = tmpBrand({
       name: 'omegajs.dev',
       private: true,
       workspaces: ['targets/*'],
       scripts: {
         start: 'omega',
-        dev: 'omega dev',
+        manage: 'omega',
         pipeline: 'omega pipeline --require=analytics,disperse,update,bookmark',
       },
       devDependencies: { '@omega.js/manager': '*' },
     });
 
     const result = await scriptsOp({ brandRoot: root });
-    assert.deepStrictEqual(result.output.scripts, {
-      changed: [`start: '${START_SCRIPT}'`, `manage: '${MANAGE_SCRIPT}'`, `deploy: '${DEPLOY_SCRIPT}'`],
-    });
+    assert.deepStrictEqual(result.output.scripts, { changed: [`deploy: '${DEPLOY_SCRIPT}'`] });
 
     const pkg = readPkg(root);
     assert.deepStrictEqual(pkg.scripts, {
-      start: START_SCRIPT,
-      dev: 'omega dev',
+      start: 'omega',
+      manage: 'omega',
       pipeline: 'omega pipeline --require=analytics,disperse,update,bookmark',
-      manage: MANAGE_SCRIPT,
       deploy: DEPLOY_SCRIPT,
     });
+
+    const noManage = tmpBrand({ name: 'y', scripts: { start: 'omega', deploy: DEPLOY_SCRIPT } });
+    await scriptsOp({ brandRoot: noManage });
+    assert.strictEqual(readPkg(noManage).scripts.manage, 'omega manage');
     // Everything else survives verbatim
     assert.strictEqual(pkg.name, 'omegajs.dev');
     assert.deepStrictEqual(pkg.workspaces, ['targets/*']);
@@ -393,77 +339,18 @@ describe('workspace-scripts', () => {
     assert.match(result.reason, /targets\/web\/package\.json doesn't parse/);
   });
 
-  test('syncTargetScripts: rewrites retired `npx omega setup` residue to the manifest value, drops the retired key', () => {
-    const healed = syncTargetScripts({ scripts: { ...STALE_BACKEND_SCRIPTS } }, BACKEND_PROJECT_SCRIPTS);
-
-    assert.deepStrictEqual(healed.scripts, BACKEND_PROJECT_SCRIPTS, 'every stale value takes its manifest value; `setup` (no manifest entry, nothing left to run) goes');
-    assert.strictEqual(JSON.stringify(healed.scripts).includes('omega setup'), false, 'the boot-after-walk proof: no script still names the retired command');
-    assert.deepStrictEqual(healed.changes, [
-      "start: 'omega serve' (was 'npx omega setup')",
-      "deploy: 'omega deploy' (was 'npx omega setup')",
-      "emulator: 'omega emulator' (was 'npx omega setup')",
-      "test:emulator: 'omega test' (was 'npx omega setup')",
-      "setup: removed (was 'npx omega setup')",
-    ]);
-
-    // One-time: the healed shape matches nothing on a second pass
-    assert.deepStrictEqual(syncTargetScripts({ scripts: healed.scripts }, BACKEND_PROJECT_SCRIPTS).changes, []);
-  });
-
-  test('syncTargetScripts: a mid-chain retired leg loses just that leg when the manifest no longer names the key', () => {
-    // A legacy desktop/extension script: the retired command sits between two live
-    // ones, and the key can outlive the manifest declaration
-    const healed = syncTargetScripts(
-      { scripts: { bundle: 'omega clean && npx omega setup && npm run gulp --' } },
-      { start: 'omega clean && npm run gulp --' },
-    );
-    assert.strictEqual(healed.scripts.bundle, 'omega clean && npm run gulp --', 'the consumer-named key keeps its own chain minus the retired leg');
-    assert.deepStrictEqual(healed.changes, [
-      "bundle: 'omega clean && npm run gulp --' (was 'npx omega setup')",
-      "start: 'omega clean && npm run gulp --'",
-    ]);
-
-    assert.deepStrictEqual(syncTargetScripts({ scripts: healed.scripts }, { start: 'omega clean && npm run gulp --' }).changes, []);
-  });
-
-  test('syncTargetScripts: a value that never named the retired command is not MIGRATED — the standard keys still sync', () => {
-    const healed = syncTargetScripts(
-      { scripts: { start: 'node my-own-dev.js', emulator: 'npx omega emulator --only firestore', setups: 'npx omega setups' } },
-      BACKEND_PROJECT_SCRIPTS,
-    );
-    assert.strictEqual(healed.scripts.start, BACKEND_PROJECT_SCRIPTS.start, 'a standard key is framework-owned in every mode but custom');
-    assert.strictEqual(healed.scripts.emulator, BACKEND_PROJECT_SCRIPTS.emulator, 'a customized flag on a standard key goes too — hooks are the seam');
-    assert.strictEqual(healed.scripts.setups, 'npx omega setups', 'a different command that merely starts the same way survives');
-    assert.strictEqual(healed.changes.some((c) => c.includes("(was 'npx omega setup')")), false, 'nothing migrated');
-  });
-
-  test('scripts op: a target still chaining the retired setup command is healed on the walk, idempotently, and its boot leg runs', async () => {
-    const root = tmpBrand({ name: 'legacy-brand', workspaces: ['targets/*'], scripts: ROOT_OK });
+  test('scripts op: a key of the brand\'s own holding an `npx omega setup` leg stays byte for byte; a framework key holding one takes its value', async () => {
+    const root = tmpBrand({ name: 'b', workspaces: ['targets/*'], scripts: ROOT_OK });
     plantTarget(root, 'backend',
-      { name: 'legacy-brand-backend', version: '0.0.1', private: true, scripts: { ...STALE_BACKEND_SCRIPTS } },
+      { name: 'b-backend', version: '0.0.1', private: true, scripts: { 'seed:local': 'npx omega setup && node x.js', emulator: 'npx omega setup && omega emulator' } },
       '@omega.js/backend',
       { name: '@omega.js/backend', projectScripts: BACKEND_PROJECT_SCRIPTS });
 
-    const result = await scriptsOp(opInput(root));
-    const migrated = result.output.targetScripts.backend.filter((change) => change.endsWith("(was 'npx omega setup')"));
-    assert.deepStrictEqual(migrated, [
-      "start: 'omega serve' (was 'npx omega setup')",
-      "deploy: 'omega deploy' (was 'npx omega setup')",
-      "emulator: 'omega emulator' (was 'npx omega setup')",
-      "test:emulator: 'omega test' (was 'npx omega setup')",
-      "setup: removed (was 'npx omega setup')",
-    ]);
+    await scriptsOp(opInput(root));
 
-    const manifestPath = path.join(root, 'targets', 'backend', 'package.json');
-    const pkg = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    assert.strictEqual(pkg.scripts.emulator, 'omega emulator', 'the dev fan-out leg no longer runs the retired command');
-    assert.strictEqual(JSON.stringify(pkg.scripts).includes('omega setup'), false);
-    assert.strictEqual(pkg.name, 'legacy-brand-backend', 'everything else survives verbatim');
-
-    // Second pass: converged, byte-identical
-    const bytes = fs.readFileSync(manifestPath, 'utf8');
-    assert.strictEqual(await scriptsOp(opInput(root)), null);
-    assert.strictEqual(fs.readFileSync(manifestPath, 'utf8'), bytes);
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'targets', 'backend', 'package.json'), 'utf8'));
+    assert.strictEqual(pkg.scripts['seed:local'], 'npx omega setup && node x.js');
+    assert.strictEqual(pkg.scripts.emulator, BACKEND_PROJECT_SCRIPTS.emulator);
   });
 
   test('scripts op: dry run plans the target heal and writes nothing', async () => {

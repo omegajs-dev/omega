@@ -14,11 +14,13 @@ const assert = require('node:assert/strict');
 const { describe, test, mkTmp, ownEnv } = require('@omega.js/web/test');
 const { CI_FLAGS } = require('../../dist/vendor/devkit/ci.js');
 
-const { routeIncluded, includePatterns, readTranslateStamp } = require('../../dist/translate/route-include.js');
+const { routeIncluded, configInclude, readTranslateStamp } = require('../../dist/translate/route-include.js');
 const { TRANSLATION_INCLUDE_DEFAULT } = require('../../dist/vendor/config/schema.js');
+const { validateConfig } = require('../../dist/vendor/config/validate.js');
 const { translateSite } = require('../../dist/translate/index.js');
 const { CONTROL } = require('../../dist/vendor/devkit/translate/index.js');
-const { buildSite, BARE } = require('../lib/build.js');
+const { buildSite, miniData, BARE, MINI } = require('../lib/build.js');
+const { ownSite } = require('../lib/own-site.js');
 
 // ─── The wiring ──────────────────────────────────────────────────────────────
 
@@ -124,11 +126,29 @@ describe('translate-include', () => {
     assert.strictEqual(routeIncluded('docs', ['!/docs', '**']), true, 'order, not specificity');
   });
 
-  test('includePatterns: an absent list is the framework default, an empty one translates nothing', () => {
-    assert.deepStrictEqual(includePatterns({}), TRANSLATION_INCLUDE_DEFAULT);
-    assert.deepStrictEqual(includePatterns({ translation: {} }), TRANSLATION_INCLUDE_DEFAULT);
-    assert.deepStrictEqual(includePatterns({ translation: { include: ['docs/**'] } }), ['docs/**']);
-    assert.strictEqual(routeIncluded('anything', includePatterns({ translation: { include: [] } })), false);
+  test('routeIncluded: `true` is every route and `false` is none, the home page included', () => {
+    for (const route of ['', 'docs/api', 'blog/page/2']) {
+      assert.strictEqual(routeIncluded(route, true), true, `true includes "${route}"`);
+      assert.strictEqual(routeIncluded(route, false), false, `false leaves out "${route}"`);
+    }
+  });
+
+  test('configInclude: an absent value is the framework default, any stated one stands', () => {
+    assert.deepStrictEqual(configInclude({}), TRANSLATION_INCLUDE_DEFAULT);
+    assert.deepStrictEqual(configInclude({ translation: {} }), TRANSLATION_INCLUDE_DEFAULT);
+    assert.deepStrictEqual(configInclude({ translation: { include: ['docs/**'] } }), ['docs/**']);
+    assert.strictEqual(configInclude({ translation: { include: false } }), false);
+    assert.strictEqual(routeIncluded('anything', configInclude({ translation: { include: [] } })), false);
+  });
+
+  test('config `translation.include` takes true, false or a list, and refuses anything else naming the types', () => {
+    const errors = (include) => validateConfig({ ...bareData, translation: { include } }, { target: 'web' }).errors
+      .filter((error) => error.includes('translation.include'));
+
+    assert.deepStrictEqual(errors(true), []);
+    assert.deepStrictEqual(errors(false), []);
+    assert.deepStrictEqual(errors(['docs/**']), []);
+    assert.match(errors('yes').join('\n'), /expected boolean\|array/);
   });
 
   // ─── The page stamp ──────────────────────────────────────────────────────────
@@ -173,6 +193,45 @@ describe('translate-include', () => {
     assert.ok(!fs.existsSync(path.join(dist, 'es', 'docs', 'api')), 'and so is docs');
   });
 
+  test('config `include: false` translates no brand page, `true` every one, and a framework page neither way', async () => {
+    const translated = async (include) => {
+      const { scratch, dist } = stage();
+      fs.mkdirSync(path.join(dist, 'admin'), { recursive: true });
+      fs.writeFileSync(path.join(dist, 'admin', 'index.html'), PAGE('Admin', '<p>Framework page</p>'));
+      await translate({ root: scratch, outDir: dist, config: CONFIG({ include }) });
+
+      return {
+        home: fs.existsSync(path.join(dist, 'es.html')),
+        docs: fs.existsSync(path.join(dist, 'es', 'docs', 'api', 'index.html')),
+        blog: fs.existsSync(path.join(dist, 'es', 'blog', 'post-1', 'index.html')),
+        admin: fs.existsSync(path.join(dist, 'es', 'admin')),
+      };
+    };
+
+    assert.deepStrictEqual(await translated(false), { home: false, docs: false, blog: false, admin: false });
+    assert.deepStrictEqual(await translated(true), { home: true, docs: true, blog: true, admin: false });
+  });
+
+  test('a paginated page\'s include list is answered for each built page\'s own URL', async () => {
+    const consumerDir = ownSite(MINI);
+    fs.writeFileSync(path.join(consumerDir, 'pages', 'digest.html'), [
+      '---',
+      'layout: blueprint/blog/index',
+      'permalink: "/digest{% if pagination.pageNumber > 0 %}/page/{{ pagination.pageNumber | plus: 1 }}{% endif %}.html"',
+      'pagination:',
+      '  data: collections.posts',
+      '  size: 1',
+      'translation:',
+      '  include: [digest, "!digest/page/**"]',
+      '---',
+      '',
+    ].join('\n'));
+
+    const built = await buildSite(consumerDir, miniData, { environment: 'development' }, 'translate-stamp-paginated');
+    assert.strictEqual(readTranslateStamp(built.get('/digest')), true, 'page 1 is in');
+    assert.strictEqual(readTranslateStamp(built.get('/digest/page/2')), false, 'page 2 is out');
+  });
+
   test('a page\'s `translation.include` reaches the built page as the <html> stamp', async () => {
     for (const [value, expected] of [['false', false], ['true', true]]) {
       const consumerDir = makePage(['translation:', `  include: ${value}`]);
@@ -192,17 +251,18 @@ describe('translate-include', () => {
   // `include` is the ONE key the bare `translation:` opens: the rest of the
   // section is omega.json5 config, and a page restating it bare would reach
   // nothing at all.
-  test('a SCALAR `translation:` fails the build, naming the shape it takes', async () => {
-    const consumerDir = makePage(['translation: false']);
+  for (const [label, frontmatter] of [['a SCALAR `translation:`', ['translation: false']], ['an `include` that is no boolean or list', ['translation:', '  include: "yes"']]]) {
+    test(`${label} fails the build, naming the three shapes it takes`, async () => {
+      const consumerDir = makePage(frontmatter);
 
-    await assert.rejects((() => buildSite(consumerDir, bareData, {}, 'translate-stamp-scalar'))(), (error) => {
-      const parts = [];
-      for (let node = error; node; node = node.originalError || node.cause) parts.push(node.message);
-      const message = parts.join(' | ');
-      assert.match(message, /translation: \{ include: true\|false \}/, 'the error names the shape');
-      return true;
+      await assert.rejects((() => buildSite(consumerDir, bareData, {}, 'translate-stamp-bad-shape'))(), (error) => {
+        const parts = [];
+        for (let node = error; node; node = node.originalError || node.cause) parts.push(node.message);
+        assert.match(parts.join(' | '), /translation: \{ include: true \| false \| \[route globs\] \}/, 'the error names the shapes');
+        return true;
+      });
     });
-  });
+  }
 
   test('any other key under a page\'s bare `translation:` fails the build', async () => {
     const consumerDir = makePage(['translation:', '  languages: ["es"]']);

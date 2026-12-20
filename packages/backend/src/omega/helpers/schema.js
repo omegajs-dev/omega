@@ -13,12 +13,34 @@
 const { z } = require('zod');
 const _ = require('lodash');
 const powertools = require('node-powertools');
+const { isPlainObject } = require('@omega.js/config/merge');
 
 // The base types a field declares, alone or as a list
 const TYPES = ['string', 'number', 'boolean', 'array', 'object', 'any'];
 
 // Every key a field may carry; anything else is a typo and throws
-const FIELD_KEYS = ['type', 'required', 'default', 'min', 'max', 'enum', 'pattern', 'clean', 'of', 'fields', 'path', 'value', 'sanitize'];
+const FIELD_KEYS = ['type', 'required', 'default', 'min', 'max', 'enum', 'pattern', 'clean', 'of', 'fields', 'path', 'value', 'sanitize', 'description'];
+
+// JSON Schema's name for `min` on the types the route refuses below it: a number
+// clamps and `max` cuts, so neither is a bound the route refuses past
+const JSON_BOUNDS = { string: 'minLength', array: 'minItems' };
+
+// Per declared type: `keeps` says a sent value is of the type as sent, `converts`
+// turns its legal string or number form into it (undefined when it has none)
+const SENT_FORMS = {
+  string: { keeps: (value) => typeof value === 'string', converts: (value) => (isFiniteNumber(value) ? String(value) : undefined) },
+  number: { keeps: isFiniteNumber, converts: numberFromString },
+  boolean: { keeps: (value) => typeof value === 'boolean', converts: (value) => (typeof value === 'string' ? BOOLEAN_STRINGS.get(value) : undefined) },
+  array: { keeps: Array.isArray, converts: (value) => (typeof value === 'string' ? value.split(',').map((item) => item.trim()).filter(Boolean) : undefined) },
+  object: { keeps: (value, field) => (field.fields ? isPlainObject(value) : typeof value === 'object'), converts: () => undefined },
+  any: { keeps: () => true, converts: () => undefined },
+};
+
+// The string forms a query string or a form carries a boolean in
+const BOOLEAN_STRINGS = new Map([['true', true], ['1', true], ['false', false], ['0', false]]);
+
+// What coerce() answers for a sent value of the wrong type
+const WRONG_TYPE = Symbol('wrong type');
 
 /**
  * Turn a declaration into the zod schema that validates it.
@@ -28,6 +50,21 @@ const FIELD_KEYS = ['type', 'required', 'default', 'min', 'max', 'enum', 'patter
  */
 function toZod(declaration) {
   return objectSchema(declaration, '', true);
+}
+
+/**
+ * Turn a declaration into JSON Schema: the inputs an MCP tool offers for its
+ * route. A field the caller cannot set through the body (`value`, `path`) is
+ * left out, and so are `clean`, `sanitize` and a function default.
+ * @param {object} declaration - Map of input key to field.
+ * @returns {{type: 'object', properties: object, required?: string[]}}
+ * @throws {Error} When a field is malformed, as toZod() throws, or its
+ *   `pattern` carries flags, naming its dot-path.
+ */
+function toJsonSchema(declaration) {
+  toZod(declaration);
+
+  return objectJson(declaration, '');
 }
 
 /**
@@ -84,6 +121,23 @@ function pathParams(requestPath, routePath) {
   return segments;
 }
 
+/**
+ * The validated fields the caller actually sent: the adapter fills every absent
+ * field with a value, so an edit route reads which ones were named here.
+ * @param {object} data - The validated data.
+ * @param {object} raw - The input it was validated from (`ctx.request.data`).
+ * @returns {object} Each entry of `data` whose key `raw` carries with a value
+ *   other than undefined, the adapter's own test of a sent value.
+ * @throws {Error} When `raw` is not a plain object.
+ */
+function sentFields(data, raw) {
+  if (!isPlainObject(raw)) {
+    throw new Error(`sentFields: the raw input is a plain object, received ${Object.prototype.toString.call(raw)}`);
+  }
+
+  return Object.fromEntries(Object.entries(data).filter(([key]) => Object.hasOwn(raw, key) && typeof raw[key] !== 'undefined'));
+}
+
 // A group of fields as a z.object(), which strips unknown keys
 function objectSchema(fields, where, top) {
   if (!isPlainObject(fields)) {
@@ -99,6 +153,47 @@ function objectSchema(fields, where, top) {
   return z.object(shape);
 }
 
+// A group of fields as a JSON Schema object, its required fields listed
+function objectJson(fields, where) {
+  const settable = Object.entries(fields).filter(([, field]) => typeof field.value === 'undefined' && field.path !== true);
+  const required = settable.filter(([, field]) => field.required === true).map(([key]) => key);
+
+  return {
+    type: 'object',
+    properties: Object.fromEntries(settable.map(([key, field]) => [key, fieldJson(field, where ? `${where}.${key}` : key)])),
+    ...(required.length ? { required } : {}),
+  };
+}
+
+// JSON Schema has no regex flags: dropping them would offer a stricter rule than the route enforces
+function patternSource(pattern, where) {
+  const regex = new RegExp(pattern);
+
+  if (regex.flags) {
+    throw new Error(`Invalid schema at "${where}": \`pattern\` ${regex} carries flags (${regex.flags}), which JSON Schema cannot say`);
+  }
+
+  return regex.source;
+}
+
+// One field as a JSON Schema property, offering null where a sent null is kept
+function fieldJson(field, where) {
+  const types = [].concat(field.type);
+  const minBound = types.length === 1 ? JSON_BOUNDS[types[0]] : undefined;
+  const offered = keepsAsSent(null, field) ? [...types, 'null'] : types;
+
+  return {
+    ...(types.includes('any') ? {} : { type: offered.length === 1 ? offered[0] : offered }),
+    ...(typeof field.description === 'string' ? { description: field.description } : {}),
+    ...(Array.isArray(field.enum) ? { enum: field.enum } : {}),
+    ...(Object.hasOwn(field, 'default') && typeof field.default !== 'function' ? { default: field.default } : {}),
+    ...(field.pattern ? { pattern: patternSource(field.pattern, where) } : {}),
+    ...(minBound && typeof field.min !== 'undefined' ? { [minBound]: field.min } : {}),
+    ...(field.of ? { items: fieldJson(field.of, `${where}[]`) } : {}),
+    ...(field.fields ? objectJson(field.fields, where) : {}),
+  };
+}
+
 // One field: the preprocess resolves the value and raises the refusals, the
 // inner schema validates the resolved shape
 function fieldSchema(field, where, top) {
@@ -107,16 +202,20 @@ function fieldSchema(field, where, top) {
   return z.preprocess((raw, zctx) => resolveField(raw, field, zctx), shapeOf(field, where));
 }
 
-// The zod shape a resolved value must have. A number, an open object and a type
-// list can fall back to the author's default as written, so they also admit null
-// and undefined. A union, never .optional(): a key-absent optional would silence
-// the preprocess refusals.
+// The zod shape a resolved value must have. A union, never .optional(): a
+// key-absent optional would silence the preprocess refusals.
 function shapeOf(field, where) {
-  const types = [].concat(field.type);
-  const bases = types.map((type) => baseSchema(type, field, where));
-  const exact = types.length === 1 && (field.fields || !['number', 'object'].includes(types[0]));
+  const bases = [].concat(field.type).map((type) => baseSchema(type, field, where));
 
-  return exact ? bases[0] : z.union([...bases, z.null(), z.undefined()]);
+  return admitsNull(field) ? z.union([...bases, z.null(), z.undefined()]) : bases[0];
+}
+
+// A number, an open object and a type list can fall back to the author's
+// default as written, so their resolved value admits null and undefined
+function admitsNull(field) {
+  const types = [].concat(field.type);
+
+  return !(types.length === 1 && (field.fields || !['number', 'object'].includes(types[0])));
 }
 
 function baseSchema(type, field, where) {
@@ -148,9 +247,16 @@ function resolveField(raw, field, zctx) {
   }
 
   const def = typeof field.default === 'function' ? field.default() : _.cloneDeep(field.default);
+  // A forced value ignores what the caller sent, so the type step never judges it
+  const coerced = coerce(typeof field.value === 'undefined' ? raw : undefined, field, def);
 
-  let value = coerce(typeof raw === 'undefined' ? def : raw, field, def);
-  value = bound(value, field);
+  if (coerced === WRONG_TYPE) {
+    zctx.addIssue({ code: 'custom', message: wrongType(field) });
+
+    return raw;
+  }
+
+  let value = bound(coerced, field);
 
   if (typeof field.value !== 'undefined') {
     value = _.cloneDeep(field.value);
@@ -167,26 +273,61 @@ function resolveField(raw, field, zctx) {
   return value;
 }
 
-// Coerce-never-reject: a single type forces the value to it, a type list keeps
-// a matching value and otherwise takes the default. A non-finite number is
-// never usable (it poisons every later comparison) and takes the default too.
-function coerce(value, field, def) {
+// A sent value is kept as sent, else converted by the first member of its type
+// that has a legal form for it, else WRONG_TYPE. The author's default is forced
+// to a single type and never judged.
+function coerce(raw, field, def) {
   const types = [].concat(field.type);
-  let out;
 
-  if (field.fields) {
-    out = isPlainObject(value) ? value : {};
-  } else if (types.some((type) => matches(value, type))) {
-    out = value;
-  } else if (types.length > 1) {
-    out = def;
-  } else if (types[0] === 'object') {
-    out = undefined;
-  } else {
-    out = powertools.force(value, types[0]);
+  if (typeof raw !== 'undefined') {
+    if (keepsAsSent(raw, field)) {
+      return raw;
+    }
+
+    const converted = types.map((type) => SENT_FORMS[type].converts(raw)).find((value) => typeof value !== 'undefined');
+
+    return typeof converted === 'undefined' ? WRONG_TYPE : converted;
   }
 
-  return typeof out === 'number' && !Number.isFinite(out) ? def : out;
+  if (field.fields) {
+    return isPlainObject(def) ? def : {};
+  } else if (types.length > 1 || types.some((type) => matches(def, type))) {
+    return def;
+  } else if (types[0] === 'object') {
+    return undefined;
+  }
+
+  return powertools.force(def, types[0]);
+}
+
+/**
+ * Whether a sent value is of its field's declared type as sent, with no
+ * conversion; a type list keeps what any member keeps. coerce() and the JSON
+ * Schema's null offer both read it, so the two never disagree.
+ * @param {*} value - The value as sent.
+ * @param {object} field - The field declaration.
+ * @returns {boolean}
+ */
+function keepsAsSent(value, field) {
+  return [].concat(field.type).some((type) => SENT_FORMS[type].keeps(value, field));
+}
+
+// The refusal of a sent value no member of the field's type keeps or converts
+function wrongType(field) {
+  const types = [].concat(field.type);
+
+  return types.length > 1 ? `must be one of the types [${types.join(', ')}]` : `must be ${/^[aeiou]/.test(types[0]) ? 'an' : 'a'} ${types[0]}`;
+}
+
+function isFiniteNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+// A string that is a finite number in full once trimmed ('42', ' 2.5 ', '1e3')
+function numberFromString(value) {
+  const number = typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
+
+  return Number.isFinite(number) ? number : undefined;
 }
 
 // typeof semantics: null and arrays are objects
@@ -228,6 +369,13 @@ function refuse(raw, value, field, zctx) {
     zctx.addIssue({ code: 'custom', message: `must match ${field.pattern}` });
   }
 
+  // Firestore cannot store an empty key, so a sent value no declaration strips is judged at every depth
+  const emptyAt = sent && !field.fields && !field.of && typeof field.value === 'undefined' ? emptyKeyAt(value) : null;
+
+  if (emptyAt) {
+    zctx.addIssue({ code: 'custom', message: 'holds an empty key', path: emptyAt });
+  }
+
   const isString = typeof value === 'string';
 
   if (typeof field.min !== 'undefined' && (isString || Array.isArray(value)) && value.length < field.min) {
@@ -238,6 +386,28 @@ function refuse(raw, value, field, zctx) {
       message: isString ? `must be at least ${field.min} character${plural}` : `must have at least ${field.min} item${plural}`,
     });
   }
+}
+
+// The path to the first object in a value that holds an empty key (a list item
+// by its index), or null when none does
+function emptyKeyAt(value, path = []) {
+  if (typeof value !== 'object' || value === null) {
+    return null;
+  }
+
+  if (!Array.isArray(value) && Object.hasOwn(value, '')) {
+    return path;
+  }
+
+  for (const [key, inner] of Object.entries(value)) {
+    const found = emptyKeyAt(inner, [...path, key]);
+
+    if (found) {
+      return found;
+    }
+  }
+
+  return null;
 }
 
 // A schema is author-written code: a malformed field throws, naming its path,
@@ -281,6 +451,10 @@ function assertField(field, where, top) {
   if (typeof field.path !== 'undefined' && (field.path !== true || !top)) {
     fail('`path` is `true` on a top-level field');
   }
+
+  if (typeof field.description !== 'undefined' && typeof field.description !== 'string') {
+    fail('`description` is a string');
+  }
 }
 
 // The one message a refusal answers with
@@ -294,8 +468,4 @@ function describe(issue) {
   return `Invalid settings {${where}}: ${issue.message}`;
 }
 
-function isPlainObject(value) {
-  return Object.prototype.toString.call(value) === '[object Object]';
-}
-
-module.exports = { toZod, validate, pathParams };
+module.exports = { toZod, toJsonSchema, validate, pathParams, sentFields };

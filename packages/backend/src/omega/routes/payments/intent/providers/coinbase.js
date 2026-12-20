@@ -10,6 +10,7 @@
  */
 const { instanceEnv } = require('../../../../libraries/env.js');
 const { chargeableAmount } = require('../../../../libraries/payment/discount-codes.js');
+const CoinbaseLib = require('../../../../libraries/payment/providers/coinbase.js');
 
 module.exports = {
   /**
@@ -25,8 +26,6 @@ module.exports = {
    * @returns {object} { id, url, raw }
    */
   async createIntent({ uid, orderId, product, productId, discount, confirmationUrl, cancelUrl, ctx }) {
-    const CoinbaseLib = require('../../../../libraries/payment/providers/coinbase.js');
-
     const productType = product.type;
 
     if (productType !== 'one-time') {

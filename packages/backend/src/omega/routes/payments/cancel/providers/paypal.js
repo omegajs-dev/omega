@@ -1,5 +1,6 @@
 const isTrialing = require('../_is-trialing.js');
 const { instanceEnv } = require('../../../../libraries/env.js');
+const PayPalLib = require('../../../../libraries/payment/providers/paypal.js');
 
 /**
  * PayPal cancel provider
@@ -21,8 +22,6 @@ module.exports = {
    * @param {object} options.ctx - Assistant instance for logging
    */
   async cancelAtPeriodEnd({ resourceId, uid, subscription, ctx }) {
-    const PayPalLib = require('../../../../libraries/payment/providers/paypal.js');
-
     const trialing = isTrialing(subscription);
 
     await PayPalLib.request(`/v1/billing/subscriptions/${resourceId}/cancel`, {

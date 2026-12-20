@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const JSON5 = require('json5');
 
-const { applyConfigEdits, writeConfigValues, writeConfigFileValues, applyConfigRemovals, removeConfigValues, removeConfigFileValues } = require('../../src/index.js');
+const { applyConfigEdits, writeConfigValues, writeConfigFileValues, applyConfigRemovals, removeConfigValues, removeConfigFileValues, getAtPath } = require('../../src/index.js');
 
 // A nasty hand-authored config: line + block comments, blank lines, mixed
 // quotes, trailing commas, a comment-documented null awaiting writeback.
@@ -548,5 +548,19 @@ describe('edit', () => {
     // Every other byte stays: less the one line each edit touched, the files match
     const without = (text, key) => text.split('\n').filter((line) => !line.includes(`${key}:`)).join('\n');
     assert.strictEqual(without(written, 'owner'), without(source, 'org'));
+  });
+
+  test('getAtPath reads only what the config itself holds, never an inherited property', () => {
+    const parsed = { features: { blog: true }, items: [{ id: 'one' }] };
+
+    assert.strictEqual(getAtPath(parsed, 'features.constructor'), undefined);
+    assert.strictEqual(getAtPath(parsed, 'features.toString'), undefined);
+    assert.strictEqual(getAtPath(parsed, 'features.blog'), true);
+  });
+
+  test('getAtPath: a [key=value] matcher selects only an element that holds the key itself', () => {
+    const parsed = { items: [{ name: 'keyless' }, { id: 'undefined', name: 'stated' }] };
+
+    assert.strictEqual(getAtPath(parsed, 'items[id=undefined].name'), 'stated', 'an element lacking the key is never read as the string "undefined"');
   });
 });

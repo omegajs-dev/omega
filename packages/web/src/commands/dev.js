@@ -21,6 +21,7 @@ const {
   findBrandRoot, hasOmegaConfig, loadConfig, targetPortOffset,
 } = require('@omega.js/config');
 const { setEnvironment } = require('@omega.js/config/environment');
+const { isPlainObject } = require('@omega.js/config/merge');
 const { emitIcons } = require('@omega.js/devkit/icons');
 const { watchEnvChain } = require('@omega.js/devkit/env-watch');
 const { exitOnStop } = require('@omega.js/devkit/stop-signals');
@@ -35,9 +36,10 @@ const { devImageFallback } = require('../imagemin.js');
 const { configureOmega } = require('../engine.js');
 const reads = require('@omega.js/devkit/reads');
 const { reconcileSampleContent } = require('../sample-content.js');
-const { resolveThemeLayers } = require('../layers.js');
+const { assetLayers, frameworkDirs, layerRoots } = require('../layers.js');
+const { SECTION_DIRS } = require('../sections.js');
 const { consumerPaths, loadSiteData } = require('../consumer.js');
-const { PATHS, resolveClientEntry } = require('../paths.js');
+const { resolveClientEntry } = require('../paths.js');
 const { writeJson } = require('@omega.js/devkit/write-json');
 
 const logger = new Logger('dev');
@@ -118,6 +120,12 @@ module.exports = async function (options) {
   const devPorts = devPortsOption(paths.root, port, origin);
   const authPort = () => devPorts().ports.auth;
 
+  // The layer options every asset lane below reads (layers.js), from the Eleventy
+  // input dir as every other caller's are, so a brand's own src/themes/<id> is seen.
+  const layering = { consumerDir: paths.src, siteData };
+  const assetRoots = assetLayers(layering);
+  const framework = frameworkDirs(layering);
+
   // ---- Sample content on disk (docs/web/omega-sections-spec.md): mirror the
   // injected filler under the gitignored .omega/sample-content/ so it can be
   // read and copied: machine-owned, regenerated every boot, gone per-collection once the
@@ -125,7 +133,7 @@ module.exports = async function (options) {
   const samples = reconcileSampleContent({
     targetRoot: paths.root,
     consumerDir: paths.src,
-    defaultsDir: PATHS.defaults,
+    defaultsDir: framework.defaultsDir,
     env,
   });
   if (samples.written.length) {
@@ -133,23 +141,13 @@ module.exports = async function (options) {
   }
   samples.removed.forEach((collectionDir) => logger.log(`Sample content: ${collectionDir} is yours now — materialized samples removed`));
 
-  const activeTheme = (siteData.theme && siteData.theme.id) || 'classy';
-  const themeLayerDirs = resolveAssetThemeLayers(paths, activeTheme);
-  const layers = [
-    ...(fs.existsSync(paths.assets) ? [paths.assets] : []),
-    ...themeLayerDirs,
-    PATHS.core,
-  ];
-
   // ---- Fresh output + dev assets
   fs.rmSync(paths.out, { recursive: true, force: true });
 
   const build = (only) => buildAssets({
-    layers,
-    themeRoots: themeLayerDirs,
-    sectionRoots: [paths.src, ...themeLayerDirs],
-    themesDir: PATHS.themes,
-    coreDir: PATHS.core,
+    ...assetRoots,
+    themesDir: framework.themesDir,
+    coreDir: framework.coreDir,
     outDir: paths.out,
     clientEntry,
     dev: true,
@@ -199,27 +197,15 @@ module.exports = async function (options) {
   // Runtime icon set (/assets/icons/) — the browser-side auto-renderer fetches
   // these on demand (JS-set fa-* markup, e.g. the share buttons); emitted once
   // at boot like the statics (the set never changes mid-dev).
-  emitIcons({ outDir: paths.out, coreIconsDir: path.join(PATHS.core, 'icons'), env });
+  emitIcons({ outDir: paths.out, coreIconsDir: path.join(framework.coreDir, 'icons'), env });
   emitLanguageFlags({ outDir: paths.out });
 
   // ---- Rebuild assets in place on source changes
-  const watchDirs = [
-    paths.assets,
-    ...themeLayerDirs,
-    path.join(PATHS.core, 'js'),
-    path.join(PATHS.core, 'css'),
-    // Consumer-local section/component assets live OUTSIDE the asset
-    // trees (src/_sections): theme-layer sections are covered by the theme
-    // roots above.
-    path.join(paths.src, '_sections'),
-    path.join(paths.src, '_components'),
-  ].filter((dir) => fs.existsSync(dir));
-
   // A rebuild folds its content lists (the font preloads, `js.imports`) into
   // the LIVE manifest, so the served head never waits on an unrelated edit.
   // The manifest file is the courier (the watch target registered below).
   watchAssetSources({
-    dirs: watchDirs,
+    dirs: assetWatchDirs(layering),
     clientDist: path.dirname(clientEntry),
     build,
     manifest,
@@ -271,7 +257,6 @@ module.exports = async function (options) {
       return configureOmega(eleventyConfig, {
         consumerDir: paths.src,
         siteData,
-        activeTheme,
         assetManifest: manifest,
         env,
         environment: 'development',
@@ -309,16 +294,21 @@ module.exports = async function (options) {
 };
 
 /**
- * The asset lane's theme layer chain. It must resolve from the Eleventy input dir
- * (`src/themes/<id>`), as every other caller does: from the target ROOT a brand's
- * own theme is invisible to the build and the watcher, and the site silently
- * renders with the packaged theme's styles.
- * @param {object} paths - consumerPaths() output
- * @param {string} activeTheme - theme id
- * @returns {string[]} ordered theme layer dirs
+ * The dirs the asset watcher rebuilds on: the `assets` lane's brand and theme
+ * levels, core's js and css, and the brand's own section folders (a theme's sit
+ * inside its root above). Existing dirs only: fs.watch needs one.
+ * @param {object} options - layers.js's layer options ({ consumerDir, siteData, ... })
+ * @returns {string[]} the dirs to watch
  */
-function resolveAssetThemeLayers(paths, activeTheme) {
-  return resolveThemeLayers({ activeTheme, consumerDir: paths.src, themesDir: PATHS.themes });
+function assetWatchDirs(options) {
+  const { coreDir } = frameworkDirs(options);
+  const brandSectionBases = layerRoots('sections', options).filter((root) => root.layer === 'consumer');
+  return [
+    ...layerRoots('assets', options).filter((root) => root.layer !== 'framework').map((root) => root.dir),
+    path.join(coreDir, 'js'),
+    path.join(coreDir, 'css'),
+    ...brandSectionBases.flatMap((root) => SECTION_DIRS.map((dir) => path.join(root.dir, dir))),
+  ].filter((dir) => fs.existsSync(dir));
 }
 
 // The session's server-options objects, keyed by (outDir, authPort) — why they
@@ -453,7 +443,7 @@ function watchAssetSources(options) {
  * @param {object} [options]
  * @param {string} [options.environment] - the environment whose overlay counts (default: the one `env` names)
  * @param {object} [options.env] - the environment reloaded, the object the verb loaded (default: process.env)
- * @returns {{ inputs: Array<{ layer: string, path: string }>, close: function }}
+ * @returns {{ inputs: Array<{ level: string, file: string }>, close: function }}
  */
 function watchEnvSources(root, { environment, env } = {}) {
   return watchEnvChain({ projectDir: root, target: 'web', environment, env, log: (line) => logger.log(line) });
@@ -800,7 +790,7 @@ function loadPortPins(root, { env }) {
       return {};
     }
     const config = loadConfig(root, 'web', { env }).config;
-    return config.ports && typeof config.ports === 'object' ? config.ports : {};
+    return isPlainObject(config.ports) ? config.ports : {};
   } catch (error) {
     return {};
   }
@@ -837,7 +827,7 @@ module.exports.resolveWebsitePort = resolveWebsitePort;
 module.exports.websiteWantedPort = websiteWantedPort;
 module.exports.devPortsOption = devPortsOption;
 module.exports.devServerOptions = devServerOptions;
-module.exports.resolveAssetThemeLayers = resolveAssetThemeLayers;
+module.exports.assetWatchDirs = assetWatchDirs;
 module.exports.registerTemplateWatchTargets = registerTemplateWatchTargets;
 module.exports.watchAssetSources = watchAssetSources;
 module.exports.watchEnvSources = watchEnvSources;

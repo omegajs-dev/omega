@@ -1,9 +1,11 @@
 /**
  * Every flag an `omega test` line may carry, in one list for every verb: a brand
  * root hands each flag it does not own to every target. Any other is refused by
- * name. No dependency, so the verb table and a CLI's parse read it without
- * loading the kit's runner.
+ * name. Stdlib plus the camelCase rule, so the verb table and a CLI's parse
+ * read it without loading the kit's runner.
  */
+
+const { camelTwins } = require('../camel-case.js');
 
 // The flags that take no value: `--continue` is the backend's target checks',
 // `--test` and `-t` the verb's own flag spellings.
@@ -21,12 +23,10 @@ const RUN_USAGE = 'a run takes omega test [--target=<names>] [--scope=brand|fram
  * @returns {string|null} The refusal line, or null when every flag is one a run takes.
  */
 function unknownFlagRefusal(options) {
-  const flag = Object.keys(options).find((name) => {
-    if (name === '_' || options[name] === undefined || RUN_FLAGS.includes(name)) return false;
-    // The parse writes each kebab flag under its camel spelling too, which is no flag of its own
-    const kebab = name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
-    return kebab === name || !(kebab in options);
-  });
+  const twins = camelTwins(options);
+  const flag = Object.keys(options).find((name) => (
+    name !== '_' && options[name] !== undefined && !RUN_FLAGS.includes(name) && !twins.has(name)
+  ));
   if (flag === undefined) return null;
   return `omega test refuses ${flag.length === 1 ? '-' : '--'}${flag}: ${RUN_USAGE}`;
 }

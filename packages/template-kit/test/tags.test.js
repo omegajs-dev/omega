@@ -105,8 +105,8 @@ describe('tags', () => {
     assert.strictEqual(await rendererOf()('{% omega_external %}'), '');
   });
 
-  test('omega_social builds platform URLs from page.resolved.config.socials', async () => {
-    const render = rendererOf({ page: { resolved: { config: { socials: { twitter: 'somiibo', tumblr: 'myblog' } } } } });
+  test('omega_social builds platform URLs from resolved.config.socials in scope', async () => {
+    const render = rendererOf({ page: { url: '/' }, resolved: { config: { socials: { twitter: 'somiibo', tumblr: 'myblog' } } } });
 
     assert.strictEqual(await render('{% omega_social "twitter" %}'), 'https://twitter.com/somiibo');
     assert.strictEqual(await render('{% omega_social "tumblr" %}'), 'https://myblog.tumblr.com');
@@ -114,9 +114,7 @@ describe('tags', () => {
     assert.strictEqual(await rendererOf({ page: {} })('{% omega_social "twitter" %}'), '');
   });
 
-  test('omega_social reads the SSG\'s own `resolved` scope too, and the { handle, redirect } entry form', async () => {
-    // @omega.js/web's data cascade puts `resolved` beside `page`, not inside it:
-    // a page-only lookup resolves nothing on an omega build
+  test('omega_social reads the { handle, redirect } entry form', async () => {
     const socialOf = (socials, platform) => rendererOf({ page: { url: '/' }, resolved: { config: { socials } } })(`{% omega_social "${platform}" %}`);
     assert.strictEqual(await socialOf({ twitter: 'somiibo' }, 'twitter'), 'https://twitter.com/somiibo');
 

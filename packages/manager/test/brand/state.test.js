@@ -220,6 +220,42 @@ describe('brand-state', () => {
     assert.strictEqual(report.next, 'npx omega migrate');
   });
 
+  test('a parent brand whose company config carries a retired key is legacy, its own files clean', async (t) => {
+    const root = await completeBrand(t);
+    const file = path.join(root, 'config', 'omega.json5');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^\{$/m, "{\n  company: { id: 'self' },"));
+    fs.mkdirSync(path.join(root, 'company', 'config'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'company', 'config', 'omega.json5'), "{ translation: { exclude: ['docs'] } }\n");
+
+    const report = await brandState(root);
+
+    assert.strictEqual(report.state, 'legacy');
+    assert.strictEqual(report.next, 'npx omega migrate');
+  });
+
+  test('a brand whose only retired key sits at the root of its web target\'s own file is legacy', async (t) => {
+    const root = await completeBrand(t);
+    fs.mkdirSync(path.join(root, 'targets', 'web', 'config'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'targets', 'web', 'config', 'omega.json5'), "{ favicon: { path: 'https://cdn.acme.test/favicon' } }\n");
+
+    const report = await brandState(root);
+
+    assert.strictEqual(report.state, 'legacy', JSON.stringify(report));
+  });
+
+  test('a retired key inside a company entry no type is found for is not legacy, since migrate leaves it to the hand', async (t) => {
+    const root = await completeBrand(t);
+    const file = path.join(root, 'config', 'omega.json5');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^\{$/m, "{\n  company: { id: 'self' },"));
+    fs.mkdirSync(path.join(root, 'company', 'config'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'company', 'config', 'omega.json5'), '{ targets: { docs: { web_manager: { a: 1 } } } }\n');
+
+    const report = await brandState(root);
+
+    assert.strictEqual(report.state, 'brand', JSON.stringify(report));
+    assert.strictEqual(report.next, 'npm start', JSON.stringify(report));
+  });
+
   test('inside a target, the report is the brand root\'s and inTarget names the target', async (t) => {
     const root = await completeBrand(t);
     const targetDir = path.join(root, 'targets', 'web');

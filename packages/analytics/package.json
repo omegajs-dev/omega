@@ -6,6 +6,7 @@
   "main": "./src/index.js",
   "exports": {
     ".": "./src/index.js",
+    "./attribution": "./src/attribution.js",
     "./catalog": "./src/catalog.js",
     "./core": "./src/core.js",
     "./consent": "./src/consent.js",

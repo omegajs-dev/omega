@@ -169,13 +169,12 @@ describe('defaults scaffold (devkit engine)', () => {
     assert.strictEqual(jetpack.exists(path.join(targetDir, 'config', 'omega.json5')), false);
   });
 
-  test('an old-template AGENTS.md converges, keeping the consumer notes under the Custom marker', () => {
+  test('a hand-written unmarked AGENTS.md converges, keeping the consumer notes under the Custom marker', () => {
     const tmp = mkTmp('extension-defaults-');
-    jetpack.write(path.join(tmp, 'AGENTS.md'),
-      '# ========== Default Values ==========\n# OMEGA Extension consumer project\nframework guidance\n\n# ========== Custom Values ==========\n\n## Project-specific notes\n\nAdd anything specific to THIS project here. Edits below this line are preserved across framework re-syncs.\n\nOur deploy needs the VPN up.\n');
+    jetpack.write(path.join(tmp, 'AGENTS.md'), '# Acme notes\n\nOur deploy needs the VPN up.\n');
     const result = scaffoldDefaults({ outputDir: tmp });
 
-    assert.strictEqual(jetpack.read(path.join(tmp, 'AGENTS.md')), '<!-- ========== Default Values ========== -->\n@node_modules/@omega.js/manager/AGENTS.md\n\n<!-- ========== Custom Values ========== -->\nOur deploy needs the VPN up.\n');
+    assert.strictEqual(jetpack.read(path.join(tmp, 'AGENTS.md')), '<!-- ========== Default Values ========== -->\n@node_modules/@omega.js/manager/AGENTS.md\n\n<!-- ========== Custom Values ========== -->\n# Acme notes\n\nOur deploy needs the VPN up.\n');
     assert.strictEqual(result.merged.includes('AGENTS.md'), true);
   });
 

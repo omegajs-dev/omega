@@ -1,7 +1,7 @@
 /**
  * Ensure Workers + routes match `edge.providers.cloudflare.workers`
- * [{ name, route, script, env, secrets }]. script resolves in the brand's
- * workers/ first, then the company tree's, then this service's; secrets
+ * [{ name, route, script, env, secrets }]. script resolves at the strongest
+ * level holding `workers/<script>`: brand, company, then this service; secrets
  * names brand .env keys; route supports `{ domain }` templating. Every worker
  * also gets a FUNCTIONS_REGION plain_text binding, config's Cloud Functions region.
  *
@@ -11,10 +11,9 @@
  * config does not name is removed, and an empty list removes them all.
  */
 const { join } = require('node:path');
-const { FUNCTIONS_REGION } = require('@omega.js/config');
+const { FUNCTIONS_REGION, levelFile } = require('@omega.js/config');
 const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
-const { resolveCompany } = require('@omega.js/config');
 const { templateObject } = require('../../../config.js');
 const { cacheRead } = require('../lib/read-cache.js');
 const { accountId: resolveAccountId } = require('../lib/account-id.js');
@@ -47,14 +46,12 @@ function ownedBy(worker, tag) {
 }
 
 function resolveScript(brandRoot, script, { env }) {
-  const brandPath = join(brandRoot, 'workers', script);
-  const companyPath = resolveCompany(brandRoot, undefined, { env }).file(join('workers', script));
-  const frameworkPath = join(__dirname, '..', 'workers', script);
-  const found = [brandPath, companyPath, frameworkPath].find((p) => p && jetpack.exists(p) === 'file');
+  const frameworkRoot = join(__dirname, '..');
+  const found = levelFile(join('workers', script), { brandRoot, frameworkRoot, env });
   if (!found) {
-    throw new Error(`Worker script not found: ${script} (looked in ${brandPath}, the company tree, and ${frameworkPath})`);
+    throw new Error(`Worker script not found: ${script} (looked in ${join(brandRoot, 'workers', script)}, the company tree, and ${join(frameworkRoot, 'workers', script)})`);
   }
-  return jetpack.read(found);
+  return jetpack.read(found.path);
 }
 
 // Values come from the manage run's environment, the brand .env cascade

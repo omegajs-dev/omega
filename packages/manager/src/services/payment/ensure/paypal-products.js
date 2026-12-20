@@ -12,6 +12,7 @@
  */
 const chalk = require('chalk').default;
 const { paypalIntervalFor } = require('@omega.js/config');
+const { upperFirst } = require('@omega.js/client/modules/text-case.js');
 const { paidProducts, productDisplayName, productImage } = require('../lib/payment-utils.js');
 const { writeBrandConfig } = require('../../../lib/config-write.js');
 
@@ -184,7 +185,7 @@ async function ensurePlans(api, paypalProductId, product, brandConfig, dryRun) {
 
     // Create the twins nothing matched
     for (const twinTrialDays of missing) {
-      const intervalName = interval.charAt(0).toUpperCase() + interval.slice(1);
+      const intervalName = upperFirst(interval);
       const planName = `${productDisplayName(brandConfig, product)} (${intervalName}${isSkipTrialTwin(twinTrialDays) ? ', no trial' : ''})`;
 
       if (dryRun) {

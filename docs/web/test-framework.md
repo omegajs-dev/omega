@@ -99,7 +99,7 @@ Resolution is omega's flat, extensionless URL contract: `/foo` is served by `dis
 - The key is the dist-relative page emitting the link; the values are the site-absolute URLs it may leave unresolved. **Any other page linking at the same URL still fails**, so a brand page never rides on a declared gap.
 - **A declared exception that has started resolving is itself a failure.** An exception standing over a fixed link is a mask over the next regression at that URL, so the list has to shrink when the break is fixed.
 - The file is json5 ([#490](https://github.com/omegajs-dev/omega/issues/490)) because an exception has to carry the reason it exists **beside it**, in a comment. A rationale kept in a worksheet somewhere never travels with the list.
-- A malformed file is a hard error, never a silently empty map, and a file left at the retired `config/link-exceptions.json` name fails loudly with the rename instead of quietly excusing nothing.
+- A malformed file is a hard error, never a silently empty map. A missing `config/link-exceptions.json5` is no exceptions; no other name is read.
 
 ### The built-output audit checks
 

@@ -17,7 +17,7 @@ const { driveWizard } = require('../../lib/onboard-seams.js');
 const { recordBrand } = require('@omega.js/config');
 const { startRegistry } = require('@omega.js/devkit/test/loopback-registry');
 
-const { runOnboard, deriveId, deriveName, deriveUrl, deriveEmail } = require('../../../src/onboard.js');
+const { runOnboard, deriveId, deriveUrl, deriveEmail } = require('../../../src/onboard.js');
 const { runManage } = require('../../../src/manage.js');
 const { buildScaffoldPlan } = require('../../../src/lib/scaffold.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');
@@ -66,13 +66,12 @@ const WIZARD_ANSWERS = {
 
 describe('onboard', () => {
   // ─── Derivation units ────────────────────────────────────────────────────────
-  test('deriveId/deriveName/deriveUrl: dir names → wizard defaults', () => {
+  test('deriveId/deriveUrl: dir names → wizard defaults', () => {
     assert.strictEqual(deriveId('My Brand 2'), 'my-brand-2');
     assert.strictEqual(deriveId('acme-demo'), 'acme-demo');
     assert.strictEqual(deriveId('123-acme'), 'acme'); // ids start with a letter
     assert.strictEqual(deriveId('!!!'), null);
 
-    assert.strictEqual(deriveName('acme-demo'), 'Acme Demo');
     assert.strictEqual(deriveUrl('acme-demo'), 'https://acmedemo.com'); // dashes drop out (omega-manager parity)
   });
 
@@ -461,32 +460,6 @@ describe('onboard', () => {
     const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
     assert.match(readme, /`targets\/admin\/`/);
     assert.deepStrictEqual(Object.keys(readConfig(root).targets), ['web', 'admin']);
-  });
-
-  // ─── Legacy port ─────────────────────────────────────────────────────────────
-  test('port: a carried legacy oauth.json converts ONCE into the canonical google-oauth.json', async () => {
-    const root = mkTmp('omega-onboard-');
-    const secrets = path.join(root, '.omega', 'secrets');
-    fs.mkdirSync(secrets, { recursive: true });
-    fs.writeFileSync(path.join(secrets, 'oauth.json'), `${JSON.stringify({
-      googleClientId: '1234-abc.apps.googleusercontent.com',
-      googleClientSecret: 'legacy-secret',
-    }, null, 2)}\n`);
-
-    // The write gate holds: a dry run plans and converts nothing
-    const dry = await runOnboard(root, { id: 'ported', manage: false, dryRun: true });
-    assert.strictEqual(dry.legacyOAuth, undefined);
-    assert.strictEqual(fs.existsSync(path.join(secrets, 'google-oauth.json')), false);
-
-    const report = await runOnboard(root, { id: 'ported', manage: false });
-
-    assert.strictEqual(report.legacyOAuth.converted, true);
-    assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(secrets, 'google-oauth.json'), 'utf8')), { clientId: '1234-abc.apps.googleusercontent.com', clientSecret: 'legacy-secret' });
-    // One-time: the inert legacy file is gone, so nothing dual-reads it later
-    assert.strictEqual(fs.existsSync(path.join(secrets, 'oauth.json')), false);
-
-    const rerun = await runOnboard(root, { manage: false });
-    assert.strictEqual(rerun.legacyOAuth.converted, false);
   });
 
   // ─── The company field ────────────────────────────────────────────────

@@ -13,10 +13,12 @@
 const path = require('node:path');
 const chalk = require('chalk').default;
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
+const { upperFirst } = require('@omega.js/client/modules/text-case.js');
 
 const { resolveBrandRoot, discoverTargets } = require('./brand.js');
 const { resolveTargetRun } = require('./framework-bin.js');
 const { runCommand } = require('./run-command.js');
+const { targetEnv } = require('./target-env.js');
 const { PICKER_FLAG, assertPickerFlags, selectTargets, buildForwardedFlags } = require('./target-selection.js');
 
 // Both spellings of the flag this fan-out consumes (see the header)
@@ -58,7 +60,7 @@ async function runVerbFanout(verb, options = {}, deps = {}) {
   }
 
   const forwarded = buildForwardedFlags(options, DRY_RUN_KEYS);
-  const dryRun = !!(options['dry-run'] || options.dryRun);
+  const dryRun = !!options.dryRun;
 
   console.log(chalk.bold(`\nOMEGA brand ${verb}: ${path.basename(brandRoot)}${dryRun ? chalk.dim(' (dry run)') : ''} ${chalk.dim(`(${selected.map((entry) => entry.name).join(' → ')})`)}`));
 
@@ -73,8 +75,8 @@ async function runVerbFanout(verb, options = {}, deps = {}) {
  * @param {Array} input.selected - The discovered targets, already in order.
  * @param {string[]} input.forwarded - The args every target's script receives after `--`.
  * @param {boolean} [input.dryRun] - Stop at each lane's plan where the verb's row says so.
- * @param {Function} [input.run] - The runner (runCommand unless a test seams it), handed `input.env` (default: process.env).
- * @param {Function} [input.resolve] - entry to its run; a fan-out verb's `resolveTargetRun` unless given.
+ * @param {Function} [input.run] - The runner (runCommand unless a test seams it), handed `targetEnv`'s answer over `input.env` (default: process.env).
+ * @param {Function} [input.resolve] - entry to its run, which is handed `input.env` as it is; a fan-out verb's `resolveTargetRun` unless given.
  * @returns {Promise<number|undefined>} 1 when any target failed, a stop's own code once one ended a target, else nothing
  */
 async function walkTargets({ verb, selected, forwarded, dryRun = false, run = runCommand, resolve, env = process.env }) {
@@ -107,13 +109,14 @@ async function walkTargets({ verb, selected, forwarded, dryRun = false, run = ru
     }
 
     console.log(chalk.cyan(`${`\n─── ${label} ${chalk.dim(`(${resolved.framework || 'custom'})`)}: ${resolved.label}`.trimEnd()} ───`));
-    const result = await run(resolved.command, resolved.args, entry.path, undefined, { env });
+    // A `resolve` of the caller's runs the framework's CLI by path, which folds for itself
+    const result = await run(resolved.command, resolved.args, entry.path, undefined, { env: resolve ? env : targetEnv(entry, verb, { shell: env }) });
     if (result.stopped) return result.code;
 
     summary.push({ name: entry.name, ok: result.success, detail: result.error });
   }
 
-  console.log(chalk.bold(`\n${verb.charAt(0).toUpperCase()}${verb.slice(1)} summary`));
+  console.log(chalk.bold(`\n${upperFirst(verb)} summary`));
   for (const entry of summary) {
     console.log(entry.ok
       ? `  ${chalk.green('✓')} ${entry.name}`

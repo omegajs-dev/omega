@@ -156,8 +156,6 @@ Mint the token with `claude setup-token` (valid ~1 year). When it expires, reque
 
 > **Caveats:** the Bearer/beta subscription path is undocumented and may change. Usage is subject to the subscription's rate limits (not API-tier limits). For high-volume production traffic, prefer `anthropic` + `ANTHROPIC_API_KEY`.
 
-The legacy `src/omega/libraries/openai.js` is a thin compatibility shim that re-exports the OpenAI provider class: existing callers using `new OpenAI(ctx, key)` still work unchanged.
-
 | File | Purpose |
 |---|---|
 | `src/omega/libraries/ai/index.js` | Unified `AI` class (dispatches by provider; the one normalize point: prompt/message forms, prompt-file loading, universal injections, ambiguity guards; structured-messages detection) |
@@ -168,4 +166,3 @@ The legacy `src/omega/libraries/openai.js` is a thin compatibility shim that re-
 | `src/omega/libraries/ai/providers/claude-code.js` | claude-code provider (Claude Messages API, OAuth Bearer, subscription billing, native tool_use) |
 | `src/omega/libraries/ai/providers/anthropic-format.js` | Shared pure formatters for both Claude providers (tool defs, message building, extraction) |
 | `src/omega/libraries/ai/providers/test.js` | Deterministic `test` provider (scripted directives; dev/testing only) |
-| `src/omega/libraries/openai.js` | Back-compat shim → providers/openai.js |

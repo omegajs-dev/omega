@@ -19,7 +19,7 @@ const { renderCompanyGitignore } = require('./gitignore.js');
 
 // Directories init guarantees inside the tree, company-dir-relative. The signing
 // tree is created empty so the App Store Connect `AuthKey_*.p8` has an obvious
-// home before any run; the assets service seeds a brand's PSDs from templates.
+// home before any run; the assets service reads a PSD the brand lacks from templates.
 const COMPANY_DIRS = [
   '.omega/certificates/apple/certificates',
   '.omega/certificates/apple/csr',
@@ -95,8 +95,8 @@ function renderCompanyReadme(name) {
 The files every brand of this company inherits. A brand joins by naming it:
 \`company: { id: '<this brand's brand.id>' }\` in its own \`config/omega.json5\`.
 
-Inheritance is ONE rule: a brand-level file the child lacks resolves from here
-at the same relative path, so a new kind of shared file costs no code.
+The company is one level of the cascade: a file a brand holds at the same
+relative path wins over the one here, and one the brand lacks resolves from here.
 
 - \`config/omega.json5\`: the config layer (under the brand's own file).
 - \`.env\`: the shared secrets, loaded UNDER each brand's own \`.env\`
@@ -104,7 +104,8 @@ at the same relative path, so a new kind of shared file costs no code.
 - \`.omega/certificates/apple/\`: the shared Apple signing tree. One Apple
   account signs everything the company ships. Gitignored; drop the App Store
   Connect \`AuthKey_*.p8\` here.
-- \`assets/templates/\`: the shared PSD templates a brand's assets run seeds from.
+- \`assets/templates/\`: the shared PSD templates, resolved for a brand that
+  holds none of that name (the brand's own wins).
 - \`config/hooks/<point>.js\`: company-wide owner hooks (the brand's own wins).
 
 Resolved, never copied: nothing here is written into a brand.

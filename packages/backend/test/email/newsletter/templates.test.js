@@ -419,6 +419,13 @@ describe('Newsletter template fixture suite', () => {
     }
   }));
 
+  test('an unknown newsletter template name fails naming the three, never another template', step(async () => {
+    assert.throws(() => resolveTemplate('nonexistent-template'), {
+      code: 400,
+      message: 'Unknown newsletter template "nonexistent-template": use clean, editorial or field-report',
+    });
+  }));
+
   test('template-owned schemas are exported and merged correctly', step(async () => {
     for (const templateName of TEMPLATES) {
       const t = resolveTemplate(templateName);
