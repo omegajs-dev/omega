@@ -11,6 +11,7 @@
  */
 const { instanceEnv } = require('../../../../libraries/env.js');
 const { FULL_REFUND_DAYS } = require('../../../../libraries/payment/refund-policy.js');
+const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
 
 module.exports = {
   /**
@@ -24,7 +25,6 @@ module.exports = {
    * @returns {{ amount: number, currency: string, full: boolean }}
    */
   async processRefund({ resourceId, uid, ctx }) {
-    const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
     const stripe = StripeLib.init({ env: instanceEnv(ctx.omega) });
 
     // 1. Retrieve subscription to get latest_invoice
@@ -124,7 +124,6 @@ module.exports = {
    * @returns {{ amount: number, currency: string, full: boolean }}
    */
   async processOneTimeRefund({ resourceId, uid, order, ctx }) {
-    const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
     const stripe = StripeLib.init({ env: instanceEnv(ctx.omega) });
 
     const session = await stripe.checkout.sessions.retrieve(resourceId);

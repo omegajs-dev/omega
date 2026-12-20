@@ -1,11 +1,13 @@
-let nanoId;
-let _;
 let sanitizeHtml;
 
+const _ = require('lodash');
+const nanoId = require('nanoid');
+const { Timestamp } = require('firebase-admin/firestore');
 const { projectUserForLog } = require('../helpers/log-redaction.js');
 const { User } = require('../helpers/account.js');
 const Settings = require('./settings.js');
 const { slugify } = require('@omega.js/client/modules/slugify.js');
+const { isPlainObject } = require('@omega.js/config/merge');
 
 /**
  * Utilities: the process service of shared helpers (`omega.utilities`), built
@@ -18,9 +20,6 @@ class Utilities {
    * @param {object} omega - the Omega instance (Firestore and Auth through `omega.firebase.admin`).
    */
   constructor(omega) {
-    // Libraries
-    _ = require('lodash');
-
     // Cache
     this.cache = {};
 
@@ -384,11 +383,6 @@ class Utilities {
     options = options || {};
     options.size = options.size || 14;
 
-    // Load library
-    nanoId = nanoId
-      ? nanoId
-      : require('nanoid');
-
     // Custom alphabet
     const alphabet = nanoId.customAlphabet(
       nanoId.urlAlphabet.replace(/_|-/g, ''),
@@ -428,7 +422,6 @@ class Utilities {
 
       // Log
       if (options.readTime) {
-        const { Timestamp } = require('firebase-admin/firestore')
         const time = Math.round(new Date(options.readTime).getTime() / 1000 / 60);
         const timeLog = new Date(time * 1000 * 60);
 
@@ -495,6 +488,7 @@ class Utilities {
 
     // Handle strings
     if (typeof input === 'string') {
+      // Heavy (it brings postcss and htmlparser2): loaded on the first sanitize pass alone
       sanitizeHtml = sanitizeHtml
         ? sanitizeHtml
         : require('sanitize-html');
@@ -507,7 +501,7 @@ class Utilities {
     }
 
     // Handle objects
-    if (typeof input === 'object') {
+    if (isPlainObject(input)) {
       const result = {};
       for (const [key, value] of Object.entries(input)) {
         result[key] = this.sanitize(value);
@@ -539,7 +533,7 @@ class Utilities {
       return input.map(item => this.trim(item));
     }
 
-    if (typeof input === 'object') {
+    if (isPlainObject(input)) {
       const result = {};
       for (const [key, value] of Object.entries(input)) {
         result[key] = this.trim(value);

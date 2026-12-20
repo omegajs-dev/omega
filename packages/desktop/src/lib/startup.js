@@ -5,6 +5,7 @@
 // This lib never creates a window: it exposes the mode and the consumer's main.js decides.
 // Linux has no standard login-launch signal, so a launch there counts as a user launch.
 
+const { isPlainObject } = require('@omega.js/config/merge');
 const LoggerLite = require('./logger-lite.js');
 
 const logger = new LoggerLite('startup');
@@ -17,6 +18,23 @@ const LOGIN_ARG   = '--omega-launched-at-login';   // marker for Windows + Linux
 // The env keys the boot summary logs: the environment input, the login-item override,
 // and the two a parent process leaks in (ELECTRON_RUN_AS_NODE turns Electron into Node)
 const BOOT_ENV_KEYS = ['OMEGA_ENVIRONMENT', 'OMEGA_FORCE_LOGIN_ITEM', 'ELECTRON_RUN_AS_NODE', 'NODE_ENV'];
+
+/**
+ * An openAtLogin value: the object `{ enabled, mode }`, or `{}` when absent. A null
+ * is "no value", so it reads as absent too.
+ * @param {*} value - `config.startup.openAtLogin`, or a `setOpenAtLogin()` argument.
+ * @returns {object} The object itself, or `{}`.
+ * @throws {TypeError} On anything else, a boolean included.
+ */
+function readOpenAtLogin(value) {
+  if (value === undefined || value === null) {
+    return {};
+  }
+  if (!isPlainObject(value)) {
+    throw new TypeError('config.startup.openAtLogin must be an object { enabled, mode }');
+  }
+  return value;
+}
 
 const startup = {
   _initialized: false,
@@ -109,18 +127,19 @@ const startup = {
     return VALID_MODES.includes(raw) ? raw : 'normal';
   },
 
-  // openAtLogin block reads. `_loginEnabled` defaults to true; `_loginMode` defaults to 'hidden'.
+  // The openAtLogin block, `{}` when absent. `_loginEnabled` defaults to true (apps
+  // open at login by default); `_loginMode` defaults to 'hidden'.
+  _openAtLogin() {
+    return readOpenAtLogin(startup._omega.config.startup?.openAtLogin);
+  },
+
   _loginEnabled() {
-    const v = startup._omega.config.startup?.openAtLogin;
-    if (typeof v === 'boolean') return v;                          // back-compat for boolean form
-    if (v && typeof v === 'object') return v.enabled !== false;    // object form: default true
-    return true;                                                   // unset → true (apps open at login by default)
+    return startup._openAtLogin().enabled !== false;
   },
 
   _loginMode() {
-    const v = startup._omega.config.startup?.openAtLogin;
-    if (v && typeof v === 'object' && VALID_MODES.includes(v.mode)) return v.mode;
-    return 'hidden';                                               // default: launch hidden at login
+    const { mode } = startup._openAtLogin();
+    return VALID_MODES.includes(mode) ? mode : 'hidden';
   },
 
   // True if this launch is hidden — combines user-launch mode (always honored) with
@@ -157,28 +176,20 @@ const startup = {
 
   // Public mutators
 
-  // Toggle the OS open-at-login flag. Pass a boolean for back-compat, or an object
-  // { enabled, mode } to control both. Persists via setLoginItemSettings; does not mutate config.
+  // Toggle the OS open-at-login flag: an object { enabled, mode }, or nothing for
+  // enabled in the configured mode. Persists via setLoginItemSettings; does not mutate config.
   // No-op in dev (no packaged build = no point registering electron.app for login-launch).
   setOpenAtLogin(input) {
+    const { enabled: wanted, mode: asked } = readOpenAtLogin(input);
+
     if (startup._isDev()) {
-      logger.log('setOpenAtLogin ignored — running in dev mode (set OMEGA_FORCE_LOGIN_ITEM=1 to override)');
+      logger.log('setOpenAtLogin ignored, running in dev mode (set OMEGA_FORCE_LOGIN_ITEM=1 to override)');
       return;
     }
 
-    let enabled;
-    let openAsHidden;
-    if (typeof input === 'boolean') {
-      enabled      = input;
-      openAsHidden = startup._loginMode() !== 'normal';
-    } else if (input && typeof input === 'object') {
-      enabled      = input.enabled !== false;
-      const mode   = VALID_MODES.includes(input.mode) ? input.mode : startup._loginMode();
-      openAsHidden = mode === 'hidden';
-    } else {
-      enabled      = true;
-      openAsHidden = startup._loginMode() !== 'normal';
-    }
+    const enabled      = wanted !== false;
+    const mode         = VALID_MODES.includes(asked) ? asked : startup._loginMode();
+    const openAsHidden = mode === 'hidden';
 
     startup._electron.app.setLoginItemSettings({
       openAtLogin:  enabled,

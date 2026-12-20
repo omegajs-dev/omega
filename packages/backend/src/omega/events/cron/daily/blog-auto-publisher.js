@@ -8,6 +8,7 @@
  */
 import powertools from 'node-powertools';
 import moment from 'moment';
+import fetch from 'wonderful-fetch';
 
 import {
   PROMPT_SOURCE,
@@ -17,6 +18,7 @@ import {
   getRecentTitles,
 } from '../../../libraries/content/source-resolver.js';
 import { isCapturing } from '../../../libraries/capture-gate.js';
+import { buildPublicConfig } from '../../../routes/brand/public-config.js';
 
 let postId;
 
@@ -39,7 +41,7 @@ export default async ({ ctx, omega, context }) => {
 
   postId = moment().unix();
 
-  const brandConfig = await buildBrandConfig(omega.config);
+  const brandConfig = buildPublicConfig(omega.config);
   ctx.log('Brand config', brandConfig);
 
   const blog = omega.config.blog;
@@ -47,6 +49,7 @@ export default async ({ ctx, omega, context }) => {
   const admin = omega.firebase.admin;
 
   const providerName = Object.keys(blog.providers || {}).find((key) => blog.providers[key]) || 'ghostii';
+  // A path known only at the call: the article engine the config names
   const { default: provider } = await import(`../../../libraries/content/${providerName}.js`);
 
   for (const entry of contentArray) {
@@ -94,13 +97,7 @@ export default async ({ ctx, omega, context }) => {
   }
 };
 
-async function buildBrandConfig(config) {
-  const { buildPublicConfig } = await import('../../../routes/brand/public-config.js');
-  return buildPublicConfig(config);
-}
-
 async function fetchRemoteBrand(brandUrl) {
-  const { default: fetch } = await import('wonderful-fetch');
   return fetch(`${brandUrl}/omega/brand`, {
     timeout: 120000,
     tries: 3,
@@ -186,7 +183,7 @@ async function harvest(ctx, entry, admin, provider, omega) {
       id: postId++,
       author: entry.author,
       postPath: entry.postPath,
-      source: source.trackingData?.url || null,
+      source: source.trackingData?.url,
     };
     ctx.log('harvest(): publishArgs', publishArgs);
 

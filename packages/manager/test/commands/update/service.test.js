@@ -55,7 +55,7 @@ function run(root, targetPath, options = {}) {
   return targets({
     brandRoot: root,
     targets: [{ name: 'website', path: targetPath, target: 'web' }],
-    options,
+    options: { shell: process.env, ...options },
   });
 }
 
@@ -264,6 +264,8 @@ describe('update', () => {
     });
     jetpack.write(path.join(root, 'node_modules', '@omega.js', 'desktop', 'package.json'), { name: '@omega.js/desktop', version: '0.1.0' });
 
+    const env = ownEnv({ OMEGA_NON_INTERACTIVE: '1' });
+
     await targets({
       brandRoot: root,
       targets: [
@@ -271,7 +273,7 @@ describe('update', () => {
         { name: 'extension', path: extensionPath, target: 'extension' },
         { name: 'desktop', path: desktopPath, target: 'desktop' },
       ],
-      options: { env: ownEnv({ OMEGA_NON_INTERACTIVE: '1' }) },
+      options: { env, shell: env },
     });
 
     assert.deepStrictEqual(jetpack.read(path.join(webPath, 'dist', 'args.json'), 'json'), ['--cached-only'], 'web');

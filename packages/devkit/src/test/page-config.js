@@ -6,8 +6,6 @@
 const PAGE_CONFIG = {
   environment: 'testing',
   brand: { id: 'test' },
-  firebase: { app: { enabled: false } },
-  sentry: { enabled: false },
   serviceWorker: { enabled: false },
   refreshNewVersion: { enabled: false },
   pushNotifications: { enabled: false },

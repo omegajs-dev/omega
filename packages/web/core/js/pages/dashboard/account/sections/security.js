@@ -4,6 +4,7 @@
 
 // Libraries
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
+import { titleCase } from '@omega.js/client/modules/text-case.js';
 import omega from '@omega.js/web/runtime';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
 
@@ -669,11 +670,7 @@ function formatSessionLocation(session) {
   const parts = [];
 
   if (session.city) {
-    // Capitalize first letter of each word in city name
-    const cityFormatted = session.city.split(' ').map(word =>
-      word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()
-    ).join(' ');
-    parts.push(cityFormatted);
+    parts.push(titleCase(session.city));
   }
 
   if (session.region) {

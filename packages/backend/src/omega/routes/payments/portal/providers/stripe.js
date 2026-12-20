@@ -4,6 +4,7 @@
  * The portal config is lazily created and cached per cold start.
  */
 const { instanceEnv } = require('../../../../libraries/env.js');
+const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
 
 // The portal configuration ID of each Stripe client (no cancellation allowed)
 const portalConfigIds = new WeakMap();
@@ -20,7 +21,6 @@ module.exports = {
    * @returns {object} { url }
    */
   async createPortalSession({ uid, email, returnUrl, ctx }) {
-    const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
     const stripe = StripeLib.init({ env: instanceEnv(ctx.omega) });
 
     // Resolve the Stripe customer for this user

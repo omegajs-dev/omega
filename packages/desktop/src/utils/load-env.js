@@ -21,7 +21,7 @@ const { deriveSigningEnv } = require('@omega.js/devkit/signing-env');
  */
 function loadDesktopEnv(projectRoot, { logger, env = process.env } = {}) {
   // The cascade first (shell > target .env > brand .env > company .env). The
-  // target name delivers the schema's `deliverAs` renames.
+  // target name keeps the shared levels to desktop's keys and delivers the renames.
   loadEnv(projectRoot, { target: 'desktop', env });
 
   const result = deriveSigningEnv({ env, targetDir: projectRoot });

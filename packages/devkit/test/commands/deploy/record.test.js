@@ -2,10 +2,8 @@
  * Deploy record: brand-root-resolved `<target>` under the `deploy`
  * section of .omega/state.json, written by deploy verbs, read by the
  * testing service to split never-deployed (nudge) from deployed-but-down
- * (error). state.json is the ONE sectioned record file: a brand still
- * carrying the interim .omega/deploys.json (0.45.0) has it adopted once,
- * loudly, and a brand still carrying retired config-shaped keys beside its
- * records keeps them untouched.
+ * (error). state.json is the ONE record file this module reads, and every
+ * section beside `deploy` stays untouched.
  */
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, captureConsole } = require('@omega.js/devkit/test');
@@ -13,7 +11,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { recordDeploy, readDeployRecord } = require('../../../src/deploy-record.js');
-const { stripAnsi } = require('../../../src/attach-log-file.js');
 
 function makeBrand() {
   const root = mkTmp('deploy-record-');
@@ -34,11 +31,6 @@ function readRecords(root) {
 function writeState(root, state) {
   fs.mkdirSync(path.join(root, '.omega'), { recursive: true });
   fs.writeFileSync(path.join(root, '.omega', 'state.json'), JSON.stringify(state));
-}
-
-function writeLegacyDeploys(root, records) {
-  fs.mkdirSync(path.join(root, '.omega'), { recursive: true });
-  fs.writeFileSync(path.join(root, '.omega', 'deploys.json'), JSON.stringify(records));
 }
 
 describe('deploy-record', () => {
@@ -94,42 +86,7 @@ describe('deploy-record', () => {
     assert.strictEqual(state.deploy.web.method, 'direct', 'the deploy section is the only one this module writes');
   });
 
-  test('a standalone .omega/deploys.json is adopted into state.json, LOUDLY, and the old file goes', (t) => {
-    const root = makeBrand();
-    writeLegacyDeploys(root, { backend: { at: '2026-08-01T00:00:00.000Z', method: 'firebase' } });
-
-    const lines = captureConsole(t);
-    const result = readDeployRecord({ dir: root, target: 'backend' });
-
-    assert.strictEqual(result.method, 'firebase', 'the old record is not lost');
-    assert.deepStrictEqual(readRecords(root).backend, { at: '2026-08-01T00:00:00.000Z', method: 'firebase' }, 'adopted whole, stamps intact');
-    assert.strictEqual(fs.existsSync(path.join(root, '.omega', 'deploys.json')), false, 'the old file is removed');
-
-    assert.strictEqual(lines.length, 1, 'ONE line, not a per-record chorus');
-    const notice = stripAnsi(lines[0]);
-    assert.match(notice, /\[@omega\.js\/devkit:deploy-record\]/, 'the log-tag convention');
-    assert.match(notice, /deploys\.json/, 'names what was adopted');
-    assert.match(notice, /state\.json/, 'names where it landed');
-    assert.match(notice, /removed/, 'says the old file went');
-
-    const quiet = captureConsole(t);
-    recordDeploy({ dir: root, target: 'web' });
-    assert.deepStrictEqual(quiet, [],'adoption is ONE-TIME — the next write is silent');
-    assert.strictEqual(readRecords(root).backend.method, 'firebase', 'the adopted record survives the next write');
-  });
-
-  test('an EMPTY legacy deploys.json is cleaned up silently: no "Adopted 0" line', (t) => {
-    const root = makeBrand();
-    writeLegacyDeploys(root, {});
-
-    const lines = captureConsole(t);
-    recordDeploy({ dir: root, target: 'web' });
-
-    assert.strictEqual(fs.existsSync(path.join(root, '.omega', 'deploys.json')), false, 'the empty husk still goes');
-    assert.deepStrictEqual(lines, [], 'nothing was adopted, so nothing is announced');
-  });
-
-  test('an unmigrated brand reads its records in place: retired keys untouched, nothing announced', (t) => {
+  test('a state.json holding other sections reads its records in place: the rest untouched, nothing announced', (t) => {
     const root = makeBrand();
     writeState(root, {
       edge: { zoneId: 'zone-abc' },
@@ -139,7 +96,7 @@ describe('deploy-record', () => {
 
     const lines = captureConsole(t);
     const result = readDeployRecord({ dir: root, target: 'backend' });
-    assert.strictEqual(result.method, 'firebase', 'the record is already home — read in place, no adoption');
+    assert.strictEqual(result.method, 'firebase', 'the record is read in place');
     assert.deepStrictEqual(lines, [], 'nothing moved, so nothing is announced');
 
     const quiet = captureConsole(t);
@@ -149,18 +106,7 @@ describe('deploy-record', () => {
     const state = readState(root);
     assert.strictEqual(state.deploy.backend.method, 'firebase', 'the existing record survives the write');
     assert.strictEqual(state.deploy.web.method, 'direct');
-    assert.deepStrictEqual(state.edge, { zoneId: 'zone-abc' }, 'retired content is the state-retirement migration\'s to move, never this module\'s');
+    assert.deepStrictEqual(state.edge, { zoneId: 'zone-abc' }, 'a section other than deploy is never this module\'s');
     assert.deepStrictEqual(state.search, { propertyUrl: 'sc-domain:fixture-brand.test' });
-  });
-
-  test('a record already in state.json wins over the legacy file it adopts beside', (t) => {
-    const root = makeBrand();
-    recordDeploy({ dir: root, target: 'web', detail: { method: 'direct' } });
-    writeLegacyDeploys(root, { web: { at: '2021-01-01T00:00:00.000Z', method: 'stale-file' }, desktop: { at: 'd' } });
-
-    captureConsole(t);
-    assert.strictEqual(readDeployRecord({ dir: root, target: 'web' }).method, 'direct', 'the newer write is the record');
-
-    assert.strictEqual(readDeployRecord({ dir: root, target: 'desktop' }).at, 'd', 'the rest of the old file is still adopted');
   });
 });

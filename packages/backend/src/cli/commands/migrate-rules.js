@@ -4,24 +4,13 @@ const jetpack = require('fs-jetpack');
 const BaseCommand = require('./base-command');
 const { writeJson } = require('@omega.js/devkit/write-json');
 const { shownPath } = require('@omega.js/devkit/typed-path');
-const {
-  BRAND_RULES_FILE,
-  COMPILED_RULES_FILE,
-  MARKER_MIGRATION_COMMAND,
-  compileFirestoreRules,
-  deferredRulesTarget,
-  ensureBrandRulesSource,
-} = require('../utils/compile-rules');
+const { BRAND_RULES_FILE, COMPILED_RULES_FILE, compileFirestoreRules } = require('../utils/compile-rules');
+const { MARKER_MIGRATION_COMMAND, deferredRulesTarget, migrateBrandRulesSource } = require('../utils/rules-migration');
 
-/**
- * `omega migrate:rules`: the one-time move onto the compiled rules model.
- *
- * A brand whose firebase.json still names its own `firestore.rules` deploys the
- * brand half alone. Adopting the compiled artifact CHANGES what the live project
- * enforces, so this verb does it, run alone and deliberately, and the target
- * checks defer instead. Idempotent: a brand already on `dist/firestore.rules` is
- * reported and left alone.
- */
+// `omega migrate:rules`: the one-time move onto the compiled rules model, run alone. It converts the
+// brand's firestore.rules and points firebase.json at dist/firestore.rules, which CHANGES what the
+// live project enforces; the target checks never do either, they stop until firebase.json names it.
+// A target already on dist/firestore.rules is reported and left alone.
 class MigrateRulesCommand extends BaseCommand {
   async execute() {
     const projectDir = this.main.firebaseProjectPath;
@@ -48,7 +37,7 @@ class MigrateRulesCommand extends BaseCommand {
     this.ui.blank();
 
     // Half one: the brand's authored source, migrated in place.
-    const result = ensureBrandRulesSource({ projectDir: projectDir });
+    const result = migrateBrandRulesSource({ projectDir: projectDir });
 
     // A pre-family source is refused untouched, so NEITHER half may run:
     // repointing firebase.json here would deploy a compile of a file still

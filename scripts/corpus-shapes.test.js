@@ -21,6 +21,7 @@ const { runOnboard } = require(path.join(MONOREPO_ROOT, 'packages', 'manager', '
 const { ONBOARD_TARGETS } = require(path.join(MONOREPO_ROOT, 'packages', 'manager', 'src', 'lib', 'default-targets.js'));
 const { loadSiteData } = require('@omega.js/web');
 const { setEnvironment } = require('@omega.js/config/environment');
+const { kebabTitle } = require('@omega.js/client/modules/text-case.js');
 
 // A cell's ceiling: onboard plus a real web build, two for the sibling cell.
 const CELL_TIMEOUT = 300000;
@@ -52,10 +53,6 @@ const POST_MARKER = 'Corpus Post Alpha';
 // ships no `_theme.js` (base's is the floor) and no `fonts/` (the lane falls back to
 // the shadowed theme's) ON PURPOSE, which keeps both fallbacks pinned here.
 const THEME_OVERRIDE_FIXTURE = path.join(__dirname, 'corpus-fixtures', 'theme-override');
-
-function deriveName(id) {
-  return id.split('-').map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
-}
 
 function expectedTargets(cell) {
   return cell.targets ? cell.targets.split(',') : ONBOARD_TARGETS;
@@ -117,7 +114,6 @@ async function buildWebTarget(brandRoot, targetDirName = 'web') {
   try {
     await buildSite({
       consumerDir: paths.src,
-      siteAssetsDir: paths.assets,
       siteData: loadSiteData(paths.root), // the REAL config chain (throws on invalid)
       outDir: paths.out,
       clientEntry: resolveClientEntry(),
@@ -158,7 +154,7 @@ function readDist(outDir) {
 }
 
 function assertWebInvariants(cell, pages) {
-  const name = deriveName(cell.id);
+  const name = kebabTitle(cell.id);
   const theme = cell.theme || 'classy';
   const failures = [];
   const need = (condition, label) => { if (!condition) failures.push(label); };
@@ -209,7 +205,7 @@ async function proveTwoWebTargets(brandRoot, cell) {
 
   const failures = [];
   const need = (condition, label) => { if (!condition) failures.push(label); };
-  const baseName = deriveName(cell.id);
+  const baseName = kebabTitle(cell.id);
   const adminName = `${baseName} Admin`;
 
   // Declare the sibling: a second web target NAMED admin, overriding brand.name

@@ -24,6 +24,14 @@ describe('routes/admin/users/list', () => {
     assert.ok(row.auth === null || Array.isArray(row.auth.providers), 'auth join carries providers');
   });
 
+  test('a-fractional-limit-answers-a-whole-page', async () => {
+    const { http } = await emulator();
+    const response = await http.as('admin').get('omega/admin/users/list', { limit: 33.7 });
+
+    assertSuccess(response, 'Route responds');
+    assert.strictEqual(response.data.users.length, 33, 'the fraction is dropped');
+  });
+
   test('search-filters-by-email-prefix', async () => {
     const { http } = await emulator();
     const response = await http.as('admin').get('omega/admin/users/list', { search: '_test.admin' });

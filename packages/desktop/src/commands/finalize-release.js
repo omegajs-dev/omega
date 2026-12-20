@@ -20,8 +20,7 @@ const logger = build.logger('finalize-release');
 module.exports = async function finalizeRelease(options = {}) {
   const { env = process.env } = options;
   const argv = options._ || [];
-  // The parse mints both spellings of a kebab flag (--signed-dir, signedDir).
-  const signedDir = options.signedDir || options['signed-dir'];
+  const signedDir = options.signedDir;
   const doPublish = options.publish === true;
 
   if (!signedDir && !doPublish) {

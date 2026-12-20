@@ -791,7 +791,13 @@ describe('PayPal planPeriodEnd(): the one period end of a plan', () => {
   test('a unit PayPal does not bill by throws naming the plan, for the period and the trial alike', () => {
     const plan = { id: 'P-ODD', billing_cycles: [{ ...trial, frequency: { interval_unit: 'FORTNIGHT', interval_count: 1 } }, regular('FORTNIGHT', 1)] };
 
-    assert.throws(() => PayPal.planPeriodEnd(plan, '2026-03-01T03:00:00Z'), { message: 'PayPal plan "P-ODD": Unknown billing unit "FORTNIGHT"' });
-    assert.throws(() => toUnifiedSubscription({ start_time: '2026-03-01T03:00:00Z', _plan: plan }), { message: 'PayPal plan "P-ODD": Unknown billing unit "FORTNIGHT"' });
+    const namesThePlan = (e) => {
+      assert.strictEqual(e.message, 'PayPal plan "P-ODD": Unknown billing unit "FORTNIGHT"');
+      assert.strictEqual(e.cause.message, 'Unknown billing unit "FORTNIGHT"');
+      return true;
+    };
+
+    assert.throws(() => PayPal.planPeriodEnd(plan, '2026-03-01T03:00:00Z'), namesThePlan);
+    assert.throws(() => toUnifiedSubscription({ start_time: '2026-03-01T03:00:00Z', _plan: plan }), namesThePlan);
   });
 });

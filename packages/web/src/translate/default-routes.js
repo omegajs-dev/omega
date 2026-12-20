@@ -12,7 +12,7 @@
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const yaml = require('js-yaml');
-const { PATHS } = require('../paths.js');
+const { frameworkDirs } = require('../layers.js');
 
 // The legal boilerplate's family, named because TWO derivations read it: the
 // never-translated set below, and legalRoutes() — the generator harvests those
@@ -104,7 +104,7 @@ function isPlumbing(layout) {
  *   shape (no leading slash)
  */
 function scanDefaults(defaultsDir) {
-  const dir = path.resolve(defaultsDir || PATHS.defaults);
+  const dir = path.resolve(frameworkDirs({ defaultsDir }).defaultsDir);
 
   if (!derived.has(dir)) {
     const excluded = new Set();

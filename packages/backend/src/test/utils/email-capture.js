@@ -99,7 +99,7 @@ function summarize(html) {
  * @param {object} omega - The booted Omega instance whose project owns the store
  * @param {object} options
  * @param {object[]} options.to - The built email's `to` list (`[{ email, name }]`)
- * @param {string} options.template - The template that rendered it (post legacy-name resolution)
+ * @param {string} options.template - The template that rendered it
  * @param {string} options.subject - The subject line
  * @param {string} options.html - The rendered body, reduced to `summary`
  * @param {number|null} [options.sendAt] - The scheduled UNIX second, or null for "now"

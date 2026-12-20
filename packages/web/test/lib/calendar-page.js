@@ -20,15 +20,16 @@ const markup = () => fs.readFileSync(LAYOUT, 'utf8').split(/^---$/m).slice(2).jo
  * @param {object} [options]
  * @param {object[]} [options.campaigns]
  * @param {Object<string, object|Function>} [options.routes]
+ * @param {string} [options.html] - the page's markup, the layout's own by default
  * @returns {Promise<object>} what `casePage` hands back
  */
-async function calendarPage({ campaigns = [], routes } = {}) {
+async function calendarPage({ campaigns = [], routes, html = markup() } = {}) {
   const page = await brandPage({
-    url: 'https://brand.test/admin/calendar', html: markup(), routes, modules: { calendar: CALENDAR_PAGE }, config: PAGE_CONFIG,
+    url: 'https://brand.test/admin/calendar', html, routes, modules: { calendar: CALENDAR_PAGE }, config: PAGE_CONFIG,
   });
   await page.call(({ calendar }, seeded) => { calendar.boot(seeded); }, campaigns);
 
   return page;
 }
 
-module.exports = { calendarPage };
+module.exports = { calendarPage, markup };

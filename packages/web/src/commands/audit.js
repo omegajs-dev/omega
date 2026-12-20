@@ -16,6 +16,7 @@ const jetpack = require('fs-jetpack');
 const Logger = require('@omega.js/devkit/logger');
 const { isInside } = require('@omega.js/devkit/typed-path');
 const { clearLockOnExit } = require('@omega.js/devkit/chrome-lock');
+const { camelCase } = require('@omega.js/client/modules/text-case.js');
 const { consumerPaths } = require('../consumer.js');
 
 const logger = new Logger('audit');
@@ -121,9 +122,9 @@ module.exports = async function (options) {
 };
 
 /**
- * The armed thresholds: `--min-<category>` for each Lighthouse category, in
- * both the dashed and the camelized form the parse mints. An absent flag leaves its
- * category ungated (report-only is the default).
+ * The armed thresholds: `--min-<category>` for each Lighthouse category, read
+ * under its camel name, the one a command reads every flag at. An absent flag
+ * leaves its category ungated (report-only is the default).
  * @param {object} options - the parsed CLI options
  * @returns {Object<string, number>} category id → minimum score
  */
@@ -132,8 +133,7 @@ function parseThresholds(options) {
 
   for (const category of CATEGORIES) {
     const flag = `min-${category}`;
-    const camel = flag.replace(/-([a-z])/g, (m, letter) => letter.toUpperCase());
-    const raw = options[flag] !== undefined ? options[flag] : options[camel];
+    const raw = options[camelCase(flag)];
 
     if (raw === undefined || raw === null || raw === '' || raw === false) {
       continue;
@@ -151,14 +151,14 @@ function parseThresholds(options) {
 }
 
 /**
- * The perceived-usability bar: `--max-lcp=<ms>` in both the dashed and the
- * camelized form, null when the flag is absent (report-only, same default as
- * the category thresholds). The bar to aim for is 1s to usable.
+ * The perceived-usability bar: `--max-lcp=<ms>`, read under its camel name,
+ * null when the flag is absent (report-only, same default as the category
+ * thresholds). The bar to aim for is 1s to usable.
  * @param {object} options - the parsed CLI options
  * @returns {number|null} the maximum acceptable LCP in milliseconds
  */
 function parseMaxLcp(options) {
-  const raw = options['max-lcp'] !== undefined ? options['max-lcp'] : options.maxLcp;
+  const raw = options.maxLcp;
 
   if (raw === undefined || raw === null || raw === '' || raw === false) {
     return null;

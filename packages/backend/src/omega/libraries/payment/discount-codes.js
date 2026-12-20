@@ -8,6 +8,7 @@
  *     If omitted, the code is valid for everyone.
  */
 const { User } = require('../../helpers/account.js');
+const { errorWithCode } = require('../../helpers/error-with-code.js');
 const registry = require('./providers/index.js');
 
 // A User from a raw doc; a User passes through
@@ -170,11 +171,7 @@ function chargeableAmount(listPrice, discount, { provider }) {
   // A priced product that discounts to nothing can only have got there through a
   // code, since applyToAmount() returns the base untouched without one
   if (!capability.acceptsZeroCharge && listPrice > 0 && amount <= 0) {
-    const error = new Error(`Discount code ${discount.code} covers the full $${Number(listPrice).toFixed(2)} price, so there is nothing for ${capability.name} to charge. Remove the code or choose another payment method.`);
-
-    error.code = 400;
-
-    throw error;
+    throw errorWithCode(`Discount code ${discount.code} covers the full $${Number(listPrice).toFixed(2)} price, so there is nothing for ${capability.name} to charge. Remove the code or choose another payment method.`, 400);
   }
 
   return amount;

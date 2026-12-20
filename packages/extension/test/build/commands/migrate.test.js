@@ -26,8 +26,8 @@ describe('migrateTarget: the flat hook files move into the nested layout', () =>
     const result = migrateTarget(tmp);
 
     assert.deepStrictEqual(result.due, [
-      'move hooks/build:pre.js to hooks/build/pre.js',
-      'move hooks/middleware:request.js to hooks/middleware/request.js',
+      'move hooks/build:pre.js → hooks/build/pre.js',
+      'move hooks/middleware:request.js → hooks/middleware/request.js',
     ]);
     assert.deepStrictEqual(result.changed, []);
     assert.deepStrictEqual(result.errors, []);
@@ -41,8 +41,8 @@ describe('migrateTarget: the flat hook files move into the nested layout', () =>
     const first = migrateTarget(tmp, { execute: true });
 
     assert.deepStrictEqual(first.changed, [
-      'moved hooks/build:pre.js to hooks/build/pre.js',
-      'moved hooks/middleware:request.js to hooks/middleware/request.js',
+      'moved hooks/build:pre.js → hooks/build/pre.js',
+      'moved hooks/middleware:request.js → hooks/middleware/request.js',
     ]);
     assert.deepStrictEqual(first.due, []);
     assert.strictEqual(jetpack.exists(path.join(tmp, 'hooks', 'build:pre.js')), false);
@@ -52,11 +52,21 @@ describe('migrateTarget: the flat hook files move into the nested layout', () =>
     assert.deepStrictEqual(migrateTarget(tmp), { due: [], changed: [], errors: [] });
   });
 
-  test('a nested file already there is named in the move that overwrites it', () => {
+  test('a nested file already there refuses that move in both modes, both files intact, and the other moves still run', () => {
+    const refusal = 'refused hooks/build:pre.js → hooks/build/pre.js: hooks/build/pre.js is already there; compare the two, keep one by hand, then run `omega migrate --execute` again';
     const tmp = stageFlatHooks();
     jetpack.write(path.join(tmp, 'hooks', 'build', 'pre.js'), 'module.exports = async () => "nested";\n');
 
-    assert.strictEqual(migrateTarget(tmp).due[0], 'move hooks/build:pre.js to hooks/build/pre.js, overwriting the file already there');
+    const report = migrateTarget(tmp);
+    assert.deepStrictEqual(report.errors, [refusal]);
+    assert.deepStrictEqual(report.due, ['move hooks/middleware:request.js → hooks/middleware/request.js']);
+
+    const executed = migrateTarget(tmp, { execute: true });
+    assert.deepStrictEqual(executed.errors, [refusal]);
+    assert.deepStrictEqual(executed.changed, ['moved hooks/middleware:request.js → hooks/middleware/request.js']);
+    assert.strictEqual(jetpack.read(path.join(tmp, 'hooks', 'build:pre.js')), 'module.exports = async () => "pre";\n');
+    assert.strictEqual(jetpack.read(path.join(tmp, 'hooks', 'build', 'pre.js')), 'module.exports = async () => "nested";\n');
+    assert.strictEqual(jetpack.read(path.join(tmp, 'hooks', 'middleware', 'request.js')), 'module.exports = async () => "request";\n');
   });
 
   test('a `file:` install and a post-2.0.0 spec have nothing to migrate', () => {

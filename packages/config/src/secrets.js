@@ -10,6 +10,7 @@
  */
 
 const { keyPath, itemPath } = require('./paths.js');
+const { isPlainObject } = require('./merge.js');
 
 // Suffix-anchored shapes: *secret / *password / *token / *credential(s) /
 // secretKey / secret_key / privateKey / private_key (+ _id — the pasted
@@ -23,7 +24,7 @@ function walk(node, path, found) {
     return;
   }
 
-  if (typeof node !== 'object' || node === null) {
+  if (!isPlainObject(node)) {
     return;
   }
 

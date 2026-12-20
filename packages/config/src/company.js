@@ -4,8 +4,8 @@
  * `{ id, name, url, images, credit, cloud: { config }, webhooks }`, one shape
  * at every level. A brand with no company resolves to its own name, url and
  * `cloud.config` under a null id, and `credit` says whether a parent is named.
- * Inheritance is ONE rule: a file the child lacks resolves from the parent's
- * `company/` tree at the same path, through `file(relPath)`. The machine registry
+ * `file(relPath)` reads the company level alone (its `company/` tree); which
+ * level's file wins is levels.js's `levelFile`. The machine registry
  * `~/.omega/brands.json` says where the parent sits; off this laptop the
  * deploy's generated `config/company-resolved.json5` stands in for it.
  * The contract: docs/manager/company.md.
@@ -19,6 +19,7 @@ const { writeJson } = require('@omega.js/devkit/write-json');
 const { omegaHome } = require('@omega.js/devkit/omega-home');
 const { isPlainObject } = require('./merge.js');
 const { setAtPath } = require('./defaults.js');
+const { getAtPath } = require('./paths.js');
 
 const logger = new Logger('company');
 
@@ -76,7 +77,7 @@ function registryFile({ env = process.env } = {}) {
 function readJson(file) {
   try {
     const parsed = JSON5.parse(fs.readFileSync(file, 'utf8'));
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+    return isPlainObject(parsed) ? parsed : null;
   } catch {
     return null;
   }
@@ -210,12 +211,10 @@ function warnMissing(id) {
  * @returns {object} e.g. `{ cloud: { config: {...} } }`.
  */
 function carried(source) {
-  // lazy require: validate.js reads RESOLVED_COMPANY_KEYS from this module
-  const { getPath } = require('./validate.js');
   const sections = {};
 
   PARENT_SECTIONS.forEach((dotted) => {
-    const value = getPath(source, dotted);
+    const value = getAtPath(source, dotted);
     setAtPath(sections, dotted, isPlainObject(value) ? structuredClone(value) : {});
   });
 
@@ -277,7 +276,7 @@ function wordmarkOf(brand) {
 }
 
 /**
- * The resolver's answer, built around ONE inheritance rule.
+ * The resolver's answer, with `file()` the company level's own read.
  * @param {object} facts - The company's id/name/url/images/root, the `source`
  *   its PARENT_SECTIONS are carried from, the brand's own `webhooks` statement
  *   and `brandId`, plus the generated layer's config when there is no tree to
@@ -287,12 +286,9 @@ function wordmarkOf(brand) {
 function answer({ id = null, name = null, url = null, images = {}, source = null, root = null, config = null, configFile = null, webhooks = true, brandId = null }) {
   const dir = companyDir(root);
 
-  // The WHOLE inheritance rule: a brand-level file the child lacks resolves
-  // from the parent's company/ at the same relative path. Nothing per-kind.
-  const file = (relPath) => {
-    const candidate = dir && relPath ? path.join(dir, relPath) : null;
-    return candidate && fs.existsSync(candidate) ? candidate : null;
-  };
+  // The company level's own read; which level wins is levels.js's levelFile.
+  // lazy require: levels.js depends on this module (resolveCompany)
+  const file = (relPath) => require('./levels.js').fileAt(dir, relPath);
 
   const layerFile = configFile || file(path.join('config', 'omega.json5'));
 
@@ -423,6 +419,7 @@ function companySection(company) {
 module.exports = {
   resolveCompany,
   companySection,
+  companyDir,
   recordBrand,
   readRegistry,
   registryFile,

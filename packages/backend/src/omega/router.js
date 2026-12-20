@@ -4,29 +4,9 @@
  * `/omega/*` are the framework's own: a consumer route rides its own Cloud
  * Function and hosting rewrite (`omega.routes.run()`), never this dispatch.
  */
-const path = require('path');
 const pipeline = require('./pipeline.js');
-
-// The framework's own route and schema trees
-const FRAMEWORK_ROUTES_DIR = path.resolve(__dirname, './routes');
-const FRAMEWORK_SCHEMAS_DIR = path.resolve(__dirname, './schemas');
-
-/**
- * The route path of a request: its path with the `/omega/` or `/omega_api/`
- * (direct Cloud Function URL) prefix stripped, else with the leading slash
- * stripped. The prefix must be a WHOLE first segment (longest alternative
- * first, then a slash or the end of the path), so /omega_api/… is never eaten
- * by `omega` and /omegatron/… is not a prefixed path at all.
- * @param {object} req - the request (only `req.path` is read).
- * @returns {string} the route path (e.g. /omega/user/sign-up → user/sign-up).
- */
-function resolveRoutePath(req) {
-  const urlPath = req.path || '';
-
-  return urlPath
-    .replace(/^\/(omega_api|omega)(\/|$)/, '')
-    .replace(/^\//, '');
-}
+const { FRAMEWORK_ROUTES_DIR, FRAMEWORK_SCHEMAS_DIR, resolveRoutePath } = require('./framework-dirs.js');
+const { sendJson } = require('../mcp/utils.js');
 
 /**
  * Check if a routePath is an MCP-related route and normalize it.
@@ -77,8 +57,8 @@ function dispatch(omega, req, res) {
 
   if (mcpRoutePath) {
     return pipeline.cors(req, res, async () => {
+      // handler.js loads the heavy MCP SDK, so only the MCP route pays for it
       const { handleMcpRoute } = require('../mcp/handler.js');
-      const { sendJson } = require('../mcp/utils.js');
 
       // cors() drops what this callback returns, so a throw left here is never answered
       try {
@@ -104,9 +84,6 @@ function dispatch(omega, req, res) {
 }
 
 module.exports = {
-  resolveRoutePath,
   resolveMcpRoutePath,
   dispatch,
-  FRAMEWORK_ROUTES_DIR,
-  FRAMEWORK_SCHEMAS_DIR,
 };

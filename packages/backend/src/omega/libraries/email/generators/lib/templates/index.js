@@ -4,7 +4,15 @@
  * Two resolve functions because the two systems have different input shapes:
  *   - resolveEmailTemplate('card')        → card/plain/order/feedback (used by renderEmail)
  *   - resolveNewsletterTemplate('clean')   → clean/editorial/field-report (used by renderNewsletter)
+ * An unknown name throws where it is resolved, never renders as another template.
  */
+const { errorWithCode } = require('../../../../../helpers/error-with-code.js');
+
+/** A registry's names as a reader lists them: `a, b or c`. */
+function namesOf(registry) {
+  const names = Object.keys(registry);
+  return `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`;
+}
 
 // --- Email templates (transactional + marketing) ---
 const card = require('./card.js');
@@ -17,8 +25,7 @@ const EMAIL_TEMPLATES = { card, plain, order, feedback };
 function resolveEmailTemplate(name) {
   const resolved = EMAIL_TEMPLATES[name];
   if (!resolved) {
-    console.warn(`Email template "${name}" not found, falling back to card`);
-    return EMAIL_TEMPLATES.card;
+    throw errorWithCode(`Unknown email template "${name}": use ${namesOf(EMAIL_TEMPLATES)}`, 400);
   }
   return resolved;
 }
@@ -31,7 +38,11 @@ const fieldReport = require('./field-report');
 const NEWSLETTER_TEMPLATES = { clean, editorial, 'field-report': fieldReport };
 
 function resolveNewsletterTemplate(name) {
-  return NEWSLETTER_TEMPLATES[name] || NEWSLETTER_TEMPLATES.clean;
+  const resolved = NEWSLETTER_TEMPLATES[name];
+  if (!resolved) {
+    throw errorWithCode(`Unknown newsletter template "${name}": use ${namesOf(NEWSLETTER_TEMPLATES)}`, 400);
+  }
+  return resolved;
 }
 
 function listNewsletterTemplates() {

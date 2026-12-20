@@ -520,23 +520,8 @@ config:
 
             <div class="mb-3">
               <label class="form-label">UTM overrides</label>
-              <div class="row g-2" id="utm-fields">
-                <div class="col-md-6">
-                  <input type="text" class="form-control form-control-sm" name="campaign.utm.utm_source" placeholder="utm_source">
-                </div>
-                <div class="col-md-6">
-                  <input type="text" class="form-control form-control-sm" name="campaign.utm.utm_medium" placeholder="utm_medium">
-                </div>
-                <div class="col-md-6">
-                  <input type="text" class="form-control form-control-sm" name="campaign.utm.utm_campaign" placeholder="utm_campaign">
-                </div>
-                <div class="col-md-6">
-                  <input type="text" class="form-control form-control-sm" name="campaign.utm.utm_term" placeholder="utm_term">
-                </div>
-                <div class="col-md-6">
-                  <input type="text" class="form-control form-control-sm" name="campaign.utm.utm_content" placeholder="utm_content">
-                </div>
-              </div>
+              <!-- One input per utm key, drawn from the one utm list by campaign-form.js -->
+              <div class="row g-2" id="utm-fields"></div>
             </div>
           </div>
 

@@ -53,7 +53,6 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   }
 
   // Fix other values
-  data.type = data.type;
   // `path` stays the caller's site-relative value; `repoPath` is where it lands
   data.target = target.name;
   data.repoPath = `${target.path}/${data.path}`;

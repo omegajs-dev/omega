@@ -26,6 +26,7 @@ const { resolveBrandRoot, loadBrand, discoverTargets } = require('../lib/brand.j
 const { NO_TARGETS_LINE } = require('../lib/default-targets.js');
 const { assertFamilyVersions } = require('../lib/preflight.js');
 const { targetScripts } = require('../lib/custom-target.js');
+const { targetEnv } = require('../lib/target-env.js');
 const { resolveTargetNode, nodeEnvFor } = require('../lib/node-version.js');
 const { PICKER_FLAG, assertPickerFlags, assertKnownTargets, parseTargetTokens, buildForwardedFlags } = require('../lib/target-selection.js');
 
@@ -212,10 +213,13 @@ module.exports = async (options = {}) => {
     throw new Error(`omega dev: ${sweep.healFailed.map((entry) => entry.packageName).join(', ')}: see above; nothing booted`);
   }
 
+  // The shell as it was before the walk loads the brand's .env into `env`, and before
+  // the walk's own headless switch below: what targetEnv starts every leg from.
+  const shell = { ...env };
+
   // A brand-level edit reaches the targets through this walk alone: the boot lane
   // unless `--full`, and headless, so an ask steps aside instead of stalling. The
-  // switch goes on `env` itself, since the keys the walk lands there are the legs'
-  // too, and is restored before any leg spawns (docs/shared/local-dev.md).
+  // switch goes on the walk's `env` and is restored after it (docs/shared/local-dev.md).
   const priorNonInteractive = env.OMEGA_NON_INTERACTIVE;
   env.OMEGA_NON_INTERACTIVE = '1';
   let report;
@@ -264,7 +268,7 @@ module.exports = async (options = {}) => {
   // The local certificate's root, resolved ONCE for every leg: a leg
   // that never speaks TLS ignores it, and this is verification rather than a
   // bypass, so Node prints no warning. A shell-set value wins verbatim.
-  const caPem = env.NODE_EXTRA_CA_CERTS || mkcertCaRootPem({ env });
+  const caPem = shell.NODE_EXTRA_CA_CERTS || mkcertCaRootPem({ env });
 
   // A target missing a machine tool, or with no `start` script, has no dev leg:
   // it steps aside, loudly. Read after the manage cycle, which writes a fresh
@@ -316,15 +320,16 @@ module.exports = async (options = {}) => {
 
     console.log(chalk.dim(`   ${name.padEnd(pad)} → ${leg.join(' ')} in ${entry.dir}${node ? ` (node ${node.major})` : ''}`));
 
+    const legEnv = targetEnv(entry, 'dev', { shell });
     const { child, closed } = startProgram(leg[0], leg.slice(1), {
       cwd: entry.path,
       stdio: ['ignore', 'pipe', 'pipe'],
       // Legs pipe their output — keep chalk colors when the parent's terminal
       // has them (the log tee strips ANSI either way)
       env: {
-        ...env,
-        ...nodeEnvFor(node, { env }),
-        FORCE_COLOR: process.stdout.isTTY ? '1' : env.FORCE_COLOR || '0',
+        ...legEnv,
+        ...nodeEnvFor(node, { env: legEnv }),
+        FORCE_COLOR: process.stdout.isTTY ? '1' : shell.FORCE_COLOR || '0',
         ...(caPem ? { NODE_EXTRA_CA_CERTS: caPem } : {}),
       },
       ownGroup: true,

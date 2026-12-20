@@ -5,6 +5,8 @@
  */
 
 import { formatDateUTC, formatTimeUTC } from './calendar-core.js';
+import { isWeekdayPattern, recurrenceDay } from './campaign-payload.js';
+import { UTM_KEYS } from '@omega.js/client/modules/attribution.js';
 
 /**
  * A date in the viewer's own time zone, as the editor and results window show it.
@@ -28,7 +30,7 @@ export function formatLocalDateTime(date) {
  * @param {string} pattern - weekly | monthly | monthly-weekday | quarterly | yearly
  */
 export function applyRecurrencePattern(pattern) {
-  const isWeekday = pattern === 'weekly' || pattern === 'monthly-weekday';
+  const isWeekday = isWeekdayPattern(pattern);
   const $dayInput = document.getElementById('campaign-recurrence-day');
 
   document.getElementById('recurrence-day-hint').textContent = isWeekday ? '(of week, 0=Sun)' : '(of month)';
@@ -106,6 +108,46 @@ export function updateLocalTimeHint() {
   $row.style.display = '';
 }
 
+/** Fill `#utm-fields` with one input per `UTM_KEYS` entry, in list order, replacing any it holds. */
+export function renderUtmFields() {
+  const $fields = document.getElementById('utm-fields');
+
+  $fields.textContent = '';
+  $fields.append(...UTM_KEYS.map((key) => {
+    const $column = document.createElement('div');
+    const $input = document.createElement('input');
+
+    $column.className = 'col-md-6';
+    $input.type = 'text';
+    $input.className = 'form-control form-control-sm';
+    $input.name = `campaign.utm.${key}`;
+    $input.placeholder = key;
+    $input.setAttribute('aria-label', key);
+    $column.append($input);
+    return $column;
+  }));
+}
+
+/**
+ * Select a stored value in a dropdown. One it does not list gets an option of its
+ * own, so a save sends it back; the option goes when the form resets.
+ * @param {string} id - the select's id
+ * @param {string|number} stored
+ */
+function selectStored(id, stored) {
+  const $select = document.getElementById(id);
+  const value = String(stored);
+
+  if (![...$select.options].some(($option) => $option.value === value)) {
+    const $option = new Option(value, value);
+
+    $select.append($option);
+    $select.form.addEventListener('reset', () => $option.remove(), { once: true });
+  }
+
+  $select.value = value;
+}
+
 /**
  * Load a stored campaign into every editor field.
  * @param {object} campaign - the campaign doc: `type`, `sendAt` (unix seconds), `settings`, `recurrence`
@@ -134,8 +176,8 @@ export function populateCampaignForm(campaign) {
   // Email fields
   document.getElementById('campaign-preheader').value = settings.preheader || '';
   document.getElementById('campaign-content').value = contentData.message || '';
-  document.getElementById('campaign-template').value = settings.template || 'card';
-  document.getElementById('campaign-sender').value = settings.sender || 'marketing';
+  selectStored('campaign-template', settings.template || 'card');
+  selectStored('campaign-sender', settings.sender || 'marketing');
 
   // Push fields
   document.getElementById('campaign-icon').value = settings.icon || '';
@@ -159,12 +201,8 @@ export function populateCampaignForm(campaign) {
 
   // UTM
   const utm = settings.utm || {};
-  const utmFields = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'];
-  utmFields.forEach((key) => {
-    const $input = document.querySelector(`input[name="campaign.utm.${key}"]`);
-    if ($input) {
-      $input.value = utm[key] || '';
-    }
+  UTM_KEYS.forEach((key) => {
+    document.querySelector(`input[name="campaign.utm.${key}"]`).value = utm[key] || '';
   });
 
   // Recurrence
@@ -180,8 +218,8 @@ export function populateCampaignForm(campaign) {
     document.getElementById('campaign-recurrence-pattern').value = pattern;
     document.getElementById('campaign-recurrence-hour').value = recurrence.hour || 0;
     document.getElementById('campaign-recurrence-minute').value = recurrence.minute || 0;
-    document.getElementById('campaign-recurrence-day').value = recurrence.day || 1;
-    document.getElementById('campaign-recurrence-nth').value = recurrence.nth || 2;
+    document.getElementById('campaign-recurrence-day').value = recurrenceDay(pattern, recurrence.day);
+    selectStored('campaign-recurrence-nth', recurrence.nth || 1);
     document.getElementById('campaign-recurrence-month').value = recurrence.month || 1;
     applyRecurrencePattern(pattern);
   } else {

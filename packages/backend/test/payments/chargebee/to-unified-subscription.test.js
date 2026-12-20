@@ -200,7 +200,11 @@ describe('Chargebee toUnifiedSubscription() transformation', () => {
   test('frequency-unknown-legacy-unit-throws-naming-the-subscription', async () => {
     assert.throws(
       () => toUnifiedSubscription({ id: 'sub_test_quarter', billing_period_unit: 'quarter' }),
-      { message: 'Chargebee subscription "sub_test_quarter": Unknown billing unit "quarter"' },
+      (e) => {
+        assert.strictEqual(e.message, 'Chargebee subscription "sub_test_quarter": Unknown billing unit "quarter"');
+        assert.strictEqual(e.cause.message, 'Unknown billing unit "quarter"');
+        return true;
+      },
       'a billing period unit the table lacks is refused, never read as no cadence',
     );
   });

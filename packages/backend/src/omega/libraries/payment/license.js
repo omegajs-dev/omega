@@ -8,6 +8,7 @@
  * every local lane keeps working. The `test` provider is never gated either.
  */
 const { envReader } = require('../env.js');
+const { errorWithCode } = require('../../helpers/error-with-code.js');
 
 /**
  * Refuse live payment processing on a keyless deploy.
@@ -20,13 +21,13 @@ const { envReader } = require('../env.js');
 function assertLicensedPayments(provider, { env } = {}) {
   if (envReader({ env }).get('OMEGA_LICENSE_STATUS') !== 'keyless') { return; }
 
-  const error = new Error(
+  const error = errorWithCode(
     `${provider} is disabled: this backend was deployed WITHOUT an OMEGA license, so live payment processing is off. `
     + 'A license is a subscription on omegajs.dev; put its account API key in the brand .env as OMEGA_LICENSE_KEY and deploy again. '
     + 'Test-mode payments keep working without one.',
+    500,
   );
   error.name = 'UnlicensedPaymentsError';
-  error.code = 500;
   throw error;
 }
 

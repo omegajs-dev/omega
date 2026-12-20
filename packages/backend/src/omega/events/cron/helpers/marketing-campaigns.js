@@ -2,7 +2,7 @@
  * The marketing campaigns cron's tuning, its campaign types, its generator table, its
  * push send and its error text (events/cron/frequent/marketing-campaigns.js),
  * one home for the job and its tests; the email queue job takes its lease, the admin
- * routes their types and push send, and the MCP tools its types from here too. It
+ * routes their types and push send, and the route schemas their types from here too. It
  * lives outside the schedule's folder, whose every file the cron runner runs as a job.
  */
 const notification = require('../../../libraries/notification.js');

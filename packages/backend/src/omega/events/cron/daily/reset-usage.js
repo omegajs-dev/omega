@@ -10,6 +10,7 @@
  *   those credits and a reset is not a revoke
  */
 
+import { isPlainObject } from '@omega.js/config/merge';
 // The features contract, shared with the gate, through the backend's one account door
 import account from '../../../helpers/account.js';
 
@@ -33,9 +34,7 @@ const FRAMEWORK_COUNTERS = ['email-preferences'];
  * @returns {boolean}
  */
 function isCounterBlock(value) {
-  return !!value
-    && typeof value === 'object'
-    && !Array.isArray(value)
+  return isPlainObject(value)
     && (typeof value.daily === 'number' || typeof value.monthly === 'number');
 }
 

@@ -8,6 +8,7 @@
 // runtime.json is harmless, because the pid inside it is the liveness check.
 
 const path = require('path');
+const { isPlainObject } = require('@omega.js/config/merge');
 
 const PROTOCOL_VERSION = 1;
 
@@ -100,10 +101,6 @@ function getInstalledAppPath(root, platform, { env = process.env } = {}) {
 // ─── Validators ───────────────────────────────────────────────────────────────
 // All return { valid: boolean, errors: [{ field, message }] } and never throw.
 
-function _isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
-
 function _isPositiveInt(value) {
   return Number.isInteger(value) && value > 0;
 }
@@ -121,7 +118,7 @@ function _isNonEmptyString(value) {
 function validateRuntime(obj) {
   const errors = [];
 
-  if (!_isPlainObject(obj)) {
+  if (!isPlainObject(obj)) {
     return { valid: false, errors: [{ field: '', message: 'runtime must be an object' }] };
   }
 
@@ -156,7 +153,7 @@ function validateRuntime(obj) {
 function validateRegisterPayload(obj) {
   const errors = [];
 
-  if (!_isPlainObject(obj)) {
+  if (!isPlainObject(obj)) {
     return { valid: false, errors: [{ field: '', message: 'payload must be an object' }] };
   }
 
@@ -195,7 +192,7 @@ function validateRegisterPayload(obj) {
 function validateDeregisterPayload(obj) {
   const errors = [];
 
-  if (!_isPlainObject(obj)) {
+  if (!isPlainObject(obj)) {
     return { valid: false, errors: [{ field: '', message: 'payload must be an object' }] };
   }
 

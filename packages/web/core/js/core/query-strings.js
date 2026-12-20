@@ -1,21 +1,5 @@
 // The utm set and the ad-platform click ids read off the landing URL.
-const UTM_PARAMS = [
-  'utm_source',
-  'utm_medium',
-  'utm_campaign',
-  'utm_term',
-  'utm_content'
-];
-
-const CLICK_ID_PARAMS = [
-  'fbclid',
-  'gclid',
-  'gbraid',
-  'wbraid',
-  'ttclid',
-  'msclkid',
-  'twclid'
-];
+import { UTM_KEYS, CLICK_ID_KEYS } from '@omega.js/client/modules/attribution.js';
 
 // Query Strings Module
 export default function ({ omega }) {
@@ -80,8 +64,8 @@ export default function ({ omega }) {
   }
 
   function buildTouch(urlParams) {
-    const tags = collectParams(urlParams, UTM_PARAMS);
-    const clickIds = collectParams(urlParams, CLICK_ID_PARAMS);
+    const tags = collectParams(urlParams, UTM_KEYS);
+    const clickIds = collectParams(urlParams, CLICK_ID_KEYS);
 
     return {
       ...(tags ? { tags: tags } : {}),

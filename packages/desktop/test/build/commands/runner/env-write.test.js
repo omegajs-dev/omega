@@ -118,7 +118,7 @@ describe('runner-env writeRunnerEnvValues', () => {
     try {
       let threw;
       try {
-        await signWindows({ target, 'verify-only': true, env: ownEnv({ OMEGA_RUNNER_HOME: home }) });
+        await signWindows({ target, verifyOnly: true, env: ownEnv({ OMEGA_RUNNER_HOME: home }) });
       } catch (e) { threw = e; }
       assert.notStrictEqual(threw, undefined);
       assert.ok(threw.message.includes('Refusing `sign-windows`'), `expected ${JSON.stringify(threw.message)} to include ${JSON.stringify('Refusing `sign-windows`')}`);
@@ -148,7 +148,7 @@ describe('runner-env writeRunnerEnvValues', () => {
     // The settings it misses are named in that home's own file.
     let threw;
     try {
-      await signWindows({ target, 'verify-only': true, env });
+      await signWindows({ target, verifyOnly: true, env });
     } catch (e) { threw = e; }
     assert.ok(threw?.message.includes(path.join(SCRATCH_HOME, ENV_FILE)), `expected ${JSON.stringify(threw?.message)} to name ${path.join(SCRATCH_HOME, ENV_FILE)}`);
     assert.strictEqual(fs.existsSync(env.LOCALAPPDATA), false);

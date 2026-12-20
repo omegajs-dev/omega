@@ -1,6 +1,7 @@
 /**
  * Test: MCP utility functions
- * Tests resolveAuthInfo, filterToolsByRole, loadConsumerTools, buildToolMap
+ * Tests resolveAuthInfo, filterToolsByRole, loadConsumerTools, buildToolMap, and the
+ * built-in tools' inputs read from their route schemas (routeInputSchema, withRouteInputs)
  */
 const fs = require('fs');
 const path = require('path');
@@ -248,5 +249,105 @@ export default [
 
     assert.ok(createCampaign, 'create_campaign is served');
     assert.deepStrictEqual(createCampaign.inputSchema.properties.type.enum, CAMPAIGN_TYPES);
+  });
+
+  // --- Every built-in tool takes its inputs from its route schema ---
+
+  /** The built tools, and the one of a name. */
+  const builtTools = () => require('../../dist/mcp/tools/index.js');
+  const builtTool = (name) => builtTools().find((t) => t.name === name);
+
+  test('every built-in tool offers exactly its route schema as JSON Schema', async () => {
+    const { routeInputSchema } = require('../../dist/mcp/utils.js');
+
+    for (const tool of builtTools()) {
+      assert.deepStrictEqual(tool.inputSchema, routeInputSchema(tool), `${tool.name} offers the ${tool.method} ${tool.path} schema`);
+    }
+  });
+
+  test('every top-level field of every built-in tool carries a description', async () => {
+    const bare = builtTools().flatMap((tool) => Object.entries(tool.inputSchema.properties)
+      .filter(([, property]) => typeof property.description !== 'string' || !property.description.trim())
+      .map(([key]) => `${tool.name}.${key}`));
+
+    assert.deepStrictEqual(bare, [], 'every offered field is described');
+  });
+
+  test('the assembler refuses a built-in tool that types its own inputSchema, naming it', async () => {
+    const { withRouteInputs } = require('../../dist/mcp/utils.js');
+    const typed = { name: 'typed_tool', method: 'GET', path: '/omega/health', inputSchema: { type: 'object', properties: {} } };
+
+    assert.throws(() => withRouteInputs([typed]), {
+      message: '[@omega.js/backend:mcp] Built-in tool "typed_tool" types its own inputSchema: a built-in tool\'s inputs are its route schema\'s',
+    });
+  });
+
+  test('the assembler refuses a built-in tool whose route has no schema', async () => {
+    const { withRouteInputs } = require('../../dist/mcp/utils.js');
+
+    assert.throws(() => withRouteInputs([{ name: 'nowhere', method: 'GET', path: '/omega/nowhere' }]), /No schema for GET request/);
+  });
+
+  test('the assembler returns a new list and leaves the tools it was handed untouched', async () => {
+    const { withRouteInputs } = require('../../dist/mcp/utils.js');
+    const tool = { name: 'health_check', method: 'GET', path: '/omega/health' };
+    const [assembled] = withRouteInputs([tool]);
+
+    assert.deepStrictEqual(assembled, { ...tool, inputSchema: { type: 'object', properties: {} } });
+    assert.strictEqual('inputSchema' in tool, false, 'the handed tool is not changed');
+  });
+
+  test('no built-in tool offers a null default on a field that does not take null', async () => {
+    const offenders = builtTools().flatMap((tool) => Object.entries(tool.inputSchema.properties)
+      .filter(([, property]) => property.default === null && ![].concat(property.type).includes('null'))
+      .map(([key]) => `${tool.name}.${key}`));
+
+    assert.deepStrictEqual(offenders, []);
+  });
+
+  test('no built-in tool offers a default read off the request or the environment', async () => {
+    assert.strictEqual('default' in builtTool('generate_uuid').inputSchema.properties.namespace, false, 'the uuid namespace is a secret');
+    assert.strictEqual('default' in builtTool('get_subscription').inputSchema.properties.uid, false, 'the uid is the caller\'s');
+  });
+
+  test('create_post requires what its route requires and offers no status', async () => {
+    const { properties, required } = builtTool('create_post').inputSchema;
+
+    assert.deepStrictEqual([...required].sort(), ['body', 'description', 'headerImageURL', 'title', 'url']);
+    assert.strictEqual('status' in properties, false, 'the route never reads a status');
+  });
+
+  test('each tool requires what its route refuses without, and nothing more', async () => {
+    assert.deepStrictEqual(builtTool('send_email').inputSchema.required, ['to']);
+    assert.deepStrictEqual(builtTool('firestore_write').inputSchema.required, ['path']);
+
+    for (const name of ['firestore_query', 'send_notification', 'create_backup']) {
+      assert.strictEqual('required' in builtTool(name).inputSchema, false, `${name} requires nothing`);
+    }
+
+    assert.deepStrictEqual(builtTool('create_backup').inputSchema.properties, {}, 'create_backup offers no field');
+  });
+
+  test('list_users offers its page size with the default the route takes', async () => {
+    const { description, ...limit } = builtTool('list_users').inputSchema.properties.limit;
+
+    assert.deepStrictEqual(limit, { type: 'number', default: 20 }, 'the route clamps into 1 to 100, so no bound is offered');
+    assert.ok(description, 'the page size is described');
+  });
+
+  test('get_stats offers only what a query string carries to its route: a boolean', async () => {
+    assert.strictEqual(builtTool('get_stats').inputSchema.properties.update.type, 'boolean');
+  });
+
+  test('the campaign tools require what their routes require', async () => {
+    assert.deepStrictEqual(builtTool('create_campaign').inputSchema.required.sort(), ['name', 'subject']);
+    assert.deepStrictEqual(builtTool('update_campaign').inputSchema.required, ['id']);
+    assert.deepStrictEqual(builtTool('delete_campaign').inputSchema.required, ['id']);
+  });
+
+  test('update_campaign offers no default', async () => {
+    const { properties } = builtTool('update_campaign').inputSchema;
+
+    assert.deepStrictEqual(Object.keys(properties).filter((key) => 'default' in properties[key]), [], 'an omitted field is never written, so none has a fallback');
   });
 });

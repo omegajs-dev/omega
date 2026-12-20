@@ -75,18 +75,65 @@ describe('startup (main)', () => {
       return v === null || typeof v === 'boolean';
     }), (value) => assert.strictEqual(value, true));
 
-    test('setOpenAtLogin runs without throwing', step(() => {
-      // Set to false to avoid actually registering the test harness for login on the dev box.
-      omega.startup.setOpenAtLogin(false);
-    }));
+    test('setOpenAtLogin hands the OS the login item its object asks for', step(() => {
+      const { startup } = omega;
+      const { _electron: electron, _isDev: isDev } = startup;
+      const asked = [];
+      // Stood in for: the one OS call, which would register this app as a login item of whoever
+      // runs the suite, and the guard that skips it outside production. Both go back below.
+      startup._electron = { app: { setLoginItemSettings: (settings) => asked.push(settings) } };
+      startup._isDev = () => false;
+      try {
+        startup.setOpenAtLogin({ enabled: false, mode: 'normal' });
+        startup.setOpenAtLogin({ enabled: true, mode: 'normal' });
+        startup.setOpenAtLogin({ enabled: true, mode: 'hidden' });
+        startup.setOpenAtLogin(null);
+      } finally {
+        startup._isDev = isDev;
+        startup._electron = electron;
+      }
+      return asked;
+    }), (asked) => assert.deepStrictEqual(asked, [
+      { openAtLogin: false, openAsHidden: false, args: [] },
+      { openAtLogin: true, openAsHidden: false, args: ['--omega-launched-at-login'] },
+      { openAtLogin: true, openAsHidden: true, args: ['--omega-launched-at-login'] },
+      // A null is no value: enabled, in the configured mode, as with no argument
+      { openAtLogin: true, openAsHidden: true, args: ['--omega-launched-at-login'] },
+    ]));
 
-    test('setOpenAtLogin accepts the object form { enabled, mode }', step(() => {
-      // Object form should not throw and should round-trip the args/openAsHidden flags.
-      omega.startup.setOpenAtLogin({ enabled: false, mode: 'normal' });
-      omega.startup.setOpenAtLogin({ enabled: true,  mode: 'hidden' });
-      // Restore to disabled at end so we don't leave the test harness as a login item.
-      omega.startup.setOpenAtLogin(false);
-    }));
+    test('setOpenAtLogin(true) throws a TypeError naming the object form', step(() => {
+      try {
+        omega.startup.setOpenAtLogin(true);
+        return null;
+      } catch (e) {
+        return { name: e.name, message: e.message };
+      }
+    }), (thrown) => assert.deepStrictEqual(thrown, { name: 'TypeError', message: 'config.startup.openAtLogin must be an object { enabled, mode }' }));
+
+    test('config.startup.openAtLogin is the object or absent: a boolean throws the same TypeError', step(() => {
+      const startup = omega.config.startup;
+      const had = Object.prototype.hasOwnProperty.call(startup, 'openAtLogin');
+      const kept = startup.openAtLogin;
+      const read = (value) => {
+        if (value === undefined) delete startup.openAtLogin;
+        else startup.openAtLogin = value;
+        try {
+          return { enabled: omega.startup._loginEnabled(), mode: omega.startup._loginMode() };
+        } catch (e) {
+          return { name: e.name, message: e.message };
+        }
+      };
+      // The app's own config object is shared, so the case puts the key back.
+      const answers = { boolean: read(true), disabled: read({ enabled: false }), absent: read(undefined), nulled: read(null) };
+      if (had) startup.openAtLogin = kept;
+      else delete startup.openAtLogin;
+      return answers;
+    }), ({ boolean, disabled, absent, nulled }) => {
+      assert.deepStrictEqual(boolean, { name: 'TypeError', message: 'config.startup.openAtLogin must be an object { enabled, mode }' });
+      assert.strictEqual(disabled.enabled, false);
+      assert.deepStrictEqual(absent, { enabled: true, mode: 'hidden' });
+      assert.deepStrictEqual(nulled, absent, 'a null is no value, so the app starts on the default');
+    });
 
     test('wasLaunchedAtLogin returns a boolean', step(() => {
       return typeof omega.startup.wasLaunchedAtLogin();

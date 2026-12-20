@@ -125,7 +125,7 @@ async function runSignCommand(options) {
   }
 
   // Verify-only mode: don't sign anything, just run signtool verify against each.
-  if (options['verify-only'] || options.verifyOnly) {
+  if (options.verifyOnly) {
     return verifyOnly(targets, { env });
   }
 

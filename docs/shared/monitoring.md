@@ -184,10 +184,9 @@ The client reads a `sentry: { enabled, config }` namespace on its init blob, and
 namespace from `monitoring.providers.sentry` ITSELF, once, for every framework
 ([#894](https://github.com/omegajs-dev/omega/issues/894)): each browser surface bakes the
 canonical section into `OMEGA_BUILD_JSON.config` and `_canonicalConfiguration()` in
-`packages/client/src/index.js` turns a DSN's presence into the switch. That home outranks a
-stale `client.sentry` blob, which keeps reporting until a brand migrates
-([#485](https://github.com/omegajs-dev/omega/issues/485)); with no canonical DSN the off
-state rides first, so the legacy blob still decides.
+`packages/client/src/index.js` turns a DSN's presence into the switch. It lays
+`{ enabled, config }` over the merged config last, so nothing in the `client` section decides
+it: no DSN, no reporting.
 
 | Framework | Where the section is baked |
 |---|---|

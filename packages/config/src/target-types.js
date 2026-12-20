@@ -38,4 +38,16 @@ function targetType(id) {
   return TARGET_TYPE_ROWS.find((entry) => entry.id === id) || null;
 }
 
-module.exports = { TARGET_TYPE_ROWS, targetType };
+/**
+ * Refuse a word that names no type: the one check and message behind every
+ * config entry point that takes a target type (schema.js re-exports it).
+ * @param {string} target - The type word a caller asked config for.
+ * @returns {void}
+ * @throws {Error} `Unknown target "<target>": must be one of [<every row id>]`.
+ */
+function assertTargetType(target) {
+  if (targetType(target)) return;
+  throw new Error(`Unknown target "${target}": must be one of [${TARGET_TYPE_ROWS.map((row) => row.id).join(', ')}]`);
+}
+
+module.exports = { TARGET_TYPE_ROWS, targetType, assertTargetType };

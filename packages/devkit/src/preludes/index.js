@@ -5,7 +5,7 @@
  * docs/devkit/index.md, Boot preludes.
  */
 
-const { isReadOnlyVerb } = require('../verbs.js');
+const { findVerb, verbOf, isReadOnlyVerb } = require('../verbs.js');
 
 // The list. Order is the boot order.
 const PRELUDES = [
@@ -14,22 +14,10 @@ const PRELUDES = [
 ];
 
 /**
- * The verb a prelude list filters on: the first positional of the invocation.
- * A flag there (`--version`) is no verb: the CLI is about to run its default
- * command, which only an `'all'` prelude covers.
- *
- * @param {string} [verb] - The raw first argument.
- * @returns {string|null} The verb, or null when the invocation names none.
- */
-function normalizeVerb(verb) {
-  return typeof verb === 'string' && verb.length > 0 && !verb.startsWith('-') ? verb : null;
-}
-
-/**
  * Does this prelude target the verb about to run?
  *
  * @param {{ name: string, verbs: string|string[] }} prelude - The prelude.
- * @param {string|null} verb - The normalized verb.
+ * @param {string|null} verb - The selected verb row's name, or null when the invocation selects none.
  * @returns {boolean}
  * @throws {Error} When the prelude declares no usable `verbs`. A list entry
  *   nobody can target is a programmer error, and a silent skip would make it
@@ -49,19 +37,20 @@ function targetsVerb(prelude, verb) {
 
 /**
  * Run every prelude the verb selects, in list order.
- * @param {object} [options] - Beside the keys below, `env`, handed to every prelude (default: process.env).
- * @param {string} [options.verb] - The verb about to run (the CLI's first positional).
+ * @param {object} options - Beside the keys below, `env`, handed to every prelude (default: process.env).
+ * @param {string[]} options.args - The invocation's arguments; the verb about to run is the one verbOf reads.
  * @param {string} [options.targetDir] - The invocation's directory (default: cwd).
  * @param {string|null} [options.brandRoot] - The brand root; resolved from `targetDir` when absent.
  * @param {object} [options.config] - The composed omega config, when the caller already has it.
  * @param {Array<{ name: string, verbs: string|string[], run: function }>} [options.preludes] - The list (default: PRELUDES).
  * @returns {{ ran: string[] }} The preludes that ran, in the order they ran.
  */
-function runPreludes(options = {}) {
-  const { preludes = PRELUDES, env = process.env } = options;
-  const verb = normalizeVerb(options.verb);
-  // A verb the verb table marks readOnly leaves every file as it was, and a prelude may write or print
-  if (isReadOnlyVerb(verb)) return { ran: [] };
+function runPreludes(options) {
+  const { args, preludes = PRELUDES, env = process.env } = options;
+  // A read-only invocation leaves every file as it was, and a prelude may write or print
+  if (isReadOnlyVerb(args)) return { ran: [] };
+  // The verb the dispatcher reads, by its row's name, so an alias selects what its verb lists
+  const verb = findVerb(verbOf(args))?.name ?? null;
   const targetDir = options.targetDir || process.cwd();
   const brandRoot = options.brandRoot === undefined ? resolveBrandRoot(targetDir) : options.brandRoot;
 

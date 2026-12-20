@@ -10,6 +10,7 @@ src/
     context/                          # Its concerns: logging, respond/redirect/report, authenticate, parse, client-info
     pipeline.js                       # The request pipeline: one ordered list of named steps
     router.js                         # omega_api dispatch: MCP, else the framework's route
+    framework-dirs.js                 # The framework's own routes/ and schemas/ paths (router, server, MCP tools)
     events.js                         # The event dispatcher (every trigger, omega.events.run())
     cron.js                           # The cron runner (framework jobs, then the consumer's hooks/cron/)
     server.js                         # Custom-server mode (projectType 'custom')

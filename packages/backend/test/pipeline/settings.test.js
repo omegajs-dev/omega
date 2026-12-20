@@ -3,15 +3,16 @@
  * (the request service that loads a route's schema and runs it)
  *
  * - The reference schema (schemas/test/schema/post.js) against hard-coded output.
- * - The vocabulary: coercion never rejects, while `enum`, `pattern` and a `min` length
- *   refuse a sent value, and a malformed declaration throws (`required` + `default`).
+ * - The vocabulary: a sent value of the wrong type is refused and the author's default
+ *   coerces, `enum`, `pattern` and a `min` length refuse, and a malformed declaration throws.
  * - The service: method file first, then index.js, and one case per split kind.
  *
  * Schema files are written to a real temp dir and loaded through the real require.
  */
 const Settings = require('../../dist/omega/services/settings.js');
-const { validate, pathParams } = require('../../dist/omega/helpers/schema.js');
+const { validate, pathParams, sentFields, toJsonSchema } = require('../../dist/omega/helpers/schema.js');
 const { User } = require('../../dist/omega/helpers/account.js');
+const { FRAMEWORK_SCHEMAS_DIR } = require('../../dist/omega/framework-dirs.js');
 const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const referenceSchema = loadHandler(require.resolve('../../dist/omega/schemas/test/schema/post.js'));
 const assert = require('node:assert/strict');
@@ -98,32 +99,103 @@ describe('The schema adapter and the Settings service', () => {
     assert.deepStrictEqual(validate(declaration, { requiredField: 'x' }).data.objectField, { key: 'value' });
   });
 
-  // ─── The vocabulary ───
-  test('defaults-coerce-and-never-reject', async () => {
-    assert.strictEqual(one({ type: 'number', default: 5 }, '42'), 42);
-    assert.strictEqual(one({ type: 'number', default: 5 }, 'abc'), 1, 'an unparseable number coerces, never refuses');
-    assert.strictEqual(one({ type: 'number' }), 0);
-    assert.strictEqual(one({ type: 'string', default: null }), '', 'a single type coerces its default too');
-    assert.strictEqual(one({ type: 'string', default: 'd' }, true), 'true');
-    assert.strictEqual(one({ type: 'boolean', default: true }, 'false'), false);
-    assert.deepStrictEqual(one({ type: 'array', default: [] }, 'a, b,,c'), ['a', 'b', 'c']);
-    assert.strictEqual(one({ type: 'object', default: {} }, 'x'), undefined, 'a non-object is dropped');
-    assert.deepStrictEqual(one({ type: 'object', default: {} }, [1, 2]), [1, 2], 'an array is an object (typeof)');
-    assert.strictEqual(one({ type: 'object', default: null }), null);
-    assert.deepStrictEqual(one({ type: 'any', default: null }, { complex: [1] }), { complex: [1] });
-    assert.strictEqual(one({ type: 'number', default: 7 }, NaN), 7, 'a non-finite number takes the default');
-    assert.strictEqual(one({ type: 'number', default: 7 }, 'Infinity'), 7);
-    assert.strictEqual(one({ type: 'string', default: () => 'computed' }), 'computed', 'a function default runs');
+  // ─── The vocabulary: a sent value is kept, converted from a legal string form, or refused ───
+  test('a-sent-number-is-kept-or-converted-from-a-whole-number-string-and-otherwise-refused', async () => {
+    const field = { type: 'number', default: 5 };
+
+    assert.strictEqual(one(field, 7), 7);
+    assert.strictEqual(one(field, '42'), 42);
+    assert.strictEqual(one(field, ' 2.5 '), 2.5);
+    assert.strictEqual(one(field, '-1'), -1);
+    assert.strictEqual(one(field, '1e3'), 1000);
+
+    for (const sent of ['abc', '', '5px', 'Infinity', true, null, {}, [], NaN]) {
+      assert.strictEqual(one(field, sent), 'refused: Invalid settings {v}: must be a number', `${String(sent)} is refused`);
+    }
   });
 
-  test('a-type-list-keeps-a-match-and-otherwise-takes-the-default', async () => {
+  test('a-sent-string-is-kept-or-converted-from-a-finite-number-and-otherwise-refused', async () => {
+    assert.strictEqual(one({ type: 'string', default: 'd' }, 'x'), 'x');
+    assert.strictEqual(one({ type: 'string', default: 'd' }, 5), '5');
+
+    for (const sent of [true, null, {}, [], Infinity]) {
+      assert.strictEqual(one({ type: 'string', default: 'd' }, sent), 'refused: Invalid settings {v}: must be a string', `${String(sent)} is refused`);
+    }
+  });
+
+  test('a-sent-boolean-is-kept-or-converted-from-its-four-string-forms-and-otherwise-refused', async () => {
+    const field = { type: 'boolean', default: true };
+
+    assert.strictEqual(one(field, false), false);
+    assert.strictEqual(one(field, 'true'), true);
+    assert.strictEqual(one(field, '1'), true);
+    assert.strictEqual(one(field, 'false'), false);
+    assert.strictEqual(one(field, '0'), false);
+
+    for (const sent of ['yes', 1, null, {}, []]) {
+      assert.strictEqual(one(field, sent), 'refused: Invalid settings {v}: must be a boolean', `${String(sent)} is refused`);
+    }
+  });
+
+  test('a-sent-array-is-kept-or-split-from-a-string-and-otherwise-refused', async () => {
+    const field = { type: 'array', default: ['d'] };
+
+    assert.deepStrictEqual(one(field, [1, 'x']), [1, 'x']);
+    assert.deepStrictEqual(one(field, 'a, b,,c'), ['a', 'b', 'c']);
+    assert.deepStrictEqual(one(field, ''), []);
+
+    for (const sent of [5, true, {}, null]) {
+      assert.strictEqual(one(field, sent), 'refused: Invalid settings {v}: must be an array', `${String(sent)} is refused`);
+    }
+  });
+
+  test('an-open-object-keeps-whatever-typeof-calls-an-object-and-refuses-the-rest', async () => {
+    const field = { type: 'object', default: {} };
+
+    assert.deepStrictEqual(one(field, { a: 1 }), { a: 1 });
+    assert.deepStrictEqual(one(field, [1, 2]), [1, 2], 'an array is an object (typeof)');
+    assert.strictEqual(one(field, null), null);
+
+    for (const sent of ['x', 5, true]) {
+      assert.strictEqual(one(field, sent), 'refused: Invalid settings {v}: must be an object', `${String(sent)} is refused`);
+    }
+  });
+
+  test('a-declared-object-refuses-a-non-object-naming-itself-never-its-nested-keys', async () => {
+    const declaration = { address: { type: 'object', default: {}, fields: { zip: { type: 'string', required: true } } } };
+
+    for (const sent of ['garbage', [], null]) {
+      assert.strictEqual(validate(declaration, { address: sent }).error, 'Invalid settings {address}: must be an object', `${String(sent)} is refused`);
+    }
+
+    assert.strictEqual(validate(declaration, { address: { zip: true } }).error, 'Invalid settings {address.zip}: must be a string', 'a nested key is judged by its own path');
+  });
+
+  test('any-keeps-every-sent-value', async () => {
+    for (const sent of ['s', 5, true, null, [1], { a: 1 }]) {
+      assert.deepStrictEqual(one({ type: 'any', default: null }, sent), sent);
+    }
+  });
+
+  test('a-type-list-keeps-a-member-match-converts-through-the-first-member-that-can-and-otherwise-refuses', async () => {
     const field = { type: ['string', 'number'], default: 'fallback' };
 
     assert.strictEqual(one(field, 'kept'), 'kept');
-    assert.strictEqual(one(field, 7), 7);
-    assert.strictEqual(one(field, true), 'fallback', 'no coercion across a list');
-    assert.strictEqual(one(field, NaN), 'fallback');
+    assert.strictEqual(one(field, 7), 7, 'a value one member keeps is never converted by another');
+    assert.strictEqual(one(field, true), 'refused: Invalid settings {v}: must be one of the types [string, number]');
+    assert.strictEqual(one(field, null), 'refused: Invalid settings {v}: must be one of the types [string, number]');
+    assert.strictEqual(one({ type: ['boolean', 'object'] }, 'true'), true);
+    assert.strictEqual(one({ type: ['string', 'object'] }, null), null);
+  });
+
+  test('an-absent-field-resolves-to-its-coerced-default-and-is-never-judged', async () => {
+    assert.strictEqual(one({ type: 'string', default: null }), '');
+    assert.strictEqual(one({ type: 'number', default: 7 }), 7);
+    assert.strictEqual(one({ type: 'number' }), 0);
+    assert.strictEqual(one({ type: 'boolean', default: 'yes' }), true, 'a default a caller could not send still coerces');
+    assert.strictEqual(one({ type: 'object', default: null }), null);
     assert.strictEqual(one({ type: ['string', 'number'] }), undefined);
+    assert.strictEqual(one({ type: 'string', default: () => 'computed' }), 'computed', 'a function default runs');
   });
 
   test('bounds-clamp-numbers-and-truncate-strings-and-arrays', async () => {
@@ -161,7 +233,7 @@ describe('The schema adapter and the Settings service', () => {
 
     assert.strictEqual(one(field), 'refused: Required key {v} is missing in settings');
     assert.strictEqual(one(field, ''), 'refused: Required key {v} is missing in settings', "'' counts as missing");
-    assert.strictEqual(one(field, null), '', 'null passes, then coerces');
+    assert.strictEqual(one(field, null), 'refused: Invalid settings {v}: must be a string', 'null is present, then judged by its type');
     assert.strictEqual(one({ type: 'boolean', required: true }, false), false);
 
     // The footgun: a required field's default could never apply, so it throws by name
@@ -178,6 +250,20 @@ describe('The schema adapter and the Settings service', () => {
     assert.strictEqual(one({ type: 'number', max: 10, value: 42 }, 999), 42, 'value applies after bounds');
   });
 
+  test('a-forced-value-ignores-a-sent-value-of-the-wrong-type', async () => {
+    assert.strictEqual(one({ type: 'number', value: 0 }, 'x'), 0, 'the route throws the sent value away, so its type is never judged');
+    assert.strictEqual(one({ type: 'boolean', value: true }, { a: 1 }), true);
+  });
+
+  test('the-user-list-page-size-clamps-into-1-to-100', async () => {
+    const declaration = Settings.declarationOf({ dir: FRAMEWORK_SCHEMAS_DIR, schema: 'admin/users/list', request: { method: 'GET' } });
+
+    assert.strictEqual(validate(declaration, { limit: 500 }).data.limit, 100);
+    assert.strictEqual(validate(declaration, { limit: 0 }).data.limit, 1);
+    assert.strictEqual(validate(declaration, { limit: '50' }).data.limit, 50, 'a query string carries it as text');
+    assert.strictEqual(validate(declaration, {}).data.limit, 20);
+  });
+
   test('nested-fields-and-array-items-carry-their-own-limits', async () => {
     const declaration = {
       address: { type: 'object', default: {}, fields: {
@@ -191,16 +277,36 @@ describe('The schema adapter and the Settings service', () => {
     assert.deepStrictEqual(validate(declaration, {
       address: { city: 'Springfield', zip: 90210, evil: 1 },
       tags: ['abc', 7, 'z'],
-      rows: [{ n: -3, evil: 1 }, 'garbage'],
+      rows: [{ n: -3, evil: 1 }],
     }).data, {
       address: { city: 'Spr', zip: '90210' },
       tags: ['ab', '7'],
-      rows: [{ n: 1 }, { n: 1 }],
+      rows: [{ n: 1 }],
     });
 
     assert.strictEqual(validate(declaration, {}).error, 'Required key {address.zip} is missing in settings');
-    assert.strictEqual(validate(declaration, { address: 'garbage' }).error, 'Required key {address.zip} is missing in settings');
+    assert.strictEqual(validate(declaration, { address: { zip: '1' }, rows: [{ n: 1 }, 'garbage'] }).error, 'Invalid settings {rows.1}: must be an object');
+    assert.deepStrictEqual(validate({ tags: { type: 'array', of: { type: 'string' } } }, { tags: ['ok', 7] }).data, { tags: ['ok', '7'] });
+    assert.strictEqual(validate({ tags: { type: 'array', of: { type: 'string' } } }, { tags: ['ok', true] }).error, 'Invalid settings {tags.1}: must be a string');
     assert.strictEqual(validate({ tags: { type: 'array', of: { type: 'string', min: 2 } } }, { tags: ['ok', 'x'] }).error, 'Invalid settings {tags.1}: must be at least 2 characters');
+  });
+
+  // Firestore cannot store an empty key, so a value no declaration strips is refused before any write
+  test('a-value-passed-through-whole-is-refused-naming-where-it-holds-an-empty-key', async () => {
+    const declaration = { data: { type: 'object' }, whitelist: { type: 'array' }, anyType: { type: 'any' } };
+    const refusal = (input) => validate(declaration, input).error;
+
+    assert.strictEqual(refusal({ data: { content: { '': 'x' } } }), 'Invalid settings {data.content}: holds an empty key');
+    assert.strictEqual(refusal({ data: { '': 1 } }), 'Invalid settings {data}: holds an empty key');
+    assert.strictEqual(refusal({ whitelist: [{ '': 1 }] }), 'Invalid settings {whitelist.0}: holds an empty key');
+    assert.strictEqual(refusal({ anyType: { a: { '': 1 } } }), 'Invalid settings {anyType.a}: holds an empty key');
+    assert.strictEqual(one({ type: ['string', 'object'] }, { '': 1 }), 'refused: Invalid settings {v}: holds an empty key', 'a type list passing an object through');
+  });
+
+  test('an-empty-key-a-declared-object-strips-an-authors-default-or-a-near-empty-key-passes', async () => {
+    assert.deepStrictEqual(one({ type: 'object', fields: { a: { type: 'string' } } }, { a: 'x', '': 1 }), { a: 'x' }, 'a declared object strips it');
+    assert.deepStrictEqual(one({ type: 'object', default: { '': 1 } }), { '': 1 }, 'a default is the author\'s and is never judged');
+    assert.deepStrictEqual(one({ type: 'object' }, { ' ': 1, 'a.b': 2 }), { ' ': 1, 'a.b': 2 }, 'only the empty string is refused');
   });
 
   test('path-ids-come-from-the-request-path-alone', async () => {
@@ -218,6 +324,23 @@ describe('The schema adapter and the Settings service', () => {
     assert.match(nested.message, /Invalid schema at "o\.id": `path` is `true` on a top-level field/);
   });
 
+  // ─── sentFields: the fields an edit request actually sent ───
+  test('sent-fields-keep-only-what-the-raw-input-carried', async () => {
+    const declaration = { title: { type: 'string' }, targeting: { type: 'object' } };
+    const sent = (raw) => sentFields(validate(declaration, raw).data, raw);
+
+    assert.strictEqual(validate(declaration, {}).data.title, '', 'the adapter fills the absent title');
+    assert.deepStrictEqual(sent({}), {}, 'a field the caller left out is not sent');
+    assert.deepStrictEqual(sent({ title: '' }), { title: '' }, 'a field sent empty counts as sent');
+    assert.deepStrictEqual(sent({ title: undefined, targeting: { a: 1 } }), { targeting: { a: 1 } }, 'a key carried as undefined is not sent');
+    assert.deepStrictEqual(sent({ title: 'x', stray: 1 }), { title: 'x' }, 'a key the schema stripped stays stripped');
+  });
+
+  test('sent-fields-throw-on-a-raw-input-that-is-not-a-plain-object', async () => {
+    assert.throws(() => sentFields({ title: 'x' }, undefined), { message: /plain object/ });
+    assert.throws(() => sentFields({ title: 'x' }, ['title']), { message: /plain object/ });
+  });
+
   test('a-malformed-declaration-throws-naming-the-field', async () => {
     assert.match(thrownBy(() => validate({ a: { type: 'string', defualt: 'x' } }, {})).message, /"a": unknown key\(s\) defualt/);
     assert.match(thrownBy(() => validate({ a: { type: 'text' } }, {})).message, /"a": `type` must be one of/);
@@ -225,9 +348,108 @@ describe('The schema adapter and the Settings service', () => {
     assert.match(thrownBy(() => validate({ a: { type: 'string', of: { type: 'string' } } }, {})).message, /`of` belongs to `type: 'array'`/);
     assert.match(thrownBy(() => validate({ a: { type: 'array', fields: {} } }, {})).message, /`fields` belongs to `type: 'object'`/);
     assert.match(thrownBy(() => validate({ a: 'string' }, {})).message, /"a": a field is a plain object/);
+    assert.match(thrownBy(() => validate({ a: { type: 'string', description: 5 } }, {})).message, /Invalid schema at "a": `description` is a string/);
+  });
+
+  test('a-description-changes-nothing-validation-resolves', async () => {
+    const field = { type: 'string', default: 'd', max: 3 };
+
+    assert.deepStrictEqual(validate({ v: { ...field, description: 'x' } }, { v: 'abcdef' }), validate({ v: field }, { v: 'abcdef' }));
+  });
+
+  // ─── toJsonSchema: a declaration as JSON Schema (an MCP tool's inputs) ───
+  test('to-json-schema-carries-each-field-key-under-its-json-schema-name', async () => {
+    assert.deepStrictEqual(toJsonSchema({
+      name: { type: 'string', required: true, description: 'N' },
+      limit: { type: 'number', default: 10, min: 1, max: 100 },
+    }), {
+      type: 'object',
+      properties: { name: { type: 'string', description: 'N' }, limit: { type: 'number', default: 10 } },
+      required: ['name'],
+    });
+
+    const { properties } = toJsonSchema({
+      list: { type: ['string', 'number'] },
+      either: { type: ['string', 'object'] },
+      anything: { type: 'any' },
+      tags: { type: 'array', of: { type: 'string' } },
+      address: { type: 'object', fields: { zip: { type: 'string', required: true } } },
+      code: { type: 'string', pattern: /^\d+$/, min: 2, max: 8, enum: ['12', '345'] },
+      items: { type: 'array', min: 1, max: 5 },
+    });
+
+    assert.deepStrictEqual(properties.list, { type: ['string', 'number'] }, 'a type list stays a list, with no null its members refuse');
+    assert.deepStrictEqual(properties.either, { type: ['string', 'object', 'null'] }, 'a list holding object keeps a sent null');
+    assert.deepStrictEqual(properties.anything, {}, 'any gives no type');
+    assert.deepStrictEqual(properties.tags, { type: 'array', items: { type: 'string' } });
+    assert.deepStrictEqual(properties.address, { type: 'object', properties: { zip: { type: 'string' } }, required: ['zip'] });
+    assert.deepStrictEqual(properties.code, { type: 'string', pattern: '^\\d+$', minLength: 2, enum: ['12', '345'] }, 'max cuts, so only min is a bound');
+    assert.deepStrictEqual(properties.items, { type: 'array', minItems: 1 });
+  });
+
+  test('to-json-schema-leaves-out-what-a-caller-cannot-set', async () => {
+    const schema = toJsonSchema({
+      id: { type: 'string', path: true },
+      total: { type: 'number', value: 0 },
+      stamp: { type: 'number', default: () => 1 },
+      name: { type: 'string', clean: /[<>]/g, sanitize: false },
+    });
+
+    assert.deepStrictEqual(schema, { type: 'object', properties: { stamp: { type: 'number' }, name: { type: 'string' } } });
+  });
+
+  test('to-json-schema-offers-null-on-the-campaign-routes-exactly-where-a-sent-null-is-kept', async () => {
+    const put = toJsonSchema(Settings.declarationOf({ dir: FRAMEWORK_SCHEMAS_DIR, schema: 'marketing/campaign', request: { method: 'PUT' } }));
+    const post = toJsonSchema(Settings.declarationOf({ dir: FRAMEWORK_SCHEMAS_DIR, schema: 'marketing/campaign', request: { method: 'POST' } }));
+
+    for (const key of ['data', 'filters', 'utm', 'recurrence']) {
+      assert.deepStrictEqual(put.properties[key].type, ['object', 'null'], `${key}: a null clears it`);
+    }
+
+    assert.deepStrictEqual(put.properties.sendAt.type, ['string', 'number'], 'a send time cannot be cleared');
+    assert.deepStrictEqual([put.properties.preheader.type, put.properties.lists.type, put.properties.all.type], ['string', 'array', 'boolean']);
+    assert.deepStrictEqual(post.required, ['name', 'subject']);
+    assert.deepStrictEqual(post.required.map((key) => post.properties[key].type), ['string', 'string'], 'a required field admits no null');
+  });
+
+  test('to-json-schema-carries-the-campaign-segment-lists-as-lists-of-strings', async () => {
+    const put = toJsonSchema(Settings.declarationOf({ dir: FRAMEWORK_SCHEMAS_DIR, schema: 'marketing/campaign', request: { method: 'PUT' } }));
+    const post = toJsonSchema(Settings.declarationOf({ dir: FRAMEWORK_SCHEMAS_DIR, schema: 'marketing/campaign', request: { method: 'POST' } }));
+
+    for (const [method, schema] of [['POST', post], ['PUT', put]]) {
+      assert.deepStrictEqual(schema.properties.segments.items, { type: 'string' }, `${method} segments`);
+      assert.deepStrictEqual(schema.properties.excludeSegments.items, { type: 'string' }, `${method} excludeSegments`);
+    }
+  });
+
+  test('to-json-schema-throws-on-a-malformed-declaration-as-validation-does', async () => {
+    assert.match(thrownBy(() => toJsonSchema({ a: { type: 'text' } })).message, /Invalid schema at "a": `type` must be one of/);
+    assert.match(thrownBy(() => toJsonSchema({ a: { type: 'string', description: 5 } })).message, /Invalid schema at "a": `description` is a string/);
+  });
+
+  // JSON Schema has no regex flags: dropping them would offer a stricter rule than the route enforces
+  test('to-json-schema-throws-on-a-pattern-with-flags-naming-the-field', async () => {
+    const nested = thrownBy(() => toJsonSchema({ address: { type: 'object', fields: { code: { type: 'string', pattern: /^[a-z]+$/i } } } }));
+    const item = thrownBy(() => toJsonSchema({ tags: { type: 'array', of: { type: 'string', pattern: /^x/u } } }));
+
+    assert.match(nested.message, /Invalid schema at "address\.code": `pattern` \/\^\[a-z\]\+\$\/i carries flags \(i\)/);
+    assert.match(item.message, /Invalid schema at "tags\[\]": `pattern` \/\^x\/u carries flags \(u\)/);
+    assert.deepStrictEqual(validate({ v: { type: 'string', pattern: /^a/i } }, { v: 'A' }), { data: { v: 'A' } }, 'validation keeps the flags it enforces');
   });
 
   // ─── The service: schema file resolution ───
+  test('a-declaration-read-with-no-request-loads-as-resolve-does', async () => {
+    const dir = schemaDir({
+      'thing/index.js': `export default ({ user, method, body, query, headers, geolocation }) => ({
+        owner: { type: 'string', default: String(user.auth.uid), description: [method, Object.keys({ ...body, ...query, ...headers, ...geolocation }).length].join(':') },
+      });`,
+    });
+    const declaration = Settings.declarationOf({ dir, schema: 'thing', request: { method: 'PUT' } });
+
+    assert.deepStrictEqual(declaration, { owner: { type: 'string', default: 'null', description: 'PUT:0' } }, 'the index fallback, called with a signed-out user and empty request parts');
+    assert.strictEqual(thrownBy(() => Settings.declarationOf({ dir, schema: 'other', request: { method: 'GET' } })).code, 500, 'no schema file is the same 500');
+  });
+
   test('the-method-file-wins-over-index-and-index-is-the-fallback', async () => {
     const dir = schemaDir({
       'thing/post.js': NAME_SCHEMA.replace('%LABEL%', 'from-post'),

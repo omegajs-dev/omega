@@ -28,7 +28,8 @@ const ADMIN = { auth: { uid: '_test-campaign-route-admin', email: 'admin@acme.te
 
 /**
  * /marketing/campaign served in-process: the real schema resolves the input and the
- * real handler answers it, a throw answered with its own code as the pipeline answers one.
+ * real handler answers it, a refusal answered 400 and a throw with its own code, as the
+ * pipeline answers them.
  * @param {object} omega - The instance
  * @param {object} input - The request body
  * @param {string} [method] - POST creates, PUT edits
@@ -40,7 +41,12 @@ async function requestCampaign(omega, input, method = 'POST') {
   const { ctx } = ownContext(omega, { req: { method, headers: {}, query: {}, body: input }, res }, { user: ADMIN });
   const { data, error } = validate(schema(), input);
 
-  assert.strictEqual(error, undefined, 'the input is one the route takes');
+  if (error) {
+    ctx.respond(error, { code: 400 });
+
+    return res.sent;
+  }
+
   await route({ ctx, omega, user: ctx.user, data, analytics: ctx.analytics }).catch((e) => ctx.respond(e, { code: e.code }));
 
   return res.sent;
@@ -384,5 +390,315 @@ describe('Marketing campaign (PUT edits only what it names)', () => {
     assert.strictEqual(answered.code, 200, `the route answers 200; it answered ${JSON.stringify(answered)}`);
     assert.strictEqual(campaign.settings.all, false, 'the campaign no longer goes to the whole list');
     assert.strictEqual(campaign.settings.subject, 'Before', 'and nothing it did not name changed');
+  });
+});
+
+/**
+ * A pending campaign stored in a project of the case's own, and the edit that PUTs to it.
+ * @param {string} id - The campaign id
+ * @param {object} stored - The doc's own fields, over a pending email due in 2099
+ * @returns {Promise<function(object): Promise<{answered: object, campaign: object}>>} The edit,
+ *   answering what the route answered and the campaign as it is stored after
+ */
+async function storedCampaign(id, stored) {
+  const own = await ownFirestore({ docs: {
+    [`marketing-campaigns/${id}`]: { status: 'pending', sendAt: 4070919600, type: 'email', ...stored },
+  } });
+  const omega = ownOmega({ admin: own.admin, config: { brand: { id: 'acme', name: 'Acme' } } });
+
+  return async (edit) => {
+    const answered = await requestCampaign(omega, { id, ...edit }, 'PUT');
+    const [campaign] = await campaignsOf(own);
+
+    return { answered, campaign };
+  };
+}
+
+describe('Marketing campaign (PUT clears what it sends empty)', () => {
+  const ok = (answered) => assert.strictEqual(answered.code, 200, `the route answers 200; it answered ${JSON.stringify(answered)}`);
+
+  test('lists, segments and a preheader sent empty are removed', async () => {
+    const edit = await storedCampaign('_test-put-clear-targeting', { settings: {
+      name: '[TEST] Clear', subject: 'S', lists: ['a'], segments: ['subscription_free'], preheader: 'Hi',
+    } });
+    const { answered, campaign } = await edit({ lists: [], segments: [], preheader: '' });
+
+    ok(answered);
+    assert.deepStrictEqual(campaign.settings, { name: '[TEST] Clear', subject: 'S' });
+  });
+
+  test('a recurrence sent as null is removed, as a one-off stores none', async () => {
+    const edit = await storedCampaign('_test-put-clear-recurrence', {
+      recurrence: { pattern: 'weekly', day: 3, hour: 9, minute: 0 },
+      settings: { name: '[TEST] Recurring', subject: 'S' },
+    });
+    const { answered, campaign } = await edit({ recurrence: null });
+
+    ok(answered);
+    assert.strictEqual('recurrence' in campaign, false, 'the campaign is no longer recurring');
+  });
+
+  test('template data sent as null is removed', async () => {
+    const edit = await storedCampaign('_test-put-clear-data', { settings: { name: '[TEST] Null data', subject: 'S', data: { content: { title: 'T' } } } });
+    const { answered, campaign } = await edit({ data: null });
+
+    ok(answered);
+    assert.strictEqual('data' in campaign.settings, false, 'no template data is stored');
+  });
+
+  test('a recurrence is replaced whole, never keeping a stale nth', async () => {
+    const edit = await storedCampaign('_test-put-replace-recurrence', {
+      recurrence: { pattern: 'monthly-weekday', day: 3, nth: 2, hour: 17, minute: 30 },
+      settings: { name: '[TEST] Recurring', subject: 'S' },
+    });
+    const { answered, campaign } = await edit({ recurrence: { pattern: 'weekly', day: 3, hour: 9, minute: 0 } });
+
+    ok(answered);
+    assert.deepStrictEqual(campaign.recurrence, { pattern: 'weekly', day: 3, hour: 9, minute: 0 });
+  });
+
+  test('an object is entered key by key: a key it names empty is removed, one it does not name is kept', async () => {
+    const edit = await storedCampaign('_test-put-content-keys', { settings: {
+      name: '[TEST] Content', subject: 'S', data: { content: { title: 'T', message: 'M', discountCode: 'D' } },
+      utm: { utm_source: 'x', utm_term: 'y' },
+    } });
+    const { answered, campaign } = await edit({
+      data: { content: { message: 'New', discountCode: '' } },
+      utm: { utm_source: '', utm_term: 'z' },
+    });
+
+    ok(answered);
+    assert.deepStrictEqual(campaign.settings.data.content, { title: 'T', message: 'New' });
+    assert.deepStrictEqual(campaign.settings.utm, { utm_term: 'z' });
+  });
+
+  test('providers sent as an empty list are removed, so every role that is on sends', async () => {
+    const edit = await storedCampaign('_test-put-clear-providers', { settings: { name: '[TEST] Roles', subject: 'S', providers: ['campaigns'] } });
+    const { answered, campaign } = await edit({ providers: [] });
+
+    ok(answered);
+    assert.strictEqual('providers' in campaign.settings, false, 'no providers key is stored');
+  });
+
+  test('a field every campaign has cannot be cleared: 400 naming it, and nothing is written', async () => {
+    const stored = { status: 'pending', sendAt: 4070919600, type: 'email', settings: { name: '[TEST] Required', subject: 'Before' } };
+    const edit = await storedCampaign('_test-put-required', stored);
+
+    // The type is refused by its schema's enum, before the route runs
+    const why = { type: '\\{type\\}: must be one of \\[email, push\\]' };
+
+    for (const field of ['name', 'subject', 'type', 'sendAt']) {
+      const { answered, campaign } = await edit({ [field]: '', preheader: 'Never written' });
+
+      assert.strictEqual(answered.code, 400, `${field} sent empty is refused; it answered ${JSON.stringify(answered)}`);
+      assert.match(JSON.stringify(answered.body), new RegExp(why[field] || `${field}\\W+cannot be cleared`), 'naming the field');
+      assert.deepStrictEqual(campaign, stored, `and nothing is written for ${field}`);
+    }
+  });
+
+  test('a drag reschedule naming only the send time keeps every other field', async () => {
+    const settings = { name: '[TEST] Drag', subject: 'Before', all: true, segments: ['subscription_free'], utm: { utm_term: 'y' } };
+    const edit = await storedCampaign('_test-put-drag', { type: 'push', settings });
+    const { answered, campaign } = await edit({ sendAt: 4102444800 });
+
+    ok(answered);
+    assert.strictEqual(campaign.sendAt, 4102444800, 'the campaign is moved');
+    assert.strictEqual(campaign.type, 'push', 'and keeps its type');
+    assert.deepStrictEqual(campaign.settings, settings, 'and every setting');
+  });
+
+  test('push fields are editable: an icon sent empty is removed and filters are entered key by key', async () => {
+    const edit = await storedCampaign('_test-put-push', { type: 'push', settings: {
+      name: '[TEST] Push', subject: 'S', icon: 'https://acme.test/icon.png', clickAction: 'https://acme.test', filters: { owner: 'someone' },
+    } });
+    const { answered, campaign } = await edit({ icon: '', filters: { tags: ['beta'], owner: '' } });
+
+    ok(answered);
+    assert.strictEqual('icon' in campaign.settings, false, 'the icon is removed');
+    assert.strictEqual(campaign.settings.clickAction, 'https://acme.test', 'the click target it did not name is kept');
+    assert.deepStrictEqual(campaign.settings.filters, { tags: ['beta'] });
+  });
+
+  test('the test box is editable: on stamps the editing admin, off removes the stamp', async () => {
+    const edit = await storedCampaign('_test-put-test-box', { settings: { name: '[TEST] Test box', subject: 'S' } });
+
+    const on = await edit({ test: true });
+    ok(on.answered);
+    assert.strictEqual(on.campaign.settings.test, true, 'test mode is on');
+    assert.strictEqual(on.campaign.settings._testUid, ADMIN.auth.uid, 'for the admin who saved it');
+
+    const off = await edit({ test: false });
+    ok(off.answered);
+    assert.strictEqual(off.campaign.settings.test, false, 'test mode is off');
+    assert.strictEqual('_testUid' in off.campaign.settings, false, 'and the stamp is gone');
+  });
+
+  test('a key holding a dot is written as one key, never split into a path', async () => {
+    const edit = await storedCampaign('_test-put-dotted-key', { settings: { name: '[TEST] Dot', subject: 'S', data: { 'a.b': 'old', kept: 1 } } });
+    const { answered, campaign } = await edit({ data: { 'a.b': 'new' } });
+
+    ok(answered);
+    assert.deepStrictEqual(campaign.settings.data, { 'a.b': 'new', kept: 1 });
+  });
+
+  test('a create stores only set values, at every depth', async () => {
+    const own = await ownFirestore();
+    const omega = ownOmega({ admin: own.admin, config: { brand: { id: 'acme', name: 'Acme' } } });
+
+    const answered = await requestCampaign(omega, {
+      name: '[TEST] Create with blanks',
+      subject: 'S',
+      sendAt: 4070919600,
+      lists: [],
+      preheader: '',
+      utm: { utm_source: '', utm_medium: '', utm_campaign: '', utm_term: '', utm_content: '' },
+      data: { content: { message: 'M', discountCode: '' } },
+    });
+    const [campaign] = await campaignsOf(own);
+
+    ok(answered);
+    for (const key of ['lists', 'preheader', 'utm']) {
+      assert.strictEqual(key in campaign.settings, false, `no ${key} key is stored`);
+    }
+    assert.deepStrictEqual(campaign.settings.data.content, { message: 'M' });
+  });
+
+  test('a create is stamped created and updated at one whole second', async () => {
+    const own = await ownFirestore();
+    const omega = ownOmega({ admin: own.admin, config: { brand: { id: 'acme', name: 'Acme' } } });
+
+    ok(await requestCampaign(omega, { name: '[TEST] Stamped', subject: 'S', sendAt: 4070919600 }));
+    const [{ metadata }] = await campaignsOf(own);
+
+    assert.deepStrictEqual(metadata.updated, metadata.created, 'a new campaign is updated when it is created');
+    assert.strictEqual(metadata.created.timestamp, new Date(metadata.created.timestampUNIX * 1000).toISOString(), 'both halves name one whole second');
+  });
+
+  test('a push create stores its icon and click action', async () => {
+    const own = await ownFirestore();
+    const omega = ownOmega({ admin: own.admin, config: { brand: { id: 'acme', name: 'Acme' } } });
+
+    const answered = await requestCampaign(omega, {
+      type: 'push',
+      name: '[TEST] Push create',
+      subject: 'S',
+      sendAt: 4070919600,
+      icon: 'https://acme.test/icon.png',
+      clickAction: 'https://acme.test/sale',
+    });
+    const [campaign] = await campaignsOf(own);
+
+    ok(answered);
+    assert.strictEqual(campaign.settings.icon, 'https://acme.test/icon.png');
+    assert.strictEqual(campaign.settings.clickAction, 'https://acme.test/sale');
+  });
+});
+
+describe('Marketing campaign (a request the schema refuses writes nothing)', () => {
+  const refused = (answered, message) => {
+    assert.strictEqual(answered.code, 400, `the request is refused; it answered ${JSON.stringify(answered)}`);
+    assert.match(JSON.stringify(answered.body), new RegExp(message.replace(/[[\]{}]/g, '\\$&')), 'naming why');
+  };
+
+  test('an edit whose data holds an empty key is refused and the stored doc is unchanged', async () => {
+    const stored = { status: 'pending', sendAt: 4070919600, type: 'email', settings: { name: '[TEST] Empty key', subject: 'S', data: { content: { title: 'T' } } } };
+    const edit = await storedCampaign('_test-put-empty-key', stored);
+    const { answered, campaign } = await edit({ data: { content: { '': 'x' } } });
+
+    refused(answered, 'Invalid settings {data.content}: holds an empty key');
+    assert.deepStrictEqual(campaign, stored);
+  });
+
+  test('a create whose utm holds an empty key is refused and no campaign is written', async () => {
+    const own = await ownFirestore();
+    const omega = ownOmega({ admin: own.admin, config: { brand: { id: 'acme', name: 'Acme' } } });
+
+    const answered = await requestCampaign(omega, { name: '[TEST] Empty key', subject: 'S', sendAt: 4070919600, utm: { '': 'x' } });
+
+    refused(answered, 'Invalid settings {utm}: holds an empty key');
+    assert.deepStrictEqual(await campaignsOf(own), []);
+  });
+
+  test('a create of an unknown type is refused and no campaign is written', async () => {
+    const own = await ownFirestore();
+    const omega = ownOmega({ admin: own.admin, config: { brand: { id: 'acme', name: 'Acme' } } });
+
+    const answered = await requestCampaign(omega, { type: 'sms', name: '[TEST] Unknown type', subject: 'S', sendAt: 4070919600 });
+
+    refused(answered, 'Invalid settings {type}: must be one of [email, push]');
+    assert.deepStrictEqual(await campaignsOf(own), []);
+  });
+
+  test('an edit sending all as a string is refused and the campaign keeps its audience', async () => {
+    const stored = { status: 'pending', sendAt: 4070919600, type: 'email', settings: { name: '[TEST] Wrong type', subject: 'S', all: false } };
+    const edit = await storedCampaign('_test-put-all-string', stored);
+    const { answered, campaign } = await edit({ all: 'no' });
+
+    refused(answered, 'Invalid settings {all}: must be a boolean');
+    assert.deepStrictEqual(campaign, stored);
+  });
+
+  test('a create whose data is a string is refused and no campaign is written', async () => {
+    const own = await ownFirestore();
+    const omega = ownOmega({ admin: own.admin, config: { brand: { id: 'acme', name: 'Acme' } } });
+
+    const answered = await requestCampaign(omega, { name: '[TEST] Wrong type', subject: 'S', sendAt: 4070919600, data: 'x' });
+
+    refused(answered, 'Invalid settings {data}: must be an object');
+    assert.deepStrictEqual(await campaignsOf(own), []);
+  });
+
+  const BAD_RECURRENCES = [
+    [{ pattern: 'fortnightly', hour: 9 }, 'recurrence.pattern'],
+    [{ pattern: 'monthly-weekday', nth: 2, hour: 9 }, 'recurrence.day'],
+    [{ pattern: 'monthly-weekday', nth: 2, day: 15, hour: 9 }, 'recurrence.day'],
+    [{ pattern: 'monthly-weekday', nth: 2, day: 3, hour: 24 }, 'recurrence.hour'],
+  ];
+
+  test('a create whose recurrence could not be scheduled is refused and no campaign is written', async () => {
+    const own = await ownFirestore();
+    const omega = ownOmega({ admin: own.admin, config: { brand: { id: 'acme', name: 'Acme' } } });
+
+    for (const [recurrence, field] of BAD_RECURRENCES) {
+      const answered = await requestCampaign(omega, { name: '[TEST] Bad recurrence', subject: 'S', sendAt: 4070919600, recurrence });
+
+      refused(answered, field);
+    }
+
+    assert.deepStrictEqual(await campaignsOf(own), []);
+  });
+
+  test('an edit whose recurrence could not be scheduled is refused and the stored one is kept', async () => {
+    const stored = { status: 'pending', sendAt: 4070919600, type: 'email', recurrence: { pattern: 'monthly-weekday', nth: 1, day: 0, hour: 9 }, settings: { name: '[TEST] Bad recurrence', subject: 'S' } };
+    const edit = await storedCampaign('_test-put-bad-recurrence', stored);
+
+    for (const [recurrence, field] of BAD_RECURRENCES) {
+      const { answered, campaign } = await edit({ recurrence });
+
+      refused(answered, field);
+      assert.deepStrictEqual(campaign, stored);
+    }
+  });
+
+  test('an edit sending a null send time is refused and the campaign stays where it was', async () => {
+    const stored = { status: 'pending', sendAt: 4070919600, type: 'email', settings: { name: '[TEST] Null send time', subject: 'S' } };
+    const edit = await storedCampaign('_test-put-null-send-at', stored);
+    const { answered, campaign } = await edit({ sendAt: null });
+
+    refused(answered, 'Invalid settings {sendAt}: must be one of the types [string, number]');
+    assert.deepStrictEqual(campaign, stored);
+  });
+
+  test('an edit sending a null preheader is refused, and an empty one removes it', async () => {
+    const stored = { status: 'pending', sendAt: 4070919600, type: 'email', settings: { name: '[TEST] Null preheader', subject: 'S', preheader: 'Hi' } };
+    const edit = await storedCampaign('_test-put-null-preheader', stored);
+
+    const nulled = await edit({ preheader: null });
+    refused(nulled.answered, 'Invalid settings {preheader}: must be a string');
+    assert.deepStrictEqual(nulled.campaign, stored);
+
+    const emptied = await edit({ preheader: '' });
+    assert.strictEqual(emptied.answered.code, 200, `the route answers 200; it answered ${JSON.stringify(emptied.answered)}`);
+    assert.strictEqual('preheader' in emptied.campaign.settings, false, 'the preheader is removed');
   });
 });

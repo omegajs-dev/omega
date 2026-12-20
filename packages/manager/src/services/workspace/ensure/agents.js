@@ -1,11 +1,10 @@
 /**
  * Ensure the brand agent-docs chain: root AGENTS.md imports the manager in its
- * Default section and the retired scope link is gone. The Custom section is
- * preserved.
+ * Default section. The Custom section is preserved.
  */
 const chalk = require('chalk').default;
 
-const { ensureAgentsMd, removeRetiredLink, IMPORT_LINE, RETIRED_SUBPATH } = require('@omega.js/devkit/agents-md');
+const { ensureAgentsMd, IMPORT_LINE } = require('@omega.js/devkit/agents-md');
 const { dryRunPlan } = require('../../../lib/run-gates.js');
 
 /**
@@ -27,12 +26,6 @@ function settle(verdict, labels, plans, dryRun) {
 module.exports = async ({ brandRoot, options = {} }) => {
   const dryRun = options.dryRun || false;
 
-  const link = settle(removeRetiredLink(brandRoot, { dryRun }), {
-    removed: `Removed the retired ${RETIRED_SUBPATH} link`,
-  }, {
-    removed: `remove the retired ${RETIRED_SUBPATH} link`,
-  }, dryRun);
-
   const agents = settle(ensureAgentsMd(brandRoot, { dryRun }), {
     present: `AGENTS.md imports the omega map (${IMPORT_LINE})`,
     created: 'Created AGENTS.md with the omega map import',
@@ -44,8 +37,8 @@ module.exports = async ({ brandRoot, options = {} }) => {
     converged: 'converge AGENTS.md to the marker sections: the omega map import under Default, your notes under Custom',
   }, dryRun);
 
-  if (agents === 'present' && link === 'absent') {
+  if (agents === 'present') {
     return null;
   }
-  return { output: { link, agents } };
+  return { output: { agents } };
 };

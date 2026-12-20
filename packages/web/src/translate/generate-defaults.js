@@ -26,6 +26,7 @@ const {
   BATCH_SIZE,
 } = require('@omega.js/devkit/translate');
 const { buildSite } = require('../build.js');
+const { DEFAULT_THEME } = require('../layers.js');
 const { PATHS, resolveClientEntry } = require('../paths.js');
 const { collectTextNodes } = require('./collect-text-nodes.js');
 const { defaultExcludedRoutes, legalRoutes } = require('./default-routes.js');
@@ -79,7 +80,7 @@ async function renderDefaults(logger) {
         name: FIXTURE_BRAND,
         description: 'The render the framework harvests its own default-page strings from',
       },
-      theme: { id: 'classy' },
+      theme: { id: DEFAULT_THEME },
     },
     clientEntry: resolveClientEntry(),
     // CSS purging cannot change a text node, and it is most of the build's time

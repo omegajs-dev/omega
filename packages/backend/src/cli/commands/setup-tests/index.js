@@ -20,7 +20,6 @@ const OmegaConfigTest = require('./omega-config');
 const ProjectIdConsistencyTest = require('./project-id-consistency');
 const ServiceAccountTest = require('./service-account');
 const GitignoreTest = require('./gitignore');
-const EnvRuntimeConfigDeprecatedTest = require('./env-runtime-config-deprecated');
 const FirestoreRulesInJsonTest = require('./firestore-rules-in-json');
 const FirestoreIndexesInJsonTest = require('./firestore-indexes-in-json');
 const RealtimeRulesInJsonTest = require('./realtime-rules-in-json');
@@ -37,7 +36,6 @@ const HostingFolderTest = require('./hosting-folder');
 const PublicHtmlFilesTest = require('./public-html-files');
 const FirestoreIndexesRequiredTest = require('./firestore-indexes-required');
 const ProjectDirectoriesTest = require('./project-directories');
-const LegacyTestsCleanupTest = require('./legacy-tests-cleanup');
 
 // The checks a custom-server target skips whole: the mode table names
 // them, this resolves each name to the class the list below instantiates.
@@ -69,7 +67,6 @@ function getTests(context) {
     new ServiceAccountTest(context),
     new ProjectIdConsistencyTest(context),
     new GitignoreTest(context),
-    new EnvRuntimeConfigDeprecatedTest(context),
     new FirestoreRulesInJsonTest(context),
     new FirestoreIndexesInJsonTest(context),
     new RealtimeRulesInJsonTest(context),
@@ -86,7 +83,6 @@ function getTests(context) {
     new HostingFolderTest(context),
     new PublicHtmlFilesTest(context),
     new ProjectDirectoriesTest(context),
-    new LegacyTestsCleanupTest(context),
   ];
 
   if (!isCustomProject(context.main.firebaseProjectPath, { env: context.main.env })) {

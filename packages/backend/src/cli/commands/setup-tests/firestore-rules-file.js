@@ -4,73 +4,29 @@ const chalk = require('chalk').default;
 const {
   BRAND_RULES_FILE,
   COMPILED_RULES_FILE,
-  MARKER_MIGRATION_COMMAND,
-  RULES_MIGRATION_COMMAND,
   compileFirestoreRules,
-  deferredRulesTarget,
   ensureBrandRulesSource,
-  isPreFamilyMarkerFile,
-  markerMigrationDeferralNotice,
-  needsRulesMigration,
 } = require('../../utils/compile-rules');
 
 /**
- * The brand's `firestore.rules` is SOURCE, not a managed block: seeded once, and
- * an older shape migrated once. The deployed artifact is `dist/firestore.rules`,
- * compiled by every stage. While firebase.json still names the brand's own file,
- * that brand deploys the legacy posture deliberately, so the check DEFERS rather
- * than rewrite the source under it.
+ * The brand's `firestore.rules` is SOURCE, not a managed block: seeded when it
+ * is missing or empty, and never rewritten once it has content. The deployed
+ * artifact is `dist/firestore.rules`, compiled by every stage and again here.
  */
 class FirestoreRulesFileTest extends BaseTest {
   getName() {
     return 'compile firestore rules';
   }
 
-  // Which deferral run() hit, so the reported lines match the reason. Two
-  // deferrals share this check: the compiled-rules one and the
-  // pre-family marker one.
-  getWarning() {
-    if (this.deferral === 'pre-family') {
-      return markerMigrationDeferralNotice(BRAND_RULES_FILE);
-    }
-
-    return [
-      `${BRAND_RULES_FILE} was left untouched — the compiled-rules migration is deferred while firebase.json points at it.`,
-      `Run it deliberately, on its own: ${RULES_MIGRATION_COMMAND}`,
-    ];
-  }
-
   async run() {
     const self = this.self;
-
-    // The deferral is the firebase.json target's question — answered before we
-    // look at the source at all, so nothing here can rewrite it.
-    if (deferredRulesTarget({ projectDir: self.firebaseProjectPath, firebaseJSON: self.firebaseJSON })) {
-      return 'warn';
-    }
-
     const contents = jetpack.read(`${self.firebaseProjectPath}/${BRAND_RULES_FILE}`) || '';
 
-    // A pre-family source DEFERS, before the migration question below: nothing
-    // in this check speaks those markers, and a plain `false` would send the
-    // driver into fix(), which refuses, and scores as a healed check.
-    if (isPreFamilyMarkerFile(contents)) {
-      this.deferral = 'pre-family';
-      return 'warn';
-    }
-
-    // An unparseable file fails the check and lets fix() throw with the
-    // compiler's precise message — setup must never quietly rewrite rules it
-    // could not read.
-    try {
-      if (needsRulesMigration(contents)) {
-        return false;
-      }
-    } catch (error) {
+    if (!contents.trim()) {
       return false;
     }
 
-    // The artifact is stage output — a source-only pass still has to leave a
+    // The artifact is stage output: a source-only pass still has to leave a
     // current compile behind (setup's own stage ran before this check).
     compileFirestoreRules({ projectDir: self.firebaseProjectPath });
 
@@ -79,26 +35,9 @@ class FirestoreRulesFileTest extends BaseTest {
 
   async fix() {
     const self = this.self;
-    const result = ensureBrandRulesSource({ projectDir: self.firebaseProjectPath });
 
-    // Refused, not fixed: the source is pre-family and was left untouched, so
-    // there is nothing to compile from it either.
-    if (result.refused) {
-      console.log(chalk.red(`${BRAND_RULES_FILE} still carries a pre-family marker ('{{ backend-manager }}' or a '///---...---///' block), which this check does not speak — it was left untouched. Run \`${MARKER_MIGRATION_COMMAND}\` to convert it, then run this again.`));
-      return;
-    }
-
-    if (result.created) {
-      console.log(chalk.yellow(`Seeded ${BRAND_RULES_FILE} — your rules, compiled with the framework half. It is yours to edit.`));
-    }
-    if (result.migrated) {
-      console.log(chalk.yellow(`Migrated ${BRAND_RULES_FILE} to rules v3 (merge-by-match) — your own rules were kept, and a match block of yours that names a framework path now MERGES into it instead of sitting beside it.`));
-    }
-    for (const hook of result.strippedHooks) {
-      console.log(chalk.yellow(`Removed the retired \`${hook}()\` hook from ${BRAND_RULES_FILE} — it still carried the default body, and nothing calls it any more.`));
-    }
-    for (const hook of result.keptHooks) {
-      console.log(chalk.red(`${BRAND_RULES_FILE}: the retired \`${hook}()\` hook carried YOUR code, so it was kept as an ordinary function — but NOTHING CALLS IT NOW. Move what it enforced into a \`match\` block of your own (it merges into the framework's), then delete it.`));
+    if (ensureBrandRulesSource({ projectDir: self.firebaseProjectPath }).created) {
+      console.log(chalk.yellow(`Seeded ${BRAND_RULES_FILE}: your rules, compiled with the framework half. It is yours to edit.`));
     }
 
     compileFirestoreRules({ projectDir: self.firebaseProjectPath });

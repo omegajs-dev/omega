@@ -323,7 +323,7 @@ describe('request', () => {
       config: {
         ...PAGE_CONFIG,
         brand: { ...PAGE_CONFIG.brand, url: 'https://ian.github.io/site' },
-        firebase: { app: { enabled: false, config: { projectId: 'omegajs-playground' } } },
+        cloud: { config: { projectId: 'omegajs-playground' } },
       },
     });
 

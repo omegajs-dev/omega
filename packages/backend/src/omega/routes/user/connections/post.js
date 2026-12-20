@@ -220,10 +220,7 @@ async function processTokenize({ ctx, data }) {
       scope: tokenResponse.scope,
     },
     identity: identity,
-    updated: {
-      timestamp: ctx.meta.startTime.timestamp,
-      timestampUNIX: ctx.meta.startTime.timestampUNIX,
-    },
+    updated: ctx.meta.startTime,
   };
 
   const overLimit = await storeConnection({ ctx, omega, admin, uid: stateData.uid, provider: stateData.provider, record });
@@ -407,10 +404,7 @@ async function processRefresh({ ctx, user, data }) {
       record: {
         type: 'oauth2',
         token,
-        updated: {
-          timestamp: ctx.meta.startTime.timestamp,
-          timestampUNIX: ctx.meta.startTime.timestampUNIX,
-        },
+        updated: ctx.meta.startTime,
         refreshing: FieldValue.delete(),
       },
       metadata: ctx.metadata({ tag: 'user/connections' }),

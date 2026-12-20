@@ -14,7 +14,7 @@ const { describe, test, mkTmp, ownEnv, changedEnvNames, writeTree } = require('@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { loadEnv, reloadEnv, resolveEnvChain, loadEnvChain, loadEnvRoots, composeTargetEnv, artifactEnvValues, ENV_ENVIRONMENTS, envEnvironment } = require('../../src/index.js');
+const { loadEnv, reloadEnv, resolveEnvChain, composeTargetEnv, artifactEnvValues, ENV_ENVIRONMENTS, envEnvironment } = require('../../src/index.js');
 const { ownHome } = require('../lib/_machine-home.js');
 
 // A fixture whose company is on this machine: the tree, a machine home of its
@@ -215,54 +215,6 @@ describe('env', () => {
     assert.strictEqual(chain.company, null);
     assert.deepStrictEqual(loaded, [chain.local]);
     assert.strictEqual(env.ENVT5B_X, 'local');
-  });
-
-  // ─── loadEnvChain directly ───
-  test('loadEnvChain: explicit paths load strongest-first, nulls and missing files skip, shell still wins', () => {
-    const root = writeTree({
-      'one/.env': 'ENVT6_X=one\nENVT6_S=one\n',
-      'two/.env': 'ENVT6_X=two\nENVT6_Y=two\n',
-    }, 'omega-config-env-chain-');
-    const env = ownEnv({ ENVT6_S: 'shell' });
-
-    const loaded = loadEnvChain([
-      path.join(root, 'one', '.env'),
-      null,
-      path.join(root, 'missing', '.env'),
-      path.join(root, 'two', '.env'),
-    ], { env });
-
-    assert.deepStrictEqual(loaded, [path.join(root, 'one', '.env'), path.join(root, 'two', '.env')]);
-    assert.strictEqual(env.ENVT6_X, 'one');   // first file wins
-    assert.strictEqual(env.ENVT6_Y, 'two');   // later files fill gaps
-    assert.strictEqual(env.ENVT6_S, 'shell'); // shell beats all files
-  });
-
-  // ─── loadEnvRoots: the known-layers loader (the manager's walks) ───
-  test('loadEnvRoots: each root contributes .env + its named overlay, strongest root first', () => {
-    const root = writeTree({
-      'brand/.env': 'ENVT16_X=brand\nENVT16_Y=brand\n',
-      'brand/.env.production': 'ENVT16_X=brand-production\n',
-      'brand/.env.development': 'ENVT16_X=brand-development\n',
-      'company/.env': 'ENVT16_X=company\nENVT16_Y=company\nENVT16_Z=company\n',
-      'company/.env.production': 'ENVT16_Z=company-production\n',
-    }, 'omega-config-env-roots-');
-    const env = ownEnv();
-
-    const loaded = loadEnvRoots(
-      [path.join(root, 'brand'), null, path.join(root, 'company')],
-      { environment: 'production', env },
-    );
-
-    assert.deepStrictEqual(loaded, [
-      path.join(root, 'brand', '.env.production'),
-      path.join(root, 'brand', '.env'),
-      path.join(root, 'company', '.env.production'),
-      path.join(root, 'company', '.env'),
-    ]);
-    assert.strictEqual(env.ENVT16_X, 'brand-production'); // the strongest root's overlay
-    assert.strictEqual(env.ENVT16_Y, 'brand');            // its base still beats the company layer
-    assert.strictEqual(env.ENVT16_Z, 'company-production'); // a gap the company overlay fills
   });
 
   // ─── resolveEnvChain is read-only ───
@@ -486,7 +438,7 @@ describe('env', () => {
     assert.strictEqual(env.GOOGLE_ANALYTICS_SECRET_EXTENSION, undefined, 'the brand-level name is consumed by the rename');
   });
 
-  test('loadEnv with a target: a value already under the delivered name wins', () => {
+  test("loadEnv with a target: the shell's delivered name beats a file's source name", () => {
     const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'GOOGLE_ANALYTICS_SECRET_EXTENSION=ext-stream\n',

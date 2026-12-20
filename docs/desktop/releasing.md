@@ -223,8 +223,8 @@ For details see [`docs/desktop/signing.md`](signing.md#windows-setup).
 - Check the App Store Connect notarization history at https://appstoreconnect.apple.com/apps for status / errors.
 
 ### "Hardened runtime requires entitlements"
-- @omega.js/desktop generates `dist/config/entitlements.mac.plist` at build time from defaults + your `entitlements.mac` overrides in `config/omega.json5`.
-- For extra capabilities (camera, mic, etc.), add keys to `entitlements.mac`. See `docs/desktop/signing.md` for the override syntax.
+- @omega.js/desktop generates `dist/config/entitlements.mac.plist` at build time from defaults + your `platforms.mac.entitlements` overrides in `config/omega.json5`.
+- For extra capabilities (camera, mic, etc.), add keys to `platforms.mac.entitlements`. See `docs/desktop/signing.md` for the override syntax.
 
 ### CI: GitHub Releases upload fails
 - Verify `GH_TOKEN` secret is set. The auto-injected `GITHUB_TOKEN` won't work for cross-repo writes.

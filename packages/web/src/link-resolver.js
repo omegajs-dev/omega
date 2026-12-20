@@ -11,6 +11,7 @@
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const JSON5 = require('json5');
+const { isPlainObject } = require('@omega.js/config/merge');
 const { readBuildPathPrefix, stripPathPrefix } = require('./path-prefix.js');
 
 // Anything with a scheme (https:, mailto:, tel:, data:, javascript:, a brand's
@@ -45,7 +46,6 @@ const CODE_DISPLAY = /<pre\b[^>]*>[\s\S]*?<\/pre>/gi;
 // maintains and shrinks, not config the merge chain layers. json5 so the reason
 // each exception exists lives beside it, in a comment.
 const EXCEPTIONS_FILE = path.join('config', 'link-exceptions.json5');
-const LEGACY_EXCEPTIONS_FILE = path.join('config', 'link-exceptions.json');
 
 // The checks that file can excuse, one list per page each: the link check's
 // own and the four built-output audit checks (src/dist-audit.js).
@@ -186,24 +186,15 @@ function applyExceptions(unresolved, exceptions) {
 function loadExceptions(targetRoot) {
   const source = jetpack.read(path.join(targetRoot, EXCEPTIONS_FILE));
   if (source === undefined) {
-    // A file left at the retired strict-JSON name would silently stop
-    // excusing anything — which reads as a wall of dead links with no cause.
-    if (jetpack.exists(path.join(targetRoot, LEGACY_EXCEPTIONS_FILE)) === 'file') {
-      throw new Error(`${LEGACY_EXCEPTIONS_FILE} is retired — rename it to ${EXCEPTIONS_FILE}, where each entry can carry its reason as a comment`);
-    }
-
     return {};
   }
 
   const declared = JSON5.parse(source);
   const isList = (value) => Array.isArray(value) && value.every((item) => typeof item === 'string');
 
-  const valid = declared
-    && typeof declared === 'object'
-    && !Array.isArray(declared)
+  const valid = isPlainObject(declared)
     && Object.values(declared).every((entry) => isList(entry)
-      || (entry && typeof entry === 'object' && !Array.isArray(entry)
-        && Object.values(entry).every((value) => value === true || isList(value))));
+      || (isPlainObject(entry) && Object.values(entry).every((value) => value === true || isList(value))));
 
   if (!valid) {
     throw new Error(`${EXCEPTIONS_FILE} must be an object of "<page>.html": ["/dead-link", ...] or "<page>.html": { ${[...CHECKS].join(': [...], ')}: true } — got ${JSON.stringify(declared)}`);
@@ -275,6 +266,5 @@ module.exports = {
   HTML_OUTPUT,
   CODE_DISPLAY,
   EXCEPTIONS_FILE,
-  LEGACY_EXCEPTIONS_FILE,
   CHECKS,
 };

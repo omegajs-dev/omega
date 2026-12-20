@@ -42,9 +42,9 @@ module.exports = async function ensureLogoGen(context) {
     return { output: { logos: { planned: missing.map(([name]) => name) } } };
   }
 
-  const loaded = loadFont(fontName, brandRoot);
+  const loaded = loadFont(fontName, brandRoot, { env: options?.env });
   if (!loaded) {
-    console.log(`      ${chalk.red('✗')} Font ${chalk.cyan(fontName)} not found in ${chalk.dim('assets/fonts/')} or the system font dirs`);
+    console.log(`      ${chalk.red('✗')} Font ${chalk.cyan(fontName)} not found in the brand's or the company's ${chalk.dim('assets/fonts/')} or the system font dirs`);
     return { status: 'error', error: `font "${fontName}" not found` };
   }
 

@@ -10,6 +10,8 @@
  * Contract: docs/shared/config.md (the catalog), docs/backend/usage-rate-limiting.md.
  */
 
+const { isPlainObject } = require('@omega.js/config/merge');
+
 // Where a user's counters and overrides live on the account document.
 const USAGE_KEY = 'usage';
 const OVERRIDES_KEY = 'overrides';
@@ -21,7 +23,7 @@ const OVERRIDES_KEY = 'overrides';
  * @returns {boolean}
  */
 function isCountedFeature(entry) {
-  return !!(entry && typeof entry === 'object' && entry.usage && typeof entry.usage === 'object' && !Array.isArray(entry.usage));
+  return !!entry && isPlainObject(entry.usage);
 }
 
 /**
@@ -107,7 +109,7 @@ function featureOverride(account, id) {
  */
 function productFeatureValue(product, id) {
   const values = product && product.features;
-  return values && typeof values === 'object' && !Array.isArray(values) ? values[id] : undefined;
+  return isPlainObject(values) ? values[id] : undefined;
 }
 
 /**

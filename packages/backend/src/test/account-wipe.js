@@ -5,6 +5,7 @@
  */
 
 const { assertEmulator } = require('./emulator-admin.js');
+const { errorWithCode } = require('../omega/helpers/error-with-code.js');
 
 // The code of the error a refused bulk clear throws, as account-create.js names its own.
 const AUTH_CLEAR_REFUSED = 'seed/auth-clear-refused';
@@ -79,9 +80,7 @@ async function deleteTestUsers(admin) {
   const projectId = resolveWipeProjectId(admin);
   const response = await fetch(`http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/emulator/v1/projects/${projectId}/accounts`, { method: 'DELETE' });
   if (!response.ok) {
-    const error = new Error(`The Auth emulator refused to clear the accounts of project "${projectId}": ${response.status} ${await response.text()}`);
-    error.code = AUTH_CLEAR_REFUSED;
-    throw error;
+    throw errorWithCode(`The Auth emulator refused to clear the accounts of project "${projectId}": ${response.status} ${await response.text()}`, AUTH_CLEAR_REFUSED);
   }
 
   // Realtime Database: wipe the `_test` namespace in full. The guard above proved

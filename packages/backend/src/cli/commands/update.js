@@ -16,10 +16,10 @@ class UpdateCommand extends BaseCommand {
 
     await runUpdate({
       dir: this.firebaseProjectPath,
-      dryRun: argv.dryRun || argv['dry-run'],
+      dryRun: argv.dryRun,
       major: argv.major,
-      minAge: argv.minAge ?? argv['min-age'],
-      forceFresh: argv.forceFresh || argv['force-fresh'],
+      minAge: argv.minAge,
+      forceFresh: argv.forceFresh,
       logger: console,
       env: this.env,
     });

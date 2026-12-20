@@ -138,6 +138,15 @@ describe('dynamic-pages', () => {
     assert.strictEqual(owned.meta.description, 'Install it.', 'and the document\'s own description is the description');
   });
 
+  test('an untitled document named from its file keeps each word as written past the first letter', () => {
+    const [docs] = readCollections({ docs: { field: 'doc.category' } });
+    const bare = { page: { fileSlug: 'API-reference' } };
+    applyDocumentData(docs, bare, 'CollectionsCo');
+
+    assert.strictEqual(bare.title, 'API Reference', 'the h1 headline');
+    assert.strictEqual(bare.meta.title, 'API Reference - Docs - CollectionsCo', 'and the derived title');
+  });
+
   test('a document may spell its name `<namespace>.name`', () => {
     const [docs] = readCollections({ docs: { field: 'doc.category' } });
 

@@ -56,7 +56,7 @@ ClaudeCode.prototype.request = async function (options) {
     throw new Error('claude-code provider requires a Claude OAuth token (set CLAUDE_CODE_OAUTH_TOKEN via `claude setup-token`)');
   }
 
-  // Lazy-require the SDK so projects that don't use this provider don't need it.
+  // The SDK is heavy, so it loads on the first request of this provider alone.
   // We use the SDK purely as an HTTP client — `authToken` makes it send
   // `Authorization: Bearer <token>` instead of `x-api-key`, and the beta header
   // selects the subscription (OAuth) billing path. No `claude` binary involved.

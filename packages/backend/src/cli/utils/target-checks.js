@@ -51,9 +51,7 @@ function loadFiles(main) {
   main.package = loadJSON(`${main.firebaseProjectPath}/package.json`);
   main.firebaseJSON = loadJSON(`${main.firebaseProjectPath}/firebase.json`);
   main.firebaseRC = loadJSON(`${main.firebaseProjectPath}/.firebaserc`);
-  // Target root — where setup-tests/remoteconfig-template-file.js writes it.
-  // The old `functions/` spelling is the pre-src/dist layout and always
-  // read {}.
+  // Target root: where setup-tests/remoteconfig-template-file.js writes it.
   main.remoteconfigJSON = loadJSON(`${main.firebaseProjectPath}/remoteconfig.template.json`);
   main.projectPackage = main.package;
   // Throws on a secret or a parse error: the checks ARE the audit, so a hard

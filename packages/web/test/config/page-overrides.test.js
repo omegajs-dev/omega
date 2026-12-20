@@ -166,6 +166,17 @@ describe('page-config-overrides', () => {
     assert.ok(html.includes(`content="${bareData.brand.description}"`), 'the description falls back to brand.description');
   });
 
+  test('a page `meta:` left empty is a null, and it replaces the site-wide index seed', async () => {
+    const offSearch = { ...bareData, meta: { index: false } };
+    const robots = (html) => html.match(/<meta name="robots" content="([^"]*)"/)[1];
+
+    const seeded = await buildSite(makeConsumer([]), offSearch, { environment: 'development' }, 'page-config-meta-seed');
+    assert.strictEqual(robots(seeded.get('/')), 'noindex', 'the site seed takes a page with no meta off search');
+
+    const emptied = await buildSite(makeConsumer(['meta:']), offSearch, { environment: 'development' }, 'page-config-meta-null');
+    assert.strictEqual(robots(emptied.get('/')), 'index', 'the null page meta replaced the seed whole');
+  });
+
   test('with no page meta at all, the head is the brand: brand.name and brand.description', async () => {
     const consumerDir = makeConsumer([]);
     const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'page-config-meta-site');

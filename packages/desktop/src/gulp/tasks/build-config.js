@@ -9,6 +9,7 @@ const path    = require('path');
 const jetpack = require('fs-jetpack');
 const yaml    = require('js-yaml');
 const { deepMerge, FORMATS, enabledFormats, desktopArtifactName, sanitizeProductName, snapName, formatKeysSet, releasesRepo, repoMissing, findBrandRoot } = require('@omega.js/config');
+const { isPlainObject } = require('@omega.js/config/merge');
 const { PUBLISHING_WALK } = require('@omega.js/devkit/ship-plan');
 const build = require('../../build.js');
 const { desktopPlatform } = require('../../utils/platform.js');
@@ -82,7 +83,7 @@ module.exports = function buildConfig(done) {
     }
 
     // Apply consumer overrides last so they win.
-    if (config.electronBuilder && typeof config.electronBuilder === 'object') {
+    if (isPlainObject(config.electronBuilder)) {
       builderConfig = deepMerge(builderConfig, config.electronBuilder);
       logger.log('Applied electronBuilder overrides from omega.json5');
     }
@@ -113,7 +114,7 @@ const BUILDER_TARGETS = {
 // platform dropped) and an absent block read the same here: defaults, and no
 // target, because enabledFormats already said it ships nothing.
 function platformBlock(declaration) {
-  return declaration && typeof declaration === 'object' ? declaration : {};
+  return isPlainObject(declaration) ? declaration : {};
 }
 
 // `app.category` is one of these keys; each maps to the mac UTI and the Linux freedesktop category.

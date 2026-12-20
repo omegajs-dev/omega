@@ -11,13 +11,8 @@ class Notifications {
   }
 
   initialize(config) {
-    // Canonical home: omega.json5 `cloud.messaging.vapidKey` (public by
-    // design — VAPID public keys ship to every browser). The nested
-    // firebase.messaging shape is the web/extension bridge contract,
-    // mirroring _resolveFirebaseConfig's cloud-first order.
-    this._vapidKey = this.omega.config?.cloud?.messaging?.vapidKey
-      || this.omega.config?.firebase?.messaging?.config?.vapidKey
-      || null;
+    // Public by design: a VAPID public key ships to every browser
+    this._vapidKey = this.omega.config?.cloud?.messaging?.vapidKey || null;
 
     const storage = this.omega.storage;
     const stored = storage.get('notifications');

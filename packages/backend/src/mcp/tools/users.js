@@ -9,10 +9,6 @@ module.exports = [
     method: 'GET',
     path: '/omega/user',
     annotations: { title: 'Get authenticated user info', readOnlyHint: true },
-    inputSchema: {
-      type: 'object',
-      properties: {},
-    },
   },
   {
     name: 'get_subscription',
@@ -21,12 +17,6 @@ module.exports = [
     method: 'GET',
     path: '/omega/user/subscription',
     annotations: { title: 'Get subscription info', readOnlyHint: true },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        uid: { type: 'string', description: 'User UID to look up (admin only, defaults to authenticated user)' },
-      },
-    },
   },
   {
     name: 'sync_users',
@@ -35,10 +25,6 @@ module.exports = [
     method: 'POST',
     path: '/omega/admin/users/sync',
     annotations: { title: 'Sync users across systems', readOnlyHint: false, destructiveHint: false, openWorldHint: true },
-    inputSchema: {
-      type: 'object',
-      properties: {},
-    },
   },
   {
     name: 'list_users',
@@ -47,14 +33,6 @@ module.exports = [
     method: 'GET',
     path: '/omega/admin/users/list',
     annotations: { title: 'List users with auth records', readOnlyHint: true },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        limit: { type: 'number', description: 'Page size (default 20, max 100)' },
-        search: { type: 'string', description: 'Email or UID prefix filter' },
-        startAfter: { type: 'string', description: 'UID cursor from the previous page\'s nextCursor' },
-      },
-    },
   },
   {
     name: 'set_user_disabled',
@@ -63,13 +41,5 @@ module.exports = [
     method: 'POST',
     path: '/omega/admin/users/disable',
     annotations: { title: 'Disable or re-enable a user', readOnlyHint: false, destructiveHint: false, idempotentHint: true },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        uid: { type: 'string', description: 'Target user uid' },
-        disabled: { type: 'boolean', description: 'true to disable (default), false to re-enable' },
-      },
-      required: ['uid'],
-    },
   },
 ];

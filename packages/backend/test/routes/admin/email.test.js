@@ -1,6 +1,7 @@
 /**
  * Test: POST /admin/email
- * Route-level tests: auth, permissions, HTTP status codes, basic send/queue
+ * Route-level tests: auth, permissions, HTTP status codes, basic send/queue (sent
+ * for real, TEST_EXTENDED_MODE), and the schema's refusals (normal mode)
  *
  * Library-level tests (validation, dedup, recipients, features) are in test/email/
  */
@@ -84,5 +85,19 @@ describe('Admin send email (route)', { skip: !process.env.TEST_EXTENDED_MODE ? '
     assertSuccess(response, 'Admin should be able to queue email');
     assert.notStrictEqual(response.data.status, undefined, 'Response should have status');
     assert.strictEqual(response.data.status, 'queued', 'Status should be queued when sendAt is beyond 71 hours');
+  });
+});
+
+// Refused by the schema before anything is sent, so these run in normal mode
+describe('Admin send email (schema)', () => {
+  test('missing-to-is-refused-naming-the-field', async () => {
+    const http = (await emulator()).http.as('admin');
+    const response = await http.post('omega/admin/email', {
+      subject: 'No recipient',
+      copy: false,
+    });
+
+    assertError(response, 400, 'a send with no recipient is refused');
+    assert.match(String(response.error || ''), /Required key \{to\} is missing in settings/);
   });
 });

@@ -10,7 +10,7 @@ require('../lib/_sweep-temp.js');
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const JSON5 = require('json5');
-const { applyDefaults, mergeJson5Defaults } = require('../../src/defaults-engine');
+const { applyDefaults } = require('../../src/defaults-engine');
 const { DEFAULT_MARKER, CUSTOM_MARKER } = require('../../src/merge-line-files');
 
 const TEMP = path.join(__dirname, '..', '..', '.temp', `defaults-engine-${process.pid}`);
@@ -72,10 +72,9 @@ const COMMENTED_MERGED = [
   '',
 ].join('\n');
 
-// A prior generation's generated CLAUDE.md: the framework's own marker grammar,
-// content that no current template renders, and a Custom section carrying the
-// old template's boilerplate plus lines the merge migrated out of Default.
-const LEGACY_GENERATED_DOC = [
+// An older omega's generated CLAUDE.md: the marker grammar, content no current
+// template renders, and a Custom section carrying the old boilerplate.
+const OLD_GENERATED_DOC = [
   DEFAULT_MARKER,
   '# OMEGA Backend (@omega.js/backend) — consumer project',
   '',
@@ -225,16 +224,40 @@ describe('defaults-engine', () => {
     assert.deepStrictEqual(result.merged.slice().sort(), ['.env', '.gitignore']);
   });
 
-  test('merge rule (JSON5): consumer values + consumer-only keys survive, `default` sentinel replaced', () => {
+  test('merge rule (JSON5): a brand value and a brand-only key stay, a missing framework key arrives, a rerun writes nothing', () => {
     const { defaultsDir, outputDir } = stage({
       'config/app.json5': JSON5.stringify({ theme: { id: 'classy' }, port: 1000, fresh: true }, null, 2),
     }, {
       'config/app.json5': JSON5.stringify({
-        theme: { id: 'custom', retiredSentinel: 'default', retiredValue: 'keep-me' },
-        port: 'default',
+        theme: { id: 'custom', brandOnly: 'keep-me' },
+        port: 2000,
         consumerOnly: { nested: 1 },
-        retiredSentinel: 'default',
       }, null, 2),
+    });
+    const config = {
+      defaultsDir,
+      outputDir,
+      fileMap: { 'config/app.json5': { merge: true } },
+      logger: quiet,
+    };
+
+    applyDefaults(config);
+
+    const merged = JSON5.parse(jetpack.read(path.join(outputDir, 'config', 'app.json5')));
+    assert.deepStrictEqual(merged, {
+      theme: { id: 'custom', brandOnly: 'keep-me' },
+      port: 2000,
+      consumerOnly: { nested: 1 },
+      fresh: true,
+    });
+    assert.deepStrictEqual(applyDefaults(config).merged, [], 'the rerun writes nothing');
+  });
+
+  test('merge rule (JSON5): a brand scalar where the framework seeds an object stays the brand\'s', () => {
+    const { defaultsDir, outputDir } = stage({
+      'config/app.json5': JSON5.stringify({ theme: { id: 'classy' } }, null, 2),
+    }, {
+      'config/app.json5': JSON5.stringify({ theme: 'custom' }, null, 2),
     });
 
     applyDefaults({
@@ -244,18 +267,7 @@ describe('defaults-engine', () => {
       logger: quiet,
     });
 
-    const merged = JSON5.parse(jetpack.read(path.join(outputDir, 'config', 'app.json5')));
-    assert.strictEqual(merged.theme.id, 'custom');
-    assert.strictEqual(merged.port, 1000);
-    assert.strictEqual(merged.fresh, true);
-    assert.deepStrictEqual(merged.consumerOnly, { nested: 1 });
-
-    // A key the framework dropped from its defaults whose value is the `default` sentinel
-    // is the framework's own unset marker, so it drops at every level; a key
-    // holding a real value is the consumer's and stays.
-    assert.strictEqual('retiredSentinel' in merged, false);
-    assert.strictEqual('retiredSentinel' in merged.theme, false);
-    assert.strictEqual(merged.theme.retiredValue, 'keep-me');
+    assert.strictEqual(JSON5.parse(jetpack.read(path.join(outputDir, 'config', 'app.json5'))).theme, 'custom');
   });
 
   test('merge rule (JSON5): comments, blank lines and formatting survive, the file ends with one newline', () => {
@@ -351,10 +363,6 @@ describe('defaults-engine', () => {
 
     assert.strictEqual(second.written.length, 0);
     assert.strictEqual(second.merged.length, 0);
-  });
-
-  test('mergeJson5Defaults is exported for direct use', () => {
-    assert.strictEqual(typeof mergeJson5Defaults, 'function');
   });
 
   test('template rule renders through the one token renderer: a number prints, an object prints as JSON', () => {
@@ -476,25 +484,29 @@ describe('defaults-engine', () => {
     assert.ok(warnings.some((m) => m.includes('consumer content')));
   });
 
-  test('retire rule: a PRIOR-GENERATION marker file is swept even when the current template dropped the markers', () => {
-    // CLAUDE.md is the one-line `@AGENTS.md` pointer, so the rendered template
-    // carries no markers: a brand's earlier generated file must still be
-    // recognized as the framework's own and retired, not kept as consumer content.
+  test('retire rule: a marked copy of an unmarked template is the brand\'s, kept with a warning even with an empty Custom section', () => {
+    const warnings = [];
+    const marked = `${DEFAULT_MARKER}\nold framework guidance\n\n${CUSTOM_MARKER}\n`;
     const { defaultsDir, outputDir } = stage({
       'CLAUDE.md': '@AGENTS.md\n',
     }, {
-      'CLAUDE.md': LEGACY_GENERATED_DOC,
+      'CLAUDE.md': marked,
     });
 
     const result = applyDefaults({
       defaultsDir,
       outputDir,
       fileMap: { 'CLAUDE.md': { retire: true } },
-      logger: quiet,
+      logger: { ...quiet, warn: (m) => warnings.push(m) },
     });
 
-    assert.deepStrictEqual(result.removed, ['CLAUDE.md']);
-    assert.strictEqual(jetpack.exists(path.join(outputDir, 'CLAUDE.md')), false);
+    assert.deepStrictEqual(result.removed, []);
+    assert.strictEqual(jetpack.read(path.join(outputDir, 'CLAUDE.md')), marked);
+    assert.ok(warnings.some((m) => m.includes('consumer content')));
+
+    const same = stage({ 'CLAUDE.md': '@AGENTS.md\n' }, { 'CLAUDE.md': '@AGENTS.md\n' });
+    const sameResult = applyDefaults({ defaultsDir: same.defaultsDir, outputDir: same.outputDir, fileMap: { 'CLAUDE.md': { retire: true } }, logger: quiet });
+    assert.deepStrictEqual(sameResult.removed, ['CLAUDE.md'], 'a copy equal to the rendered template is still deleted');
   });
 
   test('retire rule: a consumer-authored file with NO framework markers is kept against a marker-less template', () => {
@@ -517,14 +529,11 @@ describe('defaults-engine', () => {
     assert.ok(warnings.some((m) => m.includes('consumer content')));
   });
 
-  test('overwrite:false heals a PRIOR-GENERATION marker file to the marker-less template', () => {
-    // On the standalone upgrade path the retire rule never runs, so a legacy
-    // content-bearing CLAUDE.md under `overwrite: false` would survive beside the
-    // new AGENTS.md. The framework owns it: heal it.
+  test('overwrite:false keeps a marked file byte for byte when the template carries no markers', () => {
     const { defaultsDir, outputDir } = stage({
       'CLAUDE.md': '@AGENTS.md\n',
     }, {
-      'CLAUDE.md': LEGACY_GENERATED_DOC,
+      'CLAUDE.md': OLD_GENERATED_DOC,
     });
 
     const result = applyDefaults({
@@ -534,8 +543,8 @@ describe('defaults-engine', () => {
       logger: quiet,
     });
 
-    assert.deepStrictEqual(result.written, ['CLAUDE.md']);
-    assert.strictEqual(jetpack.read(path.join(outputDir, 'CLAUDE.md')).trim(), '@AGENTS.md');
+    assert.deepStrictEqual(result.skipped, ['CLAUDE.md']);
+    assert.strictEqual(jetpack.read(path.join(outputDir, 'CLAUDE.md')), OLD_GENERATED_DOC);
   });
 
   test('overwrite:false still preserves a consumer file with no framework markers', () => {

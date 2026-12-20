@@ -56,7 +56,12 @@ describe('registry', () => {
     assert.deepStrictEqual(upstreams.beta.tools, []);
   });
 
-  test('the merge is shallow and field-level: overlay keys win, the rest survive', () => {
+  test('an object both layers carry merges key by key, the overlay winning', () => {
+    const layers = fixture({ alpha: { ...DEFAULT, env: { A: '1', B: '2' } } }, { alpha: { env: { B: 'overlay', C: '3' } } });
+    assert.deepStrictEqual(registry.loadUpstream('alpha', layers).env, { A: '1', B: 'overlay', C: '3' });
+  });
+
+  test('the merge is field-level: overlay keys win, the rest survive', () => {
     const layers = fixture({ alpha: DEFAULT }, { alpha: { args: ['-y', 'other'] } });
     const alpha = registry.loadUpstream('alpha', layers);
     assert.deepStrictEqual(alpha.args, ['-y', 'other']);

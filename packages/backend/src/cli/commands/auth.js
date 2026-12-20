@@ -128,7 +128,7 @@ class AuthCommand extends BaseCommand {
    */
   async list(admin, args, argv) {
     const limit = parseInt(argv.limit, 10) || 100;
-    const pageToken = argv['page-token'] || argv.pageToken || undefined;
+    const pageToken = argv.pageToken || undefined;
 
     try {
       const result = await admin.auth().listUsers(limit, pageToken);

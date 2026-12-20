@@ -236,8 +236,10 @@ describe('Email template rendering (card, plain, order, feedback)', () => {
     }
   }));
 
-  test('unknown template falls back to card', step(async () => {
-    const t = resolveTemplate('nonexistent-template');
-    assert.strictEqual(t.meta.name, 'card', 'Unknown template should fall back to card');
+  test('an unknown template name fails with a 400 naming the four, never another template', step(async () => {
+    assert.throws(() => resolveTemplate('nonexistent-template'), {
+      message: 'Unknown email template "nonexistent-template": use card, plain, order or feedback',
+      code: 400,
+    });
   }));
 });

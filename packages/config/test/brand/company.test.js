@@ -94,6 +94,16 @@ describe('company', () => {
     assert.strictEqual(company.file(path.join('.omega', 'certificates', 'apple', 'certificates', 'DEVELOPER_ID_APPLICATION_G2.p12')), null);
   });
 
+  test('file(): an absolute path or one that climbs out of the company tree throws naming it', () => {
+    const { parentRoot, childRoot, env } = ownHome(makeCompanyFixture('company-file-outside'));
+
+    const company = resolveCompany(childRoot, undefined, { env });
+    const absolute = path.join(parentRoot, 'company', '.env');
+
+    assert.throws(() => company.file(absolute), { message: `Level path ${absolute} must be relative and stay inside its level` });
+    assert.throws(() => company.file(path.join('..', 'config', 'omega.json5')), { message: `Level path ${path.join('..', 'config', 'omega.json5')} must be relative and stay inside its level` });
+  });
+
   test("company.id 'self': the company brand resolves to its own tree and facts", () => {
     const { parentRoot, env } = ownHome({ ...makeCompanyFixture('company-self'), parent: undefined });
 
@@ -539,6 +549,16 @@ describe('company', () => {
 
     assert.ok(fails({ brand: { ...base.brand, company: 'Acme Holdings Inc' } }, 'brand.company'));
     for (const value of ['self', false]) assert.ok(fails({ parent: value }, 'parent'), `parent: ${value}`);
+  });
+
+  test('a company file still carrying `brands` fails the child brand\'s load, naming the key and migrate', () => {
+    const { childRoot, env } = ownHome(makeCompanyFixture('company-brands-key', {
+      'parent/company/config/omega.json5': `{ brands: ['..'] }`,
+    }));
+
+    const { errors } = loadConfig(childRoot, undefined, { env });
+
+    assert.ok(errors.some((error) => error.startsWith('config.brands is not a key the schema declares') && error.includes('npx omega migrate')), errors.join('\n'));
   });
 
   test('company.webhooks: default true, and an explicit false is carried into the resolved section', () => {

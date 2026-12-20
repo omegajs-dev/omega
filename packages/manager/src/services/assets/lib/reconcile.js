@@ -11,6 +11,7 @@
 const { join } = require('node:path');
 const fs = require('node:fs');
 const jetpack = require('fs-jetpack');
+const { levelFile } = require('@omega.js/config');
 
 const { PROCESSING_RULES, SOCIAL_ICON_CONFIG, TEMPLATE_CONFIG } = require('./assets-config.js');
 const {
@@ -20,16 +21,16 @@ const {
 
 /**
  * The FULL set of files the brand's current sources derive, exactly as the
- * write operations name them. A logo source or a PSD that isn't in the brand
- * derives nothing — which is what makes a removed source remove its outputs.
- *
+ * write operations name them. A logo source not in the brand, or a PSD no
+ * level holds, derives nothing: a removed source removes its outputs.
  * The brandmark is guaranteed by the service's setup, so the operations that
  * read it alone (social icons, app icons) always derive their set.
  *
  * @param {string} brandRoot - Absolute brand-monorepo root.
+ * @param {{ env?: object }} [options] - `env` names the machine home (default `process.env`).
  * @returns {Set<string>} Paths relative to `.omega/assets/`.
  */
-function derivedAssetFiles(brandRoot) {
+function derivedAssetFiles(brandRoot, { env = process.env } = {}) {
   const files = [];
 
   for (const rule of Object.values(PROCESSING_RULES)) {
@@ -44,9 +45,9 @@ function derivedAssetFiles(brandRoot) {
   files.push(...socialIconFiles().map((name) => join(SOCIAL_ICON_CONFIG.outputDir, name)));
 
   for (const [name, config] of Object.entries(TEMPLATE_CONFIG)) {
-    // The brand's PSD is the source — a template it does not carry (and the
-    // company root could not seed) exports nothing
-    if (!jetpack.exists(join(brandRoot, 'assets', 'templates', `${name}.psd`))) {
+    // The PSD at the strongest level holding it is the source, the same lookup
+    // the templates writer reads; a template no level holds exports nothing
+    if (!levelFile(join('assets', 'templates', `${name}.psd`), { brandRoot, env })) {
       continue;
     }
     files.push(...templateExportFiles(config));
@@ -72,17 +73,17 @@ function filesUnder(dir) {
 /**
  * Delete the files inside the assets operations' output dirs that the brand's
  * current sources do not derive. Runs AFTER the write operations, so a file
- * this same walk just generated (or a PSD it just seeded) is already derived.
- *
+ * this same walk just generated is already derived.
  * @param {object} args
  * @param {string} args.brandRoot - Absolute brand-monorepo root.
  * @param {string} args.outDir - The brand's `.omega/assets/`.
  * @param {boolean} [args.dryRun] - Report what would go, delete nothing.
+ * @param {object} [args.env] - The env object that names the machine home (default `process.env`).
  * @returns {{ removed: string[] }} The relative paths that were strays (and,
  *   outside a dry run, are now gone).
  */
-function reconcileAssets({ brandRoot, outDir, dryRun = false }) {
-  const derived = derivedAssetFiles(brandRoot);
+function reconcileAssets({ brandRoot, outDir, dryRun = false, env = process.env }) {
+  const derived = derivedAssetFiles(brandRoot, { env });
   const removed = [];
 
   for (const dir of assetsOutputDirs()) {

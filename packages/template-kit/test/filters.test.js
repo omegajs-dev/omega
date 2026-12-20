@@ -62,6 +62,11 @@ describe('filters', () => {
     assert.strictEqual(filters.omegaTitleCase('social media automation'), 'Social Media Automation');
   });
 
+  test('omega_title_case renders a word and a number a template hands it', async () => {
+    assert.strictEqual(await render('{{ "hello WORLD" | omega_title_case }}'), 'Hello World');
+    assert.strictEqual(await render('{{ year | omega_title_case }}', { year: 2024 }), '2024');
+  });
+
   test('omegaJsonify is compact by default and pretty-prints with an indent', () => {
     assert.strictEqual(filters.omegaJsonify({ a: 1, b: [2, 3] }), '{"a":1,"b":[2,3]}');
     assert.strictEqual(filters.omegaJsonify('hi'), '"hi"');

@@ -12,6 +12,7 @@
 const { PICKER_FLAG, parseTargetTokens } = require('@omega.js/devkit/target-picker');
 // The one fan-out order (backend's API before the surfaces that call it) is the verb table's
 const { TARGET_ORDER } = require('@omega.js/devkit/verbs');
+const { camelTwins } = require('@omega.js/devkit/camel-case');
 
 // The pickers `--target=` replaces, refused and never aliased: `--only`
 // collides with `firebase deploy --only hosting`, which picks a SERVICE,
@@ -107,8 +108,9 @@ function selectTargets({ targets, target }) {
 
 /**
  * Rebuild forwardable CLI flags from the parsed options: brand-level keys are
- * consumed, camelCase twins of kebab-case flags are skipped (the parse mints
- * both), booleans re-spell as --flag/--no-flag, values as --flag=value.
+ * consumed, the camel twin of each kebab-case key is skipped (`camelTwins`: the parse
+ * mints both; a camel key with no dashed original forwards as typed), booleans
+ * re-spell as --flag/--no-flag, values as --flag=value.
  *
  * @param {object} options - the parsed CLI options (`@omega.js/devkit/argv`)
  * @param {string[]} [alsoConsumed] - extra keys THIS fan-out consumes (both spellings)
@@ -117,12 +119,11 @@ function selectTargets({ targets, target }) {
 function buildForwardedFlags(options, alsoConsumed = []) {
   const flags = [];
   const consumed = alsoConsumed.length ? new Set([...CONSUMED_KEYS, ...alsoConsumed]) : CONSUMED_KEYS;
+  const twins = camelTwins(options);
 
   for (const [key, value] of Object.entries(options)) {
-    if (consumed.has(key)) continue;
+    if (consumed.has(key) || twins.has(key)) continue;
     if (value === undefined || value === null) continue;
-    // Skip the camelCase duplicate when the kebab-case original exists
-    if (/[A-Z]/.test(key) && key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`) in options) continue;
 
     const values = Array.isArray(value) ? value : [value];
     for (const entry of values) {

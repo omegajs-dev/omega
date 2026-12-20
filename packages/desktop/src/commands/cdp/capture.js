@@ -58,7 +58,7 @@ module.exports = async function (options) {
   const { env = process.env } = options;
   const names = client.appNames(build.getConfig({ env }));
 
-  if (options['find-window-id'] || options.findWindowId) {
+  if (options.findWindowId) {
     console.log(findWindowIds(names, { env }) || `no windows found (tried: ${names.join(', ')})`);
     return;
   }
@@ -68,7 +68,7 @@ module.exports = async function (options) {
     throw new Error('Usage: npx omega cdp capture <out.png> [--window-id <id>] | --find-window-id');
   }
 
-  const windowId = options['window-id'] || options.windowId;
+  const windowId = options.windowId;
   if (windowId) {
     execFileSync('screencapture', ['-x', '-o', '-l', String(windowId), outPath], { env });
   } else {

@@ -10,6 +10,7 @@
  */
 const path = require('path');
 const EventEmitter = require('events');
+const firebaseAdmin = require('firebase-admin');
 const { hasOmegaConfig, loadConfig, loadEnv, formatErrors, backendProjectType, envEnvironment, envPort, CLASSIC_PORTS, apiAddress, FUNCTIONS_REGION } = require('@omega.js/config');
 const environment = require('@omega.js/config/environment');
 const { resolvedConfigValues } = require('./helpers/resolved-config.js');
@@ -74,7 +75,8 @@ function isLocal(omega, environment) {
   return environment === 'development' || (!environment && (omega.isDevelopment() || omega.isTesting()));
 }
 
-// The consumer's package.json: the functions dir's first, else the cwd's own
+// The consumer's package.json: the functions dir's first, else the cwd's own,
+// loaded here as its path is known only at the call
 function resolveProjectPackage(dir) {
   try {
     return require(path.resolve(dir, 'functions', 'package.json'));
@@ -198,7 +200,7 @@ class Omega extends EventEmitter {
     options.projectType = options.projectType || backendProjectType(this.config);
 
     this.firebase = {
-      admin: require('firebase-admin'),
+      admin: firebaseAdmin,
       app: null,
       functions: options.projectType === 'firebase' ? require('firebase-functions/v1') : null,
     };
@@ -207,7 +209,8 @@ class Omega extends EventEmitter {
     // computed once from @omega.js/config's private recipes
     this.config.resolved = resolvedConfigValues(this.config);
 
-    // The wonderful-log file sink the Context logger also writes to
+    // The wonderful-log file sink the Context logger also writes to, loaded only
+    // when a log file is asked for
     this.fileLogger = options.logSavePath
       ? new (require('wonderful-log'))({ console: { enabled: false }, file: { enabled: true, path: options.logSavePath } })
       : null;
@@ -269,6 +272,7 @@ class Omega extends EventEmitter {
     }
 
     if (this.isDevelopment()) {
+      // The Node version check runs in development alone, so its library loads here
       const version = require('wonderful-version');
       const nodeUsing = version.major(process.versions.node);
       const nodeRequired = version.major(this.package?.engines?.node || '0.0.0');
@@ -299,7 +303,7 @@ class Omega extends EventEmitter {
     }
 
     // Sentry: @omega.js/monitoring owns the policy; `sentry` is the ONE
-    // capture handle (null when off)
+    // capture handle (null when off), and its SDK loads only when it is on
     if (options.sentry) {
       this.sentry = require('@omega.js/monitoring/node').initialize({
         config:       this.config.monitoring,
@@ -357,6 +361,7 @@ class Omega extends EventEmitter {
       return;
     }
 
+    // The brand's service account: a path known only at the call
     const serviceAccount = require(this.project.serviceAccountPath);
     const loadedProjectId = serviceAccount.project_id;
     const expectedProjectId = this.project.projectId;
@@ -428,7 +433,8 @@ class Omega extends EventEmitter {
       .onRun((context) => events.run(this, `${CRON_DIR}/frequent.js`, { context }));
   }
 
-  // Custom-server mode: the same routes on an express app listening on PORT
+  // Custom-server mode: the same routes on an express app listening on PORT,
+  // loaded only when the process runs in that mode
   #startServer(options) {
     require('./server.js').start(this, options);
   }

@@ -14,39 +14,12 @@ const { isDeepStrictEqual } = require('node:util');
 const JSON5 = require('json5');
 
 const { resolveConfigPath, FILE_NAME } = require('./load.js');
-const { keyPath, itemPath, pathSteps } = require('./paths.js');
+const { keyPath, itemPath, parsePath, getAtPath } = require('./paths.js');
 
 const IDENTIFIER_KEY = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
-const MATCHER_SEGMENT = /^([^[]+)\[([A-Za-z0-9_$]+)=([^\]]*)\]$/;
-const POSITION_SEGMENT = /^[^[]+(\[\d+\])+$/;
 const DEFAULT_INDENT_UNIT = '  ';
 // Where a guiding comment wraps — the whole line, indent and `// ` included.
 const COMMENT_WIDTH = 80;
-
-/**
- * Parse a dot-path into walk steps. A `name[key=value]` segment expands to a
- * key step plus an array-matcher step, a `name[0]` segment to a key step plus
- * a position step. A bare `0` segment is a plain key like any other.
- * @param {string} path - e.g. 'payment.products[id=plus].stripe.productId'
- * @returns {Array<{ type: 'plain', name: string } | { type: 'match', key: string, value: string } | { type: 'position', index: number }>}
- */
-function parsePath(path) {
-  const steps = [];
-  for (const raw of path.split('.')) {
-    const matcher = raw.match(MATCHER_SEGMENT);
-    if (matcher) {
-      steps.push({ type: 'plain', name: matcher[1] });
-      steps.push({ type: 'match', key: matcher[2], value: matcher[3] });
-    } else if (POSITION_SEGMENT.test(raw)) {
-      const [name, ...positions] = pathSteps(raw);
-      steps.push({ type: 'plain', name });
-      positions.forEach((index) => steps.push({ type: 'position', index }));
-    } else {
-      steps.push({ type: 'plain', name: raw });
-    }
-  }
-  return steps;
-}
 
 /**
  * The path the walk has covered before step `count`, spelled the way paths
@@ -505,31 +478,6 @@ function applySingleEdit(source, path, value, comments) {
 // ─── Public API ──────────────────────────────────────────────────────────────
 
 /**
- * Read a dot-path from a parsed config ([0] positions index arrays,
- * [key=value] matchers select array elements; a plain key on an array reads
- * nothing).
- */
-function getAtPath(parsed, path) {
-  let current = parsed;
-  for (const step of parsePath(path)) {
-    if (current === null || current === undefined) {
-      return undefined;
-    }
-    if (step.type === 'match') {
-      if (!Array.isArray(current)) {
-        return undefined;
-      }
-      current = current.find((element) => element && typeof element === 'object' && String(element[step.key]) === step.value);
-    } else if (step.type === 'position') {
-      current = Array.isArray(current) ? current[step.index] : undefined;
-    } else {
-      current = Array.isArray(current) ? undefined : current[step.name];
-    }
-  }
-  return current;
-}
-
-/**
  * The subset of edits whose target path doesn't already hold the value —
  * the skip that makes reruns byte-identical.
  */
@@ -786,4 +734,4 @@ function removeConfigFileValues(configPath, paths, { dryRun = false } = {}) {
   return { path: configPath, changed: next !== source, removed };
 }
 
-module.exports = { applyConfigEdits, writeConfigValues, writeConfigFileValues, applyConfigRemovals, removeConfigValues, removeConfigFileValues, parseRoot, getAtPath };
+module.exports = { applyConfigEdits, writeConfigValues, writeConfigFileValues, applyConfigRemovals, removeConfigValues, removeConfigFileValues, parseRoot };

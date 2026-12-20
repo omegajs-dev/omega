@@ -5,9 +5,10 @@ const watcherLogger = build.logger('package:watcher');
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const { series, parallel, watch } = require('gulp');
-const { execute, getKeys, template } = require('node-powertools');
+const { execute, template } = require('node-powertools');
 const JSON5 = require('json5');
 const { CLASSIC_DEV_ORIGIN } = require('@omega.js/config');
+const { deepMerge, isPlainObject, withoutNulls } = require('@omega.js/config/merge');
 const { listingId, deriveFirefoxId } = require('../../lib/listings.js');
 const { renderTokens, unresolvedTokens } = require('@omega.js/devkit/tokens');
 const { writeJson } = require('@omega.js/devkit/write-json');
@@ -111,11 +112,7 @@ const TARGETS = {
 
 // Recursively remove empty arrays and objects from an object
 function removeEmptyValues(obj) {
-  if (Array.isArray(obj)) {
-    return obj;
-  }
-
-  if (obj && typeof obj === 'object') {
+  if (isPlainObject(obj)) {
     const result = {};
     for (const [key, value] of Object.entries(obj)) {
       // Recursively clean nested objects
@@ -127,7 +124,7 @@ function removeEmptyValues(obj) {
       }
 
       // Skip empty objects (after cleaning)
-      if (cleaned && typeof cleaned === 'object' && !Array.isArray(cleaned) && Object.keys(cleaned).length === 0) {
+      if (isPlainObject(cleaned) && Object.keys(cleaned).length === 0) {
         continue;
       }
 
@@ -175,7 +172,7 @@ function resolveManifestTokens(value) {
     return value.map((item) => resolveManifestTokens(item));
   }
 
-  if (value && typeof value === 'object') {
+  if (isPlainObject(value)) {
     return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, resolveManifestTokens(item)]));
   }
 
@@ -232,23 +229,10 @@ async function compileManifest(outputDir, target) {
       brackets: ['%%%', '%%%'],
     }));
 
-    // STEP 1: Apply defaults (shared across all targets)
-    // A declared consumer value is AUTHORITATIVE: defaults only fill keys the
-    // consumer never wrote. Arrays never union with the default, since an empty
-    // array is a decision, not an omission.
-    getKeys(defaultConfig).forEach(key => {
-      const defaultValue = key.split('.').reduce((o, k) => (o || {})[k], defaultConfig);
-      const userValue = key.split('.').reduce((o, k) => (o || {})[k], manifest);
-
-      if (userValue === undefined) {
-        // Apply default if user value doesn't exist
-        key.split('.').reduce((o, k, i, arr) => {
-          if (i === arr.length - 1) o[k] = defaultValue;
-          else o[k] = o[k] || {};
-          return o[k];
-        }, manifest);
-      }
-    });
+    // STEP 1: Apply defaults (shared across all targets) by the one merge rule: a
+    // declared consumer value wins, an array replaces whole, and a null removes the
+    // default, left out of the written manifest.
+    manifest = deepMerge(defaultConfig, manifest);
 
     // Add package version to manifest. Chrome REFUSES a manifest with no
     // version: a target whose package.json has none would build a perfectly
@@ -319,8 +303,8 @@ async function compileManifest(outputDir, target) {
       logger.warn(`[${target}] Dropped ${prunedIcons.length} missing icon reference(s) from the manifest: add config/icon.png, or the brand's assets/logo/brandmark.svg, to ship icons`);
     }
 
-    // Remove empty arrays and objects from manifest
-    const cleanedManifest = removeEmptyValues(manifest);
+    // Remove null keys, then empty arrays and objects, from the manifest
+    const cleanedManifest = removeEmptyValues(withoutNulls(manifest));
 
     // Save as regular JSON
     writeJson(outputPath, cleanedManifest);

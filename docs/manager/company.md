@@ -58,6 +58,12 @@ Secrets and signing material inside it stay gitignored exactly as a brand's do.
   - A `targets.<name>` entry in `company/config/omega.json5` (or its environment overlay) reaches only a brand whose own files name that target, and needs no `type`: the brand's own entry says it.
   - So one Chrome Web Store publisher ID, `targets.extension.listings.chrome.publisher`, serves every brand of the company that ships an `extension` target, and a brand without one neither fails its check nor gains the target.
   - The rule: [../shared/config.md § Targets](../shared/config.md#targets-every-key-is-a-name-886).
+- **`omega migrate` judges the company config in the company brand** ([#1375](https://github.com/omegajs-dev/omega/issues/1375)).
+  - Run at the company brand's root, it reads `company/config/omega.json5` and each overlay beside it exactly as the brand's own files: retired keys named, and converted or deleted under `--execute`, the strict schema's residue as by-hand lines.
+  - A company target entry is judged as the brand's own target of that name, else as the framework type its name is; one neither gives is a by-hand line. Nothing writes a `type` into the file.
+  - It reads `company/.env` and each `.env.<environment>` overlay beside it too, one block each, naming and renaming a retired `.env` key there like the brand root's.
+  - A child brand never reads or writes its company's tree, which lives in another repo: a retired key there fails the child's load, and is fixed by running `omega migrate` in the company brand.
+  - `omega status` in the company brand calls it `legacy` while its company config holds a retired key.
 
 ## Making one: `omega company init`
 
@@ -74,7 +80,7 @@ npx omega company init
 #   ✓ created README.md
 #   ✓ created .omega/certificates/apple/certificates/   the shared Apple signing tree
 #   ✓ created .omega/certificates/apple/csr/
-#   ✓ created assets/templates/                         the shared PSD templates a brand seeds from
+#   ✓ created assets/templates/                         the shared PSD templates a brand resolves
 ```
 
 Fill-missing, like every OMEGA scaffold: a rerun creates what is missing and rewrites not one
@@ -110,32 +116,38 @@ Nothing is copied into the playground, and nothing is duplicated in its files.
 
 ## Inheritance is ONE rule
 
-**A brand-level file the child lacks resolves from the company's `company/` at the same relative path.** That is the whole mechanism, and it is one function:
+**The company is one level of the ONE cascade: the more specific level wins** ([the ruling](../shared/rulings.md)). Config keys and `.env` keys fold as layers, company under brand. A FILE that two levels can hold at one relative path resolves through one lookup, which answers the strongest level holding it:
 
 ```js
-const { resolveCompany } = require('@omega.js/config');
+const { levelFile, resolveCompany } = require('@omega.js/config');
 
-const company = resolveCompany(brandRoot);
-company.file('.env');                                     // the shared secrets, or null
-company.file('config/hooks/account/password.js');         // a company-wide hook, or null
-company.file('.omega/certificates/apple/certificates/DEVELOPER_ID_APPLICATION_G2.p12');
+levelFile('config/hooks/account/password.js', { brandRoot, env });
+// → { path, level: 'brand' }, else the company's, else null
+
+levelFile('workers/proxy.js', { brandRoot, frameworkRoot, env });
+// → the brand's, else the company's, else the framework's own
+
+resolveCompany(brandRoot).file('.env');   // the company level's own read, or null
 ```
 
-So a NEW kind of inherited file costs zero code (Ian: "I want it organized in a way so we could just add files, and they'll automatically be inherited"). Config and `.env` merge as LAYERS (company under brand, brand wins); everything else resolves by path.
+So a NEW kind of file the company can hold costs one `levelFile` call and nothing else (Ian: "I want it organized in a way so we could just add files, and they'll automatically be inherited"). `company.file(relPath)` is the company level alone, for a reader that asks about that one level rather than which level wins.
 
-Today's consumers, all of them through that one function:
+Today's readers:
 
 | What | Where it resolves from | Who reads it |
 |---|---|---|
 | The config layer | `company/config/omega.json5` | the merge chain: schema defaults, framework defaults, **company**, brand, `targets.<name>`, local ([../shared/config.md](../shared/config.md)) |
-| The shared secrets | `company/.env` | the env chain: shell, local `.env`, brand `.env`, **company `.env`** |
-| Owner hooks | `company/config/hooks/<point>.js` | the brand's own hook first, then the company's |
-| Worker scripts | `company/workers/<script>` | the edge service's `workers` operation: the brand's own `workers/` first, then the company's, then the framework's ([edge.md](edge.md)) |
+| The shared secrets | `company/.env` | the env chain: shell, target `.env`, brand `.env`, **company `.env`** |
+| Owner hooks | `company/config/hooks/<point>.js` | `levelFile`: the brand's own hook, else the company's |
+| Worker scripts | `company/workers/<script>` | `levelFile` in the edge service's `workers` operation: the brand's own `workers/`, else the company's, else the framework's ([edge.md](edge.md)) |
+| PSD templates | `company/assets/templates/<name>.psd` | `levelFile` in the assets `templates` operation and its reconcile: the brand's own PSD, else the company's, exported in place and never copied into the brand ([assets.md](assets.md)) |
+| Brand fonts | `company/assets/fonts/<brand.font>.otf\|.ttf\|.woff` | `levelFile` in the assets `logo-gen` operation: the brand's own font, else the company's, else the machine's system font folders ([assets.md](assets.md)) |
 | The Apple signing tree | `company/.omega/certificates/apple/` | the certificates walk and every desktop reader: ONE two-tier resolution ([#892](https://github.com/omegajs-dev/omega/issues/892)) that READS the company tree first and the brand's own second, and WRITES every new CSR, `.cer` and `.p12` into the company tree. Nothing COPIES it out ([#891](https://github.com/omegajs-dev/omega/issues/891)): the desktop env load derives `CSC_LINK` and `APPLE_API_KEY` as absolute paths INTO the tree |
+| The update fingerprint | `company/config/omega.json5`, `company/.env` | `company.file()` in the update service: every level's config and `.env` dirty a target's build |
+| The preflight fix line | `company/.env` | `company.file()` in the manage preflight: it names the company `.env` as the place to add a missing key |
+| The deploy snapshot | `config/company-resolved.json5` | the snapshot writes the resolved company layer beside the brand config for a runner with no company tree |
 
 **Resolved, never copied** (Ian: "RESOLVED at runtime, right? similar with certs"): the child's `.env` never receives company values, and the loaded environment has them.
-
-**The doctrine line:** a brand with a company reuses the company tree first, always.
 
 ## Where the company IS: the machine registry
 

@@ -10,6 +10,7 @@
  */
 const chalk = require('chalk').default;
 const { INTERVAL_PER_CADENCE } = require('@omega.js/config');
+const { upperFirst } = require('@omega.js/client/modules/text-case.js');
 const { paidProducts, productDisplayName } = require('../lib/payment-utils.js');
 
 // Map config interval names to Chargebee period units
@@ -160,7 +161,7 @@ async function ensureItemPrices(api, itemId, product, brandConfig, brandId, dryR
 
     const expectedCents = Math.round(expectedAmount * 100);
     const priceId = `${brandId}-${product.id}-${interval}`;
-    const priceName = `${productDisplayName(brandConfig, product)} (${interval.charAt(0).toUpperCase() + interval.slice(1)})`;
+    const priceName = `${productDisplayName(brandConfig, product)} (${upperFirst(interval)})`;
 
     const existing = existingPrices.find((p) => p.id === priceId);
 

@@ -10,9 +10,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { resolveTyped, respell } = require('@omega.js/devkit/typed-path');
-const { collectProviders, resolveThemeLayers } = require('./layers.js');
+const { collectProviders, layerRoots } = require('./layers.js');
 const { listCustomizable } = require('./customize.js');
-const { PATHS } = require('./paths.js');
 
 // The one sheet the sass build RESOLVES by layer (assets.js). A page or layout
 // sheet loads from every layer, so a copy would duplicate its rules, and a partial
@@ -22,30 +21,23 @@ const CSS_MAIN = /^main\.scss$/;
 const SECTION_ENTRY = /^(?:.*\/)?(section|component)\.(html|scss|js|json5)$/;
 
 /**
- * The ordered layer roots per lane, labelled by owning layer.
+ * The ordered layer roots per lane, labelled by owning layer: layers.js's lanes,
+ * each with the subfolders this map lists under every root (`.` is the root itself).
  * @param {object} options
  * @param {string} options.consumerDir - the consumer's src dir
  * @param {object} [options.siteData] - resolved config (theme.id names the active theme)
- * @returns {Array<{ kind: string, subdirs: string[], prefix: string, roots: Array<{dir: string, layer: string}>, filter: RegExp|undefined }>}
+ * @returns {Array<{ kind: string, subdirs: string[], roots: Array<{dir: string, layer: string}>, filter: RegExp|undefined }>}
  */
 function overrideLanes({ consumerDir, siteData }) {
-  const themeRoots = resolveThemeLayers({
-    activeTheme: siteData?.theme?.id,
-    consumerDir,
-    themesDir: PATHS.themes,
-  }).map((dir) => ({ dir, layer: `theme:${path.basename(dir)}` }));
-
-  const consumer = { dir: consumerDir, layer: 'consumer' };
-  const consumerAssets = { dir: path.join(consumerDir, 'assets'), layer: 'consumer' };
-  const core = { dir: PATHS.core, layer: 'framework' };
+  const options = { consumerDir, siteData };
 
   return [
     // Resolved per ENTRY: the layer owning section.html wins the folder (docs/web/sections.md)
-    { kind: 'section', subdirs: ['_sections', '_components'], prefix: '', roots: [consumer, ...themeRoots], filter: SECTION_ENTRY },
-    { kind: 'include', subdirs: ['_includes'], prefix: '', roots: [consumer, ...themeRoots, core], filter: undefined },
-    // main.scss layers across the whole chain — the one sheet a consumer copy
+    { kind: 'section', subdirs: ['_sections', '_components'], roots: layerRoots('sections', options), filter: SECTION_ENTRY },
+    { kind: 'include', subdirs: ['.'], roots: layerRoots('includes', options), filter: undefined },
+    // main.scss layers across the whole chain, the one sheet a consumer copy
     // takes over rather than joins
-    { kind: 'css', subdirs: ['css'], prefix: 'assets/', roots: [consumerAssets, ...themeRoots, core], filter: CSS_MAIN },
+    { kind: 'css', subdirs: ['css'], roots: layerRoots('assets', options), filter: CSS_MAIN },
   ];
 }
 
@@ -61,6 +53,8 @@ function buildOverrideMap({ consumerDir, siteData }) {
   const entries = [];
 
   for (const lane of overrideLanes({ consumerDir, siteData })) {
+    // A copy lands where the consumer's own level of the lane stands
+    const consumerRoot = lane.roots.find((root) => root.layer === 'consumer').dir;
     const layerOf = new Map();
     for (const root of lane.roots) {
       for (const subdir of lane.subdirs) layerOf.set(path.join(root.dir, subdir), root.layer);
@@ -71,7 +65,7 @@ function buildOverrideMap({ consumerDir, siteData }) {
 
       for (const [rel, providers] of collectProviders(dirs, lane.filter)) {
         const stack = providers.map(({ dir, file }) => ({ layer: layerOf.get(dir), file }));
-        const target = path.join(consumerDir, lane.prefix, subdir, rel);
+        const target = path.join(consumerRoot, subdir, rel);
         const framework = stack.find((provider) => provider.layer !== 'consumer') || null;
 
         entries.push({

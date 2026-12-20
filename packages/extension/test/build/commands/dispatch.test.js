@@ -116,6 +116,30 @@ describe('cli: alias resolution + dispatch', () => {
     assert.strictEqual(Boolean((await run(['update'])).dryRun), false);
   }));
 
+  test("the .env overlay the CLI loads is its verb's, whichever terminal it is typed in", step(() => {
+    const dir = extensionTarget(Object.fromEntries(['', '.development', '.testing', '.production'].map((overlay) => [`.env${overlay}`, `BRAND_PROBE="${overlay}"\n`])));
+    const boot = `require(${JSON.stringify(CLI_PATH)}); process.stdout.write(process.env.BRAND_PROBE);`;
+    const probe = (verb, env) => run(process.execPath, ['-e', boot, 'omega', verb], { cwd: dir, env: verbEnv(env) }).output;
+
+    assert.strictEqual(probe('build', { TERM_PROGRAM: 'vscode' }), '.production');
+    assert.strictEqual(probe('dev', { TERM_PROGRAM: 'iTerm.app' }), '.development');
+    assert.strictEqual(probe('build', { TERM_PROGRAM: 'vscode', OMEGA_ENVIRONMENT: 'testing' }), '.testing');
+  }));
+
+  test("the config overlay a verb composes is its verb's too, so a laptop never ships the development one", step(() => {
+    const dir = extensionTarget({
+      'config/omega.json5': "{ brand: { id: 'acme', name: 'base' }, targets: { extension: { type: 'extension' } } }",
+      ...Object.fromEntries(['development', 'testing', 'production'].map((overlay) => [`config/omega.${overlay}.json5`, `{ brand: { name: '${overlay}' } }`])),
+    });
+    const boot = `require(${JSON.stringify(CLI_PATH)}); process.stdout.write(require(${JSON.stringify(path.join(DIST, 'build.js'))}).getConfig().brand.name);`;
+    const probe = (verb, env = {}) => run(process.execPath, ['-e', boot, 'omega', verb], { cwd: dir, env: verbEnv({ TERM_PROGRAM: 'vscode', OMEGA_HOME: path.join(dir, 'home'), ...env }) }).output;
+
+    assert.deepStrictEqual(Object.fromEntries(['deploy', 'build', 'dev', 'test', 'clean'].map((verb) => [verb, probe(verb)])), {
+      deploy: 'production', build: 'production', dev: 'development', test: 'testing', clean: 'development',
+    });
+    assert.strictEqual(probe('deploy', { OMEGA_ENVIRONMENT: 'testing' }), 'testing');
+  }));
+
   test('mirrored aliases: -t routes to test, -d routes to deploy', step(() => {
     const { aliases } = freshCli().config;
     assert.strictEqual(aliases.test.includes('-t'), true);

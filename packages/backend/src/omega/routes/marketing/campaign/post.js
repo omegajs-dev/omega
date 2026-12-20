@@ -14,7 +14,7 @@ import pushid from 'pushid';
 import { buildCampaignDoc } from './utils.js';
 import Marketing from '../../../libraries/email/marketing/index.js';
 import prepare from '../../../libraries/email/prepare.js';
-import { CAMPAIGN_TYPES, sendPushCampaign } from '../../../events/cron/helpers/marketing-campaigns.js';
+import { sendPushCampaign } from '../../../events/cron/helpers/marketing-campaigns.js';
 import { stamp } from '../../../libraries/stamp.js';
 
 export default async ({ ctx, omega, user, data, analytics }) => {
@@ -41,16 +41,13 @@ export default async ({ ctx, omega, user, data, analytics }) => {
 
   const admin = omega.firebase.admin;
   const campaignId = data.id || pushid();
-  const { docFields: given, campaignSettings, now } = buildCampaignDoc(data);
+  const { docFields: given, campaignSettings, now } = buildCampaignDoc(data, user.auth.uid);
   // A new campaign with no send time is due now, and is an email unless it names a type
   const docFields = { sendAt: now.unix(), type: 'email', ...given };
 
-  if (campaignSettings.test) {
-    campaignSettings._testUid = user.auth.uid;
-  }
-
   const isFuture = docFields.sendAt > now.unix();
-  const sendsNow = !isFuture && CAMPAIGN_TYPES.includes(docFields.type);
+  const sendsNow = !isFuture;
+  const created = stamp(now.unix());
 
   const doc = {
     ...docFields,
@@ -58,14 +55,8 @@ export default async ({ ctx, omega, user, data, analytics }) => {
     status: sendsNow ? 'processing' : 'pending',
     ...(sendsNow ? { processingStartedAt: now.unix(), sendStartedAt: now.unix() } : {}),
     metadata: {
-      created: {
-        timestamp: now.toISOString(),
-        timestampUNIX: now.unix(),
-      },
-      updated: {
-        timestamp: now.toISOString(),
-        timestampUNIX: now.unix(),
-      },
+      created,
+      updated: created,
     },
   };
 

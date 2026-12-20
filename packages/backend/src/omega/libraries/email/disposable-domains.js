@@ -35,6 +35,7 @@ function load() {
     // condition, not a bug — never fail an email lookup over it, use the seed.
   }
 
+  // The seed list is large, so it loads only when the cache is missing or unreadable
   return require(SEED_PATH);
 }
 

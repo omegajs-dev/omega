@@ -54,7 +54,7 @@ Anthropic.prototype.request = async function (options) {
     throw new Error('Anthropic API key not configured (set ANTHROPIC_API_KEY)');
   }
 
-  // Lazy-require the SDK so projects that don't use Anthropic don't need it installed
+  // The SDK is heavy, so it loads on the first Anthropic request alone
   const SDK = require('@anthropic-ai/sdk');
   const client = new SDK({ apiKey: self.key });
 

@@ -64,17 +64,17 @@ const SOCIAL_ICON_CONFIG = {
  */
 const TEMPLATE_CONFIG = {
   // --- App: macOS ---
-  'app-macos-icon': {
+  'app-mac-icon': {
     dimensions: [1024, 1024],
-    outputDir: 'app/macos',
+    outputDir: 'app/mac',
     outputName: 'icon',
     layers: [
       { type: 'logo', path: 'Main/Logo/Logo', size: 0.575, bounds: [0.078, 0.089, 0.922, 0.933] },
     ],
   },
-  'app-macos-tray': {
+  'app-mac-tray': {
     dimensions: [32, 32],
-    outputDir: 'app/macos',
+    outputDir: 'app/mac',
     // The desktop framework consumes this as `tray.png` and renames its dist
     // output to `trayTemplate.png` itself (the `Template` suffix is a macOS
     // magic marker for dark-mode auto-inversion). Native @2x size; the
@@ -86,9 +86,9 @@ const TEMPLATE_CONFIG = {
       { type: 'logo', path: 'Main/Logo/Logo', size: 1.0, useBlackLogo: true },
     ],
   },
-  'app-macos-dmg': {
+  'app-mac-dmg': {
     dimensions: [1080, 760],
-    outputDir: 'app/macos',
+    outputDir: 'app/mac',
     outputName: 'dmg',
   },
 
@@ -137,7 +137,7 @@ const TEMPLATE_CONFIG = {
  * templates operation is the source when present, else the brandmark SVG.
  */
 const ICON_PLATFORMS = {
-  macos: { format: 'icns' },
+  mac: { format: 'icns' },
   windows: { format: 'ico' },
 };
 

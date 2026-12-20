@@ -242,6 +242,16 @@ describe('platforms', () => {
     assert.ok(unknownProvider[0].includes(WINDOWS_CLOUD_PROVIDERS.join(', ')));
   });
 
+  test('the config schema takes mac entitlements as a map and refuses a string, naming the key', () => {
+    const errors = (entitlements) => validateConfig({ brand: { id: 'acme', name: 'Acme' }, platforms: { mac: { entitlements } } }, { target: 'desktop' }).errors;
+
+    assert.deepStrictEqual(errors({ 'com.apple.security.device.camera': true, 'com.apple.security.cs.allow-jit': null }), []);
+
+    const asPath = errors('build/entitlements.mac.plist');
+    assert.strictEqual(asPath.length, 1);
+    assert.ok(asPath[0].includes('platforms.mac.entitlements'));
+  });
+
   // ─── the snap ────────────────────────────────────────────────────────────────
   test('the snap is named brand.id, whatever the product is called', () => {
     assert.strictEqual(snapName({ brand: { id: 'acme-app', name: 'Acme Studio' }, app: { productName: 'Acme Studio Pro' } }), 'acme-app');
@@ -319,6 +329,8 @@ describe('platforms', () => {
         { platform: 'chrome', format: 'zip', options: {} },
         { platform: 'chrome', format: 'store', options: { channel: 'unlisted' } },
       ]);
+    // A list is no settings block
+    assert.deepStrictEqual(enabledFormats({ platforms: { mac: false, windows: false, linux: { formats: { deb: false, appimage: false, snap: ['beta'] } } } }, 'desktop'), [{ platform: 'linux', format: 'snap', options: {} }]);
   });
 
   test('a platform or format nobody declared is not invented, and an unknown target ships nothing', () => {

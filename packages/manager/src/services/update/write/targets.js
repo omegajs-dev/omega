@@ -20,6 +20,7 @@ const { stopError } = require('@omega.js/devkit/stop-signals');
 
 const { runCommand } = require('../../../lib/run-command.js');
 const { npmInstall } = require('../../../lib/npm-install.js');
+const { targetEnv } = require('../../../lib/target-env.js');
 const { fingerprintTarget } = require('../lib/fingerprint.js');
 const { readCache, writeCache, CACHE_VERSION } = require('../lib/cache.js');
 
@@ -54,9 +55,9 @@ function chainFiles(brandRoot, { env }) {
     ...envLayerEntries('brand-env', brandRoot),
   ];
 
-  // The ONE inheritance rule: each file resolves from the company tree at the
-  // same relative path, so a company that is not on this machine (or has no
-  // tree yet) simply contributes nothing to fingerprint.
+  // The company level's own files: every level's config and .env dirty a
+  // target, so a company that is not on this machine (or has no tree yet)
+  // simply contributes nothing to fingerprint.
   const company = resolveCompany(brandRoot, undefined, { env });
   const companyConfig = company.file(path.join('config', 'omega.json5'));
   const companyEnv = company.file(ENV_FILE);
@@ -84,7 +85,7 @@ function missingDeps(targetPath) {
 }
 
 module.exports = async ({ brandRoot, targets, options }) => {
-  const { env = process.env } = options;
+  const { env = process.env, shell } = options;
   const mappedTargets = targets.filter((entry) => entry.target);
   const results = {};
   let failed = false;
@@ -161,7 +162,7 @@ module.exports = async ({ brandRoot, targets, options }) => {
         buildArgs.push('--', '--cached-only');
       }
       console.log(`      ${chalk.dim('→')} ${entry.name}: npm ${buildArgs.join(' ')}`);
-      const result = await runCommand('npm', buildArgs, entry.path, undefined, { env });
+      const result = await runCommand('npm', buildArgs, entry.path, undefined, { env: targetEnv(entry, 'build', { shell }) });
       // The walk ends here, and the command with it: no later target builds
       if (result.stopped) throw stopError(result.stopped);
       steps.push({ phase: 'build', ...result });

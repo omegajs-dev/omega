@@ -2,9 +2,7 @@ const jetpack = require('fs-jetpack');
 const JSON5 = require('json5');
 
 // The framework-owned block of a rules file, replaced wholesale. Its open marker
-// carries the rules schema stamp (RULES_VERSION), never a package version. The
-// pre-family markers are NOT matched here: converting them is
-// `npx omega migrate:markers`' job, run alone.
+// carries the rules schema stamp (RULES_VERSION), never a package version.
 const omegaAllRulesRegex = /(\/\/ ========== OMEGA Rules \(v.*?\) ==========)(.*?)(\/\/ ========== End OMEGA Rules ==========)/sgm;
 
 function loadJSON(path) {

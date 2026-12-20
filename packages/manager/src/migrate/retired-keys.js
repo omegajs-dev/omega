@@ -5,29 +5,15 @@
  * and a shared row also fires inside each framework target entry.
  */
 const { TARGETS, TARGET_TYPES, keyPath, itemPath, pathSteps } = require('@omega.js/config');
+const { isPlainObject } = require('@omega.js/config/merge');
 const { excludeToInclude } = require('@omega.js/devkit/translation-include');
+const { AGAIN } = require('@omega.js/devkit/migrate-move');
+const { ConvertRefused, oneWrite, unchanged, repoOwner, tokenEnvName, snapFormat } = require('./converters.js');
+const { productsFeatures } = require('./features-move.js');
 
-/**
- * Thrown by a row's `convert` for a value it must not move: the pass reports a
- * refusal line with its message and leaves the key where it is.
- */
-class ConvertRefused extends Error {}
-
-/**
- * An seo item's `author.token` as the variable NAME it pointed at: `env:X`
- * becomes `X`; a bare `env:` names nothing, and anything else is a literal
- * token, which never moves into config: both are refused.
- * @param {*} value - The authored `author.token`.
- * @returns {string}
- */
-function tokenEnvName(value) {
-  if (value === 'env:') throw new ConvertRefused('the value names no variable; write author.tokenEnv: "<NAME>" by hand');
-  if (typeof value === 'string' && value.startsWith('env:')) return value.slice('env:'.length);
-
-  throw new ConvertRefused('a token never lives in config; put it in .env as a variable and write author.tokenEnv: "<NAME>"');
-}
-
-// A row: { replacement, why } and an optional `convert` (old value → new value).
+// A row: { replacement, why }, an optional `convert(value, at)` answering its
+// writes `[{ path, value, from? }]` (converters.js), and an optional
+// `when(value)` it fires on.
 // key NAME, matched at every depth
 const RETIRED_KEYS = {
   web_manager: {
@@ -111,6 +97,7 @@ const RETIRED_PATHS = {
   'payment.processors': {
     replacement: 'payment.providers',
     why: 'one provider shape everywhere: the block is `providers` in every role, payment included (and the singular word is `provider` on a subscription/webhook document, on the payments routes, and in the code)',
+    convert: oneWrite(unchanged),
   },
   'certificates.apple': {
     replacement: 'certificates.providers.apple',
@@ -135,38 +122,47 @@ const RETIRED_PATHS = {
   'devlog.lookbackDays': {
     replacement: 'devlog.providers.ghostii.lookbackDays',
     why: 'provider-hung devlog settings live under the provider that reads them',
+    convert: oneWrite(unchanged),
   },
   'devlog.orgs': {
     replacement: 'devlog.providers.ghostii.orgs',
     why: 'provider-hung devlog settings live under the provider that reads them',
+    convert: oneWrite(unchanged),
   },
   'devlog.excludeRepos': {
     replacement: 'devlog.providers.ghostii.excludeRepos',
     why: 'provider-hung devlog settings live under the provider that reads them',
+    convert: oneWrite(unchanged),
   },
   'devlog.excludeCommits': {
     replacement: 'devlog.providers.ghostii.excludeCommits',
     why: 'provider-hung devlog settings live under the provider that reads them',
+    convert: oneWrite(unchanged),
   },
   'devlog.excludeTopics': {
     replacement: 'devlog.providers.ghostii.excludeTopics',
     why: 'provider-hung devlog settings live under the provider that reads them',
+    convert: oneWrite(unchanged),
   },
   'devlog.includePrivate': {
     replacement: 'devlog.providers.ghostii.includePrivate',
     why: 'provider-hung devlog settings live under the provider that reads them',
+    convert: oneWrite(unchanged),
   },
   'devlog.postPath': {
     replacement: 'devlog.providers.ghostii.postPath',
     why: 'provider-hung devlog settings live under the provider that reads them',
+    convert: oneWrite(unchanged),
   },
   'devlog.destinations': {
     replacement: 'devlog.providers.ghostii.destinations',
     why: 'provider-hung devlog settings live under the provider that reads them',
+    convert: oneWrite(unchanged),
   },
   'devlog.overrides': {
     replacement: 'devlog.providers.ghostii.overrides',
     why: 'provider-hung devlog settings live under the provider that reads them',
+    convert: oneWrite(unchanged),
   },
   'monitoring.provider': {
     replacement: 'monitoring.providers.sentry',
@@ -175,34 +171,42 @@ const RETIRED_PATHS = {
   'monitoring.org': {
     replacement: 'monitoring.providers.sentry.org',
     why: 'provider-hung Sentry settings live under the provider that reads them',
+    convert: oneWrite(unchanged),
   },
   'monitoring.dsn': {
     replacement: 'monitoring.providers.sentry.dsn',
     why: 'provider-hung Sentry settings live under the provider that reads them: per-surface DSNs are targets.<name>.monitoring.providers.sentry.dsn',
+    convert: oneWrite(unchanged),
   },
   'monitoring.environment': {
     replacement: 'monitoring.providers.sentry.environment',
     why: 'provider-hung Sentry settings live under the provider that reads them',
+    convert: oneWrite(unchanged),
   },
   'monitoring.sampleRate': {
     replacement: 'monitoring.providers.sentry.sampleRate',
     why: 'provider-hung Sentry settings live under the provider that reads them',
+    convert: oneWrite(unchanged),
   },
   'monitoring.tracesSampleRate': {
     replacement: 'monitoring.providers.sentry.tracesSampleRate',
     why: 'provider-hung Sentry settings live under the provider that reads them',
+    convert: oneWrite(unchanged),
   },
   'monitoring.scrubEmail': {
     replacement: 'monitoring.providers.sentry.scrubEmail',
     why: 'provider-hung Sentry settings live under the provider that reads them',
+    convert: oneWrite(unchanged),
   },
   'monitoring.attachScreenshot': {
     replacement: 'monitoring.providers.sentry.attachScreenshot',
     why: 'provider-hung Sentry settings live under the provider that reads them',
+    convert: oneWrite(unchanged),
   },
   'monitoring.bundlePatterns': {
     replacement: 'monitoring.providers.sentry.bundlePatterns',
     why: 'provider-hung Sentry settings live under the provider that reads them',
+    convert: oneWrite(unchanged),
   },
   'marketing.campaigns.provider': {
     replacement: 'marketing.campaigns.providers.sendgrid',
@@ -211,6 +215,7 @@ const RETIRED_PATHS = {
   'marketing.campaigns.listId': {
     replacement: 'marketing.campaigns.providers.sendgrid.listId',
     why: 'the list id is a SendGrid fact and lives under the provider that reads it',
+    convert: oneWrite(unchanged),
   },
   'marketing.newsletter.provider': {
     replacement: 'marketing.newsletter.providers.beehiiv',
@@ -219,6 +224,7 @@ const RETIRED_PATHS = {
   'marketing.newsletter.publicationId': {
     replacement: 'marketing.newsletter.providers.beehiiv.publicationId',
     why: 'the publication id is a Beehiiv fact and lives under the provider that reads it',
+    convert: oneWrite(unchanged),
   },
   'blog.provider': {
     replacement: 'blog.providers.ghostii',
@@ -237,6 +243,7 @@ const RETIRED_PATHS = {
   'seo.index': {
     replacement: 'targets.web.meta.index',
     why: 'a global value and its specific override share ONE name: the site-wide default is `targets.web.meta.index` and a page overrides it with `meta.index` in its own frontmatter; `seo` keeps `enabled` and `github.content`',
+    convert: webMetaIndex,
   },
 
   'targets.web.download': {
@@ -263,6 +270,7 @@ const RETIRED_PATHS = {
   'targets.web.currency': {
     replacement: 'payment.currency',
     why: 'two homes for one fact: the price currency belongs to the payment section every other surface reads it from, and the pricing JSON-LD reads it there',
+    convert: oneWrite(unchanged),
   },
 
   'targets.web.redirects': {
@@ -278,6 +286,13 @@ const RETIRED_PATHS = {
   'payment.products.limits': {
     replacement: 'payment.products[].features',
     why: 'a product names one VALUE per feature: `limits: { saves: 100 }` becomes `features: { saves: 100 }`, and the feature itself (name, icon, definition, pacing, mirrors) is defined once in the top-level `features` catalog',
+    convert: productsFeatures,
+  },
+  'payment.products.features': {
+    replacement: 'payment.products[].features (a map { <id>: value }, each feature defined once at features.<id>)',
+    why: 'a feature is defined ONCE in the top-level `features` catalog (name, icon, definition, usage), and a product names only its value, so the display rows repeated on every product become one catalog entry each',
+    convert: productsFeatures,
+    when: Array.isArray,
   },
   'payment.products.rateLimit': {
     replacement: 'features.<id>.usage.pace',
@@ -287,7 +302,7 @@ const RETIRED_PATHS = {
   'payment.products.prices.amount': {
     replacement: 'payment.products[].prices.once',
     why: 'one one-time price key: every reader of a one-time price takes `once`, and the config validator refuses `amount` (and `monthly` on a one-time product), so the number moves to `once` inside its own product',
-    convert: (value) => value,
+    convert: oneWrite(unchanged),
   },
 
   'targets.desktop.downloads.enabled': {
@@ -310,21 +325,22 @@ const RETIRED_PATHS = {
   'repo.org': {
     replacement: 'repo.owner',
     why: 'a repo is owned by a user or an org, and GitHub\'s word is owner: `repo: { provider: \'github\', owner }` is the whole block, so the value moves unchanged',
-    convert: (value) => value,
+    convert: oneWrite(unchanged),
   },
   'seo.github.content.org': {
     replacement: 'seo.github.content[].owner',
     why: 'a repo is owned by a user or an org, and GitHub\'s word is owner: an seo content item names its own repo owner with `owner`, so the value moves unchanged inside its item',
-    convert: (value) => value,
+    convert: oneWrite(unchanged),
   },
   'seo.github.content.author.token': {
     replacement: 'seo.github.content[].author.tokenEnv',
     why: 'a token never lives in config: the key names the `.env` variable that holds it, so `env:GH_SOCK` becomes `tokenEnv: "GH_SOCK"`, and the seo walk fails the item when that variable is unset',
-    convert: tokenEnvName,
+    convert: oneWrite(tokenEnvName),
   },
-  'repo.providers.github.org': {
+  'repo.providers.github': {
     replacement: 'repo.owner',
     why: 'ONE repo block: `repo: { provider: \'github\', owner }` is the whole declaration, and the owner owns every repo the brand derives',
+    convert: oneWrite(repoOwner),
   },
   'repo.providers.github.repo': {
     replacement: 'nothing: the source repo IS `<brand.id>-omega`',
@@ -358,24 +374,30 @@ const RETIRED_PATHS = {
     replacement: 'company.images.wordmark (resolved from `company: { id }`)',
     why: "the parent's wordmark is the parent's own `brand.images.wordmark`, resolved through `company: { id }` for every sub-brand instead of pasted into each one",
   },
+  brands: {
+    replacement: 'nothing: the machine registry ~/.omega/brands.json says where each brand sits',
+    why: 'a company file named its brands\' discovery roots; every load now records its own brand in the machine registry, and a brand finds its company there through `company: { id }`',
+  },
   'brand.contact.person': {
     replacement: 'nothing: the sends sign off as the brand',
     why: 'the welcome, discount-nudge and checkup emails speak as the brand\'s team and sign off as it, so no human identity is configured anywhere',
   },
 
   'platforms.win': {
-    replacement: 'platforms.windows (with its formats inside: platforms.windows.formats.nsis)',
-    why: "ONE platform vocabulary, the client's: run `npx omega manage --migration=platform-names --execute` at the brand root to rewrite it (it also renames config/icons/macos/ to config/icons/mac/). Run the migration BEFORE `npx omega migrate --execute`, which deletes a retired key rather than moving it",
+    replacement: 'platforms.windows',
+    why: "ONE platform vocabulary, the client's: the block moves unchanged, its formats inside it (platforms.windows.formats.nsis). `npx omega migrate --execute` at the brand root moves it",
+    convert: oneWrite(unchanged),
   },
   'platforms.linux.snap': {
-    replacement: 'platforms.linux.formats.snap (presence IS the switch, so the `enabled` flag is gone)',
-    why: 'what a target ships is one declaration now: every platform and format defaults ON and `platforms.linux.formats.snap: false` is the only way to drop the snap. Its settings (channels, confinement, grade, autoStart) move inside the format. `npx omega manage --migration=platform-names --execute` performs the move',
+    replacement: 'platforms.linux.formats.snap',
+    why: 'what a target ships is one declaration now: every platform and format defaults ON and `platforms.linux.formats.snap: false` is the only way to drop the snap. Presence IS the switch, so the `enabled` flag is gone, and the settings (channels, confinement, grade, autoStart) move inside the format. `npx omega migrate --execute` at the brand root moves it',
+    convert: oneWrite(snapFormat),
   },
 
   'translation.exclude': {
     replacement: 'translation.include',
     why: "the route list says what to TRANSLATE now: globs with `!` negation, read in .gitignore order, defaulting to ['**', '!blog/**'], so `exclude: ['docs']` becomes `include: ['**', '!docs']`, and a page overrides it for itself with `translation.include: true`/`false` in its own frontmatter. `npx omega migrate --execute` at the brand root performs the move",
-    convert: excludeToInclude,
+    convert: oneWrite(excludeToInclude),
   },
 
   'targets.desktop.releases.owner': {
@@ -407,6 +429,17 @@ for (const type of TARGET_TYPES) {
 }
 
 /**
+ * A map's value for a key a config wrote, read off the map's own properties
+ * only, so a key named like a built-in (`constructor`) matches nothing.
+ * @param {object} map
+ * @param {string} key
+ * @returns {*} The value, or undefined when the map has no such own key.
+ */
+function ownValue(map, key) {
+  return Object.hasOwn(map, key) ? map[key] : undefined;
+}
+
+/**
  * The SHAPE a walked path matches rows by: list positions dropped, a target
  * NAME read as its TYPE. The reported path stays the real one.
  * @param {string} path
@@ -416,8 +449,8 @@ for (const type of TARGET_TYPES) {
 function shapePath(path, types) {
   const parts = pathSteps(path).filter((step) => typeof step !== 'number');
 
-  if (parts[0] === 'targets' && parts.length > 1 && types[parts[1]]) {
-    parts[1] = types[parts[1]];
+  if (parts[0] === 'targets' && parts.length > 1 && ownValue(types, parts[1])) {
+    parts[1] = ownValue(types, parts[1]);
   }
 
   return parts.join('.');
@@ -433,7 +466,7 @@ function shapePath(path, types) {
 function entryOf(path, types) {
   const steps = pathSteps(path);
 
-  if (steps[0] !== 'targets' || steps.length < 3 || !TARGETS.includes(types[steps[1]])) {
+  if (steps[0] !== 'targets' || steps.length < 3 || !TARGETS.includes(ownValue(types, steps[1]))) {
     return null;
   }
 
@@ -459,6 +492,16 @@ function sharedShape(path, types) {
 const KEY_PATH = /^[\w$<>[\].-]+(?= \(|$)/;
 
 /**
+ * A row's replacement as the key path it leads with.
+ * @param {string} replacement
+ * @returns {string|null} e.g. 'seo.github.content[].owner'; null when it is prose.
+ */
+function replacementPath(replacement) {
+  const [word] = replacement.match(KEY_PATH) || [];
+  return word || null;
+}
+
+/**
  * A replacement as a target entry reads it: a key path not under `targets`
  * moves under the entry, and anything else (prose, a path from the root) is
  * printed as written.
@@ -467,7 +510,7 @@ const KEY_PATH = /^[\w$<>[\].-]+(?= \(|$)/;
  * @returns {string}
  */
 function entryReplacement(replacement, entry) {
-  const [word] = replacement.match(KEY_PATH) || [];
+  const word = replacementPath(replacement);
 
   if (!word || word === 'targets' || word.startsWith('targets.')) {
     return replacement;
@@ -483,12 +526,12 @@ function entryReplacement(replacement, entry) {
  */
 function targetTypes(object) {
   const targets = object && object.targets;
-  if (!targets || typeof targets !== 'object' || Array.isArray(targets)) return {};
+  if (!isPlainObject(targets)) return {};
 
   const types = {};
   Object.keys(targets).forEach((name) => {
     const entry = targets[name];
-    if (entry && typeof entry === 'object' && !Array.isArray(entry) && typeof entry.type === 'string') {
+    if (isPlainObject(entry) && typeof entry.type === 'string') {
       types[name] = entry.type;
     }
   });
@@ -496,50 +539,102 @@ function targetTypes(object) {
   return types;
 }
 
-function walk(node, path, found, types) {
+/**
+ * The `seo.index` row's converter: the value as it is, at the `meta.index` of
+ * every web target it applied to, written in the file it sits in. Refused in
+ * the seo sidecar and wherever no web target reads it, so no write declares a
+ * target the brand never had.
+ * @param {*} value - The authored `seo.index`.
+ * @param {{ config: object, path: string, target?: string, name?: string, types?: object, section?: string }} at - The
+ *   parsed file, the finding's path, and the file's kind as the config pass hands it.
+ * @returns {Array<{ path: string, value: *, from: string[] }>}
+ */
+function webMetaIndex(value, { config, path, target, name, types, section }) {
+  if (section) {
+    throw new ConvertRefused(`config/seo.json5 holds the seo section only: write \`meta.index\` in the web target's entry of config/omega.json5 by hand and delete \`index\` here, ${AGAIN}`);
+  }
+
+  const webs = webEntriesOf(config, { path, target, name, types });
+  if (webs.length === 0) {
+    throw new ConvertRefused(`no web target reads it where it sits, so it has no \`meta.index\` to move to: delete it by hand, ${AGAIN}`);
+  }
+
+  return webs.map((entry) => ({ path: keyPath(keyPath(entry, 'meta'), 'index'), value, from: [path] }));
+}
+
+/**
+ * The web entries a path applies to, each as the path its keys sit under:
+ * inside an entry (a framework entry, or the root of a target's own file,
+ * spelled '') that entry when it is web; at the root of any other file each
+ * web name the file's types give, else the file's own typed entries.
+ * @param {object} config - The parsed file.
+ * @param {{ path: string, target?: string, name?: string, types?: object }} at
+ * @returns {string[]}
+ */
+function webEntriesOf(config, { path, target, name, types }) {
+  const typed = targetTypes(config);
+  const entry = entryOf(path, typed);
+
+  if (entry !== null) return ownValue(typed, pathSteps(entry)[1]) === 'web' ? [entry] : [];
+  if (name) return target === 'web' ? [''] : [];
+
+  return Object.entries(types || typed).filter(([, type]) => type === 'web').map(([web]) => keyPath('targets', web));
+}
+
+function walk(node, path, found, scope) {
   if (Array.isArray(node)) {
-    node.forEach((item, index) => walk(item, itemPath(path, index), found, types));
+    node.forEach((item, index) => walk(item, itemPath(path, index), found, scope));
     return;
   }
 
-  if (typeof node !== 'object' || node === null) {
+  if (!isPlainObject(node)) {
     return;
   }
 
+  const { types, own } = scope;
   Object.keys(node).forEach((key) => {
     const childPath = keyPath(path, key);
-    const entry = entryOf(childPath, types);
+
+    // The root of a target's own file is that target's entry, at the file's own level
+    const ownRoot = Boolean(own) && pathSteps(childPath)[0] !== 'targets';
+    const shaped = ownRoot ? keyPath(keyPath('targets', own), childPath) : childPath;
+    const entry = ownRoot ? null : entryOf(childPath, types);
 
     // A finding inside a framework target entry names its replacement there
     const inEntry = (row) => (entry === null ? row : { ...row, replacement: entryReplacement(row.replacement, entry) });
+    const fires = (row) => row && (!row.when || row.when(node[key]));
+    const named = ownValue(RETIRED_KEYS, key);
 
-    if (RETIRED_KEYS[key]) {
-      found.push({ path: childPath, key, ...inEntry(RETIRED_KEYS[key]) });
+    if (fires(named)) {
+      found.push({ path: childPath, key, ...inEntry(named) });
     }
 
     // An exact `targets.<type>` row wins over the shared row the same key
     // matches, and its replacement is written from the root on purpose
-    const exact = RETIRED_PATHS[shapePath(childPath, types)];
-    const shared = sharedShape(childPath, types);
-    const row = exact || (shared !== null && RETIRED_PATHS[shared] && inEntry(RETIRED_PATHS[shared]));
+    const exact = ownValue(RETIRED_PATHS, shapePath(shaped, types));
+    const shared = sharedShape(shaped, types);
+    const row = exact || (shared !== null && ownValue(RETIRED_PATHS, shared) && inEntry(ownValue(RETIRED_PATHS, shared)));
 
-    if (row) {
+    if (fires(row)) {
       found.push({ path: childPath, key, ...row });
     }
 
-    walk(node[key], childPath, found, types);
+    walk(node[key], childPath, found, scope);
   });
 }
 
 /**
  * Every retired key a config carries, in file order.
  * @param {object} object - Parsed config (or any sub-tree of one).
- * @returns {Array<{ path: string, key: string, replacement: string, why: string, convert?: Function }>}
+ * @param {{ own?: string, types?: object }} [file] - `own`, the target name whose own
+ *   file `object` is, so its root keys are read as that target's entry; `types`, the
+ *   brand's target types the file was read with (a type the file writes wins).
+ * @returns {Array<{ path: string, key: string, replacement: string, why: string, convert?: Function, when?: Function }>}
  */
-function findRetiredKeys(object) {
+function findRetiredKeys(object, { own, types } = {}) {
   const found = [];
-  walk(object, '', found, targetTypes(object));
+  walk(object, '', found, { own, types: { ...types, ...targetTypes(object) } });
   return found;
 }
 
-module.exports = { findRetiredKeys, ConvertRefused, RETIRED_KEYS, RETIRED_PATHS };
+module.exports = { findRetiredKeys, targetTypes, replacementPath, ownValue, RETIRED_KEYS, RETIRED_PATHS };

@@ -17,7 +17,7 @@ const { makeFaviconSet } = require('@omega.js/devkit/favicon-set');
 const {
   FAVICON_DEST, BRANDMARK_SVG_DEST, BRANDMARK_PNG_DEST, SOCIAL_PNG_DEST,
 } = require('@omega.js/config');
-const { PATHS } = require('./paths.js');
+const { frameworkDirs } = require('./layers.js');
 
 // The ASSET PIPELINE owns these src/assets children and writes its own
 // dist/assets/<lane> (assets.js). The static phase runs after it, so a verbatim
@@ -81,7 +81,7 @@ async function resolveStaticDirs(options) {
   // Framework-shipped images (core/images → /assets/images/core): the
   // packaged pictures core templates reference by fixed URL — today the
   // exit popup's social-proof faces. First, so both brand layers win.
-  entries.push({ src: path.join(options.coreDir || PATHS.core, 'images'), dest: 'assets/images/core' });
+  entries.push({ src: path.join(frameworkDirs(options).coreDir, 'images'), dest: 'assets/images/core' });
 
   entries.push(...await deriveBrandImages(options));
 

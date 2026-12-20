@@ -62,7 +62,7 @@ Source: [src/utils/mode-helpers.js](../../packages/extension/src/utils/mode-help
 2. **The baked `config.environment`** off the `omega` the call is made on, for every extension context. It is the build fact every OMEGA surface spells the same way ([#896](https://github.com/omegajs-dev/omega/issues/896)), written into every bundle by the bundle task.
 3. **Neither** is a loud error naming `OMEGA_ENVIRONMENT`. There is no default, because the four framework copies this replaced each had one and they disagreed: this one answered `development` with no signal while @omega.js/desktop's answered `production`.
 
-[src/build.js](../../packages/extension/src/build.js) names the input at LOAD, from the lane: `OMEGA_BUILD_MODE` (the `omega build` flag) is `production` and WINS over an inherited value, the `test` verb names `testing`, and a bare dev boot is `development`. That word is baked into every bundle, which is what the browser contexts read. The whole table of who names what lives in [docs/shared/config.md](../shared/config.md).
+[src/build.js](../../packages/extension/src/build.js) names the input at LOAD, from the lane: `OMEGA_BUILD_MODE` (the `omega build` flag) is `production` and WINS over an inherited value; otherwise the word the CLI ([src/cli.js](../../packages/extension/src/cli.js)) named from the typed verb stands, `production` for `omega deploy` and `testing` for `omega test`; and a bare dev boot is `development`. That word is baked into every bundle, which is what the browser contexts read. The whole table of who names what lives in [docs/shared/config.md](../shared/config.md).
 
 ## Adding a new helper
 

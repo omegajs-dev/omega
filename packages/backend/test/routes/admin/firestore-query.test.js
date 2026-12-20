@@ -131,6 +131,26 @@ describe('Admin Firestore query operation', () => {
     assert.ok(Array.isArray(queryResponse.data), 'Response should be an array');
   }));
 
+  test('query-with-filter-matches-a-regular-expression', step(async () => {
+    const { http } = await emulator();
+    const queryResponse = await http.as('admin').post('omega/admin/firestore/query', {
+      queries: [{ collection: TEST_COLLECTION, filter: [{ field: 'category', matches: '/^ALPHA$/i' }] }],
+    });
+
+    assertSuccess(queryResponse, 'Query with filter should succeed');
+    assert.deepStrictEqual(queryResponse.data.map((doc) => doc.data.name).sort(), ['doc1', 'doc2']);
+  }));
+
+  test('query-filter-matches-the-parser-refuses-is-a-400-naming-it', step(async () => {
+    const { http } = await emulator();
+    const queryResponse = await http.as('admin').post('omega/admin/firestore/query', {
+      queries: [{ collection: TEST_COLLECTION, filter: [{ field: 'category', matches: 'alpha' }] }],
+    });
+
+    assertError(queryResponse, 400, 'a matches that is no regular expression is the caller\'s fault');
+    assert.match(String(queryResponse.error), /matches "alpha"/, 'naming the field and what was sent');
+  }));
+
   // Test 8: Unauthenticated request fails
   test('unauthenticated-rejected', step(async () => {
     const { http } = await emulator();

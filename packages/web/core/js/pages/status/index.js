@@ -4,6 +4,7 @@
 
 // Libraries
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
+import { upperFirst } from '@omega.js/client/modules/text-case.js';
 import fetch from 'wonderful-fetch';
 import omega from '@omega.js/web/runtime';
 import { event } from '__main_assets__/js/libs/analytics.js';
@@ -321,9 +322,8 @@ function displayBuildInfo(data) {
 
   // Environment
   if ($environment && data.environment) {
-    const envText = data.environment.charAt(0).toUpperCase() + data.environment.slice(1);
     const envClass = data.environment === 'production' ? 'text-success' : 'text-warning';
-    $environment.innerHTML = `<span class="${envClass}">${omega.utilities.escapeHTML(envText)}</span>`;
+    $environment.innerHTML = `<span class="${envClass}">${omega.utilities.escapeHTML(upperFirst(data.environment))}</span>`;
   }
 
   // Version
@@ -333,7 +333,7 @@ function displayBuildInfo(data) {
 
   // Theme
   if ($theme && data.theme) {
-    $theme.textContent = data.theme.charAt(0).toUpperCase() + data.theme.slice(1);
+    $theme.textContent = upperFirst(data.theme);
   }
 
   // Packages

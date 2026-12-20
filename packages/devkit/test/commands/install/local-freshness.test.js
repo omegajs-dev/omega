@@ -171,8 +171,8 @@ const DEP_NAME = '@omega.js/scratch-dep';
 const GRANDDEP_NAME = '@omega.js/scratch-granddep';
 const DEVDEP_NAME = '@omega.js/scratch-devdep';
 
-/** The wired CLI (freshnessBoot, then the "command") written in consumer, as the kit's `run` and `start` take it. */
-function wiredCli(consumer, packageName) {
+/** The wired CLI (freshnessBoot, then the "command") written in consumer and booted with `args`, as the kit's `run` and `start` take it. */
+function wiredCli(consumer, packageName, args = []) {
   const cliPath = path.join(consumer, 'cli.js');
   fs.writeFileSync(cliPath, [
     `const local = require(${JSON.stringify(require.resolve('../../../src/local'))});`,
@@ -186,11 +186,11 @@ function wiredCli(consumer, packageName) {
   const env = Object.assign({}, process.env);
   delete env.OMEGA_SKIP_FRESHNESS;
   delete env.OMEGA_FRESH_REEXEC;
-  return [process.execPath, [cliPath], { cwd: consumer, env }];
+  return [process.execPath, [cliPath, ...args], { cwd: consumer, env }];
 }
 
 /** Write and run the wired CLI in consumer. */
-const runWiredCli = (consumer, packageName) => run(...wiredCli(consumer, packageName));
+const runWiredCli = (consumer, packageName, args) => run(...wiredCli(consumer, packageName, args));
 
 // ---- the fan-out sweep: ONE check pass, before any lane spawns
 
@@ -875,6 +875,28 @@ describe('local-freshness', () => {
     assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), true); // rebuilt
     assert.strictEqual((result.stderr.match(/rebuilding/g) || []).length, 1); // one loud rebuild line
     assert.deepStrictEqual(result.stdout.match(/CLI_RAN reexec=\d/g), ['CLI_RAN reexec=1']); // the command ran ONCE, in the re-exec
+  });
+
+  test('a bare migrate boot on a stale link answers read-only and builds nothing; migrate --execute heals', () => {
+    const scratch = mkTmp('omega-freshness-');
+    const pkgDir = path.join(scratch, 'pkg');
+    const consumer = path.join(scratch, 'consumer');
+    makePkg(pkgDir);
+    makeConsumer(consumer, pkgDir);
+    setTreeTimes(path.join(pkgDir, 'dist'), 1000);
+    setTreeTimes(path.join(pkgDir, 'src'), 2000); // stale
+
+    const report = runWiredCli(consumer, PKG_NAME, ['migrate']);
+
+    assert.strictEqual(report.status, 0, describeRun(report));
+    assert.match(report.stdout, /STATUS read-only/, report.stdout);
+    assert.strictEqual(buildCount(pkgDir), 0, 'a report rebuilds no dist');
+
+    const execute = runWiredCli(consumer, PKG_NAME, ['migrate', '--execute']);
+
+    assert.strictEqual(execute.status, 0, describeRun(execute));
+    assert.strictEqual(buildCount(pkgDir), 1, 'a writing run heals as every verb does');
+    assert.deepStrictEqual(execute.stdout.match(/CLI_RAN reexec=\d/g), ['CLI_RAN reexec=1']);
   });
 
   test('a stale @omega.js/* runtime dep of the host heals too', () => {

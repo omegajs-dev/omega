@@ -6,8 +6,6 @@
 // lives in docs/devkit/index.md.
 
 const { joinEnvUnits, envKey, normalizeEnvLine, findKeyLine, parsePlaceholderKey, isMachineComment, envValueIsEmpty } = require('./env-lines');
-const crypto = require('node:crypto');
-const { SHIPPED_README_HASHES } = require('./shipped-readme-lines');
 const { ENV_FILE } = require('./env-file');
 
 const DEFAULT_MARKER = '# ========== Default Values ==========';
@@ -21,47 +19,6 @@ const MARKDOWN_CUSTOM_MARKER  = '<!-- ========== Custom Values ========== -->';
 const FENCE = /^(`{3,}|~{3,})/;
 const HEADING = /^#{1,6}(\s|$)/;
 const TABLE_SEPARATOR = /^\|(\s*:?-+:?\s*\|)*\s*:?-+:?\s*\|?$/;
-
-// Framework text earlier generations wrote, one pattern per line, each block
-// scoped to the file type that shipped it: Custom boilerplate (the retired
-// per-framework AGENTS.md's included), and old .env headers and group notes,
-// which only an unmarked .env's first converge strips.
-const SHIPPED = [
-  { file: '.gitignore', lines: [/^# Add your custom ignore patterns below this line$/, /^# \.\.\.$/] },
-  { file: '.gitignore', lines: [/^# Add your own ignores below\. This section is preserved across (framework re-syncs|`npx omega setup` runs|`npx mgr setup` runs)\.$/] },
-  { file: '.gitignore', lines: [/^# \.\.\.$/] },
-  { file: 'AGENTS.md', lines: [/^## Project-specific notes$/, /^Add anything specific to THIS project here\. Edits below this line are preserved across (runs|framework re-syncs|`npx omega setup` runs)\.$/] },
-  { file: 'AGENTS.md', lines: [/^<!-- Add your project-specific notes below this line -->$/] },
-  {
-    file: ENV_FILE,
-    lines: [
-      /^# .+(?: \u2014|:) brand secrets \(gitignored; loaded before every omega(?:-manager)? run\)\.$/,
-      /^# Uncomment and fill what this brand uses\. Services without their credentials$/,
-      /^# skip cleanly, so add these as the brand adopts each service\.$/,
-    ],
-  },
-  {
-    file: ENV_FILE,
-    lines: [
-      /^# .+(?: \u2014|:) COMPANY secrets \(gitignored; loaded UNDER every (?:managed brand's own \.env|brand of this company)\)\.$/,
-      /^# Precedence: shell env > brand \.env > this file\. Put here only what every brand$/,
-      /^# shares(?: \u2014 anything|\. Anything) brand-specific belongs in that brand's \.env, never here\.$/,
-    ],
-  },
-  {
-    file: ENV_FILE,
-    lines: [
-      /^# one per stream; disperse composes each target its own GOOGLE_ANALYTICS_SECRET\), and the$/,
-      /^# Auto-generated and persisted here on the first real run \u2014 leave unset:$/,
-      /^# ACCOUNT_PASSWORD_SEED, CSC_KEY_PASSWORD$/,
-    ],
-  },
-];
-
-// The old test/README.md texts, matched line by line by digest: only an
-// unmarked README's converge reads them, never a marked Custom block.
-const SHIPPED_README = new Set(SHIPPED_README_HASHES);
-const readmeDigest = (line) => crypto.createHash('sha256').update(line).digest('hex').slice(0, 16);
 
 function mergeLineBasedFiles(existingContent, newContent, fileName) {
   const isEnvFile = fileName === ENV_FILE;
@@ -82,8 +39,7 @@ function mergeLineBasedFiles(existingContent, newContent, fileName) {
   if (hasMarkers) {
     const sections = splitSections(existingLines, markers);
     existingDefault = sections.defaultLines;
-    const shipped = !isEnvFile && isShippedBlock(sections.customLines, fileName);
-    existingCustom = withPreamble(sections.preamble, shipped ? [''] : sections.customLines);
+    existingCustom = withPreamble(sections.preamble, sections.customLines);
   } else if (isEnvFile) {
     existingDefault = existingLines.filter((line) => !isMarkerLine(line, markers));
   } else {
@@ -232,7 +188,7 @@ function withPreamble(preamble, custom) {
 // under Custom in order, one blank line between paragraphs.
 function convergeUnmarked(lines, newDefault, markers, fileName) {
   const framework = new Set(newDefault.map((line) => line.trim()).filter(Boolean));
-  const isFramework = (line) => framework.has(line.trim()) || isShipped(line, fileName);
+  const isFramework = (line) => framework.has(line.trim());
   // The grammar's comment token opens every marker: `#`, or `<!--` in markdown
   const commentToken = markers.defaultMarker.split(' ')[0];
   const markdown = isMarkdown(fileName);
@@ -326,7 +282,7 @@ function convergeUnmarkedEnv(lines, newDefault, known) {
   for (const line of lines) {
     const trimmed = line.trim();
     if (trimmed.startsWith('#') && !isMachineComment(trimmed) && !framework.has(trimmed)) {
-      if (!isShipped(line, ENV_FILE)) run.push(line);
+      run.push(line);
       continue;
     }
     const key = envKey(line) || parsePlaceholderKey(trimmed);
@@ -337,24 +293,6 @@ function convergeUnmarkedEnv(lines, newDefault, known) {
   }
   kept.push(...run);
   return tidyParagraphs(kept);
-}
-
-/**
- * Is this line framework text an earlier generation shipped in this file type?
- * @param {string} line
- * @param {string} fileName - The file's name (e.g. `.gitignore`, `AGENTS.md`, `.env`, `README.md`)
- * @returns {boolean}
- */
-function isShipped(line, fileName) {
-  const trimmed = line.trim();
-  if (fileName === 'README.md' && SHIPPED_README.has(readmeDigest(trimmed))) return true;
-  return SHIPPED.some((entry) => entry.file === fileName && entry.lines.some((shipped) => shipped.test(trimmed)));
-}
-
-// Is this Custom section exactly one block this file type shipped?
-function isShippedBlock(lines, fileName) {
-  const body = lines.map((line) => line.trim()).filter(Boolean);
-  return SHIPPED.some((entry) => entry.file === fileName && entry.lines.length === body.length && entry.lines.every((shipped, i) => shipped.test(body[i])));
 }
 
 const isMarkdown = (fileName) => typeof fileName === 'string' && fileName.endsWith('.md');
@@ -410,7 +348,6 @@ module.exports = {
   hasSectionMarkers,
   getCustomSection,
   sectionMarkers,
-  isShipped,
   DEFAULT_MARKER,
   CUSTOM_MARKER,
 };

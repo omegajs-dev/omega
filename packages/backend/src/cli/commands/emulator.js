@@ -8,11 +8,13 @@ const JSON5 = require('json5');
 const WatchCommand = require('./watch');
 const { loadEmulatorPorts } = require('./setup-tests/emulator-config');
 const { resolvePorts, writePortsFile, clearPortsFile, portsToEnv, isPortFree, CLASSIC_PORTS } = require('@omega.js/config');
+const { isPlainObject } = require('@omega.js/config/merge');
 const { EXTENDED_MODE_WARNING } = require('../../test/extended-mode-lines.js');
 const { writeTestMode, captureSyncedEnv } = require('../../test/utils/test-mode-file');
 const { seedProject } = require('../../test/seed.js');
 const { createChildLog } = require('../utils/attach-log-file');
 const { refuseWhenCustom, refuseWhenToolsMissing } = require('../utils/project-type');
+const { STAGED_DIR } = require('../utils/stage-functions');
 const { pointAtEmulator } = require('../../test/emulator-admin.js');
 const { EMULATED_SERVICES } = require('../utils/emulator-hosts.js');
 const { stackEnv } = require('../utils/stack-env.js');
@@ -455,16 +457,16 @@ class EmulatorCommand extends BaseCommand {
       this.log(chalk.cyan('\n  Seeding test personas...\n'));
 
       const projectDir = this.main.firebaseProjectPath;
-      const functionsDir = path.join(projectDir, 'dist');
+      const functionsDir = path.join(projectDir, STAGED_DIR);
 
-      // Load project config (same pattern as test-stack.js loadProjectConfig)
+      // Both overlays are the boot's own, development: the one dist/ was staged with
       const { hasOmegaConfig, loadConfig, loadEnv, resolvedBrandHost } = require('@omega.js/config');
-      loadEnv(functionsDir, { env: this.env });
+      loadEnv(functionsDir, { environment: 'development', env: this.env });
 
       let config = {};
       let domain = '';
       if (hasOmegaConfig(functionsDir)) {
-        config = loadConfig(functionsDir, 'backend', { env: this.env }).config;
+        config = loadConfig(functionsDir, 'backend', { environment: 'development', env: this.env }).config;
         // The brand's HOST, the one derivation the dev palette signs in with too.
         // Never the contact address: it is often on the apex while the site is a
         // subdomain of it.
@@ -851,32 +853,6 @@ class EmulatorCommand extends BaseCommand {
   }
 
   /**
-   * Boot emulators and run a single command against them, the stack down when the
-   * command exits or the run is asked to stop, which ends the command too.
-   *
-   * No current caller: `omega emulator` keeps its stack through execute(), and
-   * `omega test` boots through startEmulators(). Kept for programmatic embedding.
-   *
-   * @param {string} command - shell command to run while emulators are up
-   */
-  async runWithEmulator(command) {
-    let code = null;
-    const stop = hearStop();
-    await this.withStack({ stop }, async () => {
-      ({ code } = await spawnShell(command, {
-        cwd: this.main.firebaseProjectPath,
-        env: { ...this.env, FORCE_COLOR: '1' },
-        stdio: 'inherit',
-        stop,
-      }).closed);
-    });
-
-    if (code !== 0) {
-      throw Object.assign(new Error(`Command exited with code ${code}`), { code });
-    }
-  }
-
-  /**
    * Sweep the ports this boot is about to bind and fail fast when one is held.
    * The config's own `emulators` block adds what the allocator does not own (an
    * eventarc or tasks port a brand declared), the half that cannot bump. An
@@ -920,39 +896,31 @@ class EmulatorCommand extends BaseCommand {
   }
 
   /**
-   * Read explicit port pins from the brand config's `ports` section.
-   * Lenient — a missing/broken config means no pins, never a boot failure.
+   * The staged brand config. Lenient: a missing or broken one answers {}, since
+   * neither reader below may fail a boot over it.
    */
-  loadPortPins(projectDir) {
+  loadStagedConfig(projectDir) {
     try {
       const { hasOmegaConfig, loadConfig } = require('@omega.js/config');
-      const functionsDir = path.join(projectDir, 'dist');
-      if (!hasOmegaConfig(functionsDir)) {
-        return {};
-      }
-      const config = loadConfig(functionsDir, 'backend', { env: this.env }).config;
-      return config.ports && typeof config.ports === 'object' ? config.ports : {};
+      const functionsDir = path.join(projectDir, STAGED_DIR);
+      return hasOmegaConfig(functionsDir) ? loadConfig(functionsDir, 'backend', { env: this.env }).config : {};
     } catch (error) {
       return {};
     }
   }
 
+  /** The explicit port pins of the brand config's `ports` section, {} for none. */
+  loadPortPins(projectDir) {
+    const { ports } = this.loadStagedConfig(projectDir);
+    return isPlainObject(ports) ? ports : {};
+  }
+
   /**
-   * The project this stack serves, read from the brand config. Lenient like
-   * loadPortPins() — a missing/broken config means no project id, which the
-   * ownership matcher treats as "no evidence", never a boot failure.
+   * The project this stack serves, read from the brand config: null without one,
+   * which the ownership matcher treats as "no evidence".
    */
   loadProjectId(projectDir) {
-    try {
-      const { hasOmegaConfig, loadConfig } = require('@omega.js/config');
-      const functionsDir = path.join(projectDir, 'dist');
-      if (!hasOmegaConfig(functionsDir)) {
-        return null;
-      }
-      return loadConfig(functionsDir, 'backend', { env: this.env }).config.cloud?.config?.projectId || null;
-    } catch (error) {
-      return null;
-    }
+    return this.loadStagedConfig(projectDir).cloud?.config?.projectId || null;
   }
 
   /**

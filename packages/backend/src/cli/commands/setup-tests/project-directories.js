@@ -16,7 +16,7 @@ class ProjectDirectoriesTest extends BaseTest {
   async run() {
     const self = this.self;
     // The AUTHORED tree (src/dist pillar): consumer code lives in src/, the
-    // stage step mirrors it into functions/
+    // stage step mirrors it into dist/
     const srcDir = `${self.firebaseProjectPath}/src`;
 
     for (const dir of DIRS) {

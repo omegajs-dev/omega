@@ -8,24 +8,11 @@
  * on every run with no dry-run guard; the port reads first and only
  * writes on drift.
  */
+const { isDeepStrictEqual } = require('node:util');
 const chalk = require('chalk').default;
 
 // Only these top-level config sections are published to the registry
 const SYNCED_KEYS = ['brand', 'repo', 'sponsorships'];
-
-/** Structural equality, key-order-insensitive — a full-replace write means
- * ANY difference (including extra keys in the current doc) is drift. */
-function deepEqual(a, b) {
-  if (a === b) return true;
-  if (Array.isArray(a) && Array.isArray(b)) {
-    return a.length === b.length && a.every((item, index) => deepEqual(item, b[index]));
-  }
-  if (a && b && typeof a === 'object' && typeof b === 'object' && !Array.isArray(a) && !Array.isArray(b)) {
-    const aKeys = Object.keys(a);
-    return aKeys.length === Object.keys(b).length && aKeys.every((key) => key in b && deepEqual(a[key], b[key]));
-  }
-  return false;
-}
 
 module.exports = async function ensureBrands(context) {
   const { brandConfig, db, options } = context;
@@ -43,7 +30,8 @@ module.exports = async function ensureBrands(context) {
 
   const current = await db.getDoc(docPath);
 
-  if (deepEqual(current, desired)) {
+  // Key order aside, a full-replace write means ANY difference (an extra key in the current doc included) is drift
+  if (isDeepStrictEqual(current, desired)) {
     console.log(`      ${chalk.green('✓')} Registry entry ${chalk.dim(docPath)} in sync`);
     return { output: { brands: { synced: true } } };
   }

@@ -55,13 +55,28 @@ Every due campaign is **claimed** before any work happens: the cron transactiona
   - Neither email provider takes a key that makes a repeat harmless, so a send is never guaranteed exactly once. Between a repeat and a miss, the miss is the one a person can see and fix: the admin calendar's results window shows the `error`, and its Retry button opens a new campaign to check and send.
 - **An immediate campaign from the admin route** (`POST /marketing/campaign` with a `sendAt` of now or past, `email` or `push`) is stored as `processing` with `processingStartedAt` and `sendStartedAt` from its first write, so the cron never sees it due while the request sends it.
   - A send that throws there is stored as `failed` with its message, and the route answers as it always did (a missing `brand.url` is still the 400).
-- Unknown campaign `type`s and unknown `generator`s are marked `failed` with an `error` field (a config typo must not retry every 10 minutes forever)
-- A **coded 400**, the framework's permanent-fault convention (`errorWithCode(..., 400)` in the email library, the missing-`brand.url` throw in `notification.js`, the AI library's invalid-request rejects), is finalized as `failed` with the message in `error`, in ONE pass. Such a fault never heals, so before `sendStartedAt` the lease reclaim would retry it forever (after it, the reclaim fails it, never resends); recurring campaigns fail outright too, since the next occurrence meets the same hole. It is caught in all three places it can arrive: thrown by the send, thrown by a generator's `generate()` (which the empty-generation attempts ladder never counts), and **carried** in a provider result: `sendCampaign()` converts each provider's throw to `{ success: false, error, code }`, so the email path's config-hole 400s reach the cron as data, not as throws
+- A `POST` or `PUT` naming a `type` that is not `email` or `push` is refused 400 at the request (`Invalid settings {type}: must be one of [email, push]`), so nothing is stored; both schemas declare `enum: CAMPAIGN_TYPES`.
+- Unknown campaign `type`s on a stored doc and unknown `generator`s are marked `failed` with an `error` field (a config typo must not retry every 10 minutes forever)
+- A **coded 400**, the framework's permanent-fault convention (`errorWithCode(..., 400)` from `src/omega/helpers/error-with-code.js`, and the AI library's invalid-request rejects), is finalized as `failed` with the message in `error`, in ONE pass. Such a fault never heals, so before `sendStartedAt` the lease reclaim would retry it forever (after it, the reclaim fails it, never resends); recurring campaigns fail outright too, since the next occurrence meets the same hole. It is caught in all four places it can arrive:
+  - thrown by the send;
+  - thrown by a generator's `generate()` (which the empty-generation attempts ladder never counts);
+  - **carried** in a provider result: `sendCampaign()` converts each provider's throw to `{ success: false, error, code }`, so the email path's config-hole 400s reach the cron as data, not as throws;
+  - thrown by the recurrence when the campaign moves on ([below](#recurring-campaigns)), after a send, a skipped occurrence or the reclaim.
 - Every other failure keeps its existing path: a code-less throw stays `processing` for the reclaim, a code-less provider failure rides the `success: false` bookkeeping
   - A throw before the send starts (no `sendStartedAt`) is retried by the reclaim.
   - A throw after it is marked `failed` by the reclaim (a recurring campaign moves on), never resent: nothing can tell that the send did not go out.
 - `PUT /marketing/campaign` only edits `pending` campaigns, so a mid-flight campaign can't be edited out from under the cron
-- A `PUT` writes only the non-empty fields its request names (an empty string, list or object is dropped, so an edit cannot clear a field), so an edit of the subject alone never makes a campaign due now or stops a send to `all`; the calendar editor always sends `all`, so unticking the box turns it off. A `POST` with no `sendAt` is due now and with no `type` is an `email`
+- A `PUT` writes every field its request names, read through `sentFields()` ([schemas.md](schemas.md#edits-the-fields-the-caller-sent)), and keeps every field it does not name, so a drag reschedule sending `{ id, sendAt }` changes nothing else.
+  - A value replaces the stored one; each type's empty value removes the stored key, so the campaign reads as one where the field was never set: `''` for a text field, `[]` for a list, and `{}` or `null` for an object field (`data`, `filters`, `utm`, `recurrence`). `false` and `0` are values: `all: false` turns send-to-all off.
+  - `null` on any other field is a wrong type, refused 400 at the request before anything is written (`Invalid settings {preheader}: must be a string`, `{sendAt}: must be one of the types [string, number]`); the `update_campaign` MCP tool's description and its JSON Schema say the same ([schemas.md](schemas.md#as-an-mcp-tools-inputs)).
+  - `sendAt`, `type`, `recurrence`, `generator` and `recurringId` are written whole, so a new `recurrence` never keeps a stale `nth` or `month`, and `recurrence: null` makes the campaign a one-off.
+  - A settings object (`data`, `utm`, `filters`) is entered key by key: a key the edit does not name inside it is kept, so an edit of `data.content.message` keeps `data.content.title`. An object whose every key is sent empty has each key removed and is kept as an empty map (`settings.utm: {}`), which every reader treats as absent. Any other value, a list included, is replaced whole.
+  - `name`, `subject`, `type` and `sendAt` cannot be cleared: an edit sending one of them empty is answered 400 naming it, and nothing is written. An empty `type` is refused by the schema's enum, before the route runs.
+  - `test: true` stamps the editing admin as `_testUid`, as a create does; `test: false` removes the stamp.
+  - The write is one `update()` with a `FieldPath` per path, so a key holding a `.` stays one key and `metadata.created` is untouched.
+- The calendar editor sends every field it shows for the campaign's type, blank or not, so emptying a field and saving clears it: no provider ticked sends `providers: []`, which removes the key, so every role that is on sends; an unticked "recurring" sends `recurrence: null`.
+  - A stored `template`, `sender` or `nth` its dropdown does not list gets an option of its own while that campaign is open, so a save sends it back.
+- A `POST` stores only set values, dropping an empty one at any depth of an open object. A `POST` with no `sendAt` is due now and with no `type` is an `email`
 
 ## Recurring Campaigns
 
@@ -72,9 +87,12 @@ Campaigns with a `recurrence` field repeat automatically:
 
 Recurrence patterns: `daily`, `weekly`, `monthly`, `monthly-weekday`, `quarterly`, `yearly`
 
-The `monthly-weekday` pattern targets the Nth weekday of each month (e.g., 2nd Wednesday). Requires `nth` (1-4) and `day` (0=Sun–6=Sat) in the recurrence object. All other patterns use simple interval addition from the current `sendAt`.
+The `monthly-weekday` pattern targets the Nth weekday of each month (e.g., 2nd Wednesday). It requires `day`, a whole number from 0 (Sunday) to 6, and `hour`, a whole number from 0 to 23 (UTC); `nth` is the occurrence, the 1st when left out. All other patterns use simple interval addition from the current `sendAt`.
 
-All scheduling helpers live in `constants.js` (SSOT): `nextWeekday()`, `nextNthWeekday()`, `nextMonthDay()`, `getNextOccurrence()`, `getNextFutureOccurrence()`. The cron job imports from there — no duplicated logic.
+- A `POST` or `PUT` whose recurrence names an unknown `pattern`, or a `monthly-weekday` without a valid `day` or `hour`, is refused 400 naming the field, and nothing is stored (`Campaign field "recurrence.day" must be a whole number from 0 to 6 (0 is Sunday), got 15`). The check is `checkRecurrence()`.
+- A stored `monthly-weekday` recurrence with such a `day` or `hour` has no next occurrence: `getNextOccurrence()` throws the same coded 400, and the cron marks that campaign alone `failed` with the message in `error`. The occurrence it just sent still gets its history doc.
+
+All scheduling helpers live in `constants.js` (SSOT): `nextWeekday()`, `nextNthWeekday()`, `nextMonthDay()`, `checkRecurrence()`, `getNextOccurrence()`, `getNextFutureOccurrence()`. The cron job imports from there — no duplicated logic.
 
 **Catch-up safety:** the cron advances recurring campaigns with `getNextFutureOccurrence()`, which skips ALL missed occurrences and always lands in the future. A weekly campaign stalled for 3 weeks (cron outage, dried-up sources) sends ONE issue and resumes its schedule — never a catch-up burst of back-to-back sends.
 

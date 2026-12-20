@@ -4,6 +4,7 @@
 
 // Libraries
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
+import { upperFirst } from '@omega.js/client/modules/text-case.js';
 import omega from '@omega.js/web/runtime';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
 
@@ -123,7 +124,7 @@ function renderUnconfiguredCard(providerId, reason) {
 
   logger.warn(`Provider "${providerId}" is enabled in the brand config but cannot be offered: ${reason}`);
 
-  const providerName = providerId.charAt(0).toUpperCase() + providerId.slice(1);
+  const providerName = upperFirst(providerId);
   const $warning = document.createElement('div');
   $warning.id = warningId;
   $warning.className = 'border-top px-0 py-3';
@@ -179,7 +180,7 @@ function updateConnectCard(providerId, providerSettings) {
   // carries its own, and a provider with neither gets the generic line
   if ($description) {
     const descriptionText = providerSettings?.description
-      || `Connect your ${providerId.charAt(0).toUpperCase() + providerId.slice(1)} account`;
+      || `Connect your ${upperFirst(providerId)} account`;
 
     $description.textContent = descriptionText;
     $description.classList.remove('d-none');
@@ -386,7 +387,7 @@ async function handleConnect(providerId) {
 
 // Handle disconnect action: one account, named by its identity id
 async function handleDisconnect(providerId, accountId) {
-  const providerName = providerId.charAt(0).toUpperCase() + providerId.slice(1);
+  const providerName = upperFirst(providerId);
   const displayName = getConnectionDisplayName(linkedAccounts(providerId)[accountId]);
 
   await new Promise(resolve => setTimeout(resolve, 1));

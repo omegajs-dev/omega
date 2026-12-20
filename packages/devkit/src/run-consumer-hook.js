@@ -9,13 +9,14 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
+const { isPlainObject } = require('@omega.js/config/merge');
 
 // The kinds a default export may be: its check, and the form a refusal names
 const KINDS = {
   function: { is: (value) => typeof value === 'function', form: 'export default async (...) => {}' },
   factory: { is: (value) => typeof value === 'function', form: 'export default (...) => ({ ... })' },
   array: { is: Array.isArray, form: 'export default [ ... ]' },
-  object: { is: (value) => value !== null && typeof value === 'object' && !Array.isArray(value), form: 'export default { ... }' },
+  object: { is: isPlainObject, form: 'export default { ... }' },
 };
 
 /**

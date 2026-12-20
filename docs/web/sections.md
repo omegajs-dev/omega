@@ -133,7 +133,7 @@ params needs a `{% capture %}` first).
 ### The `data:` bridge
 
 - `data:` is reserved: it deep-spreads an object BETWEEN defaults and named args, `defaults ← data ← named args`.
-  - It shares `deepMerge` semantics with the resolved cascade: b wins, explicit `null` removes, `undefined` keeps.
+  - It merges by the one merge rule the resolved cascade uses (`mergeValue`, [docs/shared/config.md](../shared/config.md#merge-rules)): the later level wins, explicit `null` removes, `undefined` keeps.
   - A named arg written as Liquid `nil` is that explicit `null`, so `secondary_button: nil` removes what data and defaults gave.
 - Layouts pass `data: resolved.hero` to bridge the THEME's own defaults (and the consumer's site-wide directory-data lane).
 - Bare ARRAYS bridge as a named arg (`{% section "marketing/stats", items: resolved.stats %}`): an undefined named arg keeps the default, so absence semantics survive.
@@ -168,7 +168,7 @@ array and lets a layout-default object beat a doc scalar — breaking the
 inject-properties.rb contract for content ENTRIES (`_posts`, `_team`,
 `_alternatives`, … — docs whose frontmatter IS the document; the guard never
 touches them). The engine re-applies the doc's OWN frontmatter (re-parsed
-from source) over the cascade with the shared `deepMerge` inside the
+from source) over the cascade with the one merge rule (`mergeValue`) inside the
 `resolved` computed, so a doc always wins its own keys outright: arrays
 replace, scalars beat objects, partial object overrides keep layout
 siblings. Virtual templates (blueprints, sample content) have no source
@@ -485,8 +485,8 @@ never render) and deleting the file returns the URL to the packaged default.
   for a shell layout's band data — and it obeys the same arrays-replace rule
   every other override lane does ([#269](https://github.com/omegajs-dev/omega/issues/269)):
   a sidecar array REPLACES the layout's default array outright (Eleventy's
-  cascade concats it; `resolved` re-applies the sidecar with the engine's
-  deepMerge), while object and string keys merge over the defaults as they
+  cascade concats it; `resolved` re-applies the sidecar with the one merge
+  rule), while object and string keys merge over the defaults as they
   always did. Pinned by `test/content/sidecar-data.test.js`.
 
 A default page whose permalink is a TEMPLATE — the blog hub's pagination, the

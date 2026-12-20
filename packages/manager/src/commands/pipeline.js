@@ -18,6 +18,7 @@ const { startProgram } = require('@omega.js/devkit/start-program');
 
 const { resolveBrandRoot, loadBrand, discoverTargets } = require('../lib/brand.js');
 const { TARGET_TYPE_ROWS, targetType } = require('@omega.js/config');
+const { targetEnv } = require('../lib/target-env.js');
 const { runVerifyLegs } = require('../lib/verify-live.js');
 
 // A type row's deploy mode → the command run in that target's dir. The pipeline
@@ -149,7 +150,7 @@ function buildChildArgs(argv = {}) {
   if (argv.service) {
     args.push(`--service=${argv.service}`);
   }
-  if (argv.dryRun || argv['dry-run']) {
+  if (argv.dryRun) {
     args.push('--dry-run');
   }
 
@@ -230,7 +231,7 @@ module.exports = async (argv = {}) => {
     }
 
     console.log(chalk.bold(`\n🧪 Deploy leg: ${target} ${chalk.dim(`(${leg.join(' ')} in ${entry.dir})`)}`));
-    const ended = await startProgram(leg[0], leg.slice(1), { cwd: entry.path, ...unattended }).closed;
+    const ended = await startProgram(leg[0], leg.slice(1), { cwd: entry.path, ...unattended, env: targetEnv(entry, 'deploy', { shell: unattended.env }) }).closed;
     if (ended.stopped !== null) return ended.code;
     const legExit = ended.code;
 
@@ -247,7 +248,7 @@ module.exports = async (argv = {}) => {
   // failed check fails the pipeline exactly like a failed deploy leg.
   const verifyTargets = resolveVerifyTargets(argv, deployTargets).filter((target) => targetType(target)?.verify.length > 0);
   if (verifyTargets.length > 0) {
-    const dryRun = Boolean(argv.dryRun || argv['dry-run']);
+    const dryRun = Boolean(argv.dryRun);
     console.log(chalk.bold(`\n🧪 Verify sweep: ${verifyTargets.join(', ')}${dryRun ? chalk.dim(' (dry run: plan only)') : ''}`));
     found.record.services.push(...await runVerifyLegs(verifyTargets, loadBrand(brandRoot, { env }).config, {}, { dryRun }));
   }

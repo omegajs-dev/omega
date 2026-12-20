@@ -1,9 +1,9 @@
 /**
  * The manager's readers of the brand secrets folder resolve the devkit paths.
  *
- * Proved where it is observable: the path the migrations service reads and the
- * one the legacy OAuth conversion writes. Devkit's own service-account.test.js
- * holds the rest of the class shut by reading every package's source.
+ * Proved where it is observable: the path the migrations service reads.
+ * Devkit's own service-account.test.js holds the rest of the class shut by
+ * reading every package's source.
  *
  * Offline by construction: both brands are temp dirs and no client is ever
  * built, since the key is unreadable on purpose.
@@ -13,9 +13,8 @@ const assert = require('node:assert/strict');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
-const { SERVICE_ACCOUNT_REL, GOOGLE_OAUTH_REL } = require('@omega.js/devkit/service-account');
+const { SERVICE_ACCOUNT_REL } = require('@omega.js/devkit/service-account');
 const { OPERATIONS } = require('../../src/config.js');
-const { convertLegacyOAuthSecret } = require('../../src/lib/legacy-oauth.js');
 const migrations = require('../../src/services/migrations/index.js');
 
 const brandConfig = {
@@ -56,20 +55,6 @@ describe('secrets-paths', () => {
     await assert.rejects(runMigrations(brandRoot), (error) => {
       assert.ok(error.message.includes(join(brandRoot, SERVICE_ACCOUNT_REL)), error.message);
       return true;
-    });
-  });
-
-  test('secrets paths: the legacy OAuth conversion writes the devkit oauth path', () => {
-    const brandRoot = stageBrand();
-    jetpack.write(join(brandRoot, '.omega', 'secrets', 'oauth.json'), {
-      googleClientId: 'client-id',
-      googleClientSecret: 'client-secret',
-    });
-
-    assert.deepStrictEqual(convertLegacyOAuthSecret(brandRoot), { converted: true });
-    assert.deepStrictEqual(jetpack.read(join(brandRoot, GOOGLE_OAUTH_REL), 'json'), {
-      clientId: 'client-id',
-      clientSecret: 'client-secret',
     });
   });
 });

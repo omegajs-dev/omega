@@ -6,8 +6,10 @@
  * hosts that can't (@omega.js/client, browser) pass none and the fields resolve to
  * null — the doc's real values always come from the backend.
  *
- * The engine is environment-agnostic: no dependencies, no Node APIs.
+ * The engine is environment-agnostic: no Node APIs, and its one import is
+ * config's merge module, which requires nothing.
  */
+const { isPlainObject } = require('@omega.js/config/merge');
 
 /**
  * Check if a schema node is a leaf field definition (has 'type' and 'default')
@@ -170,7 +172,7 @@ function resolve(schema, data, ctx) {
     }
 
     // Nested branch (plain object)
-    if (node !== null && typeof node === 'object') {
+    if (isPlainObject(node)) {
       result[key] = resolve(node, data[key], ctx);
       continue;
     }

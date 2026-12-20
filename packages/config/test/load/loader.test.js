@@ -10,6 +10,9 @@ const path = require('node:path');
 
 const { loadConfig, composeTargetConfig, hasOmegaConfig, resolveConfigPath, getEnabledTargets, findBrandRoot, resolveBrandRoot, overlayPath, COMPANY_RESOLVED_FILE } = require('../../src/index.js');
 const { ownHome } = require('../lib/_machine-home.js');
+const { TARGETS } = require('../../src/schema.js');
+
+const unknownTarget = (word) => `Unknown target "${word}": must be one of [${TARGETS.join(', ')}]`;
 
 // ─── Brand-monorepo hierarchy ───
 
@@ -194,12 +197,11 @@ describe('load', () => {
     assert.throws(() => loadConfig(root, 'web'), { message: /No omega\.json5 found/ });
   });
 
-  test('unknown target argument throws', () => {
-    const root = writeTree({
-      'config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' } }`,
-    }, 'omega-config-bad-target-');
+  test('unknown target argument throws before any file is read', () => {
+    // An empty dir: a file read first would throw "No omega.json5 found" instead.
+    const root = mkTmp('omega-config-bad-target-');
 
-    assert.throws(() => loadConfig(root, 'website'), { message: /Unknown target "website"/ });
+    assert.throws(() => loadConfig(root, 'website'), { message: unknownTarget('website') });
   });
 
   test('unparseable file throws with the file path in the message', () => {
@@ -293,6 +295,10 @@ describe('load', () => {
 
     // A target the brand never listed resolves with enabled: false
     assert.strictEqual(loadConfig(path.join(root, 'targets', 'desktop'), 'desktop').enabled, false);
+  });
+
+  test('getEnabledTargets: a `targets` list declares no target, so no position reads as a name', () => {
+    assert.deepStrictEqual(getEnabledTargets({ targets: ['web', 'backend'] }), []);
   });
 
   test('a STANDALONE project is named by its file, not by the type word', () => {
@@ -591,17 +597,13 @@ describe('load', () => {
     assert.strictEqual(resolveBrandRoot(path.join(root, 'targets', 'api', 'functions')), root);
   });
 
-  test('resolveBrandRoot: a legacy apps/ brand still resolves to its TRUE root from a config-carrying target', () => {
-    // Detection, not compatibility: the walk must climb past a legacy target so
-    // discovery fails loud at the real root with the targets-rename pointer.
-    // Stopping at the target loaded IT as the brand, and the rename migration
-    // run from that cwd reported "already on targets/" without touching apps/.
+  test('resolveBrandRoot: a config-carrying folder under apps/ is its own root', () => {
     const root = writeTree({
       'config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' } }`,
       'apps/website/config/omega.json5': `{ targets: { web: { type: 'web' } } }`,
-    }, 'omega-config-walk-legacy-apps-');
+    }, 'omega-config-walk-apps-');
 
-    assert.strictEqual(resolveBrandRoot(path.join(root, 'apps', 'website')), root);
+    assert.strictEqual(resolveBrandRoot(path.join(root, 'apps', 'website')), path.join(root, 'apps', 'website'));
   });
 
   test('resolveBrandRoot: a standalone config-carrying project resolves to itself', () => {
@@ -821,7 +823,7 @@ describe('load', () => {
     }, 'omega-config-compose-secrets-');
 
     assert.throws(() => composeTargetConfig(path.join(brandRoot, 'targets', 'backend'), 'backend'), { message: /Secret-shaped keys/ });
-    assert.throws(() => composeTargetConfig(brandRoot, 'nope'), { message: /Unknown target/ });
+    assert.throws(() => composeTargetConfig(brandRoot, 'nope'), { message: unknownTarget('nope') });
   });
 
   test('composeTargetConfig: a backend target of the Pages brand uploads the resolved Pages address as brand.url', () => {
@@ -1020,6 +1022,17 @@ describe('load', () => {
     const staged = loadConfig(path.join(projectRoot, 'dist'), 'backend', { env });
     assert.strictEqual(staged.files.company, companyFile);
     assert.strictEqual(staged.config.monitoring.providers.sentry.org, 'acme-co');
+  });
+
+  test('company layer: a standalone project\'s own brand.url beats the company\'s, so its target derives its own url', () => {
+    const workspace = writeTree({
+      'parent/config/omega.json5': `{ brand: { id: 'acme-co' }, company: { id: 'self' } }`,
+      'parent/company/config/omega.json5': `{ brand: { url: 'https://acme-co.test' } }`,
+      'project/config/omega.json5': `{ brand: { id: 'acme', url: 'https://acme.test' }, company: { id: 'acme-co' }, targets: { api: { type: 'backend' } } }`,
+    }, 'omega-config-company-standalone-url-');
+    const { env } = ownHome({ home: path.join(workspace, 'home'), parent: { id: 'acme-co', root: path.join(workspace, 'parent') } });
+
+    assert.strictEqual(loadConfig(path.join(workspace, 'project'), 'backend', { env }).config.url, 'https://api.acme.test');
   });
 
   test('company layer: composeTargetConfig freezes it into the upload (the walk-up dies at the deploy boundary)', () => {

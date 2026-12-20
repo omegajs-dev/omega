@@ -4,10 +4,13 @@
  * Every route runs the same request pipeline the deployed `omega_api` does.
  */
 const path = require('path');
+const { globSync } = require('glob');
+const express = require('express');
+const bodyParser = require('body-parser');
 const Context = require('./context.js');
 const pipeline = require('./pipeline.js');
 const { instanceEnv } = require('./libraries/env.js');
-const { FRAMEWORK_ROUTES_DIR, FRAMEWORK_SCHEMAS_DIR } = require('./router.js');
+const { FRAMEWORK_ROUTES_DIR, FRAMEWORK_SCHEMAS_DIR } = require('./framework-dirs.js');
 
 // The HTTP method files a route directory may carry (index.js serves every method)
 const METHOD_FILES = ['get', 'post', 'put', 'delete', 'patch', 'options', 'head'];
@@ -18,16 +21,14 @@ const METHOD_FILES = ['get', 'post', 'put', 'delete', 'patch', 'options', 'head'
  * @param {object} options - the initialize() options (routes, schemas, express.bodyParser).
  */
 function start(omega, options) {
-  const glob = require('glob').globSync;
-
   // Setup express
-  const app = require('express')({
+  const app = express({
     logger: true,
   });
 
   // Setup body parser with configurable limits
-  app.use(require('body-parser').json(options.express.bodyParser.json));
-  app.use(require('body-parser').urlencoded(options.express.bodyParser.urlencoded));
+  app.use(bodyParser.json(options.express.bodyParser.json));
+  app.use(bodyParser.urlencoded(options.express.bodyParser.urlencoded));
 
   // Handle errors with custom error handler
   app.use((err, req, res, next) => {
@@ -63,7 +64,7 @@ function start(omega, options) {
 
   function _push(dir, isFramework) {
     // Get all files (index.js and method-specific files like get.js, post.js)
-    glob('**/*.js', { cwd: dir })
+    globSync('**/*.js', { cwd: dir })
     .forEach((file) => {
       const fileName = path.basename(file, '.js');
       const dirName = path.dirname(file);

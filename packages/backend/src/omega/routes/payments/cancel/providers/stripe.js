@@ -1,5 +1,6 @@
 const isTrialing = require('../_is-trialing.js');
 const { instanceEnv } = require('../../../../libraries/env.js');
+const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
 
 /**
  * Stripe cancel provider
@@ -17,7 +18,6 @@ module.exports = {
    * @param {object} options.ctx - Assistant instance for logging
    */
   async cancelAtPeriodEnd({ resourceId, uid, subscription, ctx }) {
-    const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
     const stripe = StripeLib.init({ env: instanceEnv(ctx.omega) });
 
     if (isTrialing(subscription)) {

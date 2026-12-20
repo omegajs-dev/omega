@@ -5,6 +5,7 @@
 const { intervalFor, addInterval } = require('@omega.js/config');
 const { instanceEnv } = require('../../../../libraries/env.js');
 const { chargeableAmount } = require('../../../../libraries/payment/discount-codes.js');
+const PayPalLib = require('../../../../libraries/payment/providers/paypal.js');
 
 module.exports = {
   /**
@@ -20,22 +21,20 @@ module.exports = {
    * @returns {object} { id, url, raw }
    */
   async createIntent({ uid, orderId, product, productId, frequency, trial, discount, confirmationUrl, cancelUrl, ctx }) {
-    const PayPalLib = require('../../../../libraries/payment/providers/paypal.js');
-
     const productType = product.type;
 
     if (productType === 'subscription') {
-      return createSubscriptionIntent({ uid, orderId, product, productId, frequency, trial, discount, confirmationUrl, cancelUrl, ctx, PayPalLib });
+      return createSubscriptionIntent({ uid, orderId, product, productId, frequency, trial, discount, confirmationUrl, cancelUrl, ctx });
     }
 
-    return createOneTimeIntent({ uid, orderId, product, productId, discount, confirmationUrl, cancelUrl, ctx, PayPalLib });
+    return createOneTimeIntent({ uid, orderId, product, productId, discount, confirmationUrl, cancelUrl, ctx });
   },
 };
 
 /**
  * Create a PayPal subscription via the Billing Subscriptions API
  */
-async function createSubscriptionIntent({ uid, orderId, product, productId, frequency, trial, discount, confirmationUrl, cancelUrl, ctx, PayPalLib }) {
+async function createSubscriptionIntent({ uid, orderId, product, productId, frequency, trial, discount, confirmationUrl, cancelUrl, ctx }) {
   const env = instanceEnv(ctx.omega);
 
   // Whether this buyer is actually granted the trial, by the same rule the
@@ -137,7 +136,7 @@ function nextPeriodStart(frequency) {
 /**
  * Create a PayPal one-time order via the Orders API v2
  */
-async function createOneTimeIntent({ uid, orderId, product, productId, discount, confirmationUrl, cancelUrl, ctx, PayPalLib }) {
+async function createOneTimeIntent({ uid, orderId, product, productId, discount, confirmationUrl, cancelUrl, ctx }) {
   if (product.archived) {
     throw new Error(`Product ${product.id} is archived`);
   }

@@ -13,55 +13,24 @@ const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
-const Logger = require('./logger.js');
 const { writeJson } = require('./write-json.js');
 const { findInstallRoot } = require('./local.js');
-
-const logger = new Logger('deploy-record');
 
 function stateFile(dir) {
   return path.join(findInstallRoot(dir), '.omega', 'state.json');
 }
 
 /**
- * Read the machine state with its `deploy` section resolved, folding in a
- * `.omega/deploys.json`, the records' former home, once and with a log line.
- * Records already in state.json WIN. It may rewrite both files, so callers hold
- * the lock.
+ * Read the machine state with its `deploy` section resolved (empty when the
+ * file or the section is absent).
  *
  * @param {string} file - The state.json path.
  * @returns {Object} The machine state, `deploy` section included.
  */
 function loadState(file) {
   const state = jetpack.read(file, 'json') || {};
-  const records = state.deploy || {};
-
-  const deploysFile = path.join(path.dirname(file), 'deploys.json');
-  const deploys = jetpack.read(deploysFile, 'json');
-
-  state.deploy = deploys ? { ...deploys, ...records } : records;
-  if (!deploys) return state;
-
-  // The new home lands before the old file goes: a crash between the two
-  // writes must never leave the records with no file at all.
-  writeJson(file, state);
-  jetpack.remove(deploysFile);
-
-  if (Object.keys(deploys).length > 0) {
-    logger.log(`Adopted ${describe(deploys)} from .omega/deploys.json into .omega/state.json — the old file was removed.`);
-  }
-
+  state.deploy = state.deploy || {};
   return state;
-}
-
-/**
- * "1 deploy record" / "3 deploy records" — the adoption line's subject.
- * @param {Object} records - key → record.
- * @returns {string}
- */
-function describe(records) {
-  const count = Object.keys(records).length;
-  return `${count} deploy record${count === 1 ? '' : 's'}`;
 }
 
 /**
@@ -140,7 +109,7 @@ function recordDeploy(options) {
  */
 function readDeployRecord(options) {
   const file = stateFile(options.dir);
-  // Under the lock because the read is also where a legacy record is adopted
+  // Under the lock, so a read never meets a parallel deploy's half-written file
   const state = withStateLock(file, () => loadState(file));
   return state.deploy[options.target] || null;
 }

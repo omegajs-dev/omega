@@ -8,7 +8,7 @@
  * Nothing here spawns anything: both commands take their runner as a seam
  * (custom-target.test.js's pattern), over a real fixture brand on disk.
  */
-const { describe, test, mkTmp, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv, captureConsole } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -63,8 +63,8 @@ async function runFanout(t, command, root, options = {}, { fail = [] } = {}) {
 
   try {
     const code = await command(options, {
-      run: async (cmd, args, cwd) => {
-        calls.push({ command: cmd, args, cwd, name: path.basename(cwd) });
+      run: async (cmd, args, cwd, extraEnv, { env }) => {
+        calls.push({ command: cmd, args, cwd, name: path.basename(cwd), probe: env.BUILD_FOLD_PROBE });
         return fail.includes(path.basename(cwd)) ? { success: false, error: 'exit code 1' } : { success: true };
       },
     });
@@ -90,6 +90,15 @@ describe('build-clean-command', () => {
       assert.strictEqual(call.command, 'npm');
       assert.deepStrictEqual(call.args, ['run', 'build']);
     }
+  });
+
+  test("omega build: a custom target builds with the brand's keys, and a framework target folds its own", async (t) => {
+    const root = stageBrand();
+    jetpack.write(path.join(root, '.env'), 'BUILD_FOLD_PROBE="brand-made-up"\n');
+
+    const { calls } = await runFanout(t, buildCommand, root, { env: ownEnv({ BUILD_FOLD_PROBE: undefined }) });
+
+    assert.deepStrictEqual(calls.map((call) => [call.name, call.probe]), [['backend', undefined], ['web', undefined], ['api', 'brand-made-up']]);
   });
 
   test('omega build: a custom target with no build script is a LOUD skip, never a failure', async (t) => {

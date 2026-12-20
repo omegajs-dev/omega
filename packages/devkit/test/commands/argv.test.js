@@ -8,12 +8,21 @@ const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
 
 const { parseArgv } = require('../../src/argv.js');
+const { camelCase } = require('@omega.js/client/modules/text-case.js');
 
 describe('argv', () => {
   test('a kebab flag arrives under BOTH spellings (dozens of reads say options.dryRun)', () => {
     const argv = parseArgv(['--dry-run'], { booleans: ['dry-run'] });
     assert.strictEqual(argv['dry-run'], true);
     assert.strictEqual(argv.dryRun, true);
+  });
+
+  test('the camel twin of a kebab flag is the key the client\'s camelCase rule answers', () => {
+    // The parse keeps a stdlib copy of the rule (the dispatcher loads no client
+    // module), so this pin fails the moment the two copies disagree.
+    for (const name of ['dry-run', 'signed-dir', 'min-best-practices', 'foo-2x', 'fill']) {
+      assert.strictEqual(parseArgv([`--${name}=1`], {})[camelCase(name)], '1', name);
+    }
   });
 
   test('a kebab VALUE flag arrives under both spellings too', () => {

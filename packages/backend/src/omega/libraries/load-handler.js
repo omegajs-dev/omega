@@ -20,6 +20,7 @@ const { defaultExport } = require('@omega.js/devkit/run-consumer-hook');
  *   naming the file when it is not an ES module whose default export is that kind
  */
 function loadHandler(filePath, kind = 'function') {
+  // A path known only at the call
   return defaultExport(filePath, require(filePath), kind);
 }
 

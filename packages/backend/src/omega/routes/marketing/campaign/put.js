@@ -2,12 +2,15 @@
  * PUT /marketing/campaign - Update a marketing campaign
  * Admin-only. Used by calendar frontend for edits and rescheduling.
  *
- * Accepts any field from the POST schema. Only provided fields are updated.
- * Changing sendAt reschedules the campaign (if still pending).
+ * Writes every field it names: a value replaces the stored one, an empty value
+ * removes the key, and a field it does not name is kept. Changing sendAt
+ * reschedules the campaign (if still pending).
  */
-import { buildCampaignDoc } from './utils.js';
+import { FieldPath } from 'firebase-admin/firestore';
+import { buildCampaignEdit } from './utils.js';
 import prepare from '../../../libraries/email/prepare.js';
 import { stamp } from '../../../libraries/stamp.js';
+import { sentFields } from '../../../helpers/schema.js';
 
 export default async ({ ctx, omega, user, data, analytics }) => {
 
@@ -20,7 +23,7 @@ export default async ({ ctx, omega, user, data, analytics }) => {
 
   // The raw-HTML fields are internal-caller only — an edit over this route (or the
   // MCP update_campaign tool) sends markdown through the escaped lane. Rejecting
-  // BEFORE buildCampaignDoc() is what keeps the field out of the stored doc, which
+  // BEFORE buildCampaignEdit() is what keeps the field out of the stored doc, which
   // the cron sender reads later.
   const internalOnlyFault = prepare.internalOnlyFieldFault(data);
 
@@ -53,25 +56,12 @@ export default async ({ ctx, omega, user, data, analytics }) => {
     return ctx.respond(`Cannot edit campaign with status "${existing.status}"`, { code: 400 });
   }
 
-  // Only the keys the raw request carried: the schema fills an absent field with
-  // its type's empty value (a boolean as false), which would overwrite the stored one
-  const sent = Object.keys(ctx.request.data);
-  const edits = Object.fromEntries(Object.entries(data).filter(([key]) => sent.includes(key)));
-  const { docFields, campaignSettings } = buildCampaignDoc(edits);
+  const edits = sentFields(data, ctx.request.data);
+  const writes = buildCampaignEdit(edits, user.auth.uid);
 
-  const update = {
-    ...docFields,
-    metadata: { updated: stamp() },
-  };
+  await docRef.update(...writes.flat(), new FieldPath('metadata', 'updated'), stamp());
 
-  // Merge provided settings into existing
-  if (Object.keys(campaignSettings).length) {
-    update.settings = { ...existing.settings, ...campaignSettings };
-  }
-
-  await docRef.set(update, { merge: true });
-
-  ctx.log('marketing/campaign updated:', { campaignId, update });
+  ctx.log('marketing/campaign updated:', { campaignId, fields: Object.keys(edits) });
 
   analytics.event('marketing/campaign', { action: 'update' });
 

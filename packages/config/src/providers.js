@@ -7,6 +7,8 @@
  *   - `{ namecheap: false }`                → deliberately disabled
  */
 
+const { isPlainObject } = require('./merge.js');
+
 /**
  * The chosen provider key in a `providers` block.
  *
@@ -14,7 +16,7 @@
  * @returns {string|null} - The provider name, or null when none is chosen
  */
 function chosenProvider(providers) {
-  if (!providers || typeof providers !== 'object' || Array.isArray(providers)) {
+  if (!isPlainObject(providers)) {
     return null;
   }
 

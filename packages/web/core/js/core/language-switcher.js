@@ -15,6 +15,7 @@
 // esbuild pass, and test/translate/language-switcher.test.js loads this file directly.
 import { createLogger } from '../libs/logger.js';
 import { siteUrl } from '../libs/path-prefix.js';
+import { upperFirst } from '@omega.js/client/modules/text-case.js';
 
 const logger = createLogger('language-switcher');
 
@@ -40,7 +41,7 @@ export function languageLabel(code) {
 
     // DisplayNames falls back to the code itself for anything it does not know
     if (name && name.toLowerCase() !== code.toLowerCase()) {
-      return name.charAt(0).toUpperCase() + name.slice(1);
+      return upperFirst(name);
     }
   } catch (error) {
     // A malformed code throws RangeError — expected external input (the tag is

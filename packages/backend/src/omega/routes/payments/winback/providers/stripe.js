@@ -8,6 +8,7 @@
  * config. The subscription is otherwise untouched.
  */
 const { instanceEnv } = require('../../../../libraries/env.js');
+const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
 
 module.exports = {
   /**
@@ -21,7 +22,6 @@ module.exports = {
    * @param {object} options.ctx - Assistant instance for logging
    */
   async applyOffer({ resourceId, uid, discount, ctx }) {
-    const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
     const stripe = StripeLib.init({ env: instanceEnv(ctx.omega) });
 
     const couponId = await StripeLib.resolveCoupon(discount, ctx);

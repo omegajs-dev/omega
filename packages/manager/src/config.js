@@ -11,6 +11,7 @@
 
 const { schemaDefaults, deepMerge, envSchemaEntry, ENV_SCHEMA, generatedEnvKeys, SHIP_SERVICE } = require('@omega.js/config');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
+const { isPlainObject } = require('@omega.js/config/merge');
 const { shipCredentials } = require('./services/publishing/lib/ship-list.js');
 const { OPERATIONS } = require('./operations.js');
 
@@ -644,7 +645,7 @@ function templateObject(obj, data) {
     return obj.map((item) => templateObject(item, data));
   }
 
-  if (obj !== null && typeof obj === 'object') {
+  if (isPlainObject(obj)) {
     const result = {};
     for (const [key, value] of Object.entries(obj)) {
       result[key] = templateObject(value, data);

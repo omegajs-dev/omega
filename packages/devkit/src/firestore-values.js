@@ -2,6 +2,7 @@
  * Firestore's typed values, which its REST API reads and writes a document in:
  * `encodeFields(data)` from a plain object, `decodeFields(fields)` back to one.
  */
+const { isPlainObject } = require('@omega.js/config/merge');
 
 /**
  * Encode a plain JS value as a Firestore typed value.
@@ -23,7 +24,7 @@ function encodeValue(value) {
   if (Array.isArray(value)) {
     return { arrayValue: { values: value.map(encodeValue) } };
   }
-  if (typeof value === 'object') {
+  if (isPlainObject(value)) {
     return { mapValue: { fields: encodeFields(value) } };
   }
   throw new Error(`Cannot encode value of type ${typeof value} for Firestore`);

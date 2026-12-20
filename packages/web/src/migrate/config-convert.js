@@ -7,14 +7,14 @@
  * the `client` blob and the UJM-json purgecss/imagemin under `targets.<name>`, and
  * the translation skip list converted to an include list. Jekyll machinery,
  * the legacy `meta`, `download`, `extension` and `collections` blocks, secrets,
- * and every key the strict schema does not declare are dropped with a note
- * each; engine.js composes the runtime shape (client.firebase, client.payment).
+ * and every key the strict schema does not declare are dropped with a note each.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const yaml = require('js-yaml');
 const JSON5 = require('json5');
 const { findSecretKeys, undeclaredAuthoredPaths, pathSteps } = require('@omega.js/config');
+const { isPlainObject } = require('@omega.js/config/merge');
 const { excludeToInclude } = require('@omega.js/devkit/translation-include');
 
 // _config.yml sections that were Jekyll/UJM machinery — gone with Jekyll
@@ -72,7 +72,7 @@ function renameKeys(object, map) {
 function isEmpty(value) {
   if (value === null || value === undefined) return true;
   if (Array.isArray(value)) return value.length === 0;
-  if (typeof value === 'object') return Object.keys(value).length === 0;
+  if (isPlainObject(value)) return Object.keys(value).length === 0;
   return false;
 }
 

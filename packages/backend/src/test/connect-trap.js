@@ -7,6 +7,7 @@
 const net = require('node:net');
 const dns = require('node:dns');
 const { LANE_ENV } = require('../utils/test-lanes.js');
+const { errorWithCode } = require('../omega/helpers/error-with-code.js');
 
 const MARKER = '__omegaConnectTrap';
 
@@ -21,12 +22,11 @@ function isLoopback(host) {
 }
 
 function refuse(what, detail) {
-  const error = new Error(
+  return errorWithCode(
     `connect-trap: ${what} was attempted during a plain test run (${detail}). `
     + 'A plain run reaches only loopback: stub the network client, or run the case under --extended.',
+    'CONNECT_TRAP',
   );
-  error.code = 'CONNECT_TRAP';
-  return error;
 }
 
 // Where a Socket#connect call is headed: Node passes a normalized [options, cb]

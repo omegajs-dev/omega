@@ -13,10 +13,9 @@ const path = require('path');
 const jetpack = require('fs-jetpack');
 
 const MigrateMarkersCommand = require('../../../dist/cli/commands/migrate-markers.js');
-const FirestoreRulesFileTest = require('../../../dist/cli/commands/setup-tests/firestore-rules-file.js');
-const RealtimeRulesFileTest = require('../../../dist/cli/commands/setup-tests/realtime-rules-file.js');
-const { MARKER_MIGRATION_COMMAND, migratePreFamilyMarkerFile } = require('../../../dist/cli/utils/compile-rules.js');
+const { migratePreFamilyMarkerFile } = require('../../../dist/cli/utils/rules-migration.js');
 const assert = require('node:assert/strict');
+const { stripVTControlCharacters } = require('node:util');
 const { describe, test, captureConsole } = require('@omega.js/backend/test');
 
 // The BEM-era .gitignore block, byte-exact: BEM's own fix() deleted the whole
@@ -65,36 +64,6 @@ function preFamilyFirestore(owner) {
     '    // https://fireship.io/snippets/firestore-rules-recipes/',
     '    ///---------end---------///',
     '',
-    '  }',
-    '}',
-    '',
-  ].join('\n');
-}
-
-/**
- * The same block flavor with NO retired helper name anywhere in it. A guard
- * asserted against `preFamilyFirestore()` can pass for the WRONG reason: its
- * `belongsTo(uid)` alone trips the v2 hook-era path, so the check would notice
- * the file even with no pre-family guard at all. Here only the MARKERS are
- * noticeable.
- * @param {string} owner - The open marker's owner.
- * @returns {string}
- */
-function preFamilyFirestoreNoRetiredNames(owner) {
-  return [
-    'rules_version = \'2\';',
-    'service cloud.firestore {',
-    '  match /databases/{database}/documents {',
-    '    match /leaderboards/{id} {',
-    '      allow read: if true;',
-    '    }',
-    '',
-    `    ///---${owner}---///`,
-    '    ///---version=1.2.3---///',
-    '    match /users/{uid} {',
-    '      allow read: if isUser(uid);',
-    '    }',
-    '    ///---------end---------///',
     '  }',
     '}',
     '',
@@ -171,49 +140,6 @@ async function migrate(targetPath) {
 /** Read a target file. */
 function read(targetPath, name) {
   return jetpack.read(path.join(targetPath, name));
-}
-
-/**
- * Run a setup check exactly as the real driver does (src/cli/index.js): run(),
- * and auto-fix ONLY what came back neither true nor 'warn'. A check that defers
- * ('warn') is reported and its fix() is never called — which is the difference
- * between a deferral and a check that quietly "fixed" itself.
- * @param {Function} TestClass - The setup-test class.
- * @param {string} targetPath - The target root.
- * @returns {Promise<{result: *, warning: string[], fixed: boolean}>}
- */
-async function runCheck(TestClass, targetPath) {
-  const main = {
-    firebaseProjectPath: targetPath,
-    firebaseJSON: jetpack.read(path.join(targetPath, 'firebase.json'), 'json'),
-    argv: {},
-    default: {},
-  };
-  const check = new TestClass({ main: main });
-  const result = await check.run();
-  let fixed = false;
-
-  if (result !== true && result !== 'warn') {
-    await check.fix();
-    fixed = true;
-  }
-
-  return { result: result, warning: check.getWarning(), fixed: fixed };
-}
-
-/** Run a check's fix() directly, with its console output captured. */
-async function captureFix(t, TestClass, targetPath) {
-  const check = new TestClass({ main: {
-    firebaseProjectPath: targetPath,
-    firebaseJSON: jetpack.read(path.join(targetPath, 'firebase.json'), 'json'),
-    argv: {},
-    default: {},
-  } });
-  const lines = captureConsole(t);
-
-  await check.fix();
-
-  return lines.join('\n');
 }
 
 describe('migrate:markers — pre-family markers converted ONCE, then quiet', () => {
@@ -328,6 +254,26 @@ describe('migrate:markers — pre-family markers converted ONCE, then quiet', ()
     jetpack.remove(targetPath);
   });
 
+  // `omega test` stops while firebase.json names the old rules file, so it is
+  // the next step only once that key is on the compiled artifact.
+  for (const [named, rules, next] of [
+    ['the old rules file', 'firestore.rules', 'npx omega migrate:rules'],
+    ['the compiled artifact', 'dist/firestore.rules', 'npx omega test'],
+  ]) {
+    test(`the next step is ${next} while firebase.json names ${named}`, async (t) => {
+      const lines = captureConsole(t);
+      const targetPath = seedTarget('omega-markers-next-', {
+        'firebase.json': JSON.stringify({ firestore: { rules } }),
+        'firestore.rules': preFamilyFirestore('omega'),
+      });
+
+      await migrate(targetPath);
+      const steps = stripVTControlCharacters(lines.join('\n')).match(/npx omega [\w:]*\w/g);
+
+      assert.deepStrictEqual(steps, [next]);
+    });
+  }
+
   test('a-clean-target-reports-clean-and-exits-zero', async () => {
     const targetPath = seedTarget('omega-markers-clean-', {
       '.gitignore': '# ========== Default Values ==========\nnode_modules/\n',
@@ -339,67 +285,6 @@ describe('migrate:markers — pre-family markers converted ONCE, then quiet', ()
 
     assert.strictEqual(read(targetPath, '.gitignore'), before, 'a family-grammar tree is left byte-untouched');
     assert.strictEqual(code, undefined, 'a clean target is not an error');
-
-    jetpack.remove(targetPath);
-  });
-
-  test('a-pre-family-source-never-compiles-into-dist', async () => {
-    // The placeholder flavor carries NO retired helper name, so the v2
-    // hook-era path does not notice it: a check that passes it lets the
-    // compiler splice `{{ backend-manager }}` straight into the deployed
-    // artifact as if it were a brand rule.
-    const targetPath = seedTarget('omega-markers-fs-nocompile-', { 'firestore.rules': PLACEHOLDER_FIRESTORE });
-
-    const check = await runCheck(FirestoreRulesFileTest, targetPath);
-    const compiled = read(targetPath, 'dist/firestore.rules') || '';
-
-    assert.strictEqual(check.result === true, false, 'a pre-family source must never pass the check');
-    assert.strictEqual(compiled.includes('backend-manager'), false, `${'dist/firestore.rules'} must never carry a pre-family marker, got: ${compiled.slice(0, 400)}`);
-
-    jetpack.remove(targetPath);
-  });
-
-  test('the-firestore-check-defers-a-pre-family-source-and-is-never-auto-fixed', async () => {
-    // The tree is already on the compiled model, so the rules-model deferral
-    // does NOT fire: this is the marker deferral's own answer. 'warn' is what
-    // keeps the driver from calling fix() and scoring the check as healed.
-    const source = preFamilyFirestoreNoRetiredNames('backend-manager');
-    const targetPath = seedTarget('omega-markers-fs-defer-', { 'firestore.rules': source });
-
-    const check = await runCheck(FirestoreRulesFileTest, targetPath);
-
-    assert.strictEqual(check.result, 'warn', 'a pre-family source DEFERS: it is not a failure the driver may auto-fix');
-    assert.strictEqual(check.fixed, false, 'the driver must never call fix() on a deferred check');
-    assert.ok(check.warning.join('\n').includes(MARKER_MIGRATION_COMMAND), `the deferral must name ${MARKER_MIGRATION_COMMAND}, got: ${check.warning.join('\n')}`);
-    assert.strictEqual(read(targetPath, 'firestore.rules'), source, 'the source is byte-untouched');
-
-    jetpack.remove(targetPath);
-  });
-
-  test('the-firestore-fix-refuses-outright-if-it-is-ever-reached', async (t) => {
-    // Belt and braces behind the deferral: called directly, fix() must
-    // still refuse rather than claim a migration it did not perform.
-    const source = preFamilyFirestoreNoRetiredNames('omega');
-    const targetPath = seedTarget('omega-markers-fs-refusal-', { 'firestore.rules': source });
-
-    const output = await captureFix(t, FirestoreRulesFileTest, targetPath);
-
-    assert.strictEqual(read(targetPath, 'firestore.rules'), source, 'the pre-family source is left byte-untouched: setup never converts');
-    assert.strictEqual(/Migrated/.test(output), false, `setup must not claim a migration it did not perform, got: ${output}`);
-    assert.ok(output.includes(MARKER_MIGRATION_COMMAND), `the refusal must name ${MARKER_MIGRATION_COMMAND}, got: ${output}`);
-
-    jetpack.remove(targetPath);
-  });
-
-  test('the-realtime-check-defers-a-pre-family-file-and-is-never-auto-fixed', async () => {
-    const targetPath = seedTarget('omega-markers-db-defer-', { 'database.rules.json': PRE_FAMILY_REALTIME });
-
-    const check = await runCheck(RealtimeRulesFileTest, targetPath);
-
-    assert.strictEqual(check.result, 'warn', 'a pre-family realtime file DEFERS: it is not a failure the driver may auto-fix');
-    assert.strictEqual(check.fixed, false, 'the driver must never call fix() on a deferred check');
-    assert.ok(check.warning.join('\n').includes(MARKER_MIGRATION_COMMAND), `the deferral must name ${MARKER_MIGRATION_COMMAND}, got: ${check.warning.join('\n')}`);
-    assert.strictEqual(read(targetPath, 'database.rules.json'), PRE_FAMILY_REALTIME, 'the file is byte-untouched');
 
     jetpack.remove(targetPath);
   });
@@ -426,17 +311,5 @@ describe('migrate:markers — pre-family markers converted ONCE, then quiet', ()
     const migrated = migratePreFamilyMarkerFile(source);
 
     assert.match(migrated, /\/\/ price is \$\$5, discount is \$& off/, `the brand's own text must survive byte-intact, got: ${migrated.slice(migrated.indexOf('price') - 40, migrated.indexOf('price') + 60)}`);
-  });
-
-  test('the-realtime-fix-names-the-verb-if-it-is-ever-reached', async (t) => {
-    // Belt and braces behind the deferral, same as the firestore twin.
-    const targetPath = seedTarget('omega-markers-setup-pointer-', { 'database.rules.json': PRE_FAMILY_REALTIME });
-
-    const output = await captureFix(t, RealtimeRulesFileTest, targetPath);
-
-    assert.ok(output.includes(MARKER_MIGRATION_COMMAND), `setup must name ${MARKER_MIGRATION_COMMAND}, got: ${output}`);
-    assert.strictEqual(read(targetPath, 'database.rules.json'), PRE_FAMILY_REALTIME, 'setup DETECTS only: it never converts');
-
-    jetpack.remove(targetPath);
   });
 });

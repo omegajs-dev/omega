@@ -10,13 +10,18 @@ import { v4 as uuidv4 } from 'uuid';
 import path from 'path';
 import { Octokit } from '@octokit/rest';
 import lodash from 'lodash';
+import { createRequire } from 'module';
 
+import { cleanBody } from './clean-body.js';
 import deduplicateImageAlts from './deduplicate-image-alts.js';
 import dispatchDeploy from './dispatch-deploy.js';
 import { applyImageCDNParams, formatImageDownloadError, convertToJpeg, resizeImage } from './images.js';
 import { commitAll } from './commit-all.js';
 import { cmsContext } from '../../../helpers/web-target.js';
 import env from '../../../libraries/env.js';
+
+// The CommonJS build: wonderful-fetch's ES module build cannot download in Node
+const fetch = createRequire(import.meta.url)('wonderful-fetch');
 
 const { get, set } = lodash;
 
@@ -89,17 +94,10 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   data.url = omega.utilities.slugify(data.url.replace(/blog\//ig, ''));
 
   // Fix body
-  data.body = data.body
-    .replace(powertools.regexify(`/# ${data.title}/i`), '')
-    .replace(/\n\n\n+/g, '\n\n')
-    .trim();
+  data.body = cleanBody(data.body, data.title);
 
   // Fix other values
   data.author = data.author || powertools.random(['alex-raeburn', 'rare-ivy', 'christina-hill']);
-  data.affiliate = data.affiliate;
-  data.tags = data.tags;
-  data.categories = data.categories;
-  data.layout = data.layout;
   data.source = data.source || null;
   data.date = moment.utc(data.date || now).subtract(1, 'days').format('YYYY-MM-DD');
   data.id = data.id || Math.round(new Date(now).getTime() / 1000);
@@ -226,7 +224,6 @@ async function downloadImages(ctx, data, target) {
 
 // Helper: Download image
 async function downloadImage(ctx, src, alt) {
-  const fetch = ctx.omega.require('wonderful-fetch');
   const hyphenated = ctx.omega.utilities.slugify(alt);
 
   // Request a server-side resize from supported CDNs so we never download

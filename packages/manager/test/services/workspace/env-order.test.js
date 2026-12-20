@@ -32,14 +32,8 @@ function sections(content) {
 
 // ─── The first converge of an unmarked file ──────────────────────────────────
 
-const EM_DASH = String.fromCharCode(0x2014);
-
 // Fake values throughout; the shape is an organic pre-marker brand .env
 const UNMARKED = [
-  `# My Brand ${EM_DASH} brand secrets (gitignored; loaded before every omega-manager run).`,
-  '# Uncomment and fill what this brand uses. Services without their credentials',
-  '# skip cleanly, so add these as the brand adopts each service.',
-  '',
   '# Keep this file out of screenshots.',
   '',
   '# ── Email marketing (sendgrid + beehiiv services) ──',
@@ -60,11 +54,8 @@ const UNMARKED = [
   '',
   '# ── Auto-generated and persisted on the first real run ──',
   '# The GA4 Measurement Protocol secrets are per target (the analytics service resolves',
-  '# one per stream; disperse composes each target its own GOOGLE_ANALYTICS_SECRET), and the',
   '# VAPID private key is the half the Firebase console only ever shows you once.',
   '# ACCOUNT_PASSWORD_SEED=',
-  '',
-  '# one per stream; disperse composes each target its own GOOGLE_ANALYTICS_SECRET), and the',
   '',
   '# ── Other keys (not in the canonical groups) ──',
   '# my own note on my own key',
@@ -127,8 +118,8 @@ describe('env-order', () => {
       assert.ok(defaults.split('\n').includes(line), `${line} sits in Default`);
     }
     // Every consumer comment and every key the template does not know land under
-    // Custom in file order, paragraphs kept; the framework's old header, group
-    // headers and group notes (stale wordings included) stay behind
+    // Custom in file order, paragraphs kept; the framework's group headers and
+    // group notes stay behind
     assert.strictEqual(custom, [
       '# Keep this file out of screenshots.',
       '',
@@ -151,17 +142,6 @@ describe('env-order', () => {
     assert.match(defaults, /^# STRIPE_SECRET_KEY=""$/m, 'a bare placeholder converges to the quoted one');
     // A hand comment over a known key and an empty unknown key hold no value, so both drop
     assert.doesNotMatch(content, /hand note|STALE_EMPTY/);
-  });
-
-  test('env-order: every header the company stub ever generated stays out of Custom on the first converge', () => {
-    for (const header of [
-      [`# Acme Co ${EM_DASH} COMPANY secrets (gitignored; loaded UNDER every managed brand's own .env).`, '# Precedence: shell env > brand .env > this file. Put here only what every brand', `# shares ${EM_DASH} anything brand-specific belongs in that brand's .env, never here.`],
-      ['# Acme Co: COMPANY secrets (gitignored; loaded UNDER every brand of this company).', '# Precedence: shell env > brand .env > this file. Put here only what every brand', "# shares. Anything brand-specific belongs in that brand's .env, never here."],
-      [`# Acme ${EM_DASH} brand secrets (gitignored; loaded before every omega run).`],
-    ]) {
-      const { content } = convergeEnv(`${header.join('\n')}\n\n# ours\nCOMPANY_OWN="c"\n`);
-      assert.strictEqual(sections(content)[1], '# ours\nCOMPANY_OWN="c"\n', header[0]);
-    }
   });
 
   test('env-order: a converged file re-runs byte-identical', () => {

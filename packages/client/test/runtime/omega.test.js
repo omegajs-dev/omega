@@ -5,7 +5,7 @@ const { describe, test, silenceConsole, clientPage, PAGE_CONFIG } = require('../
 const url = 'http://localhost:3000/test';
 
 // A brand's Firebase project, named and not booted.
-const MY_PROJECT = { app: { enabled: false, config: { projectId: 'my-project' } } };
+const MY_PROJECT = { config: { projectId: 'my-project' } };
 
 // What isValidRedirectUrl answers for each address, by address.
 const redirectsOf = (call, ...addresses) => call(({ omega }, asked) => (
@@ -106,23 +106,23 @@ describe('omega', () => {
   });
 
   test('Omega methods > should return the Functions URL of production, of development, and of the environment asked for', async () => {
-    const { call } = await clientPage({ config: { ...PAGE_CONFIG, firebase: MY_PROJECT } });
+    const { call } = await clientPage({ config: { ...PAGE_CONFIG, cloud: MY_PROJECT } });
     assert.strictEqual(await functionsUrl(call), 'https://us-central1-my-project.cloudfunctions.net');
 
     // The resolved map is the only source of a dev port: a real dev
     // build always bakes one, so a test that wants a number states one.
     const dev = { ports: { functions: 5001 } };
-    await boot(call, { ...PAGE_CONFIG, environment: 'development', firebase: MY_PROJECT, dev });
+    await boot(call, { ...PAGE_CONFIG, environment: 'development', cloud: MY_PROJECT, dev });
     assert.strictEqual(await functionsUrl(call), 'http://127.0.0.1:5001/my-project/us-central1');
 
-    await boot(call, { ...PAGE_CONFIG, environment: 'production', firebase: MY_PROJECT, dev });
+    await boot(call, { ...PAGE_CONFIG, environment: 'production', cloud: MY_PROJECT, dev });
     assert.strictEqual(await functionsUrl(call, 'development'), 'http://127.0.0.1:5001/my-project/us-central1');
   });
 
   test('Omega methods > a testing run talks to the local stack only when it was handed a dev port map', async () => {
     const { call } = await clientPage();
     const seen = async (config) => {
-      await boot(call, { ...PAGE_CONFIG, firebase: MY_PROJECT, ...config });
+      await boot(call, { ...PAGE_CONFIG, cloud: MY_PROJECT, ...config });
       return call(({ omega }) => omega._localStack());
     };
     const dev = { ports: { functions: 5001 } };
@@ -158,7 +158,7 @@ describe('omega', () => {
         brand: { ...PAGE_CONFIG.brand, url: 'https://playground.omegajs.dev' },
         // authDomain is an auth-only concern (the brand host, with /__/auth/*
         // self-hosted at build time): the API base never derives from it.
-        firebase: { app: { enabled: false, config: { authDomain: 'example.firebaseapp.com' } } },
+        cloud: { config: { authDomain: 'example.firebaseapp.com' } },
       },
     });
     assert.strictEqual(await apiUrl(call), 'https://api.playground.omegajs.dev');
@@ -169,7 +169,7 @@ describe('omega', () => {
       config: {
         ...PAGE_CONFIG,
         brand: { ...PAGE_CONFIG.brand, url: 'https://ian.github.io/site' },
-        firebase: { app: { enabled: false, config: { projectId: 'omegajs-playground' } } },
+        cloud: { config: { projectId: 'omegajs-playground' } },
       },
     });
     assert.strictEqual(await apiUrl(call), 'https://us-central1-omegajs-playground.cloudfunctions.net/omega_api');
@@ -187,7 +187,7 @@ describe('omega', () => {
       config: {
         ...PAGE_CONFIG,
         brand: { ...PAGE_CONFIG.brand, url: 'https://ian.github.io/site' },
-        firebase: { app: { enabled: false, config: { projectId: 'own-project' } } },
+        cloud: { config: { projectId: 'own-project' } },
         company: { id: 'parentco', name: 'ParentCo', url: company, images: {}, cloud: { config: { projectId: 'parentco-prod' } } },
       },
     });
@@ -223,7 +223,7 @@ describe('omega', () => {
 
   test('Dev ports > should read dev.ports from the baked chrome, which WINS over the runtime channel that only fills what it omits', async () => {
     const { call } = await clientPage({
-      config: { ...PAGE_CONFIG, environment: 'development', firebase: MY_PROJECT, dev: { ports: { functions: 5003, hosting: 5004 } } },
+      config: { ...PAGE_CONFIG, environment: 'development', cloud: MY_PROJECT, dev: { ports: { functions: 5003, hosting: 5004 } } },
     });
     const urls = async () => [await functionsUrl(call), await apiUrl(call)];
     const baked = ['http://127.0.0.1:5003/my-project/us-central1', 'http://127.0.0.1:5004'];
@@ -304,7 +304,7 @@ describe('omega', () => {
   });
 
   test('Dev ports > should throw, naming the build step, when no dev map was baked at all', async () => {
-    const { call } = await clientPage({ config: { ...PAGE_CONFIG, environment: 'development', firebase: MY_PROJECT } });
+    const { call } = await clientPage({ config: { ...PAGE_CONFIG, environment: 'development', cloud: MY_PROJECT } });
 
     // The two URL getters throw too, never answering with a classic number.
     await assert.rejects(apiUrl(call), { message: /dev port for `hosting`/ });

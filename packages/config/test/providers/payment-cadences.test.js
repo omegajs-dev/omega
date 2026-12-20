@@ -26,6 +26,18 @@ describe('payment-cadences', () => {
     for (const cadence of ['fortnightly', 'once', undefined, 'constructor']) {
       assert.throws(() => intervalFor(cadence), { message: `Unknown cadence "${cadence}"` });
       assert.throws(() => daysFor(cadence), { message: `Unknown cadence "${cadence}"` });
+      assert.throws(() => paypalIntervalFor(cadence), { message: `Unknown cadence "${cadence}"` });
+    }
+  });
+
+  test('every unit a cadence renews on steps a date and reads back from its PayPal name', () => {
+    const start = new Date('2026-05-10T12:00:00.000Z');
+
+    for (const cadence of ['daily', 'weekly', 'monthly', 'annually']) {
+      const unit = intervalFor(cadence);
+
+      assert.ok(addInterval(start, unit) > start, `${unit} moves the date forward`);
+      assert.strictEqual(intervalFromPaypal(unit.toUpperCase()), unit);
     }
   });
 
@@ -71,7 +83,7 @@ describe('payment-cadences', () => {
   });
 
   test('an unknown unit throws', () => {
-    for (const unit of ['DAY', 'quarter', undefined]) {
+    for (const unit of ['DAY', 'quarter', undefined, 'constructor', 'toString']) {
       assert.throws(() => addInterval('2026-05-10T12:00:00.000Z', unit), { message: `Unknown billing unit "${unit}"` });
     }
   });
@@ -81,12 +93,10 @@ describe('payment-cadences', () => {
     assert.deepStrictEqual(['DAY', 'WEEK', 'MONTH', 'YEAR'].map((unit) => intervalFromPaypal(unit)), ['day', 'week', 'month', 'year']);
   });
 
-  test('a PayPal unit we do not know throws, and so does an unknown cadence', () => {
-    for (const unit of ['FORTNIGHT', 'month', undefined]) {
+  test('a PayPal unit we do not know throws', () => {
+    for (const unit of ['FORTNIGHT', 'month', undefined, 'constructor', 'toString']) {
       assert.throws(() => intervalFromPaypal(unit), { message: `Unknown billing unit "${unit}"` });
     }
-
-    assert.throws(() => paypalIntervalFor('fortnightly'), { message: 'Unknown cadence "fortnightly"' });
   });
 
   test('each billing unit reads back as the cadence it renews on', () => {
@@ -94,7 +104,7 @@ describe('payment-cadences', () => {
   });
 
   test('a billing unit we do not know throws, case and all', () => {
-    for (const unit of ['fortnight', 'MONTH', 'Month', undefined]) {
+    for (const unit of ['fortnight', 'MONTH', 'Month', undefined, 'constructor', 'toString']) {
       assert.throws(() => cadenceFor(unit), { message: `Unknown billing unit "${unit}"` });
     }
   });

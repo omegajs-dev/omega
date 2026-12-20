@@ -37,7 +37,8 @@ module.exports = async (options = {}) => {
   console.log(chalk.bold(`\nOMEGA migrate: ${brandRoot} ${chalk.dim(execute ? '(converting)' : '(report only: --execute converts)')}`));
 
   const baseFile = resolveConfigPath(brandRoot);
-  const configBlocks = authoredConfigFiles(baseFile, targets).map((authored) => ({ heading: path.relative(brandRoot, authored.file), ...migrateConfigFile(authored, execute) }));
+  const authoredFiles = authoredConfigFiles(baseFile, targets);
+  const configBlocks = authoredFiles.map((authored) => ({ heading: path.relative(brandRoot, authored.file), ...migrateConfigFile(authored, execute) }));
   const envBlocks = envFiles(brandRoot, targets).map((envPath) => ({ heading: path.relative(brandRoot, envPath), ...migrateEnv(envPath, execute) }));
 
   // The config pass runs first, so a leg's merge meets the root's current key
@@ -47,9 +48,9 @@ module.exports = async (options = {}) => {
   const rootBefore = rootFiles.map(read);
   const targetBlocks = walkMigrations(selected, { execute, brandRoot });
   rootFiles.forEach((file, index) => {
-    if (read(file) !== rootBefore[index]) rejudge(configBlocks, path.relative(brandRoot, file), file, execute);
+    if (read(file) !== rootBefore[index]) rejudge(configBlocks, path.relative(brandRoot, file), authoredFiles.find((authored) => authored.file === file) || { file }, execute);
   });
-  const loadBlocks = [loadBlock(brandRoot, targets, { env: options.env })];
+  const loadBlocks = [loadBlock(brandRoot, targets, { env: options.env, record: execute })];
 
   for (const block of configBlocks) printBlock(block, 'no retired keys: this config is current');
   for (const block of envBlocks) printBlock(block, 'no retired env keys');
@@ -73,10 +74,11 @@ module.exports = async (options = {}) => {
  * and a message a second load repeats (the brand file read again) prints once.
  * @param {string} brandRoot
  * @param {Array<object>} targets - discoverTargets entries.
- * @param {object} options - `env`, the environment each load reads.
+ * @param {object} options - `env`, the environment each load reads, and
+ *   `record`, false on a report so no load writes the machine registry line.
  * @returns {{ heading: string, due: string[], changed: string[], errors: string[] }}
  */
-function loadBlock(brandRoot, targets, { env }) {
+function loadBlock(brandRoot, targets, { env, record }) {
   const seen = new Set();
   const errors = [];
   const add = (where, message) => {
@@ -85,13 +87,13 @@ function loadBlock(brandRoot, targets, { env }) {
     errors.push(`${where}: ${message}`);
   };
 
-  const brand = loadBrand(brandRoot, { env });
+  const brand = loadBrand(brandRoot, { env, record });
   if (brand.configError) add('brand', brand.configError);
   for (const message of brand.configErrors) add('brand', message);
 
   for (const entry of targets.filter((target) => TARGETS.includes(target.target))) {
     try {
-      for (const message of loadConfig(entry.path, entry.target, { env }).errors) add(entry.name, message);
+      for (const message of loadConfig(entry.path, entry.target, { env, record }).errors) add(entry.name, message);
     } catch (error) {
       add(entry.name, error.message);
     }
@@ -106,11 +108,11 @@ function loadBlock(brandRoot, targets, { env }) {
  * A file the leg created gets its first block, after the root's others.
  * @param {object[]} blocks - The config-pass blocks, updated in place.
  * @param {string} heading - The file, relative to the brand root.
- * @param {string} file
+ * @param {object} authored - The file's authoredConfigFiles entry, or `{ file }` for one the leg created.
  * @param {boolean} execute
  */
-function rejudge(blocks, heading, file, execute) {
-  const again = migrateConfigFile({ file }, execute);
+function rejudge(blocks, heading, authored, execute) {
+  const again = migrateConfigFile(authored, execute);
   const block = blocks.find((entry) => entry.heading === heading);
   if (block) {
     Object.assign(block, { changed: [...block.changed, ...again.changed], due: again.due, errors: again.errors, undeclared: again.undeclared });

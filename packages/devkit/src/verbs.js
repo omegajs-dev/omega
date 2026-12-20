@@ -1,12 +1,13 @@
 /**
  * verbs: the ONE verb table. Every verb any OMEGA CLI answers to, declared once
  * with where it runs (`scope`), who answers it (`owners`), how a root runs it
- * (`fanout`, `order`, `dryRun`), whether it leaves every file as it was
- * (`readOnly`), which of its aliases the manager leaves to the pass-through
- * rather than claim (`passThrough`) and which of its args are file paths, so a
- * root re-spells them (`paths`). The dispatcher, the brand-root fan-outs,
- * the manager's alias table and the target-script scaffolds (verb-scripts.js)
- * read it; the field contract lives in docs/devkit/index.md. Pure data: the
+ * (`fanout`, `order`, `dryRun`), whether it leaves files as they were
+ * (`readOnly`; `migrate` only without `--execute`), which of its aliases the
+ * manager leaves to the pass-through rather than claim (`passThrough`) and
+ * which of its args are file paths, so a root re-spells them (`paths`). The
+ * dispatcher, the brand-root fan-outs, the manager's alias table and the
+ * target-script scaffolds (verb-scripts.js) read it; the field contract lives
+ * in docs/devkit/index.md. Pure data: the
  * dispatcher that requires it is vendored into every framework dist.
  */
 
@@ -93,7 +94,7 @@ const VERBS = Object.freeze([
     fanout: 'root', order: null, dryRun: false, readOnly: false, passThrough: [], paths: null },
   // root: converts the brand config, then walks every target's migrate entry in-process
   { name: 'migrate', aliases: ['-m', '--migrate', 'migration'], scope: 'root', owners: [MANAGER],
-    fanout: 'root', order: null, dryRun: false, readOnly: false, passThrough: [], paths: null },
+    fanout: 'root', order: null, dryRun: false, readOnly: true, passThrough: [], paths: null },
 
   // ─── @omega.js/web ────────────────────────────────────────────────────────
   // none: materializes ONE named page or file into one web target
@@ -186,15 +187,56 @@ function findVerb(token) {
 }
 
 /**
- * Does the verb a token selects promise to leave every file as it was? The
- * boot steps that may write or print (the freshness heal, the preludes) skip it.
+ * The verb an invocation resolves to, as far as the dispatcher can see it: the
+ * frameworks' own resolution rules minus their per-framework alias tables.
+ * `--help`/`-h` wins outright (cli-router routes it ahead of positionals, so
+ * `omega deploy --help` prints help), then the first positional token, then the
+ * first flag-style alias. A bare `omega` has no verb: every CLI defaults to help.
  *
- * @param {string} [token] - The verb as typed.
- * @returns {boolean}
+ * @param {string[]} argv - Arguments after the bin name.
+ * @returns {string|null} The selecting token, or null for a bare invocation.
  */
-function isReadOnlyVerb(token) {
-  const entry = findVerb(token);
-  return entry !== null && entry.readOnly;
+function verbOf(argv) {
+  if (argv.includes('--help') || argv.includes('-h')) return 'help';
+  return argv.find((arg) => !arg.startsWith('-')) || argv[0] || null;
 }
 
-module.exports = { VERBS, TARGET_TYPE_TWIN, TARGET_ORDER, SCOPES, FANOUTS, tokensOf, findVerb, isReadOnlyVerb };
+/**
+ * Does this invocation promise to leave every file as it was? The verb it
+ * selects (verbOf) has a `readOnly` row and it carries no `--execute`, the
+ * switch that makes a report-by-default verb write. The boot steps that may
+ * write or print (the freshness heal, the preludes) skip it.
+ *
+ * @param {string[]} args - The invocation's arguments, after the bin name.
+ * @returns {boolean}
+ */
+function isReadOnlyVerb(args) {
+  const entry = findVerb(verbOf(args));
+  return entry !== null && entry.readOnly && !args.includes('--execute');
+}
+
+// The environment a verb runs for, by its row's name: the dev loop, a test run, and each
+// verb that makes, checks or ships an artifact. A verb with no line here has no word of its own.
+const VERB_ENVIRONMENTS = Object.freeze({
+  dev: 'development', serve: 'development',
+  test: 'testing',
+  build: 'production', audit: 'production', deploy: 'production', package: 'production',
+  publish: 'production', release: 'production', 'finalize-release': 'production',
+  'validate-certs': 'production', 'sign-windows': 'production',
+});
+
+/**
+ * The environment whose overlays a verb reads, whichever terminal it is typed in.
+ * A lane that already named OMEGA_ENVIRONMENT keeps its word, and a verb with none takes
+ * the ambient answer: both answer undefined here, which is how a `.env` load is told so.
+ *
+ * @param {string|null} token - The verb, by any of its tokens (verbOf's answer).
+ * @param {object} [options]
+ * @param {object} [options.env] - The env the lane's word is read from (default: process.env).
+ * @returns {'development'|'testing'|'production'|undefined}
+ */
+function verbEnvironment(token, { env = process.env } = {}) {
+  return env.OMEGA_ENVIRONMENT ? undefined : VERB_ENVIRONMENTS[findVerb(token)?.name];
+}
+
+module.exports = { VERBS, TARGET_TYPE_TWIN, TARGET_ORDER, SCOPES, FANOUTS, tokensOf, findVerb, verbOf, isReadOnlyVerb, verbEnvironment };

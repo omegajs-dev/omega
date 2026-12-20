@@ -1,5 +1,5 @@
 /**
- * Test: router.js: request URL to pipeline route path
+ * Test: router.js and framework-dirs.js: request URL to pipeline route path
  *
  * Every incoming HTTP request enters the pipeline through this one resolution:
  * /omega/… is the canonical prefix and /omega_api/… the direct Cloud Function
@@ -9,7 +9,8 @@
  * dispatch() serves the MCP endpoint, else the FRAMEWORK's route of that name:
  * a consumer route rides its own function (omega.routes.run()).
  */
-const { resolveRoutePath, dispatch } = require('../../dist/omega/router.js');
+const { dispatch } = require('../../dist/omega/router.js');
+const { resolveRoutePath } = require('../../dist/omega/framework-dirs.js');
 const { bootOmega } = require('../lib/_boot-omega.js');
 const { serveOnce } = require('../lib/_handler-cases.js');
 const assert = require('node:assert/strict');

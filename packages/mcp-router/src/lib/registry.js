@@ -1,8 +1,8 @@
 /**
  * The layered upstream registry, shared by the router and the CLI: the BUNDLED
  * defaults in this package's `servers/`, then the user's OVERLAY at
- * `<omega home>/mcp-router/servers/` (`OMEGA_HOME`, else `~/.omega`). The merge is SHALLOW: an overlay entry's
- * top-level keys win, so `{"enabled": false}` alone turns a default off.
+ * `<omega home>/mcp-router/servers/` (`OMEGA_HOME`, else `~/.omega`). The merge is @omega.js/config's one
+ * rule: objects merge key by key and the overlay wins, so `{"enabled": false}` alone turns a default off.
  *
  * Every WRITE lands in the overlay, never in the bundled dir: for a consumer
  * that one lives inside node_modules, which nothing may edit.
@@ -14,6 +14,7 @@ const path = require('node:path');
 const { log } = require('./log.js');
 const { BUNDLED_SERVERS_DIR, overlayServersDir } = require('./paths.js');
 const { writeJson } = require('@omega.js/devkit/write-json');
+const { deepMerge } = require('@omega.js/config/merge');
 
 /**
  * Resolve the two layer directories for a call.
@@ -73,8 +74,8 @@ function names(options) {
 }
 
 /**
- * The merged RAW config for one upstream — bundled fields with the overlay's
- * top-level keys layered over them.
+ * The merged RAW config for one upstream: the overlay over the bundled fields, by
+ * the one config merge (objects merge key by key, anything else replaces).
  *
  * @param {string} name - Upstream name
  * @param {object} [options] - `{ bundledDir, overlayDir }`
@@ -85,7 +86,7 @@ function mergedConfig(name, options) {
   const bundled = readLayer(bundledDir, name);
   const overlay = readLayer(overlayDir, name);
   if (!bundled && !overlay) return null;
-  return { ...(bundled || {}), ...(overlay || {}) };
+  return deepMerge(bundled, overlay);
 }
 
 /**

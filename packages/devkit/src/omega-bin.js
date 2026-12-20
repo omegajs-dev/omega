@@ -12,7 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const { createRequire } = require('module');
-const { VERBS, TARGET_TYPE_TWIN, TARGET_ORDER, tokensOf, findVerb } = require('./verbs.js');
+const { VERBS, TARGET_TYPE_TWIN, TARGET_ORDER, tokensOf, findVerb, verbOf } = require('./verbs.js');
 const { PICKER_FLAG, takePicker } = require('./target-picker.js');
 const { isMonorepoRoot } = require('./monorepo-root.js');
 const { respell, isInside, mapPathArgs, respellArgs, typedFromEnv, shownPath } = require('./typed-path.js');
@@ -274,21 +274,6 @@ function resolveCli(name, fromDir, hint) {
     process.exit(1);
   }
   return cliPath;
-}
-
-/**
- * The verb an invocation resolves to, as far as the dispatcher can see it: the
- * frameworks' own resolution rules minus their per-framework alias tables.
- * `--help`/`-h` wins outright (cli-router routes it ahead of positionals, so
- * `omega deploy --help` prints help), then the first positional token, then the
- * first flag-style alias. A bare `omega` has no verb — every CLI defaults to help.
- *
- * @param {string[]} argv - Arguments after the bin name.
- * @returns {string|null} The selecting token, or null for a bare invocation.
- */
-function verbOf(argv) {
-  if (argv.includes('--help') || argv.includes('-h')) return 'help';
-  return argv.find((arg) => !arg.startsWith('-')) || argv[0] || null;
 }
 
 /**
@@ -580,4 +565,4 @@ function main(options) {
   return exitWith(run(options));
 }
 
-module.exports = { run, main, exitWith, findTarget, frameworksOf, OMEGA_SCOPE, isBrandRoot, isMonorepoRoot, verbOf, isBoxVerbArgv, testsThroughOwnCli, TARGET_SUBDIRS, CONTEXTLESS_VERBS, BOX_VERBS, MANAGER };
+module.exports = { run, main, exitWith, findTarget, frameworksOf, OMEGA_SCOPE, isBrandRoot, isMonorepoRoot, isBoxVerbArgv, testsThroughOwnCli, TARGET_SUBDIRS, CONTEXTLESS_VERBS, BOX_VERBS, MANAGER };

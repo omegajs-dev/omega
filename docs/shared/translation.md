@@ -16,7 +16,7 @@ translation: {
   languages: ['es', 'fr'],// target codes — EMPTY/ABSENT = translation off
   providers: { claude: {} },// the engine is a KEY (#425): claude | chatgpt. Absent block = claude
   model: null,            // optional override for the chosen engine (claude → 'sonnet' alias, chatgpt → 'gpt-5.4-nano')
-  include: ['**', '!blog/**'], // web only: globs over BRAND page routes, `!` negates; this is the framework default, a brand list replaces it (#858; the framework's own default pages are excluded on their own, #605)
+  include: ['**', '!blog/**'], // web only: true, false or globs over BRAND page routes, `!` negates; this is the framework default, a brand value replaces it (#858; the framework's own default pages are excluded on their own, #605)
 }
 ```
 
@@ -216,33 +216,22 @@ every known language-code folder.
 - Such a page gets no language copy, and a translated page's link to it stays on the source route. The packaged redirect stubs keep their packaged copies.
 
 **Which of the BRAND's own pages are translated is `translation.include`**
-([#858](https://github.com/omegajs-dev/omega/issues/858), Ian 2026-09-13,
-the same-name ruling): a list of route GLOBS read like a `.gitignore`, where
-`!` negates and the LAST pattern that matches a route decides it. A route no
-pattern matches is not translated, so an empty list translates nothing. A
-folder pattern covers the folder itself as well as its contents, so
-`!blog/**` takes `/blog` out along with every post under it. The framework
-default lives in the DEFAULTS layer of the merge chain (the schema's own
-`default:`, resolution-only so no brand file carries a copy of it):
+([#858](https://github.com/omegajs-dev/omega/issues/858), Ian 2026-09-13, the same-name ruling):
+
+- It takes three shapes, the same at every level ([#1405](https://github.com/omegajs-dev/omega/issues/1405)): `true` (every route, the list `['**']`), `false` (none, the list `[]`), or a list of route GLOBS.
+- A list reads like a `.gitignore`: `!` negates and the LAST pattern that matches a route decides it. A route no pattern matches is not translated, so an empty list translates nothing.
+- A folder pattern covers the folder itself as well as its contents, so `!blog/**` takes `/blog` out along with every post under it.
+- The framework default lives in the DEFAULTS layer of the merge chain (the schema's own `default:`, resolution-only so no brand file carries a copy of it):
 
 ```json5
 translation: { include: ['**', '!blog/**'] }   // the default: the whole site except the blog
 ```
 
-A brand list **REPLACES** it outright rather than adding to it (arrays replace
-at every level of the merge chain), so a brand that writes `['docs/**']` gets
-docs and nothing else. It is for the brand's own pages only: the framework's
-derived exclusions above are not in its hands, and a brand that names `signin`
-or `account` is naming something already skipped.
-
-**A page overrides the list for itself**, under the same key name one level
-down: `translation: { include: true }` in its frontmatter translates a page the
-list left out, `false` takes one out that the list would have covered. The
-build stamps that answer on `<html data-omega-translate>` (the seam #355's base
-path already uses), because the pass runs post-build over `dist/` and
-`omega translate` runs with no build in reach. `include` is the only key a page
-may write under a bare `translation:`; anything else is a config section
-restated bare and fails the build.
+- A brand value **REPLACES** it outright rather than adding to it (arrays replace at every level of the merge chain), so a brand that writes `['docs/**']` gets docs and nothing else.
+- It is for the brand's own pages only: the framework's derived exclusions above are not in its hands, and a brand that names `signin` or `account` is naming something already skipped.
+- **A page overrides it for itself**: the same key, the same shape, one level down. `translation: { include: true }` in its frontmatter translates a page the site value left out, `false` takes one out that it covered, and a list is matched against the page's own URL, so a paginated listing writes `['blog', '!blog/page/**']` and only its first page is translated.
+- The build answers the page's value for each built page and stamps the boolean on `<html data-omega-translate>` (the seam #355's base path already uses), because the pass runs post-build over `dist/` and `omega translate` runs with no build in reach.
+- `include` is the only key a page may write under a bare `translation:`; anything else, or an `include` in any other shape, fails the build naming the three shapes.
 
 **`translation.exclude` is RETIRED** with it. There is no dual-read: a config
 still carrying it fails validation naming its replacement, and

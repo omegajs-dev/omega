@@ -10,7 +10,7 @@ const knob = (path, type, description) => ({ path: `platforms.${path}`, type, re
 
 const DESKTOP = [
   knob('mac.arch', 'array|string', 'The mac architectures built (`universal`, `x64`, `arm64`).'),
-  knob('mac.entitlements', 'object|string', 'The mac hardened-runtime entitlements (a map, or a plist path).'),
+  knob('mac.entitlements', 'object', 'The mac hardened-runtime entitlements: a map of entitlement key to value, merged over the defaults; a null removes a default.'),
   knob('mac.mas.enabled', 'boolean', 'Mac App Store distribution: reserved, not implemented yet (the audit warns when true).'),
   knob('mac.mas.provisioningProfile', 'string', 'The Mac App Store provisioning profile path (reserved).'),
   knob('mac.mas.entitlements', 'string', 'The Mac App Store entitlements plist (reserved).'),

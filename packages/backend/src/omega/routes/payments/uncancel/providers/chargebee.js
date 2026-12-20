@@ -8,6 +8,7 @@
  * subscription_changed webhook the existing pipeline processes.
  */
 const { instanceEnv } = require('../../../../libraries/env.js');
+const ChargebeeLib = require('../../../../libraries/payment/providers/chargebee.js');
 
 module.exports = {
   /**
@@ -20,8 +21,6 @@ module.exports = {
    * @param {object} options.ctx - Assistant instance for logging
    */
   async uncancel({ resourceId, uid, ctx }) {
-    const ChargebeeLib = require('../../../../libraries/payment/providers/chargebee.js');
-
     await ChargebeeLib.request(`/subscriptions/${resourceId}/remove_scheduled_cancellation`, {
       env: instanceEnv(ctx.omega),
       method: 'POST',

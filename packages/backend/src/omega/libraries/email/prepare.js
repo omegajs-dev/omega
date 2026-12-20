@@ -8,9 +8,12 @@
  *
  * Used by: transactional/index.js, marketing/index.js, routes/marketing/campaign/utils.js
  */
+const crypto = require('crypto');
 const _ = require('lodash');
 const moment = require('moment');
 const MarkdownIt = require('markdown-it');
+const powertools = require('node-powertools');
+const uuid = require('uuid');
 
 // A send time past this is a millisecond count: as seconds it would be after 2100
 const LAST_SECOND_BEFORE_2100 = 4102444800;
@@ -29,8 +32,8 @@ const {
   senderFrom,
   sanitizeImagesForEmail,
   encode,
-  errorWithCode,
 } = require('./constants.js');
+const { errorWithCode } = require('../../helpers/error-with-code.js');
 const { tagLinks } = require('./utm.js');
 const { envReader } = require('../env.js');
 const { renderEmail } = require('./generators/lib/mjml-template.js');
@@ -195,8 +198,6 @@ function resolveSignoff(signoff) {
  * @returns {string[]}
  */
 function buildCategories(type, brandId, extra) {
-  const powertools = require('node-powertools');
-
   return _.uniq([
     type,
     brandId,
@@ -248,7 +249,6 @@ function normalizeSendAt(sendAt) {
  * @returns {string}
  */
 function buildUnsubscribeUrl({ email, groupId, template, websiteUrl, env }) {
-  const crypto = require('crypto');
   const sig = crypto.createHmac('sha256', envReader({ env }).require('UNSUBSCRIBE_HMAC_KEY'))
     .update(email.toLowerCase())
     .digest('hex');
@@ -280,8 +280,6 @@ function buildTemplateData({
   copy,
   callerData,
 }) {
-  const uuid = require('uuid');
-
   const defaults = {
     email: {
       id: uuid.v4(),

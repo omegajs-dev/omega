@@ -35,63 +35,6 @@ const attachLogFile = require('../utils/attach-log-file.js');
 const RUNNER_HOME = resolveRunnerHome();
 loadRunnerEnv({ home: RUNNER_HOME });
 
-// The legacy `em runner` install has the same design under other names. An
-// upgraded box still has it live and picking up jobs, so `status` names it and
-// `uninstall` takes it down (docs/desktop/runner.md § Upgrading from the
-// electron-manager runner).
-const LEGACY_RUNNER_PREFIX = 'em-runner-';
-
-function legacyRunnerHomes(platform = process.platform, { env = process.env } = {}) {
-  if (platform !== 'win32') return [];
-  // Windows paths whichever OS asks (the tests ask from a Mac).
-  const localAppData = env.LOCALAPPDATA || path.win32.join(os.homedir(), 'AppData', 'Local');
-  const systemDrive  = env.SystemDrive || 'C:';
-  // `C:\actions-runners` is a common name for a runner set up by hand, so it is
-  // ours only with em runner's own registration in it; `em-runner` is ours by name.
-  return [
-    { dir: path.win32.join(localAppData, 'em-runner'), needsProof: false },
-    { dir: path.win32.join(`${systemDrive}${path.win32.sep}`, 'actions-runners'), needsProof: true },
-  ];
-}
-
-// The legacy homes actually on disk, never the current home, wherever
-// OMEGA_RUNNER_HOME points it. `exists` and `isEmHome` are injected by the tests.
-function listLegacyRunnerHomes(options) {
-  const { platform, env, home, exists, isEmHome = isEmRunnerHome } = options || {};
-  const current = String(home || RUNNER_HOME).toLowerCase();
-  const isDir   = exists || ((p) => jetpack.exists(p) === 'dir');
-  return legacyRunnerHomes(platform, { env })
-    .filter(({ dir }) => dir.toLowerCase() !== current)
-    .filter(({ dir }) => isDir(dir))
-    .filter(({ dir, needsProof }) => !needsProof || isEmHome(dir))
-    .map(({ dir }) => dir);
-}
-
-// Does one of the `actions-runner-*` folders in `dir` hold a registration em runner
-// made? GitHub's runner writes `.runner` at registration, its `agentName` the runner's
-// name, and the file can open with a byte order mark.
-function isEmRunnerHome(dir) {
-  return (jetpack.list(dir) || [])
-    .filter((name) => /^actions-runner-.+$/i.test(name))
-    .some((name) => {
-      const raw = jetpack.read(path.join(dir, name, '.runner'));
-      if (!raw) return false;
-      let agentName;
-      try {
-        ({ agentName } = JSON.parse(raw.replace(/^\uFEFF/, '')));
-      } catch (e) {
-        return false;   // not a registration GitHub's runner wrote, so no proof
-      }
-      return String(agentName || '').toLowerCase().startsWith(LEGACY_RUNNER_PREFIX);
-    });
-}
-
-// Every runner home this command owns: the current one and the legacy ones on disk.
-// A service or process is ours only when it runs from one of these.
-function ownRunnerHomes({ home, env }) {
-  return [home, ...listLegacyRunnerHomes({ home, env })];
-}
-
 // Each registration writes its config files at the top of its own directory, so
 // one directory per org is the architecture, not a convenience.
 function orgRunnerDir(org, home) {
@@ -187,8 +130,7 @@ async function install(options) {
   // Startup folder shortcut goes in the user's profile. Net: install runs in
   // the calling terminal at normal user privilege.
 
-  // Idempotent by replacement: always tear down any prior install before starting,
-  // the omega one or the legacy em-runner one an upgraded box still runs.
+  // Idempotent by replacement: always tear down any prior install before starting.
   logger.log('Removing any earlier runner installation first, for a clean install...');
   try {
     await uninstall({ ...options, _home: home });
@@ -238,8 +180,7 @@ async function install(options) {
 
   // 4. No watcher service for new orgs, on purpose: a service runs in Session 0,
   // where its runners cannot see the user's cert store and its Startup shortcuts
-  // land in the wrong profile. `npx omega runner start` adds a new org;
-  // uninstall() still tears down an older install's watcher.
+  // land in the wrong profile. `npx omega runner start` adds a new org.
 
   // 5. Save install metadata.
   saveConfig({
@@ -339,13 +280,13 @@ async function registerOrg(options) {
   const octokit = getOctokit({ env });
 
   // Delete this host's stale runners on the org side: an orphan makes
-  // actions/runner suffix the new runner's name (e.g. `-2872`). The host prefix
-  // keeps user-created runners and other hosts' out of it. BEFORE the
+  // actions/runner suffix the new runner's name (e.g. `-2872`). This box's own
+  // name keeps user-created runners and other hosts' out of it. BEFORE the
   // registration token, which is one-shot and must be fresh for config.cmd.
-  const hostPrefixes  = [`omega-runner-`, LEGACY_RUNNER_PREFIX].map((p) => `${p}${os.hostname().toLowerCase()}-${org.toLowerCase()}`);
+  const runnerName = ghRunnerName(org);
   try {
     const { data: existing } = await octokit.rest.actions.listSelfHostedRunnersForOrg({ org, per_page: 100 });
-    const ours = (existing.runners || []).filter((r) => hostPrefixes.some((p) => (r.name || '').toLowerCase().startsWith(p)));
+    const ours = (existing.runners || []).filter((r) => (r.name || '').toLowerCase().startsWith(runnerName));
     for (const r of ours) {
       try {
         await octokit.rest.actions.deleteSelfHostedRunnerFromOrg({ org, runner_id: r.id });
@@ -389,7 +330,6 @@ async function registerOrg(options) {
   jetpack.copy(templateDir, runnerDir, { overwrite: true });
 
   const configCmd  = path.join(runnerDir, 'config.cmd');
-  const runnerName = ghRunnerName(org);
 
   // Never pass --runasservice: a service-mode runner runs in Session 0 (no
   // desktop, not the user's cert store) and signtool can't see EV certs there.
@@ -768,40 +708,6 @@ async function statusServices(options) {
     for (const { pid, sessionId, execPath } of orphans) logger.warn(`  · PID=${pid} session=${sessionId} ${execPath}`);
   }
   reportUnreadableRunners(runnerProcessRows(RUNNER_EXES, { env }), logger);
-
-  // The legacy install (`em runner`): its home, its Startup
-  // shortcuts, and any listener still running out of it. None of it answers to
-  // the omega names above, so it is named here and torn down by `uninstall`.
-  const legacyHomes     = listLegacyRunnerHomes({ home, env });
-  const legacyShortcuts = listLegacyRunnerStartupShortcuts(startupDir);
-  if (legacyHomes.length > 0 || legacyShortcuts.length > 0) {
-    logger.log('');
-    logger.warn(`Legacy em-runner install detected — 'npx omega runner uninstall' (or 'install', which tears down first) deregisters and removes it:`);
-    for (const legacyHome of legacyHomes) {
-      const orgs = listOrgRunnerDirs(legacyHome).map((d) => d.org);
-      logger.warn(`  · ${legacyHome}${orgs.length > 0 ? ` (orgs: ${orgs.join(', ')})` : ''}`);
-      for (const { pid, sessionId, execPath } of listRunnerListenerProcessesUnder(legacyHome, { env })) {
-        logger.warn(`      PID=${pid} session=${sessionId} ${execPath}: still picking up jobs`);
-      }
-    }
-    for (const name of legacyShortcuts) logger.warn(`  · ${runnerStartupFile(name, startupDir)}`);
-  }
-
-  // Leftover services running from one of this command's homes, so users can clean them up.
-  const legacyServices = listActionsRunnerServices({ env, homes: ownRunnerHomes({ home, env }) });
-  if (legacyServices.length > 0) {
-    logger.log('');
-    logger.warn(`Leftover actions.runner.* services in a runner home (${legacyServices.length}). Run 'npx omega runner uninstall' to remove them.`);
-    for (const name of legacyServices) logger.log(`  · ${name}`);
-  }
-
-  // Surface a leftover watcher service: nothing here installs or uses one, but a
-  // box can still carry it.
-  const watcherState = scState(WATCHER_SERVICE_NAME, { env });
-  if (watcherState !== 'NOT_INSTALLED') {
-    logger.log('');
-    logger.warn(`Leftover watcher service detected: ${WATCHER_SERVICE_NAME} (${watcherState}). It is unused. Run 'npx omega runner uninstall' to remove it.`);
-  }
 }
 
 // ─── uninstall ──────────────────────────────────────────────────────────────────
@@ -809,25 +715,12 @@ async function uninstall(options) {
   options = options || {};
   const { env, home, startupDir } = boxOf(options);
   ensureWindows({ env });
-  // No admin needed, but for the legacy cleanup (watcher service, Logon Tasks):
-  // that is attempted anyway, and a failure there is a warning, never a block.
 
   // Delete each omega-runner-<host>-<org>.cmd file in the user's Startup folder
   // so the runner doesn't auto-spawn at next logon. Scoped by STARTUP_DIR, which
   // a test points at a scratch, so this one runs under a test like any other day.
   for (const runnerName of listRunnerStartupShortcuts(startupDir)) {
     if (removeRunnerStartupShortcut(runnerName, startupDir)) logger.log(`  ✓ Removed Startup shortcut: ${runnerName}.cmd`);
-  }
-
-  // These three sweeps are MACHINE-WIDE, scoped only by the legacy homes' fixed
-  // paths, so unlike the home and the Startup folder they have no scratch twin:
-  // the only safe thing a test run can do is skip them, and say so.
-  if (isTestRun()) {
-    logger.log('Test run: skipping the machine-wide sweeps (services, logon tasks, legacy homes).');
-  } else {
-    await uninstallWatcherService({ env, homes: ownRunnerHomes({ home, env }) });
-    await uninstallLegacyLogonTasks({ env });
-    await uninstallActionsRunnerServices({ env, homes: ownRunnerHomes({ home, env }) });
   }
 
   // Deregister every org-side runner, BEFORE the directories that hold the
@@ -845,85 +738,12 @@ async function uninstall(options) {
   // handles asynchronously after stop).
   await removeRunnerHomeWithRetry(new Set(failed.map((f) => f.dir)), home, { env });
 
-  // The legacy em-runner install, when this box still has one: the same
-  // teardown, org by org, so its GitHub-side registrations come off too.
-  const legacy = await uninstallLegacyRunnerInstalls({ env, home, startupDir });
-  const stillRegistered = [...failed, ...legacy.failed];
-
-  if (stillRegistered.length === 0) {
+  if (failed.length === 0) {
     logger.log('Uninstalled omega-runner.');
     return;
   }
-  logger.warn(`Uninstalled omega-runner, but ${stillRegistered.length} runner(s) are STILL registered on GitHub: ${stillRegistered.map((f) => f.org).join(', ')}`);
-  logger.warn(`  Their directories were kept — re-run 'npx omega runner uninstall' to retry, or delete them under each org's Settings → Actions → Runners.`);
-}
-
-// Tear down the legacy install: its `em-runner-*` Startup shortcuts, then each
-// legacy home. A registration that did not come off keeps its directory, exactly
-// as the omega home's does. Returns { failed: [{ org, dir, configCmd }] }.
-async function uninstallLegacyRunnerInstalls({ env, home, startupDir }) {
-  const failed = [];
-
-  for (const name of listLegacyRunnerStartupShortcuts(startupDir)) {
-    if (removeRunnerStartupShortcut(name, startupDir)) logger.log(`  ✓ Removed legacy Startup shortcut: ${name}.cmd`);
-  }
-
-  // The legacy homes are machine-wide too — `C:\actions-runners` and
-  // `%LOCALAPPDATA%\em-runner`, neither of them a path this call can redirect —
-  // so a test stops here. The `em-runner-*` shortcut sweep above rides
-  // STARTUP_DIR, which a test DOES redirect, so it already ran.
-  if (isTestRun()) return { failed };
-
-  for (const legacyHome of listLegacyRunnerHomes({ home, env })) {
-    logger.log(`Legacy em-runner install at ${legacyHome}: tearing it down…`);
-    const result = await deregisterOrgRunners({ home: legacyHome, env });
-    killRunnerProcessesUnderHome(legacyHome, { env });
-    await removeRunnerHomeWithRetry(new Set(result.failed.map((f) => f.dir)), legacyHome, { env });
-    failed.push(...result.failed);
-  }
-
-  return { failed };
-}
-
-async function uninstallWatcherService({ env, homes }) {
-  // Quick check: does the service exist? Avoid noisy 1060 errors on a clean uninstall.
-  const exists = await scQueryExists(WATCHER_SERVICE_NAME, { env });
-  if (!exists) return;
-
-  const { spawnSync } = require('child_process');
-
-  // CRITICAL: clear the failure-action config FIRST. node-windows configures the
-  // watcher with restart-on-failure, so a plain `sc stop` makes SCM respawn it.
-  // Its own svc.uninstall() is not used: it can leave the service running.
-  spawnSync('sc', ['failure', WATCHER_SERVICE_NAME, 'reset=', '0', 'actions='], { stdio: 'ignore', env });
-  spawnSync('sc', ['stop', WATCHER_SERVICE_NAME], { stdio: 'ignore', env });
-
-  // The watcher's wrapper executable is `emrunnerwatcher.exe` (node-windows
-  // names the daemon after the service). Force-kill it, and the node.exe running
-  // a runner home's watcher.js, in case SCM's stop didn't fully take.
-  spawnSync('taskkill', ['/F', '/IM', 'emrunnerwatcher.exe', '/T'], { stdio: 'ignore', env });
-  for (const { pid } of runnerProcessesUnder(runnerProcessRows(['node.exe'], { env }), homes)) {
-    spawnSync('taskkill', ['/F', '/PID', String(pid), '/T'], { stdio: 'ignore', env });
-  }
-
-  // Now safe to delete the service definition.
-  spawnSync('sc', ['delete', WATCHER_SERVICE_NAME], { stdio: 'ignore', env });
-  logger.log(`  ✓ Removed legacy watcher service: ${WATCHER_SERVICE_NAME}`);
-}
-
-async function uninstallActionsRunnerServices({ env, homes }) {
-  const { spawnSync } = require('child_process');
-  for (const name of listActionsRunnerServices({ env, homes })) {
-    logger.log(`Removing leftover service ${name}…`);
-    spawnSync('sc', ['stop',   name], { stdio: 'inherit', env });
-    spawnSync('sc', ['delete', name], { stdio: 'inherit', env });
-  }
-}
-
-async function scQueryExists(serviceName, { env }) {
-  const { spawnSync } = require('child_process');
-  const r = spawnSync('sc', ['query', serviceName], { encoding: 'utf8', env });
-  return r.status === 0;
+  logger.warn(`Uninstalled omega-runner, but ${failed.length} runner(s) are STILL registered on GitHub: ${failed.map((f) => f.org).join(', ')}`);
+  logger.warn(`  Their directories were kept: re-run 'npx omega runner uninstall' to retry, or delete them under each org's Settings → Actions → Runners.`);
 }
 
 // Remove the runner home, except any directory in `keepDirs` — those still hold
@@ -1004,13 +824,12 @@ function killRunnerProcessesUnderHome(home, { env }) {
 }
 
 // The rows to kill, of `{ pid, name, path, commandLine }` rows: a runner whose program
-// sits in one of `homes` (an unreadable path is another account's, never ours), the
-// cmd.exe around a home's run.cmd, and the old watcher's node.exe inside a home.
+// sits in one of `homes` (an unreadable path is another account's, never ours), and the
+// cmd.exe around a home's run.cmd.
 function runnerProcessesUnder(rows, homes) {
   return rows.filter(({ name, path: exe, commandLine }) => {
     const kind = String(name).toLowerCase();
     if (kind === 'cmd.exe')  return commandLineNames(commandLine, 'run.cmd', homes);
-    if (kind === 'node.exe') return commandLineNames(commandLine, 'watcher.js', homes);
     return isRunnerExe(kind) && !!exe && homes.some((home) => isListenerUnder(exe, home));
   });
 }
@@ -1057,8 +876,6 @@ function identifyHandleHolders(targetPath, { env }) {
 }
 
 // ─── helpers ────────────────────────────────────────────────────────────────────
-
-const WATCHER_SERVICE_NAME = 'omega-runner-watcher';
 
 function ensureWindows({ env }) {
   if (process.platform !== 'win32' && !env.OMEGA_RUNNER_FORCE) {
@@ -1139,25 +956,6 @@ async function discoverAdminOrgs({ env }) {
   return orgs;
 }
 
-// The `actions.runner.*` services, stopped ones included, whose program sits in one
-// of `homes`. Any other machine runner is someone else's.
-function listActionsRunnerServices({ env, homes }) {
-  const rows = cimRows('Win32_Service', "Name LIKE 'actions.runner.%'", 'Name,PathName', { env });
-  return runnerServicesUnder(rows.map((s) => ({ name: s.Name, path: s.PathName })), homes);
-}
-
-// The service names, of `{ name, path }` rows, whose program sits in one of `homes`.
-// A PathName is the program, in quotes when it holds a space, then any arguments.
-function runnerServicesUnder(rows, homes) {
-  return rows
-    .filter(({ path: pathName }) => {
-      const program = (/^\s*"([^"]*)"/.exec(pathName || '') || [])[1] ?? String(pathName || '').trim();
-      return program !== '' && homes.some((home) => isListenerUnder(program, home));
-    })
-    .map(({ name }) => name)
-    .sort();
-}
-
 // One WMI class's rows as objects, through JSON because a command line can hold any
 // separator; `@()` keeps a lone row an array. Off Windows there is nothing to ask.
 function cimRows(className, filter, fields, { env }) {
@@ -1174,18 +972,6 @@ function runnerProcessRows(names, { env }) {
   const filter = names.map((n) => `Name='${n}'`).join(' OR ');
   return cimRows('Win32_Process', filter, 'ProcessId,SessionId,Name,ExecutablePath,CommandLine', { env })
     .map((p) => ({ pid: p.ProcessId, sessionId: p.SessionId, name: p.Name, path: p.ExecutablePath || '', commandLine: p.CommandLine || '' }));
-}
-
-// Parse the current STATE from `sc query <name>`. Returns 'RUNNING' | 'STOPPED' | 'NOT_INSTALLED' | 'UNKNOWN'.
-function scState(name, { env }) {
-  if (process.platform !== 'win32') return 'UNKNOWN';
-  const { spawnSync } = require('child_process');
-  const r = spawnSync('sc', ['query', name], { encoding: 'utf8', env });
-  if (r.status === 1060) return 'NOT_INSTALLED';
-  if (r.status !== 0) return 'UNKNOWN';
-  const out = r.stdout || '';
-  const m = /STATE\s*:\s*\d+\s+(\w+)/.exec(out);
-  return m ? m[1].toUpperCase() : 'UNKNOWN';
 }
 
 // ─── Startup folder runner management ─────────────────────────────────────
@@ -1420,12 +1206,6 @@ function listRunnerStartupShortcuts(startupDir) {
   return listStartupShortcuts('omega-runner-', startupDir);
 }
 
-// The legacy shortcuts: `em-runner-<host>-<org>`, which `status` names
-// and `uninstall` removes — never anything `start` would launch.
-function listLegacyRunnerStartupShortcuts(startupDir) {
-  return listStartupShortcuts(LEGACY_RUNNER_PREFIX, startupDir);
-}
-
 // Spawn the runner's run.cmd as a detached background process. Detached,
 // windowsHide and ignored stdio together mean no console window flashes and the
 // listener survives this command's exit. An elevated parent still spawns into
@@ -1479,36 +1259,6 @@ function slashed(text) {
   return String(text || '').replace(/[\\/]+/g, '/').replace(/\/+$/, '').toLowerCase();
 }
 
-// Idempotent cleanup of any leftover omega-runner-* Logon Tasks. Runners start
-// from Startup folder shortcuts, so such a task is never ours to keep; uninstall
-// prunes them without manual schtasks juggling.
-async function uninstallLegacyLogonTasks({ env }) {
-  if (process.platform !== 'win32') return;
-  const { spawnSync } = require('child_process');
-  const r = spawnSync('schtasks', ['/Query', '/FO', 'CSV', '/NH'], { encoding: 'utf8', env });
-  if (r.status !== 0) return;
-  const tasks = [];
-  for (const rawLine of (r.stdout || '').split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    const m = /^"([^"]+)"/.exec(line);
-    if (!m) continue;
-    const tn = m[1].replace(/^\\/, '');
-    if (/^omega-runner-/i.test(tn)) tasks.push(tn);
-  }
-  if (tasks.length === 0) return;
-  for (const name of tasks) {
-    logger.log(`Removing legacy Logon Task ${name}…`);
-    spawnSync('schtasks', ['/End',    '/TN', name],          { stdio: 'ignore', env });
-    const d = spawnSync('schtasks', ['/Delete', '/TN', name, '/F'], { encoding: 'utf8', env });
-    if (d.status !== 0) {
-      logger.warn(`  schtasks /Delete failed for ${name} (exit ${d.status}): ${(d.stderr || '').trim().slice(0, 200)}`);
-    } else {
-      logger.log(`  ✓ Deleted ${name}`);
-    }
-  }
-}
-
 function readConfig(home) {
   const file = path.join(home || RUNNER_HOME, 'config.json');
   if (!jetpack.exists(file)) return {};
@@ -1533,7 +1283,7 @@ async function monitor(options) {
   // `OMEGA_SIGN_LOG`, else `<OMEGA_RUNNER_HOME>\omega-signing.log`, else the
   // platform default (lib/sign-helpers/sign-events.js). Pass `file` to move it.
   const file = options.file || signEvents.getLogPath({ env });
-  const followOnly = !!options['follow-only'];
+  const followOnly = !!options.followOnly;
 
   logger.log(`Watching: ${file}`);
 
@@ -1708,15 +1458,9 @@ module.exports.orgRunnerReport = orgRunnerReport;
 module.exports.listOrgRunnerDirs = listOrgRunnerDirs;
 module.exports.deregisterOrgRunners = deregisterOrgRunners;
 module.exports.removeRunnerHomeWithRetry = removeRunnerHomeWithRetry;
-module.exports.LEGACY_RUNNER_PREFIX = LEGACY_RUNNER_PREFIX;
-module.exports.listLegacyRunnerHomes = listLegacyRunnerHomes;
 module.exports.selectRunnerOrgs = selectRunnerOrgs;
 module.exports.startPreflight = startPreflight;
 module.exports.listRunnerStartupShortcuts = listRunnerStartupShortcuts;
 module.exports.isListenerUnder = isListenerUnder;            // the dir-containment rule start reads a live listener with
-module.exports.listLegacyRunnerStartupShortcuts = listLegacyRunnerStartupShortcuts;
-module.exports.isEmRunnerHome = isEmRunnerHome;
-module.exports.runnerServicesUnder = runnerServicesUnder;
 module.exports.runnerProcessesUnder = runnerProcessesUnder;
-module.exports.listActionsRunnerServices = listActionsRunnerServices;
 module.exports.reportUnreadableRunners = reportUnreadableRunners;

@@ -57,6 +57,7 @@
   "devDependencies": {
     "@omega.js/account": "*",
     "@omega.js/analytics": "*",
+    "@omega.js/config": "*",
     "@omega.js/devkit": "*",
     "@omega.js/monitoring": "*",
     "esbuild": "^0.28.2",

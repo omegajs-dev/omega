@@ -13,6 +13,7 @@
 // Libraries
 const crypto = require('crypto');
 const { slugify } = require('@omega.js/client/modules/slugify.js');
+const { titleCase } = require('@omega.js/client/modules/text-case.js');
 
 // Consistent cache-busting timestamp for the lifetime of the process
 // (Ruby parity: module-load `(Time.now.to_f * 1000).to_i`)
@@ -63,16 +64,14 @@ function omegaHash(input, max) {
 }
 
 /**
- * Title-case each space-separated word (Ruby String#capitalize parity:
- * first char upcased, rest of the word downcased — "hello WORLD" => "Hello World").
- * @param {string} input
+ * Title-case each space-separated word by client's `titleCase` (Ruby
+ * String#capitalize per word: "hello WORLD" => "Hello World"). A template hands
+ * a filter numbers and absent values, so the input is stringified here.
+ * @param {*} input
  * @returns {string}
  */
 function omegaTitleCase(input) {
-  return String(input)
-    .split(' ')
-    .map((word) => (word ? word.charAt(0).toUpperCase() + word.slice(1).toLowerCase() : word))
-    .join(' ');
+  return titleCase(String(input));
 }
 
 /**

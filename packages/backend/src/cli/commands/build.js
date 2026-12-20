@@ -1,5 +1,6 @@
 const BaseCommand = require('./base-command');
 const chalk = require('chalk').default;
+const { verbEnvironment } = require('@omega.js/devkit/verbs');
 const { stageFunctions } = require('../utils/stage-functions');
 
 /**
@@ -15,7 +16,7 @@ class BuildCommand extends BaseCommand {
     this.attachVerbLog('build');
     await this.runEnsureTarget();
 
-    const { staged } = stageFunctions({ projectDir: self.firebaseProjectPath, env: this.env });
+    const { staged } = stageFunctions({ projectDir: self.firebaseProjectPath, environment: verbEnvironment('build', { env: this.env }), env: this.env });
 
     this.log(chalk.bold('\n  Staged dist/ from the authored tree:'));
     for (const step of staged) {

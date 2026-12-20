@@ -61,17 +61,14 @@ await omega.initialize({
     id: 'my-app',
     name: 'My Application'
   },
-  firebase: {
-    app: {
-      enabled: true,
-      config: {
-        apiKey: 'your-api-key',
-        authDomain: 'your-app.com', // brand host — the site self-hosts /__/auth/*
-        projectId: 'your-project-id',
-        storageBucket: 'your-app.appspot.com',
-        messagingSenderId: '123456789',
-        appId: '1:123456789:web:abcdef'
-      }
+  cloud: {
+    config: {
+      apiKey: 'your-api-key',
+      authDomain: 'your-app.com', // brand host: the site self-hosts /__/auth/*
+      projectId: 'your-project-id',
+      storageBucket: 'your-app.appspot.com',
+      messagingSenderId: '123456789',
+      appId: '1:123456789:web:abcdef'
     }
   }
 });
@@ -146,19 +143,23 @@ await omega.initialize({
     }
   },
 
-  // Firebase configuration
-  firebase: {
-    app: {
-      enabled: true,
-      config: {
-        apiKey: 'your-api-key',
-        authDomain: 'your-app.com', // brand host — the site self-hosts /__/auth/*
-        projectId: 'your-project-id',
-        storageBucket: 'your-app.appspot.com',
-        messagingSenderId: '123456789',
-        appId: '1:123456789:web:abcdef'
-      }
+  // The Firebase web config, and the push notifications' VAPID public key
+  cloud: {
+    config: {
+      apiKey: 'your-api-key',
+      authDomain: 'your-app.com', // brand host: the site self-hosts /__/auth/*
+      projectId: 'your-project-id',
+      storageBucket: 'your-app.appspot.com',
+      messagingSenderId: '123456789',
+      appId: '1:123456789:web:abcdef'
     },
+    messaging: {
+      vapidKey: 'your-vapid-key'       // Optional
+    }
+  },
+
+  // Firebase App Check
+  firebase: {
     appCheck: {
       enabled: false,
       config: {
@@ -178,14 +179,14 @@ await omega.initialize({
     }
   },
 
-  // Sentry error tracking
-  sentry: {
-    enabled: true,
-    config: {
-      dsn: 'https://your-sentry-dsn',
-      release: '1.0.0',
-      replaysSessionSampleRate: 0.01,  // 1% of sessions
-      replaysOnErrorSampleRate: 0.01   // 1% of error sessions
+  // Sentry error tracking: a DSN here turns reporting on
+  monitoring: {
+    providers: {
+      sentry: {
+        dsn: 'https://your-sentry-dsn',
+        replaysSessionSampleRate: 0.01,  // 1% of sessions
+        replaysOnErrorSampleRate: 0.01   // 1% of error sessions
+      }
     }
   },
 
@@ -193,8 +194,7 @@ await omega.initialize({
   pushNotifications: {
     enabled: true,
     config: {
-      autoRequest: 60000,              // Auto-request after 60s of first click
-      vapidKey: 'your-vapid-key'       // Optional VAPID key
+      autoRequest: 60000               // Auto-request after 60s of first click
     }
   },
 
@@ -227,8 +227,7 @@ await omega.initialize({
   maps that canonical shape onto the reference above itself: the `client` section IS this
   top level (so a brand's `client.consent` reads as `config.consent`), `cloud.config` is
   the Firebase home it boots from, and `monitoring.providers.sentry` is the one
-  error-reporting switch (a DSN there outranks a legacy `sentry` blob). Nothing composes a
-  bridge for it any more.
+  error-reporting switch: a DSN there turns reporting on, and nothing else does.
 - **Timeout values** can be specified as strings with math expressions: `'1000 * 60 * 60'` (evaluated safely)
 - **Deep merge**: Your config is deep-merged with defaults, so you only need to specify what you want to change
 - **Firebase required**: Most features require Firebase to be configured and enabled
@@ -590,9 +589,7 @@ const isSubscribed = await notifications.isSubscribed();
 
 // Subscribe
 try {
-  const result = await notifications.subscribe({
-    vapidKey: 'your-vapid-key' // Optional
-  });
+  const result = await notifications.subscribe();
   console.log('Token:', result.token);
 } catch (error) {
   if (error.message.includes('permission')) {

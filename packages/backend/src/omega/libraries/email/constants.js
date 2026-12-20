@@ -5,6 +5,7 @@
  * Used by: transactional/index.js, marketing/index.js, providers/*
  */
 const { emailProvider } = require('@omega.js/config/email-providers');
+const { errorWithCode } = require('../../helpers/error-with-code.js');
 
 // Unsubscribe-group (ASM) KEYS: the SSOT for which groups exist. The ids are per
 // SendGrid ACCOUNT, so never hardcode one: the manager's campaigns service writes
@@ -161,17 +162,54 @@ function nextMonthDay(dayOfMonth, hour, minute = 0) {
   return next.unix();
 }
 
+// Every pattern getNextOccurrence() repeats by
+const RECURRENCE_PATTERNS = ['daily', 'weekly', 'monthly', 'monthly-weekday', 'quarterly', 'yearly'];
+
+/**
+ * Refuse a recurrence that getNextOccurrence() cannot schedule.
+ * @param {object} recurrence - { pattern, hour, day, nth?, minute? }
+ * @throws {Error} A coded 400 naming the field and its value
+ */
+function checkRecurrence(recurrence) {
+  if (!RECURRENCE_PATTERNS.includes(recurrence.pattern)) {
+    throw recurrenceFault('pattern', `one of [${RECURRENCE_PATTERNS.join(', ')}]`, recurrence);
+  }
+
+  if (recurrence.pattern === 'monthly-weekday') {
+    checkWeekdayTime(recurrence);
+  }
+}
+
+// The two fields a monthly-weekday recurrence cannot be scheduled without
+function checkWeekdayTime(recurrence) {
+  if (!isWholeUpTo(6, recurrence.day)) {
+    throw recurrenceFault('day', 'a whole number from 0 to 6 (0 is Sunday)', recurrence);
+  }
+
+  if (!isWholeUpTo(23, recurrence.hour)) {
+    throw recurrenceFault('hour', 'a whole number from 0 to 23', recurrence);
+  }
+}
+
+function isWholeUpTo(max, value) {
+  return Number.isInteger(value) && value >= 0 && value <= max;
+}
+
+function recurrenceFault(field, expected, recurrence) {
+  return errorWithCode(`Campaign field "recurrence.${field}" must be ${expected}, got ${JSON.stringify(recurrence[field])}`, 400);
+}
+
 /**
  * Calculate the next occurrence unix timestamp from the current sendAt.
  *
  * Supports:
  *   - daily, weekly, monthly, quarterly, yearly — simple interval addition
- *   - monthly-weekday — Nth weekday of the month (e.g., 2nd Wednesday)
- *     Requires recurrence: { pattern: 'monthly-weekday', nth, day, hour, minute? }
+ *   - monthly-weekday: the Nth weekday of the month, its day and hour required
  *
  * @param {number} currentSendAt - Current fire time (unix)
  * @param {object} recurrence - { pattern, hour, day, nth?, minute? }
  * @returns {number} Next fire time (unix)
+ * @throws {Error} A coded 400 for a monthly-weekday day or hour that is none
  */
 function getNextOccurrence(currentSendAt, recurrence) {
   const current = moment.unix(currentSendAt).utc();
@@ -188,6 +226,8 @@ function getNextOccurrence(currentSendAt, recurrence) {
       return current.add(1, 'month').unix();
 
     case 'monthly-weekday': {
+      checkWeekdayTime(recurrence);
+
       const target = current.clone().add(1, 'month').startOf('month');
 
       while (target.day() !== recurrence.day) {
@@ -333,15 +373,6 @@ function safeUrl(value) {
   }
 
   return escapeHtml(raw);
-}
-
-/**
- * Create an Error with a code property for distinguishing build (400) vs send (500) failures.
- */
-function errorWithCode(message, code) {
-  const err = new Error(message);
-  err.code = code;
-  return err;
 }
 
 // The SSOT of every marketing custom field (adding one: docs/backend/marketing-fields.md).
@@ -542,12 +573,12 @@ module.exports = {
   encode,
   escapeHtml,
   safeUrl,
-  errorWithCode,
   fieldsForProvider,
   resolveFieldValues,
   nextWeekday,
   nextNthWeekday,
   nextMonthDay,
+  checkRecurrence,
   getNextOccurrence,
   getNextFutureOccurrence,
 };

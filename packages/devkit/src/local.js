@@ -1673,13 +1673,13 @@ let freshnessBootRan = false;
  * `@omega.js/*` runtime closure, deps first. A rebuild anywhere in it, whoever built it, leaves this
  * process on the stale dist, so the same invocation is started again, once (OMEGA_FRESH_REEXEC guards
  * the loop), and this process ends with its code: the promise it answers then never settles. A dist
- * nobody built ('stale-linked', a failed heal) prints why and exits 1 before the verb runs. A verb
- * the table marks `readOnly` skips the check: it leaves every file as it was.
+ * nobody built ('stale-linked', a failed heal) prints why and exits 1 before the verb runs. A
+ * read-only invocation (`isReadOnlyVerb`) skips the check: it leaves every file as it was.
  * @param {object} options - Same as ensureFreshLocalDist (packageName = the host).
  * @returns {Promise<{status: string, by?: string, packageName: string, dir?: string}>} The host's result.
  */
 async function freshnessBoot({ env = process.env, ...options }) {
-  if (isReadOnlyVerb(process.argv[2])) {
+  if (isReadOnlyVerb(process.argv.slice(2))) {
     return { status: 'read-only', packageName: options.packageName };
   }
   if (freshnessBootRan) {

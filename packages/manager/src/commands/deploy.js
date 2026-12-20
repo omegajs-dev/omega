@@ -20,6 +20,7 @@ const { runManage } = require('../manage.js');
 const { resolveBrandRoot, discoverTargets, loadBrand } = require('../lib/brand.js');
 const { resolveTargetRun, resolveTargetScaffold } = require('../lib/framework-bin.js');
 const { runCommand } = require('../lib/run-command.js');
+const { targetEnv } = require('../lib/target-env.js');
 const { PICKER_FLAG, assertPickerFlags, selectTargets, buildForwardedFlags } = require('../lib/target-selection.js');
 
 /**
@@ -86,8 +87,8 @@ module.exports = async (options = {}) => {
   }
 
   const forwarded = buildForwardedFlags(options);
-  const continueOnError = !!(options['continue-on-error'] || options.continueOnError);
-  const dryRun = !!(options['dry-run'] || options.dryRun);
+  const continueOnError = !!options.continueOnError;
+  const dryRun = !!options.dryRun;
 
   console.log(chalk.bold(`\nOMEGA brand deploy: ${path.basename(brandRoot)} ${chalk.dim(`(${selected.map((entry) => entry.name).join(' → ')})`)}`));
 
@@ -95,6 +96,9 @@ module.exports = async (options = {}) => {
   // A publish must not ship stale brand inputs. The lane is asked for BY NAME,
   // so its service list is always config.js's BOOT_SERVICES, never a copy.
   console.log(chalk.cyan(`\n─── delivery lane ${chalk.dim('(brand inputs → targets)')} ───`));
+  // The shell as it was before the lane loads the brand's .env into `env`: what
+  // targetEnv starts every target's deploy from.
+  const shell = { ...env };
   const delivery = await runManage(brandRoot, { lane: 'boot', dryRun, env });
   if (delivery.hasErrors) {
     console.error(chalk.red('\n✗ The delivery lane reported errors, so nothing deployed (fix them above, then deploy again).'));
@@ -196,7 +200,7 @@ module.exports = async (options = {}) => {
     }
 
     console.log(chalk.cyan(`${`\n─── ${label} ${chalk.dim(`(${run.framework || 'custom'})`)}: ${run.label}`.trimEnd()} ───`));
-    const result = await runCommand(run.command, run.args, entry.path, undefined, { stop, env, ...(prefixed ? { prefix: entry.name } : {}) });
+    const result = await runCommand(run.command, run.args, entry.path, undefined, { stop, env: targetEnv(entry, 'deploy', { shell }), ...(prefixed ? { prefix: entry.name } : {}) });
 
     return { name: entry.name, ok: result.success, detail: result.error };
   };

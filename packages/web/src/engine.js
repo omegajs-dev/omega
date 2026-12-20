@@ -1,8 +1,8 @@
 /**
  * The Eleventy engine core of @omega.js/web: layered themes (virtual templates
  * / symlink farm), template-kit registration on Eleventy's own LiquidJS
- * instance, frontmatter Liquid rendering, the `resolved` data alias
- * (page.resolved equivalent — native data cascade), Jekyll conventions (dated
+ * instance, frontmatter Liquid rendering, the `resolved` data alias (build facts,
+ * then layout defaults, then the page's own data), Jekyll conventions (dated
  * post filenames, permalink normalization), blog collections + taxonomy, and
  * default pages as virtual templates suppressed by same-URL consumer files.
  */
@@ -20,14 +20,14 @@ const reads = require('@omega.js/devkit/reads');
 const { KEYLESS_STAMP } = require('@omega.js/devkit/license');
 const buildJsonKit = require('@omega.js/devkit/build-json');
 const { createFrontmatterResolver } = require('./frontmatter-liquid.js');
-const { collectLayered, resolveThemeLayers } = require('./layers.js');
+const { collectLayered, activeThemeOf, frameworkDirs, layerDirs } = require('./layers.js');
 const { applyMarkdownImages } = require('./markdown-images.js');
 const { permalinkOf } = require('./consumer-scan.js');
 const { pageUrlFromPath } = require('./page-url.js');
 const { createDecisions } = require('./decisions.js');
 const { registerVirtualLayouts, composeSymlinkFarm } = require('./layouts.js');
-const { registerSectionTags, buildSectionLibrary } = require('./sections.js');
-const { watchHeroAnimations, HERO_DIR } = require('./hero-animations.js');
+const { registerSectionTags, buildSectionLibrary, SECTION_DIRS } = require('./sections.js');
+const { watchHeroAnimations } = require('./hero-animations.js');
 const { registerCollections, BUILT_IN_COLLECTIONS } = require('./collections.js');
 const { applyCollectionLimits } = require('./limit-collections.js');
 const { readCollections, collectionPages, applyDocumentData } = require('./dynamic-pages.js');
@@ -42,7 +42,6 @@ const { resolveFontAwesomeRoots, createIconLoader } = require('@omega.js/devkit/
 const { inlineIcons } = require('./inline-icons.js');
 const { getEnvironment, setEnvironment } = require('@omega.js/config/environment');
 const { registerHeadGlobals } = require('./head-globals.js');
-const { PATHS } = require('./paths.js');
 const {
   CONFIG_SECTIONS, DEAD_SITE_SECTIONS, SITE_FACT_KEYS, RANDOM_ID_ASSIGN_IDIOM,
   templateReads, randomIdReads, assignsRandomId,
@@ -50,10 +49,8 @@ const {
 
 const logger = new Logger('engine');
 
-// Data-cascade keys that are engine machinery, not page/layout data — everything
-// else IS the resolved page data (the cascade already deep-merged layout
-// defaults under page frontmatter, which is exactly what inject-properties.rb
-// computed as page.resolved).
+// Data-cascade keys that are engine machinery, not page/layout data: every other
+// key lands in `resolved`, layout defaults already merged under the page's own.
 const RESOLVED_OMIT = new Set([
   'collections', 'content', 'page', 'eleventy', 'pkg', 'eleventyComputed',
   'resolved', 'permalink', 'layout', 'tags', 'pagination', 'site', 'assetManifest',
@@ -75,12 +72,10 @@ const PAGE_FRONTMATTER_ALLOW = new Set([
   'schema', 'redirect', 'catalog', 'translation', 'templateEngineOverride', 'eleventyExcludeFromCollections',
 ]);
 
-// The ONE key a page may write under the bare `translation:` above.
-const PAGE_TRANSLATION_KEYS = new Set(['include']);
-
-// Deep merge shared with the section tag's defaults ← data ← args chain —
-// one semantics for both override lanes (see src/merge.js).
-const { deepMerge } = require('./merge.js');
+// The one merge rule of every level (docs/shared/config.md § merge rules), the same one
+// the section tag's defaults ← data ← args chain merges through.
+const { isPlainObject, mergeValue } = require('@omega.js/config/merge');
+const { routeIncluded, pageTranslationError } = require('./translate/route-include.js');
 
 // Dev surfaces never ship: a production build emits no page under /test, the
 // framework's or a consumer's. The boundary is a path SEGMENT, not a bare prefix:
@@ -119,7 +114,7 @@ function deadConfigValueRead(node, trail = []) {
  *   the domain root), `sampleAnchor` (YYYY-MM-DD, default: OMEGA_SAMPLE_ANCHOR, then today). `dev` (an object or a
  *   function, `omega dev` only) is the live dev map: its presence makes this a dev run rather than a build. `env` is the
  *   environment object all of it reads (default: process.env), and `environment` the name written to it first.
- * @returns {object} internals exposed for tests ({ site, layers, frontmatter })
+ * @returns {object} internals exposed for tests ({ site, layoutMap, frontmatter })
  */
 function configureOmega(eleventyConfig, options) {
   // The capture scope: every config-time read below goes through @omega.js/devkit/reads,
@@ -141,7 +136,7 @@ function configureOmega(eleventyConfig, options) {
  * scope (configureOmega above owns that lifecycle).
  * @param {object} eleventyConfig
  * @param {object} options - configureOmega's options
- * @returns {object} internals exposed for tests ({ site, layers, frontmatter })
+ * @returns {object} internals exposed for tests ({ site, layoutMap, frontmatter })
  */
 function buildConfig(eleventyConfig, options) {
   // The environment: read ONCE, from the one module every OMEGA target answers
@@ -149,9 +144,7 @@ function buildConfig(eleventyConfig, options) {
   // production) sets the one input with it, on the `env` it handed over; inside a
   // build, buildSite already did, and this reads the same answer.
   const environment = options.environment ? setEnvironment(options.environment, { env: options.env }) : getEnvironment({ env: options.env });
-  const themesDir = options.themesDir || PATHS.themes;
-  const coreDir = options.coreDir || PATHS.core;
-  const defaultsDir = options.defaultsDir || PATHS.defaults;
+  const { coreDir, defaultsDir } = frameworkDirs(options);
   // The packaged defaults tree is a config-time input WHOLE: probing the root records
   // it as ONE dependency, so a defaults reader added later is watched whether or not
   // it reads through a dir this build touched.
@@ -186,7 +179,7 @@ function buildConfig(eleventyConfig, options) {
     );
   }
 
-  const activeTheme = options.activeTheme || (config.theme && config.theme.id) || 'classy';
+  const activeTheme = activeThemeOf(options);
   const layoutMode = options.layoutMode || 'virtual';
 
   // Reflect the active theme into the config templates render against
@@ -219,17 +212,15 @@ function buildConfig(eleventyConfig, options) {
   // any lane that runs no check) is the keyless stamp.
   site.license = options.license || KEYLESS_STAMP;
 
-  // ---- Theme layer chain: active theme → base → core
-  // (consumer-local themes/<id> beats the packaged theme)
-  const themeLayers = resolveThemeLayers({ activeTheme, consumerDir: options.consumerDir, themesDir });
-  const layers = [...themeLayers, coreDir];
+  // ---- The section bases: consumer → active theme → base (layers.js's `sections` lane;
+  // a consumer-local themes/<id> beats the packaged theme)
+  const sectionBases = layerDirs('sections', options);
 
   // ---- LiquidJS: Jekyll include syntax + layered include roots, consumer _includes
   // first. timezoneOffset 0: filename dates are UTC midnights. EXISTING dirs only:
   // LiquidJS probes every root per include lookup, and a nonexistent root costs
   // about a second over the corpus.
-  const includeRoots = [path.join(options.consumerDir, '_includes'), ...layers.map((layer) => path.join(layer, '_includes'))]
-    .filter((dir) => reads.dirExists(dir));
+  const includeRoots = layerDirs('includes', options).filter((dir) => reads.dirExists(dir));
   eleventyConfig.setLiquidOptions({
     jekyllInclude: true,
     root: includeRoots,
@@ -306,21 +297,21 @@ function buildConfig(eleventyConfig, options) {
   // Registered unconditionally (deterministic data model, ~20 json5 reads);
   // only the PAGES consuming it are development-gated below.
   eleventyConfig.addGlobalData('sectionLibrary', buildSectionLibrary({
-    baseDirs: [options.consumerDir, ...themeLayers],
+    baseDirs: sectionBases,
     consumerDir: options.consumerDir,
   }));
 
   // The hero animation folders: probed through the captured-read helper so a
   // `_hero/` dir appearing mid-session resets the config. The tag registered below
   // reads them at render time, which is why the probe has to be its own line here.
-  watchHeroAnimations([options.consumerDir, ...themeLayers]);
+  watchHeroAnimations(sectionBases);
 
   eleventyConfig.amendLibrary('liquid', (engine) => {
     // The section/component library tags resolve consumer-local → active theme → base
     // (docs/web/omega-sections-spec.md). `{% hero_animation %}` comes with them: section
     // markup is context-free by contract, so a TAG is how that folder's markup reaches
     // the section at all.
-    registerSectionTags(engine, { baseDirs: [options.consumerDir, ...themeLayers] });
+    registerSectionTags(engine, { baseDirs: sectionBases });
     registerLiquid(engine, {
       // template-kit's `site` slot is the CONFIG it reads (url, baseurl,
       // icons.style, translation) — `omega_relative_url`/`omega_absolute_url` and every
@@ -344,11 +335,7 @@ function buildConfig(eleventyConfig, options) {
   // _layouts → active theme → base → core. The farm must live OUTSIDE the input dir:
   // inside it, Eleventy processes the symlinked layouts as content templates (and
   // `../`-relative inputs defeat ignore globs).
-  const layoutMap = collectLayered([
-    path.join(options.consumerDir, '_layouts'),
-    ...themeLayers.map((layer) => path.join(layer, '_layouts')),
-    path.join(coreDir, '_layouts'),
-  ]);
+  const layoutMap = collectLayered(layerDirs('layouts', options));
   // Consumer _layouts live INSIDE the input dir: without an ignore, Eleventy processes
   // them as content templates (each writing to /index.html). It matches ignores against
   // CWD-RELATIVE paths, so the glob is built the same way; the bare `**/` form covers
@@ -358,7 +345,7 @@ function buildConfig(eleventyConfig, options) {
   // Consumer-local section/component/hero-animation folders are template
   // machinery too: without the ignore, Eleventy would emit every section.html
   // (and every `_hero/<name>/index.html`) as content.
-  for (const machineryDir of ['_sections', '_components', HERO_DIR]) {
+  for (const machineryDir of SECTION_DIRS) {
     eleventyConfig.ignores.add(`**/${machineryDir}/**`);
     eleventyConfig.ignores.add(path.join(path.relative(process.cwd(), options.consumerDir), machineryDir, '**'));
   }
@@ -370,7 +357,7 @@ function buildConfig(eleventyConfig, options) {
   // The cwd-relative twin, kept to the machinery families rather than the whole
   // namespace: unanchored, `**/themes/**` would also swallow a brand's own page
   // at `pages/themes/…`, and no page is ever called `_includes`.
-  for (const machineryDir of ['_includes', '_layouts', '_sections', '_components', HERO_DIR]) {
+  for (const machineryDir of ['_includes', '_layouts', ...SECTION_DIRS]) {
     eleventyConfig.ignores.add(`**/themes/*/${machineryDir}/**`);
   }
   if (layoutMode === 'farm') {
@@ -450,7 +437,7 @@ function buildConfig(eleventyConfig, options) {
     try {
       const match = (readOwnSource(inputPath) || '').match(FRONTMATTER_RE);
       const parsed = match ? yaml.load(match[1]) : null;
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      if (isPlainObject(parsed)) {
         own = {};
         for (const key of Object.keys(parsed)) {
           if (!RESOLVED_OMIT.has(key)) own[key] = parsed[key];
@@ -463,7 +450,7 @@ function buildConfig(eleventyConfig, options) {
 
   // The template's own SIDECAR data file (docs/web/frontmatter.md), re-read because
   // Eleventy's cascade CONCATS a sidecar array onto the layout default; `resolved`
-  // re-applies it with OUR deepMerge, where arrays replace. The order is Eleventy's own
+  // re-applies it with the one merge rule, where arrays replace. The order is Eleventy's own
   // merge order. `.mjs` is async-only, so it keeps pure cascade behavior.
   const SIDECAR_EXTENSIONS = ['.js', '.cjs', '.json'];
   const pageSidecarData = new Map();
@@ -487,10 +474,10 @@ function buildConfig(eleventyConfig, options) {
     for (const extension of SIDECAR_EXTENSIONS) {
       try {
         const parsed = readSidecarFile(sidecarPath(inputPath, extension));
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        if (isPlainObject(parsed)) {
           sidecar = sidecar || {};
           for (const key of Object.keys(parsed)) {
-            if (!RESOLVED_OMIT.has(key)) sidecar[key] = deepMerge(sidecar[key], parsed[key]);
+            if (!RESOLVED_OMIT.has(key)) sidecar[key] = mergeValue(sidecar[key], parsed[key]);
           }
         }
       } catch { /* no sidecar at this extension, or a malformed one — cascade behavior stands */ }
@@ -573,7 +560,7 @@ function buildConfig(eleventyConfig, options) {
       // `resolved` deep-merges the page block OVER the seeded config, so a null (the
       // empty key), an array or a scalar REPLACES it and every config read on the page
       // renders empty, silently.
-      if (!ownConfig || typeof ownConfig !== 'object' || Array.isArray(ownConfig)) {
+      if (!isPlainObject(ownConfig)) {
         const shape = ownConfig === null || ownConfig === undefined
           ? 'an EMPTY key (null)'
           : (Array.isArray(ownConfig) ? 'an array' : `a ${typeof ownConfig}`);
@@ -620,35 +607,9 @@ function buildConfig(eleventyConfig, options) {
         );
       }
 
-      // `translation` is a config SECTION name opened to bare page frontmatter for
-      // exactly ONE key, the page's own `include` switch. Anything else under it is
-      // the bare restate the check above refuses for every other section.
-      const pageTranslation = own && own.translation;
-      const isTranslationBlock = pageTranslation && typeof pageTranslation === 'object' && !Array.isArray(pageTranslation);
-
-      // A SCALAR `translation:` (`translation: false`) is the same mistake one
-      // shape up: it looks like the page's own answer and reaches nothing, so
-      // it is refused by name rather than stamping silently.
-      if (pageTranslation !== undefined && !isTranslationBlock) {
-        throw new Error(
-          `[@omega.js/web:engine] ${inputPath}: bare \`translation:\` in page frontmatter is `
-          + `${JSON.stringify(pageTranslation)}, and the page-level shape is \`translation: { include: true|false }\` `
-          + "(this page's own answer to the site's `translation.include` list); the rest of the section is "
-          + 'omega.json5 config, overridden under a `config:` parent (docs/web/frontmatter.md).',
-        );
-      }
-
-      const strayTranslation = isTranslationBlock
-        ? Object.keys(pageTranslation).filter((key) => !PAGE_TRANSLATION_KEYS.has(key))
-        : [];
-      if (strayTranslation.length) {
-        throw new Error(
-          `[@omega.js/web:engine] ${inputPath}: bare \`translation:\` in page frontmatter carries `
-          + `${strayTranslation.map((key) => `\`${key}\``).join(', ')}. The only page-level translation key is `
-          + '`include` (true/false, this page\'s own answer to the site\'s `translation.include` list); the rest of '
-          + 'the section is omega.json5 config, overridden under a `config:` parent (docs/web/frontmatter.md).',
-        );
-      }
+      // `translation` is the one config section a page may write bare, for its own `include`.
+      const translationError = pageTranslationError(own ? own.translation : undefined);
+      if (translationError) throw new Error(`[@omega.js/web:engine] ${inputPath}: ${translationError}`);
 
       const contentKeys = ownKeys.filter((key) => !isConfigSection(key));
       if (contentKeys.length) {
@@ -688,7 +649,7 @@ function buildConfig(eleventyConfig, options) {
     // title has to read the same here as in its own head.
     return frontmatter.render(value, {
       resolved,
-      page: { ...resolved, resolved, url: item.url, slug: item.data.page.fileSlug, fileSlug: item.data.page.fileSlug },
+      page: { ...resolved, url: item.url, slug: item.data.page.fileSlug, fileSlug: item.data.page.fileSlug },
       ...aliasScope(item.data),
     }, { globals: item.data, file: item.data.page.inputPath });
   });
@@ -703,7 +664,7 @@ function buildConfig(eleventyConfig, options) {
     }
   });
 
-  // ---- Jekyll conventions + page.resolved equivalent. Every template's permalink resolves
+  // ---- The computed data: Jekyll conventions and `resolved`. Every template's permalink resolves
   // through THIS, the global computed below and every gated virtual template (renderGate),
   // so the production /test omission covers a consumer's own /test page too.
   const resolvePermalink = (data) => {
@@ -757,7 +718,7 @@ function buildConfig(eleventyConfig, options) {
       if (config.meta && config.meta.index === false) out.meta = { index: false };
 
       for (const key of Object.keys(data)) {
-        if (!RESOLVED_OMIT.has(key)) out[key] = deepMerge(out[key], data[key]);
+        if (!RESOLVED_OMIT.has(key)) out[key] = mergeValue(out[key], data[key]);
       }
 
       // Parity repair, sidecar lane: the page's own data file is the sanctioned page-level
@@ -767,20 +728,20 @@ function buildConfig(eleventyConfig, options) {
       const sidecar = readSidecarData(data.page.inputPath);
       if (sidecar) {
         for (const key of Object.keys(sidecar)) {
-          out[key] = deepMerge(out[key], sidecar[key]);
+          out[key] = mergeValue(out[key], sidecar[key]);
         }
       }
 
       // Parity repair, collections lane: Eleventy's cascade merge concats arrays and lets a
       // layout-default object beat a doc scalar, so the template's OWN frontmatter is
-      // re-applied with OUR semantics (arrays REPLACE). A page filters to the allow set,
+      // re-applied with the one merge rule (arrays REPLACE). A page filters to the allow set,
       // or the content keys the guard stripped would re-enter here.
       const own = readOwnFrontmatter(data.page.inputPath);
       if (own) {
         const isPage = /\/pages\//.test(data.page.inputPath);
         for (const key of Object.keys(own)) {
           if (isPage && !PAGE_FRONTMATTER_ALLOW.has(key)) continue;
-          out[key] = deepMerge(out[key], own[key]);
+          out[key] = mergeValue(out[key], own[key]);
         }
       }
 
@@ -800,13 +761,19 @@ function buildConfig(eleventyConfig, options) {
         out.meta = { ...out.meta, index: false };
       }
 
+      // A page's `translation.include` takes the config key's shapes and is answered here
+      // for the page's own URL, so the root layout stamps a boolean on every built page.
+      if (isPlainObject(out.translation) && out.translation.include != null) {
+        out.translation = { ...out.translation, include: routeIncluded(url, out.translation.include) };
+      }
+
       // The render-time pass every deferred ref waits for: Liquid a LAYOUT contributed, the
       // pagination alias, and the RAW values the sidecar re-apply put back. `resolved` is
-      // in scope because layout defaults template on the merged data; `page.resolved` is
-      // the legacy spelling. Copy-on-write: shared cascade sub-objects are never mutated.
+      // in scope because layout defaults template on the merged data. Copy-on-write:
+      // shared cascade sub-objects are never mutated.
       return frontmatter.renderData(out, {
         resolved: out,
-        page: { ...out, resolved: out, url: data.page.url, slug: data.page.fileSlug, fileSlug: data.page.fileSlug },
+        page: { ...out, url: data.page.url, slug: data.page.fileSlug, fileSlug: data.page.fileSlug },
         ...aliasScope(data),
       }, { globals: data, file: data.page.inputPath });
     },
@@ -858,9 +825,9 @@ function buildConfig(eleventyConfig, options) {
   // page rendering EVERY section keeps every section's CSS alive through the PurgeCSS
   // scan. A consumer's own /test page is shut by resolvePermalink above.
   const frameworkPages = [
-    ...[...collectLayered([path.join(defaultsDir, 'pages')])]
+    ...[...collectLayered(layerDirs('pages', options))]
       .map(([rel, abs]) => ({ virtual: `omega-defaults/${rel}`, label: `defaults/pages/${rel}`, abs })),
-    ...(environment === 'production' ? [] : [...collectLayered([path.join(defaultsDir, 'showcase')])]
+    ...(environment === 'production' ? [] : [...collectLayered(layerDirs('showcase', options))]
       .map(([rel, abs]) => ({ virtual: `omega-defaults/showcase/${rel}`, label: `defaults/showcase/${rel}`, abs }))),
   ].map((page) => {
     const raw = reads.read(page.abs);
@@ -1093,7 +1060,7 @@ function buildConfig(eleventyConfig, options) {
     });
   }
 
-  return { site, config, layers, layoutMap, frontmatter, suppressed: decisions.suppressedUrls(), decisions, collectionsHolder };
+  return { site, config, layoutMap, frontmatter, suppressed: decisions.suppressedUrls(), decisions, collectionsHolder };
 }
 
 /**

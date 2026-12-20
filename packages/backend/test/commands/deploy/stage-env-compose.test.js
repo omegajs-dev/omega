@@ -319,17 +319,21 @@ describe('Stage composes dist/.env from the cascade (brand root ← target overr
     const { root, brandRoot, companyRoot, targetDir } = seedBrand({
       companyEnv: '',
       brandEnv: '',
+      brandEnvOverlays: { development: '', production: '' },
     });
 
     try {
-      const inputs = envWatchInputs(targetDir);
-      const watched = inputs.map((input) => input.path);
+      const inputs = envWatchInputs(targetDir, { environment: 'development' });
+      const watched = inputs.map((input) => input.file);
 
       assert.deepStrictEqual(watched, [
-        path.join(brandRoot, '.env'),
         path.join(companyRoot, '.env'),
-      ], 'the brand-root and company .env are stage inputs, resolved through the chain, never hard-coded');
-      assert.deepStrictEqual(inputs.map((input) => input.layer), ['brand', 'company']);
+        path.join(companyRoot, '.env.development'),
+        path.join(brandRoot, '.env'),
+        path.join(brandRoot, '.env.development'),
+      ], "the company and brand-root .env and the lane's own overlays are stage inputs, weakest first, resolved through the chain");
+      assert.deepStrictEqual(inputs.map((input) => input.level), ['company', 'company', 'brand', 'brand']);
+      assert.ok(!watched.includes(path.join(brandRoot, '.env.production')), "another environment's overlay is no input of a development stage, though the file is there");
     } finally {
       jetpack.remove(root);
     }

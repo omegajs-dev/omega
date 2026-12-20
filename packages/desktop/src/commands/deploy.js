@@ -20,7 +20,7 @@ const { runConsumerHook } = require('@omega.js/devkit/run-consumer-hook');
 
 module.exports = async function (options) {
   options = options || {};
-  const dryRun = options.dryRun || options['dry-run'];
+  const dryRun = options.dryRun;
   const { env } = options;
   const projectDir = process.cwd();
 

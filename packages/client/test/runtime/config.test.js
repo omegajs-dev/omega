@@ -30,34 +30,13 @@ describe('config', () => {
     assert.strictEqual(config.sentry.config.replaysSessionSampleRate, 0.5);
   });
 
-  test('Configuration & Initialization > no canonical dsn means reporting OFF, and a legacy client.sentry blob still wins that', async () => {
-    const omega = await bareClient();
-    const off = omega._processConfiguration({
+  test('Configuration & Initialization > no canonical dsn means reporting OFF', async () => {
+    const off = (await bareClient())._processConfiguration({
       brand: { id: 'test-brand' },
       monitoring: { enabled: true, providers: { sentry: {} } },
     });
+
     assert.strictEqual(off.sentry.enabled, false);
-
-    // A brand still parked at the legacy home keeps reporting until the one-time
-    // migration moves it.
-    const legacy = omega._processConfiguration({
-      brand: { id: 'test-brand' },
-      client: { sentry: { enabled: true, config: { dsn: 'https://legacy@sentry.io/2' } } },
-      monitoring: { enabled: true, providers: { sentry: {} } },
-    });
-    assert.strictEqual(legacy.sentry.enabled, true);
-    assert.strictEqual(legacy.sentry.config.dsn, 'https://legacy@sentry.io/2');
-  });
-
-  test('Configuration & Initialization > a canonical dsn OUTRANKS a legacy client.sentry blob', async () => {
-    const config = (await bareClient())._processConfiguration({
-      brand: { id: 'test-brand' },
-      client: { sentry: { enabled: false, config: { dsn: 'https://legacy@sentry.io/2' } } },
-      monitoring: { enabled: true, providers: { sentry: { dsn: 'https://canonical@sentry.io/1' } } },
-    });
-
-    assert.strictEqual(config.sentry.enabled, true);
-    assert.strictEqual(config.sentry.config.dsn, 'https://canonical@sentry.io/1');
   });
 
   test('Configuration & Initialization > should initialize with brand-centric format', async () => {
@@ -70,26 +49,23 @@ describe('config', () => {
           description: 'Test description',
           contact: { email: 'test@example.com' },
         },
-        firebase: {
-          app: {
-            enabled: false,
-            config: {
-              apiKey: 'test-key',
-              authDomain: 'test.firebaseapp.com',
-              projectId: 'test-project',
-              appId: '1:test:web:test',
-              messagingSenderId: '123456789',
-            },
+        cloud: {
+          provider: 'firebase',
+          config: {
+            apiKey: 'test-key',
+            authDomain: 'test.firebaseapp.com',
+            projectId: 'test-project',
+            appId: '1:test:web:test',
+            messagingSenderId: '123456789',
           },
         },
       },
     });
 
-    const config = await call(({ omega }) => ({ brand: omega.config.brand, app: omega.config.firebase.app }));
+    const config = await call(({ omega }) => ({ brand: omega.config.brand, cloud: omega.config.cloud }));
     assert.strictEqual(config.brand.id, 'test-brand');
     assert.strictEqual(config.brand.name, 'Test Brand');
-    assert.strictEqual(config.app.enabled, false);
-    assert.strictEqual(config.app.config.apiKey, 'test-key');
+    assert.strictEqual(config.cloud.config.apiKey, 'test-key');
   });
 
   test('Configuration & Initialization > should merge validRedirectHosts into config', async () => {
@@ -102,6 +78,24 @@ describe('config', () => {
     const config = await call(({ omega }) => ({ buildTime: omega.config.buildTime, auth: omega.config.auth.enabled }));
     assert.strictEqual(typeof config.buildTime, 'number');
     assert.strictEqual(config.auth, true);
+  });
+
+  test('Configuration & Initialization > a page\'s config lies over the defaults by the config chain\'s one rule', async () => {
+    const config = (await bareClient())._processConfiguration({
+      auth: { config: { policy: undefined, redirects: { authenticated: undefined, unauthenticated: '/join' } } },
+      exitPopup: { config: { avatars: ['/a.png'] } },
+      inbound: { chat: null },
+      payment: { products: { pro: { name: 'Pro' } } },
+      validRedirectHosts: ['app.example.com'],
+      // The `client` section is the more specific level of the same keys
+      client: { inbound: { chat: { providers: { chatsy: { agentId: 'agent-1' } } } }, validRedirectHosts: ['admin.example.com'] },
+    });
+
+    assert.strictEqual(config.inbound.chat.providers.chatsy.agentId, 'agent-1', 'an object over a null is the object');
+    assert.deepStrictEqual(config.payment.products, { pro: { name: 'Pro' } }, 'an object over a list replaces it');
+    assert.deepStrictEqual(config.validRedirectHosts, ['admin.example.com'], 'a list replaces the list below it whole');
+    assert.deepStrictEqual(config.auth.config.redirects, { authenticated: '/dashboard/account', unauthenticated: '/join' }, 'an undefined lets the level below through');
+    assert.strictEqual(config.auth.config.policy, null);
   });
 
   test('Configuration & Initialization > the environment has NO default here, it is the artifact\'s own baked fact', async () => {
@@ -121,34 +115,6 @@ describe('config', () => {
     await assert.rejects(call(({ omega }) => omega.isDevelopment()), { message: /OMEGA_ENVIRONMENT/ });
   });
 
-  test('Configuration & Initialization > should skip Firebase when the nested config has only empty values (framework merge artifact)', async () => {
-    // UJM's Jekyll config chain always merges the base template's empty-string
-    // Firebase keys into Firebase-less sites - a blob like this must NOT count
-    // as a Firebase config (initializing on it crashes with auth/invalid-api-key)
-    const { call } = await clientPage({
-      config: {
-        ...PAGE_CONFIG,
-        firebase: {
-          app: {
-            enabled: true,
-            config: {
-              apiKey: '',
-              authDomain: '',
-              databaseURL: '',
-              projectId: '',
-              storageBucket: '',
-              messagingSenderId: '',
-              appId: '',
-              measurementId: '',
-            },
-          },
-        },
-      },
-    });
-
-    assert.strictEqual(await call(({ omega }) => omega._resolveFirebaseConfig()), null);
-  });
-
   test('Configuration & Initialization > should skip Firebase when cloud.config has an empty apiKey', async () => {
     const { call } = await clientPage({ config: { ...PAGE_CONFIG, cloud: { provider: 'firebase', config: { apiKey: '', projectId: '' } } } });
     assert.strictEqual(await call(({ omega }) => omega._resolveFirebaseConfig()), null);
@@ -158,9 +124,7 @@ describe('config', () => {
     const { call } = await clientPage({
       config: {
         ...PAGE_CONFIG,
-        firebase: {
-          app: { enabled: false, config: { apiKey: 'test-key', authDomain: 'test.firebaseapp.com', projectId: 'test-project' } },
-        },
+        cloud: { provider: 'firebase', config: { apiKey: 'test-key', authDomain: 'test.firebaseapp.com', projectId: 'test-project' } },
       },
     });
 

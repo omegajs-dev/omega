@@ -127,40 +127,6 @@ describe('defaults scaffold (devkit engine)', () => {
     assert.strictEqual(ignored('config/certs/foo.p12'), true);
   });
 
-  test('config/certs/: a target whose old scaffold hides the README converges on the next verb run', async () => {
-    // Three leftovers each keep the README hidden, so the next verb run heals
-    // all three: the old `config/certs/` line (the marker merge DROPS it with
-    // the rest of the retired framework block), the sibling `.gitignore` (a
-    // nested ignore file beats the parent), and the README's sentence citing it.
-    const tmp = mkTmp('desktop-defaults-');
-    const sibling = path.join(tmp, 'config', 'certs', '.gitignore');
-    const readme = path.join(tmp, 'config', 'certs', 'README.md');
-
-    jetpack.write(
-      path.join(tmp, '.gitignore'),
-      `${DEFAULT_MARKER}\n.env\nconfig/certs/\n*.p12\n\n${CUSTOM_MARKER}\nmy-secret-dir/\n`
-    );
-    jetpack.write(sibling, '*\n!.gitignore\n');
-    jetpack.write(readme, '# `config/certs/`\n\nThe `.gitignore` beside this file ignores everything it holds.\n');
-
-    await copyDefaults(tmp);
-
-    const gitignore = jetpack.read(path.join(tmp, '.gitignore'));
-    assert.strictEqual(gitignore.split('\n').some((line) => line.trim() === 'config/certs/'), false);
-    const defaultHalf = gitignore.slice(0, gitignore.indexOf(CUSTOM_MARKER));
-    assert.ok(defaultHalf.includes('config/certs/*'), `expected ${JSON.stringify(defaultHalf)} to include ${JSON.stringify('config/certs/*')}`);
-    assert.ok(defaultHalf.includes('!config/certs/README.md'), `expected ${JSON.stringify(defaultHalf)} to include ${JSON.stringify('!config/certs/README.md')}`);
-    assert.ok(gitignore.includes('my-secret-dir/'), `expected ${JSON.stringify(gitignore)} to include ${JSON.stringify('my-secret-dir/')}`);
-    assert.strictEqual(jetpack.exists(sibling), false);
-    const readmeText = jetpack.read(readme);
-    assert.ok(readmeText.includes("The target's `.gitignore` ignores everything here except this file"), `expected ${JSON.stringify(readmeText)} to include ${JSON.stringify("The target's `.gitignore` ignores everything here except this file")}`);
-
-    // Anything else in that sibling is the consumer's, and is never destroyed.
-    jetpack.write(sibling, '*\n!.gitignore\n!my-own-note.txt\n');
-    await copyDefaults(tmp);
-    assert.strictEqual(jetpack.exists(sibling), 'file');
-  });
-
   // The framework owns the Default section of test/README.md, so a stale
   // one is rewritten from the source; the project's own notes under the
   // Custom marker are kept verbatim.
@@ -205,14 +171,13 @@ describe('defaults scaffold (devkit engine)', () => {
     assert.strictEqual(jetpack.exists(path.join(targetDir, 'config', 'omega.json5')), false);
   });
 
-  test('an old-template AGENTS.md converges, keeping the consumer notes under the Custom marker', async () => {
+  test('a hand-written unmarked AGENTS.md converges, keeping the consumer notes under the Custom marker', async () => {
     const tmp = mkTmp('desktop-defaults-');
-    jetpack.write(path.join(tmp, 'AGENTS.md'),
-      `${DEFAULT_MARKER}\n# OMEGA Desktop consumer project\nframework guidance\n\n${CUSTOM_MARKER}\n\n## Project-specific notes\n\nAdd anything specific to THIS project here. Edits below this line are preserved across framework re-syncs.\n\nOur deploy needs the VPN up.\n`);
+    jetpack.write(path.join(tmp, 'AGENTS.md'), '# Acme notes\n\nOur deploy needs the VPN up.\n');
     const warnings = [];
     const applied = await copyDefaults(tmp, { log: () => {}, warn: (m) => warnings.push(m), error: () => {} });
 
-    assert.strictEqual(jetpack.read(path.join(tmp, 'AGENTS.md')), '<!-- ========== Default Values ========== -->\n@node_modules/@omega.js/manager/AGENTS.md\n\n<!-- ========== Custom Values ========== -->\nOur deploy needs the VPN up.\n');
+    assert.strictEqual(jetpack.read(path.join(tmp, 'AGENTS.md')), '<!-- ========== Default Values ========== -->\n@node_modules/@omega.js/manager/AGENTS.md\n\n<!-- ========== Custom Values ========== -->\n# Acme notes\n\nOur deploy needs the VPN up.\n');
     assert.ok(applied.merged.includes('AGENTS.md'), `expected ${JSON.stringify(applied.merged)} to include ${JSON.stringify('AGENTS.md')}`);
     assert.strictEqual(warnings.some((m) => m.includes('Converged AGENTS.md')), true);
   });

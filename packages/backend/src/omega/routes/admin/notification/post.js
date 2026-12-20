@@ -13,21 +13,25 @@ export default async ({ ctx, user, data, analytics }) => {
     return ctx.respond('Admin required.', { code: 403 });
   }
 
-  if (!data.notification.title || !data.notification.body) {
+  // Open objects keep a sent null: a null notification names nothing to send, null filters filter nothing
+  const message = data.notification || {};
+  const filters = data.filters || {};
+
+  if (!message.title || !message.body) {
     return ctx.respond('Parameters <title> and <body> required', { code: 400 });
   }
 
   const result = await notification.send(ctx, {
-    title: data.notification.title,
-    body: data.notification.body,
-    icon: data.notification.icon,
-    clickAction: data.notification.clickAction
-      || data.notification.click_action,
+    title: message.title,
+    body: message.body,
+    icon: message.icon,
+    clickAction: message.clickAction
+      || message.click_action,
     filters: {
-      tags: data.filters.tags || false,
-      owner: data.filters.owner || null,
-      token: data.filters.token || null,
-      limit: data.filters.limit || null,
+      tags: filters.tags || false,
+      owner: filters.owner || null,
+      token: filters.token || null,
+      limit: filters.limit || null,
     },
   });
 

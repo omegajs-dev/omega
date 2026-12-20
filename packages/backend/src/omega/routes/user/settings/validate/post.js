@@ -2,6 +2,7 @@ import _ from 'lodash';
 import jetpack from 'fs-jetpack';
 import powertools from 'node-powertools';
 import path from 'path';
+import { isPlainObject } from '@omega.js/config/merge';
 import { validate } from '../../../../helpers/schema.js';
 import { loadHandler } from '../../../../libraries/load-handler.js';
 
@@ -56,7 +57,7 @@ export default async ({ ctx, omega, user, data }) => {
 
     ctx.log('Combined settings', combined);
 
-    // The defaults are a field declaration: they coerce, and refuse only what they declare
+    // The defaults are a field declaration: a sent setting of the wrong type is refused, as is what they declare
     const { data: validated, error } = validate(combined, mergedSettings);
 
     if (error) {
@@ -69,10 +70,6 @@ export default async ({ ctx, omega, user, data }) => {
   }
 };
 
-function isObject(value) {
-  return value && typeof value === 'object' && !Array.isArray(value);
-}
-
 function combineDefaults(base, override) {
   const done = [];
 
@@ -82,7 +79,7 @@ function combineDefaults(base, override) {
       const valueAtPath = _.get(override, keyPath);
       const valueAtParent = _.get(override, pathMinusLast);
 
-      if (done.includes(pathMinusLast) || isObject(valueAtPath)) {
+      if (done.includes(pathMinusLast) || isPlainObject(valueAtPath)) {
         return;
       }
 

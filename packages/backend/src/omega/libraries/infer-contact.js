@@ -10,6 +10,7 @@
  *   // { firstName, lastName, company, confidence, method }
  */
 const path = require('path');
+const { titleCase } = require('@omega.js/client/modules/text-case.js');
 const { envReader } = require('./env.js');
 
 const PROMPT_PATH = path.join(__dirname, 'prompts', 'infer-contact.md');
@@ -67,9 +68,9 @@ async function inferContactWithAI(email, ctx, apiKey) {
     const parsed = result?.content;
     if (parsed?.firstName !== undefined) {
       const inferred = {
-        firstName: capitalize(parsed.firstName || ''),
-        lastName: capitalize(parsed.lastName || ''),
-        company: capitalize(parsed.company || ''),
+        firstName: titleCase(parsed.firstName || ''),
+        lastName: titleCase(parsed.lastName || ''),
+        company: titleCase(parsed.company || ''),
         confidence: typeof parsed.confidence === 'number' ? parsed.confidence : 0.5,
         method: 'ai',
       };
@@ -87,20 +88,4 @@ async function inferContactWithAI(email, ctx, apiKey) {
   return null;
 }
 
-/**
- * Capitalize first letter of each word
- *
- * @param {string} str - String to capitalize
- * @returns {string} Capitalized string
- */
-function capitalize(str) {
-  if (!str) {
-    return '';
-  }
-  return str
-    .split(' ')
-    .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
-    .join(' ');
-}
-
-module.exports = { inferContact, capitalize };
+module.exports = { inferContact };

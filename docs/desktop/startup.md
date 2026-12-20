@@ -48,10 +48,12 @@ omega.startup.isLaunchHidden()           // true if THIS launch is hidden: combi
 omega.startup.wasLaunchedAtLogin()       // true if the OS auto-launched us at login
 omega.startup.applyEarly()               // calls app.dock.hide() if needed (called by main.js boot)
 
-omega.startup.setOpenAtLogin(true)                            // back-compat boolean form
-omega.startup.setOpenAtLogin({ enabled: true, mode: 'hidden' }) // object form
+omega.startup.setOpenAtLogin({ enabled: true, mode: 'hidden' }) // the object, or nothing for enabled in the configured mode
 omega.startup.isOpenAtLogin()            // read live OS state
 ```
+
+- `config.startup.openAtLogin` is the object or absent, and `setOpenAtLogin()` takes the object or nothing: a boolean, either place, throws a `TypeError` naming the object form.
+  - A `null` means "no value", either place ([Merge rules](../shared/config.md#merge-rules)): it reads as absent, so the default applies.
 
 ## Typical main.js pattern
 

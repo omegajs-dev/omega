@@ -1,11 +1,12 @@
 /**
- * PSD templates: seed the brand's editable Photoshop sources from its company's,
- * and when a PSD or the brandmark is newer than the exports, replace the logo
- * and text layers, write the PSD back and export the PNGs.
+ * PSD templates: each resolves at the strongest level holding it (the brand's
+ * own, else its company's, never copied), and when it or the brandmark is newer
+ * than the exports, its logo and text layers are replaced and the PNGs exported.
+ * Only a brand-held PSD is written back.
  *
  * A PSD stores each layer's raster: replaced TEXT lands in the layer metadata,
- * so it appears in the exports only after the PSD is opened and saved once in
- * Photoshop. Logo layers are re-rastered here, so they are always current.
+ * so it appears in the exports only after a brand-owned PSD is opened and saved
+ * once in Photoshop. Logo layers are re-rastered here, so they are always current.
  */
 const { join } = require('node:path');
 const chalk = require('chalk').default;
@@ -13,7 +14,7 @@ const jetpack = require('fs-jetpack');
 const sharp = require('sharp');
 const { readPsd, writePsdBuffer, initializeCanvas } = require('ag-psd');
 const canvasModule = require('canvas');
-const { resolveCompany } = require('@omega.js/config');
+const { levelFile } = require('@omega.js/config');
 const { TEMPLATE_CONFIG } = require('../lib/assets-config.js');
 const { templateExportFiles } = require('../lib/derived.js');
 const { convertSvgToBlack } = require('../lib/svg-to-black.js');
@@ -228,37 +229,23 @@ module.exports = async function writeTemplates(context) {
   const { brandRoot, brandConfig, brandmarkPath, outDir, options } = context;
   const dryRun = options?.dryRun || false;
 
-  const brandTemplatesDir = join(brandRoot, 'assets', 'templates');
-  // The shared templates resolve by the ONE inheritance rule: the same
-  // relative path inside the company tree, or null.
-  const companyTemplatesDir = resolveCompany(brandRoot, undefined, { env: options?.env }).file(join('assets', 'templates'));
-
-  let seeded = 0;
   let processed = 0;
   let fresh = 0;
   const missing = [];
   const planned = [];
 
   for (const [name, config] of Object.entries(TEMPLATE_CONFIG)) {
-    const psdPath = join(brandTemplatesDir, `${name}.psd`);
-    const companyPsdPath = companyTemplatesDir ? join(companyTemplatesDir, `${name}.psd`) : null;
-
-    // Resolve the source: the brand's own PSD, else seed from the company
-    let needsSeed = false;
-    if (!jetpack.exists(psdPath)) {
-      if (companyPsdPath && jetpack.exists(companyPsdPath)) {
-        needsSeed = true;
-      } else {
-        missing.push(name);
-        continue;
-      }
+    // The strongest level holding the PSD wins: the brand's own, else its company's
+    const template = levelFile(join('assets', 'templates', `${name}.psd`), { brandRoot, env: options?.env });
+    if (!template) {
+      missing.push(name);
+      continue;
     }
 
     // Staleness: every export must be newer than the PSD AND the brandmark
     const exportSpecs = config.exports || [{ suffix: '' }];
     const outPaths = templateExportFiles(config).map((relative) => join(outDir, relative));
-    const stalePsd = needsSeed ? companyPsdPath : psdPath;
-    const stale = needsSeed || outPaths.some((p) => isStale(stalePsd, p) || isStale(brandmarkPath, p));
+    const stale = outPaths.some((p) => isStale(template.path, p) || isStale(brandmarkPath, p));
 
     if (!stale) {
       fresh++;
@@ -266,24 +253,19 @@ module.exports = async function writeTemplates(context) {
     }
 
     if (dryRun) {
-      planned.push(needsSeed ? `${name} (seed + process)` : name);
+      planned.push(name);
       continue;
     }
 
-    if (needsSeed) {
-      jetpack.copy(companyPsdPath, psdPath);
-      seeded++;
-      console.log(`      ${chalk.green('✓')} Seeded ${chalk.cyan(`assets/templates/${name}.psd`)} from the company templates`);
-    }
-
     try {
-      const psd = readPsd(jetpack.read(psdPath, 'buffer'));
+      const psd = readPsd(jetpack.read(template.path, 'buffer'));
       const [canvasWidth, canvasHeight] = config.dimensions;
 
       const modified = await replaceLayers(psd, config, { brandConfig, brandmarkPath });
 
-      if (modified) {
-        jetpack.write(psdPath, writePsdBuffer(psd));
+      // Written back only into the brand's own PSD: a company file is another level's
+      if (modified && template.level === 'brand') {
+        jetpack.write(template.path, writePsdBuffer(psd));
       }
 
       // Composite all visible layers and export the PNGs
@@ -311,15 +293,14 @@ module.exports = async function writeTemplates(context) {
   }
 
   if (missing.length === Object.keys(TEMPLATE_CONFIG).length) {
-    console.log(`      ${chalk.dim(`⊘ No PSD templates yet: add assets/templates/{name}.psd to the brand${companyTemplatesDir ? ' or the company root' : ''} (see TEMPLATE_CONFIG)`)}`);
-  } else if (processed === 0 && seeded === 0 && planned.length === 0) {
+    console.log(`      ${chalk.dim('⊘ No PSD templates yet: add assets/templates/{name}.psd to the brand or its company tree (see TEMPLATE_CONFIG)')}`);
+  } else if (processed === 0 && planned.length === 0) {
     console.log(`      ${chalk.green('✓')} Templates ${chalk.dim(`(${fresh} fresh${missing.length ? `, ${missing.length} absent` : ''})`)} in sync`);
   }
 
   return {
     output: {
       templates: {
-        seeded,
         processed,
         fresh,
         missing,

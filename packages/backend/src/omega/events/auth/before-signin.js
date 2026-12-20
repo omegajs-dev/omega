@@ -1,5 +1,5 @@
 /**
- * beforeUserSignedIn: update last activity + send sign-in analytics. Fires on every
+ * beforeUserSignedIn: update last activity, then run the consumer hook. Fires on every
  * sign-in, including right after account creation. What `user` (AuthUserRecord) and
  * `context` (AuthEventContext) carry: docs/backend/auth-hooks.md.
  *
@@ -7,6 +7,7 @@
  * contact data (name, country, subscription fields) fresh between sessions.
  */
 import { runAuthHook } from './utils.js';
+import { stamp } from '../../libraries/stamp.js';
 
 export default async ({ ctx, omega, user, context }) => {
   const startTime = Date.now();
@@ -18,16 +19,11 @@ export default async ({ ctx, omega, user, context }) => {
   ctx.log(`beforeSignIn: ${user.uid}`);
   ctx.debug(`beforeSignIn: ${user.uid} record`, user, context);
 
-  const now = new Date();
-
   // Update last activity and geolocation
   const update = await admin.firestore().doc(`users/${user.uid}`)
     .set({
       metadata: {
-        updated: {
-          timestamp: now.toISOString(),
-          timestampUNIX: Math.round(now.getTime() / 1000),
-        },
+        updated: stamp(),
       },
       activity: {
         geolocation: {

@@ -82,7 +82,7 @@ diagram, and do not add @tanstack/charts or mermaid to a target's dependencies.
 
 | Module | What it is | Key exports |
 |---|---|---|
-| `admin-helpers.js` | Formatting and stat-cell helpers for the admin pages: relative timestamps, capitalization, and writing a settled Firestore count-aggregation result (or an inline error) into a stat element | `formatTimeAgo`, `capitalize`, `setStatValue`, `setStatSubValue` |
+| `admin-helpers.js` | Formatting and stat-cell helpers for the admin pages: relative timestamps, and writing a settled Firestore count-aggregation result (or an inline error) into a stat element. A chip's casing is `upperFirst` from `@omega.js/client/modules/text-case.js` ([client/index.md](../client/index.md)) | `formatTimeAgo`, `setStatValue`, `setStatSubValue` |
 | `alert-dismiss.js` | The site alerts' × ([#719](https://github.com/omegajs-dev/omega/issues/719)): one delegated `document` click handler hiding the `.main-alert` a pressed `.main-alert-close` sits in. `core/js/main.js` calls it, so every banner `core/_includes/core/body.html` ships is dismissible on every page, an alert injected after boot included | `setupAlertDismiss` |
 | `analytics.js` | The web HOST of the analytics facade ([#328](https://github.com/omegajs-dev/omega/issues/328)): it wires the page's three seams into `@omega.js/analytics` and is the ONE way core code counts anything. Detail below | `event`, `identify`, `reset`, `configureAnalytics`, `readPlatformCookies`, `PLATFORM_COOKIES` |
 | `charts.js` | TanStack Charts behind framework helpers: lazy load, token colors, a slot to draw into, one `chart` entry for every kind. Detail below | `loadCharts`, `chartsReady`, `chartColors`, `resolveColor`, `chartSlot`, `chartDefinition`, `resolveDefinition`, `chart` |

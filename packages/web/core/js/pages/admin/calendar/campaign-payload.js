@@ -4,139 +4,109 @@
  * route's body: no DOM, no requests.
  */
 
+import { UTM_KEYS } from '@omega.js/client/modules/attribution.js';
+
 /**
- * Turn the editor's form data into the campaign route's payload.
+ * Turn the editor's form data into the campaign route's payload. Every field the
+ * editor shows for the campaign's type is named, blank or not: an edit removes a
+ * field it is sent empty and keeps one it is not sent.
  * @param {object} formData - FormManager data, the fields under `campaign`
  * @returns {object} The payload the route takes
  */
 export function buildCampaignPayload(formData) {
   const c = formData.campaign || {};
   const type = c.type || 'email';
-
-  // Convert date + time to sendAt
-  const sendAt = dateTimeToISO(c.date, c.time);
+  const providersCb = c.providers || {};
+  const utm = c.utm || {};
 
   const payload = {
     type,
-    name: (c.name || '').trim(),
-    subject: (c.subject || '').trim(),
-    sendAt,
+    name: trimmed(c.name),
+    subject: trimmed(c.subject),
+    sendAt: dateTimeToISO(c.date, c.time),
+
+    // Config: no provider ticked is an empty list, which sends on every role that is on
+    test: Boolean(c.test),
+    providers: Object.keys(providersCb).filter((p) => providersCb[p]),
+
+    // Targeting
+    all: Boolean(c.all),
+    lists: csvToArray(c.lists),
+    segments: csvToArray(c.segments),
+    excludeSegments: csvToArray(c.excludeSegments),
+
+    // Advanced
+    group: trimmed(c.group),
+    categories: csvToArray(c.categories),
+    utm: Object.fromEntries(UTM_KEYS.map((key) => [key, trimmed(utm[key])])),
+
+    recurrence: c.recurring ? recurrenceOf(c.recurrence || {}) : null,
   };
 
-  // Config
-  if (c.test) {
-    payload.test = true;
-  }
-
-  // Providers (checkboxes → array)
-  const providersCb = c.providers || {};
-  const providers = Object.keys(providersCb).filter((p) => providersCb[p]);
-  if (providers.length) {
-    payload.providers = providers;
-  }
-
-  // Targeting: `all` is always named, since an edit keeps whatever it is not sent
-  payload.all = Boolean(c.all);
-  const lists = csvToArray(c.lists);
-  if (lists.length) {
-    payload.lists = lists;
-  }
-  const segments = csvToArray(c.segments);
-  if (segments.length) {
-    payload.segments = segments;
-  }
-  const excludeSegments = csvToArray(c.excludeSegments);
-  if (excludeSegments.length) {
-    payload.excludeSegments = excludeSegments;
-  }
-
-  // Email-specific
   if (type === 'email') {
-    if (c.preheader) {
-      payload.preheader = c.preheader.trim();
-    }
-    if (c.template && c.template !== 'card') {
-      payload.template = c.template;
-    }
-    if (c.sender) {
-      payload.sender = c.sender;
-    }
-
-    const content = {};
-    if (c.content) {
-      content.message = c.content;
-    }
-    if (c.discountCode) {
-      content.discountCode = c.discountCode.trim();
-    }
-    if (Object.keys(content).length) {
-      payload.data = { ...payload.data, content };
-    }
+    payload.preheader = trimmed(c.preheader);
+    payload.template = c.template;
+    payload.sender = c.sender;
+    payload.data = { content: { message: c.content || '', discountCode: trimmed(c.discountCode) } };
   }
 
-  // Push-specific
   if (type === 'push') {
-    if (c.icon) {
-      payload.icon = c.icon.trim();
-    }
-    if (c.clickAction) {
-      payload.clickAction = c.clickAction.trim();
-    }
     const filters = c.filters || {};
-    const tags = csvToArray(filters.tags);
-    if (tags.length || filters.owner) {
-      payload.filters = {};
-      if (tags.length) {
-        payload.filters.tags = tags;
-      }
-      if (filters.owner) {
-        payload.filters.owner = filters.owner.trim();
-      }
-    }
-  }
 
-  // Advanced
-  if (c.group) {
-    payload.group = c.group.trim();
-  }
-  const categories = csvToArray(c.categories);
-  if (categories.length) {
-    payload.categories = categories;
-  }
-
-  // UTM
-  const utm = c.utm || {};
-  const utmClean = {};
-  let hasUtm = false;
-  Object.entries(utm).forEach(([key, val]) => {
-    if (val && val.trim()) {
-      utmClean[key] = val.trim();
-      hasUtm = true;
-    }
-  });
-  if (hasUtm) {
-    payload.utm = utmClean;
-  }
-
-  // Recurrence
-  if (c.recurring) {
-    const rec = c.recurrence || {};
-    const pattern = rec.pattern || 'monthly';
-    payload.recurrence = {
-      pattern,
-      hour: parseInt(rec.hour, 10) || 0,
-      minute: parseInt(rec.minute, 10) || 0,
-      day: parseInt(rec.day, 10) || 1,
-    };
-    if (pattern === 'monthly-weekday') {
-      payload.recurrence.nth = parseInt(rec.nth, 10) || 1;
-    }
-    if (pattern === 'yearly') {
-      payload.recurrence.month = parseInt(rec.month, 10) || 1;
-    }
+    payload.icon = trimmed(c.icon);
+    payload.clickAction = trimmed(c.clickAction);
+    payload.filters = { tags: csvToArray(filters.tags), owner: trimmed(filters.owner) };
   }
 
   return payload;
+}
+
+// A text field's value, '' when blank
+function trimmed(value) {
+  return (value || '').trim();
+}
+
+// The schedule of a ticked "recurring" box, with the fields its pattern reads
+function recurrenceOf(rec) {
+  const pattern = rec.pattern || 'monthly';
+  const recurrence = {
+    pattern,
+    hour: parseInt(rec.hour, 10) || 0,
+    minute: parseInt(rec.minute, 10) || 0,
+    day: recurrenceDay(pattern, rec.day),
+  };
+
+  if (pattern === 'monthly-weekday') {
+    recurrence.nth = parseInt(rec.nth, 10) || 1;
+  }
+  if (pattern === 'yearly') {
+    recurrence.month = parseInt(rec.month, 10) || 1;
+  }
+
+  return recurrence;
+}
+
+/**
+ * Whether a recurrence pattern's day is a day of the week (0 to 6, 0 is Sunday),
+ * rather than a day of the month (1 to 31).
+ * @param {string} pattern - weekly | monthly | monthly-weekday | quarterly | yearly
+ * @returns {boolean}
+ */
+export function isWeekdayPattern(pattern) {
+  return pattern === 'weekly' || pattern === 'monthly-weekday';
+}
+
+/**
+ * A recurrence's day as a number: 1 when it is missing or unreadable, or is 0
+ * where the pattern has no day 0.
+ * @param {string} pattern
+ * @param {string|number} [day]
+ * @returns {number}
+ */
+export function recurrenceDay(pattern, day) {
+  const number = parseInt(day, 10);
+
+  return number === 0 && isWeekdayPattern(pattern) ? 0 : number || 1;
 }
 
 /**

@@ -91,6 +91,16 @@ describe('migrations-users', { skip: needs('firebase', 'java') }, () => {
     assert.strictEqual(result.output.users.validDocs, 1);
   });
 
+  test('users: a flat subscription.id with no name names its product from the id', async () => {
+    const data = convergedUser();
+    delete data.subscription.product;
+    data.subscription.id = 'premium';
+
+    const { left } = await migrate(data);
+
+    assert.deepStrictEqual(left.subscription.product, { id: 'premium', name: 'Premium' });
+  });
+
   test('users: sparse doc gets the full @omega.js/account backfill with auth-reconciled metadata and consent', async () => {
     const project = await projectWith(google, { [USER]: {} }, ['uid-1']);
     // Firestore's own stamp, the only update time a bare document has

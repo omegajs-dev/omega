@@ -55,7 +55,7 @@ A web target says where it is hosted with `targets.<name>.hosting.provider` (def
 - **`runners`** ([#872](https://github.com/omegajs-dev/omega/issues/872)): the org's Actions runner groups allow this repo. It runs
   only where all three hold: the brand has a desktop target, the SOURCE repo is PUBLIC (the
   brand root's `package.json` says so), and the Windows signing strategy is `self-hosted`
-  (`targets.<desktop target>.platforms.win.signing.strategy`, absent = self-hosted). Then it
+  (`targets.<desktop target>.platforms.windows.signing.strategy`, absent = self-hosted). Then it
   reads the owner's account type and, for an organization,
   `GET /orgs/{org}/actions/runner-groups`. No group with `allows_public_repositories: true`
   FAILS the walk, naming the checkbox and the settings link. A personal-account owner has no

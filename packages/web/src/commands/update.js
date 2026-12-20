@@ -14,10 +14,10 @@ const logger = new Logger('update');
 module.exports = async function (options) {
   await runUpdate({
     dir: process.cwd(),
-    dryRun: options.dryRun || options['dry-run'],
+    dryRun: options.dryRun,
     major: options.major,
-    minAge: options.minAge ?? options['min-age'],
-    forceFresh: options.forceFresh || options['force-fresh'],
+    minAge: options.minAge,
+    forceFresh: options.forceFresh,
     logger,
     env: options.env,
   });

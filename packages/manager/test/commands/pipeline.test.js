@@ -1,12 +1,14 @@
 /**
- * Pipeline command tests — the assertion engine (evaluatePipeline) and the
- * run-record discovery, both pure/local. The live spawn path is exercised
- * on demand against the playground (`omega-manager pipeline`), never here.
+ * Pipeline command tests: the assertion engine (evaluatePipeline) and the
+ * run-record discovery, both pure/local, and one run whose one service is
+ * offline under `--dry-run`. The full cycle is live: it is exercised on
+ * demand against the playground (`omega pipeline`), never here.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv, run } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
+const jetpack = require('fs-jetpack');
 
 // A call that missed its `env` reaches no real `claude` or `gh`, and no real ~/.omega
 require('../lib/machine-floor.js');
@@ -180,6 +182,25 @@ describe('pipeline', () => {
     const verdict = evaluatePipeline(record);
     assert.strictEqual(verdict.pass, true, 'gated verify skips never fail the run');
     assert.strictEqual(verdict.skips.filter((skip) => skip.startsWith('verify:')).length, 3);
+  });
+
+  test("pipeline: a custom-mode backend's own `deploy` script starts with its target's keys, the production overlay over the base", () => {
+    const root = mkTmp('omega-pipeline-deploy-');
+    const files = {
+      'config/omega.json5': "{ brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' }, targets: { backend: { type: 'backend', projectType: 'custom' } } }",
+      'package.json': '{ "name": "fixture-brand", "private": true, "workspaces": ["targets/*"] }',
+      '.env': 'BRAND_PROBE="base"\nGOOGLE_ANALYTICS_SECRET_BACKEND="made-up"\n',
+      '.env.production': 'BRAND_PROBE="production"\n',
+      'targets/backend/package.json': '{ "name": "backend", "scripts": { "deploy": "node publish.js" } }',
+      'targets/backend/publish.js': "const { BRAND_PROBE, GOOGLE_ANALYTICS_SECRET } = process.env;\nrequire('node:fs').writeFileSync('held.json', JSON.stringify({ BRAND_PROBE, GOOGLE_ANALYTICS_SECRET }));\n",
+    };
+    for (const [file, contents] of Object.entries(files)) jetpack.write(path.join(root, file), contents);
+    const env = ownEnv({ OMEGA_HOME: mkTmp('omega-pipeline-home-'), OMEGA_ENVIRONMENT: undefined, TERM_PROGRAM: 'vscode', GOOGLE_ANALYTICS_SECRET: undefined });
+
+    const { status, output } = run(process.execPath, [require.resolve('../../src/cli-run.js'), 'pipeline', '--service=workspace', '--dry-run', '--deploy=backend'], { cwd: root, env });
+
+    assert.strictEqual(status, 0, output);
+    assert.deepStrictEqual(jetpack.read(path.join(root, 'targets', 'backend', 'held.json'), 'json'), { BRAND_PROBE: 'production', GOOGLE_ANALYTICS_SECRET: 'made-up' });
   });
 
   test('pipeline: findRunRecord returns the newest record at/after `since`, null otherwise', () => {

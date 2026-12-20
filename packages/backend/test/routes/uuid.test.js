@@ -4,6 +4,7 @@
  */
 
 const assert = require('node:assert/strict');
+const uuid = require('uuid');
 const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
 describe('UUID route', () => {
   test('v4-random-uuid', async () => {
@@ -51,6 +52,19 @@ describe('UUID route', () => {
     assert.strictEqual(response1.data.uuid, response2.data.uuid, 'UUID v5 should be deterministic - same input should produce same output');
 
     return { success: true };
+  });
+
+  test('v5-with-no-namespace-hashes-under-the-brand-namespace-read-per-request', async () => {
+    const { http } = await emulator();
+    const namespace = process.env.OMEGA_NAMESPACE;
+    const response = await http.post('omega/general/uuid', {
+      version: '5',
+      name: 'test-name-for-uuid',
+    });
+
+    assert.ok(namespace, 'the run\'s .env cascade carries OMEGA_NAMESPACE, as the emulator\'s does');
+    assertSuccess(response, 'UUID v5 generation should succeed');
+    assert.strictEqual(response.data.uuid, uuid.v5('test-name-for-uuid', namespace));
   });
 
   test('v5-requires-name', async () => {

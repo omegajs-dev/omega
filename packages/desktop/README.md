@@ -57,7 +57,7 @@ config/icons/
   global/             ← used by any platform with no platform-specific override
     icon.png
     tray.png
-  macos/              ← macOS overrides (beats global)
+  mac/                ← macOS overrides (beats global)
     icon.png
     tray.png          ← 32×32 — @omega.js/desktop renames to trayTemplate.png in dist for OS dark-mode magic
     dmg.png           ← 1080×760 DMG background

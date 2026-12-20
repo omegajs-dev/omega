@@ -15,9 +15,8 @@ const { processImages } = require('./imagemin.js');
 const { configureOmega } = require('./engine.js');
 const { emitIcons } = require('@omega.js/devkit/icons');
 const { emitLanguageFlags } = require('./language-flags.js');
-const { resolveThemeLayers } = require('./layers.js');
+const { activeThemeOf, assetLayers, frameworkDirs } = require('./layers.js');
 const { getEnvironment, setEnvironment } = require('@omega.js/config/environment');
-const { PATHS } = require('./paths.js');
 const { writeJson } = require('@omega.js/devkit/write-json');
 
 /**
@@ -25,7 +24,7 @@ const { writeJson } = require('@omega.js/devkit/write-json');
  * @param {object} options - consumerDir (Eleventy input), siteData (resolved config), outDir, clientEntry (the client alias)
  * @param {string} [options.version] - the consumer package version; `packageName` is its name (both go in the page bake)
  * @param {string} [options.themesDir] - packaged by default, as `coreDir` and `defaultsDir` are; `activeTheme` defaults to siteData.theme.id; `layoutMode` is 'virtual' (default) or 'farm', which links into `farmDir`
- * @param {Array<{src: string, dest: string}>} [options.staticDirs] - verbatim copies, later entries win; `siteAssetsDir` is the consumer's asset layer
+ * @param {Array<{src: string, dest: string}>} [options.staticDirs] - verbatim copies, later entries win; the asset layer is always `<consumerDir>/assets`
  * @param {{ cacheDir: string, log?: function }} [options.imagemin] - the responsive image matrix (omit to skip); `skipPurge` skips PurgeCSS
  * @param {string} [options.pathPrefix] - base path (default OMEGA_PATH_PREFIX, then the root); `license` is the stamp for site.license
  * @param {function} [options.onPhase] - (name, seconds) after each phase; `manifestPath` also writes the asset manifest there
@@ -37,11 +36,8 @@ async function buildSite(options) {
   // A lane that named an environment makes it THE input of this `env`, and
   // everything downstream reads that one answer, never `options.environment`.
   const environment = options.environment ? setEnvironment(options.environment, { env }) : getEnvironment({ env });
-  const themesDir = options.themesDir || PATHS.themes;
-  const coreDir = options.coreDir || PATHS.core;
-  const defaultsDir = options.defaultsDir || PATHS.defaults;
-  const activeTheme = options.activeTheme || (options.siteData.theme && options.siteData.theme.id) || 'classy';
-  const themeLayerDirs = resolveThemeLayers({ activeTheme, consumerDir: options.consumerDir, themesDir });
+  const { themesDir, coreDir, defaultsDir } = frameworkDirs(options);
+  const activeTheme = activeThemeOf(options);
   // Base path, read ONCE here and handed to both emit lanes. The env var
   // is the publisher's channel (workkit's publish derives it from the Pages
   // API); `omega dev` never comes through here, so the dev server keeps serving
@@ -65,13 +61,7 @@ async function buildSite(options) {
   // ---- assets first: the manifest feeds the head/foot includes
   const manifest = await phase('assets', () =>
     buildAssets({
-      layers: [
-        ...(options.siteAssetsDir ? [options.siteAssetsDir] : []),
-        ...themeLayerDirs,
-        coreDir,
-      ],
-      themeRoots: themeLayerDirs,
-      sectionRoots: [options.consumerDir, ...themeLayerDirs],
+      ...assetLayers(options),
       themesDir,
       coreDir,
       outDir: options.outDir,

@@ -49,7 +49,7 @@ module.exports = async (options = {}) => {
 
   // `omega i local` puts the kind after the verb; a flag spelling (`--install local`) carries it as the flag's value
   const kind = (options._ || [])[1] ?? [options.install, options.i].find((value) => typeof value === 'string') ?? 'live';
-  const dryRun = !!(options['dry-run'] || options.dryRun);
+  const dryRun = !!options.dryRun;
   const plan = dryRun ? ' (dry run: nothing is written or installed)' : '';
 
   if (LOCAL_KINDS.includes(kind)) {

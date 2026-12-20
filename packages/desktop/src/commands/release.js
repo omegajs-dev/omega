@@ -23,7 +23,7 @@ module.exports = async function release(options = {}) {
   // this verb is desktop's one dispatch call site, so the plan a preview prints
   // is built by the very call a real run sends, threading the ref and the
   // snapshot sha the same way.
-  const dryRun = !!(options.dryRun || options['dry-run']);
+  const dryRun = !!options.dryRun;
 
   // The whole verb in one file, from its first line, the token refusal
   // below included: a caller that hands the writers back afterwards then pops

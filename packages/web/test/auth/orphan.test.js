@@ -182,5 +182,6 @@ describe('auth-orphan', () => {
 
     assert.strictEqual((await page.look()).marker, null, 'a user consenting to an account must never be deleted by the backstop');
     assert.deepStrictEqual(await page.call(({ omega }) => omega.storage.get('consent.legal')), { granted: true, text: 'I agree to the Terms' }, 'and the consent stash still happens');
+    assert.deepStrictEqual(await page.call(({ omega }) => omega.storage.get('consent.marketing')), { granted: false, text: '' }, 'a missing label is stashed as an empty string, which the signup route takes');
   });
 });

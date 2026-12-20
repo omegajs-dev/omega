@@ -4,7 +4,8 @@
 
 // Libraries
 import { getProducts, productPrice } from '__main_assets__/js/libs/payment-config.js';
-import { formatTimeAgo, capitalize, setStatValue, setStatSubValue } from '__main_assets__/js/libs/admin-helpers.js';
+import { formatTimeAgo, setStatValue, setStatSubValue } from '__main_assets__/js/libs/admin-helpers.js';
+import { upperFirst } from '@omega.js/client/modules/text-case.js';
 import { loadCharts, chart } from '__main_assets__/js/libs/charts.js';
 import omega from '@omega.js/web/runtime';
 import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
@@ -269,7 +270,7 @@ async function renderPlanChart(plans) {
   $host.parentElement.classList.remove('d-none');
 
   chart('chart-plans', 'doughnut', {
-    labels: labels.map(capitalize),
+    labels: labels.map((label) => upperFirst(label)),
     values,
     colors: PLAN_HUES.slice(0, labels.length),
   });
@@ -393,7 +394,7 @@ async function loadRecentUsers() {
     const $row = document.createElement('tr');
     $row.innerHTML = `
       <td class="text-truncate" style="max-width: 200px;">${omega.utilities.escapeHTML(email)}</td>
-      <td><span class="omega-chip${isPaid ? ' omega-chip--accent' : ''}">${omega.utilities.escapeHTML(capitalize(plan))}</span></td>
+      <td><span class="omega-chip${isPaid ? ' omega-chip--accent' : ''}">${omega.utilities.escapeHTML(upperFirst(plan))}</span></td>
       <td class="text-muted small">${omega.utilities.escapeHTML(timeAgo)}</td>
     `;
     $tbody.appendChild($row);
@@ -441,8 +442,8 @@ async function loadRecentOrders() {
     const $row = document.createElement('tr');
     $row.innerHTML = `
       <td class="font-monospace small text-truncate" style="max-width: 120px;" title="${omega.utilities.escapeHTML(orderId)}">${omega.utilities.escapeHTML(orderId)}</td>
-      <td><span class="omega-chip omega-chip--accent">${omega.utilities.escapeHTML(capitalize(product))}</span></td>
-      <td class="small">${omega.utilities.escapeHTML(capitalize(provider))}</td>
+      <td><span class="omega-chip omega-chip--accent">${omega.utilities.escapeHTML(upperFirst(product))}</span></td>
+      <td class="small">${omega.utilities.escapeHTML(upperFirst(provider))}</td>
       <td class="text-muted small">${omega.utilities.escapeHTML(timeAgo)}</td>
     `;
     $tbody.appendChild($row);

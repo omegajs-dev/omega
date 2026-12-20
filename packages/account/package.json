@@ -15,6 +15,9 @@
   "scripts": {
     "test": "workkit test"
   },
+  "dependencies": {
+    "@omega.js/config": "*"
+  },
   "devDependencies": {
     "@omega.js/devkit": "*",
     "workkit-core": "^0.119.0"

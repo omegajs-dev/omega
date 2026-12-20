@@ -10,8 +10,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, after, mkTmp, captureConsole } = require('@omega.js/web/test');
+const { describe, test, after, mkTmp, captureConsole, ownEnv, writeTree } = require('@omega.js/web/test');
 const { buildAssets, purgeCss, resolvePageAsset } = require('../../dist/assets.js');
+const { buildSite } = require('../../dist/build.js');
+const { BARE } = require('../lib/build.js');
 
 const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('../lib/web-target.js');
 // several tests here clear their out dir mid-run to count freshly built
@@ -687,5 +689,27 @@ describe('assets', () => {
     }
 
     assert.deepStrictEqual(warnings, [], `the js build warned: ${warnings.join(' | ')}`);
+  });
+
+  // buildSite reads the brand asset level off the lane table, so a direct
+  // caller gets the same level the verbs do.
+  test('buildSite compiles the brand\'s src/assets main.scss with nothing but the consumer named', async () => {
+    const consumerDir = writeTree({
+      'pages/index.html': fs.readFileSync(path.join(BARE, 'pages', 'index.html'), 'utf8'),
+      'assets/css/main.scss': '@use \'omega:main\';\n.brand-asset-level { color: #010203; }\n',
+    }, 'omega-buildsite-assets-');
+    const outDir = path.join(mkTmp('omega-buildsite-assets-out-'), 'dist');
+
+    const { manifest } = await buildSite({
+      consumerDir,
+      siteData: JSON.parse(fs.readFileSync(path.join(BARE, 'site-data.json'), 'utf8')),
+      outDir,
+      clientEntry: CLIENT_ENTRY,
+      env: ownEnv({ OMEGA_ENVIRONMENT: 'development' }),
+      skipPurge: true,
+    });
+
+    const mainCss = fs.readFileSync(path.join(outDir, manifest.css.main.slice(1)), 'utf8');
+    assert.match(mainCss, /\.brand-asset-level\s*\{\s*color:\s*#010203/, 'the brand\'s own main.scss is the sheet compiled');
   });
 });

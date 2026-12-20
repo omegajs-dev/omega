@@ -89,7 +89,7 @@ describe('notifications', () => {
     assert.deepStrictEqual([await isSubscribed(), await requestPermission()], [false, false]);
   });
 
-  test('Notifications Module > initialize > reads the VAPID key from cloud.messaging first, then the firebase.messaging bridge shape, then null', async () => {
+  test('Notifications Module > initialize > reads the VAPID key from cloud.messaging.vapidKey, and null without one', async () => {
     const { call } = await clientPage();
     const keyOf = (config) => call(({ omega }, given) => {
       omega.config = omega._processConfiguration(given);
@@ -97,9 +97,7 @@ describe('notifications', () => {
       return omega.notifications._vapidKey;
     }, config);
 
-    const bridge = { messaging: { config: { vapidKey: 'BRIDGE_KEY' } } };
-    assert.strictEqual(await keyOf({ cloud: { messaging: { vapidKey: 'CLOUD_KEY' } }, firebase: bridge }), 'CLOUD_KEY');
-    assert.strictEqual(await keyOf({ firebase: bridge }), 'BRIDGE_KEY');
+    assert.strictEqual(await keyOf({ cloud: { messaging: { vapidKey: 'CLOUD_KEY' } } }), 'CLOUD_KEY');
     assert.strictEqual(await keyOf({}), null);
   });
 

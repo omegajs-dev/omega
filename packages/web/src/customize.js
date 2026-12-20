@@ -9,10 +9,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const yaml = require('js-yaml');
-const { collectLayered, resolveThemeLayers } = require('./layers.js');
+const { collectLayered, layerDirs } = require('./layers.js');
 const { permalinkOf } = require('./consumer-scan.js');
 const { pageUrlFromPath } = require('./page-url.js');
-const { PATHS } = require('./paths.js');
 
 // Marker + inner-extraction for composition-wrapped layouts (sections.js
 // registers the tag; this module only ever reads the raw template text).
@@ -38,27 +37,6 @@ function parseFrontmatter(raw) {
     // A default page/layout with unparseable frontmatter still shell-copies.
   }
   return { data, frontmatterRaw: match[1], body: raw.slice(match[0].length) };
-}
-
-/**
- * The ordered `_layouts` dirs for a consumer + active theme — mirrors the
- * engine's layout layer order (consumer → active theme → base → core).
- * @param {object} options
- * @param {string} options.consumerDir
- * @param {object} [options.siteData] - resolved config (theme.id names the active theme)
- * @returns {string[]}
- */
-function layoutDirsFor({ consumerDir, siteData }) {
-  const themeLayers = resolveThemeLayers({
-    activeTheme: siteData?.theme?.id,
-    consumerDir,
-    themesDir: PATHS.themes,
-  });
-  return [
-    path.join(consumerDir, '_layouts'),
-    ...themeLayers.map((layer) => path.join(layer, '_layouts')),
-    path.join(PATHS.core, '_layouts'),
-  ];
 }
 
 /**
@@ -132,13 +110,14 @@ function sourceUrl(rel) {
  * A static permalink IS that page's address; a generator page (Liquid in the
  * permalink) is addressed by its source path, and never takes a URL a real
  * permalink already claims.
+ * @param {object} options - layers.js's layer options ({ consumerDir, siteData })
  * @returns {Map<string, { rel: string, abs: string, raw: string }>}
  */
-function defaultPagesByUrl() {
+function defaultPagesByUrl(options) {
   const map = new Map();
   const generators = [];
 
-  for (const [rel, abs] of collectLayered([path.join(PATHS.defaults, 'pages')])) {
+  for (const [rel, abs] of collectLayered(layerDirs('pages', options))) {
     const raw = fs.readFileSync(abs, 'utf8');
     const url = permalinkOf(raw);
     if (!url) continue;
@@ -186,7 +165,7 @@ function consumerPagesByUrl(consumerDir) {
  */
 function resolveCustomization({ url, consumerDir, siteData }) {
   const normalized = normalizeUrl(url);
-  const defaults = defaultPagesByUrl();
+  const defaults = defaultPagesByUrl({ consumerDir, siteData });
 
   let entry = defaults.get(normalized);
   let finalUrl = normalized;
@@ -201,7 +180,7 @@ function resolveCustomization({ url, consumerDir, siteData }) {
 
   const page = parseFrontmatter(entry.raw);
   const composition = page.data.layout
-    ? findComposition(page.data.layout, layoutDirsFor({ consumerDir, siteData }))
+    ? findComposition(page.data.layout, layerDirs('layouts', { consumerDir, siteData }))
     : null;
 
   if (composition) {
@@ -291,12 +270,12 @@ function materialize({ url, consumerDir, siteData }) {
  * @returns {Array<{ url: string, lane: string, owned: string|null, source: string }>}
  */
 function listCustomizable({ consumerDir, siteData }) {
-  const layoutDirs = layoutDirsFor({ consumerDir, siteData });
+  const layoutDirs = layerDirs('layouts', { consumerDir, siteData });
   const owned = consumerPagesByUrl(consumerDir);
   const compositionCache = new Map(); // layout name → boolean
 
   const out = [];
-  for (const [url, entry] of defaultPagesByUrl()) {
+  for (const [url, entry] of defaultPagesByUrl({ consumerDir, siteData })) {
     const { data } = parseFrontmatter(entry.raw);
     let lane = 'shell';
     if (data.layout) {

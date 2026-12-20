@@ -8,7 +8,7 @@ const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('fs');
 const path = require('path');
 
-const { VERBS, TARGET_ORDER, SCOPES, FANOUTS, tokensOf, findVerb } = require('../../src/verbs.js');
+const { VERBS, TARGET_ORDER, SCOPES, FANOUTS, tokensOf, findVerb, verbOf, isReadOnlyVerb, verbEnvironment } = require('../../src/verbs.js');
 
 const PACKAGES = path.join(__dirname, '..', '..', '..');
 const FIELDS = ['name', 'aliases', 'scope', 'owners', 'fanout', 'order', 'dryRun', 'readOnly', 'passThrough', 'paths'];
@@ -132,6 +132,49 @@ describe('verbs', () => {
   test('verbs: status says on its row that it reads only, and a verb that writes says it does not', () => {
     assert.strictEqual(findVerb('status').readOnly, true);
     for (const name of ['onboard', 'manage', 'deploy']) assert.strictEqual(findVerb(name).readOnly, false, name);
+  });
+
+  test('verbs: migrate reads only on its row, and an invocation carrying --execute writes', () => {
+    assert.strictEqual(findVerb('migrate').readOnly, true);
+    for (const args of [['migrate'], ['-m'], ['--migrate'], ['migration', '--target=web'], ['status'], ['status', '--json']]) {
+      assert.strictEqual(isReadOnlyVerb(args), true, args.join(' '));
+    }
+    for (const args of [['migrate', '--execute'], ['manage'], ['deploy'], []]) {
+      assert.strictEqual(isReadOnlyVerb(args), false, args.join(' ') || 'no args');
+    }
+  });
+
+  test('verbs: the read-only check reads the verb where the dispatcher does, past a leading flag', () => {
+    assert.strictEqual(isReadOnlyVerb(['--target=web', 'migrate']), true);
+    assert.strictEqual(isReadOnlyVerb(['--target=web', 'migrate', '--execute']), false);
+    assert.strictEqual(isReadOnlyVerb(['-m']), true);
+  });
+
+  test('verbOf: --help wins over a positional, then the positional, then a flag alias', () => {
+    assert.strictEqual(verbOf([]), null);
+    assert.strictEqual(verbOf(['deploy', '--yes']), 'deploy');
+    assert.strictEqual(verbOf(['--yes', 'deploy']), 'deploy');
+    assert.strictEqual(verbOf(['deploy', '--help']), 'help');
+    assert.strictEqual(verbOf(['-h']), 'help');
+    assert.strictEqual(verbOf(['--deploy']), '--deploy');
+  });
+
+  test('verbEnvironment: dev, test, and each verb that makes, checks or ships an artifact have a word, by any token, and no other verb does', () => {
+    const named = Object.fromEntries(VERBS.map((entry) => [entry.name, verbEnvironment(entry.name, { env: {} })]).filter(([, environment]) => environment));
+    assert.deepStrictEqual(named, {
+      dev: 'development', serve: 'development',
+      test: 'testing',
+      build: 'production', audit: 'production', deploy: 'production', package: 'production',
+      publish: 'production', release: 'production', 'finalize-release': 'production',
+      'validate-certs': 'production', 'sign-windows': 'production',
+    });
+
+    assert.deepStrictEqual(['start', '-t', '--build', '-d'].map((token) => verbEnvironment(token, { env: {} })), ['development', 'testing', 'production', 'production']);
+    assert.deepStrictEqual([null, 'no-such-verb'].map((token) => verbEnvironment(token, { env: {} })), [undefined, undefined]);
+  });
+
+  test('verbEnvironment: a lane that already named OMEGA_ENVIRONMENT keeps its word', () => {
+    assert.strictEqual(verbEnvironment('build', { env: { OMEGA_ENVIRONMENT: 'testing' } }), undefined);
   });
 
   test('verbs: the dispatcher derives its contextless and box sets from the registry', () => {

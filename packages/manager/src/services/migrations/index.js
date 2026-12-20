@@ -3,8 +3,8 @@
  * --migration=<name> = that one), and even then as an AUDIT that writes nothing
  * until `--execute`.
  *
- * A `local: true` operation works on the brand's own files, so it needs neither
- * a backend target nor a service account.
+ * Every migration works on the brand's Firestore, so a run needs a backend
+ * target and the service account.
  *
  * A new migration is a handler in ensure/ plus its row in operations.js
  * OPERATIONS.migrations. What each one does: docs/manager/migrations.md.
@@ -47,24 +47,15 @@ module.exports.run = createServiceRunner({
       }
     }
 
-    // Firestore gates apply only to the migrations that actually touch it —
-    // a `local: true` migration works on the brand's own files, so it runs on
-    // a brand with no backend at all
-    const needsFirestore = filteredOperations.some((op) => !op.local);
-
-    if (needsFirestore && !hasTargetOfType(context.brandConfig, 'backend')) {
+    if (!hasTargetOfType(context.brandConfig, 'backend')) {
       return { skip: true, reason: 'no backend target' };
     }
 
-    // Skip for shared Firebase projects — migrations iterate whole collections,
+    // Skip for shared Firebase projects: migrations iterate whole collections,
     // so the owning brand's run covers the project; per-shared-brand runs would
     // just repeat the same migration against the same Firestore
-    if (needsFirestore && context.brandConfig.cloud?.shared === true) {
+    if (context.brandConfig.cloud?.shared === true) {
       return { skip: true, reason: 'shared Firebase project (owning brand runs migrations)' };
-    }
-
-    if (!needsFirestore) {
-      return { operations: filteredOperations };
     }
 
     if (!jetpack.exists(join(context.brandRoot, SERVICE_ACCOUNT_REL))) {

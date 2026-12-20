@@ -12,8 +12,8 @@ const path = require('node:path');
 const JSON5 = require('json5');
 const yaml = require('js-yaml');
 const reads = require('@omega.js/devkit/reads');
-const { deepMerge } = require('./merge.js');
-const { registerHeroAnimationTag } = require('./hero-animations.js');
+const { isPlainObject, mergeValue } = require('@omega.js/config/merge');
+const { registerHeroAnimationTag, HERO_DIR } = require('./hero-animations.js');
 const { slugify } = require('@omega.js/client/modules/slugify.js');
 const Logger = require('@omega.js/devkit/logger');
 
@@ -38,6 +38,9 @@ const KINDS = {
     gallery: { kind: 'component', url: '/test/components', base: '/test/components', label: 'Component library' },
   },
 };
+
+// The section subfolders each base of the `sections` lane holds: the two kinds and the hero animations.
+const SECTION_DIRS = [...Object.values(KINDS).map((kind) => kind.dirname), HERO_DIR];
 
 // Section ids are kebab-case category paths (marketing/hero) — never
 // dotted/absolute/traversal paths.
@@ -160,7 +163,7 @@ async function liquifyDeep(liquid, scope, value) {
   if (Array.isArray(value)) {
     return Promise.all(value.map((item) => liquifyDeep(liquid, scope, item)));
   }
-  if (value && typeof value === 'object') {
+  if (isPlainObject(value)) {
     const out = {};
     for (const [key, item] of Object.entries(value)) out[key] = await liquifyDeep(liquid, scope, item);
     return out;
@@ -179,7 +182,7 @@ function matchesType(value, type) {
   if (value === null || value === undefined) return true; // explicit null = "remove" — always legal
   switch (type) {
     case 'array': return Array.isArray(value);
-    case 'object': return typeof value === 'object' && !Array.isArray(value);
+    case 'object': return isPlainObject(value);
     case 'html': return typeof value === 'string'; // finished markup — slot blocks or capture-passed
     case 'string': case 'number': case 'boolean': return typeof value === type;
     default: return true; // unknown schema type — never punish the caller
@@ -324,7 +327,7 @@ function buildSectionLibrary(options) {
     const argsTable = Object.entries(meta.args || {}).map(([name, spec]) => ({
       name,
       type: typeof spec === 'string' ? spec : (spec && spec.type) || '',
-      description: escapeHtml((spec && typeof spec === 'object' && spec.description) || ''),
+      description: escapeHtml((isPlainObject(spec) && spec.description) || ''),
     }));
     let demo = [];
     if (meta.demo !== undefined) {
@@ -333,7 +336,7 @@ function buildSectionLibrary(options) {
       } else {
         const taken = new Map(); // base slug → how many variants claimed it
         demo = meta.demo.filter((variant) => {
-          const ok = variant && typeof variant === 'object' && typeof variant.label === 'string' && variant.label;
+          const ok = isPlainObject(variant) && typeof variant.label === 'string' && variant.label;
           if (!ok) warn(`showcase ${label}: demo variant without a label — dropped`);
           return ok;
         }).map((variant) => {
@@ -573,13 +576,13 @@ function registerSectionTags(engine, options) {
           const parsed = yaml.load(yamlText);
           if (parsed === null || parsed === undefined) {
             // whitespace-only body — nothing passed
-          } else if (typeof parsed !== 'object' || Array.isArray(parsed)) {
+          } else if (!isPlainObject(parsed)) {
             throw new Error(`{% ${tagName} "${name}" %}: the YAML body must be a mapping of args`);
           } else {
             ({ data: dataArg, ...passed } = parsed);
           }
         }
-        if (dataArg !== undefined && dataArg !== null && (typeof dataArg !== 'object' || Array.isArray(dataArg))) {
+        if (dataArg !== undefined && dataArg !== null && !isPlainObject(dataArg)) {
           warn(`${tagName} "${name}": data must be an object — ignoring ${typeof dataArg}`);
           dataArg = undefined;
         }
@@ -599,7 +602,9 @@ function registerSectionTags(engine, options) {
 
         // ---- schema validation (top level, warn-only)
         const schema = entry.meta.args;
-        if (schema && typeof schema === 'object') {
+        if (schema && !isPlainObject(schema)) {
+          warn(`${tagName} "${name}": its args schema must be an object of { name: type }, so no arg is checked`);
+        } else if (schema) {
           const known = Object.keys(schema);
           const incoming = { ...(dataArg || {}), ...passed, ...slotValues };
           for (const [key, value] of Object.entries(incoming)) {
@@ -616,8 +621,8 @@ function registerSectionTags(engine, options) {
 
         // ---- defaults ← data ← named args, then call-site liquification,
         // then slots (outermost — already rendered)
-        let args = deepMerge(entry.meta.defaults || {}, dataArg || {});
-        args = deepMerge(args, passed);
+        let args = mergeValue(entry.meta.defaults || {}, dataArg || {});
+        args = mergeValue(args, passed);
         args = yield liquifyDeep(this.liquid, scope, args);
         Object.assign(args, slotValues);
 
@@ -683,4 +688,4 @@ function registerSectionTags(engine, options) {
   return engine;
 }
 
-module.exports = { registerSectionTags, collectSectionAssets, buildSectionLibrary, parseInlineArgs, levenshtein, KINDS };
+module.exports = { registerSectionTags, collectSectionAssets, buildSectionLibrary, parseInlineArgs, levenshtein, KINDS, SECTION_DIRS };

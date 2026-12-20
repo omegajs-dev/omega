@@ -12,6 +12,7 @@
  */
 const Context = require('../../dist/omega/context.js');
 const { User } = require('../../dist/omega/helpers/account.js');
+const { errorWithCode } = require('../../dist/omega/helpers/error-with-code.js');
 const { bootOmega } = require('../lib/_boot-omega.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
@@ -100,10 +101,10 @@ describe('Context shape + report() + one-door error semantics', () => {
   test('report-preserves-an-existing-error-code-unless-overridden', async () => {
     const ctx = new Context(omega());
 
-    const carried = Object.assign(new Error('carried'), { code: 404 });
+    const carried = errorWithCode('carried', 404);
     assert.strictEqual(ctx.report(carried).code, 404);
 
-    const overridden = Object.assign(new Error('overridden'), { code: 404 });
+    const overridden = errorWithCode('overridden', 404);
     assert.strictEqual(ctx.report(overridden, { code: 410 }).code, 410);
   });
 

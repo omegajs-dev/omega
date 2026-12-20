@@ -12,6 +12,7 @@ import { renderEmailPreview, renderPushPreview } from './campaign-preview.js';
 import {
   applyRecurrencePattern,
   populateCampaignForm,
+  renderUtmFields,
   resetRecurrence,
   setCampaignType,
   showCampaignId,
@@ -107,6 +108,7 @@ export default class CalendarEvents {
   }
 
   _initForm() {
+    renderUtmFields();
     this.formManager = new FormManager(omega, '#campaign-editor-form', {
       autoReady: true,
       allowResubmit: true,

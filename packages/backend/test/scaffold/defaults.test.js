@@ -289,16 +289,15 @@ describe('Defaults scaffold: devkit engine + real @omega.js/backend file map', (
     assert.ok(result.merged.includes('test/README.md'));
   });
 
-  test('an-old-template-agents-md-converges-keeping-the-consumer-notes', async () => {
-    // The retired per-framework template: its framework section goes, the
-    // notes below its Custom marker stay under the import, loudly.
+  test('an-unmarked-agents-md-converges-keeping-the-consumer-notes', async () => {
+    // A hand-written AGENTS.md: the import lands under Default and every line
+    // of the notes under Custom, loudly.
     const tmp = makeTmp();
-    jetpack.write(path.join(tmp, 'AGENTS.md'),
-      `${DEFAULT_MARKER}\n# OMEGA Backend consumer project\nframework guidance\n\n${CUSTOM_MARKER}\n\n## Project-specific notes\n\nAdd anything specific to THIS project here. Edits below this line are preserved across runs.\n\nOur deploy needs the VPN up.\n`);
+    jetpack.write(path.join(tmp, 'AGENTS.md'), '# Acme notes\n\nOur deploy needs the VPN up.\n');
     const warnings = [];
     const result = scaffoldDefaults({ outputDir: tmp, logger: { log() {}, warn: (m) => warnings.push(m), error: console.error } });
 
-    assert.strictEqual(jetpack.read(path.join(tmp, 'AGENTS.md')), '<!-- ========== Default Values ========== -->\n@node_modules/@omega.js/manager/AGENTS.md\n\n<!-- ========== Custom Values ========== -->\nOur deploy needs the VPN up.\n');
+    assert.strictEqual(jetpack.read(path.join(tmp, 'AGENTS.md')), '<!-- ========== Default Values ========== -->\n@node_modules/@omega.js/manager/AGENTS.md\n\n<!-- ========== Custom Values ========== -->\n# Acme notes\n\nOur deploy needs the VPN up.\n');
     assert.ok(result.merged.includes('AGENTS.md'));
     assert.ok(warnings.some((m) => m.includes('Converged AGENTS.md')), 'the convergence is loud');
   });

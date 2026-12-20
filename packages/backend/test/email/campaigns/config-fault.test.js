@@ -11,7 +11,7 @@
  */
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const cron = loadHandler(require.resolve('../../../dist/omega/events/cron/frequent/marketing-campaigns.js'));
-const { PROCESSING_LEASE_SECONDS } = require('../../../dist/omega/events/cron/helpers/marketing-campaigns.js');
+const { PROCESSING_LEASE_SECONDS, GENERATOR_MAX_ATTEMPTS } =require('../../../dist/omega/events/cron/helpers/marketing-campaigns.js');
 const newsletter = require('../../../dist/omega/libraries/email/generators/newsletter.js');
 const Marketing = require('../../../dist/omega/libraries/email/marketing/index.js');
 const { getNextFutureOccurrence } = require('../../../dist/omega/libraries/email/constants.js');
@@ -255,5 +255,53 @@ describe('Campaign config faults finalize as failed (no forever-retry)', () => {
     assert.strictEqual(doc.status, 'processing', 'a transient AI fault keeps the stale-lease retry path');
     assert.ok(!doc.error, 'no terminal error field is written');
     assert.match(errors[0], /rate limit/, 'the reported reason is the real throw');
+  });
+});
+
+describe('A stored recurrence with no next occurrence fails its own campaign alone', () => {
+  // Stored before the routes refused it, or written straight to Firestore
+  const NO_DAY = { pattern: 'monthly-weekday', nth: 2, hour: 10 };
+  const sent = async () => ({ campaigns: { success: true } });
+
+  /** The campaign ended failed over its recurrence, its due time unmoved. */
+  function assertFailed(doc, sendAt) {
+    assert.strictEqual(doc.status, 'failed', 'it waits for no reclaim');
+    assert.match(doc.error, /recurrence\.day/, 'the error names the field');
+    assert.strictEqual(doc.sendAt, sendAt, 'and it has no next occurrence');
+  }
+
+  test('a due one is sent once, keeps its history and fails; the next campaign is sent', async () => {
+    const now = Math.round(Date.now() / 1000);
+    const { store } = await runCron({
+      '_no-day': emailCampaign(now, { recurrence: NO_DAY }),
+      '_healthy': emailCampaign(now, { recurrence: WEEKLY }),
+    }, { sendCampaign: sent });
+
+    assertFailed(store.get('_no-day'), now - 600);
+    assert.strictEqual([...store.values()].find((doc) => doc.recurringId === '_no-day')?.status, 'sent', 'the send that went out is recorded');
+    assert.strictEqual(store.get('_healthy').status, 'pending', 'the other campaign waits for its next occurrence');
+  });
+
+  test('a stale one whose send started fails in the reclaim; the due campaign is sent', async () => {
+    const now = Math.round(Date.now() / 1000);
+    const { store } = await runCron({
+      '_no-day-stale': emailCampaign(now, {
+        status: 'processing', processingStartedAt: 1, sendStartedAt: 1, recurrence: NO_DAY,
+      }),
+      '_healthy': emailCampaign(now),
+    }, { sendCampaign: sent });
+
+    assertFailed(store.get('_no-day-stale'), now - 600);
+    assert.match([...store.values()].find((doc) => doc.recurringId === '_no-day-stale')?.error, /The send started at/, 'its unconfirmed send is recorded');
+    assert.strictEqual(store.get('_healthy').status, 'sent', 'the run goes on to the due campaign');
+  });
+
+  test('one whose occurrence is skipped unsent fails too', async () => {
+    const now = Math.round(Date.now() / 1000);
+    const { store } = await runCron({
+      '_no-day-empty': generatorCampaign(now, { recurrence: NO_DAY, generatorAttempts: GENERATOR_MAX_ATTEMPTS - 1 }),
+    }, { generate: async () => null });
+
+    assertFailed(store.get('_no-day-empty'), now - 600);
   });
 });

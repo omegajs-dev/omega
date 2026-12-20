@@ -121,6 +121,26 @@ describe('runner command: install', () => {
     assert.strictEqual(code, undefined);
   });
 
+  test("given an org whose runner name passes GitHub's 64 characters, then register-org deletes this box's stale runner there and no other", async (t) => {
+    const org = 'a'.repeat(60);
+    const stale = `omega-runner-${os.hostname().toLowerCase()}-${org}`.slice(0, 64);
+    const deleted = [];
+    // GitHub is a cloud: it lists three runners, and refuses the registration token, which ends the command
+    t.mock.method(globalThis, 'fetch', async (address, { method }) => {
+      const { pathname } = new URL(address);
+      if (method === 'GET') return Response.json({ runners: [{ id: 1, name: stale }, { id: 2, name: 'omega-runner-another-box' }, { id: 3, name: 'hand-made' }] });
+      if (method === 'DELETE') { deleted.push(pathname.split('/').at(-1)); return new Response(null, { status: 204 }); }
+      return Response.json({ message: 'Forbidden' }, { status: 403 });
+    });
+
+    await assert.rejects(
+      () => runner({ _: ['runner', 'register-org', org], _home: mkTmp('omega-runner-register-'), env: boxEnv() }),
+      /lacks admin:org scope/,
+    );
+
+    assert.deepStrictEqual(deleted, ['1']);
+  });
+
   test('given a test run that does not hand in all three steps, then install, and start on a bare box, refuse naming them and write nothing', async (t) => {
     const steps = ['_download', '_discoverOrgs', '_registerOrg'];
     const none = Object.fromEntries(steps.map((name) => [name, undefined]));

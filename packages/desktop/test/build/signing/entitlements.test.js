@@ -55,6 +55,23 @@ describe('entitlements: mac plist generation', () => {
     assert.strictEqual('com.apple.security.network.server' in merged, false);
   }));
 
+  test('writeMacEntitlements: a null leaves a default out of the plist, a new key is carried', step(() => {
+    const { writeMacEntitlements } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'entitlements.js'));
+    const xml = fs.readFileSync(writeMacEntitlements(mkTmp('desktop-entitlements-null-'), {
+      'com.apple.security.network.server': null,
+      'com.apple.security.device.camera': true,
+    }), 'utf8');
+
+    assert.ok(!xml.includes('com.apple.security.network.server'), 'the nulled default is left out');
+    assert.ok(xml.includes('<key>com.apple.security.device.camera</key>\n  <true/>'), 'the new key is carried');
+    assert.ok(xml.includes('<key>com.apple.security.network.client</key>'), 'every other default stays');
+  }));
+
+  test('mergeMacEntitlements: an override that is no map fails, naming the shape', step(() => {
+    const { mergeMacEntitlements } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'entitlements.js'));
+    assert.throws(() => mergeMacEntitlements('build/entitlements.plist'), /platforms\.mac\.entitlements is a string/);
+  }));
+
   test('renderPlist: outputs valid XML with declared DOCTYPE + dict', step(() => {
     const { renderPlist } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'entitlements.js'));
     const xml = renderPlist({

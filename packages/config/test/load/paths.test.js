@@ -5,7 +5,7 @@
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
 
-const { keyPath, itemPath, pathSteps, spellSteps } = require('../../src/paths.js');
+const { keyPath, itemPath, pathSteps, spellSteps, getAtPath } =require('../../src/paths.js');
 
 describe('paths', () => {
   test('keyPath: a key at the root is the key alone, under a parent it joins with a dot', () => {
@@ -31,5 +31,11 @@ describe('paths', () => {
     // A path with no position: its steps join back to the same path
     assert.deepStrictEqual(pathSteps('marketing.campaigns.enabled'), ['marketing', 'campaigns', 'enabled']);
     assert.strictEqual(pathSteps('marketing.campaigns.enabled').join('.'), 'marketing.campaigns.enabled');
+  });
+
+  test('getAtPath: a [key=value] step picks an object holding the key, never a list by its own length', () => {
+    const products = [['a', 'b'], { length: '2', name: 'Plus' }];
+
+    assert.strictEqual(getAtPath({ products }, 'products[length=2].name'), 'Plus');
   });
 });

@@ -10,6 +10,7 @@
 // Taxonomy slugs must match what templates' `omega_slugify` filter produces,
 // so both come from the same template-kit implementation.
 const { omegaSlugify: slugify } = require('@omega.js/template-kit/filters');
+const { humanize } = require('@omega.js/client/modules/text-case.js');
 
 // Deterministic post order shared by the posts collection AND taxonomy
 // aggregation: date desc, slug asc tie-break — same-date posts must order
@@ -98,22 +99,6 @@ function registerCollections(eleventyConfig, collectionsHolder, dynamicCollectio
 }
 
 /**
- * The DISPLAY name of a taxonomy term: `time-tracking-tools` reads "Time
- * Tracking Tools" in its page's title, h1 and description, matching the titles
- * a migrating brand already ranks with. Runs of separators collapse, so no
- * title carries a double space. The SLUG is untouched, so no URL moves.
- * @param {string} name - the term as the corpus spelled it
- * @returns {string}
- */
-function humanizeTerm(name) {
-  return String(name)
-    .split(/[\s_-]+/)
-    .filter(Boolean)
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
-    .join(' ');
-}
-
-/**
  * Aggregate a collection's taxonomy from a dotted frontmatter field. Terms are
  * keyed by SLUG: real corpora mix spellings ("Marketing", "marketing"), and two
  * pages at one permalink fail the Eleventy build. The most frequent spelling
@@ -149,7 +134,10 @@ function aggregateTaxonomy(api, { tag, field, order }) {
   return [...groups.values()]
     .map(({ spellings, ...group }) => ({
       ...group,
-      name: humanizeTerm([...spellings.entries()].sort((a, b) => b[1] - a[1])[0][0]),
+      // The display name: `time-tracking-tools` reads "Time Tracking Tools" in
+      // its page's title, h1 and description. The SLUG is untouched, so no URL
+      // moves. A frontmatter list may hold a number, so the winner is stringified.
+      name: humanize(String([...spellings.entries()].sort((a, b) => b[1] - a[1])[0][0])),
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }

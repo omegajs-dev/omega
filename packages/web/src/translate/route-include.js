@@ -1,17 +1,21 @@
 /**
- * Which page routes the translation pass sends to a provider: the config list
- * `translation.include`, read like a .gitignore. The LAST pattern matching a route
+ * Which page routes the translation pass sends to a provider: `translation.include`,
+ * `true`, `false` or a list read like a .gitignore. The LAST pattern matching a route
  * decides it, `!` negates, and a route no pattern matches is not translated. A
- * brand list REPLACES the default outright.
+ * brand value REPLACES the default outright.
  *
- * A page overrides the list with `translation.include: true`/`false`, which the
- * build stamps on `<html>`: the pass runs over dist/, with no frontmatter in reach.
- * The framework's OWN default pages are excluded by ./default-routes.js, and no
- * list or stamp can put one back in front of a provider.
+ * A page overrides it with the same key in the same shapes, answered for the page's
+ * own URL and stamped on `<html>`: the pass runs over dist/, with no frontmatter in
+ * reach. The framework's OWN default pages are excluded by ./default-routes.js, and
+ * no value or stamp can put one back in front of a provider.
  */
 const { minimatch } = require('minimatch');
 const { TRANSLATION_INCLUDE_DEFAULT } = require('@omega.js/config/schema');
+const { isPlainObject } = require('@omega.js/config/merge');
 const { readHtmlStamp } = require('../html-stamp.js');
+
+// The ONE key a page may write under a bare `translation:`.
+const PAGE_TRANSLATION_KEYS = new Set(['include']);
 
 // The stamp the root layout writes when a page declares `translation.include`.
 // Quoting is optional: production HTML goes through the minifier on its way to
@@ -47,17 +51,32 @@ function matches(route, pattern) {
 }
 
 /**
- * Is this route translated, given an include list? The LAST pattern that
- * matches decides; no match at all means no.
- * @param {string} route - a built page's route ('' is the home page)
- * @param {string[]} patterns - the `translation.include` list
+ * Is a value one of the shapes `translation.include` takes: true, false or a list of globs?
+ * @param {*} include
  * @returns {boolean}
  */
-function routeIncluded(route, patterns) {
+function isInclude(include) {
+  return typeof include === 'boolean' || (Array.isArray(include) && include.every((entry) => typeof entry === 'string'));
+}
+
+/**
+ * Is this route translated, given `translation.include`? `true` is the list
+ * `['**']` and `false` is `[]`. The LAST pattern that matches decides; no match
+ * at all means no.
+ * @param {string} route - a built page's route ('' is the home page)
+ * @param {boolean|string[]} include - the `translation.include` value
+ * @returns {boolean}
+ */
+function routeIncluded(route, include) {
+  if (!isInclude(include)) {
+    throw new Error(`[@omega.js/web:translate] translation.include is ${JSON.stringify(include)}: it takes true, false or a list of route globs`);
+  }
+
   const normalized = normalizeRoute(route);
+  const patterns = include === true ? ['**'] : (include === false ? [] : include);
   let included = false;
 
-  for (const entry of patterns || []) {
+  for (const entry of patterns) {
     const negated = String(entry).startsWith('!');
     const pattern = normalizeRoute(negated ? String(entry).slice(1) : entry);
 
@@ -68,17 +87,40 @@ function routeIncluded(route, patterns) {
 }
 
 /**
- * The include list a resolved config carries. A load through @omega.js/config
- * always resolves the schema default into it; a caller that hand-built a
- * config (a test, a fixture) gets the same framework answer here rather than a
- * silently empty list, which would translate nothing.
+ * The `translation.include` a resolved config carries. A load through @omega.js/config
+ * always resolves the schema default into it; a caller that hand-built a config (a
+ * test, a fixture) gets the same framework answer here rather than a silently
+ * empty list, which would translate nothing. A null is no value, as at every level.
  * @param {object} config - resolved config
- * @returns {string[]}
+ * @returns {boolean|string[]}
  */
-function includePatterns(config) {
+function configInclude(config) {
   const include = config && config.translation && config.translation.include;
 
-  return Array.isArray(include) ? include : TRANSLATION_INCLUDE_DEFAULT;
+  return include == null ? TRANSLATION_INCLUDE_DEFAULT : include;
+}
+
+/**
+ * What is wrong with a page's bare `translation:` block, or null when nothing is. It
+ * is a config SECTION name opened to page frontmatter for `include` alone, in the
+ * config key's own shapes; anything else looks like the page's answer and reaches nothing.
+ * @param {*} block - the page's own `translation` frontmatter (undefined when absent)
+ * @returns {string|null}
+ */
+function pageTranslationError(block) {
+  const rest = 'the rest of the section is omega.json5 config, overridden under a `config:` parent (docs/web/frontmatter.md).';
+  const stray = isPlainObject(block) ? Object.keys(block).filter((key) => !PAGE_TRANSLATION_KEYS.has(key)) : [];
+
+  if (stray.length) {
+    return `bare \`translation:\` in page frontmatter carries ${stray.map((key) => `\`${key}\``).join(', ')}. `
+      + `The only page-level translation key is \`include\`; ${rest}`;
+  }
+
+  if (block === undefined || (isPlainObject(block) && (block.include == null || isInclude(block.include)))) return null;
+
+  return `bare \`translation:\` in page frontmatter is ${JSON.stringify(block)}, and the page-level shape is `
+    + "`translation: { include: true | false | [route globs] }`, the same three shapes the site's `translation.include` "
+    + `takes; ${rest}`;
 }
 
 /**
@@ -94,4 +136,4 @@ function readTranslateStamp(html) {
   return value === 'true' ? true : (value === 'false' ? false : null);
 }
 
-module.exports = { routeIncluded, includePatterns, readTranslateStamp, normalizeRoute };
+module.exports = { routeIncluded, configInclude, pageTranslationError, readTranslateStamp, normalizeRoute };

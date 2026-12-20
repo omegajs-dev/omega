@@ -31,7 +31,7 @@ describe('Admin get stats operation', () => {
   test('stats-with-update', async () => {
     const http = (await emulator()).http.as('admin');
     const response = await http.get('omega/admin/stats', {
-      update: { users: true },
+      update: true,
     });
 
     assertSuccess(response, 'Get stats with update should succeed');
@@ -42,9 +42,11 @@ describe('Admin get stats operation', () => {
   // Test 4: Stats contains metadata
   test('stats-has-metadata', async () => {
     const http = (await emulator()).http.as('admin');
-    await http.get('omega/admin/stats', {
-      update: { users: true },
+    const updated = await http.get('omega/admin/stats', {
+      update: true,
     });
+
+    assertSuccess(updated, 'the update the metadata is read after succeeds');
 
     const response = await http.get('omega/admin/stats', {});
 

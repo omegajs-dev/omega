@@ -23,6 +23,7 @@ import { loadOnce, loadFirestore, loadMessaging } from './modules/firebase-servi
 // a browser is `config.environment`, the build fact every OMEGA surface bakes.
 import { getEnvironment, isDevelopment, isProduction, isTesting } from '@omega.js/config/environment';
 import { devFactMissing } from '@omega.js/config/dev-facts';
+import { mergeValue } from '@omega.js/config/merge';
 import { requiredPort, localApiUrl, localFunctionsUrl, localAuthEmulatorUrl } from './modules/dev-ports.js';
 
 const firebaseLogger = createLogger('firebase');
@@ -266,10 +267,6 @@ class Omega {
         }
       },
       firebase: {
-        app: {
-          enabled: true,
-          config: {}
-        },
         appCheck: {
           enabled: false,
           config: {
@@ -398,7 +395,7 @@ class Omega {
     };
 
     // Deep merge configuration with defaults
-    const merged = this._deepMerge(defaults, this._canonicalConfiguration(configuration));
+    const merged = mergeValue(defaults, this._canonicalConfiguration(configuration));
 
     // Evaluate string expressions for timeout values
     if (merged.exitPopup?.config?.timeout) {
@@ -426,8 +423,8 @@ class Omega {
    * The ONE bridge from omega.json5's shape to this contract, so no surface maps
    * its own config (docs/client/index.md):
    * - `client` IS this contract's top level (auth, consent, exitPopup, ...).
-   * - A DSN at `monitoring.providers.sentry` IS the reporting switch, and it
-   *   outranks a `client.sentry` blob.
+   * - A DSN at `monitoring.providers.sentry` IS the reporting switch, laid over
+   *   everything else last, so nothing in `client` decides it.
    *
    * @param {object} configuration - the resolved subset a surface baked.
    * @returns {object} the same facts in this contract's shape.
@@ -435,34 +432,9 @@ class Omega {
   _canonicalConfiguration(configuration) {
     const { client, ...config } = configuration || {};
     const sentry = config.monitoring?.providers?.sentry;
+    const merged = mergeValue(config, client || {});
 
-    // The off state rides BEFORE the blob, so a brand parked at the legacy home
-    // keeps its own switch; a real DSN rides AFTER it and wins.
-    const base = sentry?.dsn ? config : this._deepMerge(config, { sentry: { enabled: false, config: {} } });
-    const merged = this._deepMerge(base, client || {});
-
-    return sentry?.dsn ? this._deepMerge(merged, { sentry: { enabled: true, config: sentry } }) : merged;
-  }
-
-  _deepMerge(target, source) {
-    const output = Object.assign({}, target);
-    if (isObject(target) && isObject(source)) {
-      Object.keys(source).forEach(key => {
-        if (isObject(source[key])) {
-          if (!(key in target))
-            Object.assign(output, { [key]: source[key] });
-          else
-            output[key] = this._deepMerge(target[key], source[key]);
-        } else {
-          Object.assign(output, { [key]: source[key] });
-        }
-      });
-    }
-    return output;
-
-    function isObject(item) {
-      return item && typeof item === 'object' && !Array.isArray(item);
-    }
+    return mergeValue(merged, { sentry: { enabled: !!sentry?.dsn, config: sentry || {} } });
   }
 
   _setHtmlDataAttributes() {
@@ -504,24 +476,13 @@ class Omega {
     return bridge;
   }
 
-  // The Firebase web SDK config blob: `cloud.config` (omega.json5's home) first,
-  // then the nested `firebase.app.config`. A blob counts only when a value is
-  // non-empty: a config merge can hand a Firebase-less site all empty strings,
-  // which must resolve to null (no init, no URL derivation).
+  // The Firebase web SDK config blob, omega.json5's `cloud.config`. It counts only
+  // when a value is non-empty: a config merge can hand a Firebase-less site all
+  // empty strings, which must resolve to null (no init, no URL derivation).
   _resolveFirebaseConfig() {
-    const hasValues = (blob) => !!blob
-      && typeof blob === 'object'
-      && Object.values(blob).some((value) => value);
-
     const cloud = this.config.cloud?.config;
-    if (hasValues(cloud)) {
-      return cloud;
-    }
-    const nested = this.config.firebase?.app?.config;
-    if (hasValues(nested)) {
-      return nested;
-    }
-    return null;
+
+    return cloud && typeof cloud === 'object' && Object.values(cloud).some((value) => value) ? cloud : null;
   }
 
   async _initializeFirebase() {

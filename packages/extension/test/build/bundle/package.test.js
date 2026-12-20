@@ -428,6 +428,28 @@ describe('package task: the one build.js ships, no build.json sidecar, manifest 
     });
   }));
 
+  test('the manifest merges by the one rule: a left-out key gets the default, a null removes it, an array replaces', step(async () => {
+    const compiled = async (extra) => {
+      const tmp = stageProject({ files: { 'dist/manifest.json': MANIFEST(extra) } });
+      let manifest;
+      await inProject(tmp, async (task) => {
+        const outputDir = path.join(tmp, 'out');
+        await task.compileManifest(outputDir, 'chrome');
+        manifest = JSON.parse(fs.readFileSync(path.join(outputDir, 'manifest.json'), 'utf8'));
+      });
+      return manifest;
+    };
+
+    const absent = await compiled(`description: 'no side panel named'`);
+    assert.deepStrictEqual(absent.side_panel, { default_path: 'views/sidepanel/index.html' });
+
+    const removed = await compiled('side_panel: null');
+    assert.strictEqual('side_panel' in removed, false, 'a null ships no side panel');
+
+    const listed = await compiled(`permissions: ['storage']`);
+    assert.deepStrictEqual(listed.permissions, ['storage']);
+  }));
+
   test('firefox: a missing browser_specific_settings.gecko.id FAILS the compile', step(async () => {
     const tmp = stageProject({
       files: { 'dist/manifest.json': MANIFEST(`description: 'no gecko id anywhere'`) },

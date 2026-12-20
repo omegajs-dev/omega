@@ -5,6 +5,8 @@
 //   items.map(omega.utilities.escapeHTML); // ✓ works
 // Safe because `omega.utilities` is built once per instance, so an alias always points at the live one.
 
+import { isPlainObject } from '@omega.js/config/merge';
+
 // The only schemes a renderMarkdown link may carry. sanitizeURL rejects
 // javascript: and data:, but it resolves a bare path against the current origin,
 // so a link is only ever made from a URL that spells its own scheme.
@@ -126,7 +128,7 @@ class Utilities {
     }
 
     // Objects — shallow clone, recurse each value
-    if (typeof input === 'object') {
+    if (isPlainObject(input)) {
       const result = {};
       for (const [key, value] of Object.entries(input)) {
         result[key] = this.escapeHTML(value);

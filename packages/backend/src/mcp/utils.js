@@ -2,6 +2,9 @@ const path = require('path');
 const jetpack = require('fs-jetpack');
 const { defaultExport } = require('@omega.js/devkit/run-consumer-hook');
 const safeCompare = require('../omega/helpers/safe-compare.js');
+const { toJsonSchema } = require('../omega/helpers/schema.js');
+const Settings = require('../omega/services/settings.js');
+const { FRAMEWORK_SCHEMAS_DIR, resolveRoutePath } = require('../omega/framework-dirs.js');
 
 const ROLE_HIERARCHY = {
   admin: ['admin', 'user', 'public'],
@@ -116,6 +119,36 @@ function buildToolMap(builtinTools, consumerTools) {
 }
 
 /**
+ * A built-in tool's inputs: the JSON Schema of the route schema its call is
+ * validated against, named by the router's own resolveRoutePath(), so the tool
+ * offers exactly what the route takes.
+ * @param {object} tool - `{ method, path }`: the method as a tool writes it
+ *   (`GET`) and the path as served (`/omega/admin/firestore`)
+ * @returns {object} The declaration as JSON Schema (toJsonSchema()), read as
+ *   Settings.resolve() reads it, for a signed-out caller with an empty request
+ * @throws {Error} When the route has no schema file, as declarationOf() throws
+ */
+function routeInputSchema({ method, path: servedPath }) {
+  return toJsonSchema(Settings.declarationOf({ dir: FRAMEWORK_SCHEMAS_DIR, schema: resolveRoutePath({ path: servedPath }), request: { method } }));
+}
+
+/**
+ * The built-in tools, each given its route schema's inputs (routeInputSchema()).
+ * @param {object[]} tools - The built-in tool definitions, none typing an `inputSchema`
+ * @returns {object[]} A new list, each tool with its `inputSchema`
+ * @throws {Error} When a tool types its own `inputSchema`, naming it
+ */
+function withRouteInputs(tools) {
+  return tools.map((tool) => {
+    if (Object.hasOwn(tool, 'inputSchema')) {
+      throw new Error(`[@omega.js/backend:mcp] Built-in tool "${tool.name}" types its own inputSchema: a built-in tool's inputs are its route schema's`);
+    }
+
+    return { ...tool, inputSchema: routeInputSchema(tool) };
+  });
+}
+
+/**
  * Answer a request with a JSON body (the MCP HTTP surface's one JSON door:
  * handler.js and oauth.js both answer through it).
  */
@@ -130,6 +163,8 @@ module.exports = {
   filterToolsByRole,
   loadConsumerTools,
   buildToolMap,
+  routeInputSchema,
+  withRouteInputs,
   sendJson,
   ROLE_HIERARCHY,
 };

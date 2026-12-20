@@ -9,6 +9,7 @@
  */
 const JSON5 = require('json5');
 const { isTesting } = require('@omega.js/config/environment');
+const { isPlainObject } = require('@omega.js/config/merge');
 const { emptyTokens, buildTokens, addTokens } = require('../tokens.js');
 
 // The test provider bills nothing — counts are simulated, prices stay zero
@@ -225,7 +226,7 @@ function stringifyLoose(content) {
   // Plain objects (e.g. prompt-template settings) flatten to their raw values
   // so directives embedded in them stay parseable (JSON.stringify would escape
   // the quotes inside a directive's JSON payload)
-  if (content && typeof content === 'object') {
+  if (isPlainObject(content)) {
     return Object.values(content)
       .map((value) => (typeof value === 'string' ? value : `${value}`))
       .join('\n');

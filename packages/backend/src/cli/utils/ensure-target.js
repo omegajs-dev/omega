@@ -24,6 +24,7 @@ const targetDependencies = require('@omega.js/devkit/target-dependencies');
 const { scaffoldDefaults } = require('../../utils/scaffold-defaults.js');
 const { isCustomProject, frameworkOwnedScripts, FIREBASE_ONLY_SCAFFOLD, CUSTOM_OWNED_SCRIPTS } = require('./project-type');
 const { safeInstall } = require('./safe-install');
+const { BRAND_RULES_FILE, ensureBrandRulesSource } = require('./compile-rules');
 // The framework's own manifest: its `omega.functionsRuntime` is the pinned
 // Cloud Functions runtime every consumer app inherits, decoupled from
 // `engines.node`, the DEV floor (`>=22.22`): Firebase provides the cloud
@@ -108,33 +109,12 @@ function scaffoldConfigs(projectDir, result, { env }) {
     result.written.push('.firebaserc');
   }
 
-  // firebase.json — scaffold or migrate
+  // firebase.json: scaffolded when missing or empty, else the brand's as it is.
+  // An empty file reads as no content, so the template replaces it.
   const firebaseJsonPath = path.join(projectDir, 'firebase.json');
-  const firebaseJSON = loadJSON(firebaseJsonPath);
-  if (skipsFirebaseFile('firebase.json')) {
-    // Nothing: not even the dist/ migration below, which would rewrite a
-    // file this mode never asked for.
-  } else if (!hasContent(firebaseJSON)) {
-    // An empty file reads as no content, so the template replaces it.
+  if (!skipsFirebaseFile('firebase.json') && !hasContent(loadJSON(firebaseJsonPath))) {
     jetpack.copy(path.join(TEMPLATES_DIR, 'firebase.json'), firebaseJsonPath, { overwrite: true });
     result.written.push('firebase.json');
-  } else {
-    // Migrate legacy `functions` → `dist` (src/dist pillar): the functions
-    // source and hosting public dir must point at the staged output tree.
-    let dirty = false;
-    const fnBlock = Array.isArray(firebaseJSON.functions) ? firebaseJSON.functions[0] : firebaseJSON.functions;
-    if (fnBlock && fnBlock.source === 'functions') {
-      fnBlock.source = 'dist';
-      dirty = true;
-    }
-    if (firebaseJSON.hosting && firebaseJSON.hosting.public === 'public') {
-      firebaseJSON.hosting.public = 'dist/public';
-      dirty = true;
-    }
-    if (dirty) {
-      writeJson(firebaseJsonPath, firebaseJSON);
-      result.changed.push('firebase.json (functions source + hosting public → dist/)');
-    }
   }
 
   // src/index.js — the AUTHORED Cloud Functions entry (src/dist pillar);
@@ -145,14 +125,11 @@ function scaffoldConfigs(projectDir, result, { env }) {
     result.written.push('src/index.js');
   }
 
-  // firestore.rules, the brand's SOURCE half. Seeded HERE, before the
-  // stage compiles it, so a virgin target's first stage already has a real
-  // source to splice the framework half into. Migration off a legacy marker
-  // block + the hook lint belong to the firestore-rules-file check.
-  const firestoreRulesPath = path.join(projectDir, 'firestore.rules');
-  if (!skipsFirebaseFile('firestore.rules') && !jetpack.exists(firestoreRulesPath)) {
-    jetpack.copy(path.join(TEMPLATES_DIR, 'firestore.rules'), firestoreRulesPath);
-    result.written.push('firestore.rules');
+  // firestore.rules, the brand's SOURCE half, seeded when missing or empty. Seeded
+  // HERE, before the stage compiles it, so a virgin target's first stage already
+  // has a real source to splice the framework half into.
+  if (!skipsFirebaseFile(BRAND_RULES_FILE) && ensureBrandRulesSource({ projectDir }).created) {
+    result.written.push(BRAND_RULES_FILE);
   }
 
   // database.rules.json — firebase.json references it and the emulator dies
@@ -219,11 +196,6 @@ function scaffoldPackageJson(projectDir, result, { env }) {
  * @param {{ warn: function, env: object }} options - The caller's warning logger (the engine's own), and ensureTarget's `env`.
  */
 function copyDefaults(projectDir, result, { warn, env }) {
-  const defaultsDir = path.resolve(__dirname, '../../defaults');
-
-  // Optional — older @omega.js/backend versions shipped no defaults tree
-  if (!jetpack.exists(defaultsDir)) return;
-
   const applied = scaffoldDefaults({
     outputDir: projectDir,
     logger: { log: () => {}, warn, error: warn },
@@ -232,20 +204,6 @@ function copyDefaults(projectDir, result, { warn, env }) {
 
   result.written.push(...applied.written);
   result.merged.push(...applied.merged);
-}
-
-/**
- * Sweep the transient artifacts older runs left in the tree — today just the
- * reload trigger `npx omega watch` writes. Log sweeping belongs to the boot
- * lanes (base-command's sweepStaleLogs), which run it per boot.
- *
- * @param {string} projectDir - The target root.
- */
-function cleanupGeneratedArtifacts(projectDir) {
-  const triggerFile = path.join(projectDir, 'functions', 'omega-reload-trigger.js');
-  if (jetpack.exists(triggerFile)) {
-    jetpack.remove(triggerFile);
-  }
 }
 
 /**
@@ -290,7 +248,6 @@ async function ensureTarget(options) {
   scaffoldConfigs(projectDir, result, { env });
   scaffoldPackageJson(projectDir, result, { env });
   copyDefaults(projectDir, result, { warn, env });
-  cleanupGeneratedArtifacts(projectDir);
 
   await targetDependencies.ensurePeerDependencies({ projectDir, package: PACKAGE_JSON, log, warn, safeInstall, env });
 

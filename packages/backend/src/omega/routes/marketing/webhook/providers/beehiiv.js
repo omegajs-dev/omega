@@ -11,6 +11,7 @@
  */
 const { isCapturing } = require('../../../../libraries/capture-gate.js');
 const { stamp } = require('../../../../libraries/stamp.js');
+const BeehiivLib = require('../../../../libraries/email/providers/beehiiv.js');
 
 const REVOKE_EVENT_TYPES = new Set([
   'subscription.unsubscribed',
@@ -92,7 +93,7 @@ async function handleEvent({ omega, ctx, parsed }) {
   // publication id is config's, read by the provider's getPublicationId(), an
   // operation its row pins.
   if (publicationId) {
-    const ourPublicationId = require('../../../../libraries/email/providers/beehiiv.js').getPublicationId();
+    const ourPublicationId = BeehiivLib.getPublicationId();
 
     if (!ourPublicationId) {
       ctx.log(`beehiiv webhook: no publication configured for this brand, skipping event ${eventId}`);

@@ -22,6 +22,7 @@ const { hearStop } = require('@omega.js/devkit/stop-signals');
 const { runProgram, assertEnded } = require('@omega.js/devkit/start-program');
 const { spawnShell } = require('../utils/spawn-shell');
 const { deployPrecheck } = require('../utils/deploy-precheck');
+const { STAGED_DIR } = require('../utils/stage-functions');
 
 class DeployCommand extends BaseCommand {
   async execute() {
@@ -76,7 +77,7 @@ class DeployCommand extends BaseCommand {
    */
   async dispatchDeploy(config) {
     const self = this.main;
-    const dryRun = self.argv?.dryRun || self.argv?.['dry-run'];
+    const dryRun = self.argv?.dryRun;
 
     // The NETWORK half, as a precheck: the runner has no `.env` and no service
     // account, so the workflow rebuilds both from repo secrets. A DRY RUN runs
@@ -155,7 +156,7 @@ class DeployCommand extends BaseCommand {
     const only = self.argv?.only ? ` --only ${self.argv.only}` : '';
 
     // The plan and nothing else, the same line the other three print.
-    if (self.argv?.dryRun || self.argv?.['dry-run']) {
+    if (self.argv?.dryRun) {
       return this.log(`DRY RUN, would run: firebase deploy${only} (this machine)`);
     }
 
@@ -200,10 +201,8 @@ class DeployCommand extends BaseCommand {
       // hosting on Spark plans where functions would demand Blaze).
 
       // Local file: dependencies (local-first @omega.js packages) can't be
-      // followed by Cloud Build, so stage them into the upload as packed tarballs
-      const firebaseJSON = jetpack.read(path.join(self.firebaseProjectPath, 'firebase.json'), 'json') || {};
-      const functionsBlock = Array.isArray(firebaseJSON.functions) ? firebaseJSON.functions[0] : firebaseJSON.functions;
-      const functionsPath = path.join(self.firebaseProjectPath, functionsBlock?.source || 'dist');
+      // followed by Cloud Build, so pack them into the staged tree, never into another codebase
+      const functionsPath = path.join(self.firebaseProjectPath, STAGED_DIR);
       const deployingFunctions = !self.argv?.only || String(self.argv.only).split(',').some((t) => t.trim().startsWith('functions'));
 
       // Without an Artifact Registry cleanup policy, firebase deploy EXITS 1

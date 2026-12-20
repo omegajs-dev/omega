@@ -670,6 +670,16 @@ describe('test-command', () => {
     assert.match(calls[0].argv.join(' '), /--filter[= ]refund/, 'the filter reached the script');
   });
 
+  test("a custom target's own test script starts with the brand's keys, read for testing", async () => {
+    const brand = customBrand({ api: { script: `node -e "require('fs').writeFileSync('probe.txt', String(process.env.TEST_FOLD_PROBE))"`, suites: {} } });
+    jetpack.write(path.join(brand, '.env'), 'TEST_FOLD_PROBE="base-made-up"\n');
+    jetpack.write(path.join(brand, '.env.testing'), 'TEST_FOLD_PROBE="testing-made-up"\n');
+
+    await runTestCommand(brand, [], { env: ownEnv([...CI_FLAGS, 'TEST_FOLD_PROBE']) });
+
+    assert.strictEqual(jetpack.read(path.join(brand, 'targets', 'api', 'probe.txt')), 'testing-made-up');
+  });
+
   test('a custom target\'s framework scope says it has no framework suites and runs nothing', async () => {
     const { brand } = stageBrand({ custom: true });
     await runTestCommand(brand, [], { target: 'api', scope: 'framework' });

@@ -1,4 +1,5 @@
 import powertools from 'node-powertools';
+import transitions from '../../firestore/payments-webhooks/transitions/index.js';
 
 /**
  * Expire PayPal pending cancellations. PayPal cancels at once and fires NO webhook at
@@ -12,7 +13,6 @@ import powertools from 'node-powertools';
  */
 export default async ({ ctx, omega, context }) => {
   const admin = omega.firebase.admin;
-  const { default: transitions } = await import('../../firestore/payments-webhooks/transitions/index.js');
 
   const now = new Date();
   const nowStr = powertools.timestamp(now, { output: 'string' });

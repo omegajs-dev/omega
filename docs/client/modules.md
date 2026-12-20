@@ -85,7 +85,7 @@ const { user } = omega.auth;
 - **`isSupported()`**: synchronous. True when the browser has Notification, a service worker and the Push API, and Firebase is configured (`omega.firebaseApp`). It never loads the messaging SDK
 - **Messaging instance**: every method that needs it awaits `omega.loadFirebaseMessaging()`, so the SDK loads at the first subscribe, token read or foreground listener, once per page
 - **Storage**: Saves to localStorage and Firestore
-- **VAPID key**: resolved from `config.cloud.messaging.vapidKey` (the omega.json5 home; the web engine bridges it into the `firebase.messaging.config.vapidKey` contract shape too). Public by design.
+- **VAPID key**: read from `config.cloud.messaging.vapidKey`, omega.json5's one home for it. Public by design.
 
 ## ServiceWorker (`service-worker.js`)
 

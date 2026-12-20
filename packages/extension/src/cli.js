@@ -1,11 +1,18 @@
 // Libraries
 const path = require('path');
 const { createCliRouter } = require('@omega.js/devkit/cli-router');
+const { verbOf, verbEnvironment } = require('@omega.js/devkit/verbs');
+const { setEnvironment } = require('@omega.js/config/environment');
+
+// The verb's environment, named before any command loads, so its .env overlay and the
+// config overlay build.js composes are one word.
+const environment = verbEnvironment(verbOf(process.argv.slice(2)));
+if (environment) setEnvironment(environment);
 
 // Resolve the .env cascade from the project root
-// (shell > local .env > brand .env > company .env). The target name delivers
-// the schema's `deliverAs` renames into process.env: the brand's
-// GOOGLE_ANALYTICS_SECRET_EXTENSION arrives as GOOGLE_ANALYTICS_SECRET.
+// (shell > target .env > brand .env > company .env), with that environment's overlay.
+// The target name keeps the shared levels to the extension's keys, as its CI build gets
+// them, and delivers GOOGLE_ANALYTICS_SECRET_EXTENSION as GOOGLE_ANALYTICS_SECRET.
 require('@omega.js/config').loadEnv(process.cwd(), { target: 'extension' });
 
 // Dispatch is the shared devkit router's; this file owns only the alias table

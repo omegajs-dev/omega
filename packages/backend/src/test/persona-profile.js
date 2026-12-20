@@ -4,6 +4,7 @@
  * the same on every boot.
  */
 
+const { isPlainObject } = require('@omega.js/config/merge');
 const { stamp } = require('../omega/libraries/stamp.js');
 
 /**
@@ -145,7 +146,7 @@ function seededProfile(key, domain) {
  */
 function fillMissing(target, source) {
   for (const [key, value] of Object.entries(source)) {
-    if (value && typeof value === 'object' && !Array.isArray(value)) {
+    if (isPlainObject(value)) {
       if (!target[key] || typeof target[key] !== 'object') {
         target[key] = {};
       }

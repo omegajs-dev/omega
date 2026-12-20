@@ -7,8 +7,8 @@
  * so overlapping runs never double-send, and stamps `sendStartedAt` right before its
  * send. A run that dies before that stamp leaves it to the stale-lease reclaim, which
  * sends it again; one that dies after it is never sent again by itself. A permanent
- * fault (an unknown type or generator, a CODED 400 from the send, the pipeline or a
- * provider result) is marked 'failed', never retried; every other failure is transient.
+ * fault (an unknown type or generator, a CODED 400 from the send, a generator, a result
+ * or the recurrence) is marked 'failed', never retried; any other failure is transient.
  */
 import moment from 'moment';
 import pushid from 'pushid';
@@ -102,9 +102,9 @@ export default async ({ ctx, omega }) => {
           return;
         }
 
-        const nextSendAt = await advanceOccurrence(ref, data, now);
+        const words = await advanceOccurrence(ref, data, now);
 
-        ctx.log(`Newsletter is off (${newsletterOn.path}: false) on ${campaignId}, skipping to next occurrence: ${moment.unix(nextSendAt).toISOString()}`);
+        ctx.log(`Newsletter is off (${newsletterOn.path}: false) on ${campaignId}, occurrence skipped, ${words}`);
         return;
       }
 
@@ -144,9 +144,9 @@ export default async ({ ctx, omega }) => {
 
         if (attempts >= GENERATOR_MAX_ATTEMPTS) {
           if (recurrence) {
-            const nextSendAt = await advanceOccurrence(ref, data, now);
+            const words = await advanceOccurrence(ref, data, now);
 
-            ctx.log(`Generator "${generator}" yielded nothing ${attempts}x on ${campaignId}, skipping to next occurrence: ${moment.unix(nextSendAt).toISOString()}`);
+            ctx.log(`Generator "${generator}" yielded nothing ${attempts}x on ${campaignId}, occurrence skipped, ${words}`);
           } else {
             await failCampaign(ref, ctx, `Generator "${generator}" yielded no content after ${attempts} attempts`);
           }
@@ -358,8 +358,8 @@ async function reclaimCampaign(admin, doc, ctx, now) {
     const error = unconfirmedSendError(data.sendStartedAt);
 
     if (!data.recurrence) {
-      tx.set(ref, { status: 'failed', error, metadata: { updated: stamp() } }, { merge: true });
-      return { error };
+      tx.set(ref, failedFields(error), { merge: true });
+      return { error, words: 'marked failed' };
     }
 
     const origin = data.generator ? { generatedFrom: doc.id } : { recurringId: doc.id };
@@ -371,7 +371,7 @@ async function reclaimCampaign(admin, doc, ctx, now) {
     });
     tx.set(ref, next, { merge: true });
 
-    return { error, nextSendAt: next.sendAt };
+    return { error, words: occurrenceWords(next) };
   });
 
   if (!outcome) {
@@ -384,18 +384,14 @@ async function reclaimCampaign(admin, doc, ctx, now) {
     return;
   }
 
-  const after = outcome.nextSendAt
-    ? `moved to its next occurrence: ${moment.unix(outcome.nextSendAt).toISOString()}`
-    : 'marked failed';
-
-  ctx.error(`Campaign ${doc.id} ${after}. ${outcome.error}`);
+  ctx.error(`Campaign ${doc.id} ${outcome.words}. ${outcome.error}`);
 }
 
 /**
- * A coded 400 is the framework's config-fault convention (the email library's
- * errorWithCode(..., 400), notification.js's missing-brand.url throw, the AI
- * library's invalid-request rejects). It marks a permanent fault: nothing
- * heals it but a human editing the config or the prompt.
+ * A coded 400 is the framework's config-fault convention (errorWithCode(..., 400)
+ * from helpers/error-with-code.js, and the AI library's invalid-request rejects).
+ * It marks a permanent fault: nothing heals it but a human editing the config or
+ * the prompt.
  *
  * Takes a thrown error OR a provider result: sendCampaign() converts a
  * provider's throw into { success: false, error, code }, so the same fault
@@ -420,13 +416,14 @@ function findConfigFault(campaignResults) {
  * outright too: its next occurrence would just meet the same hole.
  */
 async function failCampaign(ref, ctx, message) {
-  await ref.set({
-    status: 'failed',
-    error: message,
-    metadata: { updated: stamp() },
-  }, { merge: true });
+  await ref.set(failedFields(message), { merge: true });
 
   ctx.log(`Campaign ${ref.id} marked failed: ${message}`);
+}
+
+/** The fields a campaign that can never succeed ends on. */
+function failedFields(message) {
+  return { status: 'failed', error: message, metadata: { updated: stamp() } };
 }
 
 /** The status a send's results store: `sent` when it counts as a success, else `failed`. */
@@ -441,9 +438,9 @@ function sentStatus(results) {
  */
 async function endCampaign(ref, ctx, data, now, results) {
   if (data.recurrence) {
-    const nextSendAt = await advanceOccurrence(ref, data, now);
+    const words = await advanceOccurrence(ref, data, now);
 
-    ctx.log(`Recurring campaign ${ref.id} ${sentStatus(results)}, next: ${moment.unix(nextSendAt).toISOString()}`);
+    ctx.log(`Recurring campaign ${ref.id} ${sentStatus(results)}, ${words}`);
     return;
   }
 
@@ -487,27 +484,47 @@ function historyDoc(data, record, status) {
 }
 
 /**
- * Move a recurring campaign on to its next FUTURE occurrence and return the new
- * sendAt.
+ * Move a recurring campaign on to its next FUTURE occurrence, and return where it
+ * went, in the words its log line ends on.
  */
 async function advanceOccurrence(ref, data, now) {
   const next = nextOccurrence(data, now);
 
   await ref.set(next, { merge: true });
 
-  return next.sendAt;
+  return occurrenceWords(next);
 }
 
 /**
  * The fields of a recurring campaign's next FUTURE occurrence, every missed one
  * skipped (no catch-up bursts): sendAt advances, the attempts counter resets and
- * status returns to 'pending'.
+ * status returns to 'pending'. A recurrence with no next occurrence is a config
+ * fault, so its campaign's fields are the failed ones.
  */
 function nextOccurrence(data, now) {
+  let sendAt;
+
+  try {
+    sendAt = getNextFutureOccurrence(data.sendAt, data.recurrence, now);
+  } catch (e) {
+    if (!isConfigFault(e)) {
+      throw e;
+    }
+
+    return failedFields(e.message);
+  }
+
   return {
     status: 'pending',
-    sendAt: getNextFutureOccurrence(data.sendAt, data.recurrence, now),
+    sendAt,
     generatorAttempts: FieldValue.delete(),
     metadata: { updated: stamp() },
   };
+}
+
+/** Where nextOccurrence()'s fields leave a campaign. */
+function occurrenceWords(next) {
+  return next.status === 'failed'
+    ? `marked failed: ${next.error}`
+    : `next occurrence: ${moment.unix(next.sendAt).toISOString()}`;
 }

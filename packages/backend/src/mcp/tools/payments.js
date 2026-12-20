@@ -9,15 +9,6 @@ module.exports = [
     method: 'POST',
     path: '/omega/payments/cancel',
     annotations: { title: 'Cancel a subscription', readOnlyHint: false, destructiveHint: true },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        reason: { type: 'string', description: 'Cancellation reason' },
-        feedback: { type: 'string', description: 'Additional feedback' },
-        confirmed: { type: 'boolean', description: 'Must be true to confirm cancellation' },
-      },
-      required: ['confirmed'],
-    },
   },
   {
     name: 'refund_payment',
@@ -26,15 +17,6 @@ module.exports = [
     method: 'POST',
     path: '/omega/payments/refund',
     annotations: { title: 'Refund a payment', readOnlyHint: false, destructiveHint: true },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        reason: { type: 'string', description: 'Refund reason (required)' },
-        feedback: { type: 'string', description: 'Additional feedback' },
-        confirmed: { type: 'boolean', description: 'Must be true to confirm refund' },
-      },
-      required: ['reason', 'confirmed'],
-    },
   },
   {
     name: 'get_payment_portal',
@@ -43,11 +25,5 @@ module.exports = [
     method: 'POST',
     path: '/omega/payments/portal',
     annotations: { title: 'Get payment portal link', readOnlyHint: true, openWorldHint: true },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        returnUrl: { type: 'string', description: 'URL to redirect to after the portal session' },
-      },
-    },
   },
 ];

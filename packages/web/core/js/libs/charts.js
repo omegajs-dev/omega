@@ -1,10 +1,12 @@
 // Charting: TanStack Charts, drawn in the theme's own colors. A page reaches the
 // library ONLY through this module and never names it, so its version and
 // delivery stay the framework's to change. Never a CDN load, and every import
-// below is dynamic, so a page with no chart pays nothing.
+// of the library is dynamic, so a page with no chart pays nothing.
 //
 // The colors come off the token sheet (docs/shared/theming.md), so a chart follows
 // the brand ramp and dark mode, and a series matches its `.omega-badge-tone` chip.
+
+import { upperFirst } from '@omega.js/client/modules/text-case.js';
 
 // Element ids are authored — a chart is drawn into a slot the page wrote — so
 // the slot never escapes, it REFUSES anything that is not a plain id.
@@ -455,7 +457,7 @@ export function chart(id, kind, data, options = {}) {
     return null;
   }
 
-  const name = kind ? `${kind[0].toUpperCase()}${kind.slice(1)} chart` : 'Chart';
+  const name = kind ? `${upperFirst(kind)} chart` : 'Chart';
 
   // The host follows its container's WIDTH on its own; the height is ours to
   // give, and the box the slot wrote is where it comes from.

@@ -8,7 +8,7 @@ const moment = require('moment');
  * Send an order email directly using the shared email library (fire-and-forget)
  *
  * @param {object} options
- * @param {string} options.template - SendGrid dynamic template ID
+ * @param {string} options.template - Email template name (card, plain, order, feedback)
  * @param {string} options.subject - Email subject line
  * @param {string[]} options.categories - SendGrid categories for filtering
  * @param {object} options.data - Template data (passed as-is to the email)
