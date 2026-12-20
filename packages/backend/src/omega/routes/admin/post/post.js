@@ -10,7 +10,7 @@ import { v4 as uuidv4 } from 'uuid';
 import path from 'path';
 import { Octokit } from '@octokit/rest';
 import lodash from 'lodash';
-import { createRequire } from 'module';
+import fetch from 'wonderful-fetch';
 
 import { cleanBody } from './clean-body.js';
 import deduplicateImageAlts from './deduplicate-image-alts.js';
@@ -19,9 +19,6 @@ import { applyImageCDNParams, formatImageDownloadError, convertToJpeg, resizeIma
 import { commitAll } from './commit-all.js';
 import { cmsContext } from '../../../helpers/web-target.js';
 import env from '../../../libraries/env.js';
-
-// The CommonJS build: wonderful-fetch's ES module build cannot download in Node
-const fetch = createRequire(import.meta.url)('wonderful-fetch');
 
 const { get, set } = lodash;
 

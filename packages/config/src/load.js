@@ -16,6 +16,7 @@ const JSON5 = require('json5');
 
 const { deepMerge, isPlainObject } = require('./merge.js');
 const { resolveCompany, companySection, recordBrand, RESOLVED_COMPANY_KEYS } = require('./company.js');
+const { findKeyPaths } = require('./paths.js');
 const { findSecretKeys } = require('./secrets.js');
 const { validateConfig } = require('./validate.js');
 const { assertTargetType } = require('./schema.js');
@@ -317,12 +318,18 @@ function isBrandRootFile(localPath, brandPath) {
 }
 
 /**
- * Raw-file hard fails, applied BEFORE any merge: secrets anywhere in the
- * file (requested target or not) and the legacy targets ARRAY (it would
- * silently mangle into {0: 'web', …} through the merge).
+ * Raw-file hard fails, applied BEFORE any merge: a key named `__proto__` (any
+ * code that assigns it sets the object's prototype, never the key), secrets
+ * anywhere in the file (requested target or not) and the legacy targets ARRAY
+ * (it would silently mangle into {0: 'web', …} through the merge).
  */
 function assertUsableRawFile(file, data) {
   if (!data) return;
+
+  const protos = findKeyPaths(data, (key) => key === '__proto__');
+  if (protos.length) {
+    throw new Error(`\`__proto__\` is not a usable key name in ${file}: ${protos.join(', ')}`);
+  }
 
   const secrets = findSecretKeys(data);
   if (secrets.length) {

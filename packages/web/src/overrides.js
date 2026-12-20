@@ -23,14 +23,10 @@ const SECTION_ENTRY = /^(?:.*\/)?(section|component)\.(html|scss|js|json5)$/;
 /**
  * The ordered layer roots per lane, labelled by owning layer: layers.js's lanes,
  * each with the subfolders this map lists under every root (`.` is the root itself).
- * @param {object} options
- * @param {string} options.consumerDir - the consumer's src dir
- * @param {object} [options.siteData] - resolved config (theme.id names the active theme)
+ * @param {object} options - layers.js's layer options (theme.id in `siteData` names the active theme)
  * @returns {Array<{ kind: string, subdirs: string[], roots: Array<{dir: string, layer: string}>, filter: RegExp|undefined }>}
  */
-function overrideLanes({ consumerDir, siteData }) {
-  const options = { consumerDir, siteData };
-
+function overrideLanes(options) {
   return [
     // Resolved per ENTRY: the layer owning section.html wins the folder (docs/web/sections.md)
     { kind: 'section', subdirs: ['_sections', '_components'], roots: layerRoots('sections', options), filter: SECTION_ENTRY },
@@ -44,15 +40,14 @@ function overrideLanes({ consumerDir, siteData }) {
 /**
  * Every shadowable file, with its owning layer and whether the consumer
  * already shadows it.
- * @param {object} options
- * @param {string} options.consumerDir - the consumer's src dir
- * @param {object} [options.siteData]
- * @returns {Array<object>} entries — { kind, path, layer, shadowed, source, shadows, target }
+ * @param {object} options - layers.js's layer options
+ * @returns {Array<object>} entries: { kind, path, layer, shadowed, source, shadows, target }
  */
-function buildOverrideMap({ consumerDir, siteData }) {
+function buildOverrideMap(options) {
+  const { consumerDir } = options;
   const entries = [];
 
-  for (const lane of overrideLanes({ consumerDir, siteData })) {
+  for (const lane of overrideLanes(options)) {
     // A copy lands where the consumer's own level of the lane stands
     const consumerRoot = lane.roots.find((root) => root.layer === 'consumer').dir;
     const layerOf = new Map();
@@ -83,7 +78,7 @@ function buildOverrideMap({ consumerDir, siteData }) {
   }
 
   // Pages keep their own lane — URL-addressable, two materialize modes
-  for (const page of listCustomizable({ consumerDir, siteData })) {
+  for (const page of listCustomizable(options)) {
     entries.push({
       kind: 'page',
       path: page.url,
@@ -132,14 +127,14 @@ function provenanceHeader(entry, notes = []) {
  * @param {object} options
  * @param {string} options.path - a map path as typed, read from the target's folder (`src/_includes/...`)
  * @param {string} [options.asTyped] - the text the user typed, when a brand root re-spelled it into `path`
- * @param {string} options.consumerDir
- * @param {object} [options.siteData]
+ * @param {string} options.consumerDir - the consumer's src dir; the rest is layers.js's layer options
  * @returns {object} { status: 'created'|'exists'|'unknown', ... }; `hint` on an unknown one is
  *   the map path either text names read from `src/`, or the typed one from the target's folder, or null
  */
-function materializeOverride({ path: typed, asTyped = typed, consumerDir, siteData }) {
+function materializeOverride({ path: typed, asTyped = typed, ...layering }) {
+  const { consumerDir } = layering;
   const root = path.dirname(consumerDir);
-  const files = buildOverrideMap({ consumerDir, siteData }).filter((candidate) => candidate.kind !== 'page');
+  const files = buildOverrideMap(layering).filter((candidate) => candidate.kind !== 'page');
   const readFrom = (text, dir) => files.find((candidate) => candidate.target === resolveTyped(text, dir));
   const entry = readFrom(typed, root);
 

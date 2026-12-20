@@ -8,7 +8,7 @@
  *     If omitted, the code is valid for everyone.
  */
 const { User } = require('../../helpers/account.js');
-const { errorWithCode } = require('../../helpers/error-with-code.js');
+const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 const registry = require('./providers/index.js');
 
 // A User from a raw doc; a User passes through

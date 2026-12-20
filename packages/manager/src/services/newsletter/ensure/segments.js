@@ -73,6 +73,7 @@ module.exports = async function ensureSegments(context) {
       { name: 'Skip', value: 'skip' },
     ],
     default: 'automate',
+    yes: 'automate',
     env,
   });
 

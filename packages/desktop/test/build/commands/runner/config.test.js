@@ -45,10 +45,10 @@ describe('runner command: the box config walk and private HOME', () => {
     const runnerEnv = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'utils', 'runner-env.js'));
 
     const home = mkTmp('omega-runner-home-');
-    // No file yet: nothing happens, and the caller is told.
-    const missing = runnerEnv.loadRunnerEnv({ home, env: {} });
-    assert.strictEqual(missing.present, false);
-    assert.strictEqual(missing.file, path.join(home, ENV_FILE));
+    // No file yet: nothing happens.
+    const none = {};
+    runnerEnv.loadRunnerEnv({ home, env: none });
+    assert.deepStrictEqual(none, {});
 
     // install lays the template down ONCE.
     assert.strictEqual(runnerEnv.ensureRunnerEnvFile(home, 'runner install'), true);
@@ -58,7 +58,7 @@ describe('runner command: the box config walk and private HOME', () => {
 
     // The template's empty values set nothing.
     const blank = {};
-    assert.deepStrictEqual(runnerEnv.loadRunnerEnv({ home, env: blank }).applied, []);
+    runnerEnv.loadRunnerEnv({ home, env: blank });
     assert.deepStrictEqual(Object.keys(blank), []);
 
     jetpack.write(path.join(home, ENV_FILE), [
@@ -70,12 +70,9 @@ describe('runner command: the box config walk and private HOME', () => {
     ].join('\n'));
 
     const env = { WIN_EV_TOKEN_PATH: 'b'.repeat(40), GH_TOKEN: '   ' };
-    const result = runnerEnv.loadRunnerEnv({ home, env });
-    assert.strictEqual(result.present, true);
-    assert.deepStrictEqual(result.applied, ['GH_TOKEN', 'WIN_CSC_KEY_PASSWORD']);   // blank shell value = absent
-    assert.deepStrictEqual(result.skipped, ['WIN_EV_TOKEN_PATH']);                  // shell wins
-    assert.strictEqual(env.GH_TOKEN, 'ghp_from_the_box');
-    assert.strictEqual(env.WIN_EV_TOKEN_PATH, 'b'.repeat(40));
+    runnerEnv.loadRunnerEnv({ home, env });
+    assert.strictEqual(env.GH_TOKEN, 'ghp_from_the_box');          // blank shell value = absent
+    assert.strictEqual(env.WIN_EV_TOKEN_PATH, 'b'.repeat(40));     // shell wins
     assert.strictEqual(env.WIN_CSC_KEY_PASSWORD, 'pin with spaces');
     assert.strictEqual('SIGNTOOL_PATH' in env, false);
     assert.strictEqual('WIN_TIMESTAMP_URL' in env, false);
@@ -85,6 +82,31 @@ describe('runner command: the box config walk and private HOME', () => {
     assert.strictEqual(report.find((r) => r.key === 'GH_TOKEN').set, true);
     assert.strictEqual(report.find((r) => r.key === 'SIGNTOOL_PATH').set, false);
     assert.ok(!JSON.stringify(report).includes('ghp_from_the_box'), `expected ${JSON.stringify(JSON.stringify(report))} not to include ${JSON.stringify('ghp_from_the_box')}`);
+  }));
+
+  test('a job\'s empty value never hides the box\'s own, and the home\'s .env is the only file read', step(() => {
+    // GitHub hands a signing job an empty value for every secret the brand did not set.
+    // The home sits inside a brand here: neither the brand's .env nor an overlay is the box's.
+    const jetpack = require('fs-jetpack');
+    const runnerEnv = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'utils', 'runner-env.js'));
+
+    const brand = mkTmp('omega-runner-brand-');
+    const home  = path.join(brand, 'targets', 'box');
+    jetpack.write(path.join(brand, 'config', 'omega.json5'), `{ brand: { id: 'acme' } }`);
+    jetpack.write(path.join(brand, ENV_FILE), 'GH_TOKEN="ghp_of_the_brand"\n');
+    jetpack.write(path.join(home, ENV_FILE), 'SIGNTOOL_PATH="C:/sdk/signtool.exe"\n');
+    jetpack.write(path.join(home, `${ENV_FILE}.production`), 'WIN_CSC_KEY_PASSWORD="from-an-overlay"\n');
+
+    for (const delivered of ['', '   ']) {
+      const env = { SIGNTOOL_PATH: delivered, OMEGA_ENVIRONMENT: 'production' };
+      runnerEnv.loadRunnerEnv({ home, env });
+      assert.deepStrictEqual(env, { SIGNTOOL_PATH: 'C:/sdk/signtool.exe', OMEGA_ENVIRONMENT: 'production' });
+    }
+
+    // A key the box does not hold either is absent, never blank.
+    const unset = { WIN_CSC_KEY_PASSWORD: '' };
+    runnerEnv.loadRunnerEnv({ home, env: unset });
+    assert.strictEqual('WIN_CSC_KEY_PASSWORD' in unset, false);
   }));
 
   test('a missing required key is asked for in a terminal, saved to the box .env, and refused without one', step(async () => {

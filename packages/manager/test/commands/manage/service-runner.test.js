@@ -12,10 +12,10 @@ const { CONSENT_REQUIRED } = require('../../../src/lib/google-auth.js');
 
 // A handler that hits the Google consent gate headlessly: the throw is
 // CODED, so the runner steps the operation aside instead of failing the walk.
-const CONSENT_THROW = `module.exports = async () => {
-  const error = new Error('Google consent required (scopes: webmasters) — run the service once interactively to grant it');
-  error.code = ${JSON.stringify(CONSENT_REQUIRED)};
-  throw error;
+// It is staged in a temp folder, so it loads the helper by its full path.
+const CONSENT_THROW = `const { errorWithCode } = require(${JSON.stringify(require.resolve('@omega.js/client/modules/error-with-code.js'))});
+module.exports = async () => {
+  throw errorWithCode('Google consent required (scopes: webmasters): run the service once interactively to grant it', ${JSON.stringify(CONSENT_REQUIRED)});
 };`;
 
 // ─── Runner behavior over a staged service dir ───────────────────────────────

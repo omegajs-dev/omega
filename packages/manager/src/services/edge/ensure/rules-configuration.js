@@ -6,6 +6,7 @@
  *    every rule config does not name (an unset or empty list removes them all).
  * 3. POSTs a new ruleset if missing; PUTs the merged ruleset if updating.
  */
+const { isDeepStrictEqual } = require('node:util');
 const chalk = require('chalk').default;
 const { cacheRead } = require('../lib/read-cache.js');
 const { fetchRuleset, applyRuleset, getZoneId, zoneGate, pruneRules } = require('../lib/ruleset-helper.js');
@@ -48,9 +49,8 @@ module.exports = async function ensureRulesConfiguration(context) {
       continue;
     }
 
-    const currentParams = JSON.stringify(currentRule.action_parameters || {});
     const needsUpdate =
-      currentParams !== JSON.stringify(expectedRule.action_parameters)
+      !isDeepStrictEqual(currentRule.action_parameters || {}, expectedRule.action_parameters)
       || currentRule.expression !== expectedRule.expression
       || currentRule.enabled !== expectedRule.enabled;
 

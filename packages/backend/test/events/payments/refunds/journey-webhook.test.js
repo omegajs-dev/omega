@@ -10,7 +10,7 @@
  *
  * Product-agnostic: resolves the first paid product from config.payment.products
  */
-const powertools = require('node-powertools');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 const { subscriptionItems } = require('../../../../dist/omega/libraries/payment/providers/test.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, steps } = require('@omega.js/backend/test');
@@ -177,16 +177,13 @@ describe('Payment journey: paid → refund webhook → payment-refunded transiti
     // detection reads the event type alone, so only the idempotency guard stops a
     // second payment-refunded email. The received stamp sits AHEAD of the order's
     // last write so the staleness guard cannot be what skips this pass.
-    const received = powertools.timestamp(new Date(Date.now() + 60000), { output: 'string' });
+    const received = stamp(new Date(Date.now() + 60000));
 
     await firestore.set(`payments-webhooks/${state.refundEventId}`, {
       status: 'pending',
       transition: 'reprocessing',
       metadata: {
-        created: {
-          timestamp: received,
-          timestampUNIX: powertools.timestamp(received, { output: 'unix' }),
-        },
+        created: received,
       },
     }, { merge: true });
 

@@ -6,7 +6,7 @@ const path = require('path');
 const { Transform } = require('stream');
 const { src, dest, watch, series } = require('gulp');
 const responsive = require('gulp-responsive-modern');
-const { findBrandRoot, BRANDMARK_SOURCE } = require('@omega.js/config');
+const { findBrandRoot, resolveCompanyRoot, BRANDMARK_SOURCE } = require('@omega.js/config');
 const { resolveBrandImage, squareSvg } = require('@omega.js/devkit/brand-image');
 
 // Load package
@@ -16,21 +16,16 @@ const config = build.getConfig();
 const rootPathPackage = build.getRootPath('main');
 const rootPathProject = build.getRootPath('project');
 
-// The target's own icon, in the order its candidates win; the brand's brandmark follows.
+// The target's own icon, in the order its candidates win; the brand's or its company's
+// brandmark follows.
 const ownIcons = [
   'config/icon.svg',
   'config/icon.png',
 ].map((file) => path.join(rootPathProject, file));
+const brandRoot = findBrandRoot(rootPathProject);
+const companyRoot = resolveCompanyRoot(brandRoot, { env: process.env });
 const output = 'dist/assets/images/icons';
 const delay = 250;
-
-// The source icon through the shared brand-image order: { path, from }.
-function resolveIcon() {
-  return resolveBrandImage({
-    own: ownIcons,
-    brandRoot: findBrandRoot(rootPathProject),
-  });
-}
 
 // Square each SVG in the stream, so a brandmark that is not square still makes square icons.
 function squareEach(side) {
@@ -52,7 +47,7 @@ function icons(complete) {
   logger.log('Starting...');
 
   // Resolve the one source icon
-  const icon = resolveIcon();
+  const icon = resolveBrandImage({ own: ownIcons, brandRoot, companyRoot });
 
   // If there's no source, complete
   if (!icon.path) {
@@ -64,14 +59,14 @@ function icons(complete) {
   }
 
   // Log
-  logger.log(`Using ${icon.path} (${icon.from})`);
+  logger.log(`Using ${icon.path} (${icon.level})`);
 
   // Process images: resize and convert to webp
   // encoding: false — gulp 5 decodes as UTF-8 by default, which corrupts binary
   // buffers before sharp reads them (same guard distribute.js uses)
   // basename: the brandmark's outputs carry the icon's names
   const source = src(icon.path, { encoding: false });
-  const squared = icon.from === 'brand' ? source.pipe(squareEach(Math.max(...sizes))) : source;
+  const squared = icon.brandmark ? source.pipe(squareEach(Math.max(...sizes))) : source;
 
   return squared
     .pipe(
@@ -113,9 +108,9 @@ function iconsWatcher(complete) {
     return complete();
   }
 
-  // The target's own icons always, so one dropped in later takes over; the brandmark when in a brand
-  const brandRoot = findBrandRoot(rootPathProject);
-  const watched = brandRoot ? [...ownIcons, path.join(brandRoot, BRANDMARK_SOURCE)] : ownIcons;
+  // Every level's file whichever wins now, so one dropped in later takes over
+  const brandmarks = [brandRoot, companyRoot].filter(Boolean).map((root) => path.join(root, BRANDMARK_SOURCE));
+  const watched = [...ownIcons, ...brandmarks];
 
   // Log
   watcherLogger.log('Watching for changes...', watched);

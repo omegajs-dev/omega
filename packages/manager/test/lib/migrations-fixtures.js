@@ -6,6 +6,7 @@
  */
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
+const { stamp } = require('@omega.js/account/stamp');
 const { mkTmp } = require('@omega.js/devkit/test');
 const { SERVICE_ACCOUNT_REL } = require('@omega.js/devkit/service-account');
 
@@ -14,12 +15,6 @@ const { DEFAULT_USER } = require('../../src/services/migrations/lib/user-schema.
 const service = require('../../src/services/migrations/index.js');
 
 const CREATION_TIME = '2024-03-01T00:00:00.000Z';
-
-/** { timestamp, timestampUNIX } from an ISO string. */
-const tsObj = (iso) => ({
-  timestamp: new Date(iso).toISOString(),
-  timestampUNIX: Math.round(Date.parse(iso) / 1000),
-});
 
 const emailOf = (uid) => `${uid}@fixture-brand.test`;
 
@@ -71,8 +66,8 @@ function convergedUser(uid = 'uid-1') {
   data.auth = { uid, email: emailOf(uid), temporary: false };
   data.affiliate.code = 'abc1234';
   data.api = { clientId: 'client-1', privateKey: 'f'.repeat(64) };
-  data.metadata = { created: tsObj(CREATION_TIME), updated: tsObj('2024-04-01T00:00:00.000Z') };
-  const grantedAt = (text) => ({ ...tsObj(CREATION_TIME), source: 'signup', ip: null, text });
+  data.metadata = { created: stamp(CREATION_TIME), updated: stamp('2024-04-01T00:00:00.000Z') };
+  const grantedAt = (text) => ({ ...stamp(CREATION_TIME), source: 'signup', ip: null, text });
   data.consent = {
     legal: { status: 'granted', grantedAt: grantedAt('I agree to the terms.') },
     marketing: {
@@ -91,7 +86,7 @@ function convergedNotification() {
     owner: 'uid-1',
     tags: ['news'],
     attribution: {},
-    metadata: { created: tsObj('2023-05-01T00:00:00.000Z'), updated: tsObj('2023-06-01T00:00:00.000Z') },
+    metadata: { created: stamp('2023-05-01T00:00:00.000Z'), updated: stamp('2023-06-01T00:00:00.000Z') },
     context: {
       client: {
         language: 'en', mobile: false, device: null, platform: 'MacIntel', browser: null,
@@ -136,6 +131,6 @@ function foldedAttribution() {
 }
 
 module.exports = {
-  CREATION_TIME, tsObj, emailOf, stageBrand, brandConfig, runService, projectWith,
+  CREATION_TIME, emailOf, stageBrand, brandConfig, runService, projectWith,
   convergedUser, convergedNotification, legacyAttribution, foldedTouch, foldedAttribution,
 };

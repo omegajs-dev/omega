@@ -14,7 +14,7 @@ const JSON5 = require('json5');
 
 const { parseFeed, extractArticleContent } = require('./feed-parser.js');
 const env = require('../env.js');
-const { stamp } = require('../stamp.js');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36';
 const FEED_PREFIX = '$feed:';
@@ -562,7 +562,7 @@ async function getRecentTitles(admin, brandId, days) {
   if (!admin) { return []; }
 
   days = days || 14;
-  const cutoff = Math.round(Date.now() / 1000) - (days * 86400);
+  const cutoff = stamp().timestampUNIX - (days * 86400);
 
   const snapshot = await admin.firestore()
     .collection(CONTENT_SOURCES_COLLECTION)

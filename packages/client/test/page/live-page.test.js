@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { describe, test, before, mock, clientPage, SRC, SPAWN_TIMEOUT } = require('../lib/door.js');
+const { errorWithCode } = require('../../src/modules/error-with-code.js');
 
 const modules = { live: path.join(SRC, 'modules', 'live-page.js') };
 
@@ -23,12 +24,6 @@ function fetcherOf(answers) {
     return next;
   };
   return { fetcher, calls };
-}
-
-function failure(message, code) {
-  const error = new Error(message);
-  error.code = code;
-  return error;
 }
 
 describe('live-page', () => {
@@ -73,7 +68,7 @@ describe('live-page', () => {
     });
 
     test('live-page > createFeedPoller > reports a failed first read with its status and reason', async () => {
-      const { fetcher } = fetcherOf([failure('Request failed with status 503', 503)]);
+      const { fetcher } = fetcherOf([errorWithCode('Request failed with status 503', 503)]);
       const poller = createFeedPoller({ feeds: { board: { path: '/api/board', every: 1000 } }, fetcher });
 
       await poller.read('board');
@@ -98,7 +93,7 @@ describe('live-page', () => {
     test('live-page > createFeedPoller > keeps the last good answer when a refresh fails, marked stale', async () => {
       const { fetcher } = fetcherOf([
         { issues: [1] },
-        failure('Request failed with status 500', 500),
+        errorWithCode('Request failed with status 500', 500),
       ]);
       const poller = createFeedPoller({ feeds: { board: { path: '/api/board', every: 1000 } }, fetcher });
 
@@ -113,7 +108,7 @@ describe('live-page', () => {
     test('live-page > createFeedPoller > clears the stale mark when the feed answers again', async () => {
       const { fetcher } = fetcherOf([
         { issues: [1] },
-        failure('Request failed with status 500', 500),
+        errorWithCode('Request failed with status 500', 500),
         { issues: [1, 2] },
       ]);
       const poller = createFeedPoller({ feeds: { board: { path: '/api/board', every: 1000 } }, fetcher });
@@ -128,8 +123,8 @@ describe('live-page', () => {
 
     test('live-page > createFeedPoller > does not keep a failure behind a failure — two misses in a row is the failure', async () => {
       const { fetcher } = fetcherOf([
-        failure('first miss', 500),
-        failure('second miss', 500),
+        errorWithCode('first miss', 500),
+        errorWithCode('second miss', 500),
       ]);
       const poller = createFeedPoller({ feeds: { board: { path: '/api/board', every: 1000 } }, fetcher });
 
@@ -146,8 +141,8 @@ describe('live-page', () => {
       // pass one is repos-good/board-down, pass two repos-missed/board-back.
       const { fetcher } = fetcherOf([
         { roster: [] },
-        failure('board is down', 500),
-        failure('refresh missed', 500),
+        errorWithCode('board is down', 500),
+        errorWithCode('refresh missed', 500),
         { issues: [] },
       ]);
       const poller = createFeedPoller({

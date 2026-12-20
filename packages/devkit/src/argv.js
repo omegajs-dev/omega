@@ -1,8 +1,8 @@
 /**
  * The ONE argv parse behind every OMEGA CLI: node's `util.parseArgs` under the
- * value rule. A value-less flag (one a CLI declares, or a path-taking verb's
- * `paths.switches`) never takes a value; every other flag takes the next token
- * that does not start with `-`, else it is `true`. `--flag=value` always wins.
+ * value rule. A value-less flag (`--yes`, one a CLI declares, a path-taking verb's
+ * `paths.switches`, a `--no-<x>`) reads `=true` as given and refuses any other value;
+ * every other flag takes its `=value`, else the next token not led by `-`, else `true`.
  * A kebab flag lands under its camel spelling too, `--no-<x>` is `<x>` set
  * false, and a repeated flag overwrites unless declared a multiple, one
  * occurrence of which stays a string. Positionals come back at `_`.
@@ -18,13 +18,27 @@ const { camelCase } = require('./camel-case.js');
 // one read as taking a value would swallow the path after it.
 const PATH_SWITCHES = VERBS.flatMap((row) => (row.paths === null ? [] : row.paths.switches));
 
+// What `--yes` sets on a run's environment, so every command the run starts inherits it.
+const YES_ENV = 'OMEGA_YES';
+
 /**
- * The options map for THIS line: the declarations plus every flag the value
- * rule says carries a value. A clustered short (`-abc`) declares nothing and
- * stays boolean, and so does a `--no-<x>` negation.
+ * Approve the run's yes/no questions when `--yes` was typed, and ask them when `--no-yes` was,
+ * whatever the shell holds (docs/devkit/index.md § Questions and --yes).
+ * @param {object} options - The parsed command line.
+ * @param {object} env - The run's environment, set in place.
+ */
+function approveQuestions(options, env) {
+  if (options.yes === true) env[YES_ENV] = '1';
+  if (options.yes === false) delete env[YES_ENV];
+}
+
+/**
+ * The options map for THIS line: the declarations, `--yes`, plus every flag the
+ * value rule says carries a value. A clustered short (`-abc`) declares nothing
+ * and stays boolean, and so does a `--no-<x>` negation.
  */
 function declarationsFor(args, booleans, multiples) {
-  const options = {};
+  const options = { yes: { type: 'boolean' } };
 
   for (const name of booleans) options[name] = { type: 'boolean' };
   for (const name of multiples) options[name] = { type: 'string', multiple: true };
@@ -64,7 +78,7 @@ function declarationsFor(args, booleans, multiples) {
  * @param {string[]} [declarations.booleans] - The CLI's own value-less flags (`--major`), the only list it owes
  * @param {string[]} [declarations.multiples] - Value flags that accumulate when repeated (`--where`).
  * @returns {object} `{ _: positionals, ...flags }`, each kebab flag under both spellings
- * @throws {Error} When `--env` is typed ahead of a bare `--`: a refusal, so no verb runs.
+ * @throws {Error} When `--env`, or a value on a value-less flag, is typed ahead of a bare `--`: a refusal, so no verb runs.
  */
 function parseArgv(args, declarations = {}) {
   const { booleans = [], multiples = [] } = declarations;
@@ -72,12 +86,21 @@ function parseArgv(args, declarations = {}) {
   const line = row !== null && row.paths !== null ? [row.name, ...args.slice(1)] : args;
   const options = declarationsFor(line, [...PATH_SWITCHES, ...booleans], multiples);
 
-  const { values, positionals } = parseArgs({ args: line, options, strict: false, allowPositionals: true });
+  const { values, positionals, tokens } = parseArgs({ args: line, options, strict: false, allowPositionals: true, tokens: true });
   const parsed = { _: positionals };
+  const valueLess = (name) => options[name]?.type === 'boolean';
+
+  // Every occurrence, not the last one alone: a value is never dropped in silence
+  for (const { kind, name, rawName, value } of tokens) {
+    if (kind !== 'option' || !valueLess(name) || value === undefined || value === 'true') continue;
+    const off = name.startsWith('no-') ? '' : `, or --no-${name} to turn it off`;
+    throw refusal(`omega: ${rawName} takes no value, got "${value}": type ${rawName} alone${off}. Nothing ran.`);
+  }
 
   for (const [key, raw] of Object.entries(values)) {
     // A repeated declaration always answers an array; one occurrence is one value.
-    const value = Array.isArray(raw) && raw.length === 1 ? raw[0] : raw;
+    const typed = Array.isArray(raw) && raw.length === 1 ? raw[0] : raw;
+    const value = valueLess(key) ? true : typed;
 
     // Negation names the POSITIVE flag. Last spelling wins: `--secrets --no-secrets` ends false.
     const negated = key.startsWith('no-');
@@ -95,4 +118,4 @@ function parseArgv(args, declarations = {}) {
   return parsed;
 }
 
-module.exports = { parseArgv, declarationsFor };
+module.exports = { parseArgv, declarationsFor, approveQuestions, YES_ENV };

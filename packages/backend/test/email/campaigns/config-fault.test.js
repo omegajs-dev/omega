@@ -11,24 +11,19 @@
  */
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const cron = loadHandler(require.resolve('../../../dist/omega/events/cron/frequent/marketing-campaigns.js'));
-const { PROCESSING_LEASE_SECONDS, GENERATOR_MAX_ATTEMPTS } =require('../../../dist/omega/events/cron/helpers/marketing-campaigns.js');
+const { PROCESSING_LEASE_SECONDS, GENERATOR_MAX_ATTEMPTS } = require('../../../dist/omega/events/cron/helpers/marketing-campaigns.js');
 const newsletter = require('../../../dist/omega/libraries/email/generators/newsletter.js');
 const Marketing = require('../../../dist/omega/libraries/email/marketing/index.js');
 const { getNextFutureOccurrence } = require('../../../dist/omega/libraries/email/constants.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
+const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 const { ownFirestore } = require('../../lib/_own-firestore.js');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
 const { stamp } = require('../../lib/_webhook-harness.js');
 
 // The config-hole message the email library actually throws (prepare.js).
 const EMAIL_CONFIG_HOLE = 'Missing brand.contact.email in config/omega.json5';
-
-function codedError(message, code) {
-  const error = new Error(message);
-  error.code = code;
-  return error;
-}
 
 // No `url` — the push path's coded-400 config hole (notification.js throws it).
 const BRAND_WITHOUT_URL = { id: 'acme', name: 'Acme' };
@@ -162,7 +157,7 @@ describe('Campaign config faults finalize as failed (no forever-retry)', () => {
 
   // ---------- Email path: the fault is CARRIED, not thrown ----------
   test('sendCampaign keeps a provider throw\'s code (and omits it when absent)', () => {
-    const coded = Marketing.providerFailure(codedError(EMAIL_CONFIG_HOLE, 400));
+    const coded = Marketing.providerFailure(errorWithCode(EMAIL_CONFIG_HOLE, 400));
 
     assert.strictEqual(coded.success, false, 'still the failure shape callers read');
     assert.strictEqual(coded.error, EMAIL_CONFIG_HOLE, 'still carries the message');
@@ -222,7 +217,7 @@ describe('Campaign config faults finalize as failed (no forever-retry)', () => {
     const now = Math.round(Date.now() / 1000);
     const { store } = await runCron(
       { '_email-thrown': emailCampaign(now) },
-      { sendCampaign: async () => { throw codedError(EMAIL_CONFIG_HOLE, 400); } },
+      { sendCampaign: async () => { throw errorWithCode(EMAIL_CONFIG_HOLE, 400); } },
     );
     const doc = store.get('_email-thrown');
 
@@ -235,7 +230,7 @@ describe('Campaign config faults finalize as failed (no forever-retry)', () => {
     const now = Math.round(Date.now() / 1000);
     const { store } = await runCron(
       { '_gen-fault': generatorCampaign(now, { recurrence: WEEKLY }) },
-      { generate: async () => { throw codedError('Error loading prompt[system]: missing', 400); } },
+      { generate: async () => { throw errorWithCode('Error loading prompt[system]: missing', 400); } },
     );
     const doc = store.get('_gen-fault');
 

@@ -43,9 +43,12 @@ Ian's durable rulings, migrated verbatim from PROGRESS.md's Rulings lane when th
 - Ian 2026-12-19: ONE cascade, with no special conditions: wherever two levels can hold the same thing, the more specific level wins, and one shared piece of code picks the winner.
   - The levels, weakest first: framework, company, brand, target (`LEVELS` in `@omega.js/config`).
   - Each level's environment overlay beats its own base; inside a config file `targets.<name>` beats the shared keys; the shell beats every `.env` level; an empty `.env` value is no value at every level.
-  - Config keys fold through one chain ([config.md § Resolution](config.md#resolution)). A file at one relative path resolves through `levelFile(relPath, { brandRoot, frameworkRoot, env })`, which answers the strongest level holding it; owner hooks, worker scripts, PSD templates and brand fonts read it, and nothing is ever copied down a level.
-  - A web template, section, stylesheet or default page resolves through the web's own chain (`layerRoots` in `@omega.js/web`): the target's `src/`, the active theme, the base theme, the framework's core, first holder wins ([web/index.md](../web/index.md)).
+  - Config keys fold through one chain ([config.md § Resolution](config.md#resolution)). A file at one relative path resolves through `levelFile(relPath, { targetRoot, brandRoot, companyRoot, frameworkRoot, env })`, which answers the strongest level holding it, and a folder through `levelDir`, won whole. Nothing is ever copied down a level.
+    - A `companyRoot` handed in is the company level (`null` is no company); left out, it is resolved from `brandRoot`. With neither, the company is not asked.
+    - Owner hooks, worker scripts, PSD templates, brand fonts, logo sources, Apple signing files and website themes read them; [company.md](../manager/company.md) lists each.
+    - The backend's admin hook route (`POST /omega/admin/hook`) and its connection providers (`connections/<name>.js`) read them at the target and the framework alone: they run inside the deployed function, where no company folder exists.
+  - A web template, section, stylesheet or default page resolves through the web's own chain (`layerRoots` in `@omega.js/web`): the target's `src/`, the active theme, the base theme, the framework's core, first holder wins ([web/index.md](../web/index.md)). Each theme in it is one folder, won whole by the strongest level holding its id.
   - Not layers, because the same name at two levels is two things and nothing shadows:
     - backend routes (framework and brand routes live at different paths), cron jobs and auth hooks (both run), Firestore rules (a brand only tightens);
-    - web page and layout css/js (every level loads), framework-owned files rewritten each run (package scripts, Default sections), and desktop and extension target hooks (only the target holds one).
-  - The Apple signing tree is still read company first ([certificates.md](../manager/certificates.md)).
+    - web page and layout css/js (every level loads), framework-owned files rewritten each run (package scripts, Default sections), and desktop and extension target hooks (only the target holds one);
+    - the Firebase service-account key, read at the target and then the brand and never at the company: a key belongs to one Firebase project, so a company's would act on another project.

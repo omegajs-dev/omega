@@ -11,6 +11,7 @@
 // Libraries
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
 import { formatTimeAgo, setStatValue, setStatSubValue } from '__main_assets__/js/libs/admin-helpers.js';
+import { stamp } from '@omega.js/client/modules/stamp.js';
 import { upperFirst } from '@omega.js/client/modules/text-case.js';
 import omega from '@omega.js/web/runtime';
 import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
@@ -603,11 +604,7 @@ function initEditForm() {
     // Handle expiry date
     const expiresDate = data?.subscription?.expires?.date;
     if (expiresDate) {
-      const expiresTimestamp = Math.floor(new Date(`${expiresDate}T23:59:59Z`).getTime() / 1000);
-      update.subscription.expires = {
-        timestamp: new Date(expiresTimestamp * 1000).toISOString(),
-        timestampUNIX: expiresTimestamp,
-      };
+      update.subscription.expires = stamp(`${expiresDate}T23:59:59Z`);
     }
 
     await firestore.doc(`users/${editingUid}`).set(update, { merge: true });

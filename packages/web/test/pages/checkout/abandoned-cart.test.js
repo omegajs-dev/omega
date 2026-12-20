@@ -105,6 +105,7 @@ describe('checkout-abandoned-cart', { skip: RULES_SKIP || needs('firebase', 'jav
     assert.strictEqual(cart.type, 'subscription', 'it names what the product is');
     assert.strictEqual(cart.frequency, 'monthly', 'and the cadence just picked');
     assert.strictEqual(cart.nextReminderAt - cart.metadata.created.timestampUNIX, REMINDER_DELAYS[0], 'its first reminder is the schedule\'s first step');
+    assert.strictEqual(cart.metadata.created.timestamp, new Date(cart.metadata.created.timestampUNIX * 1000).toISOString(), 'both halves of its creation name the same second');
   });
 
   test('a new cart\'s first reminder is the shared schedule\'s first step', async (t) => {

@@ -1,4 +1,4 @@
-const powertools = require('node-powertools');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 const { STRIPE_API_VERSION, intervalFor, cadenceFor } = require('@omega.js/config');
 const fetchFailure = require('../fetch-failure.js');
 const assertRefundLinkage = require('../refund-linkage.js');
@@ -7,7 +7,6 @@ const { envReader, instanceEnv } = require('../../env.js');
 const assertLicensedPayments = require('../license.js');
 const isAlreadyGone = require('../provider-errors.js');
 const namingResource = require('../naming-resource.js');
-const { stamp } = require('../../stamp.js');
 
 // The Stripe SDK instance of each env object, built on its first init()
 const stripeInstances = new WeakMap();
@@ -299,10 +298,6 @@ const Stripe = {
     // Resolve price from config
     const price = resolvePrice(product.id, frequency, config);
 
-    // Build the unified subscription object
-    const now = powertools.timestamp(new Date(), { output: 'string' });
-    const nowUNIX = powertools.timestamp(now, { output: 'unix' });
-
     return {
       product: product,
       status: status,
@@ -321,10 +316,7 @@ const Stripe = {
             name: options.eventName || null,
             id: options.eventId || null,
           },
-          date: {
-            timestamp: now,
-            timestampUNIX: nowUNIX,
-          },
+          date: stamp(),
         },
       },
     };
@@ -509,9 +501,6 @@ const Stripe = {
     options = options || {};
     const config = options.config || {};
 
-    const now = powertools.timestamp(new Date(), { output: 'string' });
-    const nowUNIX = powertools.timestamp(now, { output: 'unix' });
-
     // Resolve product + price from config
     const productId = rawResource.metadata?.productId;
     const product = productById(productId, config, { provider: 'stripe', resourceType: rawResource.object || 'payment', resourceId: rawResource.id });
@@ -530,10 +519,7 @@ const Stripe = {
             name: options.eventName || null,
             id: options.eventId || null,
           },
-          date: {
-            timestamp: now,
-            timestampUNIX: nowUNIX,
-          },
+          date: stamp(),
         },
       },
     };

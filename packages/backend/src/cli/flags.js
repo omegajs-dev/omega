@@ -10,7 +10,7 @@
  */
 
 const BOOLEAN_FLAGS = [
-  'legacy', 'force', 'raw', 'emulator', 'seed', 'production',
+  'legacy', 'raw', 'emulator', 'seed', 'production',
   'direct', 'dry-run', 'secrets', 'https', 'merge', 'major', 'force-fresh',
 ];
 

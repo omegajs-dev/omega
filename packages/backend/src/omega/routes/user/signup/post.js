@@ -1,5 +1,6 @@
 import moment from 'moment';
-import _ from 'lodash';
+import { mergeValue } from '@omega.js/config/merge';
+import { stamp } from '@omega.js/client/modules/stamp.js';
 import { isCapturing } from '../../../libraries/capture-gate.js';
 import { inferContact } from '../../../libraries/infer-contact.js';
 import { instanceEnv } from '../../../libraries/env.js';
@@ -206,16 +207,11 @@ function buildUserRecord(ctx, { data, inferred, uid, email, creationTime, existi
 
   // metadata.created from Auth's creationTime (canonical), matching onCreate + the migration SSOT.
   if (creationTime) {
-    const createdDate = new Date(creationTime);
-    signupData.metadata.created = {
-      timestamp: createdDate.toISOString(),
-      timestampUNIX: Math.round(createdDate.getTime() / 1000),
-    };
+    signupData.metadata.created = stamp(new Date(creationTime));
   }
 
-  // Deep-merge: schema (base) ← existing doc (real values win) ← signup data (owned fields win).
-  // _.merge mutates its first arg, so start from a fresh object.
-  return _.merge({}, schemaShape, existingDoc || {}, signupData);
+  // Schema (base) ← existing doc (real values win) ← signup data (owned fields win)
+  return mergeValue(mergeValue(schemaShape, existingDoc || {}), signupData);
 }
 
 /**
@@ -235,9 +231,7 @@ function buildConsentRecord(ctx, clientConsent, creationTime, existingConsent) {
   // Stamp grantedAt/revokedAt from Auth's creationTime so consent timestamps match
   // metadata.created (the OMEGA migration treats metadata.created as the SSOT and reconciles
   // consent.grantedAt against it). Fall back to request start time if creationTime is absent.
-  const createdDate = creationTime ? new Date(creationTime) : null;
-  const timestamp = createdDate ? createdDate.toISOString() : ctx.meta.startTime.timestamp;
-  const timestampUNIX = createdDate ? Math.round(createdDate.getTime() / 1000) : ctx.meta.startTime.timestampUNIX;
+  const signedUpAt = creationTime ? stamp(new Date(creationTime)) : ctx.meta.startTime;
 
   // Build empty leaf shape — used wherever grantedAt or revokedAt is "not set"
   const emptyMeta = { timestamp: null, timestampUNIX: null, source: null, ip: null, text: null };
@@ -249,7 +243,7 @@ function buildConsentRecord(ctx, clientConsent, creationTime, existingConsent) {
   let legal = legalGranted
     ? {
       status: 'granted',
-      grantedAt: { timestamp, timestampUNIX, source: 'signup', ip, text: legalText },
+      grantedAt: { ...signedUpAt, source: 'signup', ip, text: legalText },
     }
     : {
       status: 'revoked',
@@ -263,14 +257,14 @@ function buildConsentRecord(ctx, clientConsent, creationTime, existingConsent) {
   let marketing = marketingGranted
     ? {
       status: 'granted',
-      grantedAt: { timestamp, timestampUNIX, source: 'signup', ip, text: marketingText },
+      grantedAt: { ...signedUpAt, source: 'signup', ip, text: marketingText },
       revokedAt: { ...emptyMeta },
     }
     : {
       status: 'revoked',
       grantedAt: { ...emptyMeta },
       // Record the decline with source=signup-form-declined. text=null (no message shown).
-      revokedAt: { timestamp, timestampUNIX, source: 'signup', ip, text: null },
+      revokedAt: { ...signedUpAt, source: 'signup', ip, text: null },
     };
 
   // Never DOWNGRADE an existing granted consent: a legacy account with no

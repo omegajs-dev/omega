@@ -4,11 +4,11 @@
  * ladders, PSD template exports, macOS/Windows app icons and social profile
  * icons. A target's build derives its own brand image (devkit's brand-image).
  *
- * Sources are committed at `assets/logo/*.svg`; a PSD template and the font
- * resolve at the strongest level holding them, never copied. Derived files land
- * in `.omega/assets/`, mtime-diffed; `--reset-assets` clears them (lib/reset.js).
- * A missing brandmark is generated through MrLogo when a credential resolves
- * (lib/brandmark-api.js), else the service skips with guidance.
+ * Sources are committed at `assets/logo/*.svg`; each, like a PSD template and the
+ * font, resolves at the strongest level holding it, never copied. Derived files
+ * land in `.omega/assets/`, mtime-diffed; `--reset-assets` clears them (lib/reset.js).
+ * A brandmark no level holds is generated into the brand through MrLogo when a
+ * credential resolves (lib/brandmark-api.js), else the service skips with guidance.
  */
 const { join } = require('node:path');
 const chalk = require('chalk').default;
@@ -18,21 +18,22 @@ const { withSpinner } = require('@omega.js/devkit/flows');
 const { resolveLogoAuth, generateBrandmark, MRLOGO_URL } = require('./lib/brandmark-api.js');
 const { resolveResetKinds, resetAssetsCache } = require('./lib/reset.js');
 const { canPrompt } = require('../../lib/run-gates.js');
-const { MINT_ROOT, LOGO_SOURCES_DIR, BRANDMARK_SOURCE, hasLogoSources } = require('@omega.js/config');
+const { MINT_ROOT, BRANDMARK_SOURCE, levelFile } = require('@omega.js/config');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
   enabled: SERVICE_SWITCHES.assets,
   setup: async (context) => {
-    const logoDir = join(context.brandRoot, LOGO_SOURCES_DIR);
-    const brandmarkPath = join(context.brandRoot, BRANDMARK_SOURCE);
+    const { brandRoot, companyRoot } = context;
     const { env } = context.options || {};
+    const findBrandmark = () => levelFile(BRANDMARK_SOURCE, { brandRoot, companyRoot, env });
+    let brandmark = findBrandmark();
 
-    // The brandmark is the root of every derived asset, so a brand with none gets
-    // one from MrLogo when a credential resolves: setting a credential IS the
-    // consent to spend the API call. A dry run never generates.
-    if (!hasLogoSources(context.brandRoot)) {
+    // The brandmark is the root of every derived asset, so when no level holds one the
+    // brand gets its own from MrLogo, when a credential resolves: setting a credential IS
+    // the consent to spend the API call. A dry run never generates.
+    if (!brandmark) {
       if (!context.options?.dryRun) {
         try {
           const auth = await resolveLogoAuth({
@@ -47,15 +48,16 @@ module.exports.run = createServiceRunner({
               ? (await input({ message: 'Logo prompt (press Enter to skip):', default: '', env })).trim()
               : '';
             await withSpinner('Generating brandmark via MrLogo', () =>
-              generateBrandmark({ brandConfig: context.brandConfig, brandmarkPath, direction, token: auth.token, env }), { env });
+              generateBrandmark({ brandConfig: context.brandConfig, brandmarkPath: join(brandRoot, BRANDMARK_SOURCE), direction, token: auth.token, env }), { env });
           }
         } catch (error) {
           console.log(`    ${chalk.yellow('⚠')} Brandmark generation failed${chalk.dim(`: ${error.message}`)}`);
         }
       }
 
-      if (!hasLogoSources(context.brandRoot)) {
-        return { skip: true, reason: `no ${BRANDMARK_SOURCE} in the brand repo (add the brand's logo source, set MRLOGO_SERVICE_ACCOUNT / MRLOGO_API_KEY / LOGO_API_ID_TOKEN in the brand .env for AI generation, or make one at ${MRLOGO_URL})` };
+      brandmark = findBrandmark();
+      if (!brandmark) {
+        return { skip: true, reason: `no ${BRANDMARK_SOURCE} in the brand repo or its company tree (add the brand's logo source, set MRLOGO_SERVICE_ACCOUNT / MRLOGO_API_KEY / LOGO_API_ID_TOKEN in the brand .env for AI generation, or make one at ${MRLOGO_URL})` };
       }
     }
 
@@ -77,8 +79,7 @@ module.exports.run = createServiceRunner({
     }
 
     return {
-      logoDir,
-      brandmarkPath,
+      brandmarkPath: brandmark.path,
       outDir,
     };
   },

@@ -11,7 +11,7 @@ const {
   getTrialExpires,
   getPastExpires,
 } = require('./persona-dates.js');
-const { stamp } = require('../omega/libraries/stamp.js');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 
 /**
  * Resolve the first paid subscription product from config

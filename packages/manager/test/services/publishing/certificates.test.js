@@ -30,7 +30,7 @@ const service = require('../../../src/services/certificates/index.js');
 // Tests must never see real credentials from the shell environment
 applyEnv(APPLE_CREDENTIAL_NAMES);
 
-const APPLE_KEYS = { APPLE_API_ISSUER: 'issuer-test', APPLE_API_KEY_ID: 'key-test', APPLE_TEAM_ID: 'TEAMTEST12' };
+const APPLE_KEYS = { APPLE_API_ISSUER: 'issuer-test', APPLE_API_KEY_ID: 'TESTKEY', APPLE_TEAM_ID: 'TEAMTEST12' };
 
 const BRAND_ID = 'fixture-brand';
 const BRAND_NAME = 'Fixture Brand';
@@ -233,12 +233,9 @@ function stageP8(root) {
 
 const MANUAL_ONLY_CONFIG = { apple: { certificates: [{ type: 'DEVELOPER_ID_INSTALLER_G2', manual: true }] } };
 
-function issueCert({ keyPath, cn, outPath, newKeyPath = null }) {
-  const keyArgs = newKeyPath
-    ? `-nodes -newkey rsa:2048 -keyout "${newKeyPath}"`
-    : `-key "${keyPath}"`;
+function issueCert({ keyPath, cn, outPath }) {
   execSync(
-    `openssl req -x509 ${keyArgs} -days 365 -subj "/CN=${cn}/C=US" -outform DER -out "${outPath}"`,
+    `openssl req -x509 -key "${keyPath}" -days 365 -subj "/CN=${cn}/C=US" -outform DER -out "${outPath}"`,
     { stdio: 'pipe' },
   );
 }
@@ -302,10 +299,14 @@ describe('certificates', () => {
     assert.match(result.reason, /APPLE_API_ISSUER, APPLE_API_KEY_ID, APPLE_TEAM_ID/);
   });
 
-  test('certificates: skips when the AuthKey .p8 is missing', async () => {
-    const result = await runService(brandConfig(), { root: stageBrand(), options: { env: ownEnv(APPLE_KEYS) } });
+  test('certificates: skips when the .p8 APPLE_API_KEY_ID names is missing, another key\'s file beside it or not', async () => {
+    const root = stageBrand();
+    jetpack.write(join(appleDirOf(root), 'AuthKey_OTHERKEY.p8'), 'another key');
+
+    const result = await runService(brandConfig(), { root, options: { env: ownEnv(APPLE_KEYS) } });
+
     assert.strictEqual(result.status, 'skipped');
-    assert.match(result.reason, /AuthKey_<KEYID>\.p8/);
+    assert.match(result.reason, /AuthKey_TESTKEY\.p8/);
   });
 
   test('certificates: CSC_KEY_PASSWORD is generated and persisted to the brand .env', async () => {
@@ -370,9 +371,9 @@ describe('certificates', () => {
     assert.deepStrictEqual(result.state.bundleId, { identifier: BUNDLE_IDENTIFIER, id: 'bundle-1', platforms: ['MACOS'] });
     assert.deepStrictEqual(Object.keys(result.state.profiles).sort(), ['mac_app_distribution-macos']);
 
-    // Keychain import ran once, restricted to the config-listed types
+    // Keychain import ran once, over the config-listed types' files
     assert.strictEqual(keychain.calls.length, 1);
-    assert.deepStrictEqual(keychain.calls[0].allowedTypes, ALL_TYPES);
+    assert.deepStrictEqual(keychain.calls[0].p12Files, ALL_TYPES.map((type) => join(dir, 'certificates', `${type}.p12`)));
     assert.strictEqual(keychain.calls[0].certificatePassword, 'fixture-pass');
   });
 
@@ -442,11 +443,64 @@ describe('certificates', () => {
     assert.strictEqual(result.output.certificates.created, 1);
   });
 
-  // ─── Company-shared signing tree ─────────────────────────────────────────────
-  // One Apple account signs everything a company ships, so a brand of a company
-  // (context.companyRoot) resolves the WHOLE signing tree there. Every other test
-  // in this file passes no companyRoot and stays brand-local.
-  test('certificates: a brand of a company signs from the COMPANY tree', async () => {
+  // ─── The brand's files over its company's ────────────────────────────────────
+  // A brand of a company (context.companyRoot) uses each file it holds and the
+  // company's for the rest. Every other test in this file passes no companyRoot.
+  test('certificates: a brand of a company with no signing files anywhere mints into the company tree', async () => {
+    const root = stageBrand();
+    const companyRoot = mkTmp('omega-certs-company-');
+    const companyDir = appleDirOf(companyRoot);
+    const client = fakeApple({
+      certificates: [],
+      'POST certificates': { data: certRecord('DEVELOPMENT', 'cert-dev') },
+      'GET certificates/cert-dev': () => ({
+        data: { attributes: { certificateContent: issueFrom(join(companyDir, 'csr', 'DEVELOPMENT', 'private.key')).toString('base64') } },
+      }),
+    });
+
+    const result = await runService(brandConfig({ apple: { certificates: [{ type: 'DEVELOPMENT' }] } }), { root, client, operations: ONLY('certificates'), companyRoot });
+
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(jetpack.list(join(companyDir, 'csr', 'DEVELOPMENT')).sort(), ['private.key', 'request.csr']);
+    assert.deepStrictEqual(jetpack.list(join(companyDir, 'certificates')).sort(), ['DEVELOPMENT.cer', 'DEVELOPMENT.p12']);
+    assert.strictEqual(jetpack.exists(appleDirOf(root)), false);
+  });
+
+  test('certificates: the brand\'s .cer with a key only the company holds exports beside the .cer, the company tree untouched', async () => {
+    const root = stageBrand();
+    const companyRoot = mkTmp('omega-certs-company-');
+    const type = 'DEVELOPER_ID_APPLICATION_G2';
+    stageLocalCert(root, type, { key: false, p12: false });
+    stageLocalCert(companyRoot, type, { cert: FIXTURE_CERT_SOON_DER });
+    const companyP12 = join(appleDirOf(companyRoot), 'certificates', `${type}.p12`);
+    const keychain = fakeKeychain();
+
+    const result = await runService(brandConfig({ apple: { certificates: [{ type, manual: true }] } }), {
+      root, client: fakeApple({ certificates: [certRecord(type)] }), keychain: keychain.fn, operations: ONLY('certificates'), companyRoot,
+    });
+
+    const brandP12 = join(appleDirOf(root), 'certificates', `${type}.p12`);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(jetpack.read(brandP12, 'buffer')[0], 0x30);
+    assert.strictEqual(jetpack.read(companyP12), 'fixture-p12');
+    // Both levels hold this type's .p12 now, and the keychain gets the brand's alone
+    assert.deepStrictEqual(keychain.calls.map((call) => call.p12Files), [[brandP12]]);
+  });
+
+  test('certificates: a profile the company holds is synced, not downloaded again', async () => {
+    const companyRoot = mkTmp('omega-certs-company-');
+    jetpack.write(join(appleDirOf(companyRoot), 'profiles', BRAND_ID, 'MAC_APP_DISTRIBUTION', 'MACOS.mobileprovision'), 'held');
+
+    const result = await runService(brandConfig(), {
+      root: stageBrand(), companyRoot, operations: ONLY('profiles'),
+      client: fakeApple({ profiles: [profileRecord('MAC_APP_STORE', `${BRAND_NAME} - MAC_APP_DISTRIBUTION (MACOS)`)] }),
+      serviceData: { bundleId: BUNDLE_STATE, certificateMap: CERT_STATE },
+    });
+
+    assert.deepStrictEqual(result.output.profiles, { synced: 1, downloaded: 0, created: 0 });
+  });
+
+  test('certificates: a brand with no files of its own signs from the company tree', async () => {
     const root = stageBrand();
     const companyRoot = mkTmp('omega-certs-company-');
     const companyDir = appleDirOf(companyRoot);
@@ -508,9 +562,9 @@ describe('certificates', () => {
 
   // ─── Reuse, never mint over a valid cert ──────────────────────────────
   // Apple only issues so many certificates: a valid cert on the account is REUSED
-  // by pairing it with a local key, and a type that cannot produce its .p12 is an
-  // ERROR with the fix in it, never a warning that counts as synced.
-  test('certificates: a valid cert pairs with the COMPANY key and is reused, with no create call', async () => {
+  // with the local key, and a type that cannot produce its .p12 is an ERROR with
+  // the fix in it, never a warning that counts as synced.
+  test('certificates: a valid cert and its key at the company are reused, with no create call', async () => {
     const root = stageBrand();
     const companyRoot = mkTmp('omega-certs-company-');
     const companyDir = appleDirOf(companyRoot);
@@ -534,7 +588,7 @@ describe('certificates', () => {
     assert.strictEqual(jetpack.exists(appleDirOf(root)), false);
   });
 
-  test('certificates: a valid cert with no paired key ERRORS, naming the key path and the fix, and never POSTs', async () => {
+  test('certificates: a valid cert with no private key at either level ERRORS, naming both paths and the fix, and never POSTs', async () => {
     // A .cer in the brand tree with no key anywhere must not count as synced: the
     // mac build would ship unsigned.
     const root = stageBrand();
@@ -547,30 +601,33 @@ describe('certificates', () => {
     const result = await runService(config, { root, client, operations: ONLY('certificates'), companyRoot });
 
     assert.strictEqual(result.status, 'error');
-    assert.deepStrictEqual(client.mutations(), [], 'no create call happens on the unpaired path');
-    assert.match(result.error, /DEVELOPER_ID_APPLICATION_G2/);
-    assert.match(result.error, /csr\/DEVELOPER_ID_APPLICATION_G2\/private\.key/);
-    assert.match(result.error, new RegExp(escapeRegex(appleDirOf(companyRoot))));
+    assert.deepStrictEqual(client.mutations(), [], 'no create call happens with no key');
+    for (const level of [root, companyRoot]) {
+      assert.match(result.error, new RegExp(escapeRegex(join(appleDirOf(level), 'csr', 'DEVELOPER_ID_APPLICATION_G2', 'private.key'))));
+    }
     assert.match(result.error, /revoke the certificate/);
     assert.strictEqual(result.output.certificates.failed, 1);
     assert.strictEqual(jetpack.exists(join(appleDirOf(companyRoot), 'certificates', 'DEVELOPER_ID_APPLICATION_G2.p12')), false);
   });
 
-  test('certificates: an unpaired key that is merely PRESENT does not count as paired', async () => {
+  test('certificates: the company\'s .cer and the brand\'s key of another request ERROR with openssl\'s refusal, never POST and write no .p12', async () => {
     const root = stageBrand();
-    // A key from a different CSR: present, and unable to sign this certificate
-    const strangerDir = mkTmp('omega-certs-stranger-');
-    execSync(`openssl req -x509 -nodes -newkey rsa:2048 -keyout "${strangerDir}/private.key" -out "${strangerDir}/cert.cer" -days 365 -subj "/CN=Stranger/C=US" -outform DER`, { stdio: 'pipe' });
-    jetpack.write(join(appleDirOf(root), 'certificates', 'DEVELOPER_ID_APPLICATION_G2.cer'), FIXTURE_CERT_DER);
-    jetpack.copy(join(strangerDir, 'private.key'), join(appleDirOf(root), 'csr', 'DEVELOPER_ID_APPLICATION_G2', 'private.key'));
+    const companyRoot = mkTmp('omega-certs-company-');
+    const type = 'DEVELOPER_ID_APPLICATION_G2';
+    const stranger = join(mkTmp('omega-certs-stranger-'), 'private.key');
+    execSync(`openssl genrsa -out "${stranger}" 2048`, { stdio: 'pipe' });
+    stageLocalCert(companyRoot, type, { p12: false });
+    jetpack.copy(stranger, join(appleDirOf(root), 'csr', type, 'private.key'));
 
-    const client = fakeApple({ certificates: [certRecord('DEVELOPER_ID_APPLICATION_G2')] });
-    const config = brandConfig({ apple: { certificates: [{ type: 'DEVELOPER_ID_APPLICATION_G2', manual: true }] } });
-
-    const result = await runService(config, { root, client, operations: ONLY('certificates') });
+    const client = fakeApple({ certificates: [certRecord(type)] });
+    const result = await runService(brandConfig({ apple: { certificates: [{ type, manual: true }] } }), { root, client, operations: ONLY('certificates'), companyRoot });
 
     assert.strictEqual(result.status, 'error');
-    assert.match(result.error, /no private key in the signing tree pairs with it/);
+    assert.match(result.error, /DEVELOPER_ID_APPLICATION_G2: \.p12 export failed \(.*matches private key/s);
+    assert.deepStrictEqual(client.mutations(), []);
+    for (const level of [root, companyRoot]) {
+      assert.deepStrictEqual(jetpack.find(appleDirOf(level), { matching: '*.p12*' }), []);
+    }
   });
 
   // ─── The three validity rungs ────────────────────────────────────────
@@ -708,39 +765,6 @@ describe('certificates', () => {
         keyPath: join(appleDirOf(root), 'csr', 'DEVELOPER_ID_INSTALLER_G2', 'private.key'),
         cn: 'Developer ID Application: Fixture (TEAMTEST12)',
         outPath: join(downloads, 'developerID_application.cer'),
-      });
-      return true;
-    });
-
-    try {
-      const run = runService(brandConfig(MANUAL_ONLY_CONFIG), {
-        root, client, operations: ONLY('certificates'), home,
-      });
-      await tty.answer('Press Enter to open the Apple Developer portal', '\r');
-      await tty.answer('(s)=skip', 's');
-      const result = await run;
-
-      assert.strictEqual(result.status, 'warned');
-      assert.strictEqual(result.output.certificates.manualMissing, 1);
-      assert.ok(!jetpack.exists(certPath));
-    } finally {
-      tty.close();
-    }
-  });
-
-  test('certificates: walkthrough rejects a cert that does not pair with the staged CSR key', async (t) => {
-    const root = stageBrand();
-    const { home, downloads } = stageHome();
-    const client = fakeApple({ certificates: [] });
-    const certPath = join(appleDirOf(root), 'certificates', 'DEVELOPER_ID_INSTALLER_G2.cer');
-
-    const tty = openTtyPrompt();
-    t.mock.method(opener, 'openExternal', async () => {
-      // Right CN, WRONG key — e.g. a cert issued from a Keychain Access CSR
-      issueCert({
-        newKeyPath: join(downloads, 'throwaway.key'),
-        cn: 'Developer ID Installer: Fixture (TEAMTEST12)',
-        outPath: join(downloads, 'developerID_installer.cer'),
       });
       return true;
     });

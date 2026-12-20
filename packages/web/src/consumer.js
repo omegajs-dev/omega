@@ -1,7 +1,7 @@
 /**
  * Consumer-project resolution for CLI commands: the standard directory
- * layout of an @omega.js/web consumer, and the omega.json5 → site-data
- * pipeline (loadConfig + toSiteGlobal).
+ * layout of an @omega.js/web consumer, the brand and company folders above
+ * it, and the omega.json5 → site-data pipeline (loadConfig + toSiteGlobal).
  *
  * Consumer layout (scaffolded by every verb's ensureTarget):
  *   src/            - content (pages, _posts, _layouts, ...) — the Eleventy input
@@ -11,7 +11,7 @@
  *   config/omega.json5
  */
 const path = require('node:path');
-const { loadConfig, toSiteGlobal, formatErrors } = require('@omega.js/config');
+const { loadConfig, findBrandRoot, resolveCompanyRoot, toSiteGlobal, formatErrors } = require('@omega.js/config');
 
 /**
  * The standard consumer directories, rooted at `cwd`.
@@ -58,4 +58,17 @@ function loadSiteData(root, { environment, env } = {}) {
   return site;
 }
 
-module.exports = { consumerPaths, loadSiteData };
+/**
+ * The shared levels above a target: the brand root, and its company's tree. Each verb
+ * works them out once and hands them down, since finding the company loads its config.
+ * @param {string} root - consumer project root
+ * @param {object} [options]
+ * @param {object} [options.env] - the env object that names the machine home (default: process.env)
+ * @returns {{ brandRoot: string|null, companyRoot: string|null }} both null for a framework used alone
+ */
+function brandLevels(root, { env } = {}) {
+  const brandRoot = findBrandRoot(root);
+  return { brandRoot, companyRoot: resolveCompanyRoot(brandRoot, { env }) };
+}
+
+module.exports = { consumerPaths, loadSiteData, brandLevels };

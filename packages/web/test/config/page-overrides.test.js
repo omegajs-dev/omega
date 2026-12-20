@@ -29,14 +29,15 @@ const chatOn = {
 /**
  * A one-page consumer whose index.md carries the given frontmatter lines.
  * @param {string[]} frontmatter
+ * @param {string} [layout]
  * @returns {string} The consumer's src folder
  */
-function makeConsumer(frontmatter) {
+function makeConsumer(frontmatter, layout = 'blueprint/index') {
   const consumerDir = path.join(mkTmp('omega-pageconfig-'), 'src');
   fs.mkdirSync(path.join(consumerDir, 'pages'), { recursive: true });
   fs.writeFileSync(path.join(consumerDir, 'pages', 'index.md'), [
     '---',
-    'layout: blueprint/index',
+    `layout: ${layout}`,
     'permalink: /',
     ...frontmatter,
     '---',
@@ -80,6 +81,24 @@ describe('page-config-overrides', () => {
     const delta = html.match(/Object\.assign\(self\.OMEGA_BUILD_JSON\.config,\s*(\{.*?\})\s*\);/s);
     assert.ok(!delta || !delta[1].includes('"inbound"'), 'no page block, no chat delta');
     assert.strictEqual(readPageConfig(pages, html).inbound.chat.providers.chatsy.enabled, true, 'the snapshot carries the brand value');
+  });
+
+  test('a page that restates a site list, each item with its keys in another order, carries no config line of its own', async () => {
+    const withProducts = {
+      ...bareData,
+      payment: { products: [{ id: 'basic', name: 'Basic', type: 'subscription' }, { id: 'pro', name: 'Pro', type: 'subscription' }] },
+    };
+    const consumerDir = makeConsumer([
+      'config:',
+      '  payment:',
+      '    products:',
+      '      - { type: subscription, name: Basic, id: basic }',
+      '      - { type: subscription, name: Pro, id: pro }',
+      // The one layout that moves no config section itself
+    ], 'core/root');
+    const pages = await buildSite(consumerDir, withProducts, { environment: 'development' }, 'page-config-restated-list');
+
+    assert.ok(!pages.get('/').includes('Object.assign(self.OMEGA_BUILD_JSON.config'));
   });
 
   test('restating a config section BARE in a page is a build error naming the file and the key', async () => {

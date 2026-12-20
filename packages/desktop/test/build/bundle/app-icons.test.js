@@ -58,6 +58,13 @@ async function centreColour(file) {
   return g > b ? 'green' : 'blue';
 }
 
+// The written icon is the rasterized mark: a real PNG at the build's icon size, in its colour.
+// sharp reads an SVG too, so the colour alone would pass for a copied vector.
+async function assertRasterized(file, colour) {
+  const { format, width, height } = await sharp(file).metadata();
+  assert.deepStrictEqual({ format, width, height, colour: await centreColour(file) }, { format: 'png', width: 1024, height: 1024, colour });
+}
+
 // A desktop target inside a brand monorepo whose brandmark is red, with blue bundled defaults.
 async function stageBrand() {
   const root = mkTmp('desktop-icons-brand-');
@@ -285,7 +292,23 @@ describe('resolve-icons: convention waterfall + retina derivation', () => {
     const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot, brandRoot });
 
     for (const platform of ['mac', 'windows', 'linux']) {
-      assert.strictEqual(await centreColour(out[platform].app), 'red');
+      await assertRasterized(out[platform].app, 'red');
+    }
+  }));
+
+  // The company tree as a deploy's runner holds it: the generated layer beside the brand config
+  test('no app icon and no brandmark of the brand\'s own: every platform takes the company\'s brandmark', step(async () => {
+    const { brandRoot, projectRoot, distRoot, emDefaultsRoot } = await stageBrand();
+    jetpack.remove(path.join(brandRoot, 'assets'));
+    jetpack.write(path.join(brandRoot, 'config', 'omega.json5'), `{ brand: { id: 'staged', name: 'Staged' }, company: { id: 'icons-fixture-co' } }`);
+    jetpack.write(path.join(brandRoot, 'config', 'company-resolved.json5'), `{ config: {}, company: { id: 'icons-fixture-co', name: 'Icons Co' } }`);
+    brandmark(path.join(brandRoot, 'config', 'company-resolved', 'assets', 'logo', 'brandmark.svg'), 'green');
+
+    const { resolveAndCopy } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
+    const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot, brandRoot });
+
+    for (const platform of ['mac', 'windows', 'linux']) {
+      await assertRasterized(out[platform].app, 'green');
     }
   }));
 

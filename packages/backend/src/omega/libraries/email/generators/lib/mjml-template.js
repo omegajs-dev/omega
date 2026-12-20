@@ -84,18 +84,17 @@ async function renderNewsletter({ brand, newsletterConfig, structure, imagePaths
  * Uses the campaign template registry (card, plain, order, feedback).
  *
  * @param {object} args
- * @param {object} args.brand - { name, id, url, address, theme }
+ * @param {object} args.brand - { id, url }: what the links are tagged with
  * @param {string} args.template - Template name ('card', 'plain', 'order', 'feedback')
  * @param {object} args.data - Full data object (brand, user, content, signoff, email, etc.)
  * @param {object} [args.utm] - UTM overrides for link tagging ({ campaign, type })
  * @returns {Promise<{mjml: string, html: string, template: string, errors: object[]}>}
  */
 async function renderEmail({ brand, template, data, utm }) {
-  const theme = { ...DEFAULT_THEME, ...(brand?.theme || {}) };
   const templateName = template || 'card';
   const builder = resolveEmailTemplate(templateName);
 
-  const mjmlString = builder.build({ data, theme, templateName });
+  const mjmlString = builder.build({ data, theme: DEFAULT_THEME, templateName });
 
   const compiled = await mjml(mjmlString, { validationLevel: 'soft' });
 

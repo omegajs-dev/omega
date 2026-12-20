@@ -4,7 +4,7 @@
  * Real material only: openssl makes the key, the certificate and a real `.p12`
  * export, so the password gate is the actual container check the build runs,
  * not a stub of it. The cases are the four rungs the desktop signing lookup
- * always had (explicit env wins, company tree, brand tree, nothing set) plus
+ * always had (explicit env wins, the brand's file, its company's, nothing set) plus
  * the two ways a file can be there and unusable.
  */
 const assert = require('node:assert/strict');
@@ -90,15 +90,31 @@ describe('signing-env', () => {
     assert.ok(path.isAbsolute(env.CSC_LINK), 'the derived path is absolute');
   });
 
-  test('signing-env: the COMPANY tree wins over the brand tree', (t) => {
+  test('signing-env: the brand\'s .p12 wins over its company\'s, and the company\'s answers a brand without one', (t) => {
     const { targetDir, brandTree, companyTree, envWith } = stage(t, { company: true });
-    jetpack.write(path.join(brandTree, CERT_REL), P12);
     jetpack.write(path.join(companyTree, CERT_REL), P12);
 
-    const env = envWith({ CSC_KEY_PASSWORD: PASSWORD });
-    deriveSigningEnv({ env, targetDir });
+    const alone = envWith({ CSC_KEY_PASSWORD: PASSWORD });
+    deriveSigningEnv({ env: alone, targetDir });
+    assert.strictEqual(alone.CSC_LINK, path.join(companyTree, CERT_REL));
 
-    assert.strictEqual(env.CSC_LINK, path.join(companyTree, CERT_REL));
+    jetpack.write(path.join(brandTree, CERT_REL), P12);
+    const both = envWith({ CSC_KEY_PASSWORD: PASSWORD });
+    deriveSigningEnv({ env: both, targetDir });
+    assert.strictEqual(both.CSC_LINK, path.join(brandTree, CERT_REL));
+  });
+
+  test('signing-env: a brand holding only the API key and a company holding only the .p12 each answer for their own', (t) => {
+    const { targetDir, brandTree, companyTree, envWith } = stage(t, { company: true });
+    jetpack.write(path.join(brandTree, `AuthKey_${KEY_ID}.p8`), 'authkey-bytes');
+    jetpack.write(path.join(companyTree, CERT_REL), P12);
+
+    const { derived } = deriveSigningEnv({ env: envWith({ CSC_KEY_PASSWORD: PASSWORD, APPLE_API_KEY_ID: KEY_ID }), targetDir });
+
+    assert.deepStrictEqual(derived, [
+      { key: 'CSC_LINK', value: path.join(companyTree, CERT_REL) },
+      { key: 'APPLE_API_KEY', value: path.join(brandTree, `AuthKey_${KEY_ID}.p8`) },
+    ]);
   });
 
   test('signing-env: an explicit CSC_LINK always wins and is never overwritten', (t) => {
@@ -165,16 +181,16 @@ describe('signing-env', () => {
     assert.deepStrictEqual(signingPathCandidates({ env: signingEnv(home), targetDir: outside }), []);
   });
 
-  test('signing-env: the candidate paths name both tiers, company first', (t) => {
+  test('signing-env: the candidate paths name both levels, the brand\'s first', (t) => {
     const { targetDir, brandTree, companyTree, envWith } = stage(t, { company: true });
 
     const candidates = signingPathCandidates({ env: envWith({ APPLE_API_KEY_ID: KEY_ID }), targetDir });
 
     assert.deepStrictEqual(candidates.map((entry) => entry.key), ['CSC_LINK', 'APPLE_API_KEY']);
-    assert.deepStrictEqual(candidates[0].paths, [path.join(companyTree, CERT_REL), path.join(brandTree, CERT_REL)]);
+    assert.deepStrictEqual(candidates[0].paths, [path.join(brandTree, CERT_REL), path.join(companyTree, CERT_REL)]);
     assert.deepStrictEqual(candidates[1].paths, [
-      path.join(companyTree, `AuthKey_${KEY_ID}.p8`),
       path.join(brandTree, `AuthKey_${KEY_ID}.p8`),
+      path.join(companyTree, `AuthKey_${KEY_ID}.p8`),
     ]);
   });
 });

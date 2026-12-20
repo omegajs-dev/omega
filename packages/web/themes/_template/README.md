@@ -1,11 +1,12 @@
 # Theme Template
 
-A minimal, copy-paste starting point for a **brand-new @omega.js/web theme** —
+A minimal, copy-paste starting point for a **brand-new @omega.js/web theme**,
 whether you're adding one inside this package (`themes/<id>/`) or creating one
-in your own consumer project (`src/themes/<id>/`, under the Eleventy INPUT dir
-— the consumer-local copy beats the packaged one with the same id). A copy
-works as-is in either place; "Consumer themes" below has the one caveat and
-the lighter alternative.
+of your own: `src/themes/<id>/` in a website target, or `themes/<id>/` at the
+brand root or in the company tree (`company/themes/<id>/`) for every website
+that names it. The target's folder beats the brand's, the brand's the company's,
+and any of them the packaged one with the same id. A copy works as-is in each
+place; "Consumer themes" below has the one caveat and the lighter alternative.
 
 > The design-system contract (tokens, motion, brand ramps, the classy
 > vocabulary): [`docs/shared/theming.md`](../../../../docs/shared/theming.md).
@@ -15,7 +16,9 @@ the lighter alternative.
 1. **Copy this folder** to your theme id (the `_` prefix excludes this template
    from selection, so rename it):
    - Inside the package: `themes/my-theme/`
-   - In a consumer: `src/themes/my-theme/`
+   - In one website target: `src/themes/my-theme/`
+   - For every website of a brand or a company: `themes/my-theme/` at the brand
+     root, or `company/themes/my-theme/` in the company brand's repo
 2. **Select it** in `omega.json5`:
    ```json5
    theme: {
@@ -56,9 +59,9 @@ sits *inside* the packaged themes root — so `themes/base/../bootstrap/…` and
 `themes/base/../classy/…` land on the real files. Your copy builds with its own
 Bootstrap, the classy floor, and your own rules last.
 
-**The one thing that breaks it: shipping your own `src/themes/base/`.** The
-theme chain resolves consumer-local-first for *every* id, base included — so
-your base shadows the packaged one, the packaged themes root drops out of the
+**The one thing that breaks it: shipping your own `base/`, at any of those
+places.** The theme chain takes the strongest level for *every* id, base
+included, so your base shadows the packaged one, the packaged themes root drops out of the
 loadPaths, and every `../bootstrap/…` / `../classy/…` import fails the build
 ("Can't find stylesheet to import"). Own the base layer only if nothing in
 your theme reaches a packaged sibling through `../`.

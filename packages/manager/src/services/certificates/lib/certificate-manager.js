@@ -10,6 +10,7 @@
  * default format ("MAC verification failed").
  */
 const { execFileSync } = require('node:child_process');
+const { dirname, join } = require('node:path');
 const jetpack = require('fs-jetpack');
 const chalk = require('chalk').default;
 
@@ -75,16 +76,16 @@ function generateCSR(emailAddress, commonName, outputDir, { env = process.env } 
 }
 
 /**
- * Get CSR content for a cert type, reusing an existing CSR when found: the
- * company tier first, then the brand's own. A NEW one is generated in
- * the tree's write dir.
+ * Get CSR content for a cert type, reusing the one the tree finds, else
+ * generating a NEW one where the tree writes it.
  *
  * IMPORTANT: CSR private keys must be preserved across runs. They are
  * paired with the issued certificate, so deleting a CSR private key while a
  * matching cert is active makes the cert unusable for signing.
  */
 function getCSRContent(type, tree, teamId, { env = process.env } = {}) {
-  const existing = tree.find(`csr/${type}/request.csr`);
+  const requestFile = `csr/${type}/request.csr`;
+  const existing = tree.find(requestFile);
 
   if (existing) {
     console.log(`        ${chalk.gray('ℹ')} Reusing existing CSR from ${existing.path}`);
@@ -92,7 +93,7 @@ function getCSRContent(type, tree, teamId, { env = process.env } = {}) {
   }
 
   console.log(`        Generating new CSR...`);
-  return generateCSR(`${teamId}@apple.com`, `${type} Certificate`, tree.path(`csr/${type}`), { env });
+  return generateCSR(`${teamId}@apple.com`, `${type} Certificate`, dirname(tree.path(requestFile)), { env });
 }
 
 function cleanCSR(csrContent) {
@@ -103,69 +104,51 @@ function cleanCSR(csrContent) {
 }
 
 /**
- * Export the .cer + its PAIRED private.key to a Keychain-importable .p12; a .p12
- * fresher than the .cer is left alone. It REPORTS instead of printing: whether a
- * type ends up with signing material is the walk's verdict.
+ * Export the .cer + the private.key the tree finds to a Keychain-importable .p12
+ * BESIDE the .cer, so one level's certificate never overwrites another's; one fresher
+ * than the .cer is left alone. It REPORTS, never prints: the verdict is the walk's.
  *
  * @param {string} type - Certificate type (DEVELOPER_ID_APPLICATION_G2, ...).
  * @param {object} tree - The brand's signing tree (@omega.js/devkit/signing-tree).
  * @param {string} [certificatePassword] - Password the .p12 carries.
  * @returns {{ exported: boolean, keyPath: string|null, p12Path: string|null, reason: string|null }}
  *   `reason` is null on a real export, else one of `no-certificate`,
- *   `current`, `no-paired-key`, `export-failed: <message>`.
+ *   `current`, `no-key`, `export-failed: <message>`.
  */
 function exportToP12(type, tree, certificatePassword = '', { env = process.env } = {}) {
   const cert = tree.find(`certificates/${type}.cer`);
-  const p12Path = tree.path(`certificates/${type}.p12`);
-
   if (!cert) {
-    return { exported: false, keyPath: null, p12Path, reason: 'no-certificate' };
+    return { exported: false, keyPath: null, p12Path: null, reason: 'no-certificate' };
   }
 
-  const existing = tree.find(`certificates/${type}.p12`);
-  if (existing && !isStale(cert.path, existing.path)) {
-    return { exported: false, keyPath: null, p12Path: existing.path, reason: 'current' };
+  const p12Path = join(dirname(cert.path), `${type}.p12`);
+  if (!isStale(cert.path, p12Path)) {
+    return { exported: false, keyPath: null, p12Path, reason: 'current' };
   }
 
-  const keyPath = findPairedKey(cert.path, type, tree, { env });
+  const keyPath = tree.find(`csr/${type}/private.key`)?.path;
   if (!keyPath) {
-    return { exported: false, keyPath: null, p12Path, reason: 'no-paired-key' };
+    return { exported: false, keyPath: null, p12Path, reason: 'no-key' };
   }
 
+  // Into place only once whole: a refused export can leave an empty file, which the
+  // next run would read as current
+  const draft = `${p12Path}.tmp`;
   try {
     // -legacy: macOS `security import` requires the old PKCS12 format.
     // Password rides an env var (-passout env:), never argv, never a shell string.
     execFileSync(
       'openssl',
-      ['pkcs12', '-export', '-legacy', '-inkey', keyPath, '-in', cert.path, '-out', p12Path, '-passout', 'env:OMEGA_P12_PASSWORD'],
+      ['pkcs12', '-export', '-legacy', '-inkey', keyPath, '-in', cert.path, '-out', draft, '-passout', 'env:OMEGA_P12_PASSWORD'],
       { stdio: 'pipe', env: { ...env, OMEGA_P12_PASSWORD: certificatePassword } },
     );
+    jetpack.move(draft, p12Path, { overwrite: true });
   } catch (error) {
+    jetpack.remove(draft);
     return { exported: false, keyPath, p12Path, reason: `export-failed: ${error.message}` };
   }
 
   return { exported: true, keyPath, p12Path, reason: null };
-}
-
-/**
- * The private key that PAIRS with a certificate, company tier first: proof the
- * cert was issued from a CSR this pipeline holds the key for, and the answer to
- * "can this type sign anything". Null when no tier holds a pairing key.
- *
- * @param {string} certPath - The certificate.
- * @param {string} type - Certificate type (names the csr/ dir).
- * @param {object} tree - The brand's signing tree.
- * @returns {string|null}
- */
-function findPairedKey(certPath, type, tree, { env = process.env } = {}) {
-  for (const dir of tree.readDirs) {
-    const candidate = `${dir}/csr/${type}/private.key`;
-    if (jetpack.exists(candidate) && certificateMatchesKey(certPath, candidate, { env })) {
-      return candidate;
-    }
-  }
-
-  return null;
 }
 
 /**
@@ -236,29 +219,6 @@ function getCertificateCommonName(certPath, { env = process.env } = {}) {
   }
 }
 
-/**
- * Whether the certificate's public key pairs with the private key (modulus
- * comparison) — proof a portal-downloaded .cer was issued from the
- * pipeline's own CSR, so the .p12 export has its pair.
- */
-function certificateMatchesKey(certPath, keyPath, { env = process.env } = {}) {
-  try {
-    const certModulus = execFileSync(
-      'openssl',
-      ['x509', '-modulus', '-noout', '-in', certPath],
-      { encoding: 'utf8', stdio: 'pipe', env },
-    ).trim();
-    const keyModulus = execFileSync(
-      'openssl',
-      ['rsa', '-modulus', '-noout', '-in', keyPath],
-      { encoding: 'utf8', stdio: 'pipe', env },
-    ).trim();
-    return certModulus.length > 0 && certModulus === keyModulus;
-  } catch (error) {
-    return false;
-  }
-}
-
 module.exports = {
   listCertificates,
   downloadCertificate,
@@ -269,6 +229,4 @@ module.exports = {
   findValidCertificate,
   validateManualCertificate,
   getCertificateCommonName,
-  certificateMatchesKey,
-  findPairedKey,
 };

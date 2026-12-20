@@ -3,6 +3,7 @@
  * Creates a pending data request record for the authenticated user.
  */
 import { v4 as uuidv4 } from 'uuid';
+import { stamp } from '@omega.js/client/modules/stamp.js';
 
 export default async ({ ctx, omega, user, data }) => {
   const admin = omega.firebase.admin;
@@ -40,7 +41,7 @@ export default async ({ ctx, omega, user, data }) => {
 
     // Reject if last request was created within 30 days (cooldown)
     const THIRTY_DAYS = 30 * 24 * 60 * 60;
-    const elapsedSeconds = Math.round(Date.now() / 1000) - mostRecent.metadata.created.timestampUNIX;
+    const elapsedSeconds = stamp().timestampUNIX - mostRecent.metadata.created.timestampUNIX;
 
     if (elapsedSeconds < THIRTY_DAYS) {
       return ctx.respond('You have already received a data export within the last 30 days. Please try again later.', { code: 429 });

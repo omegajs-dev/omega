@@ -428,14 +428,14 @@ async function startPreflight(options) {
   }
 }
 
-// The shortcuts a box has (omega-runner-<host>-<org>), each mapped back to its
-// org and that org's runner dir. A hostname can contain dashes, so a known host
-// prefix is stripped, never a split on the dash.
+// The shortcuts a box has, each with every org folder on disk that makes its
+// name. The name is cut to GitHub's limit, so the org is never read back out of
+// it, and two orgs cut to one name are both answered.
 function runnerStartupTargets(home, startupDir) {
-  const hostPrefix = `omega-runner-${os.hostname().toLowerCase()}-`;
-  return listRunnerStartupShortcuts(startupDir).map((runnerName) => {
-    const orgName = runnerName.toLowerCase().startsWith(hostPrefix) ? runnerName.slice(hostPrefix.length) : null;
-    return { runnerName, orgName, runnerDir: orgName ? orgRunnerDir(orgName, home) : null };
+  return listRunnerStartupShortcuts(startupDir).flatMap((runnerName) => {
+    const behind = listOrgRunnerDirs(home).filter(({ org }) => ghRunnerName(org) === runnerName.toLowerCase());
+    if (behind.length === 0) return [{ runnerName, orgName: null, runnerDir: null }];
+    return behind.map(({ org, dir }) => ({ runnerName, orgName: org, runnerDir: dir }));
   });
 }
 
@@ -557,9 +557,9 @@ async function startServices(options) {
     }
     const r = spawnIt(runnerDir, home);
     if (r.ok) {
-      log.log(`✓ start ${runnerName} (PID=${r.pid})`);
+      log.log(`✓ start ${orgName} as ${runnerName} (PID=${r.pid})`);
     } else {
-      log.warn(`✗ start ${runnerName}: ${r.message}`);
+      log.warn(`✗ start ${orgName} as ${runnerName}: ${r.message}`);
       offline++;
     }
   }

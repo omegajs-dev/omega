@@ -3,8 +3,7 @@
  * Apple's API can list and download these, but only the Account Holder can
  * CREATE them, in the portal UI. So this automates everything around that one
  * step: it stages the CSR in Downloads, opens the create page, and polls for the
- * issued .cer, installing it only when it provably pairs with our key and names
- * the expected certificate type.
+ * issued .cer, installing it when it is unexpired and names the expected type.
  */
 const { homedir } = require('node:os');
 const { join, basename } = require('node:path');
@@ -15,7 +14,6 @@ const { openBrowserAndPoll } = require('@omega.js/devkit/flows');
 const {
   getCSRContent,
   validateManualCertificate,
-  certificateMatchesKey,
   getCertificateCommonName,
 } = require('./certificate-manager.js');
 
@@ -42,15 +40,14 @@ function portalLabelOf(type) {
 /**
  * Find the issued .cer among the candidates: the target path itself (the
  * user saved straight to the printed path) or any .cer that landed in the
- * downloads dir since the walkthrough started. A candidate is accepted only
- * when it pairs with the pipeline's private key (modulus match — proof it
- * was issued from OUR CSR) and carries the expected CN prefix (catches
- * creating the wrong Developer ID type from the right CSR). Rejections are
- * remembered so each bad file warns once, not every poll tick.
+ * downloads dir since the walkthrough started. A candidate is accepted when it
+ * is unexpired and carries the expected CN prefix (catches creating the wrong
+ * Developer ID type). Rejections are remembered so each bad file warns once,
+ * not every poll tick.
  *
  * @returns {string|null} - Path of the accepted .cer, or null
  */
-function findIssuedCert({ certPath, keyPath, portalLabel, startedAt, rejected, env }) {
+function findIssuedCert({ certPath, portalLabel, startedAt, rejected, env }) {
   const downloads = downloadsDir({ env });
   const candidates = [];
 
@@ -77,12 +74,6 @@ function findIssuedCert({ certPath, keyPath, portalLabel, startedAt, rejected, e
       continue;
     }
 
-    if (!certificateMatchesKey(candidate, keyPath, { env })) {
-      rejected.add(candidate);
-      console.log(`\n        ${chalk.yellow('⚠')} ${basename(candidate)} was not issued from the CSR I staged: create the certificate with that exact file`);
-      continue;
-    }
-
     const cn = getCertificateCommonName(candidate, { env });
     if (!cn || !cn.startsWith(portalLabel)) {
       rejected.add(candidate);
@@ -102,7 +93,7 @@ function findIssuedCert({ certPath, keyPath, portalLabel, startedAt, rejected, e
  * @param {Object} options
  * @param {string} options.type - Certificate type (e.g. DEVELOPER_ID_INSTALLER_G2)
  * @param {string} options.certPath - Where the .cer must land
- * @param {object} options.tree - The brand's signing tree (company tier first)
+ * @param {object} options.tree - The brand's signing tree (@omega.js/devkit/signing-tree)
  * @param {string} options.teamId - Apple team ID (CSR subject)
  * @param {object} [options.env] - What the prompts, openssl and the Downloads folder read (default `process.env`)
  * @returns {Promise<{ installed: boolean }>}
@@ -115,7 +106,6 @@ async function runManualCertWalkthrough({ type, certPath, tree, teamId, env }) {
   // once, reused forever — the issued cert must pair with this key or the
   // .p12 export (and CI signing) has nothing to pair with.
   getCSRContent(type, tree, teamId, { env });
-  const keyPath = tree.find(`csr/${type}/private.key`)?.path || tree.path(`csr/${type}/private.key`);
 
   // Picker-friendly copy: the portal's file dialog starts in Downloads, and
   // some browsers filter for the .certSigningRequest extension.
@@ -142,7 +132,7 @@ async function runManualCertWalkthrough({ type, certPath, tree, teamId, env }) {
     intervalMs: 3000,
     env,
     check: async () => {
-      const found = findIssuedCert({ certPath, keyPath, portalLabel, startedAt, rejected, env });
+      const found = findIssuedCert({ certPath, portalLabel, startedAt, rejected, env });
       if (!found) {
         return { done: false };
       }

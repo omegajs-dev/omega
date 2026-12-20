@@ -1,4 +1,4 @@
-const powertools = require('node-powertools');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 const TestLib = require('../../../../libraries/payment/providers/test.js');
 
 /**
@@ -121,8 +121,6 @@ module.exports = {
     const timestamp = Date.now();
     const now = Math.floor(timestamp / 1000);
     const eventId = `_test-evt-dispute-cancel-${timestamp}`;
-    const nowTs = powertools.timestamp(new Date(), { output: 'string' });
-    const nowUNIX = powertools.timestamp(nowTs, { output: 'unix' });
 
     // The price the pipeline resolves the product back out of. Without it the
     // cancelled subscription writes a null product, which is not what a real
@@ -175,10 +173,7 @@ module.exports = {
       // The same keys the webhook route writes — `metadata.created.timestampUNIX`
       // is the pipeline's staleness clock.
       metadata: {
-        created: {
-          timestamp: nowTs,
-          timestampUNIX: nowUNIX,
-        },
+        created: stamp(),
         completed: {
           timestamp: null,
           timestampUNIX: null,

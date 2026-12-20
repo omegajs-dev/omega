@@ -1,5 +1,5 @@
 import path from 'path';
-import powertools from 'node-powertools';
+import { stamp } from '@omega.js/client/modules/stamp.js';
 import loadProvider from '../../../libraries/load-provider.js';
 import winback from '../../../libraries/payment/winback.js';
 import isTrialing from '../cancel/_is-trialing.js';
@@ -155,17 +155,11 @@ export default async ({ ctx, user, data }) => {
 
   // Record the claim. This is the offer's whole memory: the refusal above reads
   // it, and it is what an analysis of the experiment counts accepts from.
-  const now = powertools.timestamp(new Date(), { output: 'string' });
-  const nowUNIX = powertools.timestamp(now, { output: 'unix' });
-
   await orderRef.set({
     requests: {
       winback: {
         discount: discount,
-        date: {
-          timestamp: now,
-          timestampUNIX: nowUNIX,
-        },
+        date: stamp(),
       },
     },
   }, { merge: true });

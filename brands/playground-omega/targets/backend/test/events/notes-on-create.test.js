@@ -62,7 +62,7 @@ describe('Notes: the on-create event counts each new note for its owner', () => 
       id: 'trigger-1',
       owner: TRIGGER_OWNER,
       text: 'Written straight to Firestore',
-      metadata: { created: { timestamp: new Date().toISOString(), timestampUNIX: Math.round(Date.now() / 1000) } },
+      metadata: { created: { timestamp: '2026-09-25T12:00:00.000Z', timestampUNIX: 1790337600 } },
     });
 
     await t.waitFor(async () => {

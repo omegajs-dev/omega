@@ -46,10 +46,12 @@ function brandConfig({ assets = {}, font } = {}) {
   };
 }
 
-function runService(root, config, { options = {} } = {}) {
+/** The whole service; `companyRoot` is the company tree the manage run hands every service. */
+function runService(root, config, { options = {}, companyRoot } = {}) {
   return service.run({
     brandId: 'fixture-brand',
     brandRoot: root,
+    companyRoot,
     brandConfig: config,
     brand: { id: 'fixture-brand', config, enabledTargets: ['web'], targets: [] },
     targets: [],
@@ -502,6 +504,22 @@ describe('assets', () => {
     assert.ok(fs.statSync(icns).mtimeMs >= fs.statSync(iconPng).mtimeMs);
   });
 
+  // The brand's config names no company, so only the folder handed in can answer
+  test('assets: a company folder handed in supplies the PSD and the font, and the reconcile keeps their exports', async () => {
+    const root = stageBrand();
+    const companyRoot = mkTmp('omega-assets-handed-');
+    stageBrandTemplates(companyRoot, { 'app-mac-icon': fixturePsd(1024, 1024) });
+    stageFont(companyRoot);
+
+    const result = await runService(root, brandConfig({ font: 'TestFont-Regular' }), { companyRoot });
+
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(result.output.logos.generated, ['wordmark', 'combomark']);
+    assert.strictEqual(result.output.templates.processed, 1);
+    assert.strictEqual(result.output.reconcile.removed, 0);
+    assert.ok(derivedFiles(root).includes('app/mac/icon.png'));
+  });
+
   test('templates: the brand PSD is processed and written back, and the company one of the same name is never read', async () => {
     const root = stageBrand();
     // An unreadable company PSD: reading it would fail the step
@@ -687,6 +705,31 @@ describe('assets', () => {
       const post = api.requests.find((r) => r.method === 'POST');
       assert.strictEqual(post.authorization, `Bearer ${'k'.repeat(43)}`);
       assert.strictEqual(fs.readFileSync(path.join(root, 'assets', 'logo', 'brandmark.svg'), 'utf8'), GENERATED_SVG);
+    } finally {
+      api.server.close();
+    }
+  });
+
+  test('brandmark: a brand with none derives its files from its company\'s logos, and no API call mints one', async () => {
+    const api = await startLogoApi();
+    const root = stageBrand({ brandmark: false });
+    const companyRoot = mkTmp('omega-assets-company-logos-');
+    for (const name of ['brandmark', 'wordmark']) {
+      fs.mkdirSync(path.join(companyRoot, 'assets', 'logo'), { recursive: true });
+      fs.writeFileSync(path.join(companyRoot, 'assets', 'logo', `${name}.svg`), BRANDMARK_SVG);
+    }
+
+    try {
+      const env = ownEnv({ MRLOGO_API_URL: api.url, MRLOGO_API_KEY: 'k'.repeat(43) });
+      const result = await runService(root, brandConfig(), { options: { env }, companyRoot });
+
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(api.requests, []);
+      assert.deepStrictEqual(fs.readdirSync(path.join(root, 'assets', 'logo')), []);
+      assert.strictEqual(fs.readFileSync(path.join(root, '.omega', 'assets', 'logo', 'brandmark', 'color-x.svg'), 'utf8'), BRANDMARK_SVG);
+      // The company's wordmark derives its ladder too, and the reconcile keeps it
+      assert.ok(derivedFiles(root).some((file) => file.startsWith('logo/wordmark/')));
+      assert.strictEqual(result.output.reconcile.removed, 0);
     } finally {
       api.server.close();
     }

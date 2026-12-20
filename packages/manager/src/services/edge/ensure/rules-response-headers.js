@@ -5,6 +5,7 @@
  * the existing ruleset's ID or the phase's entrypoint URL when it doesn't yet
  * exist. The list written is config's, in config's order, compared whole.
  */
+const { isDeepStrictEqual } = require('node:util');
 const chalk = require('chalk').default;
 const { cacheRead } = require('../lib/read-cache.js');
 const { fetchRuleset, getZoneId, zoneGate, pruneRules } = require('../lib/ruleset-helper.js');
@@ -30,18 +31,21 @@ module.exports = async function ensureRulesResponseHeaders(context) {
   const responseHeadersConfig = brandConfig?.edge?.providers?.cloudflare?.rules?.responseHeaders ?? [];
   const existingRules = ruleset?.rules || [];
   const { rules: kept } = pruneRules(existingRules, responseHeadersConfig.map((rule) => rule.name));
-  const rules = responseHeadersConfig.map((rule) => ({
-    ...kept.find((current) => current.description === rule.name),
-    description: rule.name,
-    expression: rule.expression,
-    action: 'rewrite',
-    action_parameters: {
-      headers: Object.fromEntries(
-        Object.entries(rule.headers).map(([name, value]) => [name, { operation: 'set', value }]),
-      ),
-    },
-    enabled: rule.enabled,
-  }));
+  const rules = responseHeadersConfig.map((configRule) => {
+    const currentRule = kept.find((rule) => rule.description === configRule.name);
+    return {
+      ...currentRule,
+      description: configRule.name,
+      expression: configRule.expression,
+      action: 'rewrite',
+      action_parameters: {
+        headers: Object.fromEntries(
+          Object.entries(configRule.headers).map(([name, value]) => [name, { operation: 'set', value }]),
+        ),
+      },
+      enabled: configRule.enabled !== undefined ? configRule.enabled : (currentRule?.enabled ?? true),
+    };
+  });
 
   // The whole list is compared, ignoring Cloudflare metadata (id, version, last_updated)
   const normalize = (rule) => ({
@@ -51,7 +55,7 @@ module.exports = async function ensureRulesResponseHeaders(context) {
     action_parameters: rule.action_parameters,
     enabled: rule.enabled,
   });
-  const rulesChanged = JSON.stringify(existingRules.map(normalize)) !== JSON.stringify(rules.map(normalize));
+  const rulesChanged = !isDeepStrictEqual(existingRules.map(normalize), rules.map(normalize));
 
   if (!rulesChanged) {
     console.log(`      ${chalk.dim('⊘ No changes needed')}`);

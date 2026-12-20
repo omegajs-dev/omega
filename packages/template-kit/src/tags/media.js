@@ -150,7 +150,7 @@ function buildImageHtml(src, options = {}) {
   const srcPath = escapeAttr(rawExtension ? src.slice(0, -rawExtension.length) : src);
   const extension = escapeAttr(rawExtension);
   src = escapeAttr(src);
-  const maxWidthRaw = options.max_width || options['max-width'] || false;
+  const maxWidthRaw = options.max_width || false;
   const maxWidth = maxWidthRaw ? String(maxWidthRaw) : false;
 
   let html = '<picture>\n';
@@ -279,7 +279,7 @@ function buildVideoHtml(src, options) {
   const srcPath = escapeAttr(rawExtension ? src.slice(0, -rawExtension.length) : src);
   const extension = escapeAttr(rawExtension);
   src = escapeAttr(src);
-  const maxWidthRaw = options.max_width || options['max-width'] || false;
+  const maxWidthRaw = options.max_width || false;
   const maxWidth = maxWidthRaw ? String(maxWidthRaw) : false;
 
   let html = '<div class="lazy-loading" data-lazy-load-container>\n';

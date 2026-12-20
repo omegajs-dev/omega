@@ -16,7 +16,7 @@ const { CLAIM_WINDOW_MS } = require('../../../../dist/omega/events/firestore/pay
 const { CONFIG, subscriptionPayload, stamp } = require('../../../lib/_webhook-harness.js');
 const { ownFirestore } = require('../../../lib/_own-firestore.js');
 const { ownOmega, ownContext } = require('../../../lib/_own-omega.js');
-const { failWrites, meetAtReads } =require('../../../lib/_firestore-faults.js');
+const { failWrites, meetAtReads } = require('../../../lib/_firestore-faults.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 

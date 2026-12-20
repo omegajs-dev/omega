@@ -1,7 +1,7 @@
 /**
  * POST /admin/notification - Send FCM push notification
  * Admin-only endpoint to send push notifications.
- * Uses shared notification library (also used by marketing-campaigns cron).
+ * Uses shared notification library (also used by marketing-campaigns cron and POST /handler/post).
  */
 import notification from '../../../libraries/notification.js';
 
@@ -25,8 +25,7 @@ export default async ({ ctx, user, data, analytics }) => {
     title: message.title,
     body: message.body,
     icon: message.icon,
-    clickAction: message.clickAction
-      || message.click_action,
+    clickAction: message.clickAction,
     filters: {
       tags: filters.tags || false,
       owner: filters.owner || null,

@@ -1,6 +1,6 @@
 /**
  * brand-image: the one lookup order every target's build takes its brand image
- * by (its own file, then the brand's brandmark, then the framework default),
+ * by (its own file, then the brand's or its company's brandmark, then the framework default),
  * and the three makers (brand-image-raster, favicon-set) that turn the
  * brandmark into a build's files. Real files
  * and the real image libraries throughout: the makers' output is read back with
@@ -53,7 +53,7 @@ describe('brand-image', () => {
 
     const found = resolveBrandImage({ own, brandRoot, fallback: path.join(target, 'fallback', 'icon.png') });
 
-    assert.deepStrictEqual(found, { path: path.join(target, 'config', 'icon.png'), from: 'own' });
+    assert.deepStrictEqual(found, { path: path.join(target, 'config', 'icon.png'), level: 'target', brandmark: false });
   });
 
   test('resolveBrandImage: with no own file on disk, the brand\'s brandmark wins over the default', () => {
@@ -62,22 +62,34 @@ describe('brand-image', () => {
 
     const found = resolveBrandImage({ own: [path.join(target, 'config', 'icon.png')], brandRoot, fallback: path.join(target, 'fallback', 'icon.png') });
 
-    assert.deepStrictEqual(found, { path: path.join(brandRoot, 'assets', 'logo', 'brandmark.svg'), from: 'brand' });
+    assert.deepStrictEqual(found, { path: path.join(brandRoot, 'assets', 'logo', 'brandmark.svg'), level: 'brand', brandmark: true });
+  });
+
+  test('resolveBrandImage: with none at the brand, the company\'s brandmark wins over the default', () => {
+    const fallback = path.join(scratch({ 'icon.png': 'default' }), 'icon.png');
+    const brandRoot = scratch({ 'config/omega.json5': '{}' });
+    const companyRoot = scratch({ 'assets/logo/brandmark.svg': DISC_SVG });
+
+    assert.deepStrictEqual(
+      resolveBrandImage({ own: [path.join(brandRoot, 'icon.png')], brandRoot, companyRoot, fallback }),
+      { path: path.join(companyRoot, 'assets', 'logo', 'brandmark.svg'), level: 'company', brandmark: true },
+    );
   });
 
   test('resolveBrandImage: the default answers for a brand with no brandmark and for no brand root at all', () => {
     const target = scratch({ 'fallback/icon.png': 'default' });
     const fallback = path.join(target, 'fallback', 'icon.png');
     const own = [path.join(target, 'config', 'icon.png')];
+    const answer = { path: fallback, level: 'framework', brandmark: false };
 
-    assert.deepStrictEqual(resolveBrandImage({ own, brandRoot: scratch({ 'config/omega.json5': '{}' }), fallback }), { path: fallback, from: 'default' }, 'a brand with no brandmark');
-    assert.deepStrictEqual(resolveBrandImage({ own, brandRoot: null, fallback }), { path: fallback, from: 'default' }, 'a framework used on its own');
+    assert.deepStrictEqual(resolveBrandImage({ own, brandRoot: scratch({ 'config/omega.json5': '{}' }), companyRoot: null, fallback }), answer, 'a brand with no brandmark');
+    assert.deepStrictEqual(resolveBrandImage({ own, brandRoot: null, fallback }), answer, 'a framework used on its own');
   });
 
   test('resolveBrandImage: no own file, no brandmark and no default answers nothing', () => {
     const target = scratch();
 
-    assert.deepStrictEqual(resolveBrandImage({ own: [path.join(target, 'config', 'icon.png')], brandRoot: null, fallback: null }), { path: null, from: null });
+    assert.deepStrictEqual(resolveBrandImage({ own: [path.join(target, 'config', 'icon.png')], brandRoot: null, fallback: null }), { path: null, level: null, brandmark: false });
   });
 
   test('squareSvg: a mark wider than tall comes back as a square SVG with the whole mark inside it', async () => {

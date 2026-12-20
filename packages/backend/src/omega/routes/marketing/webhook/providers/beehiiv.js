@@ -10,7 +10,7 @@
  * so a provider retry re-runs safely with the same end state.
  */
 const { isCapturing } = require('../../../../libraries/capture-gate.js');
-const { stamp } = require('../../../../libraries/stamp.js');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 const BeehiivLib = require('../../../../libraries/email/providers/beehiiv.js');
 
 const REVOKE_EVENT_TYPES = new Set([

@@ -3,7 +3,7 @@
  * WHEN what it holds expires (certificateExpiry).
  *
  * Nothing COPIES signing material into a target: a copy is a duplicate a build
- * could silently sign with. The tree is read IN PLACE, company tier first, and
+ * could silently sign with. Each file is read IN PLACE, the brand's over its company's, and
  * the paths into it are derived once, at the desktop env load, by `signing-env.js`.
  */
 const { signingTree, certsSourceDir } = require('./signing-tree.js');

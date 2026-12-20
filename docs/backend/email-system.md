@@ -65,9 +65,10 @@ Nothing in the email path carries a built-in human or company identity. Every na
 |---|---|---|
 | Email footer parent entity | `company.name` (RESOLVED from `company: { id }`, [#677](https://github.com/omegajs-dev/omega/issues/677)) | Falls back to `brand.name`, and a brand with no company resolves to its own name anyway |
 | Email footer parent wordmark | `company.images.wordmark` (RESOLVED from the parent's own `brand.images.wordmark`) | The wordmark block is **omitted**: never another company's logo |
-| Audit BCCs on `copy: true` sends | `brand.contact.carbonCopy` (`[{ email, name }]`) | No BCCs. A listed entry missing `email` throws 400 |
+| Audit BCCs, on every send that does not say `copy: false` | `brand.contact.carbonCopy` (`[{ email, name }]`) | No BCCs. A listed entry missing `email` throws 400 |
 
-`copy: true` still CCs the brand's own `brand.contact.email` — that is the brand copying itself and needs no extra config.
+- A send is copied unless it says `copy: false`, whether it comes from `ctx.email.send()`, `POST /admin/email` or the `send_email` tool.
+- A copied send also CCs the brand's own `brand.contact.email`: that is the brand copying itself and needs no extra config.
 
 No config names a person. Every send signs off as the brand's team ("The {Brand} Team") unless its caller passes its own `data.signoff`: a `personal` one carries its own `name`, `image`, `url` and `urlText`, and passes through untouched. The signup welcome, discount-nudge and checkup emails speak as the brand's team and sign off as it.
 

@@ -9,6 +9,7 @@
     "./analytics-providers": "./src/analytics-providers.js",
     "./schema": "./src/schema.js",
     "./merge": "./src/merge.js",
+    "./map-strings": "./src/map-strings.js",
     "./secrets": "./src/secrets.js",
     "./validate": "./src/validate.js",
     "./load": "./src/load.js",

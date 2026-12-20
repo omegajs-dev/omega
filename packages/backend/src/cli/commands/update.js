@@ -8,7 +8,7 @@
  * package.json.
  */
 const BaseCommand = require('./base-command');
-const { runUpdate } = require('@omega.js/devkit/update');
+const { runUpdate, updateFlags } = require('@omega.js/devkit/update');
 
 class UpdateCommand extends BaseCommand {
   async execute() {
@@ -16,10 +16,7 @@ class UpdateCommand extends BaseCommand {
 
     await runUpdate({
       dir: this.firebaseProjectPath,
-      dryRun: argv.dryRun,
-      major: argv.major,
-      minAge: argv.minAge,
-      forceFresh: argv.forceFresh,
+      ...updateFlags(argv),
       logger: console,
       env: this.env,
     });

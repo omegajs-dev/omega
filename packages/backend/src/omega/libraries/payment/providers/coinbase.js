@@ -1,4 +1,4 @@
-const powertools = require('node-powertools');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 const fetchFailure = require('../fetch-failure.js');
 const { productById, resolvePrice } = require('../products.js');
 const { envReader, instanceEnv } = require('../../env.js');
@@ -208,9 +208,6 @@ const Coinbase = {
     options = options || {};
     const config = options.config || {};
 
-    const now = powertools.timestamp(new Date(), { output: 'string' });
-    const nowUNIX = powertools.timestamp(now, { output: 'unix' });
-
     const metadata = rawResource?.metadata || {};
     const productId = metadata.productId || null;
     const product = productById(productId, config, { provider: 'coinbase', resourceType: 'charge', resourceId: rawResource?.id });
@@ -229,10 +226,7 @@ const Coinbase = {
             name: options.eventName || null,
             id: options.eventId || null,
           },
-          date: {
-            timestamp: now,
-            timestampUNIX: nowUNIX,
-          },
+          date: stamp(),
         },
       },
     };

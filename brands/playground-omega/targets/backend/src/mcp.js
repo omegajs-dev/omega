@@ -1,8 +1,9 @@
 /**
  * Surface: consumer MCP tools, both kinds: route delegation (both transports),
  * whose `path` is the HTTP path as served (`/notes`, the consumer's own
- * function, never `/omega/notes`), and a handler tool (HTTP transport only)
- * that runs its code directly as the caller the MCP request resolved
+ * function, never `/omega/notes`) and whose inputs are its route schema's, and
+ * a handler tool (HTTP transport only) that types its own inputs and runs its
+ * code directly as the caller the MCP request resolved
  * Doc: node_modules/@omega.js/manager/docs/backend/mcp.md (Consumer MCP Tools)
  */
 export default [
@@ -13,12 +14,6 @@ export default [
     method: 'GET',
     path: '/notes',
     annotations: { title: 'List my notes', readOnlyHint: true },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        limit: { type: 'number', description: 'How many notes to return (default 20, max 100)' },
-      },
-    },
   },
   {
     name: 'create_note',
@@ -27,13 +22,6 @@ export default [
     method: 'POST',
     path: '/notes',
     annotations: { title: 'Create a note', readOnlyHint: false },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        text: { type: 'string', description: 'The note, up to 280 characters' },
-      },
-      required: ['text'],
-    },
   },
   {
     // A handler tool runs with the request's Context and the resolved caller,

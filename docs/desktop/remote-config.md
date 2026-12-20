@@ -38,7 +38,7 @@ Defaults (exported as `omega.remoteConfig.DEFAULTS`):
 }
 ```
 
-Consumers should add their own fields freely (`limits`, `popupTriggers`, etc. — like the legacy somiibo config). Anything missing from the server response falls back to the framework-side `DEFAULTS` constant.
+Consumers should add their own fields freely (`limits`, `popupTriggers`, etc. — like the legacy somiibo config). Anything missing from the server response falls back to the framework-side `DEFAULTS` constant, at any depth. The document is an object: a list or any other value, fetched or cached, is ignored, and the last good values stay.
 
 ## The "re-run gates on update" pattern
 

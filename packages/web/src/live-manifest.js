@@ -4,6 +4,7 @@
  * entry names are stable, so every URL stays valid; only the CONTENT lists
  * move, and those have to reach the next render.
  */
+const { isDeepStrictEqual } = require('node:util');
 
 /**
  * Fold a rebuild's content lists into the live manifest. Two lists are
@@ -21,7 +22,7 @@ function refreshLiveManifest(manifest, next) {
     [manifest, 'fontPreloads', next && next.fontPreloads],
     [manifest.js, 'imports', next && next.js && next.js.imports],
   ];
-  const moved = lists.filter(([live, key, list]) => list && JSON.stringify(list) !== JSON.stringify(live[key]));
+  const moved = lists.filter(([live, key, list]) => list && !isDeepStrictEqual(list, live[key]));
   moved.forEach(([live, key, list]) => { live[key] = list; });
 
   return moved.length > 0;

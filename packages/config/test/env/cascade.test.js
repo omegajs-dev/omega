@@ -14,7 +14,7 @@ const { describe, test, mkTmp, ownEnv, changedEnvNames, writeTree } = require('@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { loadEnv, reloadEnv, resolveEnvChain, composeTargetEnv, artifactEnvValues, ENV_ENVIRONMENTS, envEnvironment } = require('../../src/index.js');
+const { loadEnv, loadEnvFile, reloadEnv, resolveEnvChain, composeTargetEnv, artifactEnvValues, ENV_ENVIRONMENTS, envEnvironment } = require('../../src/index.js');
 const { ownHome } = require('../lib/_machine-home.js');
 
 // A fixture whose company is on this machine: the tree, a machine home of its
@@ -247,6 +247,42 @@ describe('env', () => {
     assert.strictEqual(env.ENVT9_B, 'brand-real', 'quoted-empty local line must not shadow the brand value');
     assert.strictEqual(env.ENVT9_S, '', 'a deliberately empty SHELL var still beats every file');
     assert.strictEqual(env.ENVT9_ONLY, undefined, 'empty in every layer = key stays unset');
+  });
+
+  // ─── loadEnvFile: one file that belongs to no brand ───
+  test('loadEnvFile: the env keeps its own value, the file fills the rest, and an empty line sets nothing', () => {
+    const file = path.join(writeTree({ '.env': 'ENVT21_A="file"\nENVT21_B="file"\nENVT21_EMPTY=""\n' }, 'omega-config-env-file-'), '.env');
+    const env = ownEnv({ ENVT21_A: 'shell' });
+
+    const { loaded } = loadEnvFile(file, { env });
+
+    assert.deepStrictEqual(loaded, [file]);
+    assert.strictEqual(env.ENVT21_A, 'shell');
+    assert.strictEqual(env.ENVT21_B, 'file');
+    assert.strictEqual('ENVT21_EMPTY' in env, false);
+  });
+
+  test('loadEnvFile: a file inside a brand reads that file alone, never the brand above it or an overlay beside it', () => {
+    const root = writeTree({
+      'config/omega.json5': `{ brand: { id: 'acme' } }`,
+      '.env': 'ENVT22_BRAND="brand"\n',
+      'targets/site/.env': 'ENVT22_FILE="file"\nENVT22_SHARED="file"\n',
+      'targets/site/.env.production': 'ENVT22_SHARED="overlay"\nENVT22_OVERLAY="overlay"\n',
+    }, 'omega-config-env-file-alone-');
+    const env = ownEnv({ OMEGA_ENVIRONMENT: 'production' });
+    const before = { ...env };
+
+    loadEnvFile(path.join(root, 'targets', 'site', '.env'), { env });
+
+    assert.deepStrictEqual(env, { ...before, ENVT22_FILE: 'file', ENVT22_SHARED: 'file' });
+  });
+
+  test('loadEnvFile: a missing file loads nothing', () => {
+    const env = ownEnv();
+    const before = { ...env };
+
+    assert.deepStrictEqual(loadEnvFile(path.join(mkTmp('omega-config-env-file-none-'), '.env'), { env }), { loaded: [] });
+    assert.deepStrictEqual(env, before);
   });
 
   // ─── composeTargetEnv: the dist/.env composition ───

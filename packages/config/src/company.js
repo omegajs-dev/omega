@@ -7,7 +7,7 @@
  * `file(relPath)` reads the company level alone (its `company/` tree); which
  * level's file wins is levels.js's `levelFile`. The machine registry
  * `~/.omega/brands.json` says where the parent sits; off this laptop the
- * deploy's generated `config/company-resolved.json5` stands in for it.
+ * deploy's generated `config/company-resolved.json5` and folder stand in for it.
  * The contract: docs/manager/company.md.
  */
 
@@ -23,12 +23,13 @@ const { getAtPath } = require('./paths.js');
 
 const logger = new Logger('company');
 
-// The company TREE inside the parent brand's repo, and the file an off-laptop run reads
-// the resolved layer from. The deploy snapshot GENERATES it beside the brand config and
-// not under `.omega/`: every brand ignores that folder whole, and git cannot re-include a
-// path under an excluded directory, so it would never ride a mirror.
+// The company TREE inside the parent brand's repo, and the pair an off-laptop run reads
+// instead: the resolved layer's file and the folder of the shared files a build needs.
+// The deploy snapshot GENERATES both beside the brand config, not under `.omega/`: every
+// brand ignores that folder whole, so nothing under it would ever ride a mirror.
 const COMPANY_DIR = 'company';
-const COMPANY_RESOLVED_FILE = path.join('config', 'company-resolved.json5');
+const COMPANY_RESOLVED_DIR = path.join('config', 'company-resolved');
+const COMPANY_RESOLVED_FILE = `${COMPANY_RESOLVED_DIR}.json5`;
 
 // The machine registry: brand id to { root, name, url, updatedAt }. One file,
 // no other company-shaped state.
@@ -261,8 +262,12 @@ function loadParent(parentRoot, root, id, { env }) {
  * @returns {string|null}
  */
 function companyDir(root) {
-  const dir = root ? path.join(root, COMPANY_DIR) : null;
-  return dir && isDir(dir) ? dir : null;
+  return root ? heldDir(path.join(root, COMPANY_DIR)) : null;
+}
+
+/** The folder itself when it is there, else null. */
+function heldDir(dir) {
+  return isDir(dir) ? dir : null;
 }
 
 /**
@@ -279,13 +284,11 @@ function wordmarkOf(brand) {
  * The resolver's answer, with `file()` the company level's own read.
  * @param {object} facts - The company's id/name/url/images/root, the `source`
  *   its PARENT_SECTIONS are carried from, the brand's own `webhooks` statement
- *   and `brandId`, plus the generated layer's config when there is no tree to
- *   read one from.
+ *   and `brandId`, plus the generated layer's config and folder (`dir`) on a
+ *   runner, which has no parent root to find the tree under.
  * @returns {object} The resolveCompany() shape.
  */
-function answer({ id = null, name = null, url = null, images = {}, source = null, root = null, config = null, configFile = null, webhooks = true, brandId = null }) {
-  const dir = companyDir(root);
-
+function answer({ id = null, name = null, url = null, images = {}, source = null, root = null, dir = companyDir(root), config = null, configFile = null, webhooks = true, brandId = null }) {
   // The company level's own read; which level wins is levels.js's levelFile.
   // lazy require: levels.js depends on this module (resolveCompany)
   const file = (relPath) => require('./levels.js').fileAt(dir, relPath);
@@ -322,7 +325,7 @@ function answer({ id = null, name = null, url = null, images = {}, source = null
  * @param {object} [options] - `env`: the env object that names the machine home (default `process.env`).
  * @returns {{ id: string|null, name: string|null, url: string|null, images: object, credit: boolean, cloud: { config: object }, webhooks: boolean, root: string|null, dir: string|null, file: Function, config: object|null, configFile: string|null }}
  *   `root` is the parent brand's root ON THIS MACHINE (null = inheritance off),
- *   `file(relPath)` that path inside the parent's `company/` when it exists,
+ *   `dir` its `company/` tree (a runner's carried folder) and `file(relPath)` that path inside it,
  *   `cloud` (each of PARENT_SECTIONS) the parent's own, or the brand's own when
  *   it is its own parent or has none.
  */
@@ -367,8 +370,8 @@ function resolveCompany(brandRoot, brandConfig, { env = process.env } = {}) {
     });
   }
 
-  // Off this laptop: what the dispatching machine resolved rides beside the
-  // brand config. Never a tree, so `file()` answers null for everything.
+  // Off this laptop: what the dispatching machine resolved rides beside the brand
+  // config, its folder standing in for the tree with only the files a build needs.
   const generated = readResolvedLayer(root);
   if (generated) {
     const company = generated.company || {};
@@ -378,6 +381,7 @@ function resolveCompany(brandRoot, brandConfig, { env = process.env } = {}) {
       url: company.url,
       images: company.images || {},
       source: company,
+      dir: heldDir(path.join(root, COMPANY_RESOLVED_DIR)),
       config: generated.config || {},
       configFile: path.join(root, COMPANY_RESOLVED_FILE),
     });
@@ -403,6 +407,18 @@ function resolveCompany(brandRoot, brandConfig, { env = process.env } = {}) {
 }
 
 /**
+ * The company tree a brand reads its shared files from: levelFile's and levelDir's
+ * `companyRoot`, for a caller that resolves it once and hands it to each lookup.
+ * @param {string|null} brandRoot - The brand root, null for a framework used alone.
+ * @param {object} [options]
+ * @param {object} [options.env] - The env object that names the machine home (default `process.env`).
+ * @returns {string|null} Null with no brand, no company, or no tree of it here.
+ */
+function resolveCompanyRoot(brandRoot, { env } = {}) {
+  return brandRoot ? resolveCompany(brandRoot, undefined, { env }).dir : null;
+}
+
+/**
  * The RESOLVED `company` section a config carries, picked from a
  * resolveCompany() answer: the typed `id` and `webhooks` around every
  * RESOLVED_COMPANY_KEYS entry, so a new PARENT_SECTIONS entry reaches every
@@ -418,12 +434,14 @@ function companySection(company) {
 
 module.exports = {
   resolveCompany,
+  resolveCompanyRoot,
   companySection,
   companyDir,
   recordBrand,
   readRegistry,
   registryFile,
   COMPANY_DIR,
+  COMPANY_RESOLVED_DIR,
   COMPANY_RESOLVED_FILE,
   COMPANY_SELF: SELF,
   RESOLVED_COMPANY_KEYS,

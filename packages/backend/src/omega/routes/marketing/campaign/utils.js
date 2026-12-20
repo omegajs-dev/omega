@@ -7,7 +7,7 @@ const moment = require('moment');
 const { FieldPath, FieldValue } = require('firebase-admin/firestore');
 const { normalizeSendAt } = require('../../../libraries/email/prepare.js');
 const { checkRecurrence } = require('../../../libraries/email/constants.js');
-const { errorWithCode } = require('../../../helpers/error-with-code.js');
+const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 
 // Fields that live at the doc level, not inside doc.settings
 const DOC_LEVEL_FIELDS = ['id', 'sendAt', 'type', 'recurrence', 'generator', 'recurringId'];

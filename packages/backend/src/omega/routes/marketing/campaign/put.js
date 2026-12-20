@@ -9,7 +9,7 @@
 import { FieldPath } from 'firebase-admin/firestore';
 import { buildCampaignEdit } from './utils.js';
 import prepare from '../../../libraries/email/prepare.js';
-import { stamp } from '../../../libraries/stamp.js';
+import { stamp } from '@omega.js/client/modules/stamp.js';
 import { sentFields } from '../../../helpers/schema.js';
 
 export default async ({ ctx, omega, user, data, analytics }) => {

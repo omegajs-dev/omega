@@ -209,14 +209,14 @@ function read(file) {
 }
 
 /**
- * Does a directory exist? Records it either way — a dir that appears
- * mid-session must already be armed.
+ * Does a directory exist? A file of that name is none. Records it either way: a
+ * dir that appears mid-session must already be armed.
  * @param {string} dir
  * @returns {boolean}
  */
 function dirExists(dir) {
   record(dir);
-  return fs.existsSync(dir);
+  return Boolean(fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory());
 }
 
 /**

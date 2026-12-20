@@ -8,12 +8,10 @@
  * nothing under the gitignored `.omega/assets/` ships with a site.
  */
 
-const fs = require('node:fs');
-const path = require('node:path');
-
 // Brand-root relative, posix-spelled.
 const MINT_ROOT = '.omega/assets';
-// The committed logo sources, and the one every brand image derives from.
+// The committed logo sources and the one every brand image derives from, at the same
+// path under a company tree.
 const LOGO_SOURCES_DIR = 'assets/logo';
 const BRANDMARK_SOURCE = `${LOGO_SOURCES_DIR}/brandmark.svg`;
 
@@ -25,17 +23,6 @@ const BRANDMARK_SVG_DEST = 'assets/images/brand/brandmark.svg';
 const BRANDMARK_PNG_DEST = 'assets/images/brand/brandmark.png';
 const SOCIAL_PNG_DEST = 'assets/images/brand/social.png';
 
-/**
- * Whether the brand has the logo source every brand image derives from:
- * `assets/logo/brandmark.svg`. A brand without it has nothing to derive.
- *
- * @param {string} brandRoot - The brand folder.
- * @returns {boolean}
- */
-function hasLogoSources(brandRoot) {
-  return fs.existsSync(path.join(brandRoot, BRANDMARK_SOURCE));
-}
-
 module.exports = {
   MINT_ROOT,
   LOGO_SOURCES_DIR,
@@ -44,5 +31,4 @@ module.exports = {
   BRANDMARK_SVG_DEST,
   BRANDMARK_PNG_DEST,
   SOCIAL_PNG_DEST,
-  hasLogoSources,
 };

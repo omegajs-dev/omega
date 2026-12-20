@@ -19,6 +19,7 @@ const assert = require('node:assert/strict');
 const { describe, test, writeTree } = require('@omega.js/backend/test');
 const Context = require('../../dist/omega/context.js');
 const { ownOmega } = require('../lib/_own-omega.js');
+const { serveOnce } = require('../lib/_handler-cases.js');
 
 const basicUser = new User({ auth: { uid: 'basic-uid' } });
 const premiumUser = new User({ auth: { uid: 'premium-uid' }, subscription: { product: { id: 'pro' }, status: 'active' } });
@@ -100,16 +101,16 @@ describe('The schema adapter and the Settings service', () => {
   });
 
   // ─── The vocabulary: a sent value is kept, converted from a legal string form, or refused ───
-  test('a-sent-number-is-kept-or-converted-from-a-whole-number-string-and-otherwise-refused', async () => {
+  test('a-sent-number-is-kept-or-converted-from-plain-decimal-text-and-otherwise-refused', async () => {
     const field = { type: 'number', default: 5 };
 
     assert.strictEqual(one(field, 7), 7);
     assert.strictEqual(one(field, '42'), 42);
     assert.strictEqual(one(field, ' 2.5 '), 2.5);
     assert.strictEqual(one(field, '-1'), -1);
-    assert.strictEqual(one(field, '1e3'), 1000);
+    assert.strictEqual(one(field, '.5'), 0.5);
 
-    for (const sent of ['abc', '', '5px', 'Infinity', true, null, {}, [], NaN]) {
+    for (const sent of ['abc', '', '5px', '1e3', '0x10', '0b1', '0o7', '+5', '5.', '.', 'Infinity', '9'.repeat(400), true, null, {}, [], NaN]) {
       assert.strictEqual(one(field, sent), 'refused: Invalid settings {v}: must be a number', `${String(sent)} is refused`);
     }
   });
@@ -435,6 +436,60 @@ describe('The schema adapter and the Settings service', () => {
     assert.match(nested.message, /Invalid schema at "address\.code": `pattern` \/\^\[a-z\]\+\$\/i carries flags \(i\)/);
     assert.match(item.message, /Invalid schema at "tags\[\]": `pattern` \/\^x\/u carries flags \(u\)/);
     assert.deepStrictEqual(validate({ v: { type: 'string', pattern: /^a/i } }, { v: 'A' }), { data: { v: 'A' } }, 'validation keeps the flags it enforces');
+  });
+
+  // ─── The pipeline: the validated input over the raw one ───
+  test('include-unknown-hands-the-route-the-cut-list-and-the-undeclared-key', async () => {
+    const schemasDir = schemaDir({ 'items/post.js': 'export default () => ({ tags: { type: \'array\', max: 2 } });' });
+    const routesDir = schemaDir({ 'items/post.js': 'export default async ({ ctx, data }) => ctx.respond(data);' });
+    const serve = (req, res) => omega.routes.run('items', { req, res }, { routesDir, schemasDir, includeUnknown: true });
+
+    const answer = await serveOnce(serve, { path: '/items', method: 'POST', body: { tags: ['a', 'b', 'c'], extra: { note: 'kept' } } });
+
+    assert.deepStrictEqual(JSON.parse(answer.text), { tags: ['a', 'b'], extra: { note: 'kept' } });
+  });
+
+  test('a-multipart-request-reaches-the-route-as-its-fields-the-query-over-them', async () => {
+    const routesDir = schemaDir({ 'items/post.js': 'export default async ({ ctx, data }) => ctx.respond({ data, body: ctx.request.body, files: Object.keys(ctx.request.multipart.files) });' });
+    const serve = (req, res) => omega.routes.run('items', { req, res }, { routesDir, validate: false });
+
+    const body = new FormData();
+    body.set('name', 'Ada');
+    body.set('folder', 'field');
+    body.set('photo', new Blob([Buffer.alloc(2048, 7)]), 'photo.bin');
+    const answer = JSON.parse((await serveOnce(serve, { path: '/items?folder=query', method: 'POST', body })).text);
+
+    assert.deepStrictEqual(answer, { data: { name: 'Ada', folder: 'query' }, body: { name: 'Ada', folder: 'field' }, files: ['photo'] });
+  });
+
+  for (const sanitize of [false, true]) {
+    test(`a-nested-proto-key-reaches-the-route-as-an-ordinary-key-sanitize-${sanitize}`, async () => {
+      const schemasDir = schemaDir({ 'items/post.js': 'export default () => ({ filter: { type: \'object\' }, raw: { type: \'object\', sanitize: false } });' });
+      // What the route reads off each object the caller nested: `admin` is the sent prototype's own field
+      const routesDir = schemaDir({ 'items/post.js': `const seen = (object) => ({ ordinary: Object.getPrototypeOf(object) === Object.prototype, admin: object.admin, keys: Object.keys(object), name: object.name });
+export default async ({ ctx, data }) => ctx.respond({ inner: seen(data.filter.inner), row: seen(data.filter.rows[0]), raw: seen(data.raw.inner) });` });
+      const serve = (req, res) => omega.routes.run('items', { req, res }, { routesDir, schemasDir, sanitize });
+
+      // Parsed and stringified again, the key goes out in the request's JSON text as typed here
+      const sent = '{ "__proto__": { "admin": "yes" }, "name": " Ada " }';
+      const body = JSON.parse(`{ "filter": { "inner": ${sent}, "rows": [${sent}] }, "raw": { "inner": ${sent} } }`);
+      const answer = JSON.parse((await serveOnce(serve, { path: '/items', method: 'POST', body })).text);
+
+      const ordinary = { ordinary: true, keys: ['__proto__', 'name'], name: 'Ada' };
+      assert.deepStrictEqual(answer, { inner: ordinary, row: ordinary, raw: ordinary });
+    });
+  }
+
+  test('a-date-a-schema-defaults-to-reaches-the-route-as-a-date-sanitized-or-not', async () => {
+    const schemasDir = schemaDir({ 'items/post.js': 'export default () => ({ since: { type: \'any\', default: () => new Date(0) } });' });
+    const routesDir = schemaDir({ 'items/post.js': 'export default async ({ ctx, data }) => ctx.respond(data);' });
+
+    for (const sanitize of [false, true]) {
+      const serve = (req, res) => omega.routes.run('items', { req, res }, { routesDir, schemasDir, sanitize });
+      const answer = await serveOnce(serve, { path: '/items', method: 'POST', body: {} });
+
+      assert.deepStrictEqual(JSON.parse(answer.text), { since: '1970-01-01T00:00:00.000Z' }, `sanitize: ${sanitize}`);
+    }
   });
 
   // ─── The service: schema file resolution ───

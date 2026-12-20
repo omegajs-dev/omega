@@ -1,6 +1,5 @@
 import path from 'path';
 import loadProvider from '../../../libraries/load-provider.js';
-import powertools from 'node-powertools';
 import OrderId from '../../../libraries/payment/order-id.js';
 import recaptcha from '../../../libraries/recaptcha.js';
 import { instanceEnv } from '../../../libraries/env.js';
@@ -8,6 +7,7 @@ import discountCodes from '../../../libraries/payment/discount-codes.js';
 import registry from '../../../libraries/payment/providers/index.js';
 import { hasAuthUser } from '../../../libraries/auth-user.js';
 import { COLLECTION as CART_COLLECTION } from '@omega.js/client/modules/abandoned-cart.js';
+import { stamp } from '@omega.js/client/modules/stamp.js';
 import { buildConfirmationUrl } from './confirmation-url.js';
 
 /**
@@ -151,9 +151,7 @@ export default async ({ ctx, omega, user, data }) => {
   // load that throws here is a framework bug, never the caller's
   const providerModule = loadProvider(path.join(import.meta.dirname, 'providers'), provider);
 
-  // Build timestamps
-  const now = powertools.timestamp(new Date(), { output: 'string' });
-  const nowUNIX = powertools.timestamp(now, { output: 'unix' });
+  const now = stamp();
 
   // The intent is written whole BEFORE the provider is called: the call can set off
   // the webhook, and the pipeline folds this doc's checkout context onto the order.
@@ -181,10 +179,7 @@ export default async ({ ctx, omega, user, data }) => {
     discount: resolvedDiscount,
     supplemental: supplemental,
     metadata: {
-      created: {
-        timestamp: now,
-        timestampUNIX: nowUNIX,
-      },
+      created: now,
     },
   });
 
@@ -237,8 +232,8 @@ export default async ({ ctx, omega, user, data }) => {
   // about the cart they are paying for. Fire-and-forget, and an `update` on purpose: a
   // checkout reached without the page's cart tracker has no cart, and this must never
   // CREATE one the sweep would then chase.
-  admin.firestore().doc(`${CART_COLLECTION}/${uid}`).update({ lastActivityAt: nowUNIX })
-    .then(() => ctx.log(`Updated ${CART_COLLECTION}/${uid}: lastActivityAt=${nowUNIX}`))
+  admin.firestore().doc(`${CART_COLLECTION}/${uid}`).update({ lastActivityAt: now.timestampUNIX })
+    .then(() => ctx.log(`Updated ${CART_COLLECTION}/${uid}: lastActivityAt=${now.timestampUNIX}`))
     .catch((e) => {
       // Not-found is the ordinary case above, not a fault
       if (e.code !== 5) {

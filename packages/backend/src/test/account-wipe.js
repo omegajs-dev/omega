@@ -5,7 +5,7 @@
  */
 
 const { assertEmulator } = require('./emulator-admin.js');
-const { errorWithCode } = require('../omega/helpers/error-with-code.js');
+const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 
 // The code of the error a refused bulk clear throws, as account-create.js names its own.
 const AUTH_CLEAR_REFUSED = 'seed/auth-clear-refused';

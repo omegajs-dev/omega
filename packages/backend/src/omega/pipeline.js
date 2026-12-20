@@ -11,8 +11,8 @@
  */
 const path = require('path');
 const fs = require('fs');
-const { merge } = require('lodash');
 const JSON5 = require('json5');
+const { deepMerge, isPlainObject } = require('@omega.js/config/merge');
 const Context = require('./context.js');
 const Settings = require('./services/settings.js');
 const { loadHandler: loadHandlerFile } = require('./libraries/load-handler.js');
@@ -134,7 +134,7 @@ async function parseMultipart({ ctx, req, options }) {
     }
 
     // Re-assign data how the Context normally does it
-    ctx.request.data = merge({}, ctx.request.body, ctx.request.query);
+    ctx.request.data = deepMerge(ctx.request.body, ctx.request.query);
 
     ctx.log(`Middleware.run(): Parsed multipart form data successfully`);
   } catch (e) {
@@ -256,7 +256,7 @@ function resolveData(state) {
 
   // Merge the validated input over the raw one, so undeclared keys reach the route too
   if (options.includeUnknown) {
-    ctx.data = merge(data, ctx.data);
+    ctx.data = deepMerge(data, ctx.data);
   }
 
   // Log multipart files if they exist
@@ -355,28 +355,18 @@ function run(omega, routePath, req, res, options) {
 
 // `fields` is the declaration level that describes obj (a nested object's `fields`)
 function sanitizeWithSchema(utilities, obj, fields) {
-  // Not an object: sanitize directly
-  if (obj == null || typeof obj !== 'object') {
+  // No object of fields (an array's items have no schema, a Date is one value): sanitize directly
+  if (!isPlainObject(obj)) {
     return utilities.sanitize(obj);
   }
 
-  // Arrays: sanitize each item (no schema for array items)
-  if (Array.isArray(obj)) {
-    return obj.map(item => utilities.sanitize(item));
-  }
+  // Objects: walk keys, skip fields declared sanitize: false. Built from entries, so a key
+  // named `__proto__` stays an ordinary key
+  return Object.fromEntries(Object.entries(obj).map(([key, value]) => {
+    const field = fields && Object.hasOwn(fields, key) ? fields[key] : null;
 
-  // Objects: walk keys, skip fields declared sanitize: false
-  const result = {};
-  for (const [key, value] of Object.entries(obj)) {
-    const field = fields ? fields[key] : null;
-
-    if (field && field.sanitize === false) {
-      result[key] = value;
-    } else {
-      result[key] = sanitizeWithSchema(utilities, value, field ? field.fields : null);
-    }
-  }
-  return result;
+    return [key, field?.sanitize === false ? value : sanitizeWithSchema(utilities, value, field ? field.fields : null)];
+  }));
 }
 
 function stripUrl(url) {

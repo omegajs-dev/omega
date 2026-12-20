@@ -10,10 +10,11 @@
  * steps: [{ phase, success, error?, skipped? }] } } }.
  */
 const path = require('node:path');
+const { isDeepStrictEqual } = require('node:util');
 const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
 
-const { envLayerFiles, ENV_ENVIRONMENTS, resolveCompany, targetType } = require('@omega.js/config');
+const { envLayerFiles, ENV_ENVIRONMENTS, targetType, BRANDMARK_SOURCE } = require('@omega.js/config');
 const { resolvePackageDir } = require('@omega.js/devkit/local');
 const { ENV_FILE } = require('@omega.js/devkit/env-file');
 const { stopError } = require('@omega.js/devkit/stop-signals');
@@ -44,32 +45,32 @@ function envLayerEntries(label, root) {
 }
 
 /**
- * The merge-chain files OUTSIDE the target tree that its build still reads:
- * brand config/.env, and the company pair when the brand names a company
- * whose tree resolves on this machine. A brand-config edit must dirty
- * every target's fingerprint, or the converged skip serves stale output.
+ * What a target's build reads off one level above it: the config, the .env files,
+ * the shared website themes and the brandmark its images are made from.
+ *
+ * @param {string} label - The level's fingerprint label ('brand').
+ * @param {string} root - The level's root.
+ * @returns {Array<{ label: string, file: string }>} One entry per path, held or not.
  */
-function chainFiles(brandRoot, { env }) {
-  const files = [
-    { label: 'brand-config', file: path.join(brandRoot, 'config', 'omega.json5') },
-    ...envLayerEntries('brand-env', brandRoot),
+function levelEntries(label, root) {
+  return [
+    { label: `${label}-config`, file: path.join(root, 'config', 'omega.json5') },
+    ...envLayerEntries(`${label}-env`, root),
+    { label: `${label}-themes`, file: path.join(root, 'themes') },
+    { label: `${label}-brandmark`, file: path.join(root, BRANDMARK_SOURCE) },
   ];
+}
 
-  // The company level's own files: every level's config and .env dirty a
-  // target, so a company that is not on this machine (or has no tree yet)
-  // simply contributes nothing to fingerprint.
-  const company = resolveCompany(brandRoot, undefined, { env });
-  const companyConfig = company.file(path.join('config', 'omega.json5'));
-  const companyEnv = company.file(ENV_FILE);
-
-  if (companyConfig) {
-    files.push({ label: 'company-config', file: companyConfig });
-  }
-  if (companyEnv) {
-    files.push(...envLayerEntries('company-env', path.dirname(companyEnv)));
-  }
-
-  return files;
+/**
+ * The files OUTSIDE the target tree that its build still reads: the brand's, and
+ * its company's when there is a company tree. An edit to one must dirty every
+ * target's fingerprint, or the converged skip serves stale output.
+ */
+function chainFiles({ brandRoot, companyRoot }) {
+  return [
+    ...levelEntries('brand', brandRoot),
+    ...(companyRoot ? levelEntries('company', companyRoot) : []),
+  ];
 }
 
 /**
@@ -84,7 +85,7 @@ function missingDeps(targetPath) {
   return declared.filter((name) => !resolvePackageDir(name, targetPath));
 }
 
-module.exports = async ({ brandRoot, targets, options }) => {
+module.exports = async ({ brandRoot, companyRoot, targets, options }) => {
   const { env = process.env, shell } = options;
   const mappedTargets = targets.filter((entry) => entry.target);
   const results = {};
@@ -117,7 +118,7 @@ module.exports = async ({ brandRoot, targets, options }) => {
 
   // ─── Build phase (per target, incremental) ────────────────────────────────
   const cache = readCache(brandRoot);
-  const chain = chainFiles(brandRoot, { env });
+  const chain = chainFiles({ brandRoot, companyRoot });
   const nextTargets = {};
 
   for (const entry of mappedTargets) {
@@ -189,7 +190,7 @@ module.exports = async ({ brandRoot, targets, options }) => {
     targets: Object.fromEntries(Object.keys(nextTargets).sort().map((name) => [name, nextTargets[name]])),
   };
 
-  if (!options.dryRun && JSON.stringify(nextCache) !== JSON.stringify(cache)) {
+  if (!options.dryRun && !isDeepStrictEqual(nextCache, cache)) {
     writeCache(brandRoot, nextCache);
   }
 

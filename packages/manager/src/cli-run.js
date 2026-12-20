@@ -12,7 +12,7 @@
 // (bare resets both kinds, `=logos`/`=templates` names one).
 const BOOLEAN_FLAGS = [
   'continue-on-error', 'dry-run', 'execute', 'manage', 'all', 'full', 'verify', 'publish',
-  'verbose', 'strict', 'major', 'force-fresh', 'local', 'dev', 'json',
+  'verbose', 'strict', 'major', 'force', 'force-fresh', 'local', 'dev', 'json',
 ];
 
 async function run() {

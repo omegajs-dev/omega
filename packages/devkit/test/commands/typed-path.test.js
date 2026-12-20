@@ -68,6 +68,10 @@ describe('respellArgs', () => {
     assert.deepStrictEqual(respelled('sign-windows', ['--in', '', '--out', 'targets/web/signed']), ['--in', '', '--out', 'signed']);
   });
 
+  test('a test path after --yes is a path, and is re-spelled', () => {
+    assert.deepStrictEqual(respelled('test', ['--yes', 'targets/web/test/build']), ['--yes', 'test/build']);
+  });
+
   test('of a cdp line, the file a shot or a capture writes is a path, and no other word is', () => {
     assert.deepStrictEqual(respelled('cdp', ['shot', 'main', 'targets/web/shot.png']), ['shot', 'main', 'shot.png']);
     assert.deepStrictEqual(respelled('cdp', ['capture', 'targets/web/out']), ['capture', 'out']);

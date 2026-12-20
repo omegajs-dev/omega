@@ -23,7 +23,7 @@ const {
   compileRules,
 } = require('../../../dist/cli/utils/compile-rules.js');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } =require('@omega.js/backend/test');
+const { describe, test, mkTmp } = require('@omega.js/backend/test');
 
 // A legacy consumer file: the brand's own rules above the managed block.
 const LEGACY_SOURCE = [

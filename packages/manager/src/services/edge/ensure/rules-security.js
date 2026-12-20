@@ -6,6 +6,7 @@
  *    removes every rule config does not name (an empty list removes them all).
  * 3. PUTs the merged ruleset, or PUT to the phase entrypoint if it doesn't exist yet.
  */
+const { isDeepStrictEqual } = require('node:util');
 const chalk = require('chalk').default;
 const { cacheRead } = require('../lib/read-cache.js');
 const { fetchRuleset, getZoneId, zoneGate, pruneRules } = require('../lib/ruleset-helper.js');
@@ -72,12 +73,10 @@ module.exports = async function ensureRulesSecurity(context) {
       continue;
     }
 
-    const currentProducts = JSON.stringify(currentRule.action_parameters?.products || []);
-    const currentPhases = JSON.stringify(currentRule.action_parameters?.phases || []);
     const needsUpdate =
       currentRule.action !== expectedRule.action
-      || currentProducts !== JSON.stringify(expectedRule.action_parameters.products)
-      || currentPhases !== JSON.stringify(expectedRule.action_parameters.phases || [])
+      || !isDeepStrictEqual(currentRule.action_parameters?.products || [], expectedRule.action_parameters.products)
+      || !isDeepStrictEqual(currentRule.action_parameters?.phases || [], expectedRule.action_parameters.phases || [])
       || currentRule.action_parameters?.ruleset !== expectedRule.action_parameters.ruleset
       || currentRule.expression !== expectedRule.expression
       || currentRule.enabled !== expectedRule.enabled

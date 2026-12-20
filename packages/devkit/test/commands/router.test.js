@@ -5,7 +5,7 @@
 // the real command contract: module.exports = async (options) => {}.
 
 const assert = require('node:assert/strict');
-const { describe, test, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, captureConsole, ownEnv } = require('@omega.js/devkit/test');
 const path = require('path');
 const { createCliRouter } = require('../../src/cli-router');
 
@@ -152,6 +152,26 @@ describe('cli-router', () => {
     const { out } = await captured(t, () => makeMain().process(options));
     assert.strictEqual(options.__ran, undefined);
     assert.match(out, /Usage: omega <command>/);
+  });
+
+  test('a command typed with --yes runs with OMEGA_YES=1 in its environment, and one without it does not', async () => {
+    const approved = { _: ['version'], yes: true, env: ownEnv(['OMEGA_YES']) };
+    assert.strictEqual(await makeMain().process(approved), 0);
+    assert.strictEqual(approved.env.OMEGA_YES, '1');
+
+    const plain = { _: ['version'], env: ownEnv(['OMEGA_YES']) };
+    assert.strictEqual(await makeMain().process(plain), 0);
+    assert.strictEqual('OMEGA_YES' in plain.env, false);
+  });
+
+  test('--no-yes takes an OMEGA_YES=1 of the shell off the run, and a command with neither keeps it', async () => {
+    const off = { _: ['version'], yes: false, env: ownEnv({ OMEGA_YES: '1' }) };
+    assert.strictEqual(await makeMain().process(off), 0);
+    assert.strictEqual('OMEGA_YES' in off.env, false);
+
+    const plain = { _: ['version'], env: ownEnv({ OMEGA_YES: '1' }) };
+    assert.strictEqual(await makeMain().process(plain), 0);
+    assert.strictEqual(plain.env.OMEGA_YES, '1');
   });
 
   test('positional "help" and -h reach the same built-in help, each run printing its own copy and returning 0', async (t) => {

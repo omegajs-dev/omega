@@ -184,9 +184,10 @@ The client reads a `sentry: { enabled, config }` namespace on its init blob, and
 namespace from `monitoring.providers.sentry` ITSELF, once, for every framework
 ([#894](https://github.com/omegajs-dev/omega/issues/894)): each browser surface bakes the
 canonical section into `OMEGA_BUILD_JSON.config` and `_canonicalConfiguration()` in
-`packages/client/src/index.js` turns a DSN's presence into the switch. It lays
-`{ enabled, config }` over the merged config last, so nothing in the `client` section decides
-it: no DSN, no reporting.
+`packages/client/src/index.js` turns a DSN's presence into the switch: no DSN, no reporting.
+
+- Its `{ enabled, config }` replaces any `sentry` block the config holds, in the `client` section or at the top level, so no key of one reaches the SDK.
+- The client's own defaults fill what `monitoring.providers.sentry` leaves unsaid.
 
 | Framework | Where the section is baked |
 |---|---|

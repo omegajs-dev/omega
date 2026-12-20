@@ -8,7 +8,7 @@
  * dedupe on. Reached as `ctx.metadata({ tag }, document)`.
  */
 const uuidv4 = require('uuid').v4;
-const { stamp } = require('../libraries/stamp.js');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 
 /**
  * The document stamp, bound to one request context.

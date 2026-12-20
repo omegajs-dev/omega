@@ -6,7 +6,7 @@
 import { FieldPath } from 'firebase-admin/firestore';
 import { isHttpUrl, resetInventoryCache } from './utils.js';
 import { sentFields } from '../../helpers/schema.js';
-import { stamp } from '../../libraries/stamp.js';
+import { stamp } from '@omega.js/client/modules/stamp.js';
 
 // Fields a PUT may update (id + metadata are immutable)
 const EDITABLE_FIELDS = ['enabled', 'title', 'description', 'button', 'link', 'image', 'footer', 'weight', 'targeting', 'whitelist', 'blacklist'];

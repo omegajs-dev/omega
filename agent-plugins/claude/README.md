@@ -86,7 +86,8 @@ Injecting a line only SUGGESTS a skill, and a session that skipped the line buil
 | `<brand>/targets/<t>/**` | that target's framework skill, read from its own `package.json` (a custom target gates on nothing) |
 | `<brand>/config/omega.json5` | `omega:manager` — the file the manage walk reconciles |
 | `<monorepo>/packages/<pkg>/**`, where the manifest IS `@omega.js/<pkg>` | that package's skill: `omega:web`, `omega:backend`, `omega:desktop`, `omega:extension`, `omega:client`, `omega:manager` |
-| a WEB theme surface, on top of the row above: the packaged `themes/**`, a website target's `themes/**` or `src/themes/**`, its `src/_sections/**` and `src/_components/**` (one override lane), and its `src/assets/css/main.scss` | `omega:theme` IN ADDITION to that surface's own skill — the cascade has its own contract, and it is a web mechanism, so a `themes/` dir in a backend target is not one |
+| a WEB theme surface, on top of the row above: the packaged `themes/**`, a website target's `themes/**` or `src/themes/**`, its `src/_sections/**` and `src/_components/**` (one override lane), and its `src/assets/css/main.scss` | `omega:theme` IN ADDITION to that surface's own skill: the cascade has its own contract, and it is a web mechanism, so a `themes/` dir in a backend target is not one |
+| a theme every website shares: `<brand>/themes/**`, and a company tree's `themes/**` | `omega:web` and `omega:theme`, as a website target's own theme does |
 
 A surface can therefore answer with MORE than one skill, and the gate refuses until EVERY one of them has been invoked — a half-loaded theme edit is refused naming only what is still missing. The inject hook wires none of this: it answers "what does this PROJECT run?" from manifest deps and config target keys, never from a path, so a skill that fires on a surface rather than a package has nothing to add there.
 

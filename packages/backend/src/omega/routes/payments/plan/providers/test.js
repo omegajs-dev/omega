@@ -1,4 +1,4 @@
-const powertools = require('node-powertools');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 const { daysFor, intervalFor } = require('@omega.js/config');
 const TestLib = require('../../../../libraries/payment/providers/test.js');
 
@@ -66,9 +66,6 @@ module.exports = {
       }),
     };
 
-    const nowTs = powertools.timestamp(new Date(), { output: 'string' });
-    const nowUNIX = powertools.timestamp(nowTs, { output: 'unix' });
-
     // Write directly to payments-webhooks — on-write trigger handles the rest
     await admin.firestore().doc(`payments-webhooks/${eventId}`).set({
       id: eventId,
@@ -91,10 +88,7 @@ module.exports = {
       // staleness clock reads `metadata.created.timestampUNIX`, and a doc without it
       // always looks freshly arrived
       metadata: {
-        created: {
-          timestamp: nowTs,
-          timestampUNIX: nowUNIX,
-        },
+        created: stamp(),
         completed: {
           timestamp: null,
           timestampUNIX: null,

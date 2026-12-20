@@ -205,6 +205,10 @@ describe('the Omega instance: the export, initialize(), the members, the generat
     assert.deepStrictEqual(Object.keys(instance.functions), [], 'the test runner wires no Cloud Functions');
   });
 
+  test('an-instance-that-never-booted-mints-ids', () => {
+    assert.match(new omega.Omega().utilities.randomId(), /^[A-Za-z0-9]{14}$/);
+  });
+
   test('case-119-runnerHost-skips-the-wiring-and-sentry-and-without-it-the-functions-are-wired', async () => {
     const hosted = bootWith({ runnerHost: true });
 

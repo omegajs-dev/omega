@@ -9,10 +9,11 @@
  * recurrence timing, content edits). Ids and names name no timing, so a brand
  * can change a recurrence without breaking its id.
  */
+const { isDeepStrictEqual } = require('node:util');
 const _ = require('lodash');
 const { nextWeekday, nextNthWeekday } = require('./constants.js');
 const { marketingOn } = require('@omega.js/config/env-when');
-const { stamp } = require('../stamp.js');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 
 const COLLECTION = 'marketing-campaigns';
 
@@ -208,7 +209,7 @@ async function ensureRecurringCampaigns(admin, config) {
     }
 
     const data = snapshot.data();
-    const drift = Object.entries(campaign.enforced).filter(([path, value]) => !_.isEqual(_.get(data, path), value));
+    const drift = Object.entries(campaign.enforced).filter(([path, value]) => !isDeepStrictEqual(_.get(data, path), value));
 
     if (!drift.length) {
       continue;

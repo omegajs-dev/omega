@@ -3,7 +3,7 @@ const { isPlainObject } = require('@omega.js/config/merge');
 const { validate, pathParams } = require('../helpers/schema.js');
 const { User } = require('../helpers/account.js');
 const { loadHandler } = require('../libraries/load-handler.js');
-const { errorWithCode } = require('../helpers/error-with-code.js');
+const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 
 // The module that issues a schema's require: a resolution failure it issues is a missing schema file
 const LOADER = require.resolve('../libraries/load-handler.js');

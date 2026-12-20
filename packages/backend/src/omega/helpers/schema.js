@@ -36,6 +36,9 @@ const SENT_FORMS = {
   any: { keeps: () => true, converts: () => undefined },
 };
 
+// The string form a query string or a form carries a number in, trimmed
+const DECIMAL_TEXT = /^-?(\d+|\d*\.\d+)$/;
+
 // The string forms a query string or a form carries a boolean in
 const BOOLEAN_STRINGS = new Map([['true', true], ['1', true], ['false', false], ['0', false]]);
 
@@ -323,9 +326,9 @@ function isFiniteNumber(value) {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
-// A string that is a finite number in full once trimmed ('42', ' 2.5 ', '1e3')
+// A string that is plain decimal text once trimmed ('42', '-1', ' 2.5 ', '.5') and not too large to be finite
 function numberFromString(value) {
-  const number = typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
+  const number = typeof value === 'string' && DECIMAL_TEXT.test(value.trim()) ? Number(value) : NaN;
 
   return Number.isFinite(number) ? number : undefined;
 }

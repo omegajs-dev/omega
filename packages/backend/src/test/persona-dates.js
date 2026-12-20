@@ -5,11 +5,11 @@
  */
 
 const { daysFor, addInterval } = require('@omega.js/config');
-const { stamp } = require('../omega/libraries/stamp.js');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 
 // A moment `seconds` from now (negative for the past), as a stamp
 function fromNow(seconds) {
-  return stamp(Math.floor(Date.now() / 1000) + seconds);
+  return stamp(stamp().timestampUNIX + seconds);
 }
 
 /**
@@ -46,8 +46,7 @@ function getTrialExpires(days) {
  * Helper to create a past expiration date for expired subscriptions
  */
 function getPastExpires(years = 1) {
-  const pastDate = addInterval(new Date(), 'year', -years);
-  return stamp(Math.floor(pastDate.getTime() / 1000));
+  return stamp(addInterval(new Date(), 'year', -years));
 }
 
 /**

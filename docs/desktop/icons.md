@@ -28,7 +28,7 @@ Most specific wins. The order is the one every target type shares (`resolveBrand
 1. `<projectRoot>/config/icons/<platform>/<file>`: platform-specific override
 2. `<projectRoot>/config/icons/global/<file>`: universal fallback shared by all platforms
 3. `<projectRoot>/config/icons/windows/<file>`: Linux-only extra step (legacy compat: Linux apps historically reuse Windows assets)
-4. `<brandRoot>/assets/logo/brandmark.svg`: the app slot (`icon.png`) only, when the target sits in a brand. The build rasterizes it to a 1024×1024 `icon.png` in `dist/config/icons/<platform>/`, never in the target's source. The brand root comes from `@omega.js/config`'s `findBrandRoot`; a framework used alone skips this step.
+4. `<brandRoot>/assets/logo/brandmark.svg`, else the company tree's: the app slot (`icon.png`) only, when the target sits in a brand. The build rasterizes it to a 1024×1024 `icon.png` in `dist/config/icons/<platform>/`, never in the target's source. The brand root comes from `@omega.js/config`'s `findBrandRoot`; a framework used alone skips this step.
 5. `<@omega.js/desktop>/dist/config/icons/<platform>/<file>`: @omega.js/desktop bundled default
 6. `<@omega.js/desktop>/dist/config/icons/windows/<file>`: Linux-only extra step at the bundled level
 

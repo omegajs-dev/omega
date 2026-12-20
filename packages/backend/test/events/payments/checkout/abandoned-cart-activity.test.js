@@ -86,6 +86,23 @@ describe('Abandoned-cart sweep: checkout activity inside the window defers the r
     assert.strictEqual(sent[0].data.content.event, 'abandoned-cart', 'And it is the abandoned-cart mail that goes out');
   });
 
+  test('a-cart-deferred-advanced-or-closed-is-stamped-with-one-whole-second', async () => {
+    const nowUNIX = Math.floor(Date.now() / 1000);
+
+    for (const [status, cart] of [
+      ['pending', dueCart({ lastActivityAt: nowUNIX - 60 })],
+      ['pending', dueCart()],
+      ['exhausted', dueCart({ reminderIndex: REMINDER_DELAYS.length - 1 })],
+    ]) {
+      const { swept } = await runSweep(cart);
+      const { timestamp, timestampUNIX } = swept.metadata.updated;
+
+      assert.strictEqual(swept.status, status);
+      assert.ok(timestampUNIX >= nowUNIX, `stamped by this run: ${timestampUNIX}`);
+      assert.strictEqual(timestamp, new Date(timestampUNIX * 1000).toISOString(), 'both halves name the same second');
+    }
+  });
+
   test('a-cart-that-never-reached-a-checkout-is-mailed-as-before', async () => {
     // Every cart written before this stamp existed carries no activity at
     // all: the sweep must read that as "nothing happened", not as "just now"

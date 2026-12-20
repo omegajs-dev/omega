@@ -1,17 +1,16 @@
 /**
  * Ensure provisioning profiles exist for the brand's bundle ID × every
- * applicable cert type/platform combo, downloading each to
- * .omega/certificates/apple/profiles/{BRAND_ID}/{CERT_TYPE}/{PLATFORM}.mobileprovision
+ * applicable cert type/platform combo, downloading each to the signing tree's
+ * profiles/{BRAND_ID}/{CERT_TYPE}/{PLATFORM}.mobileprovision
  * (delete the local file to force a re-download). The brand segment matters:
- * the signing tree is shared at companyRoot, but a profile binds ONE bundle
- * ID — without the segment, sibling brands overwrite each other's profiles.
+ * a new profile lands in the company's shared tree, but it binds ONE bundle
+ * ID, so without the segment sibling brands overwrite each other's.
  *
  * Reads the bundle ID + certificateMap the previous handlers stashed in
  * state. Device lists are fetched lazily — only when a development
  * profile actually needs creating (omega-manager fetched them every run).
  */
 const { join } = require('node:path');
-const jetpack = require('fs-jetpack');
 const chalk = require('chalk').default;
 const { catchAgreements } = require('../lib/apple-api.js');
 
@@ -26,7 +25,7 @@ const {
 } = require('../lib/profile-manager.js');
 
 module.exports = catchAgreements(async (context) => {
-  const { appleClient, appleDir, brandConfig, brandId, serviceData } = context;
+  const { appleClient, tree, brandConfig, brandId, serviceData } = context;
   const dryRun = context.options?.dryRun || false;
 
   const bundleId = serviceData?.bundleId;
@@ -45,7 +44,6 @@ module.exports = catchAgreements(async (context) => {
     return {};
   }
 
-  const profilesDir = join(appleDir, 'profiles');
   const profileCertTypes = brandConfig.certificates.providers?.apple?.profiles || [];
   const brandName = brandConfig.brand?.name || brandId;
 
@@ -78,7 +76,7 @@ module.exports = catchAgreements(async (context) => {
 
       const profileName = `${brandName} - ${certType} (${platform})`;
       const profileKey = `${certType.toLowerCase()}-${platform.toLowerCase()}`;
-      const profilePath = join(profilesDir, brandId, certType, `${platform}.mobileprovision`);
+      const profileFile = join('profiles', brandId, certType, `${platform}.mobileprovision`);
 
       console.log(`      ${chalk.dim('•')} ${chalk.cyan(profileName)}`);
 
@@ -87,12 +85,12 @@ module.exports = catchAgreements(async (context) => {
       if (validProfile) {
         profileMap[profileKey] = { id: validProfile.id, expirationDate: validProfile.attributes.expirationDate };
 
-        if (!jetpack.exists(profilePath)) {
+        if (!tree.find(profileFile)) {
           if (dryRun) {
             console.log(`        ${chalk.cyan('[DRY RUN]')} Would download`);
             planned.push(`download ${profileName}`);
           } else {
-            await downloadProfile(appleClient, validProfile.id, profilePath);
+            await downloadProfile(appleClient, validProfile.id, tree.path(profileFile));
             downloaded++;
           }
         } else {
@@ -132,7 +130,7 @@ module.exports = catchAgreements(async (context) => {
         requiresDevices ? deviceIds : [],
       );
       console.log(`        ${chalk.green('✓')} Created ${chalk.dim(`(expires ${newProfile.attributes.expirationDate})`)}`);
-      await downloadProfile(appleClient, newProfile.id, profilePath);
+      await downloadProfile(appleClient, newProfile.id, tree.path(profileFile));
       profileMap[profileKey] = { id: newProfile.id, expirationDate: newProfile.attributes.expirationDate };
       created++;
     }

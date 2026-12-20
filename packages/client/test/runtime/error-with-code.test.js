@@ -1,10 +1,10 @@
 /**
  * Test: `errorWithCode`, the one builder of an Error carrying a `code`: an HTTP
- * status the responder answers with, or a named code a caller matches on.
+ * status a caller answers or reads, or a named code a caller matches on.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/backend/test');
-const { errorWithCode } = require('../../dist/omega/helpers/error-with-code.js');
+const { describe, test } = require('@omega.js/devkit/test');
+const { errorWithCode } = require('../../src/modules/error-with-code.js');
 
 describe('errorWithCode', () => {
   test('an HTTP status rides the error as its code', () => {

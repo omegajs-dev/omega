@@ -205,7 +205,7 @@ module.exports = async function ensureAuthentication(context) {
 
     if (canPrompt(options)) {
       await pressEnterToOpen(gcpCredentialsUrl, 'the OAuth client settings', { env: options.env });
-      const done = await confirm({ message: 'Origins + redirect URIs configured in the OAuth client?', default: false, env: options.env });
+      const done = await confirm({ message: 'Origins + redirect URIs configured in the OAuth client?', default: false, doneByHand: true, env: options.env });
       if (done) {
         oauthRedirectsConfigured = true;
         writeBrandConfig(context, { [OAUTH_REDIRECTS_PATH]: true });

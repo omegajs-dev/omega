@@ -175,6 +175,31 @@ describe('agent-plugins-gate', () => {
     }
   });
 
+  // The company tree is asked for with a config of its own, the scaffold's shape, and with none
+  test('gate: a theme at a brand root or in a company tree gates as a website target\'s does', () => {
+    const scaffolded = doneWhenBrand();
+    fs.mkdirSync(path.join(scaffolded, 'company', 'config'), { recursive: true });
+    fs.writeFileSync(path.join(scaffolded, 'company', 'config', 'omega.json5'), '{}');
+    const plain = doneWhenBrand();
+
+    const themes = [
+      path.join(plain, 'themes', 'toy', 'css', 'main.scss'),
+      path.join(plain, 'company', 'themes', 'toy', '_theme.js'),
+      path.join(scaffolded, 'company', 'themes', 'toy', '_theme.js'),
+    ];
+    for (const file of themes) {
+      const session = gateSession();
+      const refused = gate(file, session);
+      assert.strictEqual(refused.status, 2, `${file} was not gated`);
+      assert.match(refused.stderr, /omega:web/);
+      assert.match(refused.stderr, /omega:theme/);
+
+      skillInvoked({ command: 'omega:web' }, session);
+      skillInvoked({ command: 'omega:theme' }, session);
+      assert.strictEqual(gate(file, session).status, 0);
+    }
+  });
+
   test('gate: a page, and a non-web target, stay on their own skill alone', () => {
     const dir = doneWhenBrand();
     const session = gateSession();

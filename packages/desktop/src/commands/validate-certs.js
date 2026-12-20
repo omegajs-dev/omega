@@ -132,7 +132,7 @@ async function checkMac(issues, config, { env = process.env, execFn = execute } 
 
 /**
  * Where the derivation LOOKED for a key's file, as a clause to append to the
- * "not set" line. The paths are the signing tree's, company tier first, from
+ * "not set" line. The paths are the signing tree's, the brand's first, from
  * the ONE home of them; a target outside a brand has no tree and gets nothing.
  *
  * @param {string} projectRoot - The target root.

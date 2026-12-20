@@ -222,7 +222,9 @@ subscription: {
 }
 ```
 
-- Each date pair a provider transform builds from a provider's UNIX second, and the epoch an empty date carries (`1970-01-01T00:00:00.000Z`, `0`), is `stamp(unix)` of `libraries/stamp.js`, the one builder whose two halves always name the same whole second.
+- Each date pair a provider transform builds, and the epoch an empty date carries (`1970-01-01T00:00:00.000Z`, `0`), is `stamp(moment)` of `@omega.js/client/modules/stamp.js` ([client/modules.md](../client/modules.md#stamp-stampjs)).
+  - It takes the provider's own form, a UNIX second or an ISO text, and throws on one it cannot read, so a missing field never becomes "now".
+  - Inside the webhook pipeline one run's `now` is that pair, passed whole to the claim, the refund and the cart close.
 - `payment.frequency` is the provider's billing unit read back through `@omega.js/config`'s `cadenceFor(unit)` (`month` to `monthly`): Stripe's price `recurring.interval`, Chargebee's legacy `billing_period_unit` (an Items-model subscription names its cadence in its `item_price_id`), and PayPal's plan unit after `intervalFromPaypal`.
   - A unit the table lacks throws, naming the subscription the way PayPal names its plan (`Stripe subscription "<id>": Unknown billing unit "<unit>"`, `Chargebee subscription "<id>": Unknown billing unit "<unit>"`, `PayPal plan "<id>": Unknown billing unit "<unit>"`), so the webhook fails rather than booking a subscription with no cadence.
     - Each library names its record through `libraries/payment/naming-resource.js`: `namingResource({ provider, resourceType, resourceId }, read)` returns what `read()` returns, and on its throw leads the message with the provider's registry `name`, the resource and its id, keeping the config error as `cause`. No library types a provider's display name into this refusal.

@@ -1,4 +1,4 @@
-const powertools = require('node-powertools');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 const PayPal = require('../../../libraries/payment/providers/paypal.js');
 
 /**
@@ -20,7 +20,7 @@ const PayPal = require('../../../libraries/payment/providers/paypal.js');
  *   eventType, provider, and uid (the owner the event resolved to, or null)
  */
 async function acknowledgeRefusal(webhookRef, refusal, { ctx, eventId, eventType, provider, uid }) {
-  const refusedAt = powertools.timestamp(new Date(), { output: 'string' });
+  const refusedAt = stamp();
 
   reportRefusal(ctx, {
     message: `Payment webhook refused: ${refusal.reason} (${eventType} from ${provider}, event=${eventId})`,
@@ -36,10 +36,7 @@ async function acknowledgeRefusal(webhookRef, refusal, { ctx, eventId, eventType
     transition: null,
     refusal: refusal,
     metadata: {
-      completed: {
-        timestamp: refusedAt,
-        timestampUNIX: powertools.timestamp(refusedAt, { output: 'unix' }),
-      },
+      completed: refusedAt,
     },
   }, { merge: true });
 }

@@ -10,6 +10,7 @@
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 const fs = require('node:fs');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 const { accountPage, sectionModule, sessionRows } = require('../../lib/account-page.js');
 const { accountSection, ACCOUNT_LAYOUT } = require('../../lib/account-markup.js');
 
@@ -29,9 +30,7 @@ function referral(uid, ago) {
  * the Realtime Database record keyed by session id.
  */
 function session(uid, platform, ip, ago) {
-  const at = new Date(Date.now() - ago);
-
-  return { uid, platform, ip, timestamp: at.toISOString(), timestampUNIX: Math.floor(at.getTime() / 1000) };
+  return { uid, platform, ip, ...stamp(new Date(Date.now() - ago)) };
 }
 
 /**
@@ -186,7 +185,7 @@ describe('account-persona-previews', () => {
     const rows = await sessionRows(t, {
       client: { platform: 'windows', mobile: false, userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/126.0.0.0 Safari/537.36' },
       geolocation: { ip: '198.51.100.12', city: 'Manchester', region: 'England', country: 'GB' },
-      created: { timestamp: new Date(Date.now() - (2 * HOUR)).toISOString(), timestampUNIX: Math.floor((Date.now() - (2 * HOUR)) / 1000) },
+      created: stamp(new Date(Date.now() - (2 * HOUR))),
     }, {
       '_test-session-premium-active-1': session('_test-premium-active', 'ios', '198.51.100.229', 1 * HOUR),
       '_test-session-premium-active-2': session('_test-premium-active', 'linux', '198.51.100.230', 20 * HOUR),
@@ -204,7 +203,7 @@ describe('account-persona-previews', () => {
     const rows = await sessionRows(t, {
       client: { platform: 'mac', mobile: false, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/126.0.0.0 Safari/537.36' },
       geolocation: { ip: '192.0.2.44', city: 'San Diego', region: 'California', country: 'US' },
-      created: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) },
+      created: stamp(),
     });
 
     assert.strictEqual(rows.length, 1, 'the panel is never empty for a signed-in account');

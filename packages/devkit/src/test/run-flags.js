@@ -11,8 +11,8 @@ const { camelTwins } = require('../camel-case.js');
 // `--test` and `-t` the verb's own flag spellings.
 const RUN_SWITCHES = ['extended', 'continue', 'test', 't'];
 
-// Every flag a run takes: `--key` and `--webhook-key` are the backend's.
-const RUN_FLAGS = ['target', 'scope', 'filter', 'pool', 'lane', 'key', 'webhook-key', ...RUN_SWITCHES];
+// Every flag a run takes: `--key` and `--webhook-key` are the backend's, and every verb takes `--yes`.
+const RUN_FLAGS = ['target', 'scope', 'filter', 'pool', 'lane', 'key', 'webhook-key', 'yes', ...RUN_SWITCHES];
 
 // What `omega test` takes on every target and at a brand root: the tail of every refusal it prints.
 const RUN_USAGE = 'a run takes omega test [--target=<names>] [--scope=brand|framework|all] [--filter=<text>] [--pool=<n>] [paths]';

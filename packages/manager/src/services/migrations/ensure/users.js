@@ -11,7 +11,9 @@ const { randomUUID, randomBytes } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
 
 const chalk = require('chalk').default;
+const { stamp } = require('@omega.js/account/stamp');
 const { upperFirst } = require('@omega.js/client/modules/text-case.js');
+const { getAtPath } = require('@omega.js/config');
 const { mergeValue } = require('@omega.js/config/merge');
 
 const { runMigration, isExecute, FieldValue } = require('../lib/migration-runner.js');
@@ -374,18 +376,13 @@ module.exports = async function ensureUsers(context) {
           return null;
         }
 
-        const authDate = new Date(creationTime);
-        const authUNIX = Math.round(authDate.getTime() / 1000);
-        const currentUNIX = data.metadata?.created?.timestampUNIX;
+        const created = stamp(creationTime);
 
-        if (currentUNIX === authUNIX) {
+        if (data.metadata?.created?.timestampUNIX === created.timestampUNIX) {
           return null;
         }
 
-        return {
-          'metadata.created.timestamp': authDate.toISOString(),
-          'metadata.created.timestampUNIX': authUNIX,
-        };
+        return { 'metadata.created': created };
       },
 
       // Fix 9: Backfill auth.uid and auth.email when missing, from Fix 0's cached
@@ -536,11 +533,7 @@ module.exports = async function ensureUsers(context) {
         let hasUpdates = false;
 
         for (const path of SENTINEL_FIELDS) {
-          const parts = path.split('.');
-          let value = data;
-          for (const part of parts) {
-            value = value?.[part];
-          }
+          const value = getAtPath(data, path);
 
           if (typeof value === 'string' && SENTINEL_VALUES.has(value)) {
             updates[path] = null;
@@ -560,11 +553,7 @@ module.exports = async function ensureUsers(context) {
         let hasUpdates = false;
 
         for (const [path, defaultValue] of Object.entries(RESET_DEFAULTS)) {
-          const parts = path.split('.');
-          let value = data;
-          for (const part of parts) {
-            value = value?.[part];
-          }
+          const value = getAtPath(data, path);
 
           if (value === null || (typeof defaultValue === 'number' && value === '')) {
             updates[path] = defaultValue;

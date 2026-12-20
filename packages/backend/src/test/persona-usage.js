@@ -4,7 +4,7 @@
  */
 
 const { isCountedFeature, isPacedFeature, dayShare } = require('@omega.js/account/features');
-const { stamp } = require('../omega/libraries/stamp.js');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 
 // The marker the usage persona carries instead of hand-typed counters: only the
 // SEED knows the brand's feature catalog and the persona's resolved plan, so the

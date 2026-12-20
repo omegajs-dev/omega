@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 const { ownFirestore } = require('../../lib/_own-firestore.js');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
-const { stamp } = require('../../../dist/omega/libraries/stamp.js');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 
 const UID = '_test-signin-uid';
 

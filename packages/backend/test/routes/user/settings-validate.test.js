@@ -13,15 +13,18 @@ const { serveOnce } = require('../../lib/_handler-cases.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, writeTree } = require('@omega.js/backend/test');
 
-// One settings declaration under `app`: a field the user sets and one left to its default
-const DECLARATION = "{ app: { all: { theme: { type: 'string', default: 'dark' }, fontSize: { type: 'number', default: 14 } } } }";
+// Two settings declarations: `app`, a field the user sets beside one left to its default, and `lists`, a list
+const DECLARATION = `{
+  app: { all: { theme: { type: 'string', default: 'dark' }, fontSize: { type: 'number', default: 14 } } },
+  lists: { all: { tags: { type: 'array', default: [] } } },
+}`;
 
 // A user validating their own settings, signed in as that user, through dispatch()
-const validate = (omega, account) => serveOnce((req, res) => dispatch(omega, req, res), {
+const validate = (omega, account, settings) => serveOnce((req, res) => dispatch(omega, req, res), {
   path: '/omega/user/settings/validate',
   method: 'POST',
   headers: { Authorization: `Bearer ${account.privateKey}` },
-  body: { uid: account.uid, defaultsPath: 'app', existingSettings: {}, newSettings: { theme: 'light' } },
+  body: { uid: account.uid, defaultsPath: 'app', existingSettings: {}, newSettings: { theme: 'light' }, ...settings },
 });
 
 describe('User settings validate route: the consumer defaults.js is an ES module', () => {
@@ -34,6 +37,20 @@ describe('User settings validate route: the consumer defaults.js is an ES module
 
     assert.strictEqual(answer.status, 200, answer.text);
     assert.deepStrictEqual(JSON.parse(answer.text), { theme: 'light', fontSize: 14 }, 'the user value, and the declared default beside it');
+  });
+
+  test('the-new-settings-win-over-the-stored-ones-a-shorter-list-whole', async () => {
+    const { accounts } = await emulator();
+    const omega = bootOmega();
+    omega.cwd = writeTree({ 'defaults.js': `export default () => (${DECLARATION});\n` }, 'omega-backend-handlers-');
+
+    const list = await validate(omega, accounts.basic, {
+      defaultsPath: 'lists', existingSettings: { tags: ['a', 'b', 'c'] }, newSettings: { tags: ['x'] },
+    });
+    const fields = await validate(omega, accounts.basic, { existingSettings: { theme: 'dark', fontSize: 16 } });
+
+    assert.deepStrictEqual(JSON.parse(list.text), { tags: ['x'] }, 'the removed entries stay removed');
+    assert.deepStrictEqual(JSON.parse(fields.text), { theme: 'light', fontSize: 16 }, 'a setting not sent keeps its stored value');
   });
 
   test('a-module-exports-defaults-js-answers-500-naming-the-file-and-the-es-module-form', async () => {

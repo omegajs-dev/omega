@@ -2,14 +2,12 @@
  * macOS keychain import for the exported .p12 files, kept fully non-interactive.
  * A failure prints manual-import guidance, and any other platform skips.
  *
- * Only the cert types in `allowedTypes` import: the .p12 of a type config has
- * dropped stays on disk. With APPLE_KEYCHAIN_PASSWORD the "<tool> wants to use
+ * Only the files handed in import, one per configured type. With APPLE_KEYCHAIN_PASSWORD the "<tool> wants to use
  * the keychain" prompt never shows; without it, it fires on the first signing.
  */
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const jetpack = require('fs-jetpack');
 const chalk = require('chalk').default;
 
 // execFileSync gets no shell, so no ~ expansion — resolve the keychain path here
@@ -19,28 +17,16 @@ const LOGIN_KEYCHAIN = path.join(os.homedir(), 'Library/Keychains/login.keychain
  * Import .p12 files into the macOS login keychain (best-effort).
  *
  * @param {Object} options
- * @param {string} options.certificatesDir - Directory containing .p12 files
+ * @param {string[]} options.p12Files - The .p12 files to import, each named for its cert type
  * @param {string} [options.keychainPassword] - Mac login password (unlock + partition list)
  * @param {string} [options.certificatePassword] - Password on the .p12 files
- * @param {string[]} [options.allowedTypes] - Cert types (filename sans .p12) to import
  * @param {Object} [options.env] - The environment `security` runs in and is found on (default `process.env`)
  * @returns {{ imported: number, skipped: number, failed: number }}
  */
-function importP12Files({ certificatesDir, keychainPassword = null, certificatePassword = '', allowedTypes = null, env = process.env }) {
+function importP12Files({ p12Files, keychainPassword = null, certificatePassword = '', env = process.env }) {
   if (process.platform !== 'darwin') {
     console.log(`      ${chalk.dim('⊘ Keychain import skipped (not macOS)')}`);
     return { imported: 0, skipped: 0, failed: 0 };
-  }
-
-  if (!jetpack.exists(certificatesDir)) {
-    return { imported: 0, skipped: 0, failed: 0 };
-  }
-
-  let p12Files = jetpack.find(certificatesDir, { matching: '*.p12' });
-
-  if (allowedTypes && Array.isArray(allowedTypes)) {
-    const allowSet = new Set(allowedTypes);
-    p12Files = p12Files.filter((p) => allowSet.has(p.split('/').pop().replace('.p12', '')));
   }
 
   if (p12Files.length === 0) {

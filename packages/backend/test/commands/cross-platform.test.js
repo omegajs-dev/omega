@@ -1,17 +1,15 @@
 /**
  * Test: the CLI's host assumptions, pinned for a host that is not this one: the
- * shell a command runs under, a `--exec` path's backslashes, the install hints,
- * the `lsof` port diagnostic. The platform is an ARGUMENT throughout, so the
- * Windows branch is proven from a Mac: what a spawn WOULD be is decided by pure
- * functions, and those are what a test can hold.
+ * shell a command runs under, a `--exec` path's backslashes, the install hints.
+ * The platform is an ARGUMENT throughout, so the Windows branch is proven from
+ * a Mac: what a spawn WOULD be is decided by pure functions, and those are what
+ * a test can hold.
  *
  * Run (from packages/backend): npm test -- test/commands/cross-platform.test.js
  */
 const { shellInvocation, pathInvocation } = require('../../dist/cli/utils/spawn-shell.js');
 const { MACHINE_TOOLS } = require('../../dist/vendor/devkit/machine-tools.js');
 const WatchCommand = require('../../dist/cli/commands/watch.js');
-const BaseCommand = require('../../dist/cli/commands/base-command.js');
-const net = require('node:net');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -22,7 +20,7 @@ function scriptOf(execLine) {
   return execLine.slice('node -e "'.length, execLine.lastIndexOf('" && echo'));
 }
 
-describe('Cross-platform CLI internals — the shell, the trigger script, the hints, the port probe', () => {
+describe('Cross-platform CLI internals — the shell, the trigger script, the hints', () => {
   test('a-command-line-runs-through-the-hosts-own-shell', async () => {
     assert.deepStrictEqual(shellInvocation('firebase emulators:start --only functions', 'darwin'), ['sh', ['-c', 'firebase emulators:start --only functions']], 'unix composes sh -c');
     assert.deepStrictEqual(shellInvocation('firebase emulators:start --only functions', 'linux'), ['sh', ['-c', 'firebase emulators:start --only functions']], 'linux is the same unix branch');
@@ -90,25 +88,5 @@ describe('Cross-platform CLI internals — the shell, the trigger script, the hi
         assert.strictEqual(/\(or\b|\bor:/.test(head), false, `${tool.name} on ${platform} splices an alternative into the command`);
       }
     }
-  });
-
-  test('the-port-diagnostic-is-unix-only-and-says-so', async (t) => {
-    const command = new BaseCommand({ firebaseProjectPath: process.cwd(), argv: {}, options: {} });
-
-    // The case holds its own listener, so the port's holder is this process
-    // by construction: a released port can be taken by anyone before lsof looks.
-    const server = net.createServer();
-    t.after(() => server.close());
-    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-    const { port } = server.address();
-
-    // lsof/ps do not exist on Windows. The enrichment answers "nobody to
-    // name" rather than throwing; isPortInUse() is the real check and is
-    // OS-agnostic, so nothing downstream depends on this.
-    assert.strictEqual(command.getProcessesOnPort(port, { platform: 'win32' }), null, 'win32 short-circuits');
-    if (process.platform === 'win32') return t.skip('lsof names a holder only off Windows');
-
-    const holders = command.getProcessesOnPort(port, { platform: 'darwin' });
-    assert.deepStrictEqual((holders || []).map(({ pid }) => pid), [process.pid], 'on unix the diagnostic names this process as the holder');
   });
 });

@@ -94,6 +94,37 @@ describe('sign-windows: signtool command construction + retry policy', () => {
     assert.ok(!written.includes('the-token-pin'), 'the PIN is in the event log');
   });
 
+  test('--verify-only verifies the file and signs nothing', async () => {
+    const { BOOLEAN_FLAGS } = require(path.join(__dirname, '..', '..', '..', 'dist', 'cli-run.js'));
+    const { parseArgv } = require('../../../dist/vendor/devkit/argv.js');
+    const scratch = mkTmp('omega-verify-only-');
+    const file = path.join(scratch, 'App.exe');
+    const out = path.join(scratch, 'signed');
+    const calls = path.join(scratch, 'calls.txt');
+    fs.writeFileSync(file, 'MZ');
+
+    // Stands in for signtool: it writes its arguments down and says a file is signed.
+    const windows = process.platform === 'win32';
+    const signtool = path.join(scratch, windows ? 'signtool.cmd' : 'signtool');
+    fs.writeFileSync(signtool, windows
+      ? `@echo %* >> "${calls}"\r\n@echo Successfully verified\r\n`
+      : `#!/bin/sh\necho "$*" >> "${calls}"\necho "Successfully verified"\n`, { mode: 0o755 });
+
+    const argv = parseArgv(['sign-windows', '--target', file, '--out', out, '--verify-only'], { booleans: BOOLEAN_FLAGS });
+    const answer = await signWindows({ ...argv, env: ownEnv({
+      OMEGA_RUNNER_HOME: path.join(scratch, 'home'),
+      OMEGA_SIGN_LOG: path.join(scratch, 'omega-signing.log'),
+      SIGNTOOL_PATH: signtool,
+      WIN_EV_TOKEN_PATH: 'a'.repeat(40),
+      WIN_CSC_KEY_PASSWORD: '1234',
+    }) });
+
+    const verbs = fs.readFileSync(calls, 'utf8').trim().split('\n').map((line) => line.split(' ')[0]);
+    assert.deepStrictEqual(verbs, ['verify']);
+    assert.deepStrictEqual(answer, { signed: 1, unsigned: 0, errored: 0, total: 1 });
+    assert.strictEqual(fs.existsSync(out), false, 'the output folder was never made');
+  });
+
   test('a 40-hex value is a thumbprint, a path is not', () => {
     assert.strictEqual(signWindows.isThumbprint('a'.repeat(40)), true);
     assert.strictEqual(signWindows.isThumbprint(`AB CD ${'e'.repeat(36)}`), true);   // signtool copy/paste spacing

@@ -11,6 +11,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { parseEnv } = require('node:util');
 
+const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 const { generatedEnvKeys, recordBrand } = require('@omega.js/config');
 
 // The machine registry is per-machine state: this file's fixtures write into a
@@ -428,9 +429,7 @@ require('node:fs').writeFileSync('held.json', JSON.stringify([process.env.${GA} 
     // past preflight (which only knows what the token store RECORDS).
     const unstubService = stubModule(require.resolve('../../../src/services/repo/index.js'), {
       run: async () => {
-        const error = new Error('Google consent required (scopes: webmasters), run the service once interactively to grant it');
-        error.code = CONSENT_REQUIRED;
-        throw error;
+        throw errorWithCode('Google consent required (scopes: webmasters), run the service once interactively to grant it', CONSENT_REQUIRED);
       },
     });
 

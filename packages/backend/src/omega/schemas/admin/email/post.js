@@ -23,5 +23,5 @@ export default() => ({
   sendAt: { type: ['number', 'string'], description: 'Send time as a unix second, a millisecond count or an ISO 8601 string; omit it or send "now" to send at once. A time more than 71 hours ahead is queued' },
   data: { type: 'object', default: {}, description: 'Template variables / dynamic data' },
   categories: { type: 'array', of: { type: 'string' }, default: [], description: 'Email categories for tracking' },
-  copy: { type: 'boolean', description: 'Copy the brand\'s contact address and its audit addresses (brand.contact.carbonCopy); off unless true' },
+  copy: { type: 'boolean', default: true, description: 'Copy the brand\'s contact address and its audit addresses (brand.contact.carbonCopy); on unless false' },
 });

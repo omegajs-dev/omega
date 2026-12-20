@@ -74,6 +74,43 @@ describe('remote-config (main)', () => {
       assert.strictEqual(url, loopbackUrl);
     });
 
+    test('a list where the document should be is ignored: fetched, the last good values stay; cached, the defaults do', step(async () => {
+      const http = require('node:http');
+      let body = { versionRequired: '2.0.0' };
+      const server = http.createServer((request, response) => {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify(body));
+      });
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+
+      const orig = omega.config.remoteConfig;
+      const facts = () => ({ status: omega.remoteConfig.get('status'), versionRequired: omega.remoteConfig.get('versionRequired') });
+      try {
+        omega.remoteConfig.shutdown();
+        omega.storage.set('remoteConfig', [{ status: 'maintenance' }]);
+        omega.config.remoteConfig = { url: `http://127.0.0.1:${server.address().port}/main.json` };
+        omega.remoteConfig.initialize(omega);
+        const cached = { ...facts(), keys: Object.keys(omega.remoteConfig.get()) };
+
+        await omega.remoteConfig.refreshNow();
+        const good = facts();
+        body = [{ status: 'maintenance' }];
+        await omega.remoteConfig.refreshNow();
+        return { cached, good, after: facts() };
+      } finally {
+        omega.remoteConfig.shutdown();
+        server.closeAllConnections();
+        server.close();
+        omega.storage.set('remoteConfig', null);
+        omega.config.remoteConfig = orig;
+        omega.remoteConfig.initialize(omega);
+      }
+    }), ({ cached, good, after: last }) => {
+      assert.deepStrictEqual(cached, { status: 'online', versionRequired: '0.0.0', keys: ['status', 'versionRequired', 'defaults'] });
+      assert.deepStrictEqual(good, { status: 'online', versionRequired: '2.0.0' });
+      assert.deepStrictEqual(last, good);
+    });
+
     test('enabled=false: skip everything', step(async () => {
       omega.remoteConfig.shutdown();
       const orig = omega.config.remoteConfig;

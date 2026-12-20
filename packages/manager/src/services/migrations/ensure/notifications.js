@@ -3,6 +3,7 @@
  * canonical @omega.js/backend + @omega.js/client shape, then validates each
  * against the schema below. Every fix is named at its function.
  */
+const { isDeepStrictEqual } = require('node:util');
 const { runMigration, FieldValue } = require('../lib/migration-runner.js');
 const { createMetadataFix } = require('../lib/ensure-metadata.js');
 const { validateDocument } = require('../lib/schema-validator.js');
@@ -135,7 +136,7 @@ module.exports = async function ensureNotifications(context) {
 
         // Check if anything changed
         const isComplete = data.context
-          && JSON.stringify(data.context) === JSON.stringify(merged)
+          && isDeepStrictEqual(data.context, merged)
           && !data.url;
 
         if (isComplete) {

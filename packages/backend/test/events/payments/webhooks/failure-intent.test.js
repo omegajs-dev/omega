@@ -7,7 +7,7 @@
  * the provider library can read one out of) and fails the intent with it: no
  * payments-intents/{orderId} stays 'pending' forever.
  */
-const powertools = require('node-powertools');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 const { subscriptionItems } = require('../../../../dist/omega/libraries/payment/providers/test.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, steps } = require('@omega.js/backend/test');
@@ -20,7 +20,6 @@ describe('Webhook failure closes out its payments-intent', () => {
 
   test('seed-pending-intent', step(async () => {
     const { firestore } = await emulator();
-    const now = powertools.timestamp(new Date(), { output: 'string' });
 
     state.orderId = ORDER_ID;
     state.resourceId = `_test-sub-no-uid-${Date.now()}`;
@@ -31,10 +30,7 @@ describe('Webhook failure closes out its payments-intent', () => {
       status: 'pending',
       provider: 'test',
       metadata: {
-        created: {
-          timestamp: now,
-          timestampUNIX: powertools.timestamp(now, { output: 'unix' }),
-        },
+        created: stamp(),
       },
     });
 

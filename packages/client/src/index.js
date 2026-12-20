@@ -423,8 +423,8 @@ class Omega {
    * The ONE bridge from omega.json5's shape to this contract, so no surface maps
    * its own config (docs/client/index.md):
    * - `client` IS this contract's top level (auth, consent, exitPopup, ...).
-   * - A DSN at `monitoring.providers.sentry` IS the reporting switch, laid over
-   *   everything else last, so nothing in `client` decides it.
+   * - `monitoring.providers.sentry` IS the whole `sentry` block, its DSN the
+   *   switch: it replaces any other `sentry` block, never merges into one.
    *
    * @param {object} configuration - the resolved subset a surface baked.
    * @returns {object} the same facts in this contract's shape.
@@ -432,9 +432,8 @@ class Omega {
   _canonicalConfiguration(configuration) {
     const { client, ...config } = configuration || {};
     const sentry = config.monitoring?.providers?.sentry;
-    const merged = mergeValue(config, client || {});
 
-    return mergeValue(merged, { sentry: { enabled: !!sentry?.dsn, config: sentry || {} } });
+    return { ...mergeValue(config, client || {}), sentry: { enabled: !!sentry?.dsn, config: sentry || {} } };
   }
 
   _setHtmlDataAttributes() {

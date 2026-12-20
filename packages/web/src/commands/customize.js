@@ -12,7 +12,7 @@
  */
 const Logger = require('@omega.js/devkit/logger');
 const { shownPath, shownFile } = require('@omega.js/devkit/typed-path');
-const { consumerPaths, loadSiteData } = require('../consumer.js');
+const { consumerPaths, loadSiteData, brandLevels } = require('../consumer.js');
 const { materialize, listCustomizable } = require('../customize.js');
 const { buildOverrideMap, materializeOverride } = require('../overrides.js');
 
@@ -28,10 +28,11 @@ const KIND_HEADINGS = [
 
 /**
  * Print the layered override map.
- * @param {object} options - { src, siteData, env }
+ * @param {object} layering - layers.js's layer options
+ * @param {object} options - { env }
  */
-function printMap({ src, siteData, env }) {
-  const entries = buildOverrideMap({ consumerDir: src, siteData }).map((entry) => ({ ...entry, path: shownPath(entry.path, { env }) }));
+function printMap(layering, { env }) {
+  const entries = buildOverrideMap(layering).map((entry) => ({ ...entry, path: shownPath(entry.path, { env }) }));
   const width = entries.reduce((max, entry) => Math.max(max, entry.path.length), 0);
 
   logger.log('The layered override map — own a path to override it (omega customize <path>):');
@@ -57,12 +58,13 @@ module.exports = async function (options) {
   const { env } = options;
   const paths = consumerPaths();
   const siteData = loadSiteData(paths.root, { env });
+  const layering = { consumerDir: paths.src, siteData, ...brandLevels(paths.root, { env }) };
   const target = (options._ || [])[1];
 
-  if (options.list) return printMap({ src: paths.src, siteData, env });
+  if (options.list) return printMap(layering, { env });
 
   if (!target) {
-    const entries = listCustomizable({ consumerDir: paths.src, siteData });
+    const entries = listCustomizable(layering);
     logger.log('Customizable default pages (omega customize <url>):');
     for (const entry of entries) {
       const lane = entry.lane === 'composition' ? 'composition' : 'copy';
@@ -79,7 +81,7 @@ module.exports = async function (options) {
 
   // A map path names a FILE to shadow; anything else is a page URL
   const asTyped = shownPath(target, { env });
-  const found = materializeOverride({ path: target, asTyped, consumerDir: paths.src, siteData });
+  const found = materializeOverride({ path: target, asTyped, ...layering });
   if (found.status !== 'unknown') {
     const rel = shownFile(found.target, { env });
 
@@ -97,7 +99,7 @@ module.exports = async function (options) {
     return;
   }
 
-  const result = materialize({ url: asTyped, consumerDir: paths.src, siteData });
+  const result = materialize({ url: asTyped, ...layering });
   const rel = result.target ? shownFile(result.target, { env }) : null;
 
   switch (result.status) {

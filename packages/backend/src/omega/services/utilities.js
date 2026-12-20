@@ -7,11 +7,11 @@ const { projectUserForLog } = require('../helpers/log-redaction.js');
 const { User } = require('../helpers/account.js');
 const Settings = require('./settings.js');
 const { slugify } = require('@omega.js/client/modules/slugify.js');
-const { isPlainObject } = require('@omega.js/config/merge');
+const { mapStrings } = require('@omega.js/config/map-strings');
 
 /**
  * Utilities: the process service of shared helpers (`omega.utilities`), built
- * once at boot: Firestore and Auth iteration, the owner-user document read,
+ * with the instance: Firestore and Auth iteration, the owner-user document read,
  * the cached document read, id minting, and the slug, sanitize and trim passes
  * the request pipeline and the routes share.
  */
@@ -481,36 +481,13 @@ class Utilities {
    * @returns {*} Sanitized copy (objects/arrays) or sanitized value (strings)
    */
   sanitize(input) {
-    // Handle null/undefined
-    if (input == null) {
-      return input;
-    }
-
-    // Handle strings
-    if (typeof input === 'string') {
-      // Heavy (it brings postcss and htmlparser2): loaded on the first sanitize pass alone
+    return mapStrings(input, (text) => {
+      // Heavy (it brings postcss and htmlparser2): loaded on the first text sanitized alone
       sanitizeHtml = sanitizeHtml
         ? sanitizeHtml
         : require('sanitize-html');
-      return sanitizeHtml(input, { allowedTags: [], allowedAttributes: {} }).trim();
-    }
-
-    // Handle arrays
-    if (Array.isArray(input)) {
-      return input.map(item => this.sanitize(item));
-    }
-
-    // Handle objects
-    if (isPlainObject(input)) {
-      const result = {};
-      for (const [key, value] of Object.entries(input)) {
-        result[key] = this.sanitize(value);
-      }
-      return result;
-    }
-
-    // Numbers, booleans, etc. — pass through
-    return input;
+      return sanitizeHtml(text, { allowedTags: [], allowedAttributes: {} }).trim();
+    });
   }
 
   /**
@@ -521,27 +498,7 @@ class Utilities {
    * @returns {*} Trimmed copy (objects/arrays) or trimmed value (strings)
    */
   trim(input) {
-    if (input == null) {
-      return input;
-    }
-
-    if (typeof input === 'string') {
-      return input.trim();
-    }
-
-    if (Array.isArray(input)) {
-      return input.map(item => this.trim(item));
-    }
-
-    if (isPlainObject(input)) {
-      const result = {};
-      for (const [key, value] of Object.entries(input)) {
-        result[key] = this.trim(value);
-      }
-      return result;
-    }
-
-    return input;
+    return mapStrings(input, (text) => text.trim());
   }
 }
 

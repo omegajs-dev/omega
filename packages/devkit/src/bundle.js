@@ -11,11 +11,13 @@
  * node_modules of its own, and the framework is where the pinned esbuild lives.
  */
 
+const fs = require('fs');
 const path = require('path');
 const { createRequire } = require('module');
 
 const Logger = require('./logger.js');
 const { shownFile } = require('./typed-path.js');
+const { nearestManifest } = require('./scaffold-guard.js');
 const { frameworkDependencyNames, frameworkDepsPattern } = require('./framework-deps.js');
 const { stripDevBlocksPlugin } = require('./strip-dev-blocks-plugin.js');
 const { BROWSER_TARGET } = require('./browser-floor.js');
@@ -50,14 +52,35 @@ function requireEsbuild(frameworkRoot) {
 }
 
 /**
+ * Whether the importing file's own package has a `browser` map naming this import:
+ * the package turned it off for browsers (`"fs-jetpack": false`) or swapped it, and
+ * esbuild applies the map only to an import no plugin answers.
+ * @param {object} args - esbuild's onResolve arguments
+ * @param {Map<string, object>} browserMaps - the maps this build has read, by package.json path, filled here
+ * @returns {boolean}
+ */
+function browserMapNames({ path: specifier, importer, namespace }, browserMaps) {
+  // An entry point has no importer, and a plugin's virtual module sits in no package.
+  if (!importer || namespace !== 'file') return false;
+
+  const nearest = nearestManifest(path.dirname(importer));
+  if (!nearest) return false;
+
+  const { manifestPath } = nearest;
+  if (!browserMaps.has(manifestPath)) {
+    browserMaps.set(manifestPath, JSON.parse(fs.readFileSync(manifestPath, 'utf8')).browser || {});
+  }
+  return Object.hasOwn(browserMaps.get(manifestPath), specifier);
+}
+
+/**
  * The resolve hook behind the framework-dependency contract: a consumer
  * module lives outside the framework, so `import '@tanstack/charts'` would otherwise
- * resolve from the CONSUMER's dir — failing, or shipping the library twice.
- * Re-resolving from the framework root makes the framework's copy win always:
- * one copy, one shared chunk. Anything the framework does not declare is
- * untouched and fails with esbuild's normal resolution error. Build-time-only
- * dependencies (esbuild, sass, sharp) need no exclusion — resolution happens on
- * demand, so nothing enters a bundle unless bundled code imports it by name.
+ * fail, or ship the library twice. Re-resolving from the framework root makes the
+ * framework's copy win, except where `browserMapNames` leaves the import to esbuild.
+ * Anything the framework does not declare is untouched and fails with esbuild's
+ * normal resolution error. Build-time-only dependencies (esbuild, sass, sharp) need
+ * no exclusion: nothing enters a bundle unless bundled code imports it by name.
  * @param {string} frameworkRoot - the framework package's root
  * @returns {object|null} the plugin, or null when the package declares no deps
  */
@@ -71,9 +94,13 @@ function frameworkDepsPlugin(frameworkRoot) {
   return {
     name: 'omega-framework-deps',
     setup(build) {
+      const forBrowser = build.initialOptions.platform !== 'node';
+      const browserMaps = new Map();
+
       build.onResolve({ filter }, (args) => {
         // build.resolve re-runs every onResolve hook — the marker stops the loop.
         if (args.pluginData && args.pluginData.frameworkDep) return null;
+        if (forBrowser && browserMapNames(args, browserMaps)) return null;
         return build.resolve(args.path, {
           kind: args.kind,
           resolveDir: frameworkRoot,

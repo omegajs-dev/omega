@@ -1,6 +1,6 @@
 import path from 'path';
+import { stamp } from '@omega.js/client/modules/stamp.js';
 import loadProvider from '../../../libraries/load-provider.js';
-import powertools from 'node-powertools';
 import { OUTSIDE_WINDOW_MESSAGE, isWithinRefundWindow, oneTimeRefundRefusal } from '../../../libraries/payment/refund-policy.js';
 
 /**
@@ -177,8 +177,6 @@ async function refundOneTimePurchase({ ctx, uid, data }) {
  */
 async function storeRefundRequest({ ctx, orderId, refund, data }) {
   const admin = ctx.omega.firebase.admin;
-  const now = powertools.timestamp(new Date(), { output: 'string' });
-  const nowUNIX = powertools.timestamp(now, { output: 'unix' });
 
   await admin.firestore().doc(`payments-orders/${orderId}`).set({
     requests: {
@@ -187,10 +185,7 @@ async function storeRefundRequest({ ctx, orderId, refund, data }) {
         feedback: data.feedback || null,
         amount: refund.amount,
         full: refund.full,
-        date: {
-          timestamp: now,
-          timestampUNIX: nowUNIX,
-        },
+        date: stamp(),
       },
     },
   }, { merge: true });

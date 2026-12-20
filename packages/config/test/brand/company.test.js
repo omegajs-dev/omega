@@ -15,7 +15,7 @@ const { describe, test, start, captureConsole, changedEnvNames, writeTree, descr
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { resolveCompany, recordBrand, readRegistry, registryFile, loadConfig, composeTargetConfig, validateConfig, COMPANY_RESOLVED_FILE } = require('../../src/index.js');
+const { resolveCompany, recordBrand, readRegistry, registryFile, loadConfig, composeTargetConfig, validateConfig, levelFile, COMPANY_RESOLVED_FILE, COMPANY_RESOLVED_DIR } = require('../../src/index.js');
 const { ownHome } = require('../lib/_machine-home.js');
 
 // A fixture tree and the machine home inside it, the `where` ownHome takes.
@@ -526,6 +526,21 @@ describe('company', () => {
     assert.strictEqual(config.company.url, 'https://itwcreativeworks.com');
     assert.deepStrictEqual(config.company.cloud.config, PARENT_CLOUD_CONFIG, 'the runner reads back the parent\'s block, never its own');
     assert.strictEqual(files.company, path.join(childRoot, COMPANY_RESOLVED_FILE));
+  });
+
+  test('the runner\'s company tree is the folder the deploy carried, so a shared file resolves there', () => {
+    const { childRoot, env } = ownHome({ ...makeCompanyFixture('company-generated-tree'), parent: undefined });
+    const carried = path.join(childRoot, COMPANY_RESOLVED_DIR);
+    const brandmark = path.join(carried, 'assets', 'logo', 'brandmark.svg');
+    fs.writeFileSync(path.join(childRoot, COMPANY_RESOLVED_FILE), JSON.stringify({
+      config: {},
+      company: { id: 'itw-creative-works', name: 'ITW Creative Works', url: 'https://itwcreativeworks.com', images: {} },
+    }));
+    fs.mkdirSync(path.dirname(brandmark), { recursive: true });
+    fs.writeFileSync(brandmark, '<svg/>');
+
+    assert.strictEqual(resolveCompany(childRoot, undefined, { env }).dir, carried);
+    assert.deepStrictEqual(levelFile('assets/logo/brandmark.svg', { brandRoot: childRoot, env }), { path: brandmark, level: 'company' });
   });
 
   test('a registry hit beats the generated layer: on the laptop the tree is the truth', () => {

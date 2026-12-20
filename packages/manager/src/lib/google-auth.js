@@ -14,6 +14,7 @@ const { emitKeypressEvents } = require('node:readline');
 const { dirname, join } = require('node:path');
 const fs = require('node:fs');
 const chalk = require('chalk').default;
+const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 const { writeJson } = require('@omega.js/devkit/write-json');
 const { isInteractive, getPromptStreams, openOrPrint } = require('@omega.js/devkit/prompt');
 
@@ -258,9 +259,7 @@ class GoogleOAuth2Client {
     // the seeding instruction instead. stdout-TTY still counts as "a human
     // is watching", but OMEGA_NON_INTERACTIVE=1 beats everything.
     if (this.env.OMEGA_NON_INTERACTIVE === '1' || (!isInteractive({ env: this.env }) && !process.stdout.isTTY)) {
-      const error = new Error(`Google consent required (scopes: ${this.scopes.join(', ')}): run the service once interactively to grant it; headless runs work from the cached token after that`);
-      error.code = CONSENT_REQUIRED;
-      throw error;
+      throw errorWithCode(`Google consent required (scopes: ${this.scopes.join(', ')}): run the service once interactively to grant it; headless runs work from the cached token after that`, CONSENT_REQUIRED);
     }
 
     // The Enter-gate keypress listener must tear down however the flow

@@ -156,6 +156,7 @@ async function confirmSetup(context, spec) {
       { name: 'Disable (stop prompting)', value: 'disable' },
     ],
     default: 'yes',
+    yes: 'yes',
     env: context.options?.env,
   });
 

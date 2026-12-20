@@ -11,6 +11,7 @@
  * target, including the ones that do not exist yet.
  */
 const path = require('node:path');
+const { levelDir } = require('@omega.js/config');
 const reads = require('@omega.js/devkit/reads');
 const { PATHS } = require('./paths.js');
 
@@ -74,20 +75,22 @@ function collectLayered(layerDirs, filter) {
 }
 
 /**
- * Resolve the ordered theme layer dirs for an active theme. Consumer-local
- * themes win: `<consumerDir>/themes/<id>` beats the packaged `<themesDir>/<id>`.
- * Every chain ends at `themes/base`, the structural markup layer with the
- * neutral `omega-*` vocabulary; themes are skins over it.
+ * Resolve the ordered theme layer dirs for an active theme: each id's folder is won
+ * whole at `themes/<id>` by the target, else the brand, else its company, else the
+ * package. Every chain ends at `base`, the structural markup layer with the neutral
+ * `omega-*` vocabulary; themes are skins over it.
  * @param {object} options
  * @param {string} options.activeTheme - theme id (activeThemeOf answers it)
- * @param {string} [options.consumerDir] - consumer root to probe for local themes
+ * @param {string} [options.consumerDir] - the target's src dir
+ * @param {string|null} [options.brandRoot] - the brand root, and `companyRoot` its company tree (consumer.js's brandLevels)
  * @param {string} options.themesDir - packaged themes root
  * @returns {string[]} ordered theme layer dirs (active first, base last)
  */
-function resolveThemeLayers({ activeTheme, consumerDir, themesDir }) {
+function resolveThemeLayers({ activeTheme, consumerDir, brandRoot, companyRoot, themesDir }) {
   const resolveId = (id) => {
-    const local = consumerDir ? path.join(consumerDir, 'themes', id) : null;
-    return local && reads.dirExists(local) ? local : path.join(themesDir, id);
+    const held = levelDir(path.join('themes', id), { targetRoot: consumerDir, brandRoot, companyRoot, isDir: reads.dirExists });
+    // The package is the weakest level, so its folder answers for an id no level above holds
+    return held ? held.path : path.join(themesDir, id);
   };
   return [...new Set([activeTheme, 'base'])].map(resolveId);
 }
@@ -115,10 +118,16 @@ function frameworkDirs({ themesDir, coreDir, defaultsDir }) {
   };
 }
 
+/** The theme chain of a set of layer options (layerRoots' own). */
+function themeLayersOf(options) {
+  const { consumerDir, brandRoot, companyRoot } = options;
+  return resolveThemeLayers({ activeTheme: activeThemeOf(options), consumerDir, brandRoot, companyRoot, themesDir: frameworkDirs(options).themesDir });
+}
+
 /**
  * The ordered roots of one lane, strongest first, each labelled by its level.
  * @param {string} lane - a LANES key
- * @param {object} options - { consumerDir, siteData, activeTheme, themesDir, coreDir, defaultsDir }
+ * @param {object} options - { consumerDir, brandRoot, companyRoot, siteData, activeTheme, themesDir, coreDir, defaultsDir }
  * @returns {Array<{ dir: string, layer: string }>} `layer` is `consumer`, `theme:<id>` or `framework`
  */
 function layerRoots(lane, options) {
@@ -127,9 +136,7 @@ function layerRoots(lane, options) {
     throw new Error(`[@omega.js/web:layers] unknown lane "${lane}": the lanes are ${Object.keys(LANES).join(', ')}`);
   }
   const dirs = frameworkDirs(options);
-  const themes = row.theme === null
-    ? []
-    : resolveThemeLayers({ activeTheme: activeThemeOf(options), consumerDir: options.consumerDir, themesDir: dirs.themesDir });
+  const themes = row.theme === null ? [] : themeLayersOf(options);
 
   return [
     ...(row.consumer === null ? [] : [{ dir: path.join(options.consumerDir, row.consumer), layer: 'consumer' }]),
@@ -155,10 +162,9 @@ function layerDirs(lane, options) {
  * @returns {{ layers: string[], themeRoots: string[], sectionRoots: string[] }}
  */
 function assetLayers(options) {
-  const { themesDir } = frameworkDirs(options);
   return {
     layers: layerDirs('assets', options),
-    themeRoots: resolveThemeLayers({ activeTheme: activeThemeOf(options), consumerDir: options.consumerDir, themesDir }),
+    themeRoots: themeLayersOf(options),
     sectionRoots: layerDirs('sections', options),
   };
 }

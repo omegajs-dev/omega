@@ -5,7 +5,7 @@
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
 
-const { keyPath, itemPath, pathSteps, spellSteps, getAtPath } =require('../../src/paths.js');
+const { keyPath, itemPath, pathSteps, spellSteps, getAtPath } = require('../../src/paths.js');
 
 describe('paths', () => {
   test('keyPath: a key at the root is the key alone, under a parent it joins with a dot', () => {

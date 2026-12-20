@@ -1,6 +1,6 @@
 import path from 'path';
+import { stamp } from '@omega.js/client/modules/stamp.js';
 import loadProvider from '../../../libraries/load-provider.js';
-import powertools from 'node-powertools';
 import safeCompare from '../../../helpers/safe-compare.js';
 import env from '../../../libraries/env.js';
 
@@ -79,9 +79,7 @@ export default async ({ ctx, omega }) => {
     return ctx.respond({ received: true, ignored: true });
   }
 
-  // Build timestamps
-  const now = powertools.timestamp(new Date(), { output: 'string' });
-  const nowUNIX = powertools.timestamp(now, { output: 'unix' });
+  const created = stamp();
 
   // Claim the event and save it in ONE transaction: a provider's retry can arrive while
   // the first delivery is still in flight, and a read followed by a separate write would
@@ -121,10 +119,7 @@ export default async ({ ctx, omega }) => {
       },
       error: null,
       metadata: {
-        created: {
-          timestamp: now,
-          timestampUNIX: nowUNIX,
-        },
+        created: created,
         completed: {
           timestamp: null,
           timestampUNIX: null,

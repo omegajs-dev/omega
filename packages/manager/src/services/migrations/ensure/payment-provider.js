@@ -9,6 +9,8 @@
  * No schema validation on purpose: the webhook pipeline owns these shapes, and
  * this migration touches ONE field.
  */
+const { getAtPath } = require('@omega.js/config');
+
 const { runMigration, FieldValue } = require('../lib/migration-runner.js');
 
 // Every collection the payment pipeline stamps the provider onto, with the
@@ -22,27 +24,6 @@ const TARGETS = [
 ];
 
 /**
- * Read a dot-notation path off a document, distinguishing "absent" from a
- * stored null.
- *
- * @param {Object} data - The document object
- * @param {string} path - Dot-notation field path
- * @returns {*} The value, or undefined when any segment is missing
- */
-function readPath(data, path) {
-  let target = data;
-
-  for (const part of path.split('.')) {
-    if (target === null || typeof target !== 'object' || !(part in target)) {
-      return undefined;
-    }
-    target = target[part];
-  }
-
-  return target;
-}
-
-/**
  * Create the rename fix for one collection's field path.
  *
  * @param {string} legacy - The retired dot-notation path (`…processor`)
@@ -51,14 +32,15 @@ function readPath(data, path) {
  */
 function createProviderRenameFix(legacy, current) {
   return (data) => {
-    const legacyValue = readPath(data, legacy);
+    // A stored null is a value and moves; only an absent field reads undefined
+    const legacyValue = getAtPath(data, legacy);
     if (legacyValue === undefined) {
       return null;
     }
 
     // Already renamed (by the current code, or by an earlier run) — the new
     // field is the newer of the two, so only the leftover goes.
-    if (readPath(data, current) !== undefined) {
+    if (getAtPath(data, current) !== undefined) {
       return { [legacy]: FieldValue.delete() };
     }
 

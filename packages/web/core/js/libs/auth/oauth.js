@@ -10,6 +10,11 @@ import { markOrphanedAccount } from '__main_assets__/js/libs/auth/orphan.js';
 import { trackLogin, trackSignup } from '__main_assets__/js/libs/auth/tracking.js';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
 
+/* @dev-only:start */
+// The import is inside the block, so production strips it with the simulated error.
+import { errorWithCode } from '@omega.js/client/modules/error-with-code.js';
+/* @dev-only:end */
+
 const logger = createLogger('auth:oauth');
 
 // The one-shot marker that says "this tab left for an OAuth redirect". Written
@@ -159,9 +164,7 @@ export async function handleRedirectResult(ctx) {
 
     /* @dev-only:start */
     if (simulateRedirect === 'error') {
-      const fakeError = new Error('Simulated: An account already exists with different credentials');
-      fakeError.code = 'auth/account-exists-with-different-credential';
-      throw fakeError;
+      throw errorWithCode('Simulated: An account already exists with different credentials', 'auth/account-exists-with-different-credential');
     }
     /* @dev-only:end */
 

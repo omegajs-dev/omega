@@ -11,6 +11,7 @@ const { describe, test, applyEnv, ownEnv, captureConsole } = require('@omega.js/
 const { loadBrand } = require('../../../src/lib/brand.js');
 const { makeBrandRoot } = require('../../lib/config-fixture.js');
 const { DOMAIN, brandConfig, fakeApi, handlerContext, removedNames } = require('../../lib/edge-fixture.js');
+const { reversedKeys } = require('../../lib/reversed-keys.js');
 
 // Tests must never see a real token from the shell environment
 applyEnv({ CLOUDFLARE_TOKEN: undefined });
@@ -290,6 +291,48 @@ describe('edge-rules', () => {
       assert.deepStrictEqual(api.mutations(), []);
     });
   }
+
+  test('a configured rule that comes back with its keys in another order is not written, on the configuration and the response-header step', async () => {
+    const tls = stepNamed('rules-configuration');
+    for (const row of [
+      { ...tls, rule: { ...tls.rule, settings: { ssl: 'strict', browser_check: true } } },
+      stepNamed('rules-response-headers'),
+    ]) {
+      const { writes } = await runStep(row, reversedKeys(await converged(row)));
+
+      assert.deepStrictEqual(writes, [], row.step);
+    }
+  });
+
+  test('rules-response-headers: a rule with no `enabled` key keeps the live rule\'s, on or off, and is created on', async () => {
+    const headers = stepNamed('rules-response-headers');
+    const { enabled, ...rule } = headers.rule;
+    const row = { ...headers, rule };
+    const [live] = await converged(headers);
+
+    for (const state of [true, false]) {
+      const matching = await runStep(row, [{ ...live, enabled: state }]);
+      assert.deepStrictEqual(matching.writes, [], `enabled: ${state}`);
+
+      const drifted = await runStep(row, [{ ...live, expression: 'false', enabled: state }]);
+      assert.strictEqual(drifted.written[0].enabled, state, 'an update for another key keeps it');
+    }
+
+    const created = await runStep(row, []);
+    assert.strictEqual(created.written[0].enabled, true);
+  });
+
+  test('rules-security: a products list in another order is written back in config\'s order', async () => {
+    const security = stepNamed('rules-security');
+    const row = { ...security, rule: { ...security.rule, skipProducts: ['waf', 'rateLimit'] } };
+    const [live] = await converged(row);
+    live.action_parameters.products = ['rateLimit', 'waf'];
+
+    const { writes, written } = await runStep(row, [live]);
+
+    assert.strictEqual(writes.length, 1);
+    assert.deepStrictEqual(written[0].action_parameters.products, ['waf', 'rateLimit']);
+  });
 
   test('a run that drops a twin names it by name and id on the one removed line, and a dry run prints the same line and writes nothing', async (t) => {
     const row = stepNamed('rules-response-headers');

@@ -4,25 +4,19 @@
  * create/update times. The REST client surfaces those as ISO strings
  * (doc.createTime/doc.updateTime), not admin-SDK Timestamp objects.
  */
+const { stamp } = require('@omega.js/account/stamp');
+const { getAtPath } = require('@omega.js/config');
+
 const { FieldValue } = require('./migration-runner.js');
 
 const EPOCH = '1970-01-01T00:00:00.000Z';
 
 /**
- * Convert a document server timestamp (ISO string from doc.createTime /
- * doc.updateTime) to our standard { timestamp, timestampUNIX } format.
+ * A document server timestamp (ISO string from doc.createTime / doc.updateTime)
+ * as the stored { timestamp, timestampUNIX } pair, null when the document has none.
  */
 function serverTimestampToObject(isoString) {
-  if (!isoString) {
-    return null;
-  }
-
-  const date = new Date(isoString);
-
-  return {
-    timestamp: date.toISOString(),
-    timestampUNIX: Math.round(date.getTime() / 1000),
-  };
+  return isoString ? stamp(isoString) : null;
 }
 
 /**
@@ -62,7 +56,7 @@ function createMetadataFix(options = {}) {
 
     // Step 1: Move legacy created fields → metadata.created, and clean up all legacy fields
     for (const field of legacyCreatedFields) {
-      const value = getNestedValue(data, field);
+      const value = getAtPath(data, field);
       if (!value) {
         continue;
       }
@@ -79,7 +73,7 @@ function createMetadataFix(options = {}) {
 
     // Step 2: Move legacy updated fields → metadata.updated, and clean up all legacy fields
     for (const field of legacyUpdatedFields) {
-      const value = getNestedValue(data, field);
+      const value = getAtPath(data, field);
       if (!value) {
         continue;
       }
@@ -125,20 +119,6 @@ function createMetadataFix(options = {}) {
 
     return hasUpdates ? updates : null;
   };
-}
-
-/**
- * Get a nested value from an object using dot-notation path
- */
-function getNestedValue(obj, path) {
-  const parts = path.split('.');
-  let value = obj;
-
-  for (const part of parts) {
-    value = value?.[part];
-  }
-
-  return value;
 }
 
 module.exports = { createMetadataFix };

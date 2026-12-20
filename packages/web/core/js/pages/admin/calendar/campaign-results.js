@@ -68,9 +68,10 @@ export function renderResultsBody(campaign) {
   html += `</table>`;
   html += '</div>';
 
-  // Why it failed, as the backend stored it
-  if (campaign.error) {
-    html += `<div class="alert alert-danger small mb-4" style="white-space:pre-wrap">${omega.utilities.escapeHTML(campaign.error)}</div>`;
+  // Why it failed, as the backend stored it: the campaign whole, or part of a push that did go out
+  const error = campaign.error || results.push?.error;
+  if (error) {
+    html += `<div class="alert alert-danger small mb-4" style="white-space:pre-wrap">${omega.utilities.escapeHTML(error)}</div>`;
   }
 
   // Content (email only)

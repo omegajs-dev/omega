@@ -1,6 +1,6 @@
 const BaseCommand = require('./base-command');
 const chalk = require('chalk').default;
-const { confirm } = require('@inquirer/prompts');
+const { confirm } = require('@omega.js/devkit/prompt');
 const { initFirebase } = require('./firebase-init');
 const { resolveTarget } = require('../utils/target');
 
@@ -38,7 +38,7 @@ class AuthCommand extends BaseCommand {
       case 'list':
         return await this.list(admin, args, argv);
       case 'delete':
-        return await this.del(admin, args, argv, isEmulator, target);
+        return await this.del(admin, args, isEmulator, target);
       case 'set-claims':
         return await this.setClaims(admin, args, argv, target);
       case 'token':
@@ -99,14 +99,14 @@ class AuthCommand extends BaseCommand {
 
   /**
    * Get a user by UID or email.
-   * Usage: npx bm auth:get user@email.com
-   *        npx bm auth:get abc123uid
+   * Usage: npx omega auth:get user@email.com
+   *        npx omega auth:get abc123uid
    */
   async get(admin, args, argv) {
     const identifier = args[1];
 
     if (!identifier) {
-      this.logError('Usage: npx bm auth:get <uid-or-email>');
+      this.logError('Usage: npx omega auth:get <uid-or-email>');
       return;
     }
 
@@ -124,7 +124,7 @@ class AuthCommand extends BaseCommand {
 
   /**
    * List users.
-   * Usage: npx bm auth:list [--limit 100] [--page-token TOKEN]
+   * Usage: npx omega auth:list [--limit 100] [--page-token TOKEN]
    */
   async list(admin, args, argv) {
     const limit = parseInt(argv.limit, 10) || 100;
@@ -157,13 +157,13 @@ class AuthCommand extends BaseCommand {
 
   /**
    * Delete a user. Emulator unless --production.
-   * Usage: npx bm auth:delete user@email.com [--production] [--force]
+   * Usage: npx omega auth:delete user@email.com [--production] [--yes]
    */
-  async del(admin, args, argv, isEmulator, target) {
+  async del(admin, args, isEmulator, target) {
     const identifier = args[1];
 
     if (!identifier) {
-      this.logError('Usage: npx bm auth:delete <uid-or-email> [--production] [--force]');
+      this.logError('Usage: npx omega auth:delete <uid-or-email> [--production] [--yes]');
       return;
     }
 
@@ -182,11 +182,12 @@ class AuthCommand extends BaseCommand {
 
     this.log(chalk.gray(`  User: ${user.uid} (${user.email || 'no email'})`));
 
-    // Require confirmation for production (skip for emulator or --force)
-    if (!isEmulator && !argv.force) {
+    if (!isEmulator) {
       const confirmed = await confirm({
         message: `Delete user "${user.uid}" (${user.email || 'no email'}) from PRODUCTION?`,
         default: false,
+        required: true,
+        env: this.env,
       });
 
       if (!confirmed) {
@@ -205,14 +206,14 @@ class AuthCommand extends BaseCommand {
 
   /**
    * Set custom claims on a user. Emulator unless --production.
-   * Usage: npx bm auth:set-claims user@email.com '{"admin": true}' [--production]
+   * Usage: npx omega auth:set-claims user@email.com '{"admin": true}' [--production]
    */
   async setClaims(admin, args, argv, target) {
     const identifier = args[1];
     const jsonString = args[2];
 
     if (!identifier || !jsonString) {
-      this.logError('Usage: npx bm auth:set-claims <uid-or-email> \'<json>\' [--production]');
+      this.logError('Usage: npx omega auth:set-claims <uid-or-email> \'<json>\' [--production]');
       return;
     }
 

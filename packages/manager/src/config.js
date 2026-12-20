@@ -11,7 +11,7 @@
 
 const { schemaDefaults, deepMerge, envSchemaEntry, ENV_SCHEMA, generatedEnvKeys, SHIP_SERVICE } = require('@omega.js/config');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
-const { isPlainObject } = require('@omega.js/config/merge');
+const { mapStrings } = require('@omega.js/config/map-strings');
 const { shipCredentials } = require('./services/publishing/lib/ship-list.js');
 const { OPERATIONS } = require('./operations.js');
 
@@ -232,7 +232,7 @@ const MANAGER_DEFAULTS = {
   // are in the brand .env. Its switch (`assets.enabled`, on by default) is a schema default.
 
   // Apple signing for brands with desktop/mobile targets. The credentials are
-  // the brand .env's APPLE_* keys plus an AuthKey_*.p8 in
+  // the brand .env's APPLE_* keys plus the AuthKey_<APPLE_API_KEY_ID>.p8 in
   // .omega/certificates/apple/. bundleIdPrefix MUST be set: the reverse-DNS of
   // the brand domain, like 'com.mycompany' (docs/manager/certificates.md).
   certificates: {
@@ -635,25 +635,9 @@ function serviceInputSpec(service, options = {}) {
  * @returns {*} - Same shape with placeholders substituted
  */
 function templateObject(obj, data) {
-  if (typeof obj === 'string') {
-    return obj.replace(/\{\s*([\w.]+)\s*\}/g, (match, key) => {
-      return key in data ? data[key] : match;
-    });
-  }
-
-  if (Array.isArray(obj)) {
-    return obj.map((item) => templateObject(item, data));
-  }
-
-  if (isPlainObject(obj)) {
-    const result = {};
-    for (const [key, value] of Object.entries(obj)) {
-      result[key] = templateObject(value, data);
-    }
-    return result;
-  }
-
-  return obj;
+  return mapStrings(obj, (text) => text.replace(/\{\s*([\w.]+)\s*\}/g, (match, key) => {
+    return key in data ? data[key] : match;
+  }));
 }
 
 module.exports = {

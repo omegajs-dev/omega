@@ -5,7 +5,7 @@
  */
 
 const { isPlainObject } = require('@omega.js/config/merge');
-const { stamp } = require('../omega/libraries/stamp.js');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 
 /**
  * Realistic identities the personas wear. Demo-safe by construction: IANA
@@ -89,15 +89,15 @@ function pick(pool, key, salt) {
 function seededProfile(key, domain) {
   const locale = pick(PROFILE_LOCALES, key, 'locale');
   const client = pick(PROFILE_CLIENTS, key, 'client');
-  const birthday = Date.UTC(
+  const birthday = new Date(Date.UTC(
     1975 + hashIndex(`${key}#year`, 25),
     hashIndex(`${key}#month`, 12),
     1 + hashIndex(`${key}#day`, 28),
-  );
+  ));
 
   return {
     personal: {
-      birthday: stamp(birthday / 1000),
+      birthday: stamp(birthday),
       gender: pick(PROFILE_GENDERS, key, 'gender'),
       location: {
         country: locale.country,

@@ -51,11 +51,12 @@ Over HTTP the connection's role is its caller's, resolved ONCE per request throu
 | `update_post` | admin | `PUT /omega/admin/post` | Update an existing blog post |
 | `get_post` | public | `GET /omega/content/post` | Fetch a post's markdown + frontmatter by URL (pairs with `update_post`) |
 | `create_backup` | admin | `POST /omega/admin/backup` | Create a Firestore backup, in production alone |
-| `run_hook` | admin | `POST /omega/admin/hook` | Execute a custom hook |
+| `run_hook` | admin | `POST /omega/admin/hook` | Run one hook or cron job by path, the brand's own over the framework's |
 | `generate_uuid` | admin | `POST /omega/general/uuid` | Generate a UUID |
 | `health_check` | public | `GET /omega/health` | Check server health |
 
 - `run_cron` and `run_hook` (`POST /omega/admin/cron`, `POST /omega/admin/hook`) load the named job or hook through the one handler loader: a file that is there but fails to load, or is still in the CommonJS form, fails the call loudly naming the file, never `Hook not found`.
+- `run_hook` runs the brand target's file at that path when it holds one (at the target's root, then under `hooks/`), else the framework's under its `events/`. An absolute path, or one that climbs out of its folder, answers a 400 saying so.
 
 ## Tool Annotations
 
@@ -122,13 +123,7 @@ export default [
     method: 'GET',
     path: '/sponsorship',
     annotations: { title: 'Get sponsorship details', readOnlyHint: true },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        id: { type: 'string', description: 'Sponsorship ID' },
-      },
-      required: ['id'],
-    },
+    // No inputSchema: the tool offers what src/schemas/sponsorship/get.js declares
   },
 
   // Handler mode — runs code directly (HTTP transport only)
@@ -166,14 +161,25 @@ export default [
 
 A route tool's `path` is the HTTP path AS SERVED, and the client prefixes nothing: `/sponsorship` for a consumer route, `/omega/admin/firestore` for a built-in. A consumer route is not on `omega_api`, so it needs its own function (`omega.routes.run('sponsorship', { req, res })`) and its own hosting rewrite ([routes.md](routes.md#functions-entry-point-srcindexjs)) before a tool can reach it.
 
+- **A route tool's inputs are its route schema's**, read when the file loads, the same on both transports ([schemas.md](schemas.md#as-an-mcp-tools-inputs)).
+- The schema's name is the path less its leading slash: `/notes` reads `notes`, `/agents/chat` reads `agents/chat`. The file is `src/schemas/<name>/<method>.js`, else `src/schemas/<name>/index.js`.
+- A path under `/omega/` or `/omega_api/` is a framework route and reads the framework's schemas, whatever your own folder holds.
+- A route served at another address than its schema's name says so with `schema`, the pipeline option's own name: `path: '/items/export', schema: 'items'`.
+- The tool offers what a signed-out caller with an empty request is asked for. Put each field's `description` in the schema file. A field read from the path (`path: true`) or forced (`value`) is never offered.
+- The stdio server never boots the backend. A schema may call `omega.utilities.randomId()` there, but one that reads `omega.config` outside a function default is refused.
+- Each of these stops the load, naming the tool:
+  - a `path` beside an `inputSchema`: `Consumer tool "<name>" types its own inputSchema: a route tool's inputs are its route schema's`;
+  - a `path` beside a `handler`: `Consumer tool "<name>" names both a path and a handler: give it one`;
+  - a route with no schema file, or one that fails to load: `Consumer tool "<name>" cannot read its route's schema: <cause>`. A route that runs with `{ validate: false }` still needs a schema file for its tool.
+
 **Rules:**
 - Consumer tools with the same name as a built-in tool override it
-- Every tool needs `name`, `description`, and either `path` (route delegation) or `handler` (direct execution)
+- Every tool needs `name`, `description`, and one of `path` (route delegation) and `handler` (direct execution), never both
 - A `path` starts with `/`; one without it refuses to load, naming the tool
 - `role` defaults to `admin` if not specified
 - Handler-based tools only work on the HTTP transport (they return an error on stdio)
 - A handler tool runs with the request's `Context` as `ctx` and the resolved caller as `user` (a `User`, signed out when the token matches no account), outside the route pipeline (no schema, no `ctx.respond`): it executes directly with `{ ctx, omega, user, params }` and its return value is the tool's answer. The admin key is an admin caller with no account behind it (`user.roles.admin` true, `user.uid` null)
-- All MCP-standard fields are passed through: `annotations`, `outputSchema`, `inputSchema`
+- `annotations` and `outputSchema` are passed through on every tool, and `inputSchema` on a handler tool, which has no route to read it from
 
 ## HTTPS Local Development
 
@@ -250,4 +256,7 @@ Add to `.claude/settings.json`:
 
 ### Consumer tools (in a consumer project)
 
-Add an entry to `src/mcp.js`. Use `path` + `method` for route delegation (works on both transports), or `handler` for direct execution (HTTP only). The `path` is the route as served (`/notes`), and the route behind it needs its own function and hosting rewrite, since `omega_api` serves only the framework's routes. All MCP fields (`annotations`, `outputSchema`, etc.) are passed through automatically.
+- Add an entry to `src/mcp.js`: `path` + `method` for route delegation (works on both transports), or `handler` for direct execution (HTTP only).
+- The `path` is the route as served (`/notes`), and the route behind it needs its own function and hosting rewrite, since `omega_api` serves only the framework's routes.
+- A route tool types no `inputSchema`: it offers its route schema's fields, so each field's `description` goes in `src/schemas/`. A handler tool types its own ([above](#consumer-mcp-tools)).
+- The other MCP fields (`annotations`, `outputSchema`) are passed through automatically.

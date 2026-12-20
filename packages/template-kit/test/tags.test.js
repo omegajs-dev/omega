@@ -213,6 +213,10 @@ describe('tags', () => {
     assert.ok(local.includes('type="video/mp4"'));
     assert.ok(local.includes('-640px.mp4" media="(max-width: 640px)"'));
 
+    const capped = await render('{% omega_video "/assets/demo.mp4", max_width="640" %}');
+    assert.ok(capped.includes('-640px.mp4"'));
+    assert.ok(!capped.includes('-1024px'));
+
     const noControls = await render('{% omega_video "/a.webm", controls="false" %}');
     assert.ok(!noControls.includes('controls'));
     assert.ok(noControls.includes('type="video/webm"'));

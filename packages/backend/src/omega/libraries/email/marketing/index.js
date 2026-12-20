@@ -13,11 +13,11 @@ const { template } = require('node-powertools');
 const { tagLinks } = require('../utm.js');
 const { validate } = require('../validation.js');
 const prepare = require('../prepare.js');
-const { errorWithCode } = require('../../../helpers/error-with-code.js');
+const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 const { providerModule } = require('../providers/index.js');
 const { EMAIL_PROVIDERS, emailProviderForRole } = require('@omega.js/config/email-providers');
 const { marketingOn } = require('@omega.js/config/env-when');
-const { isPlainObject } = require('@omega.js/config/merge');
+const { mapStrings } = require('@omega.js/config/map-strings');
 const { envReader, instanceEnv } = require('../../env.js');
 const { isCapturing } = require('../../capture-gate.js');
 const discountCodes = require('../../payment/discount-codes.js');
@@ -793,24 +793,14 @@ function buildTemplateContext(brand, settings) {
 }
 
 function resolveTemplateVars(obj, context) {
-  if (typeof obj === 'string') {
-    if (!obj.includes('{')) {
-      return obj;
+  return mapStrings(obj, (text) => {
+    if (!text.includes('{')) {
+      return text;
     }
 
-    const resolved = template(obj, context);
+    const resolved = template(text, context);
     return resolved.replace(/\bnull\b|\bundefined\b/g, '').replace(/[^\S\n]{2,}/g, ' ').trim();
-  }
-
-  if (Array.isArray(obj)) {
-    return obj.map(item => resolveTemplateVars(item, context));
-  }
-
-  if (isPlainObject(obj)) {
-    return Object.fromEntries(Object.entries(obj).map(([key, value]) => [key, resolveTemplateVars(value, context)]));
-  }
-
-  return obj;
+  });
 }
 
 module.exports = Marketing;

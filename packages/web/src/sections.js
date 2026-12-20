@@ -13,6 +13,7 @@ const JSON5 = require('json5');
 const yaml = require('js-yaml');
 const reads = require('@omega.js/devkit/reads');
 const { isPlainObject, mergeValue } = require('@omega.js/config/merge');
+const { mapStrings } = require('@omega.js/config/map-strings');
 const { registerHeroAnimationTag, HERO_DIR } = require('./hero-animations.js');
 const { slugify } = require('@omega.js/client/modules/slugify.js');
 const Logger = require('@omega.js/devkit/logger');
@@ -148,27 +149,27 @@ function extractSlots(bodyText) {
 
 /**
  * Render every Liquid-carrying string in an args tree against the caller's
- * scope — fresh containers, source never mutated.
+ * scope: fresh containers, source never mutated. The walk cannot wait on a render,
+ * so one walk lists the texts and a second, in the same order, puts the results in:
+ * one render per place, since a counter or a logo answers differently each time.
  * @param {object} liquid - the LiquidJS engine
  * @param {object} scope - plain scope object (context.getAll())
  * @param {*} value
  * @returns {Promise<*>}
  */
 async function liquifyDeep(liquid, scope, value) {
-  if (typeof value === 'string') {
-    return value.includes('{{') || value.includes('{%')
-      ? liquid.parseAndRender(value, scope)
-      : value;
+  const texts = [];
+  mapStrings(value, (text) => {
+    texts.push(text);
+    return text;
+  });
+
+  const rendered = [];
+  for (const text of texts) {
+    rendered.push(text.includes('{{') || text.includes('{%') ? await liquid.parseAndRender(text, scope) : text);
   }
-  if (Array.isArray(value)) {
-    return Promise.all(value.map((item) => liquifyDeep(liquid, scope, item)));
-  }
-  if (isPlainObject(value)) {
-    const out = {};
-    for (const [key, item] of Object.entries(value)) out[key] = await liquifyDeep(liquid, scope, item);
-    return out;
-  }
-  return value;
+
+  return mapStrings(value, () => rendered.shift());
 }
 
 /**

@@ -5,29 +5,22 @@ profiles for brands with a desktop or mobile target, via the App Store Connect A
 only thing that WRITES the signing tree; nothing copies the tree anywhere, because every reader
 reads it in place ([#891](https://github.com/omegajs-dev/omega/issues/891)).
 
-## The signing home: two tiers
+## Where each signing file is read and written
 
-ONE Apple account signs everything a company ships, so a brand that names a company
-(`company: { id }`, [#677](https://github.com/omegajs-dev/omega/issues/677)) shares that
-company's signing tree, inside the company brand's own `company/` folder; a standalone brand
-keeps it brand-local, and the material simply moves into the company tree when one is born.
+- Each file is looked up on its own through the ONE cascade ([the ruling](../shared/rulings.md)): the brand's own `.omega/certificates/apple/`, else the same path in its company's tree (`company: { id }`, [#677](https://github.com/omegajs-dev/omega/issues/677)).
+- A brand holding no signing file uses its company's whole tree, and one that wants its own Apple account holds its own files. A standalone brand has its own alone.
+- Nothing checks that the files found belong together. A brand holding one half of a pair and its company the other does not sign: openssl refuses the export and the walk reports it.
+- ONE function answers for every surface, `signingTree` (`@omega.js/devkit/signing-tree`, also reached as `@omega.js/devkit/certs`): the walk here, and every desktop reader through the one derivation at the env load (`@omega.js/devkit/signing-env`).
+- **READ**: `find(rel)` is the brand's file, else the company's. A certificate the company answers prints `reused from company`.
+- **WRITE**: `path(rel)` is the place the file is already held, so a renewal replaces the file its read came from. A file no level holds goes to the company tree when the brand has a company on this machine, else to the brand's.
+- **The one exception is a `.p12`**: it is exported beside the `.cer` it is made from, so a brand's certificate never overwrites the company's `.p12`, and it is fresh or stale by the file in that folder.
 
-The resolution is TWO-tier ([#892](https://github.com/omegajs-dev/omega/issues/892)), and it
-is ONE function every surface calls (`@omega.js/devkit/signing-tree`, also reached as
-`@omega.js/devkit/certs`): the walk here, and every desktop reader through the one derivation at
-the env load (`@omega.js/devkit/signing-env`):
-
-- **READ** the company tree first, the brand's own second. A type answered by the company tree
-  prints `reused from company`.
-- **WRITE** into the company tree when the brand has one, the brand tree otherwise. A new CSR,
-  a downloaded `.cer` and an exported `.p12` all land where the company can reuse them.
-
-Layout under the gitignored `{company tree||brandRoot}/.omega/certificates/apple/`:
+Layout of a tree, under the gitignored `.omega/certificates/apple/` of the brand root or the company tree:
 
 ```
-AuthKey_*.p8                                            App Store Connect API key
+AuthKey_{APPLE_API_KEY_ID}.p8                           App Store Connect API key
 certificates/{TYPE}.cer + .p12                          downloaded or created, then exported
-csr/{TYPE}/{private.key,request.csr}                    PRESERVED — the issued cert pairs with this key
+csr/{TYPE}/{private.key,request.csr}                    PRESERVED: the issued cert needs this key
 profiles/{BRAND_ID}/{TYPE}/{PLATFORM}.mobileprovision   per-brand — a profile binds ONE bundle ID
 ```
 
@@ -37,12 +30,12 @@ profiles/{BRAND_ID}/{TYPE}/{PLATFORM}.mobileprovision   per-brand — a profile 
   downstream operations act on.
 - **`certificates`**: per cert type, REUSE before anything else (#892). Apple only issues so
   many certificates, so a valid one on the account is never minted over: it is downloaded when
-  neither tier holds the `.cer` (delete it to force a re-download) and paired with a local
-  private key by MODULUS (the company tier's key, then the brand's), then exported to `.p12`.
+  neither level holds the `.cer` (delete it to force a re-download) and exported to `.p12` with
+  the `csr/{TYPE}/private.key` the tree finds.
   No valid cert and automatable → created via a reused CSR, downloaded, exported; no valid cert
   and manual (`DEVELOPER_ID_*`) → the local `.cer` is validated, and a missing one prints the
-  portal URL and warns. Exported `.p12` files are then imported into the macOS login keychain
-  from every tier (best-effort, never in dry-run).
+  portal URL and warns. Each type's ONE `.p12`, the one a build signs with, is then imported into
+  the macOS login keychain (best-effort, never in dry-run).
 
   Then the VALIDITY line, per type, from the ONE expiry reader
   (`certificateExpiry`, [@omega.js/devkit](../devkit/index.md)):
@@ -57,12 +50,12 @@ profiles/{BRAND_ID}/{TYPE}/{PLATFORM}.mobileprovision   per-brand — a profile 
   warnings, because the type cannot produce signing material at all and the mac build that
   reads it would ship unsigned:
 
-  - **no paired key**: a valid certificate that no key in either tier pairs with. The message
-    names the type, the expected `csr/{TYPE}/private.key` path in the company tree, and the two
-    fixes: copy the key from the machine whose CSR created it, or (a truly lost key) revoke the
-    certificate in the portal and re-run so a new one is issued from a CSR this machine holds.
-    No create call happens on that path.
-  - **export failure**: openssl refused the pair.
+  - **no private key**: a valid certificate with no key at either level. The message names the
+    type, every `csr/{TYPE}/private.key` path it looked at, and the two fixes: copy the key
+    from the machine whose CSR created it, or (a truly lost key) revoke the certificate in the
+    portal and re-run so a new one is issued from a CSR this machine holds.
+  - **export failure**: openssl refused, for a key of another request say. Neither path makes a
+    create call, and a refused export leaves no `.p12`.
 - **`bundle-ids`** — the brand's bundle ID exists with the required capabilities. It is
   `composeBundleId(certificates.providers.apple.bundleIdPrefix, brand.id)` — a reverse-DNS
   prefix plus the brand id with hyphens as dots. Platforms derive from the enabled targets
@@ -88,21 +81,22 @@ profiles/{BRAND_ID}/{TYPE}/{PLATFORM}.mobileprovision   per-brand — a profile 
 `APPLE_API_ISSUER`, `APPLE_API_KEY_ID`, `APPLE_TEAM_ID` in the brand `.env` are required.
 `CSC_KEY_PASSWORD` is auto-generated on the first real run and persisted to the SIGNING ROOT's
 `.env` (the company tree for a brand of a company: shared `.p12` files need the one shared
-password). `APPLE_KEYCHAIN_PASSWORD` is optional and suppresses macOS keychain prompts.
+password), only when no level holds one. `APPLE_KEYCHAIN_PASSWORD` is optional and suppresses macOS keychain prompts.
 
 ## Gotchas
 
 - **Never rotate `CSC_KEY_PASSWORD`.** A `.p12` must carry a real password (modern macOS
   rejects an empty one with "MAC verification failed"), and rotating orphans every existing
   `.p12`.
-- **The `.p8` downloads ONCE** — Apple never re-serves it. An interactive run opens the keys
-  page Enter-gated and watches `~/Downloads` for a fresh `AuthKey_*.p8`, filing it into the
-  signing tree; the key is auto-detected by prefix, so no path config exists.
+- **The `.p8` downloads ONCE**: Apple never re-serves it. An interactive run opens the keys
+  page Enter-gated and watches `~/Downloads` for `AuthKey_<APPLE_API_KEY_ID>.p8`, filing it into
+  the signing tree. That one name is the one the desktop build reads too, so another key's file
+  beside it is never used.
 - **`DEVELOPER_ID_*` certs have no API path.** Apple requires an Account Holder login to issue
   them, so the interactive walkthrough stages the CSR itself, opens the portal create page, and
-  watches Downloads for the issued `.cer`; a headless run keeps printed guidance and converges
-  on rerun.
-- **The per-brand profile segment matters.** The signing tree is shared in the company tree,
+  watches Downloads for the issued `.cer`, taking one by its type and expiry alone; a headless
+  run keeps printed guidance and converges on rerun.
+- **The per-brand profile segment matters.** A new profile lands in the company's shared tree,
   but a profile binds one bundle ID: without `profiles/{BRAND_ID}/`, the company's brands
   would overwrite each other's profiles.
 - **`--force-recreate` was not ported.** Delete the local `.cer` to force a re-download;

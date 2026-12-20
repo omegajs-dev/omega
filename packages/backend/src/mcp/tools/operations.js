@@ -28,7 +28,7 @@ module.exports = [
   },
   {
     name: 'run_hook',
-    description: 'Execute a hook or @omega.js/backend cron job by path. Searches: @omega.js/backend internal crons (e.g. "cron/daily/blog-auto-publisher", "cron/daily/reset-usage"), consumer hooks/ directory, and consumer project root. Supports both function exports and class-based hooks.',
+    description: 'Execute a hook or @omega.js/backend cron job by path. The brand\'s own hook at that path wins (its project root, then its hooks/ directory), else the framework\'s job runs (e.g. "cron/daily/blog-auto-publisher", "cron/daily/reset-usage"). Supports both function exports and class-based hooks.',
     role: 'admin',
     method: 'POST',
     path: '/omega/admin/hook',

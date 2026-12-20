@@ -1,4 +1,4 @@
-const powertools = require('node-powertools');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 const TestLib = require('../../../../libraries/payment/providers/test.js');
 
 /**
@@ -164,9 +164,6 @@ module.exports = {
  * @param {object} options.event - The rest of the parsed event block (category, resourceType, resourceId)
  */
 async function writeWebhook({ admin, eventId, uid, eventType, dataObject, event }) {
-  const nowTs = powertools.timestamp(new Date(), { output: 'string' });
-  const nowUNIX = powertools.timestamp(nowTs, { output: 'unix' });
-
   await admin.firestore().doc(`payments-webhooks/${eventId}`).set({
     id: eventId,
     provider: 'test',
@@ -186,10 +183,7 @@ async function writeWebhook({ admin, eventId, uid, eventType, dataObject, event 
     // staleness clock reads `metadata.created.timestampUNIX`, and a doc without it
     // always looks freshly arrived
     metadata: {
-      created: {
-        timestamp: nowTs,
-        timestampUNIX: nowUNIX,
-      },
+      created: stamp(),
       completed: {
         timestamp: null,
         timestampUNIX: null,

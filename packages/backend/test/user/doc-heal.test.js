@@ -215,6 +215,15 @@ describe('a missing user doc heals at sign-in (idempotent, order-proof)', () => 
     }
   });
 
+  test('a-built-doc-is-created-at-its-account-s-whole-second-rounded-down', async () => {
+    const { omega } = await emulator();
+    const user = { uid: 'uid-late-second', email: 'late@example.com', metadata: { creationTime: '2024-01-15T10:20:30.900Z' } };
+
+    const { metadata } = buildUserDoc({ ctx: new Context(omega), user, tag: 'auth:on-create' });
+
+    assert.deepStrictEqual(metadata.created, { timestamp: '2024-01-15T10:20:30.000Z', timestampUNIX: 1705314030 });
+  });
+
   test('the-doc-a-signin-leaves-behind-is-healed-not-trusted', async () => {
     const { firestore, omega } = await emulator();
     const uid = '_test-heal-signin-residue';
@@ -247,6 +256,27 @@ describe('a missing user doc heals at sign-in (idempotent, order-proof)', () => 
       assert.strictEqual(healed.auth.uid, uid, 'the residue is healed into a real account doc');
       assert.strictEqual(healed.activity.geolocation.ip, SIGNIN_CONTEXT.ipAddress, 'the heal keeps what the sign-in already wrote');
       assert.ok(healed.api?.privateKey, 'the account gets the api keys it never had');
+    } finally {
+      await cleanup(omega, uid);
+    }
+  });
+
+  test('a-stored-firestore-timestamp-survives-the-heal-as-one', async () => {
+    const { omega } = await emulator();
+    const uid = '_test-heal-timestamp';
+    const admin = omega.firebase.admin;
+    const stored = admin.firestore.Timestamp.fromMillis(1700000000000);
+
+    try {
+      await agedAuthUser(omega, uid);
+      await admin.firestore().doc(`users/${uid}`).set({ metadata: { created: stored } });
+
+      await healUserDoc({ ctx: new Context(omega), admin, uid });
+
+      const { metadata } = (await admin.firestore().doc(`users/${uid}`).get()).data();
+
+      assert.deepStrictEqual(metadata.created, stored, 'the Timestamp itself, not one joined with the new doc\'s pair');
+      assert.strictEqual(metadata.tag, HEAL_TAG, 'on a doc the heal did write');
     } finally {
       await cleanup(omega, uid);
     }

@@ -176,6 +176,7 @@ const MANAGER_RULES = [
   {
     path:        'seo.github.content.features',
     type:        'array',
+    itemType:    'string',
     required:    false,
     description: "The README's Features list, one string per bullet.",
   },
@@ -188,6 +189,7 @@ const MANAGER_RULES = [
   {
     path:        'seo.github.content.topics',
     type:        'array',
+    itemType:    'string',
     required:    false,
     description: "The repo's topics, also the generated package.json keywords.",
   },

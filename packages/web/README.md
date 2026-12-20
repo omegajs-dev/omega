@@ -511,10 +511,12 @@ self-skipping `omega:` importer resolves to the next layer's entry, core
 and your own rules land last to win the cascade. This is the migrated form
 of UJM's `@use 'ultimate-jekyll-manager' with (…)` customization.
 
-**Tier 2 — ship a full theme.** Put `themes/<id>/` in the brand website app
-(own `_theme.scss`, `_layouts/`, `css/`, `js/`) and set `theme.id: "<id>"` —
-consumer-local themes beat packaged ones ([resolveThemeLayers](src/layers.js)),
-`omega dev` watches them, and anything the theme doesn't cover falls through
+**Tier 2: ship a full theme.** Put `themes/<id>/` in the website target's `src/`
+(own `_theme.scss`, `_layouts/`, `css/`, `js/`) and set `theme.id: "<id>"`. A theme
+every website of a brand or a company shares sits at `themes/<id>/` in the brand root
+or the company tree instead: the target's folder beats the brand's, the brand's the
+company's, and any of them the packaged one ([resolveThemeLayers](src/layers.js)).
+`omega dev` watches the winner, and anything the theme doesn't cover falls through
 to `themes/base` (base's `_theme.scss` forwards classy's theme as the
 default skin css).
 A theme's script is its `_theme.js`, whose default export is

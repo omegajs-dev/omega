@@ -217,6 +217,20 @@ describe('request', () => {
     assert.strictEqual(error.data.message, 'Unauthorized caller');
   });
 
+  test('Request Module > a refused call rejects with its status, its body and its properties', async (t) => {
+    const { url } = await api(t, [
+      { status: 403, headers: { 'omega-properties': JSON.stringify({ code: 403 }) }, json: { message: 'Not yours', field: 'id' } },
+    ]);
+    const request = createRequest({ getApiUrl: () => url, getIdToken: () => 'tok' });
+
+    await assert.rejects(request('/omega/user/thing'), {
+      message: 'Not yours',
+      code: 403,
+      data: { message: 'Not yours', field: 'id' },
+      properties: { code: 403 },
+    });
+  });
+
   test('Request Module > should probe the session on a 401 and still reject the request', async (t) => {
     const { url } = await api(t, [
       { status: 401, json: { message: 'Unauthorized caller' } },

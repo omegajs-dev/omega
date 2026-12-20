@@ -67,6 +67,13 @@ describe('Setup-tests relative requires resolve', () => {
     assert.strictEqual(await runFunctionsPackage(target, staged), true, 'a staged manifest carrying the rewritten file: spec passes');
   });
 
+  test('functions-package-passes-staged-deps-in-another-order', async () => {
+    const target = { 'firebase-admin': '^13.0.0', stripe: '^19.0.0' };
+    const staged = { stripe: '^19.0.0', 'firebase-admin': '^13.0.0' };
+
+    assert.strictEqual(await runFunctionsPackage(target, staged), true, 'the same deps pass whatever their order');
+  });
+
   test('functions-package-fails-when-the-staged-deps-differ', async () => {
     const target = { 'firebase-admin': '^13.0.0' };
     const staged = { 'firebase-admin': '^12.0.0' };

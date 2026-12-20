@@ -1,6 +1,6 @@
 /**
  * Required Firestore compound indexes for @omega.js/backend routes
- * These are automatically added to firestore.indexes.json during `npx bm setup`
+ * The target checks add these to firestore.indexes.json, on `npx omega test` and `npx omega dev`
  */
 const { COLLECTION: CART_COLLECTION } = require('@omega.js/client/modules/abandoned-cart.js');
 

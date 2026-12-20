@@ -45,6 +45,13 @@ describe('reads', () => {
     assert.deepStrictEqual(dirsOf(reads.recordedTargets()), [path.join(root, 'src', '_includes')], 'a brand may author the dir mid-session — the reset must already be armed');
   });
 
+  test('a plain file where a directory is asked for is no directory', (t) => {
+    const root = fixture(t, { 'src/_layouts': 'a file' });
+
+    assert.strictEqual(reads.dirExists(path.join(root, 'src', '_layouts')), false);
+    assert.strictEqual(reads.dirExists(path.join(root, 'src')), true);
+  });
+
   test('a file probe records the directory that would hold it', (t) => {
     const root = fixture(t, { 'src/_sections/toy/section.html': 'toy' });
     reads.openScope({ consumerDir: path.join(root, 'src') });

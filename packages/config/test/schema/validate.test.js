@@ -192,6 +192,20 @@ describe('validate', () => {
     assert.ok(errors.some((e) => e.includes('config.translation.providers has wrong type')));
   });
 
+  test('a list of text refuses an item that is not text, naming its position', () => {
+    const include = (value) => validateConfig({ ...VALID, translation: { include: value } }).errors;
+
+    assert.deepStrictEqual(include([1]), ['config.translation.include[0] has wrong type: got number, expected string']);
+    assert.deepStrictEqual(include(['**', null]), ['config.translation.include[1] has wrong type: got null, expected string']);
+    for (const value of [['**', '!blog/**'], true, false]) assert.deepStrictEqual(include(value), []);
+
+    // A key that takes one word or a list: only the list has items to judge
+    const arch = (value) => validateConfig({ ...VALID, platforms: { mac: { arch: value } } }, { target: 'desktop' }).errors;
+
+    assert.deepStrictEqual(arch('universal'), []);
+    assert.deepStrictEqual(arch([1]), ['config.platforms.mac.arch[0] has wrong type: got number, expected string']);
+  });
+
   test('monitoring + marketing in the new shape validate clean, and their role-level keys stay put', () => {
     assert.deepStrictEqual(validateConfig({
         ...VALID,

@@ -1,6 +1,6 @@
 import _ from 'lodash';
 import powertools from 'node-powertools';
-import { errorWithCode } from '../../../../helpers/error-with-code.js';
+import { errorWithCode } from '@omega.js/client/modules/error-with-code.js';
 
 /**
  * POST /admin/firestore/query - Query Firestore collections

@@ -14,6 +14,7 @@ const moment = require('moment');
 const MarkdownIt = require('markdown-it');
 const powertools = require('node-powertools');
 const uuid = require('uuid');
+const { mergeValue } = require('@omega.js/config/merge');
 
 // A send time past this is a millisecond count: as seconds it would be after 2100
 const LAST_SECOND_BEFORE_2100 = 4102444800;
@@ -33,7 +34,7 @@ const {
   sanitizeImagesForEmail,
   encode,
 } = require('./constants.js');
-const { errorWithCode } = require('../../helpers/error-with-code.js');
+const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 const { tagLinks } = require('./utm.js');
 const { envReader } = require('../env.js');
 const { renderEmail } = require('./generators/lib/mjml-template.js');
@@ -296,20 +297,11 @@ function buildTemplateData({
     company: company || {},
   };
 
-  // Deep-merge caller data on top of defaults.
-  // Callers can override any field and add custom data (order, body, user, etc.).
-  if (callerData) {
-    _.merge(defaults, callerData);
-  }
+  // The caller's data over the defaults: any field, and custom data (order, body, user, etc.)
+  const data = mergeValue(defaults, callerData || {});
 
-  // Inject rendered HTML into content.message. When contentHtml is provided, it
-  // replaces whatever the caller had in content.message (the raw markdown was
-  // already consumed by renderContent() to produce this HTML).
-  if (contentHtml) {
-    _.set(defaults, 'content.message', contentHtml);
-  }
-
-  return defaults;
+  // The rendered HTML over both: it replaces the raw markdown it was rendered from
+  return contentHtml ? mergeValue(data, { content: { message: contentHtml } }) : data;
 }
 
 /**

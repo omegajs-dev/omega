@@ -17,6 +17,7 @@ const JSON5 = require('json5');
 // resolveBrandRoot lives in @omega.js/config: the hierarchy walk has ONE
 // home there, alongside findBrandRoot and the env cascade.
 const { loadConfig, resolveConfigPath, getEnabledTargets, resolveBrandRoot, backendProjectType } = require('@omega.js/config');
+const { isPlainObject } = require('@omega.js/config/merge');
 const { DEFAULTS, templateObject } = require('../config.js');
 const { customTargetNames } = require('./custom-target.js');
 
@@ -62,7 +63,7 @@ function discoverTargets(brandRoot) {
     const brandConfigPath = resolveConfigPath(brandRoot);
     if (brandConfigPath) {
       const raw = JSON5.parse(fs.readFileSync(brandConfigPath, 'utf8'));
-      declared = raw.targets && typeof raw.targets === 'object' ? raw.targets : {};
+      declared = isPlainObject(raw.targets) ? raw.targets : {};
       customNames = new Set(customTargetNames(raw));
       // By TYPE, never by key: the backend may be named anything
       backendMode = backendProjectType(Object.values(declared).find((target) => target && target.type === 'backend'));

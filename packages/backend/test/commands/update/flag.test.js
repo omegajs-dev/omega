@@ -6,9 +6,9 @@
  * a sibling answers must answer here too. The dispatcher matches raw argv
  * tokens verbatim, so the alias list carries the literal dashes.
  *
- * Run (from packages/backend): npm test -- test/commands/update-flag.test.js
+ * Run (from packages/backend): npm test -- test/commands/update/flag.test.js
  */
-const { COMMANDS, matchCommand } = require('../../dist/cli/command-table.js');
+const { COMMANDS, matchCommand } = require('../../../dist/cli/command-table.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 

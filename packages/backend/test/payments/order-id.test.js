@@ -11,7 +11,7 @@
 const OrderId = require('../../dist/omega/libraries/payment/order-id.js');
 const { ownFirestore } = require('../lib/_own-firestore.js');
 const { ownOmega, ownContext } = require('../lib/_own-omega.js');
-const { aroundReads } =require('../lib/_firestore-faults.js');
+const { aroundReads } = require('../lib/_firestore-faults.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 

@@ -7,17 +7,14 @@
  * is the shared devkit implementation.
  */
 const Logger = require('@omega.js/devkit/logger');
-const { runUpdate } = require('@omega.js/devkit/update');
+const { runUpdate, updateFlags } = require('@omega.js/devkit/update');
 
 const logger = new Logger('update');
 
 module.exports = async function (options) {
   await runUpdate({
     dir: process.cwd(),
-    dryRun: options.dryRun,
-    major: options.major,
-    minAge: options.minAge,
-    forceFresh: options.forceFresh,
+    ...updateFlags(options),
     logger,
     env: options.env,
   });

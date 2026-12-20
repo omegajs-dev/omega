@@ -20,18 +20,18 @@ const { resolvedBrandHost } = require('./brand-host.js');
 const { keyPath, itemPath, pathSteps, spellSteps, getAtPath } = require('./paths.js');
 const { loadConfig, composeTargetConfig, hasOmegaConfig, resolveConfigPath, overlayPath, seoSidecarPath, getEnabledTargets, findBrandRoot, findBrandConfigPath, resolveBrandRoot, FILE_NAME, CONFIG_LOCATIONS } = require('./load.js');
 const { ENV_ENVIRONMENTS, ENVIRONMENT_VAR, getEnvironment, isDevelopment, isProduction, isTesting, setEnvironment, buildLaneEnvironment } = require('./environment.js');
-const { loadEnv, reloadEnv, envEnvironment, resolveEnvChain, envLayerFiles, envLevelFiles, envFileValues, applyDeliverAs, composeTargetEnv, assertEnvReadsBack, envLine, serializeEnv } = require('./env.js');
+const { loadEnv, loadEnvFile, reloadEnv, envEnvironment, resolveEnvChain, envLayerFiles, envLevelFiles, envFileValues, applyDeliverAs, composeTargetEnv, assertEnvReadsBack, envLine, serializeEnv } = require('./env.js');
 const { ENV_SCHEMA, ENV_GROUPS, DELIVERY_MODES, envFileGroups, envSchemaEntry, envKeysForTarget, generatedEnvKeys, envKeysByGroup } = require('./env-schema.js');
 const { WORKFLOW_OWNED_KEYS, deliveredKeys, workflowSecretKeys, envFileKeys, artifactEnvValues, bakeKeys, publishSecretKeys, renderSecretsBlock, renderEnvFileKeys } = require('./env-delivery.js');
 const { ENV_VERBS, SHIP_SERVICE, missingEnvKeys, baseMissingKeys, missingConfigKeys, serviceAskedKeys } = require('./env-needs.js');
-const { resolveCompany, companySection, companyDir, recordBrand, readRegistry, registryFile, COMPANY_DIR, COMPANY_RESOLVED_FILE, COMPANY_SELF } = require('./company.js');
-const { MINT_ROOT, LOGO_SOURCES_DIR, BRANDMARK_SOURCE, FAVICON_DEST, BRANDMARK_SVG_DEST, BRANDMARK_PNG_DEST, SOCIAL_PNG_DEST, hasLogoSources } = require('./mint-bridge.js');
+const { resolveCompany, resolveCompanyRoot, companySection, companyDir, recordBrand, readRegistry, registryFile, COMPANY_DIR, COMPANY_RESOLVED_DIR, COMPANY_RESOLVED_FILE, COMPANY_SELF } = require('./company.js');
+const { MINT_ROOT, LOGO_SOURCES_DIR, BRANDMARK_SOURCE, FAVICON_DEST, BRANDMARK_SVG_DEST, BRANDMARK_PNG_DEST, SOCIAL_PNG_DEST } = require('./mint-bridge.js');
 const { applyConfigEdits, writeConfigValues, writeConfigFileValues, applyConfigRemovals, removeConfigValues, removeConfigFileValues } = require('./edit.js');
 const { schemaDefaults, missingDefaults, defaultComments, planMerge, setAtPath } = require('./defaults.js');
 const { applyCanonicalOrder, CANONICAL_TOP_LEVEL_ORDER } = require('./order.js');
 const { resolveSeedMode } = require('./seed.js');
 const { resolveHook, loadHook } = require('./hooks.js');
-const { LEVELS, levelFile } = require('./levels.js');
+const { LEVELS, levelFile, levelDir } = require('./levels.js');
 const { toSiteGlobal } = require('./site-global.js');
 const { PLATFORMS, FORMATS, enabledFormats, formatKeys, windowsCloudProviderKeys, snapName, snapNameError, formatKeysSet, desktopProductName, sanitizeProductName, desktopArtifactName, desktopArtifactNames } = require('./platforms.js');
 const { WINDOWS_SIGNING_STRATEGIES, DEFAULT_WINDOWS_SIGNING_STRATEGY, WINDOWS_CLOUD_PROVIDERS, windowsSigningStrategy } = require('./windows-signing.js');
@@ -67,6 +67,8 @@ module.exports = {
   // .env cascade (shell > target .env > brand .env > company .env), each level
   // overlaid by its own `.env.<environment>` file: the process half of the one fold
   loadEnv,
+  // One .env that belongs to no brand (the signing box's own), by the same fold
+  loadEnvFile,
   // The reload half: drops what a file level owns, then loads again, so an
   // EDITED value lands and the shell still wins
   reloadEnv,
@@ -144,15 +146,18 @@ module.exports = {
   missingConfigKeys,
   serviceAskedKeys,
 
-  // The ONE cascade: the levels weakest first, and the lookup that answers
-  // which level's file wins (owner hooks, worker scripts, PSD templates,
-  // brand fonts)
+  // The ONE cascade: the levels weakest first, and the lookups that answer which
+  // level's file or folder wins (the readers: docs/manager/company.md)
   LEVELS,
   levelFile,
+  levelDir,
 
   // The ONE company resolver: `company: { id }` in, the company's public
   // facts plus its tree on this machine out; `file()` reads the company level alone
   resolveCompany,
+  // A brand root in, its company's tree out (or null): the `companyRoot` a
+  // caller resolves once and hands to each level lookup
+  resolveCompanyRoot,
   // The resolved `company` section picked from a resolveCompany() answer: the
   // one shape the loader and the deploy snapshot's generated layer both write
   companySection,
@@ -166,8 +171,10 @@ module.exports = {
   COMPANY_DIR,
   COMPANY_SELF,
   // The generated layer a deploy hands a runner, which has no registry and no
-  // company tree to resolve from
+  // company tree to resolve from: the resolved file, and the folder of shared
+  // files standing in for the tree
   COMPANY_RESOLVED_FILE,
+  COMPANY_RESOLVED_DIR,
 
   // The brand's logo names: the committed sources, the manager's mint root,
   // and the site paths a web build ships the brand image at
@@ -178,7 +185,6 @@ module.exports = {
   BRANDMARK_SVG_DEST,
   BRANDMARK_PNG_DEST,
   SOCIAL_PNG_DEST,
-  hasLogoSources,
 
   // Writeback (comment-preserving edits + canonical top-level key order)
   applyConfigEdits,

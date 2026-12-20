@@ -6,6 +6,7 @@
  * written back into omega.json5. Prices match by interval + amount; a stale one is
  * archived, since Stripe can't delete a price.
  */
+const { isDeepStrictEqual } = require('node:util');
 const chalk = require('chalk').default;
 const { paidProducts, productDisplayName, productImage } = require('../lib/payment-utils.js');
 const { writeBrandConfig } = require('../../../lib/config-write.js');
@@ -41,7 +42,7 @@ function getProductUpdates(stripeProduct, desired) {
     updates.url = desired.url;
   }
 
-  if (desired.images && JSON.stringify(stripeProduct.images || []) !== JSON.stringify(desired.images)) {
+  if (desired.images && !isDeepStrictEqual(stripeProduct.images || [], desired.images)) {
     updates.images = desired.images;
   }
 

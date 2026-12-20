@@ -8,7 +8,7 @@ const crypto = require('node:crypto');
 const { mapLimited } = require('@omega.js/devkit/map-limited');
 const { assertEmulator } = require('./emulator-admin.js');
 const { GOOGLE_ACCOUNTS, getAccountDefinitions } = require('./account-table.js');
-const { errorWithCode } = require('../omega/helpers/error-with-code.js');
+const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 
 // Deterministic password for EVERY seeded persona: boot the emulators, open an
 // emulator-connected dev site, and sign in as any persona with email + this

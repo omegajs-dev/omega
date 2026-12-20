@@ -9,7 +9,7 @@
  */
 const { isPlainObject } = require('@omega.js/config/merge');
 const { isCapturing } = require('../../../../libraries/capture-gate.js');
-const { stamp } = require('../../../../libraries/stamp.js');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 
 const REVOKE_EVENT_TYPES = new Set([
   'unsubscribe',

@@ -11,6 +11,7 @@ import initializeTooltips from '__main_assets__/js/libs/initialize-tooltips.js';
 import { event } from '__main_assets__/js/libs/analytics.js';
 import { SUBSCRIPTION_CADENCES, INTERVAL_PER_CADENCE, soldCadences } from '@omega.js/client/modules/payment-cadences.js';
 import { resolveFeatures, nextReset } from '@omega.js/client/modules/features.js';
+import { stamp } from '@omega.js/client/modules/stamp.js';
 
 const logger = createLogger('account:billing');
 
@@ -1284,20 +1285,13 @@ function setupCancellationForm() {
         currentSub.product = { id: 'basic', name: 'Basic' };
         currentSub.cancellation = {
           pending: false,
-          date: {
-            timestamp: new Date().toISOString(),
-            timestampUNIX: Math.floor(Date.now() / 1000),
-          },
+          date: stamp(),
         };
       } else {
         // Non-trial cancellations are pending until end of billing period
-        const expiresUnix = currentSub.expires?.timestampUNIX || 0;
         currentSub.cancellation = {
           pending: true,
-          date: {
-            timestamp: new Date(expiresUnix * 1000).toISOString(),
-            timestampUNIX: expiresUnix,
-          },
+          date: stamp(currentSub.expires?.timestampUNIX || 0),
         };
       }
 

@@ -1,11 +1,14 @@
 /**
  * Test: POST /admin/email
  * Route-level tests: auth, permissions, HTTP status codes, basic send/queue (sent
- * for real, TEST_EXTENDED_MODE), and the schema's refusals (normal mode)
+ * for real, TEST_EXTENDED_MODE), and the schema's refusals and defaults (normal mode)
  *
  * Library-level tests (validation, dedup, recipients, features) are in test/email/
  */
 
+const { validate } = require('../../../dist/omega/helpers/schema.js');
+const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
+const schema = loadHandler(require.resolve('../../../dist/omega/schemas/admin/email/post.js'));
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
 describe('Admin send email (route)', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTENDED_MODE env var not set (skipping email tests)' : false }, () => {
@@ -88,7 +91,7 @@ describe('Admin send email (route)', { skip: !process.env.TEST_EXTENDED_MODE ? '
   });
 });
 
-// Refused by the schema before anything is sent, so these run in normal mode
+// The schema answers before anything is sent, so these run in normal mode
 describe('Admin send email (schema)', () => {
   test('missing-to-is-refused-naming-the-field', async () => {
     const http = (await emulator()).http.as('admin');
@@ -99,5 +102,19 @@ describe('Admin send email (schema)', () => {
 
     assertError(response, 400, 'a send with no recipient is refused');
     assert.match(String(response.error || ''), /Required key \{to\} is missing in settings/);
+  });
+
+  test('a-send-that-names-no-copy-copies-the-brand', () => {
+    const { data, error } = validate(schema(), { to: 'someone@acme.example', subject: 'Hi' });
+
+    assert.strictEqual(error, undefined);
+    assert.strictEqual(data.copy, true);
+  });
+
+  test('copy-false-copies-nobody', () => {
+    const { data, error } = validate(schema(), { to: 'someone@acme.example', subject: 'Hi', copy: false });
+
+    assert.strictEqual(error, undefined);
+    assert.strictEqual(data.copy, false);
   });
 });

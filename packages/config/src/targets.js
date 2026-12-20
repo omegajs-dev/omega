@@ -13,6 +13,7 @@ const path = require('node:path');
 
 const { TARGETS, CUSTOM_TARGET_TYPE } = require('./schema.js');
 const { isDefaultPagesHost, apiAddress } = require('./api-address.js');
+const { isPlainObject } = require('./merge.js');
 
 // A target name is a folder name, so it must be a dir-safe slug
 const TARGET_NAME_PATTERN = /^[a-z][a-z0-9-]*$/;
@@ -29,7 +30,7 @@ const TARGET_TYPES = [...TARGETS, CUSTOM_TARGET_TYPE];
  */
 function targetEntries(config) {
   const targets = config && config.targets;
-  if (!targets || typeof targets !== 'object') return [];
+  if (!isPlainObject(targets)) return [];
 
   return Object.keys(targets).map((name) => {
     const entry = targets[name] || {};
@@ -64,7 +65,7 @@ function targetsOfType(config, type) {
  */
 function hasTargetOfType(config, type) {
   const targets = config && config.targets;
-  if (!targets || typeof targets !== 'object') return false;
+  if (!isPlainObject(targets)) return false;
 
   return Object.values(targets).some((entry) => entry && entry.type === type);
 }

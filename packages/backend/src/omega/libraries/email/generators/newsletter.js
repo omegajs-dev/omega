@@ -9,6 +9,7 @@
  * The pipeline: docs/backend/marketing-campaigns.md.
  */
 const powertools = require('node-powertools');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 
 const { filterSources } = require('./lib/filter.js');
 const { generateStructure } = require('./lib/structure.js');
@@ -427,7 +428,7 @@ async function buildLinkedArticle({ omega, ctx, brand, config, structure, source
     const result = await publishArticle(ctx, {
       brand: publicConfig,
       article,
-      id: Math.round(Date.now() / 1000),
+      id: stamp().timestampUNIX,
       author: config?.article?.author,
       postPath: 'newsletter',
       source: sourceUrls.join(', '),

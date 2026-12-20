@@ -12,8 +12,9 @@ const { describe, test, mkTmp, escapeRegex } = require('@omega.js/web/test');
 const { Liquid } = require('liquidjs');
 
 const { registerSectionTags, collectSectionAssets, buildSectionLibrary, parseInlineArgs } = require('../../dist/sections.js');
+const { registerLiquid } = require('../../dist/vendor/template-kit/index.js');
 const { buildWith: sharedBuildWith, miniData } = require('../lib/build.js');
-const { THEMES_DIR, BASE_THEME } = require('../lib/web-target.js');
+const { CORE_DIR, THEMES_DIR, BASE_THEME } = require('../lib/web-target.js');
 
 const buildWith = (siteData, overrides) => sharedBuildWith(siteData, overrides, 'sections-test');
 
@@ -106,6 +107,36 @@ describe('sections', () => {
     );
     assert.ok(html.includes('<h1>DataH</h1>'), 'data beats defaults');
     assert.ok(html.includes('<span>explicit</span>'), 'named args beat data');
+  });
+
+  test('a template text in a list inside an object renders, a plain text beside it stays, and the data is never written to', async () => {
+    const { engine } = makeEngine();
+    const hero = { items: [{ label: 'Why {{ resolved.config.brand.name }}' }, { label: 'plain' }] };
+
+    const html = await engine.parseAndRender('{% section "marketing/hero", data: hero %}', { ...SITE, hero });
+
+    assert.ok(html.includes('<ul><li>Why ACME</li><li>plain</li></ul>'), html);
+    assert.deepStrictEqual(hero, { items: [{ label: 'Why {{ resolved.config.brand.name }}' }, { label: 'plain' }] });
+  });
+
+  test('one template text in two places renders once per place, in order', async () => {
+    const { engine } = makeEngine();
+    const hero = { items: [{ label: '{% increment c %}' }, { label: 'plain' }, { label: '{% increment c %}' }] };
+
+    const html = await engine.parseAndRender('{% section "marketing/hero", data: hero %}', { hero });
+
+    assert.ok(html.includes('<ul><li>0</li><li>plain</li><li>1</li></ul>'), html);
+  });
+
+  test('one logo tag in two list items gives each its own svg ids', async () => {
+    const { engine } = makeEngine();
+    registerLiquid(engine, { logos: { dir: path.join(CORE_DIR, 'logos') } });
+    const hero = { items: [{ label: '{% omega_logo bootstrap %}' }, { label: '{% omega_logo bootstrap %}' }] };
+
+    const html = await engine.parseAndRender('{% section "marketing/hero", data: hero %}', { hero });
+
+    const prefixes = new Set([...html.matchAll(/\bid="(bootstrap-\d+)-/g)].map((match) => match[1]));
+    assert.strictEqual(prefixes.size, 2, [...prefixes].join(', '));
   });
 
   test('data: undefined (no consumer overrides) is a clean defaults render', async () => {

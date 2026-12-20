@@ -8,6 +8,7 @@
 
 const { Omega: ClientOmega } = require('@omega.js/client');
 const { WAKEUP_ROUTE } = require('@omega.js/client/modules/request.js');
+const { mergeValue } = require('@omega.js/config/merge');
 const { createShell } = require('./assets/js/core/app-shell.js');
 const LoggerLite = require('./lib/logger-lite.js');
 const { getVersion } = require('./utils/mode-helpers.js');
@@ -44,11 +45,11 @@ class Omega extends ClientOmega {
    * @returns {Promise<Omega>} the instance.
    */
   async initialize(overrides) {
-    // Merge runtime overrides on top of build-time config.
+    // Merge runtime overrides on top of build-time config, into a fresh object.
     // OMEGA_BUILD_JSON comes off the window: the view's shell loads the ONE
     // `dist/build.js` ahead of this bundle, which is also what makes it
     // readable from DevTools.
-    const config = Object.assign({}, window.OMEGA_BUILD_JSON?.config || {}, overrides || {});
+    const config = mergeValue(window.OMEGA_BUILD_JSON?.config || {}, overrides || {});
 
     // The RUNNING environment beats the baked one, exactly as it does in main. A page has no
     // `process`, so the preload hands the word over on the bridge, and a test lane booting a

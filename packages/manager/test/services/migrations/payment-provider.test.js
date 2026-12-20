@@ -8,6 +8,7 @@ const { describe, test, before, after, needs } = require('@omega.js/devkit/test'
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
+const { createProviderRenameFix } = require('../../../src/services/migrations/ensure/payment-provider.js');
 const { startProjects } = require('../../lib/emulator-projects.js');
 const { stageBrand, brandConfig, runService, projectWith } = require('../../lib/migrations-fixtures.js');
 
@@ -37,6 +38,15 @@ const CONVERGED = {
   'users/uid-current': { id: 'uid-current', subscription: { status: 'active', payment: { provider: 'stripe', resourceId: 'sub_2' } } },
   'payments-orders/order-current': { id: 'order-current', owner: 'uid-current', provider: 'stripe' },
 };
+
+describe('createProviderRenameFix', () => {
+  test('only a field the document itself holds is moved, never a name every object inherits', () => {
+    const fix = createProviderRenameFix('constructor', 'provider');
+
+    assert.strictEqual(fix({ id: 'order-1' }), null);
+    assert.strictEqual(fix({ id: 'order-2', constructor: 'stripe' }).provider, 'stripe');
+  });
+});
 
 describe('migrations-payment-provider', { skip: needs('firebase', 'java') }, () => {
   let google;

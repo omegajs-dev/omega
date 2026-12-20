@@ -4,6 +4,7 @@
 
 // Libraries
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
+import { stamp } from '@omega.js/client/modules/stamp.js';
 import omega from '@omega.js/web/runtime';
 
 let formManager = null;
@@ -93,19 +94,8 @@ async function updateUserProfile(data) {
   // Data is already in nested format thanks to dot notation!
   // Just need to process special fields
 
-  // Parse birthday if provided
-  if (data.personal?.birthday) {
-    const date = new Date(data.personal.birthday);
-    data.personal.birthday = {
-      timestamp: date.toISOString(),
-      timestampUNIX: Math.floor(date.getTime() / 1000),
-    };
-  } else {
-    data.personal.birthday = {
-      timestamp: '1970-01-01T00:00:00.000Z',
-      timestampUNIX: 0,
-    };
-  }
+  // The date field's own text; an emptied one is the epoch
+  data.personal.birthday = stamp(data.personal.birthday || 0);
 
   // Parse phone country code (remove + sign)
   if (data.personal?.telephone?.countryCode) {

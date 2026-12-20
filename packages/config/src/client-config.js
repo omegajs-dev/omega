@@ -10,6 +10,8 @@
  */
 
 const { CLIENT_SECTIONS } = require('./schema.js');
+const { setAtPath } = require('./defaults.js');
+const { getAtPath } = require('./paths.js');
 const { findSecretKeys } = require('./secrets.js');
 const { resolveWinbackOffer } = require('./winback.js');
 const { PAYMENT_PROVIDERS } = require('./payment-providers.js');
@@ -28,37 +30,14 @@ const CLIENT_FACT_KEYS = ['runtime', 'environment', 'version', 'buildTime', 'tar
  * @returns {object|undefined} the picked sub-tree, or undefined when it is empty.
  */
 function pickPaths(section, paths) {
-  if (!section || typeof section !== 'object') {
-    return undefined;
-  }
-
   const picked = {};
-  let found = false;
 
   for (const path of paths) {
-    const keys = path.split('.');
-    let source = section;
-    let missing = false;
-
-    for (const key of keys) {
-      if (!source || typeof source !== 'object' || !(key in source)) {
-        missing = true;
-        break;
-      }
-      source = source[key];
-    }
-    if (missing) continue;
-
-    let cursor = picked;
-    for (const key of keys.slice(0, -1)) {
-      cursor[key] = cursor[key] || {};
-      cursor = cursor[key];
-    }
-    cursor[keys[keys.length - 1]] = source;
-    found = true;
+    const value = getAtPath(section, path);
+    if (value !== undefined) setAtPath(picked, path, value);
   }
 
-  return found ? picked : undefined;
+  return Object.keys(picked).length ? picked : undefined;
 }
 
 /**

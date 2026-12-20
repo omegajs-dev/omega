@@ -7,7 +7,7 @@
  * (omega-manager resubmitted every run), and the dry-run guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test, applyEnv } = require('@omega.js/devkit/test');
+const { describe, test, ownEnv, applyEnv } = require('@omega.js/devkit/test');
 
 const { OPERATIONS, DEFAULTS } = require('../../src/config.js');
 const service = require('../../src/services/search/index.js');
@@ -299,7 +299,7 @@ describe('search', () => {
     assert.strictEqual(gsc.mutations().length, 0);
   });
 
-  test('search: interactive GA-association is Enter-gated, confirm stamps gaLinked, service passes', async (t) => {
+  test('search: interactive GA-association is Enter-gated, confirm, asked even under --yes, stamps gaLinked, service passes', async (t) => {
     const gsc = fakeGsc({
       listSites: [{ siteUrl: PROPERTY_URL, permissionLevel: 'siteOwner' }],
       listSitemaps: [{ path: SITEMAP_URL }],
@@ -313,7 +313,7 @@ describe('search', () => {
     const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
 
     try {
-      const run = runService(brandConfig(), { gsc, brandRoot });
+      const run = runService(brandConfig(), { gsc, brandRoot, options: { env: ownEnv({ OMEGA_YES: '1' }) } });
       await tty.answer('Press Enter to open the Search Console associations page', '\r');
       await tty.answer(`Search Console associated with GA property ${GA_PROPERTY}?`, 'y\r');
       const result = await run;

@@ -1,5 +1,5 @@
 import path from 'path';
-import powertools from 'node-powertools';
+import { stamp } from '@omega.js/client/modules/stamp.js';
 import { titleCase } from '@omega.js/client/modules/text-case.js';
 import transitions from './transitions/index.js';
 import { trackPayment, isTrialConversion, resolveFirstCharge } from './analytics.js';
@@ -245,10 +245,8 @@ export default async ({ ctx, context, change }) => {
         .catch((e) => ctx.error(`Failed to backfill meta_data on ${resourceType} ${resourceId}: ${e.message}`));
     }
 
-    // Build timestamps
-    const now = powertools.timestamp(new Date(), { output: 'string' });
-    const nowUNIX = powertools.timestamp(now, { output: 'unix' });
-    const webhookReceivedUNIX = dataAfter.metadata?.created?.timestampUNIX || nowUNIX;
+    const now = stamp();
+    const webhookReceivedUNIX = dataAfter.metadata?.created?.timestampUNIX || now.timestampUNIX;
 
     // Extract orderId from resource (provider-agnostic)
     // Falls back to pass_thru_content orderId when meta_data wasn't available on the resource
@@ -259,7 +257,7 @@ export default async ({ ctx, context, change }) => {
       throw new Error(`Unknown event category: ${category}`);
     }
 
-    const { transition, refusal } = await processPaymentEvent({ category, library, resource, resourceType, uid, provider, eventType, eventId, resourceId, chargeId, records, orderId, now, nowUNIX, webhookReceivedUNIX, previouslyCompleted, ctx, isRefund, refundDetails, claimTicket });
+    const { transition, refusal } = await processPaymentEvent({ category, library, resource, resourceType, uid, provider, eventType, eventId, resourceId, chargeId, records, orderId, now, webhookReceivedUNIX, previouslyCompleted, ctx, isRefund, refundDetails, claimTicket });
 
     // Mark webhook as completed (include transition name + any refusal for auditing/testing).
     // Both are written on EVERY pass, so a reprocess that now finds its order clears
@@ -271,10 +269,7 @@ export default async ({ ctx, context, change }) => {
       transition: transition,
       refusal: refusal,
       metadata: {
-        completed: {
-          timestamp: now,
-          timestampUNIX: nowUNIX,
-        },
+        completed: now,
       },
     }, { merge: true });
 
@@ -285,9 +280,6 @@ export default async ({ ctx, context, change }) => {
     await transitions.settleClaim({ admin, claim: claimTicket, status: 'done' });
   } catch (e) {
     ctx.error(`Webhook ${eventId} failed: ${e.message}`, e);
-
-    const now = powertools.timestamp(new Date(), { output: 'string' });
-    const nowUNIX = powertools.timestamp(now, { output: 'unix' });
 
     // Count the attempt: the retry sweep (retry-failed-webhooks.js) flips a failed doc
     // back to pending until this count reaches its ceiling. A PERMANENT failure (a
@@ -336,10 +328,7 @@ export default async ({ ctx, context, change }) => {
         status: 'failed',
         error: e.message || String(e),
         metadata: {
-          completed: {
-            timestamp: now,
-            timestampUNIX: nowUNIX,
-          },
+          completed: stamp(),
         },
       }, { merge: true });
     }
@@ -434,7 +423,7 @@ function resolveOrderIdAfterFailure({ dataAfter, library, ctx }) {
  *   caller stamps back on the event doc: the transition detected, and the refusal
  *   when the pipeline declined to act on the event at all.
  */
-async function processPaymentEvent({ category, library, resource, resourceType, uid, provider, eventType, eventId, resourceId, chargeId, records, orderId, now, nowUNIX, webhookReceivedUNIX, previouslyCompleted, ctx, isRefund, refundDetails, claimTicket }) {
+async function processPaymentEvent({ category, library, resource, resourceType, uid, provider, eventType, eventId, resourceId, chargeId, records, orderId, now, webhookReceivedUNIX, previouslyCompleted, ctx, isRefund, refundDetails, claimTicket }) {
   const omega = ctx.omega;
   const admin = omega.firebase.admin;
   const isSubscription = category === 'subscription';
@@ -498,9 +487,9 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
   let unified;
 
   if (isOneTimeRefund) {
-    const updatedBy = { event: { name: eventType, id: eventId }, date: { timestamp: now, timestampUNIX: nowUNIX } };
+    const updatedBy = { event: { name: eventType, id: eventId }, date: now };
 
-    unified = applyRefundToPurchase(existingOrder.unified, { refundDetails, updatedBy, now, nowUNIX });
+    unified = applyRefundToPurchase(existingOrder.unified, { refundDetails, updatedBy, now });
   } else {
     unified = isSubscription
       ? library.toUnifiedSubscription(resource, transformOptions)
@@ -557,14 +546,8 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
     discount: intentData.discount || null,
     supplemental: intentData.supplemental || {},
     metadata: {
-      created: {
-        timestamp: now,
-        timestampUNIX: nowUNIX,
-      },
-      updated: {
-        timestamp: now,
-        timestampUNIX: nowUNIX,
-      },
+      created: now,
+      updated: now,
       updatedBy: {
         event: {
           name: eventType,
@@ -595,7 +578,7 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
     // claim lets only one act. With no order there is nothing to claim on, and the
     // dispatch goes out unguarded.
     const claim = orderId
-      ? await transitions.claim({ admin, orderId, transitionName, eventId, now, nowUNIX })
+      ? await transitions.claim({ admin, orderId, transitionName, eventId, now })
       : { claimed: true, eventId: eventId };
 
     if (!claim.claimed) {
@@ -706,10 +689,7 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
     batch.set(admin.firestore().doc(`payments-intents/${orderId}`), {
       status: 'completed',
       metadata: {
-        completed: {
-          timestamp: now,
-          timestampUNIX: nowUNIX,
-        },
+        completed: now,
       },
     }, { merge: true });
   }
@@ -743,7 +723,7 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
 
   // Only a completed purchase closes the shopper's cart; any other event leaves it be
   if (transitions.PURCHASE_TRANSITIONS.includes(transitionName)) {
-    await closeOpenCart({ admin, uid, now, nowUNIX, ctx });
+    await closeOpenCart({ admin, uid, now, ctx });
   }
 
   return { transition: transitionName, refusal: null };
@@ -757,11 +737,10 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
  * @param {object} options
  * @param {object|null} options.refundDetails - The library's { amount, currency, reason }
  * @param {object} options.updatedBy - The refund event's `{ event: { name, id }, date }`
- * @param {string} options.now - Timestamp string
- * @param {number} options.nowUNIX - Timestamp seconds
+ * @param {{ timestamp: string, timestampUNIX: number }} options.now - This run's stamp
  * @returns {object} Unified one-time object
  */
-function applyRefundToPurchase(purchase, { refundDetails, updatedBy, now, nowUNIX }) {
+function applyRefundToPurchase(purchase, { refundDetails, updatedBy, now }) {
   return {
     ...purchase,
     status: 'refunded',
@@ -771,10 +750,7 @@ function applyRefundToPurchase(purchase, { refundDetails, updatedBy, now, nowUNI
         amount: refundDetails?.amount || null,
         currency: refundDetails?.currency || 'USD',
         reason: refundDetails?.reason || null,
-        date: {
-          timestamp: now,
-          timestampUNIX: nowUNIX,
-        },
+        date: now,
       },
       updatedBy: updatedBy,
     },

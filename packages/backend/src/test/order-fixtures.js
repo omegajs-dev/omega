@@ -5,7 +5,7 @@
  */
 
 const { assertEmulator } = require('./emulator-admin.js');
-const { stamp } = require('../omega/libraries/stamp.js');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 const { getFirstPaidProduct, resolveSeededSubscription } = require('./persona-subscription.js');
 const { getAccountTable } = require('./account-table.js');
 

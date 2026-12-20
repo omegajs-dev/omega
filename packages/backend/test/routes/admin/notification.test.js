@@ -5,10 +5,13 @@
  */
 const { TEST_DATA } = require('../../../dist/test/test-accounts.js');
 const notification = require('../../../dist/omega/libraries/notification.js');
+const { ownPush, subscribers, answerOf } = require('../../lib/_own-push.js');
+const { failLookups } = require('../../lib/_firestore-faults.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
 
 const CAPTURE_SKIP = process.env.TEST_EXTENDED_MODE ? 'TEST_EXTENDED_MODE sends for real' : false;
+const PUSH = { title: 'A push', body: 'Testing the answer of a send', clickAction: 'https://example.com/test' };
 
 describe('Admin send notification (FCM)', () => {
   // Test 1: Admin can call send-notification with no subscribers
@@ -221,7 +224,63 @@ describe('Admin send notification (FCM)', () => {
 
     assert.strictEqual(await firestore.exists(`notifications/${refused}`), false, 'The refused token is gone');
     assert.strictEqual(await firestore.exists(`notifications/${good}`), true, 'and the other keeps its record');
-    assert.deepStrictEqual([result.sent, result.deleted, result.captured], [1, 1, 0], 'The answer counts one of each');
+    assert.deepStrictEqual(result, { subscribers: 2, batches: 1, sent: 1, captured: 0, deleted: 1 }, 'The answer counts one of each, and a dead token is no error');
+  });
+
+  // --- A failed send is answered, never thrown ---
+
+  test('a-lone-token-google-fails-answers-its-error', async () => {
+    const { ctx } = await ownPush({ google: () => { throw new Error('Google is down'); } });
+    const result = await notification.send(ctx, { ...PUSH, filters: { token: 'lone-token' } });
+
+    assert.deepStrictEqual(result, { subscribers: 1, batches: 0, sent: 0, captured: 0, deleted: 0, error: 'Google is down' });
+  });
+
+  test('a-token-read-that-fails-answers-its-error', async () => {
+    const { ctx, admin, batches } = await ownPush({ docs: subscribers(['unread-token'], 'unread-owner') });
+    failLookups(admin, ['unread-owner']);
+    const result = await notification.send(ctx, { ...PUSH, filters: { owner: 'unread-owner' } });
+
+    assert.deepStrictEqual(result, { subscribers: 0, batches: 0, sent: 0, captured: 0, deleted: 0, error: 'firestore unavailable' });
+    assert.strictEqual(batches.length, 0, 'nothing was sent');
+  });
+
+  // Google takes 500 messages a batch, so 501 tokens are two
+  test('a-batch-google-fails-lets-the-next-one-out-and-answers-its-error', async () => {
+    const tokens = Array.from({ length: 501 }, (_, index) => `batched-token-${index}`);
+    const { ctx, batches } = await ownPush({
+      docs: subscribers(tokens),
+      google: (batch) => {
+        if (batch.length === 500) throw new Error('Google is down');
+
+        return answerOf(batch);
+      },
+    });
+    const result = await notification.send(ctx, PUSH);
+
+    assert.deepStrictEqual(batches.map((batch) => batch.length), [500, 1], 'both batches reached Google');
+    assert.deepStrictEqual(result, { subscribers: 501, batches: 1, sent: 1, captured: 0, deleted: 0, error: 'Google is down' });
+  });
+
+  // Google's client answers a refusal of every message this way, and never throws it
+  test('a-batch-google-refuses-whole-answers-its-error', async () => {
+    const { ctx } = await ownPush({
+      docs: subscribers(['refused-a', 'refused-b']),
+      google: (batch) => answerOf(batch, () => ({ code: 'messaging/third-party-auth-error', message: 'Auth error from Web Push' })),
+    });
+    const result = await notification.send(ctx, PUSH);
+
+    assert.deepStrictEqual(result, { subscribers: 2, batches: 1, sent: 0, captured: 0, deleted: 0, error: 'Auth error from Web Push' });
+  });
+
+  test('a-batch-of-dead-tokens-alone-is-cleaned-and-answers-no-error', async () => {
+    const { ctx } = await ownPush({
+      docs: subscribers(['dead-a', 'dead-b']),
+      google: (batch) => answerOf(batch, () => ({ code: 'messaging/registration-token-not-registered', message: 'Not registered' })),
+    });
+    const result = await notification.send(ctx, PUSH);
+
+    assert.deepStrictEqual(result, { subscribers: 2, batches: 1, sent: 0, captured: 0, deleted: 2 });
   });
 
   // Test 11: Unauthenticated request fails

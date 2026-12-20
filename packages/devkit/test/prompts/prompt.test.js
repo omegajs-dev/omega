@@ -41,7 +41,7 @@ describe('prompt', () => {
     const streams = makeStreams({ tty: true });
     prompt.setPromptStreams(streams);
 
-    assert.strictEqual(await prompt.confirm({ message: 'Done?', default: false, env: ownEnv({ OMEGA_NON_INTERACTIVE: '1' }) }), false);
+    assert.strictEqual(await prompt.confirm({ message: 'Done?', default: false, env: ownEnv({ OMEGA_NON_INTERACTIVE: '1', OMEGA_YES: undefined }) }), false);
     assert.strictEqual(streams.getRendered().includes('Done?'), false, 'no prompt was rendered');
   });
 
@@ -66,15 +66,59 @@ describe('prompt', () => {
   test('confirm auto-returns its default without a TTY', async (t) => {
     t.after(afterEachHook);
     prompt.setPromptStreams(makeStreams({ tty: false }));
-    assert.strictEqual(await prompt.confirm({ message: 'Done?', default: false }), false);
-    assert.strictEqual(await prompt.confirm({ message: 'Done?', default: true }), true);
-    assert.strictEqual(await prompt.confirm({ message: 'Done?' }), true);
+    const env = ownEnv(['OMEGA_YES']);
+    assert.strictEqual(await prompt.confirm({ message: 'Done?', default: false, env }), false);
+    assert.strictEqual(await prompt.confirm({ message: 'Done?', default: true, env }), true);
+    assert.strictEqual(await prompt.confirm({ message: 'Done?', env }), true);
   });
 
-  test('required confirm throws without a TTY instead of auto-accepting', async (t) => {
+  test('required confirm is refused without a TTY, naming the question and --yes', async (t) => {
     t.after(afterEachHook);
     prompt.setPromptStreams(makeStreams({ tty: false }));
-    await assert.rejects((async () => prompt.confirm({ message: 'Delete everything?', required: true }))(), { message: /Interactive prompt blocked/ });
+    await assert.rejects(
+      (async () => prompt.confirm({ message: 'Delete everything?', required: true, env: ownEnv(['OMEGA_YES']) }))(),
+      { message: 'No terminal to answer "Delete everything?": pass --yes to approve it.', refusal: true },
+    );
+  });
+
+  // === OMEGA_YES=1, what --yes sets on the run ===
+  test('under OMEGA_YES=1 a confirm answers true and prints nothing, on a TTY and without one, required or not', async (t) => {
+    t.after(afterEachHook);
+    for (const tty of [true, false]) {
+      for (const required of [true, false]) {
+        const streams = makeStreams({ tty });
+        prompt.setPromptStreams(streams);
+        assert.strictEqual(await prompt.confirm({ message: 'Go?', default: false, required, env: ownEnv({ OMEGA_YES: '1' }) }), true, `tty ${tty}, required ${required}`);
+        assert.strictEqual(streams.getRendered(), '');
+      }
+    }
+  });
+
+  test('under OMEGA_YES=1 a select that names its yes choice answers it and prints nothing', async (t) => {
+    t.after(afterEachHook);
+    const streams = makeStreams({ tty: true });
+    prompt.setPromptStreams(streams);
+
+    assert.strictEqual(await prompt.select({ message: 'Set up?', choices: [{ value: 'skip' }, { value: 'now' }], yes: 'now', env: ownEnv({ OMEGA_YES: '1' }) }), 'now');
+    assert.strictEqual(streams.getRendered(), '');
+  });
+
+  test('under OMEGA_YES=1 a doneByHand confirm, a text input and a select with no yes choice are still asked', async (t) => {
+    t.after(afterEachHook);
+    const env = ownEnv({ OMEGA_YES: '1' });
+    const asks = [
+      ['Done by hand?', 'n\r', false, () => prompt.confirm({ message: 'Done by hand?', default: true, doneByHand: true, env })],
+      ['Name:', 'acme\r', 'acme', () => prompt.input({ message: 'Name:', env })],
+      ['Zone:', `${DOWN_ARROW}\r`, 'second', () => prompt.select({ message: 'Zone:', choices: [{ value: 'first' }, { value: 'second' }], env })],
+    ];
+    for (const [message, keys, expected, ask] of asks) {
+      const streams = makeStreams({ tty: true });
+      prompt.setPromptStreams(streams);
+      const answer = ask();
+      await waitForOutput(streams, message);
+      streams.input.write(keys);
+      assert.strictEqual(await answer, expected, message);
+    }
   });
 
   test('setPromptStreams(null) restores process stdio (non-TTY under the test runner)', (t) => {
@@ -160,14 +204,14 @@ describe('prompt', () => {
     t.after(afterEachHook);
     const yes = makeStreams({ tty: true });
     prompt.setPromptStreams(yes);
-    const yesAnswer = prompt.confirm({ message: 'Ship it?', default: false });
+    const yesAnswer = prompt.confirm({ message: 'Ship it?', default: false, env: ownEnv(['OMEGA_YES']) });
     await waitForOutput(yes, 'Ship it?');
     yes.input.write('y\r');
     assert.strictEqual(await yesAnswer, true);
 
     const no = makeStreams({ tty: true });
     prompt.setPromptStreams(no);
-    const noAnswer = prompt.confirm({ message: 'Ship it?', default: true });
+    const noAnswer = prompt.confirm({ message: 'Ship it?', default: true, env: ownEnv(['OMEGA_YES']) });
     await waitForOutput(no, 'Ship it?');
     no.input.write('n\r');
     assert.strictEqual(await noAnswer, false);
@@ -178,7 +222,7 @@ describe('prompt', () => {
     const streams = makeStreams({ tty: true });
     prompt.setPromptStreams(streams);
 
-    const answer = prompt.confirm({ message: 'Proceed?', default: false });
+    const answer = prompt.confirm({ message: 'Proceed?', default: false, env: ownEnv(['OMEGA_YES']) });
     await waitForOutput(streams, 'Proceed?');
     streams.input.write('\r');
 
@@ -200,7 +244,7 @@ describe('prompt', () => {
     streams.input.write('two\r');
     assert.strictEqual(await second, 'two');
 
-    const third = prompt.confirm({ message: 'Third?', default: false });
+    const third = prompt.confirm({ message: 'Third?', default: false, env: ownEnv(['OMEGA_YES']) });
     await waitForOutput(streams, 'Third?');
     streams.input.write('y\r');
     assert.strictEqual(await third, true);

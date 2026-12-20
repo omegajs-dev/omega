@@ -9,7 +9,7 @@
  * second pass writes the same state and detects NO transition, so nobody is emailed
  * about the same subscription twice.
  */
-const powertools = require('node-powertools');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 const { subscriptionItems } = require('../../../../dist/omega/libraries/payment/providers/test.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, steps } = require('@omega.js/backend/test');
@@ -173,7 +173,6 @@ describe('Failed webhooks retry on the frequent cron, then dead-letter', () => {
 
   test('the-ceiling-dead-letters-instead-of-retrying-forever', step(async (t) => {
     const { firestore, pubsub, payments } = await emulator();
-    const now = powertools.timestamp(new Date(), { output: 'string' });
     state.deadEventId = `_test-evt-retry-dead-${Date.now()}`;
 
     // A doc that already burned every retry, seeded failed, so nothing processes
@@ -188,10 +187,7 @@ describe('Failed webhooks retry on the frequent cron, then dead-letter', () => {
       owner: null,
       event: { type: 'customer.subscription.updated', category: 'subscription', resourceType: 'subscription', resourceId: `_test-retry-dead-sub-${Date.now()}` },
       metadata: {
-        created: {
-          timestamp: now,
-          timestampUNIX: powertools.timestamp(now, { output: 'unix' }),
-        },
+        created: stamp(),
       },
     });
 

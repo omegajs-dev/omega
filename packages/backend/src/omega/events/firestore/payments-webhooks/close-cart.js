@@ -13,11 +13,10 @@ const { COLLECTION, STATUS } = require('@omega.js/client/modules/abandoned-cart.
  * @param {object} options
  * @param {object} options.admin - The Admin SDK
  * @param {string} options.uid - The cart's owner
- * @param {string} options.now - The event's timestamp string
- * @param {number} options.nowUNIX - The event's timestamp in seconds
+ * @param {{ timestamp: string, timestampUNIX: number }} options.now - The run's stamp
  * @param {object} options.ctx - The trigger's context, for the log
  */
-async function closeOpenCart({ admin, uid, now, nowUNIX, ctx }) {
+async function closeOpenCart({ admin, uid, now, ctx }) {
   const ref = admin.firestore().doc(`${COLLECTION}/${uid}`);
 
   try {
@@ -30,7 +29,7 @@ async function closeOpenCart({ admin, uid, now, nowUNIX, ctx }) {
 
       transaction.update(ref, {
         status: STATUS.COMPLETED,
-        'metadata.updated': { timestamp: now, timestampUNIX: nowUNIX },
+        'metadata.updated': now,
       });
       return true;
     });

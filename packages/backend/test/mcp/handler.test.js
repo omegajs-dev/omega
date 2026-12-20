@@ -51,17 +51,40 @@ describe('MCP HTTP endpoint: the consumer mcp.js', () => {
     }, 'the JSON-RPC internal error names the file and the array form');
   });
 
-  test('an-es-module-mcp-js-lists-its-tool', async () => {
+  test('an-es-module-mcp-js-lists-its-tool-with-the-inputs-of-its-route', async () => {
     await emulator();
     const omega = bootOmega();
     omega.cwd = writeTree({
       'mcp.js': "export default [{ name: 'list_notes', description: 'List notes', role: 'public', method: 'GET', path: '/notes' }];\n",
+      'schemas/notes/get.js': "export default () => ({ limit: { type: 'number', default: 20, description: 'How many notes' } });\n",
     }, 'omega-backend-handlers-');
 
     const answer = await listTools(omega);
-    const names = message(answer.text).result.tools.map((tool) => tool.name);
 
-    assert.strictEqual(answer.status, 200, 'the list is answered');
-    assert.ok(names.includes('list_notes'), 'the consumer tool is listed');
+    assert.strictEqual(answer.status, 200, answer.text);
+
+    const tool = message(answer.text).result.tools.find(({ name }) => name === 'list_notes');
+
+    assert.deepStrictEqual(tool?.inputSchema, {
+      type: 'object',
+      properties: { limit: { type: 'number', default: 20, description: 'How many notes' } },
+    });
+  });
+
+  test('a-refused-tool-answers-a-json-rpc-500-carrying-the-refusal', async () => {
+    await emulator();
+    const omega = bootOmega();
+    omega.cwd = writeTree({
+      'mcp.js': "export default [{ name: 'list_notes', description: 'List notes', role: 'public', method: 'GET', path: '/notes', inputSchema: { type: 'object', properties: {} } }];\n",
+      'schemas/notes/get.js': 'export default () => ({});\n',
+    }, 'omega-backend-handlers-');
+
+    const answer = await listTools(omega);
+
+    assert.strictEqual(answer.status, 500, answer.text);
+    assert.deepStrictEqual(message(answer.text).error, {
+      code: -32603,
+      message: '[@omega.js/backend:mcp] Consumer tool "list_notes" types its own inputSchema: a route tool\'s inputs are its route schema\'s',
+    });
   });
 });

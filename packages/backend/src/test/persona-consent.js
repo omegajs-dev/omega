@@ -3,7 +3,7 @@
  * consent guard lets every sign-in through, and marketing revoked.
  */
 
-const { stamp } = require('../omega/libraries/stamp.js');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 
 /**
  * Canonical seeded-consent record (mirrors buildConsentRecord's granted

@@ -3,8 +3,8 @@
  * account is reconciled, not the brand, since one set signs all of its apps.
  *
  * REUSE, never mint over a valid cert: Apple only issues so many. A valid cert
- * with no paired local key is an ERROR with the fix in it, and no create call
- * happens on that path. A type that cannot produce a .p12 is an ERROR too, since
+ * whose private key no level holds is an ERROR with the fix in it, and no create
+ * call happens on that path. A type that cannot produce a .p12 is an ERROR too, since
  * the mac build that reads it would ship unsigned.
  *
  * Every outcome per type: docs/manager/certificates.md.
@@ -52,14 +52,15 @@ function exportFailure(type, result, tree) {
     return null;
   }
 
-  if (result.reason === 'no-paired-key') {
-    return `${type}: the certificate is valid but no private key in the signing tree pairs with it, so no .p12 can be exported. `
-      + `Copy csr/${type}/private.key from the machine whose CSR created it into ${tree.writeDir}, `
+  if (result.reason === 'no-key') {
+    const looked = tree.dirs.map((dir) => join(dir, 'csr', type, 'private.key')).join(' or ');
+    return `${type}: the certificate is valid but there is no private key at ${looked}, so no .p12 can be exported. `
+      + 'Copy it there from the machine whose CSR created the certificate, '
       + `or revoke the certificate at ${APPLE_PORTAL_CERTIFICATES_URL} and re-run to issue one from a CSR this machine holds.`;
   }
 
   if (result.reason === 'no-certificate') {
-    return `${type}: no .cer in the signing tree (${tree.readDirs.join(' or ')}), so no .p12 can be exported.`;
+    return `${type}: no .cer in the signing tree (${tree.dirs.join(' or ')}), so no .p12 can be exported.`;
   }
 
   return `${type}: .p12 export failed (${result.reason}).`;
@@ -193,7 +194,7 @@ module.exports = catchAgreements(async (context) => {
         await downloadCertificate(appleClient, validCert.id, tree.path(`certificates/${type}.cer`));
         downloaded++;
       } else {
-        const reused = local.source === 'company' ? ` ${chalk.dim('(reused from company)')}` : '';
+        const reused = local.level === 'company' ? ` ${chalk.dim('(reused from company)')}` : '';
         console.log(`        ${chalk.green('✓')} Valid cert exists${reused}`);
         synced++;
       }
@@ -224,7 +225,7 @@ module.exports = catchAgreements(async (context) => {
 
       if (validation.valid) {
         const local = tree.find(`certificates/${type}.cer`);
-        const reused = local.source === 'company' ? ` ${chalk.dim('(reused from company)')}` : '';
+        const reused = local.level === 'company' ? ` ${chalk.dim('(reused from company)')}` : '';
         console.log(`        ${chalk.green('✓')} Local file valid${reused}`);
         certificateMap[type] = {
           id: 'manual',
@@ -258,19 +259,15 @@ module.exports = catchAgreements(async (context) => {
     finish(type);
   }
 
-  // Import config-listed .p12 files into the login keychain (macOS only), from
-  // every tier: a company-managed brand signs with the company's material, and
-  // a tier the tree does not hold is a no-op.
+  // Import each config-listed type's one .p12 into the login keychain (macOS only):
+  // the file a build signs with, never both levels' of one type
   if (!dryRun) {
-    for (const dir of tree.readDirs) {
-      keychainImport({
-        certificatesDir: join(dir, 'certificates'),
-        keychainPassword: appleSecrets.keychainPassword,
-        certificatePassword,
-        allowedTypes: certConfigs.map((c) => c.type),
-        env,
-      });
-    }
+    keychainImport({
+      p12Files: certConfigs.map(({ type }) => tree.find(`certificates/${type}.p12`)?.path).filter(Boolean),
+      keychainPassword: appleSecrets.keychainPassword,
+      certificatePassword,
+      env,
+    });
   }
 
   const summary = dryRun

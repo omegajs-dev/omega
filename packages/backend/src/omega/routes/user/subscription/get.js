@@ -1,4 +1,4 @@
-import powertools from 'node-powertools';
+import { stamp } from '@omega.js/client/modules/stamp.js';
 
 /**
  * GET /user/subscription - Get user subscription info
@@ -34,8 +34,7 @@ export default async ({ ctx, omega, user, data }) => {
   }
 
   // Build response
-  const oldDate = powertools.timestamp(new Date(0), { output: 'string' });
-  const oldDateUNIX = powertools.timestamp(oldDate, { output: 'unix' });
+  const epoch = stamp(0);
 
   const result = {
     subscription: {
@@ -45,29 +44,29 @@ export default async ({ ctx, omega, user, data }) => {
       },
       status: userData?.subscription?.status || 'active',
       expires: {
-        timestamp: userData?.subscription?.expires?.timestamp || oldDate,
-        timestampUNIX: userData?.subscription?.expires?.timestampUNIX || oldDateUNIX,
+        timestamp: userData?.subscription?.expires?.timestamp || epoch.timestamp,
+        timestampUNIX: userData?.subscription?.expires?.timestampUNIX || epoch.timestampUNIX,
       },
       trial: {
         claimed: userData?.subscription?.trial?.claimed ?? false,
         expires: {
-          timestamp: userData?.subscription?.trial?.expires?.timestamp || oldDate,
-          timestampUNIX: userData?.subscription?.trial?.expires?.timestampUNIX || oldDateUNIX,
+          timestamp: userData?.subscription?.trial?.expires?.timestamp || epoch.timestamp,
+          timestampUNIX: userData?.subscription?.trial?.expires?.timestampUNIX || epoch.timestampUNIX,
         },
       },
       cancellation: {
         pending: userData?.subscription?.cancellation?.pending ?? false,
         date: {
-          timestamp: userData?.subscription?.cancellation?.date?.timestamp || oldDate,
-          timestampUNIX: userData?.subscription?.cancellation?.date?.timestampUNIX || oldDateUNIX,
+          timestamp: userData?.subscription?.cancellation?.date?.timestamp || epoch.timestamp,
+          timestampUNIX: userData?.subscription?.cancellation?.date?.timestampUNIX || epoch.timestampUNIX,
         },
       },
       payment: {
         provider: userData?.subscription?.payment?.provider || null,
         frequency: userData?.subscription?.payment?.frequency || null,
         startDate: {
-          timestamp: userData?.subscription?.payment?.startDate?.timestamp || oldDate,
-          timestampUNIX: userData?.subscription?.payment?.startDate?.timestampUNIX || oldDateUNIX,
+          timestamp: userData?.subscription?.payment?.startDate?.timestamp || epoch.timestamp,
+          timestampUNIX: userData?.subscription?.payment?.startDate?.timestampUNIX || epoch.timestampUNIX,
         },
       },
     },

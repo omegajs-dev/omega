@@ -1,40 +1,36 @@
 /**
  * The brand image: one lookup order every target type shares (the target's own
- * file, then the brand's `assets/logo/brandmark.svg`, then the framework
- * default). A target type declares only its own candidates and its default.
- * The makers live beside it, split by the image library each needs.
+ * file, then `assets/logo/brandmark.svg` at the brand or its company, then the
+ * framework default). A target type declares only its own candidates and its
+ * default. The makers live beside it, split by the image library each needs.
  */
-const path = require('node:path');
 const jetpack = require('fs-jetpack');
-const { BRANDMARK_SOURCE } = require('@omega.js/config');
+const { BRANDMARK_SOURCE, levelFile } = require('@omega.js/config');
 
 /**
- * Resolve a target's brand image through the one order: the first of the
- * target's own candidates that exists, then the brand's brandmark, then the
- * framework default.
+ * Resolve a target's brand image through the one order. `brandmark` says the answer
+ * is the vector mark, which a build squares or rasterizes, never a ready image.
  *
  * @param {object} options
  * @param {string[]} [options.own] - The target's own candidate paths, in order.
  * @param {string|null} [options.brandRoot] - The brand folder, null for a framework used alone.
+ * @param {string|null} [options.companyRoot] - The company tree, as levelFile takes it.
  * @param {string|null} [options.fallback] - The framework default, null where the type has none.
- * @returns {{ path: string|null, from: 'own'|'brand'|'default'|null }}
+ * @param {object} [options.env] - The env object that names the machine home (default `process.env`).
+ * @returns {{ path: string|null, level: 'target'|'brand'|'company'|'framework'|null, brandmark: boolean }}
  */
-function resolveBrandImage({ own = [], brandRoot = null, fallback = null }) {
+function resolveBrandImage({ own = [], brandRoot = null, companyRoot, fallback = null, env = process.env }) {
   const ownFile = own.find((candidate) => jetpack.exists(candidate) === 'file');
   if (ownFile) {
-    return { path: ownFile, from: 'own' };
+    return { path: ownFile, level: 'target', brandmark: false };
   }
 
-  const brandmark = brandRoot ? path.join(brandRoot, BRANDMARK_SOURCE) : null;
-  if (brandmark && jetpack.exists(brandmark) === 'file') {
-    return { path: brandmark, from: 'brand' };
+  const shared = levelFile(BRANDMARK_SOURCE, { brandRoot, companyRoot, env });
+  if (shared) {
+    return { ...shared, brandmark: true };
   }
 
-  if (fallback) {
-    return { path: fallback, from: 'default' };
-  }
-
-  return { path: null, from: null };
+  return { path: fallback, level: fallback ? 'framework' : null, brandmark: false };
 }
 
 /**

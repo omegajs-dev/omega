@@ -6,7 +6,7 @@
  */
 
 const { getCycleExpires, getPastExpires, getDaysAgo } = require('./persona-dates.js');
-const { stamp } = require('../omega/libraries/stamp.js');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 
 const PAYMENT_VALIDATION_ACCOUNTS = {
   // Dedicated accounts for cancel validation tests: each needs a distinct, non-conflicting subscription state

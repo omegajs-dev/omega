@@ -126,7 +126,7 @@ A value the caller SENT is kept, converted from a legal form or refused by its t
      | Declared type | Kept as sent | Legal conversion | Refused |
      |---|---|---|---|
      | `string` | a string | a finite number, to its text (`5` to `'5'`) | a boolean, `null`, an object, a list, a non-finite number |
-     | `number` | a finite number | a string that is a finite number in full once trimmed (`'42'`, `' 2.5 '`, `'-1'`, `'1e3'`) | `''`, `'abc'`, `'5px'`, `'Infinity'`, a boolean, `null`, an object, a list, a non-finite number |
+     | `number` | a finite number | plain decimal text once trimmed: an optional minus, digits, an optional decimal part (`'42'`, `'-1'`, `' 2.5 '`, `'.5'`) | `''`, `'abc'`, `'5px'`, `'1e3'`, `'+5'`, `'5.'`, `'0x10'`, `'Infinity'`, a boolean, `null`, an object, a list, a non-finite number |
      | `boolean` | a boolean | `'true'` and `'1'` to `true`, `'false'` and `'0'` to `false` | any other string, a number, `null`, an object, a list |
      | `array` | a list | a string, split on commas, each entry trimmed, empty ones dropped (`'a, b,,c'` to `['a', 'b', 'c']`, `''` to `[]`) | a number, a boolean, `null`, an object |
      | `object` with `fields` | a plain object | none | anything else, `null` and a list included |
@@ -203,7 +203,7 @@ const edits = sentFields(data, ctx.request.data);
 
 ## As an MCP tool's inputs
 
-- A built-in MCP tool offers exactly what its route takes by reading the route's schema, never a list typed beside it ([mcp.md](mcp.md)).
+- An MCP tool that points at a route offers exactly what that route takes by reading the route's schema, never a list typed beside it, whether it is a built-in tool or a brand's own in `src/mcp.js` ([mcp.md](mcp.md#consumer-mcp-tools)).
 - `toJsonSchema(declaration)` in `src/omega/helpers/schema.js` turns a declaration into JSON Schema, the adapter's second reader of the one field vocabulary. It throws on a malformed declaration as validation does.
   - Each field keeps its declared `type` (a list stays a list, `any` gives none), never its legal string forms: a tool sends JSON, and those forms exist for a query string or a form.
   - `null` joins the type exactly where a sent `null` is kept ([the type step](#how-a-value-resolves)): an open `object` and a type list holding `object`, so a tool offers the null that clears a recurrence. One predicate, `keepsAsSent()`, answers both the adapter and this offer, so the two never disagree.
@@ -212,10 +212,12 @@ const edits = sentFields(data, ctx.request.data);
   - A bound is stated only where the route refuses past it: `min` on a single-type `string` becomes `minLength`, on a single-type `array` `minItems`. `max`, and `min` on a number, are left out, since the route clamps or cuts there and never refuses.
   - `of` becomes `items`, and `fields` nested `properties`. A `required: true` field joins its level's `required`.
   - A `value` or `path` field is left out, since the caller cannot set it through the body; so are `clean` and `sanitize`.
-- `routeInputSchema(tool)` in `src/mcp/utils.js` takes a tool's `method` (`GET`) and served `path` (`/omega/admin/firestore`), and names the schema with the router's own `resolveRoutePath()` (`framework-dirs.js`).
+- `routeInputSchema(tool, { cwd })` in `src/mcp/utils.js` takes a tool's `method` (`GET`) and served `path` (`/omega/admin/firestore`), and names the schema with the router's own `resolveRoutePath()` (`framework-dirs.js`), unless the tool's `schema` names it.
+  - `schemasDirOf(path, cwd)`, beside it, picks the folder: the framework's schemas under `/omega` or `/omega_api`, else the brand's `<cwd>/schemas`.
   - It reads the schema through `Settings.declarationOf()`, the loader `Settings.resolve()` uses (`<method>.js`, else `index.js`), with a signed-out user and empty request parts, and converts it.
   - A route with no schema file throws (`No schema for GET request`).
-- `withRouteInputs(tools)`, beside it, gives every built-in tool `inputSchema: routeInputSchema(tool)`; `src/mcp/tools/index.js` exports the list it assembles. A built-in tool that types its own `inputSchema` throws there, naming the tool.
+- `withRouteInputs(tools, { cwd, label })`, beside it, gives every tool with a `path` its `inputSchema`, in a new object. A route tool that types its own `inputSchema`, or also has a `handler`, throws there, naming the tool.
+  - `src/mcp/tools/index.js` exports the built-in list it assembles, and `loadConsumerTools(cwd)` answers a brand's.
 - Each schema file behind a tool opens with a line saying its descriptions are also the tool's, and every field it declares carries a `description`; an open object or list names the keys the route reads in its `description`.
 
 ## Webhook routes

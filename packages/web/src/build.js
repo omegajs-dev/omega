@@ -21,7 +21,7 @@ const { writeJson } = require('@omega.js/devkit/write-json');
 
 /**
  * Build a consumer site end to end. `outDir` is cleared first.
- * @param {object} options - consumerDir (Eleventy input), siteData (resolved config), outDir, clientEntry (the client alias)
+ * @param {object} options - consumerDir (Eleventy input), siteData (resolved config), outDir, clientEntry (the client alias); `brandRoot` and `companyRoot` (consumer.js's brandLevels), whose `themes/` the theme layers read
  * @param {string} [options.version] - the consumer package version; `packageName` is its name (both go in the page bake)
  * @param {string} [options.themesDir] - packaged by default, as `coreDir` and `defaultsDir` are; `activeTheme` defaults to siteData.theme.id; `layoutMode` is 'virtual' (default) or 'farm', which links into `farmDir`
  * @param {Array<{src: string, dest: string}>} [options.staticDirs] - verbatim copies, later entries win; the asset layer is always `<consumerDir>/assets`
@@ -132,6 +132,8 @@ async function buildSite(options) {
       config: (eleventyConfig) =>
         configureOmega(eleventyConfig, {
           consumerDir: options.consumerDir,
+          brandRoot: options.brandRoot,
+          companyRoot: options.companyRoot,
           siteData: options.siteData,
           themesDir,
           coreDir,

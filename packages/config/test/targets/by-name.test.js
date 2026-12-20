@@ -48,6 +48,13 @@ describe('targets', () => {
     assert.throws(() => targetEntries({ targets: { admin: { type: 'website' } } }), { message: /targets\.admin must declare a type.*"website"/ });
   });
 
+  test('a `targets` list declares no target: no entries, and no type', () => {
+    const listed = { targets: [{ type: 'web' }] };
+
+    assert.deepStrictEqual(targetEntries(listed), []);
+    assert.strictEqual(hasTargetOfType(listed, 'web'), false);
+  });
+
   // ─── hasTargetOfType (the ONE presence gate) ───
   test('hasTargetOfType: by TYPE, so a backend named api still gates the backend services', () => {
     assert.strictEqual(hasTargetOfType(BRAND, 'backend'), true);

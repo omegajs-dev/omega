@@ -5,7 +5,7 @@
  */
 
 const { getCycleExpires, getTrialExpires, getPastExpires, getDaysAgo } = require('./persona-dates.js');
-const { stamp } = require('../omega/libraries/stamp.js');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 const { getTestPayment } = require('./persona-subscription.js');
 const { USAGE_SPREAD } = require('./persona-usage.js');
 const { LANE_ACCOUNTS } = require('./lane-accounts.js');

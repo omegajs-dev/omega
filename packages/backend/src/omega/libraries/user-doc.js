@@ -7,7 +7,8 @@
  * guards refuse it and the users migration cleans it up.
  */
 
-const _ = require('lodash');
+const { mergeValue } = require('@omega.js/config/merge');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 const { getAuthUser } = require('./auth-user.js');
 const { User } = require('../helpers/account.js');
 
@@ -65,11 +66,7 @@ function buildUserDoc({ ctx, user, tag }) {
   // and the OMEGA user migration reconciles every new signup against Auth on its next run.
   const creationTime = user.metadata?.creationTime;
   if (creationTime) {
-    const createdDate = new Date(creationTime);
-    userRecord.metadata.created = {
-      timestamp: createdDate.toISOString(),
-      timestampUNIX: Math.round(createdDate.getTime() / 1000),
-    };
+    userRecord.metadata.created = stamp(new Date(creationTime));
   }
 
   return userRecord;
@@ -136,9 +133,8 @@ async function healUserDoc({ ctx, admin, uid }) {
     }
 
     // Deepest-first: the schema-complete record, then whatever residue the doc
-    // already carries (real values win over defaults). _.merge mutates its first
-    // arg, so start from a fresh object.
-    const merged = _.merge({}, record, existing || {});
+    // already carries (real values win over defaults)
+    const merged = mergeValue(record, existing || {});
 
     transaction.set(ref, merged);
 

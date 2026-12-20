@@ -15,6 +15,7 @@ const DEFAULTS = Object.freeze({
 
 const LoggerLite       = require('./logger-lite.js');
 const fetch            = require('wonderful-fetch');
+const { isPlainObject, mergeValue } = require('@omega.js/config/merge');
 const formatFetchError = require('../utils/format-fetch-error.js');
 const { isSecureRemoteUrl } = require('../utils/secure-remote-url.js');
 
@@ -88,8 +89,8 @@ const remoteConfig = {
     // Restore cached data on top of defaults (last-known-good wins over defaults
     // until the next successful fetch lands).
     const cached = omega.storage.get(STORAGE_KEY);
-    if (cached && typeof cached === 'object') {
-      remoteConfig._data = { ...DEFAULTS, ...cached };
+    if (isPlainObject(cached)) {
+      remoteConfig._data = mergeValue(DEFAULTS, cached);
     }
 
     // Kick off the initial fetch — fire-and-forget, never blocks. A failure here
@@ -157,11 +158,12 @@ const remoteConfig = {
       // and rethrow so the caller can decide whether to log/retry.
       throw e;
     }
-    if (!data || typeof data !== 'object') return null;
+    // Anything but an object (a list, a string) would replace the defaults whole
+    if (!isPlainObject(data)) return null;
 
     // Layer fresh fetch on top of defaults so consumers can omit fields from
     // their hosted JSON and @omega.js/desktop still has sensible values.
-    remoteConfig._data = { ...DEFAULTS, ...data };
+    remoteConfig._data = mergeValue(DEFAULTS, data);
     remoteConfig._omega.storage.set(STORAGE_KEY, data);
     remoteConfig._emit('update', remoteConfig._data);
     logger.log(`remote-config refreshed (${remoteConfig._url})`);

@@ -11,20 +11,19 @@
  */
 const USER_SCHEMA = require('./schema.js');
 const { resolve } = require('./engine.js');
+const { stamp } = require('./stamp.js');
 
 function resolveAccount(data, options) {
   options = options || {};
 
-  // Time context, byte-identical to @omega.js/backend's node-powertools timestamps:
-  // powertools.timestamp(d, { output: 'string' }) === d.toISOString(),
-  // powertools.timestamp(d, { output: 'unix' }) === floor(ms / 1000).
-  const now = new Date();
+  const now = stamp();
+  const epoch = stamp(0);
   const ctx = {
     generators: options.generators || {},
-    now: now.toISOString(),
-    nowUNIX: Math.floor(now.getTime() / 1000),
-    oldDate: new Date(0).toISOString(),
-    oldDateUNIX: 0,
+    now: now.timestamp,
+    nowUNIX: now.timestampUNIX,
+    oldDate: epoch.timestamp,
+    oldDateUNIX: epoch.timestampUNIX,
   };
 
   const account = resolve(USER_SCHEMA, data || {}, ctx);
