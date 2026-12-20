@@ -8,11 +8,12 @@ const assert = require('node:assert/strict');
 const { describe, test, before, after, needs } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
+const { stamp } = require('@omega.js/account/stamp');
 
 const { DEFAULT_USER } = require('../../../src/services/migrations/lib/user-schema.js');
 const { startProjects } = require('../../lib/emulator-projects.js');
 const {
-  CREATION_TIME, tsObj, emailOf, stageBrand, brandConfig, runService, projectWith,
+  CREATION_TIME, emailOf, stageBrand, brandConfig, runService, projectWith,
   convergedUser, legacyAttribution, foldedTouch, foldedAttribution,
 } = require('../../lib/migrations-fixtures.js');
 
@@ -67,6 +68,22 @@ describe('migrations-users', { skip: needs('firebase', 'java') }, () => {
     });
   });
 
+  test('users: a doc created at its account\'s whole second, rounded down, is left as it is', async () => {
+    const data = convergedUser();
+    const created = { timestamp: '2024-03-01T00:00:20.000Z', timestampUNIX: 1709251220 };
+    data.metadata.created = created;
+    Object.assign(data.consent.legal.grantedAt, created);
+    Object.assign(data.consent.marketing.grantedAt, created);
+
+    const project = await projectWith(google, { [USER]: data });
+    await project.addUser({ uid: 'uid-1', email: emailOf('uid-1'), password: 'fixture-password', createdAt: '2024-03-01T00:00:20.900Z' });
+
+    const result = await runService(brandConfig(), { project, options: { migration: 'users', execute: true } });
+
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(project.writes(), []);
+  });
+
   test('users: legacy plan field is deleted in one write (subscription wins)', async () => {
     const { result, project, left } = await migrate({ ...convergedUser(), plan: { id: 'legacy' } });
 
@@ -104,7 +121,7 @@ describe('migrations-users', { skip: needs('firebase', 'java') }, () => {
   test('users: sparse doc gets the full @omega.js/account backfill with auth-reconciled metadata and consent', async () => {
     const project = await projectWith(google, { [USER]: {} }, ['uid-1']);
     // Firestore's own stamp, the only update time a bare document has
-    const updated = tsObj(await project.updateTime(USER));
+    const updated = stamp(await project.updateTime(USER));
 
     const result = await runService(brandConfig(), { project, options: { migration: 'users', execute: true } });
 
@@ -118,11 +135,11 @@ describe('migrations-users', { skip: needs('firebase', 'java') }, () => {
 
     // Firebase Auth is canonical for identity and creation time
     assert.deepStrictEqual(left.auth, { uid: 'uid-1', email: emailOf('uid-1'), temporary: false });
-    assert.deepStrictEqual(left.metadata, { created: tsObj(CREATION_TIME), updated });
+    assert.deepStrictEqual(left.metadata, { created: stamp(CREATION_TIME), updated });
 
     // Consent backfilled as an implicit signup grant at the reconciled creation time
     assert.strictEqual(left.consent.legal.status, 'granted');
-    assert.strictEqual(left.consent.legal.grantedAt.timestampUNIX, tsObj(CREATION_TIME).timestampUNIX);
+    assert.strictEqual(left.consent.legal.grantedAt.timestampUNIX, stamp(CREATION_TIME).timestampUNIX);
     assert.match(left.consent.legal.grantedAt.text, /Fixture Brand's Terms of Service/);
     assert.strictEqual(left.consent.marketing.status, 'granted');
 

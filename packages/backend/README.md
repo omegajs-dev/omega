@@ -701,7 +701,7 @@ npx @omega.js/backend <command>
 | `mgr logs:read` | Fetch Cloud Function logs from Google Cloud Logging |
 | `mgr logs:tail` | Stream live Cloud Function logs |
 
-Every Firestore/Auth subcommand — reads and writes alike — targets the local emulator by default and reaches live only with `--production` (one rule, no exceptions; `--emulator` is accepted but just names the default). All of them support `--force` to skip confirmation and `--raw` for compact JSON output, and every one prints the stack it hit.
+Every Firestore/Auth subcommand, reads and writes alike, targets the local emulator by default and reaches live only with `--production` (one rule, no exceptions; `--emulator` is accepted but just names the default). A delete under `--production` asks first, and `--yes` approves it ([Questions and --yes](../../docs/devkit/index.md#questions-and---yes)). All of them support `--raw` for compact JSON output, and every one prints the stack it hit.
 
 Logs commands support `--fn <name>` (function name filter), `--severity <level>`, `--since <duration>` (read only), `--limit <n>` (read only), and `--raw`. Requires `gcloud` CLI installed and authenticated.
 

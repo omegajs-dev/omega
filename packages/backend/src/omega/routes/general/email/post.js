@@ -3,10 +3,8 @@
  * Public endpoint to send email using predefined templates
  */
 import path from 'path';
-import lodash from 'lodash';
+import { mergeValue } from '@omega.js/config/merge';
 import { loadTemplate } from '../../../libraries/load-provider.js';
-
-const { merge } = lodash;
 
 export default async ({ ctx, omega, data }) => {
   // Validate required parameters
@@ -32,11 +30,7 @@ export default async ({ ctx, omega, data }) => {
   let emailPayload;
   try {
     const script = loadTemplate(path.join(import.meta.dirname, 'templates'), data.id);
-    emailPayload = merge(
-      {},
-      DEFAULT,
-      script(data, omega.config),
-    );
+    emailPayload = mergeValue(DEFAULT, script(data, omega.config));
   } catch (e) {
     return ctx.respond(`${data.id} is not a valid email ID.`, { code: 400 });
   }
@@ -70,7 +64,7 @@ export default async ({ ctx, omega, data }) => {
 
   // Add delay if specified
   if (emailPayload.delay) {
-    emailPayload.payload.sendAt = Math.round((new Date().getTime() + emailPayload.delay) / 1000);
+    emailPayload = mergeValue(emailPayload, { payload: { sendAt: Math.round((Date.now() + emailPayload.delay) / 1000) } });
   }
 
   ctx.log('Email payload:', emailPayload);

@@ -126,7 +126,7 @@ class WatchCommand extends BaseCommand {
   }
 
   /**
-   * Interactive execute (bem watch)
+   * Interactive execute (omega watch)
    */
   async execute() {
     const config = this.getConfig();

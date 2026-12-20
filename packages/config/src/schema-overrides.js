@@ -8,21 +8,24 @@
 // A platform's install knobs beside its `formats`, handed to electron-builder
 const knob = (path, type, description) => ({ path: `platforms.${path}`, type, required: false, description });
 
+// The architectures of a platform: one word, or a list of words
+const archKnob = (platform, description) => ({ ...knob(`${platform}.arch`, 'array|string', description), itemType: 'string' });
+
 const DESKTOP = [
-  knob('mac.arch', 'array|string', 'The mac architectures built (`universal`, `x64`, `arm64`).'),
+  archKnob('mac', 'The mac architectures built (`universal`, `x64`, `arm64`).'),
   knob('mac.entitlements', 'object', 'The mac hardened-runtime entitlements: a map of entitlement key to value, merged over the defaults; a null removes a default.'),
   knob('mac.mas.enabled', 'boolean', 'Mac App Store distribution: reserved, not implemented yet (the audit warns when true).'),
   knob('mac.mas.provisioningProfile', 'string', 'The Mac App Store provisioning profile path (reserved).'),
   knob('mac.mas.entitlements', 'string', 'The Mac App Store entitlements plist (reserved).'),
   knob('mac.mas.entitlementsInherit', 'string', 'The Mac App Store inherited entitlements plist (reserved).'),
-  knob('windows.arch', 'array|string', 'The Windows architectures built (`x64`, `ia32`, `arm64`).'),
+  archKnob('windows', 'The Windows architectures built (`x64`, `ia32`, `arm64`).'),
   knob('windows.oneClick', 'boolean', 'NSIS one-click install (no wizard).'),
   knob('windows.desktopShortcut', 'boolean', 'NSIS creates a desktop shortcut.'),
   knob('windows.startMenuShortcut', 'boolean', 'NSIS creates a Start-menu shortcut.'),
   knob('windows.runAfterFinish', 'boolean', 'NSIS launches the app when the install finishes.'),
   knob('windows.perMachine', 'boolean', 'NSIS installs for every user rather than the current one.'),
   knob('windows.signing.cloud', 'object', 'The cloud signing provider and its options, for the `cloud` signing strategy.'),
-  knob('linux.arch', 'array|string', 'The Linux architectures built (`x64`, `arm64`).'),
+  archKnob('linux', 'The Linux architectures built (`x64`, `arm64`).'),
   {
     path:        'electronBuilder',
     type:        'object',

@@ -15,8 +15,10 @@ module.exports = omega.functions;
 `initialize(options)` is synchronous (Firebase reads a functions entry's exports at module load) and returns the instance. It:
 - loads the `.env` cascade and the composed config (`omega.config`, with `config.resolved`), and resolves the environment once
 - initializes Firebase Admin (`omega.firebase.admin`, `omega.firebase.app`)
-- builds the process services (`omega.utilities`, `omega.storage()`, `omega.email`, `omega.ai`) and the instance's own logger (`omega.logger`)
+- builds the process services (`omega.storage()`, `omega.email`, `omega.ai`) and the instance's own logger (`omega.logger`)
 - wires the built-in Cloud Functions into `omega.functions` (`omega_api`, the auth and Firestore triggers, the cron schedules), or starts the custom server
+
+- `omega.utilities` is there before `initialize()`: the instance builds it, so a schema's `omega.utilities.randomId()` works in a process that never boots, such as the stdio MCP server.
 
 The option list and every member of the instance: [the guide](index.md#the-consumer-entry).
 

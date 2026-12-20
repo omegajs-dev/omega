@@ -324,7 +324,7 @@ describe('newsletter', () => {
     }
   });
 
-  test('newsletter: extension automation creates the missing segment and the re-verify confirms it', async (t) => {
+  for (const yes of [false, true]) test(`newsletter: extension automation${yes ? ', started by --yes with no question,' : ''} creates the missing segment and the re-verify confirms it`, async (t) => {
     const full = convergedResponses().getSegments;
     let segmentsCalls = 0;
     const api = fakeBeehiiv({
@@ -340,9 +340,9 @@ describe('newsletter', () => {
     t.mock.method(opener, 'openExternal', async () => true); // the Enter gate always opens, never a real browser in tests
     const tty = openTtyPrompt();
     try {
-      const env = ownEnv({ OMEGA_WEBHOOK_KEY: WEBHOOK_KEY, OMEGA_EXTENSION_PORT: String(port) });
+      const env = ownEnv({ OMEGA_WEBHOOK_KEY: WEBHOOK_KEY, OMEGA_EXTENSION_PORT: String(port), OMEGA_YES: yes ? '1' : undefined });
       const running = runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api, options: { env } });
-      await tty.answer('Create missing segments?', '\r');   // default: Automate via extension
+      if (!yes) await tty.answer('Create missing segments?', '\r'); // default: Automate via extension
       await tty.answer('Press Enter to open the Beehiiv segments page', '\r');
       await tty.answer('(enter)=done', '\r');               // publication selected: start the automation
       const result = await running;

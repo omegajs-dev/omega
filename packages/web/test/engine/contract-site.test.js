@@ -291,6 +291,32 @@ describe('static', () => {
     }
   });
 
+  // The company tree as a deploy's runner holds it: the generated layer beside the brand config
+  test('a brandmark and a theme only the company holds: the build ships the favicon set made from the one and renders through the other', async () => {
+    const carried = 'config/company-resolved';
+    const { target } = brandWithWeb({
+      brand: {
+        'config/omega.json5': `{
+          brand: { id: 'fixture', name: 'Fixture', url: 'https://fixture.example.com', description: 'A fixture brand.' },
+          company: { id: 'contract-fixture-co' },
+          theme: { id: 'company-skin' },
+          targets: { web: { type: 'web' } },
+        }`,
+        [`${carried}.json5`]: `{ config: {}, company: { id: 'contract-fixture-co', name: 'Fixture Co' } }`,
+        [`${carried}/assets/logo/brandmark.svg`]: BRANDMARK_SVG,
+        [`${carried}/themes/company-skin/_layouts/skin.html`]: '<main id="company-skin">{{ content }}</main>',
+      },
+      target: { 'src/pages/skin.html': '---\nlayout: skin\npermalink: /skin\n---\nhello' },
+    });
+
+    await buildIn(target);
+
+    const dist = path.join(target, 'dist');
+    assert.ok(fs.existsSync(path.join(dist, 'assets', 'images', 'favicon', 'site.webmanifest')), 'the favicon set shipped');
+    assert.strictEqual(fs.readFileSync(path.join(dist, 'assets', 'images', 'brand', 'brandmark.svg'), 'utf8'), BRANDMARK_SVG);
+    assert.match(fs.readFileSync(path.join(dist, 'skin.html'), 'utf8'), /<main id="?company-skin"?>\s*hello/);
+  });
+
   test('the nav takes the brandmark svg the build derived', async () => {
     const { dist } = await brandmarkOnlyBuild();
     const $ = cheerio.load(fs.readFileSync(path.join(dist, 'index.html'), 'utf8'));

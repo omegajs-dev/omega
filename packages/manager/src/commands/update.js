@@ -90,10 +90,7 @@ module.exports = async (options = {}) => {
       rootResult = await devkitUpdate.runUpdate({
         dir: brandRoot,
         only: [ROOT_PACKAGE],
-        dryRun: options.dryRun,
-        major: options.major,
-        minAge: options.minAge,
-        forceFresh: options.forceFresh,
+        ...devkitUpdate.updateFlags(options),
         env,
       });
       summary.push({ name: 'brand root', ok: true });

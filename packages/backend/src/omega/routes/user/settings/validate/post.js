@@ -2,7 +2,7 @@ import _ from 'lodash';
 import jetpack from 'fs-jetpack';
 import powertools from 'node-powertools';
 import path from 'path';
-import { isPlainObject } from '@omega.js/config/merge';
+import { deepMerge, isPlainObject } from '@omega.js/config/merge';
 import { validate } from '../../../../helpers/schema.js';
 import { loadHandler } from '../../../../libraries/load-handler.js';
 
@@ -39,8 +39,8 @@ export default async ({ ctx, omega, user, data }) => {
     userData = doc.data();
   }
 
-  // Merge existing and new settings
-  const mergedSettings = _.merge({}, data.existingSettings, data.newSettings);
+  // The new settings over the stored ones
+  const mergedSettings = deepMerge(data.existingSettings, data.newSettings);
 
   // Resolve defaults path
   const resolvedPath = path.join(omega.cwd, 'defaults.js');

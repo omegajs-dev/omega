@@ -13,9 +13,8 @@ const { describe, test, mkTmp, writeLinkedTree, ownEnv } = require('@omega.js/de
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
-const { recordBrand } = require('@omega.js/config');
-
 const targets = require('../../../src/services/update/write/targets.js');
+const { reversedKeys } = require('../../lib/reversed-keys.js');
 
 // Counted on disk: dist/ is excluded from the fingerprint sweep, so the build
 // recording itself never dirties the target's own input set.
@@ -50,10 +49,11 @@ function stageBrand({ linked = false, version = '0.1.0' } = {}) {
   return { root, targetPath, frameworkPath };
 }
 
-/** Run the update service's write handler over the staged brand. */
-function run(root, targetPath, options = {}) {
+/** Run the update service's write handler over the staged brand; `companyRoot` is the tree a manage run hands it. */
+function run(root, targetPath, { companyRoot = null, ...options } = {}) {
   return targets({
     brandRoot: root,
+    companyRoot,
     targets: [{ name: 'website', path: targetPath, target: 'web' }],
     options: { shell: process.env, ...options },
   });
@@ -91,6 +91,26 @@ describe('update', () => {
     assert.ok(cache.targets.website.files, 'target-file fingerprint cached');
     assert.ok(cache.targets.website.frameworks, 'framework fingerprint cached');
     assert.ok(cache.targets.website.updatedAt, 'stamped');
+  });
+
+  test('a cache file naming its targets in another order is left as it is when nothing builds', async () => {
+    const { root, targetPath } = stageBrand();
+    const adminPath = path.join(root, 'targets', 'admin');
+    jetpack.copy(targetPath, adminPath);
+    const runBoth = () => targets({
+      brandRoot: root,
+      targets: [{ name: 'website', path: targetPath, target: 'web' }, { name: 'admin', path: adminPath, target: 'web' }],
+      options: { shell: process.env },
+    });
+    await runBoth();
+
+    const file = path.join(root, '.omega', 'cache', 'update.json');
+    const reordered = JSON.stringify(reversedKeys(readCacheFile(root)));
+    jetpack.write(file, reordered);
+    await runBoth();
+
+    assert.deepStrictEqual([buildCount(targetPath), buildCount(adminPath)], [1, 1], 'nothing to build');
+    assert.strictEqual(jetpack.read(file), reordered);
   });
 
   // ─── Target files ────────────────────────────────────────────────────────────
@@ -151,36 +171,55 @@ describe('update', () => {
     assert.strictEqual(buildCount(targetPath), 3, 'an untouched overlay leaves the target converged');
   });
 
-  // the company layer is part of a build's input set too, and it resolves
-  // through the ONE rule: the same relative path inside the company tree.
+  // the company layer is part of a build's input set too: the same relative
+  // paths, inside the company tree.
   test('a company config or .env edit triggers the build again', async () => {
     const { root, targetPath } = stageBrand();
 
-    const companyBrandRoot = mkTmp('omega-update-company-');
-    jetpack.write(path.join(companyBrandRoot, 'company', 'config', 'omega.json5'), '{ monitoring: { providers: { sentry: { org: "fixture-co" } } } }');
-    jetpack.write(path.join(companyBrandRoot, 'company', '.env'), 'COMPANY_KEY="value"\n');
-    recordBrand({ id: 'fixture-co', root: companyBrandRoot, name: 'Fixture Co', url: 'https://fixture-co.test' });
-    jetpack.write(path.join(root, 'config', 'omega.json5'), `{ brand: { id: 'fixture', name: 'Fixture' }, company: { id: 'fixture-co' } }`);
+    const companyRoot = mkTmp('omega-update-company-');
+    jetpack.write(path.join(companyRoot, 'config', 'omega.json5'), '{ monitoring: { providers: { sentry: { org: "fixture-co" } } } }');
+    jetpack.write(path.join(companyRoot, '.env'), 'COMPANY_KEY="value"\n');
 
-    await run(root, targetPath);
+    await run(root, targetPath, { companyRoot });
 
-    jetpack.write(path.join(companyBrandRoot, 'company', 'config', 'omega.json5'), '{ monitoring: { providers: { sentry: { org: "fixture-co-renamed" } } } }');
-    await run(root, targetPath);
+    jetpack.write(path.join(companyRoot, 'config', 'omega.json5'), '{ monitoring: { providers: { sentry: { org: "fixture-co-renamed" } } } }');
+    await run(root, targetPath, { companyRoot });
     assert.strictEqual(buildCount(targetPath), 2, 'a company config edit is fresh input');
 
-    jetpack.write(path.join(companyBrandRoot, 'company', '.env'), 'COMPANY_KEY="changed value"\n');
-    await run(root, targetPath);
+    jetpack.write(path.join(companyRoot, '.env'), 'COMPANY_KEY="changed value"\n');
+    await run(root, targetPath, { companyRoot });
     assert.strictEqual(buildCount(targetPath), 3, 'a company .env edit is fresh input');
 
-    jetpack.write(path.join(companyBrandRoot, 'company', '.env.development'), 'COMPANY_KEY="from the overlay"\n');
-    await run(root, targetPath);
+    jetpack.write(path.join(companyRoot, '.env.development'), 'COMPANY_KEY="from the overlay"\n');
+    await run(root, targetPath, { companyRoot });
     assert.strictEqual(buildCount(targetPath), 4, 'a company overlay is fresh input');
 
-    await run(root, targetPath);
+    await run(root, targetPath, { companyRoot });
     assert.strictEqual(buildCount(targetPath), 4, 'an untouched company layer leaves the target converged');
   });
 
   // ─── Frameworks ──────────────────────────────────────────────────────────────
+  test('a company theme edit and a brand brandmark edit each trigger the build again, an untouched rerun does not', async () => {
+    const { root, targetPath } = stageBrand();
+    const companyRoot = mkTmp('omega-update-company-theme-');
+    const sheet = path.join(companyRoot, 'themes', 'acme', 'css', 'main.scss');
+    const brandmark = path.join(root, 'assets', 'logo', 'brandmark.svg');
+    jetpack.write(sheet, 'body { color: red }');
+    jetpack.write(brandmark, '<svg/>');
+
+    await run(root, targetPath, { companyRoot });
+    await run(root, targetPath, { companyRoot });
+    assert.strictEqual(buildCount(targetPath), 1);
+
+    jetpack.write(sheet, 'body { color: rebeccapurple }');
+    await run(root, targetPath, { companyRoot });
+    assert.strictEqual(buildCount(targetPath), 2);
+
+    jetpack.write(brandmark, '<svg xmlns="http://www.w3.org/2000/svg"/>');
+    await run(root, targetPath, { companyRoot });
+    assert.strictEqual(buildCount(targetPath), 3);
+  });
+
   test('an installed framework version bump triggers the build again', async () => {
     const { root, targetPath, frameworkPath } = stageBrand();
 

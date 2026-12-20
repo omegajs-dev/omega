@@ -34,6 +34,16 @@ describe('Consumer MCP tools: they load, and every route tool names a shipped ro
     }
   });
 
+  test('every-route-tool-offers-the-inputs-its-route-schema-declares', () => {
+    const [list, create] = ['list_notes', 'create_note'].map((name) => loadConsumerTools(SRC).find((t) => t.name === name));
+
+    assert.ok(list.inputSchema.properties.limit.description, 'list_notes offers a described limit');
+    assert.strictEqual(list.inputSchema.properties.limit.default, 20, 'with the default its route takes');
+    assert.deepStrictEqual(Object.keys(create.inputSchema.properties), ['text'], 'create_note offers the text alone, never the id its schema makes');
+    assert.ok(create.inputSchema.properties.text.description, 'described');
+    assert.deepStrictEqual(create.inputSchema.required, ['text']);
+  });
+
   test('the-handler-tool-runs-its-own-code-and-names-no-path', () => {
     const tool = loadConsumerTools(SRC).find((t) => t.name === 'count_notes');
 

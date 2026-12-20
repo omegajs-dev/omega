@@ -130,6 +130,42 @@ describe('layers', () => {
       ]);
   });
 
+  // One tree per level, each a folder the theme may sit in, over a packaged base and theme of the same id
+  function levels(files) {
+    const root = fixture({ 'themes/acme/main.scss': '', 'themes/base/main.scss': '', ...files });
+    const options = {
+      activeTheme: 'acme',
+      consumerDir: path.join(root, 'brand', 'src'),
+      brandRoot: path.join(root, 'brand'),
+      companyRoot: path.join(root, 'company'),
+      themesDir: path.join(root, 'themes'),
+    };
+    return { root, chain: () => resolveThemeLayers(options).map((dir) => path.relative(root, dir)) };
+  }
+
+  test('a theme is won whole by the strongest level holding its id: the target, the brand, the company, the package', () => {
+    const company = { 'company/themes/acme/main.scss': '' };
+    const brand = { ...company, 'brand/themes/acme/main.scss': '' };
+    const target = { ...brand, 'brand/src/themes/acme/main.scss': '' };
+    const base = path.join('themes', 'base');
+
+    assert.deepStrictEqual(levels(company).chain(), [path.join('company', 'themes', 'acme'), base]);
+    assert.deepStrictEqual(levels(brand).chain(), [path.join('brand', 'themes', 'acme'), base]);
+    assert.deepStrictEqual(levels(target).chain(), [path.join('brand', 'src', 'themes', 'acme'), base]);
+  });
+
+  test('a plain file named like the theme hides no weaker level\'s folder', () => {
+    const { chain } = levels({ 'brand/themes/acme': 'a file', 'company/themes/acme/main.scss': '' });
+
+    assert.deepStrictEqual(chain(), [path.join('company', 'themes', 'acme'), path.join('themes', 'base')]);
+  });
+
+  test('a company\'s base theme is the last layer, and the packaged one is out of the chain', () => {
+    const { chain } = levels({ 'company/themes/base/main.scss': '' });
+
+    assert.deepStrictEqual(chain(), [path.join('themes', 'acme'), path.join('company', 'themes', 'base')]);
+  });
+
   test('a consumerDir without a local copy falls back to the packaged theme', () => {
     const root = fixture({
       'themes/newsflash/main.scss': '',

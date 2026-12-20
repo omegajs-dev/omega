@@ -1,6 +1,6 @@
 import path from 'path';
 import loadProvider from '../../../libraries/load-provider.js';
-import powertools from 'node-powertools';
+import { stamp } from '@omega.js/client/modules/stamp.js';
 import { sendDisputeEmail } from './send-dispute-email.js';
 
 /**
@@ -47,9 +47,7 @@ export default async ({ ctx, context, change }) => {
     // Search for the matching charge
     const match = await providerModule.searchAndMatch(alert, ctx);
 
-    // Build timestamps
-    const now = powertools.timestamp(new Date(), { output: 'string' });
-    const nowUNIX = powertools.timestamp(now, { output: 'unix' });
+    const now = stamp();
 
     if (!match) {
       // No matching charge found
@@ -62,10 +60,7 @@ export default async ({ ctx, context, change }) => {
           email: 'pending',
         },
         metadata: {
-          completed: {
-            timestamp: now,
-            timestampUNIX: nowUNIX,
-          },
+          completed: now,
         },
       }, { merge: true });
 
@@ -104,10 +99,7 @@ export default async ({ ctx, context, change }) => {
       },
       errors: result.errors,
       metadata: {
-        completed: {
-          timestamp: now,
-          timestampUNIX: nowUNIX,
-        },
+        completed: now,
       },
     }, { merge: true });
 

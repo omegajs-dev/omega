@@ -4,13 +4,15 @@
  *
  * With no TTY, input/select/checkbox THROW instead of hanging forever, and confirm
  * returns its default unless the call passes { required: true }: a destructive or
- * critical confirmation must never be auto-accepted. A caller with a non-prompting
- * fallback gates on isInteractive(). Each takes `env`, default `process.env`, in its options.
+ * critical confirmation needs a person or `--yes`, which answers every yes/no question
+ * here. A caller with a non-prompting fallback gates on isInteractive(). Each takes
+ * `env`, default `process.env`, in its options.
  *
- * Test seam: setPromptStreams({ input, output }) routes the REAL inquirer prompts
- * through the given streams; an input with isTTY = true counts as interactive.
+ * Test seam: setPromptStreams({ input, output }) routes the REAL inquirer prompts.
  */
 const { input: _input, select: _select, checkbox: _checkbox, confirm: _confirm, password: _password } = require('@inquirer/prompts');
+const { YES_ENV } = require('./argv.js');
+const { refusal } = require('./scaffold-guard.js');
 const opener = require('./open.js');
 
 let _streams = null;
@@ -55,6 +57,11 @@ function getPromptStreams() {
   };
 }
 
+// Whether the run was typed with `--yes`.
+function saidYes({ env = process.env }) {
+  return env[YES_ENV] === '1';
+}
+
 function assertInteractive({ env }) {
   if (!isInteractive({ env })) {
     throw new Error(
@@ -82,8 +89,14 @@ function password({ env, ...opts } = {}) {
 
 /**
  * Single-choice list. Throws without a TTY.
+ * @param {object} options - Inquirer's own, plus `env`
+ * @param {*} [options.yes] - The choice value that means yes, which `--yes` answers; a pick with none is always asked.
  */
-function select({ env, ...opts } = {}) {
+function select({ env, yes, ...opts } = {}) {
+  if (yes !== undefined && saidYes({ env })) {
+    return Promise.resolve(yes);
+  }
+
   assertInteractive({ env });
   return _select(opts, _streams || undefined);
 }
@@ -97,16 +110,23 @@ function checkbox({ env, ...opts } = {}) {
 }
 
 /**
- * Yes/no confirmation. Without a TTY, non-required confirms auto-return
- * their default value; pass { required: true } for confirmations that must
- * never be auto-accepted (those throw instead).
+ * Yes/no confirmation, true under `--yes`. Without a TTY a confirm returns its default.
+ * @param {object} options - Inquirer's own, plus `env`
+ * @param {boolean} [options.required] - Never take the default: without a TTY it is refused, naming `--yes`.
+ * @param {boolean} [options.doneByHand] - Asks whether a person did a step on a website, so `--yes` never answers it.
  */
-function confirm({ env, ...opts } = {}) {
-  if (!isInteractive({ env }) && !opts.required) {
+function confirm({ env, doneByHand = false, ...opts } = {}) {
+  if (!doneByHand && saidYes({ env })) {
+    return Promise.resolve(true);
+  }
+
+  if (!isInteractive({ env })) {
+    if (opts.required) {
+      throw refusal(`No terminal to answer "${opts.message}": pass --yes to approve it.`);
+    }
     return Promise.resolve(opts.default ?? true);
   }
 
-  assertInteractive({ env });
   return _confirm(opts, _streams || undefined);
 }
 

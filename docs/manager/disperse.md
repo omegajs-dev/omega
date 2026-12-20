@@ -11,7 +11,7 @@ it moves nothing at all:
   file humans and the manager edit, and each verb composes its target's runtime env from the
   cascade by schema. No machine writes a target `.env`.
 - **signing artifacts**, its last operation, are READ IN PLACE. The signing tree
-  (`<company or brand root>/.omega/certificates/apple/`, company tier first) is where the
+  (`.omega/certificates/apple/`, each file the brand's own, else its company's) is where the
   certificates walk writes them and where every reader reads them, and the paths into it derive
   ONCE at the desktop env load (`@omega.js/devkit/signing-env`). Copying them into each target's
   `config/certs/` meant two homes for one fact, and the dispersed duplicate is what a build could
@@ -33,7 +33,7 @@ prints one line, `⊘ no operations`, and returns success.
 
 ## Where signing material lives now
 
-- The tree, its two tiers and the write side: [certificates](certificates.md) and
+- The tree, its two levels and the write side: [certificates](certificates.md) and
   `@omega.js/devkit/signing-tree`.
 - The derivation every desktop reader shares, and what `validate-certs` judges:
   [the desktop guide's signing section](../desktop/index.md).

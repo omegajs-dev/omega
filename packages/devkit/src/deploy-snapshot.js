@@ -4,8 +4,8 @@
  * index on the deploy ref's re-rooted previous snapshot, its root the brand
  * folder, and pushed as a fast-forward; the one write to a DEFAULT branch is
  * `pushWorkflowFiles`. What rides is what the brand's ignore rules allow, plus
- * the paths force-added past them (the staged install, the company layer's
- * resolved file). The token travels in the environment through
+ * the paths force-added past them (the staged install, the resolved company
+ * layer). The token travels in the environment through
  * `@omega.js/devkit/git-auth`, never in argv.
  * The full contract: docs/shared/deploys.md § The snapshot push.
  */
@@ -15,7 +15,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const jetpack = require('fs-jetpack');
-const { resolveCompany, companySection, COMPANY_RESOLVED_FILE } = require('@omega.js/config');
+const { resolveCompany, companySection, BRANDMARK_SOURCE, COMPANY_RESOLVED_DIR, COMPANY_RESOLVED_FILE } = require('@omega.js/config');
 const { gitAuthEnv, scrubToken, scrubbedFailure } = require('./git-auth.js');
 const { composedWorkflowOwner } = require('./ci-workflows.js');
 const { formatJson } = require('./write-json.js');
@@ -25,6 +25,8 @@ const { makeTempDir } = require('./temp-dir.js');
 const API_BASE = 'https://api.github.com';
 const SNAPSHOT_MESSAGE = 'chore(deploy): snapshot the brand for this run';
 const REROOT_MESSAGE = 'chore(deploy): re-root the snapshot chain on the previous snapshot';
+// What a target's build reads off the company tree, so all of it a runner is handed.
+const COMPANY_SHARED = ['themes', BRANDMARK_SOURCE];
 // Where GitHub reads a workflow from, in the repo and on disk alike.
 const WORKFLOWS_DIR = '.github/workflows';
 // GitHub indexes a freshly pushed workflow a few seconds after the push, and a
@@ -92,11 +94,11 @@ async function pushSnapshot(options) {
   const remote = (...args) => execFn('git', args, { cwd: brandRoot, env: { ...env, ...gitAuthEnv(token) } });
   const url = `https://github.com/${owner}/${repo}.git`;
 
-  let companyLayer = null;
+  const companyLayer = [];
   try {
     // Resolved HERE, received THERE: generated before the tree is staged, removed
     // the moment the push is done.
-    companyLayer = writeCompanyLayer(brandRoot, { env });
+    writeCompanyLayer(brandRoot, companyLayer, { env });
 
     const toplevel = git('rev-parse', '--show-toplevel').trim();
     // Index paths are always repo-root relative, so the prefix is what turns
@@ -115,7 +117,7 @@ async function pushSnapshot(options) {
     // What the runner cannot make rides by force past any ignore rule: the
     // staged install and the company answer.
     const required = (options.require || []).filter((entry) => jetpack.exists(path.join(brandRoot, entry)));
-    const forced = [...required, ...(companyLayer ? [COMPANY_RESOLVED_FILE] : [])];
+    const forced = [...required, ...companyLayer];
     if (forced.length) {
       git('add', '-f', '--', ...forced);
     }
@@ -140,7 +142,7 @@ async function pushSnapshot(options) {
 
     return sha;
   } finally {
-    if (companyLayer) jetpack.remove(companyLayer);
+    for (const entry of companyLayer) jetpack.remove(path.join(brandRoot, entry));
     scratch.remove();
   }
 }
@@ -224,27 +226,35 @@ function remoteTip({ remote, url, owner, repo, ref, token }) {
 
 /**
  * Generate the resolved company layer beside the brand config, for a brand that
- * HAS a company somewhere else.
- *
- * A brand with no company, and the company brand itself (`company: { id: 'self' }`,
- * whose `company/` folder is part of its own repo), both resolve off-laptop with
- * no help and get no file.
+ * HAS a company somewhere else: the resolved file, and the shared files a build
+ * reads off the company tree. A brand with no company, and the company brand itself
+ * (`company: { id: 'self' }`, whose `company/` folder is part of its own repo), both
+ * resolve off-laptop with no help and get nothing.
  *
  * @param {string} brandRoot - The brand folder being snapshotted.
+ * @param {string[]} written - The caller's list, brand-root relative: each path is added before
+ *   it is written, so a write that fails halfway is still the caller's to remove.
  * @param {object} options - `env`, as pushSnapshot takes it.
- * @returns {string|null} The generated file, or null when there was nothing to carry.
  */
-function writeCompanyLayer(brandRoot, { env }) {
+function writeCompanyLayer(brandRoot, written, { env }) {
   const resolved = resolveCompany(brandRoot, undefined, { env });
   const company = companySection(resolved);
-  if (!company.id || company.id === 'self') return null;
+  if (!company.id || company.id === 'self') return;
 
-  const file = path.join(brandRoot, COMPANY_RESOLVED_FILE);
   const layer = { config: resolved.config || {}, company };
+  written.push(COMPANY_RESOLVED_FILE);
+  jetpack.write(path.join(brandRoot, COMPANY_RESOLVED_FILE), `// GENERATED by omega deploy: the company layer this run resolved.\n// Never edit, never commit: the snapshot carries it and then removes it.\n${formatJson(layer)}`);
 
-  jetpack.write(file, `// GENERATED by omega deploy: the company layer this run resolved.\n// Never edit, never commit: the snapshot carries it and then removes it.\n${formatJson(layer)}`);
+  // A root is the company's own repo on this machine, so there is a tree to copy from
+  const shared = resolved.root && resolved.dir
+    ? COMPANY_SHARED.filter((entry) => jetpack.exists(path.join(resolved.dir, entry)))
+    : [];
+  if (!shared.length) return;
 
-  return file;
+  const carried = path.join(brandRoot, COMPANY_RESOLVED_DIR);
+  written.push(COMPANY_RESOLVED_DIR);
+  jetpack.remove(carried);
+  for (const entry of shared) jetpack.copy(path.join(resolved.dir, entry), path.join(carried, entry));
 }
 
 /** Does this repo have a commit to seed the index from? */

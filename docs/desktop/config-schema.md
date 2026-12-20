@@ -16,6 +16,7 @@ Validation runs in two places:
   required:    true | false | (config) => bool,
   match:       /^[a-z][a-z0-9+\-.]*$/,         // string-value regex
   enum:        ['normal', 'hidden'],           // value-must-be-in-this-list
+  itemType:    'string',                       // the type of every item of an array
   description: 'Used for the deep-link scheme + default appId.',
 }
 ```

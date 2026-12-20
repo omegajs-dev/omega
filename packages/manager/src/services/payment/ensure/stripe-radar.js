@@ -55,7 +55,7 @@ module.exports = async function ensureStripeRadar(context) {
 
   if (canPrompt(options)) {
     await pressEnterToOpen(radarUrl, 'the Stripe Radar rules page', { env: options.env });
-    const done = await confirm({ message: 'Radar rules added in the Dashboard?', default: false, env: options.env });
+    const done = await confirm({ message: 'Radar rules added in the Dashboard?', default: false, doneByHand: true, env: options.env });
     if (done) {
       writeBrandConfig(context, { [CONFIG_PATH]: true });
       console.log(`      ${chalk.green('✓')} Radar rules confirmed (${desiredRules.length} rules)`);

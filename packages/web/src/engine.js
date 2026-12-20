@@ -8,6 +8,7 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
+const { isDeepStrictEqual } = require('node:util');
 const JSON5 = require('json5');
 const yaml = require('js-yaml');
 const markdownIt = require('markdown-it');
@@ -108,7 +109,7 @@ function deadConfigValueRead(node, trail = []) {
  * Configure an Eleventy instance as an OMEGA web engine.
  * @param {object} eleventyConfig
  * @param {object} options - required: `consumerDir` (the Eleventy input dir) and `siteData` (the resolved omega config).
- *   Layers: `themesDir`, `coreDir`, `defaultsDir` (default: the packaged ones), `activeTheme` (default: siteData.theme.id),
+ *   Layers: `brandRoot` and `companyRoot` (consumer.js's brandLevels), `themesDir`, `coreDir`, `defaultsDir` (default: the packaged ones), `activeTheme` (default: siteData.theme.id),
  *   `layoutMode` ('virtual' by default, or 'farm' with its `farmDir`). Build facts: `assetManifest` (from the asset build),
  *   `version` and `packageName` (the website target's own), `license` (default: the keyless stamp), `pathPrefix` (default:
  *   the domain root), `sampleAnchor` (YYYY-MM-DD, default: OMEGA_SAMPLE_ANCHOR, then today). `dev` (an object or a
@@ -213,7 +214,7 @@ function buildConfig(eleventyConfig, options) {
   site.license = options.license || KEYLESS_STAMP;
 
   // ---- The section bases: consumer → active theme → base (layers.js's `sections` lane;
-  // a consumer-local themes/<id> beats the packaged theme)
+  // the strongest level holding themes/<id> wins it whole)
   const sectionBases = layerDirs('sections', options);
 
   // ---- LiquidJS: Jekyll include syntax + layered include roots, consumer _includes
@@ -984,8 +985,7 @@ function buildConfig(eleventyConfig, options) {
     const merged = clientConfig(pageConfig || config);
     const delta = {};
     for (const section of sections) {
-      if (!(section in merged)) continue;
-      if (JSON.stringify(merged[section]) === JSON.stringify(siteClient[section])) continue;
+      if (!(section in merged) || isDeepStrictEqual(merged[section], siteClient[section])) continue;
       delta[section] = merged[section];
     }
 

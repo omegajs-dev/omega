@@ -147,9 +147,8 @@ async function runManage(startDir, options = {}) {
   // argument, and what we resolved here is provenance.
   const brand = loadBrand(brandRoot, { env });
 
-  // The company TREE for the services that read it directly (Apple signing
-  // material, the workspace's .env order and gitignore); a file two levels
-  // can hold resolves through @omega.js/config's levelFile instead
+  // The company TREE, resolved once for the whole run: a service hands it to each
+  // levelFile lookup, and the workspace reads its own .env order and gitignore there
   brand.companyRoot = company.dir;
 
   // The inheritable company layer itself rides along for provenance: its

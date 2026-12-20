@@ -1,7 +1,7 @@
 /**
  * verbEnv(extra, drop), startTestVerb and runTestVerb: a framework's real
  * `omega test` run as a child in a scratch target, leading its own process group,
- * on an env free of the outer run's runner context, CI flag and run mode, with a
+ * on an env free of the outer run's runner context, CI flag, run mode and `--yes`, with a
  * scratch machine home. timedOutOutput: what a command its limit ended answers.
  * askUntilEnded: the one second ask that ends a run.
  * runKitFixture: the kit's own runner as such a child, over a suite's fixture folder.
@@ -10,10 +10,11 @@
 const { stripVTControlCharacters } = require('node:util');
 const { setTimeout: delay } = require('node:timers/promises');
 const { start, run, mkTmp, SPAWN_TIMEOUT } = require('workkit-core/test');
+const { YES_ENV } = require('../argv.js');
 const { kitBin } = require('./run-kit.js');
 
-// What a verb child never inherits: a CI flag, a run mode, and by prefix an outer run's runner context and facts.
-const DROPPED_ENV = ['CI', 'GITHUB_ACTIONS', 'ENVIRONMENT', 'OMEGA_ENVIRONMENT', 'TEST_EXTENDED_MODE'];
+// What a verb child never inherits: a CI flag, a run mode, an outer `--yes`, and by prefix an outer run's runner context and facts.
+const DROPPED_ENV = ['CI', 'GITHUB_ACTIONS', 'ENVIRONMENT', 'OMEGA_ENVIRONMENT', 'TEST_EXTENDED_MODE', YES_ENV];
 const DROPPED_PREFIXES = ['NODE_TEST', 'OMEGA_TEST', 'WORKKIT_'];
 
 /**

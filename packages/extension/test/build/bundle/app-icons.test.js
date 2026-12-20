@@ -5,11 +5,12 @@
 
 const path  = require('path');
 const fs    = require('fs');
+const { once } = require('node:events');
 const gulp  = require('gulp');
 const sharp = require('sharp');
 const jetpack = require('fs-jetpack');
 const assert = require('node:assert/strict');
-const { describe, test, ownEnv, mkTmp } = require('@omega.js/extension/test');
+const { describe, test, ownEnv, mkTmp, SPAWN_TIMEOUT } = require('@omega.js/extension/test');
 const { stageProject, inProject } = require('../../../dist/test/utils/package-project.js');
 
 const RGB = { red: { r: 255, g: 0, b: 0 }, green: { r: 0, g: 255, b: 0 }, blue: { r: 0, g: 0, b: 255 } };
@@ -49,6 +50,19 @@ function stageBrand() {
   return projectRoot;
 }
 
+// The same brand with no brandmark of its own and a company whose brandmark is green. The company
+// tree is as a deploy's runner holds it: the generated layer beside the brand config.
+function stageCompanyBrand() {
+  const projectRoot = stageBrand();
+  const brandRoot = path.join(projectRoot, '..', '..');
+  const brandmark = path.join(brandRoot, 'config', 'company-resolved', 'assets', 'logo', 'brandmark.svg');
+  jetpack.remove(path.join(brandRoot, 'assets'));
+  jetpack.write(path.join(brandRoot, 'config', 'omega.json5'), `{ brand: { id: 'staged', name: 'Staged' }, company: { id: 'icons-fixture-co' }, targets: { extension: { type: 'extension' } } }`);
+  jetpack.write(path.join(brandRoot, 'config', 'company-resolved.json5'), `{ config: {}, company: { id: 'icons-fixture-co', name: 'Icons Co' } }`);
+  jetpack.write(brandmark, brandmarkSvg('green', 150, 100));
+  return { projectRoot, brandmark };
+}
+
 // A solid-colour PNG of the target's own at config/icon.png.
 async function ownPng(projectRoot, colour) {
   jetpack.dir(path.join(projectRoot, 'config'));
@@ -59,7 +73,8 @@ async function ownPng(projectRoot, colour) {
 // The colour name of the pixel at the given share of the width and height
 // (the centre by default): its strongest channel, or 'clear'.
 async function colourAt(file, x = 0.5, y = 0.5) {
-  const { data, info } = await sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  // The bytes, not the path: sharp answers a path it has read from its own cache
+  const { data, info } = await sharp(fs.readFileSync(file)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const at = (Math.floor(info.height * y) * info.width + Math.floor(info.width * x)) * 4;
   const [r, g, b, alpha] = data.subarray(at, at + 4);
   if (alpha < 128) return 'clear';
@@ -89,6 +104,43 @@ describe('icons task: config/icon.* wins, else the brand brandmark, and only dis
       assert.strictEqual(await colourAt(icon(projectRoot, size)), 'red');
       assert.strictEqual(await colourAt(icon(projectRoot, size), 0.5, 0), 'clear');
     }
+  });
+
+  test('no config/icon.* and no brandmark of the brand\'s own: the icons come from the company\'s, squared the same way', async () => {
+    const { projectRoot } = stageCompanyBrand();
+
+    const failure = await runIcons(projectRoot);
+
+    assert.ok(!failure);
+    assert.strictEqual(await colourAt(icon(projectRoot, 128)), 'green');
+    assert.strictEqual(await colourAt(icon(projectRoot, 128), 0.5, 0), 'clear');
+  });
+
+  test('in dev an edit to the company\'s brandmark makes the icons again', async (t) => {
+    const { projectRoot, brandmark } = stageCompanyBrand();
+    // The task keeps no handle on its watcher, so the real one is kept here to close it
+    const watchers = [];
+    const { watch } = gulp;
+    t.mock.method(gulp, 'watch', (...args) => {
+      const watcher = watch(...args);
+      watchers.push(watcher);
+      return watcher;
+    });
+    t.after(() => Promise.all(watchers.map((watcher) => watcher.close())));
+
+    const env = ownEnv({ OMEGA_ENVIRONMENT: undefined, OMEGA_BUILD_MODE: undefined });
+    await inProject(projectRoot, async (task) => {
+      await new Promise((resolve) => task(resolve));
+      await once(watchers[0], 'ready');
+      assert.strictEqual(await colourAt(icon(projectRoot, 128)), 'green');
+
+      // Saved again until it lands: an OS watcher can drop an edit made as it reports ready
+      await t.waitFor(async () => {
+        const colour = await colourAt(icon(projectRoot, 128));
+        if (colour !== 'blue') jetpack.write(brandmark, brandmarkSvg('blue'));
+        assert.strictEqual(colour, 'blue');
+      }, { timeout: SPAWN_TIMEOUT, interval: 2000 });
+    }, 'gulp/tasks/icons.js', { env });
   });
 
   test('config/icon.png is the source over the brand brandmark', async () => {

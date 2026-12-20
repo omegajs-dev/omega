@@ -1,7 +1,7 @@
 /**
  * Static-asset channel: files that ship to the built site VERBATIM: the
- * framework's core images, then the brand image the target lacks (derived
- * from the brand's brandmark into the brand's cache), then the consumer's
+ * framework's core images, then the brand image the target lacks (derived from
+ * the brand's or its company's brandmark into the brand's cache), then the consumer's
  * WHOLE src/assets tree but the pipeline lanes, copied LAST so its files win
  * collisions. Missing sources are skipped, so a brand with no brandmark
  * builds clean. buildSite runs the copies as its 'static' phase, then mirrors
@@ -68,7 +68,7 @@ const CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
  * the target lacks first, the consumer's own asset layer last (it wins
  * collisions). Sources that don't exist are dropped.
  * @param {object} options
- * @param {string|null} options.brandRoot - brand monorepo root, null for a framework used alone
+ * @param {string|null} options.brandRoot - brand monorepo root, null for a framework used alone; `companyRoot` is its company tree
  * @param {string} options.assetsDir - the consumer's src/assets
  * @param {string} [options.name] - the brand name the derived webmanifest carries
  * @param {string} [options.coreDir] - the framework core layer (default: packaged core)
@@ -99,19 +99,19 @@ async function resolveStaticDirs(options) {
 
 /**
  * The static entries for the brand images this target lacks. The ones made
- * from the brand's brandmark come from `<brandRoot>/.omega/cache/brand-image/
- * <key>/`, which holds the whole made set; a folder already there is reused,
- * so an unchanged brandmark derives nothing.
+ * from the brandmark, the brand's or its company's, come from `<brandRoot>/
+ * .omega/cache/brand-image/<key>/`, which holds the whole made set; a folder
+ * already there is reused, so an unchanged brandmark derives nothing.
  * @param {object} options - As resolveStaticDirs.
  * @returns {Promise<Array<{ src: string, dest: string }>>}
  */
-async function deriveBrandImages({ brandRoot, assetsDir, name, log = () => {} }) {
+async function deriveBrandImages({ brandRoot, companyRoot, assetsDir, name, log = () => {} }) {
   const lacking = [];
 
   for (const image of BRAND_IMAGES) {
     const own = path.join(assetsDir, path.relative('assets', image.own));
-    const found = resolveBrandImage({ own: [own], brandRoot, fallback: null });
-    if (found.from === 'brand') {
+    const found = resolveBrandImage({ own: [own], brandRoot, companyRoot, fallback: null });
+    if (found.brandmark) {
       lacking.push({ image, source: found.path });
     }
   }

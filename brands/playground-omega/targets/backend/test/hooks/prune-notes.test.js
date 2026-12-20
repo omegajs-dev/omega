@@ -6,19 +6,18 @@
  */
 const path = require('path');
 const assert = require('node:assert/strict');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 const { describe, test, emulator, steps } = require('@omega.js/backend/test');
 
 const OWNER = '_test-notes-prune';
 const DAY = 24 * 60 * 60;
 
 function note(id, ageDays) {
-  const timestampUNIX = Math.round(Date.now() / 1000) - (ageDays * DAY);
-
   return {
     id,
     owner: OWNER,
     text: `${ageDays} days old`,
-    metadata: { created: { timestamp: new Date(timestampUNIX * 1000).toISOString(), timestampUNIX } },
+    metadata: { created: stamp(stamp().timestampUNIX - (ageDays * DAY)) },
   };
 }
 

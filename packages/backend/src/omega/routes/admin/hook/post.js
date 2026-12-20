@@ -1,20 +1,20 @@
 /**
  * POST /admin/hook - Run a hook or cron job manually
  *
- * Resolves the hook from the first location that has the file: the framework's
- * crons and events (path="cron/daily/blog-auto-publisher"), its functions/core
- * hooks, the consumer project root, then the consumer's hooks/ directory.
+ * The brand target's own file wins (the path itself, then the path under `hooks/`),
+ * else the framework's crons and events answer (path="cron/daily/blog-auto-publisher").
  *
  * The file is an ES module through the one handler loader, its default export a
  * function (`export default async ({ ctx, omega, ... }) => {}`) or a class with
  * a `main(ctx)` method (`export default class { main(ctx) {} }`).
  */
 import path from 'path';
-import jetpack from 'fs-jetpack';
+import { levelFile } from '@omega.js/config';
 import { loadHandler } from '../../../libraries/load-handler.js';
 
-// The framework's own tree (the events a hook path may name)
-const OMEGA_DIR = path.resolve(import.meta.dirname, '../../..');
+// The framework's own events, the ones a hook path may name
+const EVENTS_DIR = path.resolve(import.meta.dirname, '../../../events');
+
 export default async ({ ctx, omega, user, data, analytics }) => {
 
   if (!user.authenticated && ctx.isProduction()) {
@@ -31,11 +31,26 @@ export default async ({ ctx, omega, user, data, analytics }) => {
 
   ctx.log('Running hook:', data.path);
 
-  const loaded = loadHook(ctx, data.path);
+  let found;
 
-  if (!loaded) {
+  try {
+    found = findHook(omega, data.path);
+  } catch (e) {
+    // A path that climbs or is absolute is the caller's own mistake
+    if (e.code !== 'LEVEL_PATH') {
+      throw e;
+    }
+
+    return ctx.respond(e.message, { code: 400 });
+  }
+
+  if (!found) {
     return ctx.respond(`Hook not found: ${data.path}`, { code: 404 });
   }
+
+  ctx.log(`Running the ${found.level}'s hook file:`, found.path);
+
+  const loaded = loadHook(found.path);
 
   const hookName = data.path.split('/').pop();
   ctx.setLogPrefix(`hook/${hookName}()`);
@@ -66,41 +81,20 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   }
 };
 
-function loadHook(ctx, hookPath) {
-  const omega = ctx.omega;
+function findHook(omega, hookPath) {
+  const file = `${hookPath.replace(/\.js$/, '')}.js`;
 
-  const searchPaths = [
-    // @omega.js/backend internal crons + events (e.g. "cron/daily/blog-auto-publisher")
-    path.join(OMEGA_DIR, 'events', hookPath),
-    // @omega.js/backend internal functions/core
-    path.join(OMEGA_DIR, '..', '..', 'functions', 'core', hookPath),
-    // Consumer project root
-    path.join(omega.cwd, hookPath),
-    // Consumer hooks/ directory
-    path.join(omega.cwd, 'hooks', hookPath),
-  ];
-
-  for (const searchPath of searchPaths) {
-    const resolved = pathify(searchPath);
-    ctx.log('Trying path:', resolved);
-
-    if (!jetpack.exists(resolved)) {
-      continue;
-    }
-
-    // A file that is there loads loudly: a CommonJS hook is refused by name
-    const mod = loadHandler(resolved);
-
-    if (!mod.prototype?.main) {
-      return { type: 'function', handler: mod };
-    }
-
-    return { type: 'class', handler: new mod() };
-  }
-
-  return null;
+  // No brand root: a hook runs inside the deployed function, where no company folder exists
+  return levelFile([file, path.join('hooks', file)], { targetRoot: omega.cwd, frameworkRoot: EVENTS_DIR });
 }
 
-function pathify(p) {
-  return `${p.replace(/\.js$/, '')}.js`;
+function loadHook(file) {
+  // A file that is there loads loudly: a CommonJS hook is refused by name
+  const mod = loadHandler(file);
+
+  if (!mod.prototype?.main) {
+    return { type: 'function', handler: mod };
+  }
+
+  return { type: 'class', handler: new mod() };
 }

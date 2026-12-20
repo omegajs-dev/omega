@@ -22,7 +22,7 @@ const { buildOverrideMap, materializeOverride } = require('../../dist/overrides.
 
 const BASE_FOOTER = 'src/_includes/frontend/sections/footer.html';
 const MAIN_SHEET = 'src/assets/css/main.scss';
-const { CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY, CLI_RUN } = require('../lib/web-target.js');
+const { webTarget, CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY, CLI_RUN } = require('../lib/web-target.js');
 
 /** A consumer tree with a valid config; `extra` seeds files under the root. */
 function consumer({ theme = 'classy', extra = {} } = {}) {
@@ -158,6 +158,29 @@ describe('overrides', () => {
     assert.match(output, /Pages \(omega customize <url>\)/, 'the page lane is printed');
     assert.match(output, new RegExp(`${escapeRegex(BASE_FOOTER)}\\s+shadowed by you$`, 'm'), 'an owned file reads as shadowed, its row naming it once');
     assert.match(output, new RegExp(`${escapeRegex(MAIN_SHEET)}\\s+from (framework|theme:classy)`), 'an un-owned path names the layer it comes from');
+  });
+
+  // The company tree as a deploy's runner holds it: the generated layer beside the brand config
+  test('a company theme\'s files are listed as theme:<id>, and customizing one copies it under the target\'s src/', async (t) => {
+    const include = 'src/_includes/acme/banner.html';
+    const banner = '<aside>the company banner</aside>\n';
+    const root = webTarget({}, 'omega-web-overrides-company-', {
+      brand: {
+        'config/omega.json5': `{
+          brand: { id: 'fixture', name: 'Fixture', url: 'https://fixture.example.com' },
+          company: { id: 'overrides-fixture-co' },
+          theme: { id: 'acme' },
+          targets: { web: { type: 'web' } },
+        }`,
+        'config/company-resolved.json5': `{ config: {}, company: { id: 'overrides-fixture-co', name: 'Fixture Co' } }`,
+        'config/company-resolved/themes/acme/_includes/acme/banner.html': banner,
+      },
+    });
+
+    assert.match(await runIn(t, root, { list: true }), new RegExp(`${escapeRegex(include)}\\s+from theme:acme$`, 'm'));
+
+    await runIn(t, root, { _: ['customize', include] });
+    assert.ok(fs.readFileSync(path.join(root, include), 'utf8').endsWith(banner));
   });
 
   test('a page the consumer owns is listed by its URL, its row naming the file', async (t) => {

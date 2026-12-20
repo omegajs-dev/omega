@@ -1,6 +1,6 @@
 /**
  * Schema-driven validation for resolved omega.json5 configs. runSchema walks
- * the rules (required/type/match/enum/itemEnum, the value checks only on a
+ * the rules (required/type/itemType/match/enum/itemEnum, the value checks only on a
  * PRESENT value; schema.js has the rule format). validateConfig() adds the
  * target's refinements, the `targets` sanity (each key a dir-safe NAME, each
  * entry a known `type`), the `repo` block and web-only `hosting`, the brand's
@@ -44,6 +44,39 @@ function isPresent(v) {
 }
 
 /**
+ * Whether a value is of a rule's type ('|' unions allowed: 'string|boolean').
+ * @param {*} value
+ * @param {string} types - A rule's `type` or `itemType`.
+ * @returns {boolean}
+ */
+function hasType(value, types) {
+  return types.split('|').some((type) => {
+    switch (type) {
+      case 'string':  return typeof value === 'string';
+      case 'boolean': return typeof value === 'boolean';
+      case 'number':  return typeof value === 'number' && Number.isFinite(value);
+      case 'integer': return Number.isInteger(value);
+      case 'array':   return Array.isArray(value);
+      case 'object':  return isPlainObject(value);
+      default:        return true;
+    }
+  });
+}
+
+/**
+ * The one line a value of the wrong type prints.
+ * @param {string} path - The value's config path, a list position in brackets.
+ * @param {*} value
+ * @param {string} expected - The type or union the rule names.
+ * @returns {string}
+ */
+function wrongTypeLine(path, value, expected) {
+  const got = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
+
+  return `config.${path} has wrong type: got ${got}, expected ${expected}`;
+}
+
+/**
  * Walk a config object against a schema array and collect human-readable errors.
  * @param {object} config - The (resolved) config object.
  * @param {object[]} schema - Rule array in the schema.js entry format.
@@ -79,23 +112,17 @@ function runSchema(config, schema) {
       continue;
     }
 
-    // ─── Type check ('|' unions allowed: 'string|boolean') ──────────────────
-    if (rule.type) {
-      const matches = (type) => {
-        switch (type) {
-          case 'string':  return typeof value === 'string';
-          case 'boolean': return typeof value === 'boolean';
-          case 'number':  return typeof value === 'number' && Number.isFinite(value);
-          case 'integer': return Number.isInteger(value);
-          case 'array':   return Array.isArray(value);
-          case 'object':  return isPlainObject(value);
-          default:        return true;
-        }
-      };
-      if (!rule.type.split('|').some(matches)) {
-        errors.push(`config.${rule.path} has wrong type — got ${Array.isArray(value) ? 'array' : typeof value}, expected ${rule.type}`);
-        continue;          // skip secondary checks if the type is wrong
-      }
+    // ─── Type check ─────────────────────────────────────────────────────────
+    if (rule.type && !hasType(value, rule.type)) {
+      errors.push(wrongTypeLine(rule.path, value, rule.type));
+      continue;          // skip secondary checks if the type is wrong
+    }
+
+    // ─── Item type check (arrays): one line per item, at its position ───────
+    if (rule.itemType && Array.isArray(value)) {
+      value.forEach((item, index) => {
+        if (!hasType(item, rule.itemType)) errors.push(wrongTypeLine(itemPath(rule.path, index), item, rule.itemType));
+      });
     }
 
     // ─── Min check (numbers) ────────────────────────────────────────────────

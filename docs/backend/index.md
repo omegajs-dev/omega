@@ -99,7 +99,7 @@ The test runner calls `initialize({ runnerHost: true })`: that alone turns off t
 | `functions` | The Cloud Functions map the consumer exports |
 | `server` | `{ app, server }` once a custom-server backend listens, else `null` |
 | `handlers` | The pre/post hook bag, keyed by function name ([routes.md](routes.md#new-event-handler)) |
-| `utilities`, `email`, `ai`, `storage(options)` | The process services, built once |
+| `utilities`, `email`, `ai`, `storage(options)` | The process services, built once: `utilities` with the instance, so it is there before `initialize()`, the rest in `initialize()` |
 | `sentry` | The capture handle, `null` when reporting is off |
 | `routes.run(name, { req, res }, options)` | Run a request through the pipeline as the named consumer route, from the consumer's own function |
 | `events.run(name, payload)` | Run an event handler through the dispatcher (a relative name loads `<cwd>/events/<name>.js`) |
@@ -148,7 +148,7 @@ A route answers through `ctx.respond()`. An event's `user` is the trigger's Auth
 
 ### Services
 
-`src/omega/services/` holds one class per service, one shape: `class X { constructor(owner) }`. A process service takes `omega` and is built once in `initialize()`; a request service takes `ctx` and is built on first read. A route never constructs one: it reads it off `ctx` or `omega`.
+`src/omega/services/` holds one class per service, one shape: `class X { constructor(owner) }`. A process service takes `omega` and is built once, `utilities` with the instance and the rest in `initialize()`; a request service takes `ctx` and is built on first read. A route never constructs one: it reads it off `ctx` or `omega`.
 
 | Service | Owner | Reached as |
 |---|---|---|
@@ -198,12 +198,12 @@ A route's schema file exports a function of the request, `({ user, body, query, 
 | `context.js`, `context/` | The `Context` class; its logging, response, authentication, parsing and client-info concerns |
 | `pipeline.js` | The request pipeline's steps |
 | `router.js` | `omega_api`'s dispatch: the MCP endpoint, else the framework's route (a consumer route rides its own function) |
-| `framework-dirs.js` | The framework's own `routes/` and `schemas/` paths and `resolveRoutePath()` (a request's route path in them), a leaf the router, the custom server and the MCP tools load |
+| `framework-dirs.js` | The framework's own `routes/` and `schemas/` paths, `resolveRoutePath()` (a request's route path in them) and `schemasDirOf()` (the schemas folder of a served path, the framework's or the brand's), a leaf the router, the custom server and the MCP tools load |
 | `events.js` | The event dispatcher behind every trigger and `omega.events.run()` |
 | `cron.js` | The cron runner: the framework's jobs, then the consumer's `hooks/cron/<schedule>/` |
 | `server.js` | Custom-server mode: the same routes on an express app |
 | `services/` | The services above |
-| `helpers/` | Pure helpers: the schema adapter, the coded error (`errorWithCode(message, code)` in `error-with-code.js`, the one builder of an Error carrying a `code`), log redaction, the resolved config, safe compare |
+| `helpers/` | Pure helpers: the schema adapter, log redaction, the resolved config, safe compare |
 | `libraries/` | Email, AI, payment, analytics, content, the env reader, and the provider libraries |
 | `routes/`, `schemas/` | The framework's built-in routes and their schemas |
 | `events/` | The framework's auth, Firestore and cron handlers |

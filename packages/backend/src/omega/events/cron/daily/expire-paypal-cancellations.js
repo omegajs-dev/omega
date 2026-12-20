@@ -1,4 +1,4 @@
-import powertools from 'node-powertools';
+import { stamp } from '@omega.js/client/modules/stamp.js';
 import transitions from '../../firestore/payments-webhooks/transitions/index.js';
 
 /**
@@ -14,12 +14,10 @@ import transitions from '../../firestore/payments-webhooks/transitions/index.js'
 export default async ({ ctx, omega, context }) => {
   const admin = omega.firebase.admin;
 
-  const now = new Date();
-  const nowStr = powertools.timestamp(now, { output: 'string' });
-  const nowUNIX = powertools.timestamp(nowStr, { output: 'unix' });
+  const now = stamp();
 
   // The read stamp: any payment write newer than this landed AFTER this run's snapshot
-  const sweepReadUNIX = nowUNIX;
+  const sweepReadUNIX = now.timestampUNIX;
 
   ctx.log('Checking for expired PayPal pending cancellations...');
 
@@ -37,8 +35,8 @@ export default async ({ ctx, omega, context }) => {
       const sub = data.subscription;
 
       // Double-check: skip if expires is in the future
-      if (!sub?.expires?.timestampUNIX || sub.expires.timestampUNIX > nowUNIX) {
-        ctx.log(`skip ${uid}: expires=${sub?.expires?.timestamp || 'null'} is still in the future (now=${nowStr})`);
+      if (!sub?.expires?.timestampUNIX || sub.expires.timestampUNIX > now.timestampUNIX) {
+        ctx.log(`skip ${uid}: expires=${sub?.expires?.timestamp || 'null'} is still in the future (now=${now.timestamp})`);
         skipped++;
         continue;
       }
@@ -117,10 +115,7 @@ export default async ({ ctx, omega, context }) => {
             cancellation: { pending: false },
           },
           metadata: {
-            updated: {
-              timestamp: nowStr,
-              timestampUNIX: nowUNIX,
-            },
+            updated: now,
             updatedBy: {
               event: {
                 name: 'cron/daily/expire-paypal-cancellations',

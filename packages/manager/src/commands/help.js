@@ -22,7 +22,7 @@ const VERBS = [
   ['omega update', 'dependency-freshness fan-out over the targets'],
   ['omega bump', "the brand's one version: `patch|minor|major` moves the root and every target"],
   ['omega install', '`i local` links every @omega.js dep to the local monorepo, `i live` restores the registry, brand-wide'],
-  ['omega migrate', 'report what converts a legacy brand: the config, then every target (`--execute` converts)'],
+  ['omega migrate', 'report each retired config and `.env` key, then what the frozen aid finds in each target (`--execute` converts; the rest moves by hand)'],
   ['omega pipeline', 'the live full-cycle test: manage → deploy → verify'],
   ['omega devlog', "the manager's own development log"],
   ['omega version', 'print the installed version'],
@@ -39,7 +39,7 @@ module.exports = async () => {
     console.log(`  ${chalk.cyan(verb.padEnd(pad))}  ${what}`);
   }
   console.log('');
-  console.log(chalk.dim('  Common options: --service=<name>, --dry-run, --continue-on-error, --strict'));
+  console.log(chalk.dim('  Common options: --service=<name>, --dry-run, --yes, --continue-on-error, --strict'));
   console.log('');
   console.log(chalk.bold('New here?'));
   console.log(`  ${chalk.dim('1.')} ${chalk.cyan('Use this template')}  ${chalk.dim(`on ${TEMPLATE_URL}: it makes your own repo`)}`);

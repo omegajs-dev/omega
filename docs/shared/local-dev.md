@@ -57,16 +57,17 @@ omega dev --target=web --port=3001 --no-https  # any other flag rides each leg's
 ## What refreshes when — the redistribution contract
 
 - Most brand-level sources are **redistributed** by the manage cycle, not read by the targets directly.
-- The brandmark is read directly: the web, extension and desktop builds each read `assets/logo/brandmark.svg` themselves, for the brand images their target lacks.
+- The brandmark is read directly: the web, extension and desktop builds each read `assets/logo/brandmark.svg` themselves, the brand's or its company's, for the brand images their target lacks.
 - Target watchers only watch their own dir. So:
 
 | You edited | What moves it | When it lands |
 |---|---|---|
 | `assets/logo/*.svg`, `assets/templates/*.psd` | assets service → derived variants in the gitignored `.omega/assets/`, mtime-diffed (only stale outputs regenerate) | a manage cycle: restart `omega dev`, or run `npm run manage` in the brand |
 | `assets/logo/brandmark.svg` | the web build derives what the target lacks into the gitignored `.omega/cache/brand-image/`, ships it at `assets/images/brand/*` + `assets/images/favicon`, and mirrors `favicon.ico` to the site root (`static-assets.js`) | the web build's `static` phase; the dev server derives at BOOT, no watcher, so a restart picks it up |
-| signing certs | disperse service → each target's gitignored certs dir | the delivery lane: a boot, a `npm run manage`, or a brand-root `omega deploy` |
+| signing certs | nothing copies them: each is read in place, the brand's own over its company's ([manager/certificates.md](../manager/certificates.md)) | the next desktop boot or build |
 | brand `.env` | nothing copies it — every verb composes its target's runtime env (the backend's staged `dist/.env`) from the cascade, filtered by the env schema ([#678](https://github.com/omegajs-dev/omega/issues/678)) | the next build; **the dev watchers reload the env cascade on change** — the backend restages `dist/.env`, and the web + extension dev lanes reload it into `process.env` for the next rebuild ([#681](https://github.com/omegajs-dev/omega/issues/681)). A **NEW** key and an **EDITED** value both land on that rebuild, and a key dropped from the file is dropped from the process — the reload drops what a file layer owns and re-reads the cascade ([#724](https://github.com/omegajs-dev/omega/issues/724)); a **shell**-set value still wins over every file. One limit worth knowing: **desktop is pre-wired only** (its dev pipeline builds once, and the electron child snapshots env at spawn, so nothing there consumes a reload yet) |
 | `config/omega.json5` (brand or local) | nothing — targets read it directly, there is no mirror to disperse | the reading process's own reload (a running backend restages on it; a dev-server restart is always enough) |
+| `themes/<id>/` at the brand root or in the company tree | the web dev loop watches the theme folder that wins, wherever it lives | live |
 | a target's own `src/` | that target's watcher | live |
 
 The short version:

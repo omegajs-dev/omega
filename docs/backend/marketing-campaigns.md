@@ -37,6 +37,7 @@
 - **Push**: dispatches to FCM via `notification.send()` (shared library). The icon falls back to `brand.images.brandmark` and is omitted when unset; the click target falls back to `brand.url` and throws when unset — a push never wears a framework identity.
   - The emulator counts each token in `captured` and reaches no device ([test-framework.md](test-framework.md#push-notifications-are-captured-too)); `omega serve` and production send it.
   - A captured push campaign reads `sent`: `Marketing.campaignSucceeded(results)` is the one rule every sender asks, and it takes a role that succeeded, a token sent or a token captured.
+  - `results.push` is what `notification.send()` answers: `subscribers`, `batches`, `sent`, `captured`, `deleted`, and `error` (the first failure's message) when a batch or the token read failed. A campaign that reached some of its subscribers reads `sent` and keeps that `error`.
 - Content is **markdown** — converted to HTML at send time. Template variables resolved before conversion.
 
 ## Claim/Lease Lifecycle
@@ -57,7 +58,7 @@ Every due campaign is **claimed** before any work happens: the cron transactiona
   - A send that throws there is stored as `failed` with its message, and the route answers as it always did (a missing `brand.url` is still the 400).
 - A `POST` or `PUT` naming a `type` that is not `email` or `push` is refused 400 at the request (`Invalid settings {type}: must be one of [email, push]`), so nothing is stored; both schemas declare `enum: CAMPAIGN_TYPES`.
 - Unknown campaign `type`s on a stored doc and unknown `generator`s are marked `failed` with an `error` field (a config typo must not retry every 10 minutes forever)
-- A **coded 400**, the framework's permanent-fault convention (`errorWithCode(..., 400)` from `src/omega/helpers/error-with-code.js`, and the AI library's invalid-request rejects), is finalized as `failed` with the message in `error`, in ONE pass. Such a fault never heals, so before `sendStartedAt` the lease reclaim would retry it forever (after it, the reclaim fails it, never resends); recurring campaigns fail outright too, since the next occurrence meets the same hole. It is caught in all four places it can arrive:
+- A **coded 400**, the framework's permanent-fault convention (`errorWithCode(..., 400)` from `@omega.js/client/modules/error-with-code.js`, and the AI library's invalid-request rejects), is finalized as `failed` with the message in `error`, in ONE pass. Such a fault never heals, so before `sendStartedAt` the lease reclaim would retry it forever (after it, the reclaim fails it, never resends); recurring campaigns fail outright too, since the next occurrence meets the same hole. It is caught in all four places it can arrive:
   - thrown by the send;
   - thrown by a generator's `generate()` (which the empty-generation attempts ladder never counts);
   - **carried** in a provider result: `sendCampaign()` converts each provider's throw to `{ success: false, error, code }`, so the email path's config-hole 400s reach the cron as data, not as throws;

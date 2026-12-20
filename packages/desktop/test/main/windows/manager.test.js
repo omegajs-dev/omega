@@ -121,6 +121,32 @@ describe('window-manager (main)', () => {
       assert.deepStrictEqual(value.pos, { x: 26, y: 24 });
     });
 
+    test('an option passed as undefined reads as its default', step(async () => {
+      const probe = await omega.windows.create('width-probe', { width: undefined, persistBounds: false });
+
+      const { width } = probe.getBounds();
+
+      probe.destroy();
+      return width;
+    }), (value) => assert.strictEqual(value, 800));
+
+    test('a create call naming one nested key keeps the configured one beside it (mac)', step(async () => {
+      if (process.platform !== 'darwin') {
+        return undefined; // trafficLightPosition is a macOS-only BrowserWindow option
+      }
+
+      omega.config.windows = { ...omega.config.windows, 'tlp-merge-probe': { trafficLightPosition: { x: 26, y: 24 } } };
+      const probe = await omega.windows.create('tlp-merge-probe', { trafficLightPosition: { y: 40 } });
+
+      const pos = probe.getWindowButtonPosition();
+
+      probe.destroy();
+      return pos;
+    }), (value) => {
+      if (value === undefined) return; // not macOS
+      assert.deepStrictEqual(value, { x: 26, y: 40 });
+    });
+
     test('close removes the window from the registry', step(async () => {
       const about = omega.windows.get('about');
       const found = Boolean(about);

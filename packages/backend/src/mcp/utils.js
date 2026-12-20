@@ -4,7 +4,7 @@ const { defaultExport } = require('@omega.js/devkit/run-consumer-hook');
 const safeCompare = require('../omega/helpers/safe-compare.js');
 const { toJsonSchema } = require('../omega/helpers/schema.js');
 const Settings = require('../omega/services/settings.js');
-const { FRAMEWORK_SCHEMAS_DIR, resolveRoutePath } = require('../omega/framework-dirs.js');
+const { resolveRoutePath, schemasDirOf } = require('../omega/framework-dirs.js');
 
 const ROLE_HIERARCHY = {
   admin: ['admin', 'user', 'public'],
@@ -53,8 +53,8 @@ function filterToolsByRole(tools, role) {
  * when a tool lacks `name` or `description`, or both `path` and `handler` (that
  * one logged). A file that fails to load throws naming the file, its cause
  * kept; so does one that is not an ES module whose default export is an array
- * (devkit's one read), and a route tool's `path` without the leading slash
- * (the HTTP path as served, `/notes`).
+ * (devkit's one read), a route tool's `path` without the leading slash (the
+ * HTTP path as served, `/notes`), and a tool withRouteInputs() refuses.
  */
 function loadConsumerTools(cwd) {
   if (!cwd) {
@@ -97,7 +97,7 @@ function loadConsumerTools(cwd) {
     tool._consumer = true;
   }
 
-  return consumerTools;
+  return withRouteInputs(consumerTools, { cwd, label: 'Consumer' });
 }
 
 /**
@@ -119,32 +119,48 @@ function buildToolMap(builtinTools, consumerTools) {
 }
 
 /**
- * A built-in tool's inputs: the JSON Schema of the route schema its call is
- * validated against, named by the router's own resolveRoutePath(), so the tool
- * offers exactly what the route takes.
- * @param {object} tool - `{ method, path }`: the method as a tool writes it
- *   (`GET`) and the path as served (`/omega/admin/firestore`)
+ * A route tool's inputs: the JSON Schema of the route schema its call is
+ * validated against, so the tool offers exactly what the route takes.
+ * @param {object} tool - `{ method, path, schema }`: the method as a tool writes it (`GET`), the
+ *   path as served (`/notes`), and the schema's name when it is not the route path
+ * @param {object} [options] - `{ cwd }`: the consumer's staged folder, for a route of its own
  * @returns {object} The declaration as JSON Schema (toJsonSchema()), read as
  *   Settings.resolve() reads it, for a signed-out caller with an empty request
  * @throws {Error} When the route has no schema file, as declarationOf() throws
  */
-function routeInputSchema({ method, path: servedPath }) {
-  return toJsonSchema(Settings.declarationOf({ dir: FRAMEWORK_SCHEMAS_DIR, schema: resolveRoutePath({ path: servedPath }), request: { method } }));
+function routeInputSchema({ method, path: servedPath, schema = resolveRoutePath({ path: servedPath }) }, { cwd } = {}) {
+  return toJsonSchema(Settings.declarationOf({ dir: schemasDirOf(servedPath, cwd), schema, request: { method } }));
 }
 
 /**
- * The built-in tools, each given its route schema's inputs (routeInputSchema()).
- * @param {object[]} tools - The built-in tool definitions, none typing an `inputSchema`
- * @returns {object[]} A new list, each tool with its `inputSchema`
- * @throws {Error} When a tool types its own `inputSchema`, naming it
+ * Give each route tool its route schema's inputs (routeInputSchema()).
+ * @param {object[]} tools - The tool definitions; one with no `path` is answered as it is
+ * @param {object} [options] - `{ cwd, label }`: the consumer's staged folder, and whose tools a refusal names
+ * @returns {object[]} A new list, each route tool a new object with its `inputSchema`
+ * @throws {Error} Naming the tool, when a route tool also has a `handler`, types its own
+ *   `inputSchema`, or names a route whose schema cannot be read (the cause kept)
  */
-function withRouteInputs(tools) {
+function withRouteInputs(tools, { cwd, label = 'Built-in' } = {}) {
   return tools.map((tool) => {
-    if (Object.hasOwn(tool, 'inputSchema')) {
-      throw new Error(`[@omega.js/backend:mcp] Built-in tool "${tool.name}" types its own inputSchema: a built-in tool's inputs are its route schema's`);
+    if (!tool.path) {
+      return tool;
     }
 
-    return { ...tool, inputSchema: routeInputSchema(tool) };
+    const named = `[@omega.js/backend:mcp] ${label} tool "${tool.name}"`;
+
+    if (tool.handler) {
+      throw new Error(`${named} names both a path and a handler: give it one`);
+    }
+
+    if (Object.hasOwn(tool, 'inputSchema')) {
+      throw new Error(`${named} types its own inputSchema: a route tool's inputs are its route schema's`);
+    }
+
+    try {
+      return { ...tool, inputSchema: routeInputSchema(tool, { cwd }) };
+    } catch (error) {
+      throw new Error(`${named} cannot read its route's schema: ${error.message}`, { cause: error });
+    }
   });
 }
 

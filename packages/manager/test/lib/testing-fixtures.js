@@ -95,10 +95,11 @@ function fakeExec(responses = {}) {
   return fn;
 }
 
-async function runService(config, { root, targets, fetch, exec, options = {} }) {
+async function runService(config, { root, companyRoot, targets, fetch, exec, options = {} }) {
   return service.run({
     brandId: 'fixture-brand',
     brandRoot: root,
+    companyRoot,
     brandConfig: config,
     targets,
     operations: OPERATIONS.testing,

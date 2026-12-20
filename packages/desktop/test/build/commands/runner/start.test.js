@@ -50,7 +50,7 @@ describe('runner command: start and restart', () => {
     // Installed and current, so `start` goes straight to its spawns.
     jetpack.write(path.join(home, '_template', 'config.cmd'), '@echo off\r\n');
     jetpack.write(path.join(home, 'config.json'), { actionsRunnerVersion: runner.ACTIONS_RUNNER_VERSION });
-    jetpack.dir(path.join(home, 'actions-runner-acme'));
+    jetpack.write(path.join(home, 'actions-runner-acme', 'config.cmd'), '@echo off\r\n');
     const start = (env) => runner({
       _: ['runner', 'start'], _home: home, env, _interactive: false, _prompt: {},
       _listeners: () => [],
@@ -148,7 +148,7 @@ describe('runner command: start and restart', () => {
       // Installed and current, so `start` goes straight to its spawns.
       jetpack.write(path.join(home, '_template', 'config.cmd'), '@echo off\r\n');
       jetpack.write(path.join(home, 'config.json'), { actionsRunnerVersion: runner.ACTIONS_RUNNER_VERSION });
-      for (const org of orgs) jetpack.dir(path.join(home, `actions-runner-${org}`));
+      for (const org of orgs) jetpack.write(path.join(home, `actions-runner-${org}`, 'config.cmd'), '@echo off\r\n');
       for (const file of shortcuts) jetpack.write(file, '@echo off\r\n');
 
       const code = await runner({
@@ -170,6 +170,51 @@ describe('runner command: start and restart', () => {
     }
   }));
 
+  // A runner's name is cut at 64 characters, GitHub's limit, on any computer name with an org this long.
+  const LONG = 'a'.repeat(60);
+  for (const [title, orgs, code, down] of [
+    ['`start` brings up the folder of the whole org name behind a name cut to 64 characters', [`${LONG}-one`], undefined, []],
+    ['`start` brings up both folders when two orgs\' names are cut to the same one, naming each org', [`${LONG}-one`, `${LONG}-two`], undefined, []],
+    ['`start` names the org that stayed down when two share a cut name, and exits 1', [`${LONG}-one`, `${LONG}-two`], 1, [`${LONG}-two`]],
+    ['`start` warns with the shortcut\'s name and exits 1 when no org folder is behind it', [], 1, []],
+  ]) {
+    test(title, step(async (t) => {
+      const jetpack = require('fs-jetpack');
+      const runner = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands', 'runner.js'));
+
+      const home = mkTmp('omega-runner-home-');
+      const name = `omega-runner-${require('os').hostname().toLowerCase()}-${LONG}`.slice(0, 64);
+      const shortcut = path.join(SCRATCH_STARTUP_DIR, `${name}.cmd`);
+      t.after(() => jetpack.remove(shortcut));
+      jetpack.write(shortcut, '@echo off\r\n');
+      // Installed and current, so `start` goes straight to its spawns.
+      jetpack.write(path.join(home, '_template', 'config.cmd'), '@echo off\r\n');
+      jetpack.write(path.join(home, 'config.json'), { actionsRunnerVersion: runner.ACTIONS_RUNNER_VERSION });
+      for (const org of orgs) jetpack.write(path.join(home, `actions-runner-${org}`, 'config.cmd'), '@echo off\r\n');
+
+      const logs = [];
+      const warns = [];
+      const spawned = [];
+      const answered = await runner({
+        _: ['runner', 'start'], _home: home, env: boxEnv(), _interactive: false, _prompt: {},
+        _logger: { log: (m) => logs.push(String(m)), warn: (m) => warns.push(String(m)), error: () => {} },
+        _listeners: () => [],
+        _spawn: (dir) => {
+          spawned.push(dir);
+          return down.some((org) => dir.endsWith(org)) ? { ok: false, message: 'run.cmd not found', pid: null } : { ok: true, pid: 1001 };
+        },
+      });
+
+      assert.deepStrictEqual(spawned, orgs.map((org) => path.join(home, `actions-runner-${org}`)));
+      assert.strictEqual(answered, code);
+      for (const org of orgs) {
+        const [lines, ending] = down.includes(org) ? [warns, 'run.cmd not found'] : [logs, '(PID=1001)'];
+        assert.strictEqual(lines.filter((line) => line.includes(org) && line.endsWith(ending)).length, 1, `${org}:\n${lines.join('\n')}`);
+      }
+      assert.strictEqual(warns.some((line) => line.includes(`shortcut name ${name}`)), orgs.length === 0, warns.join('\n'));
+    }));
+  }
+
   test('`start` skips the org whose listener is already alive, naming its PID, and starts the rest', step(async () => {
     // Idempotent: running it twice is running it once. A second listener on
     // one registration is the session-takeover storm, so an alive org is
@@ -190,7 +235,7 @@ describe('runner command: start and restart', () => {
       // Installed and current, so `start` goes straight to its spawns.
       jetpack.write(path.join(home, '_template', 'config.cmd'), '@echo off\r\n');
       jetpack.write(path.join(home, 'config.json'), { actionsRunnerVersion: runner.ACTIONS_RUNNER_VERSION });
-      for (const org of orgs) jetpack.dir(path.join(home, `actions-runner-${org}`));
+      for (const org of orgs) jetpack.write(path.join(home, `actions-runner-${org}`, 'config.cmd'), '@echo off\r\n');
       for (const file of shortcuts) jetpack.write(file, '@echo off\r\n');
 
       const code = await runner({
@@ -227,7 +272,7 @@ describe('runner command: start and restart', () => {
       // Installed and current, so `start` goes straight to its spawns.
       jetpack.write(path.join(home, '_template', 'config.cmd'), '@echo off\r\n');
       jetpack.write(path.join(home, 'config.json'), { actionsRunnerVersion: runner.ACTIONS_RUNNER_VERSION });
-      for (const org of orgs) jetpack.dir(path.join(home, `actions-runner-${org}`));
+      for (const org of orgs) jetpack.write(path.join(home, `actions-runner-${org}`, 'config.cmd'), '@echo off\r\n');
       for (const file of shortcuts) jetpack.write(file, '@echo off\r\n');
 
       const code = await runner({
@@ -262,7 +307,7 @@ describe('runner command: start and restart', () => {
       // Installed and current, so `start` goes straight to its spawns.
       jetpack.write(path.join(home, '_template', 'config.cmd'), '@echo off\r\n');
       jetpack.write(path.join(home, 'config.json'), { actionsRunnerVersion: runner.ACTIONS_RUNNER_VERSION });
-      jetpack.dir(path.join(home, 'actions-runner-acme'));
+      jetpack.write(path.join(home, 'actions-runner-acme', 'config.cmd'), '@echo off\r\n');
       jetpack.write(shortcut, '@echo off\r\n');
 
       await runner({
@@ -299,7 +344,7 @@ describe('runner command: start and restart', () => {
     const spawned = [];
     const killed  = [];
     try {
-      jetpack.dir(path.join(home, 'actions-runner-acme'));
+      jetpack.write(path.join(home, 'actions-runner-acme', 'config.cmd'), '@echo off\r\n');
       jetpack.write(shortcut, '@echo off\r\n');
 
       let threw;
@@ -340,7 +385,7 @@ describe('runner command: start and restart', () => {
       // Installed and current, so `start` goes straight to its spawns.
       jetpack.write(path.join(home, '_template', 'config.cmd'), '@echo off\r\n');
       jetpack.write(path.join(home, 'config.json'), { actionsRunnerVersion: runner.ACTIONS_RUNNER_VERSION });
-      jetpack.dir(path.join(home, 'actions-runner-acme'));
+      jetpack.write(path.join(home, 'actions-runner-acme', 'config.cmd'), '@echo off\r\n');
       jetpack.write(shortcut, '@echo off\r\n');
 
       // Alive for the first two polls, gone on the third.
@@ -382,7 +427,7 @@ describe('runner command: start and restart', () => {
       // Installed and current, so `start` goes straight to its spawns.
       jetpack.write(path.join(home, '_template', 'config.cmd'), '@echo off\r\n');
       jetpack.write(path.join(home, 'config.json'), { actionsRunnerVersion: runner.ACTIONS_RUNNER_VERSION });
-      jetpack.dir(path.join(home, 'actions-runner-acme'));
+      jetpack.write(path.join(home, 'actions-runner-acme', 'config.cmd'), '@echo off\r\n');
       jetpack.write(shortcut, '@echo off\r\n');
 
       const code = await runner({
@@ -443,7 +488,7 @@ describe('runner command: start and restart', () => {
       // Installed and current, so `start` goes straight to its spawns.
       jetpack.write(path.join(home, '_template', 'config.cmd'), '@echo off\r\n');
       jetpack.write(path.join(home, 'config.json'), { actionsRunnerVersion: runner.ACTIONS_RUNNER_VERSION });
-      for (const org of orgs) jetpack.dir(path.join(home, `actions-runner-${org}`));
+      for (const org of orgs) jetpack.write(path.join(home, `actions-runner-${org}`, 'config.cmd'), '@echo off\r\n');
       for (const file of shortcuts) jetpack.write(file, '@echo off\r\n');
 
       // The rule itself, on the two names.
@@ -489,7 +534,7 @@ describe('runner command: start and restart', () => {
       // Installed and current, so `start` goes straight to its spawns.
       jetpack.write(path.join(home, '_template', 'config.cmd'), '@echo off\r\n');
       jetpack.write(path.join(home, 'config.json'), { actionsRunnerVersion: runner.ACTIONS_RUNNER_VERSION });
-      jetpack.dir(path.join(home, 'actions-runner-acme'));
+      jetpack.write(path.join(home, 'actions-runner-acme', 'config.cmd'), '@echo off\r\n');
       jetpack.write(shortcut, '@echo off\r\n');
 
       const code = await runner({

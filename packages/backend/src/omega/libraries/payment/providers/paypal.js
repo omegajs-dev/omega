@@ -1,4 +1,4 @@
-const powertools = require('node-powertools');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 const { paypalIntervalFor, intervalFromPaypal, cadenceFor, addInterval } = require('@omega.js/config');
 const fetchFailure = require('../fetch-failure.js');
 const assertRefundLinkage = require('../refund-linkage.js');
@@ -10,7 +10,6 @@ const instance = () => require('../../../index.js');
 const assertLicensedPayments = require('../license.js');
 const { LIVE_URL, SANDBOX_URL, sessionOf, keepToken, tryAuth } = require('../paypal-session.js');
 const namingResource = require('../naming-resource.js');
-const { stamp } = require('../../stamp.js');
 
 // The statuses of a subscription transaction that took money, refunded since or not
 const PAID_TRANSACTION_STATUSES = ['COMPLETED', 'PARTIALLY_REFUNDED', 'REFUNDED'];
@@ -270,9 +269,6 @@ const PayPal = {
     // Parse custom_id for uid and orderId
     const customData = parseCustomId(rawSubscription.custom_id);
 
-    const now = powertools.timestamp(new Date(), { output: 'string' });
-    const nowUNIX = powertools.timestamp(now, { output: 'unix' });
-
     return {
       product: product,
       status: status,
@@ -291,10 +287,7 @@ const PayPal = {
             name: options.eventName || null,
             id: options.eventId || null,
           },
-          date: {
-            timestamp: now,
-            timestampUNIX: nowUNIX,
-          },
+          date: stamp(),
         },
       },
     };
@@ -310,9 +303,6 @@ const PayPal = {
   toUnifiedOneTime(rawResource, options) {
     options = options || {};
     const config = options.config || {};
-
-    const now = powertools.timestamp(new Date(), { output: 'string' });
-    const nowUNIX = powertools.timestamp(now, { output: 'unix' });
 
     // Resolve product from purchase_units custom_id (orders) or top-level custom_id (subscriptions)
     const purchaseCustomId = rawResource.purchase_units?.[0]?.custom_id;
@@ -334,10 +324,7 @@ const PayPal = {
             name: options.eventName || null,
             id: options.eventId || null,
           },
-          date: {
-            timestamp: now,
-            timestampUNIX: nowUNIX,
-          },
+          date: stamp(),
         },
       },
     };
@@ -717,27 +704,17 @@ function resolveCancellation(raw) {
 
     // Period still active — pending cancellation (user keeps access until period end)
     if (periodEnd && periodEnd > new Date()) {
-      const periodEndStr = powertools.timestamp(periodEnd, { output: 'string' });
-
       return {
         pending: true,
-        date: {
-          timestamp: periodEndStr,
-          timestampUNIX: powertools.timestamp(periodEndStr, { output: 'unix' }),
-        },
+        date: stamp(periodEnd),
       };
     }
 
     // Period has ended: fully cancelled, dated by the status change when PayPal names one
     if (raw.status_update_time) {
-      const cancelDate = powertools.timestamp(new Date(raw.status_update_time), { output: 'string' });
-
       return {
         pending: false,
-        date: {
-          timestamp: cancelDate,
-          timestampUNIX: powertools.timestamp(cancelDate, { output: 'unix' }),
-        },
+        date: stamp(raw.status_update_time),
       };
     }
   }
@@ -780,14 +757,9 @@ function resolveTrial(raw) {
   const trialCount = trialCycle.total_cycles || 1;
   const trialEnd = addInterval(startTime, planUnit(plan, trialFreq.interval_unit), (trialFreq.interval_count || 1) * trialCount);
 
-  const trialEndStr = powertools.timestamp(trialEnd, { output: 'string' });
-
   return {
     claimed: true,
-    expires: {
-      timestamp: trialEndStr,
-      timestampUNIX: powertools.timestamp(trialEndStr, { output: 'unix' }),
-    },
+    expires: stamp(trialEnd),
   };
 }
 
@@ -857,46 +829,21 @@ function resolveExpires(raw) {
     const periodEnd = calculatePeriodEnd(raw);
 
     if (periodEnd && periodEnd > new Date()) {
-      const expiresStr = powertools.timestamp(periodEnd, { output: 'string' });
-
-      return {
-        timestamp: expiresStr,
-        timestampUNIX: powertools.timestamp(expiresStr, { output: 'unix' }),
-      };
+      return stamp(periodEnd);
     }
   }
 
   // Active subs: PayPal's billing_info.next_billing_time is the closest to "period end"
   const nextBilling = raw.billing_info?.next_billing_time;
 
-  if (!nextBilling) {
-    return stamp(0);
-  }
-
-  const expiresDate = powertools.timestamp(new Date(nextBilling), { output: 'string' });
-
-  return {
-    timestamp: expiresDate,
-    timestampUNIX: powertools.timestamp(expiresDate, { output: 'unix' }),
-  };
+  return stamp(nextBilling || 0);
 }
 
 /**
  * Resolve subscription start date from PayPal data
  */
 function resolveStartDate(raw) {
-  const startTime = raw.start_time || raw.create_time;
-
-  if (!startTime) {
-    return stamp(0);
-  }
-
-  const startDate = powertools.timestamp(new Date(startTime), { output: 'string' });
-
-  return {
-    timestamp: startDate,
-    timestampUNIX: powertools.timestamp(startDate, { output: 'unix' }),
-  };
+  return stamp(raw.start_time || raw.create_time || 0);
 }
 
 module.exports = PayPal;

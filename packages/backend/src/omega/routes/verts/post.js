@@ -3,7 +3,7 @@
  * Admin-only. Saves to the verts collection (the serve route's inventory).
  */
 import { isHttpUrl, resetInventoryCache } from './utils.js';
-import { stamp } from '../../libraries/stamp.js';
+import { stamp } from '@omega.js/client/modules/stamp.js';
 
 export default async ({ ctx, omega, user, data, analytics }) => {
 

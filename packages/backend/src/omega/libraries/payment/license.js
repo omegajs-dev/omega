@@ -8,7 +8,7 @@
  * every local lane keeps working. The `test` provider is never gated either.
  */
 const { envReader } = require('../env.js');
-const { errorWithCode } = require('../../helpers/error-with-code.js');
+const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 
 /**
  * Refuse live payment processing on a keyless deploy.

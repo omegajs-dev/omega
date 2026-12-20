@@ -201,13 +201,15 @@ function pushStaged(brandRoot, bare, required = ['omega_modules', 'package-lock.
 /**
  * Give the fixture brand a company layer and push it under that machine's home.
  * @param {{ base: string, brandRoot: string, bare: string }} fixture - From buildFixture().
+ * @param {object} [tree] - More files for the parent's `company/` tree, by relative path.
  */
-async function pushWithCompany({ base, brandRoot, bare }) {
+async function pushWithCompany({ base, brandRoot, bare }, tree = {}) {
   // A parent brand carrying a company/ tree, plus the machine registry line its
   // own runs write: exactly what the dispatching machine has and a runner lacks.
   const parentRoot = path.join(base, 'parent');
   jetpack.write(path.join(parentRoot, 'config', 'omega.json5'), `{ brand: { id: 'acme-co', name: 'Acme Co', url: 'https://acme.test', images: { wordmark: '/wordmark.png' } }, company: { id: 'self' }, cloud: { config: { apiKey: 'acme-co-web-key', projectId: 'acme-co-prod' } } }`);
   jetpack.write(path.join(parentRoot, 'company', 'config', 'omega.json5'), `{ monitoring: { providers: { sentry: { org: 'acme-co' } } } }`);
+  for (const [file, content] of Object.entries(tree)) jetpack.write(path.join(parentRoot, 'company', file), content);
   jetpack.write(path.join(brandRoot, 'config', 'omega.json5'), `{ brand: { id: 'playground', name: 'Playground' }, company: { id: 'acme-co' } }`);
 
   const home = path.join(base, 'home');
@@ -819,6 +821,36 @@ describe('deploy-snapshot', () => {
     await pushWithCompany(fixture);
 
     assert.ok(treeOf(fixture.bare, 'main').includes('config/company-resolved.json5'), 'the runner still receives what this machine resolved');
+  });
+
+  test('a company\'s themes and brandmark ride for the runner\'s lookups, nothing else of its tree does, and they are gone after the push', async () => {
+    const fixture = buildFixture();
+
+    await pushWithCompany(fixture, {
+      'themes/acme/_theme.js': 'export default {};\n',
+      'assets/logo/brandmark.svg': '<svg/>\n',
+      'assets/logo/wordmark.svg': '<svg/>\n',
+      '.env': 'CARRIED_NOWHERE="1"\n',
+    });
+
+    const carried = treeOf(fixture.bare, 'main').filter((file) => file.startsWith('config/company-resolved/'));
+    assert.deepStrictEqual(carried.sort(), [
+      'config/company-resolved/assets/logo/brandmark.svg',
+      'config/company-resolved/themes/acme/_theme.js',
+    ]);
+    assert.strictEqual(jetpack.exists(path.join(fixture.brandRoot, 'config', 'company-resolved')), false);
+  });
+
+  // A file nobody may read stops the copy after its first folder is written
+  test('a company copy that fails halfway stops the push and leaves nothing in the brand\'s config folder', { skip: process.platform === 'win32' && 'no file mode refuses a read on Windows' }, async () => {
+    const fixture = buildFixture();
+    const locked = path.join(fixture.base, 'parent', 'company', 'assets', 'logo', 'brandmark.svg');
+    jetpack.write(locked, '<svg/>\n');
+    fs.chmodSync(locked, 0o000);
+
+    await assert.rejects(pushWithCompany(fixture, { 'themes/acme/_theme.js': 'export default {};\n' }), { code: 'EACCES' });
+
+    assert.deepStrictEqual(jetpack.list(path.join(fixture.brandRoot, 'config')).filter((name) => name.startsWith('company-resolved')), []);
   });
 
   test('a brand with no company generates nothing', async () => {

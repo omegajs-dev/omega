@@ -10,7 +10,7 @@
 const fs   = require('fs');
 const os   = require('os');
 const path = require('path');
-const { envLine, assertEnvReadsBack } = require('@omega.js/config');
+const { envLine, assertEnvReadsBack, envFileValues, loadEnvFile } = require('@omega.js/config');
 const { isTesting } = require('./mode-helpers.js');
 const { setEnvLines } = require('@omega.js/devkit/env-lines');
 const { ENV_FILE } = require('@omega.js/devkit/env-file');
@@ -167,43 +167,23 @@ function detectSigntool({ env = process.env } = {}) {
   return null;
 }
 
-// Read the file into `env` (process.env by default) — only keys the environment
-// does not already carry a value for, and only non-empty values from the file.
-// Returns what happened, so callers can say which file was read and what it set.
+// Read the box's own file into `env` (process.env by default), under what the shell or a
+// job delivered. GitHub hands a signing job an empty value for every secret the brand did
+// not set, so a blank runner key is dropped first: it must not hide the box's own.
 function loadRunnerEnv(options) {
   const { home, env = process.env } = options || {};
-  const root = home || resolveRunnerHome({ env });
-  const file = runnerEnvFile(root);
 
-  let raw;
-  try {
-    raw = fs.readFileSync(file, 'utf8');
-  } catch (e) {
-    return { file, present: false, applied: [], skipped: [] };
+  for (const key of RUNNER_ENV_KEYS) {
+    if (isBlank(env[key])) delete env[key];
   }
 
-  const parsed = require('dotenv').parse(raw);
-  const applied = [];
-  const skipped = [];
-  for (const [key, value] of Object.entries(parsed)) {
-    if (isBlank(value)) continue;
-    if (!isBlank(env[key])) { skipped.push(key); continue; }   // shell / CI wins
-    env[key] = value;
-    applied.push(key);
-  }
-  return { file, present: true, applied, skipped };
+  loadEnvFile(runnerEnvFile(home || resolveRunnerHome({ env })), { env });
 }
 
-// The file's OWN values, whatever the environment carries. The walk defaults
-// each question to what the BOX saved, not to what this shell exported, so it
-// needs the file read apart from the merge loadRunnerEnv does. Same reader
-// (dotenv) either way — quoting lives in one place.
+// The file's OWN values, whatever the environment carries: the walk defaults each
+// question to what the BOX saved, not to what this shell exported.
 function readRunnerEnvValues(home) {
-  try {
-    return require('dotenv').parse(fs.readFileSync(runnerEnvFile(home), 'utf8'));
-  } catch (e) {
-    return {};
-  }
+  return envFileValues(fs.readFileSync(runnerEnvFile(home), 'utf8'));
 }
 
 // Where the box records what its runner commands did — beside the install, not

@@ -1,6 +1,6 @@
 import path from 'path';
+import { stamp } from '@omega.js/client/modules/stamp.js';
 import loadProvider from '../../../libraries/load-provider.js';
-import powertools from 'node-powertools';
 import isAlreadyGone from '../../../libraries/payment/provider-errors.js';
 import isTrialing from './_is-trialing.js';
 
@@ -92,14 +92,12 @@ export default async ({ ctx, user, data }) => {
     if (subscription.status === 'suspended' && isAlreadyGone(e)) {
       ctx.log(`Provider reports the suspended subscription is already gone (${e.message}), resetting directly`);
       const admin = ctx.omega.firebase.admin;
-      const now = powertools.timestamp(new Date(), { output: 'string' });
-      const nowUNIX = powertools.timestamp(now, { output: 'unix' });
 
       await admin.firestore().doc(`users/${uid}`).set({
         subscription: {
           status: 'cancelled',
           product: { id: 'basic', name: 'Basic' },
-          cancellation: { pending: false, date: { timestamp: now, timestampUNIX: nowUNIX } },
+          cancellation: { pending: false, date: stamp() },
         },
       }, { merge: true });
 
@@ -118,18 +116,13 @@ export default async ({ ctx, user, data }) => {
 
   if (orderId) {
     const admin = ctx.omega.firebase.admin;
-    const now = powertools.timestamp(new Date(), { output: 'string' });
-    const nowUNIX = powertools.timestamp(now, { output: 'unix' });
 
     await admin.firestore().doc(`payments-orders/${orderId}`).set({
       requests: {
         cancellation: {
           reason: data.reason || null,
           feedback: data.feedback || null,
-          date: {
-            timestamp: now,
-            timestampUNIX: nowUNIX,
-          },
+          date: stamp(),
         },
       },
     }, { merge: true });

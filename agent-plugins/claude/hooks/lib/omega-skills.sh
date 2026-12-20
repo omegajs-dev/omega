@@ -129,9 +129,9 @@ omega_theme_surface() {
 }
 
 # omega_skill_for_file <file_path>
-# The skill(s) that OWN an editable surface, one per line: the surface's own skill
-# first, then omega:theme on a theme surface. Only a brand's targets/<t>/** and
-# config/omega.json5 and the monorepo's packages/<pkg>/** answer; the rest is free.
+# The skill(s) that OWN an editable surface, one per line, omega:theme last. Only a
+# brand's targets/<t>/**, shared themes/** (a company tree's too) and config file, and
+# the monorepo's packages/<pkg>/** answer; the rest is free.
 omega_skill_for_file() {
   local file_path="$1"
   [ -n "$file_path" ] || return 0
@@ -164,6 +164,12 @@ omega_skill_for_file() {
     case "$file_path" in
       "$brand"/config/omega.json5)
         echo 'omega:manager'
+        return 0
+        ;;
+      # A theme every website shares. A company tree with its own config IS the
+      # root the walk answers, so its themes/ match the first pattern.
+      "$brand"/themes/*|"$brand"/company/themes/*)
+        printf '%s\n' 'omega:web' 'omega:theme'
         return 0
         ;;
       "$brand"/targets/*/*)

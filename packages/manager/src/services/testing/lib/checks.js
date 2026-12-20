@@ -13,7 +13,7 @@ const path = require('node:path');
 const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
 
-const { sourceRepo, targetUrl, hasLogoSources, BRANDMARK_PNG_DEST, apiAddress, defaultAddressReason, targetType } = require('@omega.js/config');
+const { sourceRepo, targetUrl, levelFile, BRANDMARK_SOURCE, BRANDMARK_PNG_DEST, apiAddress, defaultAddressReason, targetType } = require('@omega.js/config');
 const { recordDeploy, readDeployRecord } = require('@omega.js/devkit/deploy-record');
 const { resolvePackageRealDir } = require('@omega.js/devkit/local');
 
@@ -334,13 +334,13 @@ async function checkHomepage(recorder, entry, ctx) {
 }
 
 /**
- * Brand-asset check: a deployed site whose brand has a brandmark serves the
- * favicon and raster brandmark (its own, or derived from it), so a build that left
+ * Brand-asset check: a deployed site whose brand or company has a brandmark serves
+ * the favicon and raster brandmark (its own, or derived from it), so a build that left
  * them out fails here naming the URL instead of shipping a site with no logo.
  * Runs once the homepage is live; a dry run lists the probes.
  */
 async function checkBrandAssets(recorder, entry, ctx) {
-  if (!hasLogoSources(ctx.brandRoot)) return;
+  if (!levelFile(BRANDMARK_SOURCE, { brandRoot: ctx.brandRoot, companyRoot: ctx.companyRoot, env: ctx.env })) return;
 
   const base = targetUrl(ctx.brandConfig, entry.name);
   if (!base) return;

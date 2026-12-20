@@ -14,8 +14,8 @@ Signing material lives in the SIGNING TREE and is read there, never copied into 
 ([#891](https://github.com/omegajs-dev/omega/issues/891)):
 
 ```
-<company brand>/company/.omega/certificates/apple/   # read FIRST when the brand names a company
-<your brand>/.omega/certificates/apple/              # read second
+<your brand>/.omega/certificates/apple/              # wins for each file it holds
+<company brand>/company/.omega/certificates/apple/   # the rest, when the brand names a company
   certificates/DEVELOPER_ID_APPLICATION_G2.p12       # what CSC_LINK resolves to
   certificates/DEVELOPER_ID_INSTALLER_G2.p12         # only for .pkg builds (rare)
   AuthKey_XXXXXXXXXX.p8                              # what APPLE_API_KEY resolves to
@@ -42,17 +42,16 @@ the build, `omega validate-certs` and the deploy precheck's secret publish all r
 answer. `CSC_LINK` resolves in ONE order:
 
 1. **`CSC_LINK`** in the environment — an explicit answer always wins.
-2. **The COMPANY's tree**, when the brand names a company and that company is on this
-   machine: a brand with a company reuses the company tree first, always
-   ([#677](https://github.com/omegajs-dev/omega/issues/677)). A brand is NEVER physically
-   inside its company folder: membership is its `company: { id }` key, resolved through
-   `@omega.js/config`'s `resolveCompany` (the ecosystem's one company rule), and the
-   certificate is one more relative path through that resolver's `file()`:
-   `<company>/company/.omega/certificates/apple/certificates/DEVELOPER_ID_APPLICATION_G2.p12`.
-3. **The brand's own signing tree**:
+2. **The brand's own signing tree**:
    `<brandRoot>/.omega/certificates/apple/certificates/DEVELOPER_ID_APPLICATION_G2.p12`.
-   `@omega.js/manager`'s certificates service produces the tree
-   ([the manager guide](../manager/index.md)).
+3. **Its company's tree**, when the brand names a company and that company is on this
+   machine ([#677](https://github.com/omegajs-dev/omega/issues/677)):
+   `<company>/company/.omega/certificates/apple/certificates/DEVELOPER_ID_APPLICATION_G2.p12`.
+   A brand is NEVER physically inside its company folder: membership is its
+   `company: { id }` key. The certificate is one more file through `@omega.js/config`'s
+   `levelFile`, the ONE cascade ([the ruling](../shared/rulings.md)), and
+   `@omega.js/manager`'s certificates service produces both trees
+   ([certificates.md](../manager/certificates.md)).
 4. **The macOS Keychain** — electron-builder's own identity auto-discovery.
 
 `APPLE_API_KEY` follows the same order for `AuthKey_<APPLE_API_KEY_ID>.p8` (an unset id means

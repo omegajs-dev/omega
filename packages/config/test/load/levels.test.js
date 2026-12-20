@@ -8,18 +8,20 @@ const assert = require('node:assert/strict');
 const { describe, test, writeTree, captureConsole } = require('@omega.js/devkit/test');
 const path = require('node:path');
 
-const { levelFile } = require('../../src/index.js');
+const { levelFile, levelDir } = require('../../src/index.js');
 const { ownHome } = require('../lib/_machine-home.js');
 
-// A company brand carrying `company/<files>`, a brand naming it with `<brandFiles>`,
-// a framework root with `<frameworkFiles>`, and the case's own machine home.
-function levelFixture(name, { company = {}, brand = {}, framework = {}, companyId = 'acme-co' } = {}) {
+// A company brand carrying `company/<files>`, a brand naming it with `<brandFiles>`, its
+// target and a framework root with theirs, and the case's own machine home. A null
+// `companyId` is a brand naming no company.
+function levelFixture(name, { target = {}, company = {}, brand = {}, framework = {}, companyId = 'acme-co' } = {}) {
   const prefixed = (prefix, files) => Object.fromEntries(Object.entries(files).map(([rel, body]) => [`${prefix}/${rel}`, body]));
   const root = writeTree({
     'parent/config/omega.json5': `{ brand: { id: 'acme-co' }, company: { id: 'self' } }`,
-    'brand/config/omega.json5': `{ brand: { id: 'acme' }, company: { id: '${companyId}' } }`,
+    'brand/config/omega.json5': companyId ? `{ brand: { id: 'acme' }, company: { id: '${companyId}' } }` : `{ brand: { id: 'acme' } }`,
     ...prefixed('parent/company', company),
     ...prefixed('brand', brand),
+    ...prefixed('brand/targets/website', target),
     ...prefixed('framework', framework),
   }, `omega-config-levels-${name}-`);
 
@@ -30,6 +32,7 @@ function levelFixture(name, { company = {}, brand = {}, framework = {}, companyI
 
   return {
     env,
+    targetRoot: path.join(root, 'brand', 'targets', 'website'),
     brandRoot: path.join(root, 'brand'),
     companyDir: path.join(root, 'parent', 'company'),
     frameworkRoot: path.join(root, 'framework'),
@@ -59,6 +62,48 @@ describe('levels', () => {
       levelFile(path.join('workers', 'proxy.js'), { brandRoot: onlyFramework.brandRoot, frameworkRoot: onlyFramework.frameworkRoot, env: onlyFramework.env }),
       { path: path.join(onlyFramework.frameworkRoot, 'workers', 'proxy.js'), level: 'framework' },
     );
+  });
+
+  test('levelFile: the target file wins over the brand, the company and the framework file at one path', () => {
+    const files = { 'workers/proxy.js': 'x' };
+    const { env, targetRoot, brandRoot, frameworkRoot } = levelFixture('target-wins', { target: files, company: files, brand: files, framework: files });
+
+    assert.deepStrictEqual(
+      levelFile(path.join('workers', 'proxy.js'), { targetRoot, brandRoot, frameworkRoot, env }),
+      { path: path.join(targetRoot, 'workers', 'proxy.js'), level: 'target' },
+    );
+  });
+
+  // The target sits inside a brand whose company holds the file, so a lookup of either would answer it
+  test('levelFile: a target without the file and no brand root falls to the framework, with no company asked', () => {
+    const files = { 'workers/proxy.js': 'x' };
+    const { env, targetRoot, frameworkRoot } = levelFixture('target-lacks', { company: files, brand: files, framework: files });
+
+    assert.deepStrictEqual(
+      levelFile(path.join('workers', 'proxy.js'), { targetRoot, frameworkRoot, env }),
+      { path: path.join(frameworkRoot, 'workers', 'proxy.js'), level: 'framework' },
+    );
+  });
+
+  test('levelFile: a company folder handed in is the company level, whatever the brand names', () => {
+    const { env, brandRoot, companyDir } = levelFixture('company-handed', { companyId: null, company: { 'workers/proxy.js': 'x' } });
+
+    assert.deepStrictEqual(
+      levelFile(path.join('workers', 'proxy.js'), { brandRoot, companyRoot: companyDir, env }),
+      { path: path.join(companyDir, 'workers', 'proxy.js'), level: 'company' },
+    );
+  });
+
+  test('levelFile: a null company root means no company, so the framework answers, or null with none', () => {
+    const files = { 'workers/proxy.js': 'x' };
+    const { env, brandRoot, frameworkRoot } = levelFixture('company-none', { company: files, framework: files });
+    const relPath = path.join('workers', 'proxy.js');
+
+    assert.deepStrictEqual(
+      levelFile(relPath, { brandRoot, companyRoot: null, frameworkRoot, env }),
+      { path: path.join(frameworkRoot, 'workers', 'proxy.js'), level: 'framework' },
+    );
+    assert.strictEqual(levelFile(relPath, { brandRoot, companyRoot: null, env }), null);
   });
 
   test('levelFile: a company not on this machine is skipped, and the brand or the framework still answers', (t) => {
@@ -100,6 +145,32 @@ describe('levels', () => {
       levelFile(path.join('workers', 'proxy.js'), { brandRoot, frameworkRoot, env }),
       { path: path.join(frameworkRoot, 'workers', 'proxy.js'), level: 'framework' },
     );
+  });
+
+  test('levelDir: the strongest level holding the folder wins, and a file of that name never hides it', () => {
+    const theme = { 'themes/acme/_theme.js': 'x' };
+    const roots = ({ targetRoot, brandRoot, frameworkRoot, env }) => ({ targetRoot, brandRoot, frameworkRoot, env });
+    const everywhere = levelFixture('dir-target', { target: theme, brand: theme, company: theme, framework: theme });
+    const company = levelFixture('dir-company', { brand: { 'themes/acme': 'a file' }, company: theme, framework: theme });
+    const relPath = path.join('themes', 'acme');
+
+    assert.deepStrictEqual(levelDir(relPath, roots(everywhere)), { path: path.join(everywhere.targetRoot, relPath), level: 'target' });
+    assert.deepStrictEqual(levelDir(relPath, roots(company)), { path: path.join(company.companyDir, relPath), level: 'company' });
+    assert.strictEqual(levelDir(path.join('themes', 'ghost'), roots(company)), null);
+  });
+
+  // A caller recording its reads needs to see every folder asked, the absent ones too
+  test('levelDir: a caller\'s own check is asked of each level in turn until one holds the folder', () => {
+    const { env, targetRoot, brandRoot, companyDir, frameworkRoot } = levelFixture('dir-check', { company: { 'themes/acme/_theme.js': 'x' } });
+    const relPath = path.join('themes', 'acme');
+    const asked = [];
+
+    levelDir(relPath, {
+      targetRoot, brandRoot, frameworkRoot, env,
+      isDir: (dir) => { asked.push(dir); return dir.startsWith(companyDir); },
+    });
+
+    assert.deepStrictEqual(asked, [targetRoot, brandRoot, companyDir].map((root) => path.join(root, relPath)));
   });
 
   test('levelFile: an empty path names no file, so it throws', () => {

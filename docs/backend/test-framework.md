@@ -40,7 +40,7 @@ If you're writing `const mockX = {...}` to satisfy a function under test, STOP a
   - it records each call in `calls` as `{ endpoint, options }`.
 - `stripeError(kind, message)` is the one Stripe error a stand-in throws: `missing`, `invalid` or `unreachable`.
 - `paypalPlanList(productId)` is the one spelling of PayPal's plan-list endpoint. An endpoint carrying the clock's now is answered exactly, with the clock held (`t.mock.timers.enable({ apis: ['Date'], now })`).
-- A suite takes `stamp(unix)` from the harness: the `{ timestamp, timestampUNIX }` pair of a whole UNIX second, now when none is given. Its one home is `src/omega/libraries/stamp.js`, which the source and the seed take too.
+- A suite builds a stored date with `stamp(moment)`, the `{ timestamp, timestampUNIX }` pair of one whole second, now when none is given. It imports `@omega.js/client/modules/stamp.js`, as the source and the seed do, or takes it from the harness.
 
 ## Test coverage — every surface gets a test (HARD RULE)
 
@@ -385,11 +385,13 @@ A handler that dispatches its send fire-and-forget (the payment transitions) nee
 
 ### Push notifications are captured too
 
-- `notification.send()` asks the same gate (`isCapturing()`) right before it would call FCM, so the admin route and a push campaign both get it.
+- `notification.send()` asks the same gate (`isCapturing()`) right before it would call FCM, so the admin route, the guest-post route (`POST /handler/post`) and a push campaign all get it.
 - **Captured**: `omega emulator`, `omega dev` and every `omega test` run. **Sent**: under `--extended`, under `omega serve` and in production.
 - Everything before the send is real: the payload, the filters and the token reads.
 - The answer counts the tokens in `captured`, beside `sent` (0 on a captured run), and the log says `Captured batch #<n>`. Nothing is written to the email store.
+- The answer also carries `subscribers` (the tokens the send was for), `batches`, `deleted` (the dead tokens cleaned) and, only when a batch, the lone token or the token read failed, `error` with the first failure's message.
 - A captured token keeps its record: only FCM's own answer marks a token bad and deletes it.
+- A framework suite that must reach the send takes `ownPush({ docs, google })` ([test/lib/_own-push.js](../../packages/backend/test/lib/_own-push.js)): a real instance and ctx that deliver, with Google's answer alone the case's own.
 
 ## Log Files
 
@@ -738,7 +740,7 @@ after(async () => {
 | `src/test/test-accounts.js` | The test-account door: re-exports the personas, the seed table and the seed's steps from the modules below |
 | `src/test/account-table.js` | The seed table: the persona groups joined in seed order, the Google picker personas, `getAccountDefinitions()` |
 | `src/test/<group>-accounts.js` | The persona groups: `static-accounts.js` (with `lane-accounts.js`) and the six journey groups `account-table.js` joins |
-| `src/test/persona-*.js` | What each persona is derived from: profile, subscription, usage, referrals, consent, dates; every date is `stamp()` of `src/omega/libraries/stamp.js`, so its two halves name one whole second |
+| `src/test/persona-*.js` | What each persona is derived from: profile, subscription, usage, referrals, consent, dates; every date is `stamp()` of `@omega.js/client/modules/stamp.js`, so its two halves name one whole second |
 | `src/test/account-create.js` | Creating the personas on the emulator, `TEST_ACCOUNT_PASSWORD`, `SEED_CONCURRENCY` |
 | `src/test/account-wipe.js` | The pre-test wipe: `flushEmulatorFirestore()`, `deleteTestUsers()` |
 | `src/test/order-fixtures.js` | A persona's `payments-orders` record: `buildOrderFixture()`, `seedOrderFixture()` |

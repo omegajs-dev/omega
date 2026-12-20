@@ -224,6 +224,49 @@ describe('The handler loaders: an ES module runs, a module.exports handler is re
     assert.ok(errorText(outcome.rejected).includes(refusal(path.join(cwd, 'old-hook.js'))), errorText(outcome.rejected));
   });
 
+  // The path is one the framework holds a job at, so each level's answer is told from the other's
+  test('admin-hook-route-runs-the-brands-hook-over-the-frameworks-at-one-path', async () => {
+    const cwd = scratch({ 'hooks/cron/daily/blog-auto-publisher.js': "export default async () => ({ ran: 'brand' });\n" });
+    const call = adminCall(makeOmega(cwd), { path: 'cron/daily/blog-auto-publisher' });
+
+    await loadHandler(HOOK_ROUTE)(call.payload);
+
+    assert.deepStrictEqual([call.sent.code, call.sent.body], [200, { ran: 'brand' }]);
+  });
+
+  // The job stops at its own gate in this lane and returns nothing, so the route's own answer comes back
+  test('admin-hook-route-runs-the-frameworks-job-when-the-brand-has-none', async () => {
+    const call = adminCall(makeOmega(scratch({ 'hooks/other.js': 'export default async () => {};\n' })), { path: 'cron/daily/blog-auto-publisher' });
+
+    await loadHandler(HOOK_ROUTE)(call.payload);
+
+    assert.deepStrictEqual([call.sent.code, call.sent.body], [200, { success: true }]);
+  });
+
+  test('admin-hook-route-answers-404-for-a-path-neither-level-holds', async () => {
+    const call = adminCall(makeOmega(scratch({ 'hooks/other.js': 'export default async () => {};\n' })), { path: 'cron/daily/ghost' });
+
+    await loadHandler(HOOK_ROUTE)(call.payload);
+
+    assert.strictEqual(call.sent.code, 404);
+    assert.match(JSON.stringify(call.sent.body), /Hook not found: cron\/daily\/ghost/);
+  });
+
+  test('admin-hook-route-answers-400-for-a-path-that-climbs-or-is-absolute-and-runs-nothing', async () => {
+    const root = scratch({ 'outside.js': "export default async () => ({ ran: 'outside' });\n", 'app/hooks/other.js': 'export default async () => {};\n' });
+
+    for (const hookPath of ['../outside', path.join(root, 'outside')]) {
+      const omega = makeOmega(path.join(root, 'app'));
+      const call = adminCall(omega, { path: hookPath });
+
+      await loadHandler(HOOK_ROUTE)(call.payload);
+
+      assert.strictEqual(call.sent.code, 400);
+      assert.ok(call.sent.body.startsWith(`Level path ${hookPath}.js must be relative and stay inside its level`), call.sent.body);
+      assert.deepStrictEqual(omega.reported, [], 'a typo is no fault of the server');
+    }
+  });
+
   // --- Auth hooks ---
 
   test('auth-hooks-an-es-module-hook-runs-with-the-trigger-args', async () => {
@@ -287,10 +330,11 @@ describe('The handler loaders: an ES module runs, a module.exports handler is re
   test('mcp-an-es-module-tool-list-loads', async () => {
     const cwd = scratch({
       'mcp.js': "export default [{ name: 'list_notes', description: 'List notes', method: 'GET', path: '/notes' }];\n",
+      'schemas/notes/get.js': 'export default () => ({});\n',
     });
 
     assert.deepStrictEqual(loadConsumerTools(cwd), [
-      { name: 'list_notes', description: 'List notes', method: 'GET', path: '/notes', role: 'admin', _consumer: true },
+      { name: 'list_notes', description: 'List notes', method: 'GET', path: '/notes', role: 'admin', _consumer: true, inputSchema: { type: 'object', properties: {} } },
     ]);
   });
 

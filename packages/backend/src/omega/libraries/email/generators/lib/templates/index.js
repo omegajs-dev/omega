@@ -6,7 +6,7 @@
  *   - resolveNewsletterTemplate('clean')   → clean/editorial/field-report (used by renderNewsletter)
  * An unknown name throws where it is resolved, never renders as another template.
  */
-const { errorWithCode } = require('../../../../../helpers/error-with-code.js');
+const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 
 /** A registry's names as a reader lists them: `a, b or c`. */
 function namesOf(registry) {

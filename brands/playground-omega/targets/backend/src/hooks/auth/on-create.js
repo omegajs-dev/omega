@@ -12,14 +12,8 @@ export default async ({ ctx, omega, user }) => {
     owner: user.uid,
     text: WELCOME_TEXT,
     metadata: {
-      created: {
-        timestamp: ctx.meta.startTime.timestamp,
-        timestampUNIX: ctx.meta.startTime.timestampUNIX,
-      },
-      updated: {
-        timestamp: ctx.meta.startTime.timestamp,
-        timestampUNIX: ctx.meta.startTime.timestampUNIX,
-      },
+      created: ctx.meta.startTime,
+      updated: ctx.meta.startTime,
     },
   });
 

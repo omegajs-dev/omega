@@ -5,12 +5,14 @@
  */
 const { USER_SCHEMA } = require('@omega.js/account');
 const { resolve, expandTimestamp } = require('@omega.js/account/engine');
+const { stamp } = require('@omega.js/account/stamp');
+const { getAtPath } = require('@omega.js/config');
 
-const EPOCH = new Date(0).toISOString();
+const { timestamp, timestampUNIX } = stamp(0);
 
 // A backfill never invents a time, so '$timestamp:now' resolves to epoch too. No
 // generators: the dynamic fields resolve to null and the migration mints them per doc.
-const BACKFILL_CONTEXT = { generators: {}, now: EPOCH, nowUNIX: 0, oldDate: EPOCH, oldDateUNIX: 0 };
+const BACKFILL_CONTEXT = { generators: {}, now: timestamp, nowUNIX: timestampUNIX, oldDate: timestamp, oldDateUNIX: timestampUNIX };
 
 /** A schema node that is a branch (object), not a leaf field or a string shorthand. */
 function isBranch(node) {
@@ -94,7 +96,7 @@ for (const [key, node] of fields(USER_SCHEMA)) {
 const RESET_DEFAULTS = Object.fromEntries(leafFields(USER_SCHEMA)
   .filter(({ node, timestamp }) => node.nullable !== true
     && (timestamp || node.type === 'number' || node.type === 'boolean'))
-  .map(({ path }) => [path, path.split('.').reduce((value, key) => value[key], DEFAULT_USER)]));
+  .map(({ path }) => [path, getAtPath(DEFAULT_USER, path)]));
 
 const USER_VALIDATION = Object.fromEntries(fields(USER_SCHEMA).map(([key, node]) => [key, validationNode(node, true)]));
 

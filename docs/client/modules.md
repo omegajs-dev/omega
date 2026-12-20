@@ -134,6 +134,17 @@ const { user } = omega.auth;
   filenames, the newsletter's article CTA), so a slug the editor fills in and one
   a build renders agree.
 
+## Coded error (`error-with-code.js`)
+
+- **Exports**: `errorWithCode(message, code)`
+- The ONE builder of an Error carrying a `code`: an HTTP status, or a named code a caller matches on.
+- It imports nothing, and what a caller adds besides the code (`request.js` sets `properties` and `data`) stays at the caller.
+- **Read by**:
+  - this package's `request.js`: every refused API call;
+  - @omega.js/backend's runtime and test library;
+  - @omega.js/manager's `src/lib/google-auth.js` (the headless consent error) and `src/lib/automation-client.js` (a failed extension command);
+  - @omega.js/web's `core/js/libs/auth/oauth.js`: a development page's simulated error.
+
 ## Site path (`site-path.js`)
 
 - **Exports**: `isSitePath(value)`
@@ -217,6 +228,19 @@ Untrusted text as safe markup — an escape-first mini renderer for API answers 
 - **The catalog is config**, not a module export: `omega.config.features`, which the embedding framework's build bridges in beside `omega.config.payment`
 - **`resolveFeature(id, { catalog, product, account, now })`** returns everything a surface needs to speak about one feature: `{ id, name, icon, definition, counted, paced, mirror, value, limit, planLimit, override, used, left, total, day: { limit, used, left } }`. `-1` is the unlimited sentinel wherever a limit or a remainder can appear
 - **Callers**: @omega.js/web's `payment-config.js` (`getProductLimits` is the catalog-aware read) and the account page's billing panel (plan bullets and usage cards); `auth.js`'s `_resolveUsage` reaches the same functions directly
+
+## Stamp (`stamp.js`)
+
+- **Shape**: a plain re-export of `@omega.js/account`'s `stamp`, reached as `import { stamp } from '@omega.js/client/modules/stamp.js'`, the same door as [features.js](#features-featuresjs--the-features-contract-in-the-browser).
+- **`stamp(moment)`** returns the pair every stored date is, `{ timestamp, timestampUNIX }`: an ISO text and a UNIX second, both naming one whole second, rounded down.
+- **`moment`** is a UNIX second (a number), a Date or an ISO text: a date alone (midnight UTC) or a date and time with its offset. `stamp()` with no argument is now.
+- **Anything else throws** ``stamp: unreadable moment <value>``, `null` and an explicit `undefined` included, so a missing field is never stored as now.
+- **Callers**: every place omega stores a date, on the website, in the client and in the backend. The manager imports it from `@omega.js/account/stamp`.
+
+## Merge (`merge.js`)
+
+- **Shape**: a plain re-export of `@omega.js/config`'s `mergeValue(base, over)`, the one merge rule ([shared/config.md](../shared/config.md)), reached as `import { mergeValue } from '@omega.js/client/modules/merge.js'`. A page takes it from here because a published install has no `@omega.js/config` to import from.
+- **Caller**: the website's exit popup, whose `show(overrides)` lays the overrides over the configured content.
 
 ## Motion (`motion.js`)
 

@@ -1,3 +1,4 @@
+const { isDeepStrictEqual } = require('node:util');
 const BaseTest = require('./base-test');
 const jetpack = require('fs-jetpack');
 const { stageDependencies, STAGED_DIR } = require('../../utils/stage-functions');
@@ -26,7 +27,7 @@ class FunctionsPackageTest extends BaseTest {
     return !!staged
       && staged.main === 'index.js'
       && !!(staged.engines && staged.engines.node)
-      && JSON.stringify(staged.dependencies) === JSON.stringify(stageDependencies(manifest.dependencies))
+      && isDeepStrictEqual(staged.dependencies, stageDependencies(manifest.dependencies))
       && staged.scripts === undefined;
   }
 

@@ -12,7 +12,7 @@
  */
 const Context = require('../../dist/omega/context.js');
 const { User } = require('../../dist/omega/helpers/account.js');
-const { errorWithCode } = require('../../dist/omega/helpers/error-with-code.js');
+const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 const { bootOmega } = require('../lib/_boot-omega.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
@@ -48,6 +48,33 @@ describe('Context shape + report() + one-door error semantics', () => {
 
     ctx.data = { name: 'set' };
     assert.strictEqual(ctx.data.name, 'set');
+  });
+
+  test('the-query-wins-over-the-body-a-list-whole-and-the-body-stays-as-sent', async () => {
+    const dataOf = (query) => {
+      const body = { ids: [1, 2, 3], filter: { name: 'kept' } };
+      const { request } = new Context(omega(), { req: { method: 'POST', headers: {}, path: '', body, query } });
+
+      request.data.filter.name = 'changed by the route';
+
+      assert.deepStrictEqual(request.body, { ids: [1, 2, 3], filter: { name: 'kept' } }, 'request.data shares nothing with request.body');
+
+      return request.data;
+    };
+
+    assert.strictEqual(dataOf({ ids: '9' }).ids, '9');
+    assert.deepStrictEqual(dataOf({ ids: ['9'] }).ids, ['9'], 'a query that repeats the key');
+  });
+
+  test('a-body-of-raw-bytes-stays-out-of-the-request-data', async () => {
+    // Cloud Functions hands an upload's body over as the bytes it received
+    const body = Buffer.from('--x\r\nContent-Disposition: form-data; name="file"\r\n');
+    const { request } = new Context(omega(), {
+      req: { method: 'POST', headers: { 'content-type': 'multipart/form-data; boundary=x' }, path: '', body, query: { folder: 'a' } },
+    });
+
+    assert.deepStrictEqual(request.data, { folder: 'a' });
+    assert.strictEqual(request.body, body, 'the body is the bytes as sent');
   });
 
   test('the-request-services-are-built-once-on-first-read', async () => {

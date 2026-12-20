@@ -110,7 +110,7 @@ function sourceUrl(rel) {
  * A static permalink IS that page's address; a generator page (Liquid in the
  * permalink) is addressed by its source path, and never takes a URL a real
  * permalink already claims.
- * @param {object} options - layers.js's layer options ({ consumerDir, siteData })
+ * @param {object} options - layers.js's layer options
  * @returns {Map<string, { rel: string, abs: string, raw: string }>}
  */
 function defaultPagesByUrl(options) {
@@ -159,13 +159,13 @@ function consumerPagesByUrl(consumerDir) {
  * Resolve what `omega customize <url>` would do, without writing anything.
  * @param {object} options
  * @param {string} options.url
- * @param {string} options.consumerDir - the consumer's src dir (contains pages/)
- * @param {object} [options.siteData]
- * @returns {object} plan — { status: 'ok'|'owned'|'unknown', url, ... }
+ * @param {string} options.consumerDir - the consumer's src dir (contains pages/); the rest is layers.js's layer options
+ * @returns {object} the plan: { status: 'ok'|'owned'|'unknown', url, ... }
  */
-function resolveCustomization({ url, consumerDir, siteData }) {
+function resolveCustomization({ url, ...layering }) {
+  const { consumerDir } = layering;
   const normalized = normalizeUrl(url);
-  const defaults = defaultPagesByUrl({ consumerDir, siteData });
+  const defaults = defaultPagesByUrl(layering);
 
   let entry = defaults.get(normalized);
   let finalUrl = normalized;
@@ -180,7 +180,7 @@ function resolveCustomization({ url, consumerDir, siteData }) {
 
   const page = parseFrontmatter(entry.raw);
   const composition = page.data.layout
-    ? findComposition(page.data.layout, layerDirs('layouts', { consumerDir, siteData }))
+    ? findComposition(page.data.layout, layerDirs('layouts', layering))
     : null;
 
   if (composition) {
@@ -237,11 +237,11 @@ function headerFor(url, lane) {
 /**
  * Materialize a default page into the consumer tree. Idempotent: an existing
  * consumer page at the URL (or target path) is never overwritten.
- * @param {object} options - { url, consumerDir, siteData }
+ * @param {object} options - resolveCustomization's own
  * @returns {object} { status: 'created'|'exists'|'owned'|'unknown', ... }
  */
-function materialize({ url, consumerDir, siteData }) {
-  const plan = resolveCustomization({ url, consumerDir, siteData });
+function materialize(options) {
+  const plan = resolveCustomization(options);
   if (plan.status !== 'ok') return plan;
   if (fs.existsSync(plan.target)) return { ...plan, status: 'exists' };
 
@@ -266,16 +266,16 @@ function materialize({ url, consumerDir, siteData }) {
 
 /**
  * Every customizable default URL with its lane and ownership state.
- * @param {object} options - { consumerDir, siteData }
+ * @param {object} options - layers.js's layer options
  * @returns {Array<{ url: string, lane: string, owned: string|null, source: string }>}
  */
-function listCustomizable({ consumerDir, siteData }) {
-  const layoutDirs = layerDirs('layouts', { consumerDir, siteData });
-  const owned = consumerPagesByUrl(consumerDir);
+function listCustomizable(options) {
+  const layoutDirs = layerDirs('layouts', options);
+  const owned = consumerPagesByUrl(options.consumerDir);
   const compositionCache = new Map(); // layout name → boolean
 
   const out = [];
-  for (const [url, entry] of defaultPagesByUrl({ consumerDir, siteData })) {
+  for (const [url, entry] of defaultPagesByUrl(options)) {
     const { data } = parseFrontmatter(entry.raw);
     let lane = 'shell';
     if (data.layout) {

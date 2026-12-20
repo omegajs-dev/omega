@@ -101,11 +101,17 @@ relative path wins over the one here, and one the brand lacks resolves from here
 - \`config/omega.json5\`: the config layer (under the brand's own file).
 - \`.env\`: the shared secrets, loaded UNDER each brand's own \`.env\`
   (shell > brand \`.env\` > this file). Gitignored.
-- \`.omega/certificates/apple/\`: the shared Apple signing tree. One Apple
-  account signs everything the company ships. Gitignored; drop the App Store
-  Connect \`AuthKey_*.p8\` here.
+- \`.omega/certificates/apple/\`: the shared Apple signing tree, each file used by
+  every brand that holds none of its own there. Gitignored; drop the App Store
+  Connect \`AuthKey_<APPLE_API_KEY_ID>.p8\` here.
 - \`assets/templates/\`: the shared PSD templates, resolved for a brand that
   holds none of that name (the brand's own wins).
+- \`assets/logo/*.svg\`: the default logos. A brand with no \`brandmark.svg\` of its
+  own ships this one. A \`wordmark.svg\` or \`combomark.svg\` here serves every brand
+  that has none too, and none is made from that brand's own name and \`brand.font\`:
+  keep one here only when the brands share it.
+- \`themes/<id>/\`: a shared website theme, won whole: a brand's own folder of that
+  id stands in for it.
 - \`config/hooks/<point>.js\`: company-wide owner hooks (the brand's own wins).
 
 Resolved, never copied: nothing here is written into a brand.

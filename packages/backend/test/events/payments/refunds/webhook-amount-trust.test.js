@@ -10,7 +10,7 @@
  * the ONE stand-in, in the shape of the stated API version, so a charge lists its
  * refunds only when asked to.
  */
-const { runTrigger, stripeAccount, withStripe, subscriptionPayload, stamp } =require('../../../lib/_webhook-harness.js');
+const { runTrigger, stripeAccount, withStripe, subscriptionPayload, stamp } = require('../../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 

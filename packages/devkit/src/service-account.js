@@ -3,9 +3,9 @@
  * under the brand's secrets folder (the Google OAuth client's included).
  *
  * The key is a FILE the cloud manage service mints, never a `.env` value. Two
- * candidates, in order: the target root's own, then the brand's secrets folder. It
- * lives here because the shared secrets publisher reads it too, and devkit never
- * requires a framework.
+ * candidates, in order: the target root's own, then the brand's secrets folder, and
+ * never the company's: a key belongs to one Firebase project. It lives here because
+ * the shared secrets publisher reads it too, and devkit never requires a framework.
  */
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -28,7 +28,7 @@ function resolveServiceAccountPath(projectDir) {
   return [
     path.join(projectDir, 'service-account.json'),
     brandRoot ? path.join(brandRoot, SERVICE_ACCOUNT_REL) : null,
-  ].filter(Boolean).find((candidate) => jetpack.exists(candidate)) || null;
+  ].filter(Boolean).find((candidate) => jetpack.exists(candidate) === 'file') || null;
 }
 
 module.exports = { resolveServiceAccountPath, SECRETS_DIR, SERVICE_ACCOUNT_REL, GOOGLE_OAUTH_REL };

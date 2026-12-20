@@ -331,6 +331,13 @@ describe('update', () => {
     assert.deepStrictEqual(calls, ['npu install fresh-pkg@2.1.0']);
   });
 
+  test('updateFlags: the four flags of a command line, and nothing else it holds', () => {
+    assert.deepStrictEqual(
+      update.updateFlags({ _: ['update'], 'dry-run': true, dryRun: true, major: true, 'min-age': '3', minAge: '3', 'force-fresh': true, forceFresh: true, only: ['x'] }),
+      { dryRun: true, major: true, minAge: '3', forceFresh: true },
+    );
+  });
+
   test('formatReport: QUARANTINED status + legends + local skips', async () => {
     const dir = stageTarget({
       name: 'fmt',

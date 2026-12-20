@@ -76,6 +76,14 @@ describe('argv', () => {
     }
   });
 
+  test('--yes takes no value before the verb or after it, with no flag declared', () => {
+    for (const [line, positionals] of [[['--yes', 'deploy'], ['deploy']], [['deploy', '--yes', 'x'], ['deploy', 'x']]]) {
+      const argv = parseArgv(line);
+      assert.deepStrictEqual(argv._, positionals, line.join(' '));
+      assert.strictEqual(argv.yes, true, line.join(' '));
+    }
+  });
+
   test('a line opening with the test verb\'s flag spelling reads as that verb, its path kept', () => {
     for (const flag of ['-t', '--test']) {
       assert.deepStrictEqual(parseArgv([flag, 'test/x.test.js'])._, ['test', 'test/x.test.js'], flag);
@@ -102,6 +110,18 @@ describe('argv', () => {
   test('--flag=value always wins, even for a declared boolean-looking name', () => {
     assert.strictEqual(parseArgv(['--filter=foo bar'], {}).filter, 'foo bar');
     assert.strictEqual(parseArgv(['--signed-dir=release/signed'], {}).signedDir, 'release/signed');
+  });
+
+  test('a flag that takes no value reads =true as given', () => {
+    const argv = parseArgv(['test', '--yes=true', '--dry-run=true', '--extended=true', '--no-secrets=true'], { booleans: ['dry-run', 'secrets'] });
+    assert.deepStrictEqual(argv, { _: ['test'], yes: true, 'dry-run': true, dryRun: true, extended: true, secrets: false });
+  });
+
+  test('a flag that takes no value is refused by name with any other, typed again alone or not', () => {
+    for (const [line, named] of [[['--yes=1'], '--yes'], [['--yes=1', '--yes'], '--yes'], [['--dry-run=false'], '--dry-run'], [['--dry-run='], '--dry-run'], [['test', '--extended=no'], '--extended'], [['--no-secrets=1'], '--no-secrets']]) {
+      assert.throws(() => parseArgv(line, { booleans: ['dry-run', 'secrets'] }), (error) => error.refusal === true && error.message.includes(`${named} takes no value`), line.join(' '));
+    }
+    assert.deepStrictEqual(parseArgv(['deploy', '--', '--yes=1'])._, ['deploy', '--yes=1'], 'one after a bare -- is a word of its own');
   });
 
   test('a multiple accumulates into an array; ONE occurrence stays a string', () => {

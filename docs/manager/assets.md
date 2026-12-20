@@ -6,13 +6,13 @@ their exports, the macOS/Windows app icons and the social profile icons.
 It runs on the BOOT lane too — `omega dev` and a brand-root `omega deploy` both redistribute
 it — because it is local file work the target legs consume.
 
-- **Sources** are committed collateral: `assets/logo/*.svg` in the brand repo; `assets/templates/*.psd` and the `brand.font` file in the brand repo or its company tree.
+- **Sources** are committed collateral: `assets/logo/*.svg`, `assets/templates/*.psd` and the `brand.font` file, each in the brand repo or its company tree, the brand's own winning ([the ruling](../shared/rulings.md)).
 - **Derived files** land in the gitignored `.omega/assets/`.
 
 **What a deployed site gets.** Nothing from `.omega/assets/`. A web build takes its brand
 image through the one lookup order of [`@omega.js/devkit/brand-image`](../devkit/index.md):
-the target's own file, then the brand's `assets/logo/brandmark.svg`, then the framework
-default. It derives the favicon set, the brandmark png and the social image it lacks into the
+the target's own file, then `assets/logo/brandmark.svg` at the brand or its company, then the
+framework default. It derives the favicon set, the brandmark png and the social image it lacks into the
 brand's cache and its build output, never into the target's source
 ([docs/web/index.md](../web/index.md), the static channel), so this service need not run
 before a deploy and nothing it makes rides the snapshot. The `social-icons` operation and the
@@ -22,7 +22,7 @@ web build share one social-square recipe (`makeSocialSquare`).
 
 | Operation | What it does |
 |---|---|
-| `logo-gen` | Wordmark + combomark SVGs from the brandmark and `brand.font`, text rendered as PATH OUTLINES so the SVGs are self-contained. Missing-only: an existing (possibly hand-tuned) file is never overwritten. The service renders the path data itself, since opentype.js rounds a coordinate sitting within float noise of an integer to NaN and truncates the glyph there ([#916](https://github.com/omegajs-dev/omega/issues/916)), and a path that still carries NaN or Infinity fails the run naming the font file and the text rather than writing a sliver. |
+| `logo-gen` | Wordmark + combomark SVGs from the brandmark and `brand.font`, text rendered as PATH OUTLINES so the SVGs are self-contained. Missing-only: one the brand or its company holds (possibly hand-tuned) is never generated over, and a generated one lands in the brand. The service renders the path data itself, since opentype.js rounds a coordinate sitting within float noise of an integer to NaN and truncates the glyph there ([#916](https://github.com/omegajs-dev/omega/issues/916)), and a path that still carries NaN or Infinity fails the run naming the font file and the text rather than writing a sliver. |
 | `process` | Per logo source: the colour SVG as-is plus an all-black conversion, exported as SVG + PNGs at every ladder size. |
 | `templates` | Resolves each `assets/templates/<name>.psd` at the strongest level holding it ([the ruling](../shared/rulings.md)): the brand's own, else its company's, never copied. Replaces the logo and text layers in memory, exports the PNGs, and writes the PSD back only when the brand holds it (replaced text shows once that PSD is saved in Photoshop). |
 | `icons` | macOS `.icns` and Windows `.ico`, from the composited `icon.png` the templates op produced when there is one, else the brandmark. |
@@ -40,8 +40,8 @@ web build share one social-square recipe (`makeSocialSquare`).
 - `brand.name`, `brand.images.brandmark` and the other brand values the templates read.
 
 **Credentials** (optional): `MRLOGO_SERVICE_ACCOUNT` / `MRLOGO_API_KEY` / `LOGO_API_ID_TOKEN`
-— the product-service ladder for AI brandmark generation via MrLogo when the brand has no
-`assets/logo/brandmark.svg` yet. Zero config options by design: setting a credential IS the
+are the product-service ladder for AI brandmark generation via MrLogo when neither the brand nor
+its company has an `assets/logo/brandmark.svg` yet; the new one is written to the brand. Zero config options by design: setting a credential IS the
 consent to spend the call. Interactive runs ask for optional art direction; dry runs never
 mint. With no credentials the service skips with guidance.
 
@@ -55,8 +55,8 @@ to keep in sync.
 
 ## Gotchas
 
-- **The brandmark is the root of every derived asset.** No `assets/logo/brandmark.svg` and no
-  MrLogo credential means the whole service skips.
+- **The brandmark is the root of every derived asset.** No `assets/logo/brandmark.svg` at the
+  brand or its company, and no MrLogo credential, means the whole service skips.
 - **A PSD stores each layer's raster.** Replaced TEXT content lands in the layer metadata and
   Photoshop re-renders it on open, so a text change appears in the exports only after the PSD
   is opened and saved once. The LOGO layers are re-rastered here, so they are always current.

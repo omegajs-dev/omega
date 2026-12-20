@@ -5,11 +5,13 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test, before, after, needs } = require('@omega.js/devkit/test');
+const { stamp } = require('@omega.js/account/stamp');
 
 const { startProjects } = require('../../lib/emulator-projects.js');
 const {
-  tsObj, brandConfig, runService, projectWith, convergedNotification, legacyAttribution, foldedTouch, foldedAttribution,
+  brandConfig, runService, projectWith, convergedNotification, legacyAttribution, foldedTouch, foldedAttribution,
 } = require('../../lib/migrations-fixtures.js');
+const { reversedKeys } = require('../../lib/reversed-keys.js');
 
 const DOC = 'notifications/notif-1';
 
@@ -21,8 +23,8 @@ describe('migrations-notifications', { skip: needs('firebase', 'java') }, () => 
   const migrate = (project) => runService(brandConfig(), { project, options: { migration: 'notifications', execute: true } });
 
   test('notifications: a legacy doc converges in one write', async () => {
-    const created = tsObj('2023-05-01T00:00:00.000Z');
-    const updated = tsObj('2023-06-01T00:00:00.000Z');
+    const created = stamp('2023-05-01T00:00:00.000Z');
+    const updated = stamp('2023-06-01T00:00:00.000Z');
     const project = await projectWith(google, {
       [DOC]: { token: 'tok-1', uid: 'uid-1', tags: ['news'], created, updated, url: 'https://fixture-brand.test/page' },
     });
@@ -65,6 +67,16 @@ describe('migrations-notifications', { skip: needs('firebase', 'java') }, () => 
     assert.deepStrictEqual(project.writes(), []);
     assert.strictEqual(result.output.notifications.docsFixed, 0);
     assert.strictEqual(result.output.notifications.validDocs, 1);
+  });
+
+  test('notifications: a converged doc whose context keys are stored in another order is not written', async () => {
+    const converged = convergedNotification();
+    const project = await projectWith(google, { [DOC]: { ...converged, context: reversedKeys(converged.context) } });
+
+    const result = await migrate(project);
+
+    assert.deepStrictEqual(project.writes(), []);
+    assert.strictEqual(result.output.notifications.docsFixed, 0);
   });
 
   test('notifications: schema-invalid doc downgrades the service to warned', async () => {

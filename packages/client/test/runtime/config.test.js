@@ -30,6 +30,37 @@ describe('config', () => {
     assert.strictEqual(config.sentry.config.replaysSessionSampleRate, 0.5);
   });
 
+  const leftover = { enabled: false, config: { sampleRate: 0.1, scrubEmail: false } };
+  for (const [home, extra] of [
+    ['in the client section', { client: { sentry: leftover } }],
+    ['at the top level', { sentry: leftover }],
+  ]) {
+    test(`Configuration & Initialization > a sentry block ${home} decides nothing about error reporting`, async () => {
+      const { sentry } = (await bareClient())._processConfiguration({
+        ...extra,
+        monitoring: { providers: { sentry: { dsn: 'https://key@sentry.io/1' } } },
+      });
+
+      assert.strictEqual(sentry.enabled, true);
+      assert.deepStrictEqual(sentry.config, {
+        dsn: 'https://key@sentry.io/1',
+        release: '',
+        replaysSessionSampleRate: 0.01,
+        replaysOnErrorSampleRate: 0.01,
+      });
+    });
+  }
+
+  test('Configuration & Initialization > a rate at monitoring.providers.sentry lands beside the client\'s replay defaults', async () => {
+    const { sentry } = (await bareClient())._processConfiguration({
+      monitoring: { providers: { sentry: { dsn: 'https://key@sentry.io/1', sampleRate: 0.5 } } },
+    });
+
+    assert.strictEqual(sentry.config.sampleRate, 0.5);
+    assert.strictEqual(sentry.config.replaysSessionSampleRate, 0.01);
+    assert.strictEqual(sentry.config.replaysOnErrorSampleRate, 0.01);
+  });
+
   test('Configuration & Initialization > no canonical dsn means reporting OFF', async () => {
     const off = (await bareClient())._processConfiguration({
       brand: { id: 'test-brand' },

@@ -5,7 +5,8 @@ const path = require('path');
 // --help/--version, so this module-level parse claims neither. Mirrors the
 // router frameworks' cli-run.
 const { BOOLEAN_FLAGS, MULTIPLE_FLAGS } = require('./flags');
-const argv = require('@omega.js/devkit/argv').parseArgv(process.argv.slice(2), {
+const { parseArgv, approveQuestions } = require('@omega.js/devkit/argv');
+const argv = parseArgv(process.argv.slice(2), {
   booleans: BOOLEAN_FLAGS,
   multiples: MULTIPLE_FLAGS,
 });
@@ -41,6 +42,7 @@ Main.prototype.process = async function (args, { env = process.env } = {}) {
   self.argv = argv;
   // Not enumerable: a CLI that is itself printed must show no env value
   Object.defineProperty(self, 'env', { value: env, configurable: true });
+  approveQuestions(self.argv, self.env);
   // The dispatcher stands at the target's root before it starts this CLI
   self.firebaseProjectPath = process.cwd();
   self.testCount = 0;

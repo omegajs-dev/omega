@@ -175,20 +175,26 @@ describe('auth-persistence (main)', () => {
         await omega.ipc.invoke('desktop:auth:account-resolved', { uid: 'u1', document: DOCUMENT, identity: IDENTITY });
         const repeatBroadcasts = broadcasts.length;
 
+        // The same account again, a brand key's own keys in another order
+        await omega.ipc.invoke('desktop:auth:account-resolved', { uid: 'u1', document: { ...DOCUMENT, loyalty: { tier: 'gold', points: 3 } }, identity: IDENTITY });
+        const brandKeyBroadcasts = broadcasts.length;
+        await omega.ipc.invoke('desktop:auth:account-resolved', { uid: 'u1', document: { ...DOCUMENT, loyalty: { points: 3, tier: 'gold' } }, identity: IDENTITY });
+        const reorderedBroadcasts = broadcasts.length;
+
         // Mismatched uid (stale renderer) → dropped, account intact.
         res = await omega.ipc.invoke('desktop:auth:account-resolved', { uid: 'other', document: { subscription: { product: { id: 'max' }, status: 'active' } } });
         const stale = { accepted: res.accepted, plan: auth.user.plan };
 
         // Sign-out drops the account.
         auth._handleAuthStateChange(null);
-        return { signedOut, matched, repeatBroadcasts, stale, afterSignOut: userFacts(auth.user) };
+        return { signedOut, matched, repeatBroadcasts, brandKeyBroadcasts, reorderedBroadcasts, stale, afterSignOut: userFacts(auth.user) };
       } finally {
         // A case that failed midway still leaves main signed out for the suites after it
         if (auth.user.authenticated) auth._handleAuthStateChange(null);
         auth._firebaseAuth = origAuth;
         omega.ipc.broadcast = origBroadcast;
       }
-    }), ({ signedOut, matched, repeatBroadcasts, stale, afterSignOut }) => {
+    }), ({ signedOut, matched, repeatBroadcasts, brandKeyBroadcasts, reorderedBroadcasts, stale, afterSignOut }) => {
       assert.strictEqual(signedOut.accepted, false);
       assert.strictEqual(signedOut.user.authenticated, false);
       assert.strictEqual(signedOut.user.plan, 'basic');
@@ -202,6 +208,8 @@ describe('auth-persistence (main)', () => {
       assert.deepStrictEqual(matched.firstBroadcast, matched.stored);
 
       assert.strictEqual(repeatBroadcasts, 1);
+      assert.strictEqual(brandKeyBroadcasts, 2, 'a new brand key is a change');
+      assert.strictEqual(reorderedBroadcasts, 2, 'its keys in another order are not');
 
       assert.strictEqual(stale.accepted, false);
       assert.strictEqual(stale.plan, 'premium');

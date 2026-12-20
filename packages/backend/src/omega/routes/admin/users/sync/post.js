@@ -2,11 +2,11 @@
  * POST /admin/users/sync - Sync Firebase Auth users to Firestore
  * Admin-only endpoint to synchronize user records
  */
-import lodash from 'lodash';
-import account from '../../../../helpers/account.js';
+import { mergeValue } from '@omega.js/config/merge';
+import { buildUserDoc } from '../../../../libraries/user-doc.js';
 
-const { merge } = lodash;
-const { User } = account;
+// metadata.tag of every doc this route writes
+const SYNC_TAG = 'admin/users/sync';
 
 export default async ({ ctx, omega, user, data, analytics }) => {
   const admin = omega.firebase.admin;
@@ -39,12 +39,8 @@ export default async ({ ctx, omega, user, data, analytics }) => {
     async (batch, index) => {
       // Process user function
       async function processUser(authUser, i) {
-        const account = authUser.toJSON();
-        const uid = account.uid;
-        const email = account.email;
-        const created = new Date(account.metadata.creationTime);
-        const activity = new Date(account.metadata.lastSignInTime);
-        const isAnonymous = account.providerData.length === 0;
+        const uid = authUser.uid;
+        const isAnonymous = authUser.providerData.length === 0;
 
         // Skip anonymous users
         if (isAnonymous) {
@@ -55,28 +51,9 @@ export default async ({ ctx, omega, user, data, analytics }) => {
         const userDoc = await admin.firestore().doc(`users/${uid}`).get().catch(() => null);
         const userData = userDoc?.data() || {};
 
-        // Build new user object
-        const newUser = new User({
-          auth: {
-            uid: uid,
-            email: email,
-          },
-          metadata: {
-            created: {
-              timestamp: created.toISOString(),
-              timestampUNIX: Math.floor(created.getTime() / 1000),
-            },
-            updated: {
-              timestamp: activity.toISOString(),
-              timestampUNIX: Math.floor(activity.getTime() / 1000),
-            },
-          }
-        });
-
-        const finalData = merge(newUser.toJSON(), userData);
-
-        // Set metadata
-        finalData.metadata = ctx.metadata({ tag: 'admin/users/sync' });
+        // A new doc ← the stored one (real values win) ← this write's own stamp
+        const newUser = buildUserDoc({ ctx, user: authUser, tag: SYNC_TAG });
+        const finalData = mergeValue(mergeValue(newUser, userData), { metadata: ctx.metadata({ tag: SYNC_TAG }) });
 
         // Save to database
         await admin.firestore().doc(`users/${uid}`)

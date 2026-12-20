@@ -1,20 +1,21 @@
 /**
- * Process logo sources into their derived variants — for each of
- * brandmark/wordmark/combomark that exists: the color SVG as-is + an
- * all-black SVG, and PNGs at every ladder size for both. mtime-diffed
- * against the source, so an unchanged logo regenerates nothing.
+ * Process logo sources into their derived variants: for each of brandmark,
+ * wordmark and combomark, at the strongest level holding it, the color SVG
+ * as-is + an all-black SVG, and PNGs at every ladder size for both.
+ * mtime-diffed against the source, so an unchanged logo regenerates nothing.
  */
 const { join } = require('node:path');
 const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
 const sharp = require('sharp');
+const { levelFile } = require('@omega.js/config');
 const { PROCESSING_RULES } = require('../lib/assets-config.js');
 const { logoVariantFiles } = require('../lib/derived.js');
 const { convertSvgToBlack } = require('../lib/svg-to-black.js');
 const { isStale } = require('../../../lib/stale.js');
 
 module.exports = async function writeProcess(context) {
-  const { brandRoot, outDir, options } = context;
+  const { brandRoot, companyRoot, outDir, options } = context;
   const dryRun = options?.dryRun || false;
 
   let generated = 0;
@@ -22,13 +23,14 @@ module.exports = async function writeProcess(context) {
   const planned = [];
 
   for (const [key, rule] of Object.entries(PROCESSING_RULES)) {
-    const sourcePath = join(brandRoot, rule.source);
+    const source = levelFile(rule.source, { brandRoot, companyRoot, env: options?.env });
 
-    if (!jetpack.exists(sourcePath)) {
-      // Only the brandmark is guaranteed by setup — wordmark/combomark are optional
+    if (!source) {
+      // Only the brandmark is guaranteed by setup: wordmark and combomark are optional
       continue;
     }
 
+    const sourcePath = source.path;
     const outputDir = join(outDir, rule.outputDir);
     const resize = rule.square
       ? (size) => ({ width: size, height: size, fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })

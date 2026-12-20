@@ -558,6 +558,20 @@ describe('load', () => {
     assert.throws(() => loadConfig(path.join(root, 'targets', 'web'), 'web'), { message: /stripeSecret/ });
   });
 
+  test('a feature or a target named __proto__ throws naming the brand file and the path', () => {
+    for (const [section, at] of [
+      [`features: { __proto__: { a: 1 }, b: 2 }`, 'features.__proto__'],
+      [`targets: { web: { type: 'web' }, __proto__: { type: 'web' } }`, 'targets.__proto__'],
+    ]) {
+      const root = writeTree({
+        'config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' }, ${section} }`,
+      }, 'omega-config-proto-');
+      const file = path.join(root, 'config', 'omega.json5');
+
+      assert.throws(() => loadConfig(root), { message: `\`__proto__\` is not a usable key name in ${file}: ${at}` });
+    }
+  });
+
   test('legacy targets ARRAY throws loudly instead of mangling into {0: ...}', () => {
     const root = writeTree({
       'config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' }, targets: ['web', 'backend'] }`,
@@ -992,6 +1006,16 @@ describe('load', () => {
     );
 
     assert.throws(() => loadConfig(path.join(brandRoot, 'targets', 'backend'), 'backend', { env }), { message: /Secret-shaped keys/ });
+  });
+
+  test('company layer: a __proto__ key inside a list item throws naming the company file and the position', () => {
+    const { companyRoot, brandRoot, env } = ownHome(makeCompanyFixture('company-proto'));
+    const file = path.join(companyRoot, 'config', 'omega.json5');
+    fs.writeFileSync(file, `{ payment: { products: [{ id: 'plus', __proto__: { a: 1 } }] } }`);
+
+    assert.throws(() => loadConfig(path.join(brandRoot, 'targets', 'backend'), 'backend', { env }), {
+      message: `\`__proto__\` is not a usable key name in ${file}: payment.products[0].__proto__`,
+    });
   });
 
   test('company layer: a standalone project resolves its company from dist/ as well as functions/', () => {

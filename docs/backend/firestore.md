@@ -70,13 +70,15 @@ const itemData = {
   },
 };
 
-// On update — preserve created, refresh updated
-const updated = _.merge({}, existing, data, {
+// On update: write only the edited fields and a fresh `updated`. `{ merge: true }` keeps
+// `created` and every field not named here, and replaces a list whole
+await admin.firestore().doc(`items/${data.id}`).set({
+  name: data.name,
+  tags: data.tags,
   metadata: {
-    created: existing.metadata.created,
     updated: ctx.meta.startTime,
   },
-});
+}, { merge: true });
 
 // ❌ WRONG — top-level timestamps
 const itemData = {

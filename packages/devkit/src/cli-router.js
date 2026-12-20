@@ -8,6 +8,7 @@
 
 const path = require('path');
 const jetpack = require('fs-jetpack');
+const { approveQuestions } = require('./argv.js');
 
 /**
  * Build a framework CLI Main class.
@@ -99,6 +100,7 @@ function createCliRouter(config) {
     // Fix options
     options = options || {};
     options._ = options._ || [];
+    approveQuestions(options, options.env || process.env);
 
     // Determine the command (use default if not provided)
     const command = resolveCommand(options);

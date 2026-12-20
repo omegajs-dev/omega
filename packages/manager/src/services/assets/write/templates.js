@@ -14,7 +14,7 @@ const jetpack = require('fs-jetpack');
 const sharp = require('sharp');
 const { readPsd, writePsdBuffer, initializeCanvas } = require('ag-psd');
 const canvasModule = require('canvas');
-const { levelFile } = require('@omega.js/config');
+const { getAtPath, levelFile } = require('@omega.js/config');
 const { TEMPLATE_CONFIG } = require('../lib/assets-config.js');
 const { templateExportFiles } = require('../lib/derived.js');
 const { convertSvgToBlack } = require('../lib/svg-to-black.js');
@@ -55,13 +55,6 @@ function findLayerByPath(psd, layerPath) {
   }
 
   return current;
-}
-
-/**
- * Get a nested value from an object using dot notation (e.g. 'brand.name').
- */
-function getNestedValue(obj, path) {
-  return path.split('.').reduce((curr, key) => curr?.[key], obj);
 }
 
 /**
@@ -204,7 +197,7 @@ async function replaceLayers(psd, config, { brandConfig, brandmarkPath }) {
 
       modified = true;
     } else if (layerConfig.type === 'text') {
-      const value = getNestedValue(brandConfig, layerConfig.value);
+      const value = getAtPath(brandConfig, layerConfig.value);
       if (!value) {
         console.log(`      ${chalk.dim(`⊘ No ${layerConfig.value} configured: text layer ${layerConfig.path} left as-is`)}`);
         continue;
@@ -226,7 +219,7 @@ async function replaceLayers(psd, config, { brandConfig, brandmarkPath }) {
 }
 
 module.exports = async function writeTemplates(context) {
-  const { brandRoot, brandConfig, brandmarkPath, outDir, options } = context;
+  const { brandRoot, companyRoot, brandConfig, brandmarkPath, outDir, options } = context;
   const dryRun = options?.dryRun || false;
 
   let processed = 0;
@@ -236,7 +229,7 @@ module.exports = async function writeTemplates(context) {
 
   for (const [name, config] of Object.entries(TEMPLATE_CONFIG)) {
     // The strongest level holding the PSD wins: the brand's own, else its company's
-    const template = levelFile(join('assets', 'templates', `${name}.psd`), { brandRoot, env: options?.env });
+    const template = levelFile(join('assets', 'templates', `${name}.psd`), { brandRoot, companyRoot, env: options?.env });
     if (!template) {
       missing.push(name);
       continue;

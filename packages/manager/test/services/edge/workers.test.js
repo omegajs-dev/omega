@@ -169,6 +169,20 @@ describe('edge-workers', () => {
     assert.strictEqual(await call.form.get('index.js').text(), COMPANY_SHARED);
   });
 
+  // The brand's config names no company, so only the folder handed in can answer
+  test('workers: a company folder handed in supplies a script the brand lacks', async () => {
+    const api = workerApi('shared');
+    const context = contextWith(configWith({ name: 'shared', script: 'shared.js', env: {} }), api);
+    const companyRoot = mkTmp('omega-workers-handed-');
+    jetpack.write(join(companyRoot, 'workers', 'shared.js'), COMPANY_SHARED);
+
+    await ensureWorkers({ ...context, companyRoot });
+
+    const call = upload(api, 'shared');
+    assert.ok(call, 'the step uploaded the script');
+    assert.strictEqual(await call.form.get('index.js').text(), COMPANY_SHARED);
+  });
+
   test('workers: the-framework-file-serves-when-the-brand-and-company-lack-it', async () => {
     const api = workerApi('api-proxy');
     const config = configWith({ name: 'api-proxy', script: 'omega-api-proxy.js', env: {} });

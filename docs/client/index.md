@@ -88,7 +88,7 @@ Every surface initializes its instance with the SAME thing: the browser subset o
 |---|---|
 | web | `runtime/boot.js`: `const configuration = window.OMEGA_BUILD_JSON?.config; await omega.initialize(configuration);` |
 | extension | the page contexts' shared subclass (`page-context.js`, behind `popup`, `options`, `sidepanel`, `page`): `super.initialize(window.OMEGA_BUILD_JSON?.config)`; the service worker `importScripts('/build.js')` on its first line and reads `serviceWorker.OMEGA_BUILD_JSON.config` |
-| desktop | `renderer.js`: `window.OMEGA_BUILD_JSON.config` merged with the runtime overrides, plus the preload's `analyticsBridge` |
+| desktop | `renderer.js`: the runtime overrides merged over `window.OMEGA_BUILD_JSON.config` by the one merge rule, so an override changes only the keys it names (`brand: { name }` keeps the built `brand.id`), plus the preload's `analyticsBridge` |
 
 The `runtime` fact rides IN that blob, so `omega.utilities.getRuntime()` answers
 `'electron'` in a packaged renderer instead of falling through its sniff to `'web'`.
@@ -100,9 +100,9 @@ runtime's contract, so no framework composes a bridge of its own:
   `serviceWorker`, `env`, …), so `omega.config.consent.config` reads what the brand wrote
   under `client.consent`
 - `cloud.config` is the one Firebase home it boots from (`_resolveFirebaseConfig()`)
-- `monitoring.providers.sentry` is the one error-reporting switch: a DSN there turns reporting on
-  for a production page (any other page loads no SDK), laid over everything else last, so
-  nothing in `client` decides it
+- `monitoring.providers.sentry` is the one home of the error-reporting settings: a DSN there turns
+  reporting on for a production page (any other page loads no SDK), and it replaces a `sentry`
+  block anywhere else, so nothing in `client` decides any of it
 
 Defaults fill everything a brand left unsaid (the whole `defaults` object in
 `src/index.js`), so an absent section is a default and never a crash. With ONE

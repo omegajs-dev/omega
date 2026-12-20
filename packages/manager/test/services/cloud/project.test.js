@@ -691,7 +691,7 @@ describe('cloud', () => {
     assert.strictEqual(jetpack.read(secretsPath, 'json').clientSecret, 'fixture-secret', 'the console is the source of truth — a stale secret is replaced');
   });
 
-  test('authentication: interactive redirect-URI confirm records completion in config', async (t) => {
+  test('authentication: interactive redirect-URI confirm, asked even under --yes, records completion in config', async (t) => {
     const handler = require('../../../src/services/cloud/ensure/authentication.js');
     const api = fakeFirebase(convergedResponses());
     const tty = openTtyPrompt();
@@ -701,7 +701,7 @@ describe('cloud', () => {
     t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
 
     try {
-      const context = handlerContext(brandConfig(), api);
+      const context = handlerContext(brandConfig(), api, { options: { env: ownEnv({ OMEGA_YES: '1' }) } });
       const run = handler(context);
       await tty.answer('Press Enter to open the OAuth client settings', '\r');
       await tty.answer('Origins + redirect URIs configured in the OAuth client?', 'y\r');

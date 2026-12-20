@@ -28,13 +28,14 @@ const SYSTEM_FONT_DIRS = [
  * @param {string} name - Font filename, e.g. 'Inter-Bold'
  * @param {string} brandRoot - Brand repo root (it names the company level too)
  * @param {object} [options]
+ * @param {string|null} [options.companyRoot] - The company tree, as levelFile takes it
  * @param {object} [options.env] - The env object that names the machine home (default `process.env`)
  * @returns {string|null} Full path to the font file, or null
  */
-function findFontFile(name, brandRoot, { env = process.env } = {}) {
+function findFontFile(name, brandRoot, { companyRoot, env = process.env } = {}) {
   const names = FONT_EXTENSIONS.map((ext) => `${name}${ext}`);
 
-  const held = levelFile(names.map((file) => join('assets', 'fonts', file)), { brandRoot, env });
+  const held = levelFile(names.map((file) => join('assets', 'fonts', file)), { brandRoot, companyRoot, env });
   if (held) {
     return held.path;
   }
@@ -57,11 +58,11 @@ function findFontFile(name, brandRoot, { env = process.env } = {}) {
  *
  * @param {string} name - Font filename without extension
  * @param {string} brandRoot - Brand repo root
- * @param {object} [options] - `env`, as findFontFile takes it
+ * @param {object} [options] - findFontFile's options
  * @returns {Object|null} `{ font, fontPath }`, or null when no file was found
  */
-function loadFont(name, brandRoot, { env = process.env } = {}) {
-  const fontPath = findFontFile(name, brandRoot, { env });
+function loadFont(name, brandRoot, options) {
+  const fontPath = findFontFile(name, brandRoot, options);
   if (!fontPath) {
     return null;
   }

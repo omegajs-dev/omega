@@ -7,7 +7,7 @@
  * it is REQUIRED, and a missing or unknown name fails with the declared list.
  */
 const { targetsOfType, targetPath, sourceRepo, repoMissing } = require('@omega.js/config');
-const { errorWithCode } = require('./error-with-code.js');
+const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 
 /**
  * The web target a CMS request addresses, as a name and its folder.

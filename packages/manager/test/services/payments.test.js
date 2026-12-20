@@ -19,7 +19,7 @@ const service = require('../../src/services/payment/index.js');
 const { StripeAPI } = require('../../src/services/payment/lib/stripe-api.js');
 const workspaceEnvKeys = require('../../src/services/workspace/ensure/env-keys.js');
 const { openTtyPrompt } = require('../lib/interactive.js');
-const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
+const { DOWN_ARROW, waitForOutput } = require('@omega.js/devkit/test/prompt-streams');
 
 // Tests must never see real credentials from the shell environment
 applyEnv({ STRIPE_SECRET_KEY: undefined, PAYPAL_CLIENT_SECRET: undefined, CHARGEBEE_API_KEY: undefined, COINBASE_COMMERCE_API_KEY: undefined, OMEGA_WEBHOOK_KEY: undefined });
@@ -536,7 +536,7 @@ describe('payment', () => {
     assert.deepStrictEqual(stripe.mutations(), []);
   });
 
-  test('stripe-radar + disputes: Enter-gated opens + interactive confirms stamp both flags, service passes', async (t) => {
+  test('stripe-radar + disputes: Enter-gated opens + confirms, asked even under --yes, stamp both flags, service passes', async (t) => {
     const stripe = fakeStripe(stripeConverged());
     // paypal/chargebee disabled — enabled-but-unconfigured providers would
     // offer their credential-entry flow first in an interactive run
@@ -550,9 +550,11 @@ describe('payment', () => {
     const brandRoot = makeBrandRoot(writebackSource(config));
 
     try {
-      const run = runService(config, { stripe, brandRoot });
+      const run = runService(config, { stripe, brandRoot, options: { env: ownEnv({ OMEGA_WEBHOOK_KEY: WEBHOOK_KEY, OMEGA_YES: '1' }) } });
       await tty.answer('Press Enter to open the Stripe Radar rules page', '\r');
-      await tty.answer('Radar rules added in the Dashboard?', 'y\r');
+      await waitForOutput(tty.streams, 'Radar rules added in the Dashboard?');
+      assert.ok(!readConfigSource(brandRoot).includes('radarConfirmed'), 'nothing is written before the answer');
+      tty.streams.input.write('y\r');
       await tty.answer('Press Enter to open the Stripe dispute settings', '\r');
       await tty.answer('Enhanced Dispute Protection activated in the Dashboard?', 'y\r');
       const result = await run;

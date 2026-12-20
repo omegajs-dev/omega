@@ -10,10 +10,10 @@
  * returns nothing (see the branch below).
  */
 
+import { errorWithCode } from './error-with-code.js';
 import { createLogger } from './logger.js';
 
 const logger = createLogger('request');
-
 
 const PROPERTIES_HEADER = 'omega-properties';
 
@@ -129,8 +129,7 @@ function createRequest(deps) {
       const message = (data && typeof data === 'object' && data.message)
         || (typeof data === 'string' && data)
         || `Request failed with status ${response.status}`;
-      const error = new Error(message);
-      error.code = response.status;
+      const error = errorWithCode(message, response.status);
       error.properties = properties;
       error.data = data;
       throw error;

@@ -9,6 +9,7 @@ import { trackBeginCheckout, trackAddPaymentInfo } from './modules/tracking.js';
 import omega from '@omega.js/web/runtime';
 import { WAKEUP_ROUTE } from '@omega.js/client/modules/request.js';
 import { REMINDER_DELAYS, COLLECTION, STATUS } from '@omega.js/client/modules/abandoned-cart.js';
+import { stamp } from '@omega.js/client/modules/stamp.js';
 import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
 
@@ -94,8 +95,7 @@ function trackAbandonedCart(product, state) {
   }
 
   const uid = user.uid;
-  const now = Math.floor(Date.now() / 1000);
-  const nowISO = new Date().toISOString();
+  const now = stamp();
   const cart = omega.firestore.doc(`${COLLECTION}/${uid}`);
   const opened = {
     productId: product.id,
@@ -108,7 +108,7 @@ function trackAbandonedCart(product, state) {
       const isNewRun = !snapshot.exists() || snapshot.data().status === STATUS.COMPLETED;
 
       if (!isNewRun) {
-        return cart.update({ ...opened, 'metadata.updated': { timestamp: nowISO, timestampUNIX: now } });
+        return cart.update({ ...opened, 'metadata.updated': now });
       }
 
       return cart.set({
@@ -117,11 +117,8 @@ function trackAbandonedCart(product, state) {
         status: STATUS.PENDING,
         ...opened,
         reminderIndex: 0,
-        nextReminderAt: now + REMINDER_DELAYS[0],
-        metadata: {
-          created: { timestamp: nowISO, timestampUNIX: now },
-          updated: { timestamp: nowISO, timestampUNIX: now },
-        },
+        nextReminderAt: now.timestampUNIX + REMINDER_DELAYS[0],
+        metadata: { created: now, updated: now },
       });
     })
     .catch((e) => console.warn('Failed to track abandoned cart:', e));

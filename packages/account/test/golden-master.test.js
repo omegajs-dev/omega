@@ -15,13 +15,11 @@ const path = require('path');
 
 const UserService = require(path.join(__dirname, '..', '..', 'backend', 'src', 'omega', 'services', 'user.js'));
 const { User, resolveAccount, resolveSubscription } = require('../src/index.js');
+const { stamp } = require('../src/stamp.js');
 const { nameWrittenStamps } = require('./lib/written-stamps.js');
 
 // A stored date `seconds` from the moment this file loads
-const fromNow = (seconds) => {
-  const timestampUNIX = Math.floor(Date.now() / 1000) + seconds;
-  return { timestamp: new Date(timestampUNIX * 1000).toISOString(), timestampUNIX };
-};
+const fromNow = (seconds) => stamp(stamp().timestampUNIX + seconds);
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const API_KEY_RE = /^[A-Za-z0-9]{40,50}$/; // uid-generator, 256-bit base62

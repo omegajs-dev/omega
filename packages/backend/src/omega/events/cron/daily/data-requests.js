@@ -1,3 +1,5 @@
+import { stamp } from '@omega.js/client/modules/stamp.js';
+
 /**
  * Data requests cron job
  *
@@ -9,7 +11,7 @@
  */
 export default async ({ ctx, omega, context }) => {
   const admin = omega.firebase.admin;
-  const nowUNIX = Math.round(Date.now() / 1000);
+  const nowUNIX = stamp().timestampUNIX;
 
   const FOURTEEN_DAYS = 14 * 24 * 60 * 60;
   const FORTY_FOUR_DAYS = 44 * 24 * 60 * 60;

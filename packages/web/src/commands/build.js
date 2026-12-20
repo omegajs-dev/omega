@@ -14,11 +14,11 @@ const jetpack = require('fs-jetpack');
 const Logger = require('@omega.js/devkit/logger');
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
 const { resolveLicenseStamp } = require('@omega.js/devkit/license');
-const { findBrandRoot, readPortsFile, pagesHost, targetNameFromDir } = require('@omega.js/config');
+const { readPortsFile, pagesHost, targetNameFromDir } = require('@omega.js/config');
 const { setEnvironment, ENVIRONMENT_VAR } = require('@omega.js/config/environment');
 const { ensureTarget } = require('./lib/ensure-target.js');
 const { buildSite } = require('../build.js');
-const { consumerPaths, loadSiteData } = require('../consumer.js');
+const { consumerPaths, loadSiteData, brandLevels } = require('../consumer.js');
 const { resolveStaticDirs } = require('../static-assets.js');
 const { resolveClientEntry } = require('../paths.js');
 const { isCachedOnly } = require('@omega.js/devkit/translate');
@@ -111,7 +111,7 @@ async function build(options) {
   // too), so the config it loads is the PRODUCTION one: the environment overlay
   // that composes is named by the lane, never by the machine the build runs on.
   const siteData = loadSiteData(paths.root, { environment: 'production', env });
-  const brandRoot = findBrandRoot(paths.root);
+  const { brandRoot, companyRoot } = brandLevels(paths.root, { env });
 
   const emptyCatalog = catalogWarning(siteData.payment);
   if (emptyCatalog) {
@@ -130,6 +130,8 @@ async function build(options) {
 
   const result = await buildSite({
     consumerDir: paths.src,
+    brandRoot,
+    companyRoot,
     siteData,
     outDir: paths.out,
     clientEntry: resolveClientEntry(),
@@ -141,6 +143,7 @@ async function build(options) {
     manifestPath: paths.manifest,
     staticDirs: await resolveStaticDirs({
       brandRoot,
+      companyRoot,
       assetsDir: paths.assets,
       name: siteData.brand.name,
       log: (message) => logger.log(message),

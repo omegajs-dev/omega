@@ -136,9 +136,7 @@ function envHome(company) {
 
   // `dir` is the resolver's own `<root>/company` (@omega.js/config's
   // COMPANY_DIR), never that path spelled again here.
-  const file = company.file(ENV_FILE) || path.join(company.dir, ENV_FILE);
-
-  return `the company .env (${file}); the brand .env overrides it`;
+  return `the company .env (${path.join(company.dir, ENV_FILE)}); the brand .env overrides it`;
 }
 
 /**

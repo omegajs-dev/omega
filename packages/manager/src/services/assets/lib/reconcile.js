@@ -21,20 +21,20 @@ const {
 
 /**
  * The FULL set of files the brand's current sources derive, exactly as the
- * write operations name them. A logo source not in the brand, or a PSD no
- * level holds, derives nothing: a removed source removes its outputs.
- * The brandmark is guaranteed by the service's setup, so the operations that
- * read it alone (social icons, app icons) always derive their set.
+ * write operations name them. Every source resolves at the strongest level
+ * holding it, the writers' own lookup, and one no level holds derives nothing:
+ * a removed source removes its outputs. The brandmark is guaranteed by the
+ * service's setup, so the operations reading it alone always derive their set.
  *
  * @param {string} brandRoot - Absolute brand-monorepo root.
- * @param {{ env?: object }} [options] - `env` names the machine home (default `process.env`).
+ * @param {{ companyRoot?: string|null, env?: object }} [options] - The two levelFile reads the company level from.
  * @returns {Set<string>} Paths relative to `.omega/assets/`.
  */
-function derivedAssetFiles(brandRoot, { env = process.env } = {}) {
+function derivedAssetFiles(brandRoot, { companyRoot, env = process.env } = {}) {
   const files = [];
 
   for (const rule of Object.values(PROCESSING_RULES)) {
-    if (!jetpack.exists(join(brandRoot, rule.source))) {
+    if (!levelFile(rule.source, { brandRoot, companyRoot, env })) {
       continue;
     }
     for (const variant of LOGO_VARIANTS) {
@@ -45,9 +45,7 @@ function derivedAssetFiles(brandRoot, { env = process.env } = {}) {
   files.push(...socialIconFiles().map((name) => join(SOCIAL_ICON_CONFIG.outputDir, name)));
 
   for (const [name, config] of Object.entries(TEMPLATE_CONFIG)) {
-    // The PSD at the strongest level holding it is the source, the same lookup
-    // the templates writer reads; a template no level holds exports nothing
-    if (!levelFile(join('assets', 'templates', `${name}.psd`), { brandRoot, env })) {
+    if (!levelFile(join('assets', 'templates', `${name}.psd`), { brandRoot, companyRoot, env })) {
       continue;
     }
     files.push(...templateExportFiles(config));
@@ -76,14 +74,14 @@ function filesUnder(dir) {
  * this same walk just generated is already derived.
  * @param {object} args
  * @param {string} args.brandRoot - Absolute brand-monorepo root.
+ * @param {string|null} [args.companyRoot] - The company tree, as levelFile takes it.
  * @param {string} args.outDir - The brand's `.omega/assets/`.
  * @param {boolean} [args.dryRun] - Report what would go, delete nothing.
  * @param {object} [args.env] - The env object that names the machine home (default `process.env`).
- * @returns {{ removed: string[] }} The relative paths that were strays (and,
- *   outside a dry run, are now gone).
+ * @returns {{ removed: string[] }} The strays' relative paths, gone outside a dry run.
  */
-function reconcileAssets({ brandRoot, outDir, dryRun = false, env = process.env }) {
-  const derived = derivedAssetFiles(brandRoot, { env });
+function reconcileAssets({ brandRoot, companyRoot, outDir, dryRun = false, env = process.env }) {
+  const derived = derivedAssetFiles(brandRoot, { companyRoot, env });
   const removed = [];
 
   for (const dir of assetsOutputDirs()) {

@@ -375,6 +375,17 @@ describe('PayPal toUnifiedSubscription() transformation', () => {
     assert.ok(result.payment.startDate.timestampUNIX > 0, 'Should have start date from start_time');
   });
 
+  test('every-date-names-one-whole-second-in-both-halves', async () => {
+    const at = { timestamp: '2024-01-15T10:20:30.000Z', timestampUNIX: 1705314030 };
+
+    const active = toUnifiedSubscription({ start_time: '2024-01-15T10:20:30.900Z', billing_info: { next_billing_time: '2024-01-15T10:20:30.900Z' } });
+    assert.deepStrictEqual(active.payment.startDate, at);
+    assert.deepStrictEqual(active.expires, at);
+
+    const cancelled = toUnifiedSubscription({ status: 'CANCELLED', status_update_time: '2024-01-15T10:20:30.900Z' });
+    assert.deepStrictEqual(cancelled.cancellation.date, at);
+  });
+
   test('start-date-from-create-time-fallback', async () => {
     const result = toUnifiedSubscription({ create_time: '2024-01-10T00:00:00Z' });
     assert.ok(result.payment.startDate.timestampUNIX > 0, 'Should have start date from create_time');

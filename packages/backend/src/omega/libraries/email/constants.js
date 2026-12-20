@@ -5,7 +5,8 @@
  * Used by: transactional/index.js, marketing/index.js, providers/*
  */
 const { emailProvider } = require('@omega.js/config/email-providers');
-const { errorWithCode } = require('../../helpers/error-with-code.js');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
+const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 
 // Unsubscribe-group (ASM) KEYS: the SSOT for which groups exist. The ids are per
 // SendGrid ACCOUNT, so never hardcode one: the manager's campaigns service writes
@@ -268,7 +269,7 @@ function getNextOccurrence(currentSendAt, recurrence) {
  * @returns {number} Next fire time strictly after `now`
  */
 function getNextFutureOccurrence(currentSendAt, recurrence, now) {
-  now = now || Math.round(Date.now() / 1000);
+  now = now || stamp().timestampUNIX;
 
   let next = getNextOccurrence(currentSendAt, recurrence);
 

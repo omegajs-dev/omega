@@ -5,7 +5,7 @@
 //   items.map(omega.utilities.escapeHTML); // ✓ works
 // Safe because `omega.utilities` is built once per instance, so an alias always points at the live one.
 
-import { isPlainObject } from '@omega.js/config/merge';
+import { mapStrings } from '@omega.js/config/map-strings';
 
 // The only schemes a renderMarkdown link may carry. sanitizeURL rejects
 // javascript: and data:, but it resolves a bare path against the current origin,
@@ -96,49 +96,24 @@ class Utilities {
   }
 
   // Escape HTML to prevent XSS
-  // Accepts a string, object, or array — walks recursively, escaping all string values
-  escapeHTML = (input) => {
-    // Strings — escape and return
-    if (typeof input === 'string') {
-      this._shadowElement = this._shadowElement || document.createElement('p');
-      this._shadowElement.innerHTML = '';
+  // Accepts a string, object, or array: every text in it is escaped, in a copy
+  escapeHTML = (input) => mapStrings(input, (text) => {
+    this._shadowElement = this._shadowElement || document.createElement('p');
+    this._shadowElement.innerHTML = '';
 
-      // This automatically escapes HTML entities like <, >, &, etc.
-      this._shadowElement.appendChild(document.createTextNode(input));
+    // This automatically escapes HTML entities like <, >, &, etc.
+    this._shadowElement.appendChild(document.createTextNode(text));
 
-      // This is needed to escape quotes to prevent attribute injection
-      return this._shadowElement.innerHTML.replace(/["']/g, (m) => {
-        switch (m) {
-          case '"':
-            return '&quot;';
-          default:
-            return '&#039;';
-        }
-      });
-    }
-
-    // Null/undefined — pass through
-    if (input == null) {
-      return input;
-    }
-
-    // Arrays — recurse each item
-    if (Array.isArray(input)) {
-      return input.map(item => this.escapeHTML(item));
-    }
-
-    // Objects — shallow clone, recurse each value
-    if (isPlainObject(input)) {
-      const result = {};
-      for (const [key, value] of Object.entries(input)) {
-        result[key] = this.escapeHTML(value);
+    // This is needed to escape quotes to prevent attribute injection
+    return this._shadowElement.innerHTML.replace(/["']/g, (m) => {
+      switch (m) {
+        case '"':
+          return '&quot;';
+        default:
+          return '&#039;';
       }
-      return result;
-    }
-
-    // Numbers, booleans, etc. — pass through unchanged
-    return input;
-  }
+    });
+  });
 
   // Sanitize URL to prevent javascript:, data:, and other dangerous URI schemes
   // Returns the original URL if safe, or '' if rejected

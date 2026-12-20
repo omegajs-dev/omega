@@ -597,6 +597,19 @@ describe('onboard', () => {
     assert.strictEqual(settings.enabledPlugins['omega@omega'], true);
   });
 
+  test('under --yes in a terminal, the plugin is installed with no question', async (t) => {
+    const machine = createMachine({ published: MANAGER_VERSION });
+    const tty = openTtyPrompt();
+    t.after(() => tty.close());
+
+    const env = { ...machine.claudeOnPath(), OMEGA_YES: '1' };
+    const { report, asked } = await driveWizard(tty, runOnboard(mkTmp('omega-onboard-'), { id: 'offer-approved', ...OFFER_FLAGS, env }), { ...WIZARD_ANSWERS, Claude: 'n\r' });
+
+    assert.strictEqual(report.claudePlugin, 'installed');
+    assert.strictEqual(machine.state().installed['omega@omega'][0].scope, 'user');
+    assert.deepStrictEqual(asked.filter((question) => ['Keep this account list?', 'Claude'].includes(question)), []);
+  });
+
   test('answering no to the plugin install offer changes nothing on the machine', async (t) => {
     const machine = createMachine({ published: MANAGER_VERSION });
     const tty = openTtyPrompt();

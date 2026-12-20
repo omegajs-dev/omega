@@ -15,6 +15,7 @@ const { makeBrandRoot, readConfigSource } = require('../../lib/config-fixture.js
 const {
   DOMAIN, ZONE, brandConfig, fakeApi, handlerContext, runService, convergedResponses,
 } = require('../../lib/edge-fixture.js');
+const { reversedKeys } = require('../../lib/reversed-keys.js');
 
 // Tests must never see a real token from the shell environment
 applyEnv({ CLOUDFLARE_TOKEN: undefined, SENDGRID_API_KEY: undefined });
@@ -580,6 +581,33 @@ describe('edge', () => {
     assert.deepStrictEqual(result.output.settings.success, ['ssl']);
     assert.strictEqual(api.mutations().length, 1);
     assert.deepStrictEqual(api.call('PATCH', '/zones/zone-1/settings/ssl').body, { value: 'full' });
+  });
+
+  test('zone-settings: an object setting with its keys in another order is left alone, and one nested value that differs is patched', async () => {
+    const ensureSettings = require('../../../src/services/edge/ensure/zone-settings.js');
+    const config = brandConfig();
+    const desired = config.edge.providers.cloudflare.settings.security_header;
+    const settingsHolding = (value) => fakeApi({
+      responses: {
+        'GET /zones/zone-1/settings': [
+          { id: 'security_header', value, editable: true },
+          { id: 'speed_brain', value: 'on', editable: true },
+          { id: 'fonts', value: 'on', editable: true },
+        ],
+        'PATCH /zones/zone-1/settings/security_header': {},
+      },
+    });
+
+    const reordered = settingsHolding(reversedKeys(desired));
+    await ensureSettings(handlerContext(config, reordered));
+    assert.deepStrictEqual(reordered.mutations(), []);
+
+    const drifted = reversedKeys(desired);
+    drifted.strict_transport_security.preload = !desired.strict_transport_security.preload;
+    const api = settingsHolding(drifted);
+    await ensureSettings(handlerContext(config, api));
+    assert.strictEqual(api.mutations().length, 1);
+    assert.deepStrictEqual(api.call('PATCH', '/zones/zone-1/settings/security_header').body, { value: desired });
   });
 
   test('zone-settings: dry-run lists the plan, patches nothing', async () => {

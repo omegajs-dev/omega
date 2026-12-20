@@ -7,6 +7,8 @@
 //
 // If Firebase fails to load, auth stays in no-op mode and logs the reason.
 
+const { isDeepStrictEqual } = require('node:util');
+
 const { User } = require('@omega.js/account');
 const LoggerLite = require('./logger-lite.js');
 const authPersistence = require('./auth-persistence.js');
@@ -185,7 +187,7 @@ const auth = {
     const next = new User(document, identity);
 
     // The account a renderer already pushed: nothing to land or announce
-    if (auth.user.uid === next.uid && JSON.stringify(auth.user.toJSON()) === JSON.stringify(next.toJSON())) {
+    if (auth.user.uid === next.uid && isDeepStrictEqual(auth.user.toJSON(), next.toJSON())) {
       return { accepted: true };
     }
 

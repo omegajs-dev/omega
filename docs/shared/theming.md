@@ -162,6 +162,12 @@ with `!default`) is what compiles.
   families (Arial, Helvetica, Helvetica Neue, Georgia, Times New Roman,
   Verdana) gets no fallback face and one build warning naming the family.
 
+- **Where a full theme may live**: `themes/<id>` at any level, the strongest holding it winning the folder WHOLE: the target's `src/themes/<id>`, the brand root's `themes/<id>`, the company tree's `company/themes/<id>`, then the packaged one.
+  - `base` resolves by the same rule, so a company can ship its own floor, and it is always the last theme layer.
+  - What a winning folder lacks falls to `base`, never to a weaker level's folder of its id, but for the packaged fonts and `_theme.js` behind a packaged id.
+  - `omega dev` watches the winner wherever it lives, and a deploy carries the company's `themes/` to the runner ([deploys.md](deploys.md)).
+  - Desktop and the extension read their packaged themes only ([extension/themes.md](../extension/themes.md)).
+
 Tier 2 stays: fork `themes/_template` for a full theme; `themes/base` remains
 the fall-through layer for anything the theme doesn't cover, and base's
 `_theme.scss` forwards classy's theme as the default skin css. The tier is

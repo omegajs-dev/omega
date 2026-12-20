@@ -4,11 +4,11 @@
 
 ## Locally: nothing lives here
 
-Signing material is READ IN PLACE from the signing tree, never copied into a target:
+Signing material is READ IN PLACE from the signing tree, never copied into a target. Each file is looked up on its own, the brand's over its company's:
 
 ```
-<company root>/company/.omega/certificates/apple/    # first, when the brand names a company
-<brand root>/.omega/certificates/apple/              # second
+<brand root>/.omega/certificates/apple/              # wins for each file it holds
+<company root>/company/.omega/certificates/apple/    # the rest, when the brand names a company
 ```
 
 The `omega manage --service certificates` walk produces that tree, and every desktop boot (the CLI and gulp alike) derives the paths into it once, through `@omega.js/devkit/signing-env`:

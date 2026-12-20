@@ -23,13 +23,15 @@ const {
 } = require('../lib/checks.js');
 
 module.exports = async (context) => {
-  const { brandId, brandRoot, brandConfig, targets, options } = context;
+  const { brandId, brandRoot, companyRoot, brandConfig, targets, options } = context;
 
   // Tests hand in `fetch` (the live addresses, answered on this machine) and
   // `exec` (npm and gh reach the network) through runManage's options
   const ctx = {
     brandId,
     brandRoot,
+    companyRoot,
+    env: options?.env,
     brandConfig,
     dryRun: options?.dryRun || false,
     fetchImpl: options?.fetch || globalThis.fetch,

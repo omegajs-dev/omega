@@ -8,18 +8,18 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, applyEnv, writeTree, runKitFixture, runTestVerb, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
 
-// A var of the outer runner's, set once for this file's whole process.
-applyEnv({ WORKKIT_FIXTURE_PROBE: 'outer' });
+// A var of the outer runner's, and what an outer `--yes` sets, once for this file's whole process.
+applyEnv({ WORKKIT_FIXTURE_PROBE: 'outer', OMEGA_YES: '1' });
 
 const DOOR = require.resolve('@omega.js/devkit/test');
 
-// A suite that writes the two probes it reads beside itself, then passes.
+// A suite that writes the three probes it reads beside itself, then passes.
 const PROBE_SUITE = `const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require(${JSON.stringify(DOOR)});
 
 test('reads its env', () => {
-  const seen = { outer: process.env.WORKKIT_FIXTURE_PROBE ?? null, handed: process.env.FIXTURE_HANDED ?? null };
+  const seen = { outer: process.env.WORKKIT_FIXTURE_PROBE ?? null, yes: process.env.OMEGA_YES ?? null, handed: process.env.FIXTURE_HANDED ?? null };
   fs.writeFileSync(path.join(__dirname, 'seen.json'), JSON.stringify(seen));
 });
 `;
@@ -46,13 +46,13 @@ describe('runTestVerb', () => {
 });
 
 describe('runKitFixture', () => {
-  test('runs the folder\'s suites on an env without the outer runner\'s vars, with the vars it is handed', async () => {
+  test('runs the folder\'s suites on an env without the outer runner\'s vars or an outer --yes, with the vars it is handed', async () => {
     const dir = writeTree({ 'probe.test.js': PROBE_SUITE }, 'omega-kit-fixture-');
 
     const { status, output, lines } = await runKitFixture(dir, [], { FIXTURE_HANDED: 'handed' });
 
     assert.equal(status, 0, output);
     assert.ok(lines.includes('✓ reads its env'), output);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'seen.json'), 'utf8')), { outer: null, handed: 'handed' });
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'seen.json'), 'utf8')), { outer: null, yes: null, handed: 'handed' });
   });
 });

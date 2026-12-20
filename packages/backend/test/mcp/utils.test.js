@@ -1,12 +1,12 @@
 /**
  * Test: MCP utility functions
- * Tests resolveAuthInfo, filterToolsByRole, loadConsumerTools, buildToolMap, and the
- * built-in tools' inputs read from their route schemas (routeInputSchema, withRouteInputs)
+ * Tests resolveAuthInfo, filterToolsByRole, loadConsumerTools, buildToolMap, and a route
+ * tool's inputs read from its route schema, a consumer's and a built-in one's alike
  */
 const fs = require('fs');
 const path = require('path');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, ownEnv } = require('@omega.js/backend/test');
+const { describe, test, mkTmp, ownEnv, writeTree } = require('@omega.js/backend/test');
 
 describe('MCP utility functions', () => {
   // --- resolveAuthInfo ---
@@ -177,6 +177,121 @@ export default [
     assert.strictEqual(thrown.cause instanceof ReferenceError, true, 'the cause is kept');
   });
 
+  // --- A consumer's route tool takes its inputs from its route schema ---
+
+  /** A staged folder of the case's own: its `mcp.js` exporting `tools` (source text), and its schema files. */
+  const consumer = (tools, files = {}) => writeTree({ 'mcp.js': `export default [${tools}];\n`, ...files }, 'omega-backend-mcp-');
+  const LIST_NOTES = "{ name: 'list_notes', description: 'List notes', method: 'GET', path: '/notes' }";
+  const LIMIT = "{ type: 'number', default: 20, description: 'How many notes' }";
+
+  /** The inputs the one tool of `cwd` offers. */
+  const offeredBy = (cwd) => {
+    const { loadConsumerTools } = require('../../dist/mcp/utils.js');
+
+    return loadConsumerTools(cwd)[0].inputSchema;
+  };
+
+  test('a consumer route tool offers the fields of its method file', () => {
+    const cwd = consumer(LIST_NOTES, {
+      'schemas/notes/get.js': `export default () => ({ limit: ${LIMIT} });\n`,
+      'schemas/notes/index.js': "export default () => ({ other: { type: 'string' } });\n",
+    });
+
+    assert.deepStrictEqual(offeredBy(cwd), {
+      type: 'object',
+      properties: { limit: { type: 'number', default: 20, description: 'How many notes' } },
+    });
+  });
+
+  test('a consumer route tool with no method file offers the fields of index.js', () => {
+    const cwd = consumer(LIST_NOTES, { 'schemas/notes/index.js': `export default () => ({ limit: ${LIMIT} });\n` });
+
+    assert.deepStrictEqual(Object.keys(offeredBy(cwd).properties), ['limit']);
+  });
+
+  test('a consumer tool on a framework route offers the framework fields, whatever the consumer names alike', () => {
+    for (const prefix of ['/omega', '/omega_api']) {
+      const cwd = consumer(`{ name: 'read_doc', description: 'Read', method: 'GET', path: '${prefix}/admin/firestore' }`, {
+        'schemas/admin/firestore/get.js': "export default () => ({ mine: { type: 'string' } });\n",
+      });
+
+      assert.deepStrictEqual(Object.keys(offeredBy(cwd).properties), ['path'], prefix);
+    }
+  });
+
+  test('a consumer route whose first segment only starts like the framework prefix reads its own schemas', () => {
+    const cwd = consumer("{ name: 'list_omegas', description: 'List', method: 'GET', path: '/omegatron' }", {
+      'schemas/omegatron/get.js': "export default () => ({ mine: { type: 'string' } });\n",
+    });
+
+    assert.deepStrictEqual(Object.keys(offeredBy(cwd).properties), ['mine']);
+  });
+
+  test('a consumer tool names its route schema when it differs from the path', () => {
+    const cwd = consumer("{ name: 'export_items', description: 'Export', method: 'POST', path: '/items/export', schema: 'items' }", {
+      'schemas/items/post.js': "export default () => ({ format: { type: 'string' } });\n",
+    });
+
+    assert.deepStrictEqual(Object.keys(offeredBy(cwd).properties), ['format']);
+  });
+
+  test('a consumer route tool that types its own inputSchema is refused by name', () => {
+    const { loadConsumerTools } = require('../../dist/mcp/utils.js');
+    const cwd = consumer("{ name: 'list_notes', description: 'List notes', method: 'GET', path: '/notes', inputSchema: { type: 'object', properties: {} } }", {
+      'schemas/notes/get.js': 'export default () => ({});\n',
+    });
+
+    assert.throws(() => loadConsumerTools(cwd), {
+      message: '[@omega.js/backend:mcp] Consumer tool "list_notes" types its own inputSchema: a route tool\'s inputs are its route schema\'s',
+    });
+  });
+
+  test('a consumer tool with both a path and a handler is refused by name', () => {
+    const { loadConsumerTools } = require('../../dist/mcp/utils.js');
+    const cwd = consumer("{ name: 'list_notes', description: 'List notes', method: 'GET', path: '/notes', handler: async () => [] }", {
+      'schemas/notes/get.js': 'export default () => ({});\n',
+    });
+
+    assert.throws(() => loadConsumerTools(cwd), {
+      message: '[@omega.js/backend:mcp] Consumer tool "list_notes" names both a path and a handler: give it one',
+    });
+  });
+
+  test('a consumer tool whose route has no schema file is refused naming the two files looked for', () => {
+    const { loadConsumerTools } = require('../../dist/mcp/utils.js');
+
+    assert.throws(() => loadConsumerTools(consumer(LIST_NOTES)), {
+      message: '[@omega.js/backend:mcp] Consumer tool "list_notes" cannot read its route\'s schema: No schema for GET request: expected notes/get.js or notes/index.js',
+    });
+  });
+
+  test('a consumer tool whose route schema fails to load is refused with the cause kept', () => {
+    const { loadConsumerTools } = require('../../dist/mcp/utils.js');
+    const cwd = consumer(LIST_NOTES, { 'schemas/notes/get.js': "export default () => { throw new TypeError('no config yet'); };\n" });
+
+    assert.throws(() => loadConsumerTools(cwd), (error) => {
+      assert.strictEqual(error.message, '[@omega.js/backend:mcp] Consumer tool "list_notes" cannot read its route\'s schema: no config yet');
+      assert.strictEqual(error.cause instanceof TypeError, true, 'the cause is kept');
+
+      return true;
+    });
+  });
+
+  test('a consumer handler tool keeps the inputs it types, and no schema is looked for', () => {
+    const cwd = consumer("{ name: 'count', description: 'Count', handler: async () => 1, inputSchema: { type: 'object', properties: { days: { type: 'number' } } } }");
+
+    assert.deepStrictEqual(offeredBy(cwd), { type: 'object', properties: { days: { type: 'number' } } });
+  });
+
+  test('the same consumer file loaded twice answers the same list', () => {
+    const { loadConsumerTools } = require('../../dist/mcp/utils.js');
+    const cwd = consumer(LIST_NOTES, { 'schemas/notes/get.js': `export default () => ({ limit: ${LIMIT} });\n` });
+    const first = loadConsumerTools(cwd);
+
+    assert.deepStrictEqual(loadConsumerTools(cwd), first);
+    assert.deepStrictEqual(Object.keys(first[0].inputSchema.properties), ['limit']);
+  });
+
   // --- buildToolMap ---
   test('buildToolMap: consumer tools override built-ins with same name', async () => {
     const { buildToolMap } = require('../../dist/mcp/utils.js');
@@ -278,7 +393,7 @@ export default [
     const typed = { name: 'typed_tool', method: 'GET', path: '/omega/health', inputSchema: { type: 'object', properties: {} } };
 
     assert.throws(() => withRouteInputs([typed]), {
-      message: '[@omega.js/backend:mcp] Built-in tool "typed_tool" types its own inputSchema: a built-in tool\'s inputs are its route schema\'s',
+      message: '[@omega.js/backend:mcp] Built-in tool "typed_tool" types its own inputSchema: a route tool\'s inputs are its route schema\'s',
     });
   });
 

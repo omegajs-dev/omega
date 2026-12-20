@@ -9,6 +9,7 @@ const { execute, template } = require('node-powertools');
 const JSON5 = require('json5');
 const { CLASSIC_DEV_ORIGIN } = require('@omega.js/config');
 const { deepMerge, isPlainObject, withoutNulls } = require('@omega.js/config/merge');
+const { mapStrings } = require('@omega.js/config/map-strings');
 const { listingId, deriveFirefoxId } = require('../../lib/listings.js');
 const { renderTokens, unresolvedTokens } = require('@omega.js/devkit/tokens');
 const { writeJson } = require('@omega.js/devkit/write-json');
@@ -113,24 +114,10 @@ const TARGETS = {
 // Recursively remove empty arrays and objects from an object
 function removeEmptyValues(obj) {
   if (isPlainObject(obj)) {
-    const result = {};
-    for (const [key, value] of Object.entries(obj)) {
-      // Recursively clean nested objects
-      const cleaned = removeEmptyValues(value);
-
-      // Skip empty arrays
-      if (Array.isArray(cleaned) && cleaned.length === 0) {
-        continue;
-      }
-
-      // Skip empty objects (after cleaning)
-      if (isPlainObject(cleaned) && Object.keys(cleaned).length === 0) {
-        continue;
-      }
-
-      result[key] = cleaned;
-    }
-    return result;
+    // An object is judged empty after its own cleaning
+    return Object.fromEntries(Object.entries(obj)
+      .map(([key, value]) => [key, removeEmptyValues(value)])
+      .filter(([, cleaned]) => !((Array.isArray(cleaned) || isPlainObject(cleaned)) && Object.keys(cleaned).length === 0)));
   }
 
   return obj;
@@ -164,19 +151,7 @@ function externallyConnectableOrigins() {
 // Resolve config tokens in every string of a parsed manifest, per value so a
 // resolved quote can never break the JSON around it. Returns the rendered tree.
 function resolveManifestTokens(value) {
-  if (typeof value === 'string') {
-    return renderTokens(value, config);
-  }
-
-  if (Array.isArray(value)) {
-    return value.map((item) => resolveManifestTokens(item));
-  }
-
-  if (isPlainObject(value)) {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, resolveManifestTokens(item)]));
-  }
-
-  return value;
+  return mapStrings(value, (text) => renderTokens(text, config));
 }
 
 // A legal match pattern: scheme, host, an optional port (a number or `*`) and a

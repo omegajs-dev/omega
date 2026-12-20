@@ -1,5 +1,6 @@
 import { createLogger } from './logger.js';
 import { pushSupported } from './firebase-services.js';
+import { stamp } from './stamp.js';
 
 const logger = createLogger('push');
 const syncLogger = createLogger('push:sync');
@@ -375,9 +376,7 @@ class Notifications {
         return;
       }
 
-      const now = new Date();
-      const timestamp = now.toISOString();
-      const timestampUNIX = Math.floor(now.getTime() / 1000);
+      const now = stamp();
 
       // Get context for client information
       const context = this.omega.utilities.getContext();
@@ -405,8 +404,8 @@ class Notifications {
           attribution: storage.get('attribution', {}),
           context: { client: clientData },
           metadata: {
-            created: { timestamp, timestampUNIX },
-            updated: { timestamp, timestampUNIX },
+            created: now,
+            updated: now,
           },
         });
       } else if (needsUpdate) {
@@ -415,7 +414,7 @@ class Notifications {
         await notificationDoc.update({
           owner: currentUid,
           context: { client: clientData },
-          'metadata.updated': { timestamp, timestampUNIX },
+          'metadata.updated': now,
         });
       }
       // If no update needed, do nothing

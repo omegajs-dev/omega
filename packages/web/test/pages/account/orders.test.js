@@ -10,6 +10,7 @@
 const assert = require('node:assert/strict');
 const { describe, test, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const fs = require('node:fs');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 const { accountPage, sectionModule } = require('../../lib/account-page.js');
 const { accountSection, ACCOUNT_LAYOUT } = require('../../lib/account-markup.js');
 
@@ -22,8 +23,6 @@ const REFUND_REASON = 'Too expensive';
 
 /** An order summary as GET /user/orders hands it back (routes/user/orders/get.js) */
 function orderSummary(id, { type = 'one-time', name = '100 Credits', ago = DAY, status = 'completed', refundable = true, amount = 9.99 } = {}) {
-  const created = Math.floor(Date.now() / 1000) - ago;
-
   return {
     id: id,
     type: type,
@@ -36,7 +35,7 @@ function orderSummary(id, { type = 'one-time', name = '100 Credits', ago = DAY, 
     currency: 'USD',
     frequency: type === 'one-time' ? 'once' : 'monthly',
     provider: 'stripe',
-    date: { timestamp: new Date(created * 1000).toISOString(), timestampUNIX: created },
+    date: stamp(stamp().timestampUNIX - ago),
   };
 }
 

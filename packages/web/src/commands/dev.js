@@ -18,7 +18,7 @@ const { refreshLiveManifest } = require('../live-manifest.js');
 const {
   CLASSIC_PORTS, isPortFree, resolvePorts, envPort,
   readSiblingPorts, writePortsFile, clearPortsFile,
-  findBrandRoot, hasOmegaConfig, loadConfig, targetPortOffset,
+  hasOmegaConfig, loadConfig, targetPortOffset,
 } = require('@omega.js/config');
 const { setEnvironment } = require('@omega.js/config/environment');
 const { isPlainObject } = require('@omega.js/config/merge');
@@ -38,7 +38,7 @@ const reads = require('@omega.js/devkit/reads');
 const { reconcileSampleContent } = require('../sample-content.js');
 const { assetLayers, frameworkDirs, layerRoots } = require('../layers.js');
 const { SECTION_DIRS } = require('../sections.js');
-const { consumerPaths, loadSiteData } = require('../consumer.js');
+const { consumerPaths, loadSiteData, brandLevels } = require('../consumer.js');
 const { resolveClientEntry } = require('../paths.js');
 const { writeJson } = require('@omega.js/devkit/write-json');
 
@@ -121,8 +121,10 @@ module.exports = async function (options) {
   const authPort = () => devPorts().ports.auth;
 
   // The layer options every asset lane below reads (layers.js), from the Eleventy
-  // input dir as every other caller's are, so a brand's own src/themes/<id> is seen.
-  const layering = { consumerDir: paths.src, siteData };
+  // input dir as every other caller's are, so a target's own src/themes/<id> is seen,
+  // and the brand's and its company's beside it.
+  const { brandRoot, companyRoot } = brandLevels(paths.root, { env });
+  const layering = { consumerDir: paths.src, brandRoot, companyRoot, siteData };
   const assetRoots = assetLayers(layering);
   const framework = frameworkDirs(layering);
 
@@ -157,8 +159,7 @@ module.exports = async function (options) {
 
   // Static assets (the derived brand image + src/assets) resolve up front:
   // the manifest's favicon flag depends on what will ship
-  const brandRoot = findBrandRoot(paths.root);
-  const staticDirs = await resolveStaticDirs({ brandRoot, assetsDir: paths.assets, name: siteData.brand.name, log: (line) => logger.log(line) });
+  const staticDirs = await resolveStaticDirs({ brandRoot, companyRoot, assetsDir: paths.assets, name: siteData.brand.name, log: (line) => logger.log(line) });
 
   const manifest = await build();
   manifest.favicons = hasFaviconSet(staticDirs);
@@ -255,8 +256,7 @@ module.exports = async function (options) {
         },
       });
       return configureOmega(eleventyConfig, {
-        consumerDir: paths.src,
-        siteData,
+        ...layering,
         assetManifest: manifest,
         env,
         environment: 'development',

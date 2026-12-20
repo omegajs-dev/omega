@@ -7,7 +7,7 @@
 // hand-commented fixture omega.json5.
 
 const assert = require('node:assert/strict');
-const { describe, test, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, captureConsole, ownEnv } = require('@omega.js/devkit/test');
 const { setPromptStreams } = require('@omega.js/devkit/prompt');
 const opener = require('@omega.js/devkit/open');
 const { makeStreams, DOWN_ARROW, UP_ARROW } = require('@omega.js/devkit/test/prompt-streams');
@@ -249,6 +249,25 @@ describe('config-flow', () => {
       const written = readConfigSource(context.brandRoot);
       assert.ok(written.includes('agentId: "agent_123"'));
       assert.ok(written.includes('// agent id lands here')); // comment survived
+    } finally {
+      tty.close();
+    }
+  });
+
+  test('config-flow: under --yes the set-up question is not asked, and the typed value still is', async (t) => {
+    t.after(afterEachHook);
+    const tty = openTtyPrompt();
+    try {
+      const context = makeContext({ options: { env: ownEnv({ OMEGA_YES: '1' }) } });
+      const run = resolveConfigValue(context, {
+        path: 'inbound.chat.providers.chatsy.agentId',
+        label: 'Chatsy chat agent',
+        entry: { message: 'Chatsy agent ID:' },
+      });
+      await tty.answer('Chatsy agent ID:', 'agent_123\r');
+
+      assert.strictEqual(await run, 'agent_123');
+      assert.strictEqual(tty.streams.getRendered().includes('Set up now?'), false);
     } finally {
       tty.close();
     }

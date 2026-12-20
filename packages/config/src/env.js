@@ -228,19 +228,17 @@ function atLevel(values, level, target) {
 }
 
 /**
- * The ONE .env fold: each level's files weakest first, each laid over the last,
- * then the shell when given. Each file is judged at its own level, so the more
- * specific file wins whichever name it states a key under.
- * @param {object} options - `env` names the machine home and the default environment, never a value.
- * @param {string} options.startDir - See resolveEnvChain.
+ * The ONE .env fold: the files weakest first, each laid over the last, then the
+ * shell when given. Each file is judged at its own level, so the more specific
+ * file wins whichever name it states a key under.
+ * @param {Array<{ level: string, file: string }>} files - Weakest first; a missing one is skipped.
+ * @param {object} [options]
  * @param {string} [options.target] - Target name; absent = no filter and no rename.
- * @param {string} [options.environment] - The overlay's environment (default: the running one).
  * @param {Object<string, string>} [options.shell] - The strongest level, never filtered; an empty value counts.
- * @returns {{ values: Object<string, string>, sources: Object<string, string>, chain: object, loaded: string[] }}
+ * @returns {{ values: Object<string, string>, sources: Object<string, string>, loaded: string[] }}
  *   `sources` maps each key to its level; `loaded` lists the files read, strongest first.
  */
-function foldEnv({ startDir, target, env = process.env, environment = envEnvironment({ env }), shell }) {
-  const chain = resolveEnvChain(startDir, { env });
+function foldEnv(files, { target, shell } = {}) {
   const values = {};
   const sources = {};
   const loaded = [];
@@ -252,7 +250,7 @@ function foldEnv({ startDir, target, env = process.env, environment = envEnviron
     }
   };
 
-  for (const { level, file } of chainLevelFiles(chain, environment)) {
+  for (const { level, file } of files) {
     if (!fs.existsSync(file)) continue;
 
     loaded.unshift(file);
@@ -260,25 +258,23 @@ function foldEnv({ startDir, target, env = process.env, environment = envEnviron
   }
   if (shell) lay('shell', atLevel({ ...shell }, 'shell', target));
 
-  return { values, sources, chain, loaded };
+  return { values, sources, loaded };
 }
 
 /**
- * Load the .env fold for a project dir into an env object, its shell-owned keys as
- * the strongest level. A key already in the object stays: the shell's, or one an
+ * Land the fold of some files in an env object, its shell-owned keys as the
+ * strongest level. A key already in the object stays: the shell's, or one an
  * earlier load placed. Every other key lands file-owned, except a name delivered
  * from a shell source name, which is the shell's.
- * @param {string} startDir - See resolveEnvChain.
- * @param {object} [options] - `env`: the env object to load into (default `process.env`).
- * @param {string} [options.target] - Target name ('web', 'desktop', …): filters the shared
- *   levels to its keys and lands the `deliverAs` renames. Without it neither happens.
- * @param {string} [options.environment] - The overlay's environment (default: the running one).
- * @returns {{ chain: { local: string, brand: string|null, company: string|null }, loaded: string[] }}
+ * @param {Array<{ level: string, file: string }>} files - See foldEnv.
+ * @param {object} options - `env`: the env object to load into.
+ * @param {string} [options.target] - See foldEnv.
+ * @returns {string[]} The files read, strongest first.
  */
-function loadEnv(startDir, { target, env = process.env, environment = envEnvironment({ env }) } = {}) {
+function landFiles(files, { target, env }) {
   const owned = ownedKeys(env);
   const shell = Object.fromEntries([...owned.shell].filter((key) => key in env).map((key) => [key, env[key]]));
-  const { values, sources, chain, loaded } = foldEnv({ startDir, target, environment, env, shell });
+  const { values, sources, loaded } = foldEnv(files, { target, shell });
 
   for (const [key, value] of Object.entries(values)) {
     if (key in env) continue;
@@ -296,7 +292,33 @@ function loadEnv(startDir, { target, env = process.env, environment = envEnviron
     if (!(key in values)) delete env[key];
   }
 
-  return { chain, loaded };
+  return loaded;
+}
+
+/**
+ * Load the .env cascade of a project dir into an env object, under its shell.
+ * @param {string} startDir - See resolveEnvChain.
+ * @param {object} [options] - `env`: the env object to load into (default `process.env`).
+ * @param {string} [options.target] - Target name ('web', 'desktop', …): filters the shared
+ *   levels to its keys and lands the `deliverAs` renames. Without it neither happens.
+ * @param {string} [options.environment] - The overlay's environment (default: the running one).
+ * @returns {{ chain: { local: string, brand: string|null, company: string|null }, loaded: string[] }}
+ */
+function loadEnv(startDir, { target, env = process.env, environment = envEnvironment({ env }) } = {}) {
+  const chain = resolveEnvChain(startDir, { env });
+
+  return { chain, loaded: landFiles(chainLevelFiles(chain, environment), { target, env }) };
+}
+
+/**
+ * Load ONE .env file that belongs to no brand (a machine's own settings) into an
+ * env object, under its shell: no level above it, no overlay, no filter, no rename.
+ * @param {string} file - The file's path; a missing one loads nothing.
+ * @param {object} [options] - `env`: the env object to load into (default `process.env`).
+ * @returns {{ loaded: string[] }}
+ */
+function loadEnvFile(file, { env = process.env } = {}) {
+  return { loaded: landFiles([{ level: 'target', file }], { env }) };
 }
 
 /**
@@ -350,7 +372,7 @@ function deliveringEntry(key, target) {
  *   `sources` maps each key to its level (`company`/`brand`/`target`), for logging by NAME.
  */
 function composeTargetEnv({ targetDir, target, env = process.env, environment = envEnvironment({ env }) }) {
-  const { values, sources } = foldEnv({ startDir: targetDir, target, environment, env });
+  const { values, sources } = foldEnv(envLevelFiles(targetDir, { environment, env }), { target });
 
   return { values, sources };
 }
@@ -405,4 +427,4 @@ function serializeEnv(values) {
   return content;
 }
 
-module.exports = { loadEnv, reloadEnv, ENV_ENVIRONMENTS, envEnvironment, resolveEnvChain, envLayerFiles, envLevelFiles, envFileValues, applyDeliverAs, composeTargetEnv, assertEnvReadsBack, envLine, serializeEnv };
+module.exports = { loadEnv, loadEnvFile, reloadEnv, ENV_ENVIRONMENTS, envEnvironment, resolveEnvChain, envLayerFiles, envLevelFiles, envFileValues, applyDeliverAs, composeTargetEnv, assertEnvReadsBack, envLine, serializeEnv };

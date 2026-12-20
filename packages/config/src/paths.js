@@ -1,8 +1,9 @@
 /**
  * The one spelling of a config path: keys joined with `.`, a list position in
  * brackets (`seo.github.content[0].org`). Every walker that reports a path
- * builds it here, `pathSteps` is the one parser that reads it back, and
- * `getAtPath` is the one reader of a value at a path.
+ * builds it here, `pathSteps` is the one parser that reads it back,
+ * `getAtPath` is the one reader of a value at a path, and `findKeyPaths` the
+ * one search for keys by name.
  */
 
 const { isPlainObject } = require('./merge.js');
@@ -104,4 +105,31 @@ function getAtPath(parsed, path) {
   return current;
 }
 
-module.exports = { keyPath, itemPath, pathSteps, spellSteps, parsePath, getAtPath };
+/**
+ * The path of every key a config holds whose NAME passes a test, at any depth.
+ * @param {*} object - A parsed config, or any part of one.
+ * @param {(key: string) => boolean} matches - The test of a key's name.
+ * @returns {string[]} The paths, in config order (a list position `list[0]`).
+ */
+function findKeyPaths(object, matches) {
+  const found = [];
+
+  const walk = (node, path) => {
+    if (Array.isArray(node)) {
+      node.forEach((item, index) => walk(item, itemPath(path, index)));
+      return;
+    }
+    if (!isPlainObject(node)) return;
+
+    Object.keys(node).forEach((key) => {
+      const childPath = keyPath(path, key);
+      if (matches(key)) found.push(childPath);
+      walk(node[key], childPath);
+    });
+  };
+
+  walk(object, '');
+  return found;
+}
+
+module.exports = { keyPath, itemPath, pathSteps, spellSteps, parsePath, getAtPath, findKeyPaths };

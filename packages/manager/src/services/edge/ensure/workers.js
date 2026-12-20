@@ -45,9 +45,9 @@ function ownedBy(worker, tag) {
   return omegaTags.length === 1 && omegaTags[0] === tag;
 }
 
-function resolveScript(brandRoot, script, { env }) {
+function resolveScript(brandRoot, script, { companyRoot, env }) {
   const frameworkRoot = join(__dirname, '..');
-  const found = levelFile(join('workers', script), { brandRoot, frameworkRoot, env });
+  const found = levelFile(join('workers', script), { brandRoot, companyRoot, frameworkRoot, env });
   if (!found) {
     throw new Error(`Worker script not found: ${script} (looked in ${join(brandRoot, 'workers', script)}, the company tree, and ${join(frameworkRoot, 'workers', script)})`);
   }
@@ -84,7 +84,7 @@ function buildScriptFormData(scriptContent, env, secrets, tags) {
 }
 
 module.exports = async function ensureWorkers(context) {
-  const { cloudflareApi: api, brandRoot, brandConfig, domain, options = {} } = context;
+  const { cloudflareApi: api, brandRoot, companyRoot, brandConfig, domain, options = {} } = context;
   const zoneId = getZoneId(context);
   const gated = zoneGate(context, 'workers');
   if (gated) return gated;
@@ -96,7 +96,7 @@ module.exports = async function ensureWorkers(context) {
   refuseTwice(workersConfig.map((w) => templateObject(w.route, { domain })), 'route', 'pattern');
   const { env = process.env } = options;
   const resolved = new Map(workersConfig.map((workerConfig) => [workerConfig, {
-    script: resolveScript(brandRoot, workerConfig.script, { env }),
+    script: resolveScript(brandRoot, workerConfig.script, { companyRoot, env }),
     secrets: resolveSecrets(workerConfig, { env }),
   }]));
 

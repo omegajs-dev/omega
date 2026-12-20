@@ -1,8 +1,8 @@
+const { isDeepStrictEqual } = require('node:util');
 const BaseCommand = require('./base-command');
 const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
 const powertools = require('node-powertools');
-const _ = require('lodash');
 
 class IndexesCommand extends BaseCommand {
   async get() {
@@ -27,7 +27,7 @@ class IndexesCommand extends BaseCommand {
           this.logSuccess(`Saving indexes to: ${finalPath}`);
 
           // Check if the indexes are different
-          if (!_.isEqual(newIndexes, existingIndexes)) {
+          if (!isDeepStrictEqual(newIndexes, existingIndexes)) {
             this.logError(`The live and local index files did not match and have been overwritten by the ${chalk.bold('live indexes')}`);
           }
 

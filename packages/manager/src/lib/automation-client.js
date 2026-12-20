@@ -11,6 +11,7 @@
  *   await client.disconnect();
  */
 const { WebSocketServer } = require('ws');
+const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 
 const DEFAULT_PORT = 9876;
 const CONNECT_TIMEOUT = 15000;
@@ -155,9 +156,7 @@ class AutomationClient {
     if (msg.success) {
       entry.resolve(msg.result);
     } else {
-      const err = new Error(msg.error?.message || 'Automation command failed');
-      err.code = msg.error?.code;
-      entry.reject(err);
+      entry.reject(errorWithCode(msg.error?.message || 'Automation command failed', msg.error?.code));
     }
   }
 

@@ -1,5 +1,5 @@
 import path from 'path';
-import powertools from 'node-powertools';
+import { stamp } from '@omega.js/client/modules/stamp.js';
 import loadProvider from '../../../libraries/load-provider.js';
 import { deliverConversion } from '../../../libraries/analytics/conversions.js';
 import { buildAttributionContext, buildIdentity } from '../../../libraries/analytics/match-data.js';
@@ -34,12 +34,11 @@ export default async ({ ctx, omega, context }) => {
 
   // The read stamp: any subscription write newer than this landed AFTER our snapshot,
   // which means a webhook has since spoken and this sweep's answer is stale.
-  const now = powertools.timestamp(new Date(), { output: 'string' });
-  const nowUNIX = powertools.timestamp(now, { output: 'unix' });
-  const sweepReadUNIX = nowUNIX;
+  const now = stamp();
+  const sweepReadUNIX = now.timestampUNIX;
 
-  const ceilingUNIX = nowUNIX - GRACE_SECONDS;
-  const floorUNIX = nowUNIX - FLOOR_SECONDS;
+  const ceilingUNIX = now.timestampUNIX - GRACE_SECONDS;
+  const floorUNIX = now.timestampUNIX - FLOOR_SECONDS;
 
   ctx.log(`Checking for lapsed trials (expired between ${floorUNIX} and ${ceilingUNIX})...`);
 
@@ -157,7 +156,7 @@ export default async ({ ctx, omega, context }) => {
           subscription: {
             status: 'cancelled',
             product: { id: 'basic', name: 'Basic' },
-            cancellation: { pending: false, date: { timestamp: now, timestampUNIX: nowUNIX } },
+            cancellation: { pending: false, date: now },
             trial: { outcome: 'lapsed' },
           },
         };

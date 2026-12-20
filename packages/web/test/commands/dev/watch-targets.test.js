@@ -13,7 +13,7 @@ const assert = require('node:assert/strict');
 const { describe, test, mkTmp, writeLinkedTree } = require('@omega.js/web/test');
 
 const { configureOmega } = require('../../../dist/index.js');
-const { registerTemplateWatchTargets } = require('../../../dist/commands/dev.js');
+const { assetWatchDirs, registerTemplateWatchTargets } = require('../../../dist/commands/dev.js');
 const { resolveThemeLayers } = require('../../../dist/layers.js');
 
 const ACTIVE_THEME = 'toy-theme';
@@ -147,6 +147,8 @@ function configure(config, fixture, siteData = SITE_DATA) {
     consumerDir: fixture.consumerDir,
     siteData,
     activeTheme: fixture.activeTheme,
+    brandRoot: fixture.brandRoot,
+    companyRoot: fixture.companyRoot,
     themesDir: fixture.themesDir,
     coreDir: fixture.coreDir,
     defaultsDir: fixture.defaultsDir,
@@ -224,6 +226,20 @@ describe('dev-watch-targets', () => {
 
     const registered = config.watched.map((entry) => entry.target);
     assert.ok(registered.includes(path.join(fixture.consumerDir, '_layouts')), 'the scope closes in a finally: a broken config must still watch the dirs where its fix will land, or the fix needs a restart to be seen');
+  });
+
+  test('a theme folder the company gains later is watched from the first build, and one it holds at boot is the asset watcher\'s', (t) => {
+    const fixture = app(t);
+    const companyRoot = mkTmp('omega-watch-company-');
+    // Authored mid-session: no level holds it while the config builds
+    const later = { ...fixture, activeTheme: 'company-skin', brandRoot: fixture.root, companyRoot };
+    const folder = path.join(companyRoot, 'themes', 'company-skin');
+
+    const registered = registeredForms(later).map((entry) => entry.target);
+    assert.ok(registered.includes(path.join(fs.realpathSync(companyRoot), 'themes', 'company-skin')), registered.join('\n'));
+
+    fs.mkdirSync(folder, { recursive: true });
+    assert.ok(assetWatchDirs({ ...later, siteData: { theme: { id: 'company-skin' } } }).includes(folder));
   });
 
   test('in-cwd targets register both path forms, out-of-cwd targets absolute only', (t) => {

@@ -37,7 +37,7 @@ module.exports = async function ensureStripeDisputes(context) {
 
   if (canPrompt(options)) {
     await pressEnterToOpen(disputesUrl, 'the Stripe dispute settings', { env: options.env });
-    const done = await confirm({ message: 'Enhanced Dispute Protection activated in the Dashboard?', default: false, env: options.env });
+    const done = await confirm({ message: 'Enhanced Dispute Protection activated in the Dashboard?', default: false, doneByHand: true, env: options.env });
     if (done) {
       writeBrandConfig(context, { [CONFIG_PATH]: true });
       console.log(`      ${chalk.green('✓')} Enhanced Dispute Protection confirmed`);

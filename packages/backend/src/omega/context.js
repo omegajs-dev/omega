@@ -8,8 +8,9 @@
  */
 const os = require('os');
 const path = require('path');
-const _ = require('lodash');
 const uuid = require('uuid');
+const { deepMerge } = require('@omega.js/config/merge');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 
 const { User } = require('./helpers/account.js');
 const Usage = require('./services/usage.js');
@@ -18,7 +19,6 @@ const Metadata = require('./services/metadata.js');
 const Email = require('./libraries/email/index.js');
 const AI = require('./libraries/ai/index.js');
 const { instanceEnv } = require('./libraries/env.js');
-const { stamp } = require('./libraries/stamp.js');
 const printAs = require('./helpers/print-as.js');
 const logging = require('./context/logging.js');
 const respond = require('./context/respond.js');
@@ -213,8 +213,8 @@ function buildRequest(ctx, req, options) {
 
   request.headers = req.headers || {};
 
-  // Merge data
-  request.data = _.merge({}, request.body, request.query);
+  // The query over the body, in a copy of its own: the body stays as sent
+  request.data = deepMerge(request.body, request.query);
 
   // Filled by parseMultipart()
   request.multipart = {

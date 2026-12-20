@@ -32,12 +32,15 @@ async function errorPage(options) {
     page.expectErrors();
   });
 
-  // Every error event sent so far, as `{ message, mechanism }`: one line of the envelope each.
-  const sent = () => opened.requests(ENVELOPE)
+  // Every error event sent so far, whole: one line of the envelope each.
+  const events = () => opened.requests(ENVELOPE)
     .flatMap(({ body }) => (typeof body === 'string' ? body.split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [body]))
-    .flatMap(({ exception }) => exception?.values ?? [])
+    .filter(({ exception }) => exception);
+  // The errors those events carry, as `{ message, mechanism }`.
+  const sent = () => events()
+    .flatMap(({ exception }) => exception.values ?? [])
     .map(({ value, mechanism }) => ({ message: value, mechanism }));
-  return { ...opened, sent };
+  return { ...opened, events, sent };
 }
 
 const boot = (call, config) => call(async ({ omega }, given) => { await omega.initialize(given); }, config);
@@ -101,6 +104,18 @@ describe('sentry-idle', () => {
     });
     assert.deepStrictEqual(options, { dsn: 'https://key@o1.ingest.sentry.io/1', environment: 'production', tracing: true });
     await t.waitFor(() => assert.deepStrictEqual(sent().map(({ message }) => message), ['one of ours'], 'an error from our bundle is sent'), { timeout: SPAWN_TIMEOUT });
+  });
+
+  test('Sentry: a page\'s own report > should send the error omega.sentry.captureException() is handed, with its tags', async (t) => {
+    const { call, events } = await errorPage();
+    await boot(call, SENTRY_ON);
+    await untilStarted(call);
+    await call(({ omega, page }) => { omega.sentry.captureException(page.failure('the card form broke'), { tags: { area: 'checkout' } }); });
+
+    await t.waitFor(() => assert.deepStrictEqual(
+      events().map(({ exception, tags }) => ({ message: exception.values[0].value, area: tags?.area })),
+      [{ message: 'the card form broke', area: 'checkout' }],
+    ), { timeout: SPAWN_TIMEOUT });
   });
 
   test('Sentry: started when the page is idle, early errors replayed once > should capture an error and a rejection from before the SDK loaded exactly once each, and no later one by the buffer', async (t) => {

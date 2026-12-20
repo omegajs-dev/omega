@@ -7,7 +7,7 @@
 const net = require('node:net');
 const dns = require('node:dns');
 const { LANE_ENV } = require('../utils/test-lanes.js');
-const { errorWithCode } = require('../omega/helpers/error-with-code.js');
+const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 
 const MARKER = '__omegaConnectTrap';
 

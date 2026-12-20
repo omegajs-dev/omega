@@ -1,6 +1,6 @@
 import path from 'path';
+import { stamp } from '@omega.js/client/modules/stamp.js';
 import loadProvider from '../../../libraries/load-provider.js';
-import powertools from 'node-powertools';
 import safeCompare from '../../../helpers/safe-compare.js';
 import env from '../../../libraries/env.js';
 
@@ -50,9 +50,7 @@ export default async ({ ctx, omega }) => {
 
   ctx.log(`Parsed dispute alert: id=${alertId}, alertProvider=${provider}, paymentProvider=${alert.provider}, amount=${alert.amount}, card=****${alert.card.last4}`);
 
-  // Build timestamps
-  const now = powertools.timestamp(new Date(), { output: 'string' });
-  const nowUNIX = powertools.timestamp(now, { output: 'unix' });
+  const created = stamp();
 
   // Claim the alert, then save — in ONE transaction, for the same reason the
   // webhook route does: a read followed by a separate write leaves a window
@@ -86,10 +84,7 @@ export default async ({ ctx, omega }) => {
       errors: [],
       error: null,
       metadata: {
-        created: {
-          timestamp: now,
-          timestampUNIX: nowUNIX,
-        },
+        created: created,
         completed: {
           timestamp: null,
           timestampUNIX: null,

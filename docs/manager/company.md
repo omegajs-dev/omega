@@ -105,6 +105,8 @@ itw-creative-works-omega/            # the company brand's repo, company: { id: 
                                      # SENDGRID_API_KEY, BEEHIIV_API_KEY, the Apple set
     .omega/certificates/apple/       # the ONE Apple account that signs everything ITW ships
     assets/templates/
+    assets/logo/brandmark.svg        # the mark of a brand that has none of its own
+    themes/<id>/                     # a website theme every brand can name
 
 playground-omega/                    # a brand of it, company: { id: 'itw-creative-works' }
   config/omega.json5
@@ -119,7 +121,7 @@ Nothing is copied into the playground, and nothing is duplicated in its files.
 **The company is one level of the ONE cascade: the more specific level wins** ([the ruling](../shared/rulings.md)). Config keys and `.env` keys fold as layers, company under brand. A FILE that two levels can hold at one relative path resolves through one lookup, which answers the strongest level holding it:
 
 ```js
-const { levelFile, resolveCompany } = require('@omega.js/config');
+const { levelFile, levelDir, resolveCompany } = require('@omega.js/config');
 
 levelFile('config/hooks/account/password.js', { brandRoot, env });
 // → { path, level: 'brand' }, else the company's, else null
@@ -127,8 +129,14 @@ levelFile('config/hooks/account/password.js', { brandRoot, env });
 levelFile('workers/proxy.js', { brandRoot, frameworkRoot, env });
 // → the brand's, else the company's, else the framework's own
 
+levelDir('themes/acme', { targetRoot, brandRoot, frameworkRoot, env });
+// → the same for a folder, won whole: no weaker level fills what it lacks
+
 resolveCompany(brandRoot).file('.env');   // the company level's own read, or null
 ```
+
+- A caller that already knows the company's folder hands it over as `companyRoot`, so nothing is looked up again; `null` there means the brand has none.
+- `omega manage` resolves the company once and gives every service its folder.
 
 So a NEW kind of file the company can hold costs one `levelFile` call and nothing else (Ian: "I want it organized in a way so we could just add files, and they'll automatically be inherited"). `company.file(relPath)` is the company level alone, for a reader that asks about that one level rather than which level wins.
 
@@ -142,10 +150,13 @@ Today's readers:
 | Worker scripts | `company/workers/<script>` | `levelFile` in the edge service's `workers` operation: the brand's own `workers/`, else the company's, else the framework's ([edge.md](edge.md)) |
 | PSD templates | `company/assets/templates/<name>.psd` | `levelFile` in the assets `templates` operation and its reconcile: the brand's own PSD, else the company's, exported in place and never copied into the brand ([assets.md](assets.md)) |
 | Brand fonts | `company/assets/fonts/<brand.font>.otf\|.ttf\|.woff` | `levelFile` in the assets `logo-gen` operation: the brand's own font, else the company's, else the machine's system font folders ([assets.md](assets.md)) |
-| The Apple signing tree | `company/.omega/certificates/apple/` | the certificates walk and every desktop reader: ONE two-tier resolution ([#892](https://github.com/omegajs-dev/omega/issues/892)) that READS the company tree first and the brand's own second, and WRITES every new CSR, `.cer` and `.p12` into the company tree. Nothing COPIES it out ([#891](https://github.com/omegajs-dev/omega/issues/891)): the desktop env load derives `CSC_LINK` and `APPLE_API_KEY` as absolute paths INTO the tree |
-| The update fingerprint | `company/config/omega.json5`, `company/.env` | `company.file()` in the update service: every level's config and `.env` dirty a target's build |
-| The preflight fix line | `company/.env` | `company.file()` in the manage preflight: it names the company `.env` as the place to add a missing key |
-| The deploy snapshot | `config/company-resolved.json5` | the snapshot writes the resolved company layer beside the brand config for a runner with no company tree |
+| Logo sources | `company/assets/logo/*.svg` | `levelFile` in the assets service, for the brandmark, wordmark and combomark alike, and in the live favicon check: the brand's own, else the company's. One is generated only when no level holds it, into the brand ([assets.md](assets.md)) |
+| The brand image of a build | `company/assets/logo/brandmark.svg` | `resolveBrandImage` in every web, desktop and extension build: the target's own file, then the brand's brandmark, then the company's, then the framework default |
+| Website themes | `company/themes/<id>/` | `levelDir` in the web's theme layers: the target's `src/themes/<id>`, else the brand's `themes/<id>`, else the company's, else the packaged one ([../shared/theming.md](../shared/theming.md)) |
+| Apple signing files | `company/.omega/certificates/apple/` | `levelFile` in the signing tree ([certificates.md](certificates.md)), for the certificates walk and every desktop reader: each file is the brand's own, else the company's. A new CSR or `.cer` goes to the company tree, and a `.p12` lands beside its `.cer`. Nothing COPIES it out ([#891](https://github.com/omegajs-dev/omega/issues/891)): the desktop env load derives `CSC_LINK` and `APPLE_API_KEY` as absolute paths INTO the tree |
+| The update fingerprint | `company/config/omega.json5`, `company/.env`, `company/themes/`, `company/assets/logo/brandmark.svg` | the update service: an edit to any of them, or to the brand's own, builds a converged target again |
+| The preflight fix line | `company/.env` | `company.dir` in the manage preflight: it names the company `.env` as the place to add a missing key |
+| The deploy snapshot | `config/company-resolved.json5`, `config/company-resolved/` | the snapshot writes the resolved company layer, and the shared files a build reads, beside the brand config for a runner with no company tree |
 
 **Resolved, never copied** (Ian: "RESOLVED at runtime, right? similar with certs"): the child's `.env` never receives company values, and the loaded environment has them.
 
@@ -177,11 +188,14 @@ Company itw-creative-works is not on this machine: inheritance off. Clone it and
 
 ## Off-laptop: the machine that dispatches resolves, the runner receives
 
-No runner ever reads `company/`. A deploy resolves the company on the developer's machine and writes ONE generated file beside the brand config, which the mirror push carries and then removes:
+- No runner ever reads `company/`. A deploy resolves the company on the developer's machine and writes a generated pair beside the brand config, which the mirror push carries and then removes:
 
 ```
 config/company-resolved.json5    // { config: <the company layer>, company: { id, name, url, images, credit, cloud: { config }, webhooks } }
+config/company-resolved/         // the company's themes/ and assets/logo/brandmark.svg, and nothing else of its tree
 ```
+
+- On the runner that folder IS the company tree (`resolveCompany().dir`), so a shared theme or mark resolves there through the same lookup and the live site matches the local build.
 
 The loader reads it when the registry has no line, so a runner gets exactly what the dispatching machine resolved (it is `config/company-resolved.json5`, beside the brand config, because every brand ignores `.omega/` whole and git cannot re-include a path under an excluded directory). The env half needs nothing: the deploy precheck's secrets push sends the COMPOSED target env (company, then brand, then target) as that repo's own secrets, so the company's `.env` values are already there.
 

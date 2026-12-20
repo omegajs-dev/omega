@@ -51,7 +51,7 @@ If you want to override defaults persistently (without typing them at every `cre
 }
 ```
 
-Merge order: **framework defaults < JSON config < call-site overrides**.
+Merge order: **framework defaults < JSON config < call-site overrides**, by the one merge rule ([docs/shared/config.md](../shared/config.md#merge-rules)): a level changes only the keys it names, at any depth, so a call with `trafficLightPosition: { y: 40 }` keeps the configured `x`. An option passed as `undefined` reads as the level below.
 
 Per-window keys:
 
@@ -68,7 +68,7 @@ Per-window keys:
 | `persistBounds` | `true` | `true` | Remember position+size across launches (see below). |
 | `skipTaskbar` | `false` | `false` | Suppress taskbar/dock entry for THIS window. |
 | `titleBar` | `'inset'` | `'inset'` | `'inset'` (mac/win native overlay, the omega strip drawn) or `'native'` (full system frame, no omega strip). Any other word fails the window's creation by name. |
-| `titleBarOverlay` | platform default | platform default | Override Windows overlay color/symbolColor/height. |
+| `titleBarOverlay` | see description | see description | Windows only: `{ color, symbolColor, height }`, merged over the defaults: the window's `backgroundColor` (else `#ffffff`), `#000000` and 36. Naming one key keeps the other two. |
 | `trafficLightPosition` | OS inset default | OS inset default | macOS only: `{ x, y }` custom position for the traffic lights (e.g. to center them inside a floating chrome panel). Only applies in `'inset'` mode. |
 
 ## Inset titlebar (default)

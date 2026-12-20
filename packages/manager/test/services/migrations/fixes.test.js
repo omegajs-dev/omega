@@ -6,13 +6,14 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
+const { stamp } = require('@omega.js/account/stamp');
 
 const { FieldValue } = require('../../../src/services/migrations/lib/migration-runner.js');
 const { validateDocument } = require('../../../src/services/migrations/lib/schema-validator.js');
 const { createSanitizeFix } = require('../../../src/services/migrations/lib/sanitize-strings.js');
 const { createMetadataFix } = require('../../../src/services/migrations/lib/ensure-metadata.js');
 const { createAttributionFoldFix } = require('../../../src/services/migrations/lib/attribution-touch.js');
-const { tsObj, legacyAttribution, foldedTouch } = require('../../lib/migrations-fixtures.js');
+const { legacyAttribution, foldedTouch } = require('../../lib/migrations-fixtures.js');
 
 describe('migration-fixes', () => {
   test('migrations: FieldValue.delete() is a stable identity sentinel', () => {
@@ -60,8 +61,8 @@ describe('migration-fixes', () => {
     const doc = { id: 'd1', createTime: '2023-01-15T12:00:00.500000Z', updateTime: '2023-02-01T00:00:00.000000Z' };
 
     // Legacy fields move into metadata.* and are deleted
-    const created = tsObj('2022-01-01T00:00:00.000Z');
-    const updated = tsObj('2022-06-01T00:00:00.000Z');
+    const created = stamp('2022-01-01T00:00:00.000Z');
+    const updated = stamp('2022-06-01T00:00:00.000Z');
     assert.deepStrictEqual(fix({ created, updated }, doc), {
       'metadata.created': created,
       created: FieldValue.delete(),
@@ -69,9 +70,9 @@ describe('migration-fixes', () => {
       updated: FieldValue.delete(),
     });
 
-    // No legacy, no metadata → server timestamps (ISO strings, rounded UNIX)
+    // No legacy, no metadata → server timestamps, each its whole second
     assert.deepStrictEqual(fix({}, doc), {
-      'metadata.created': { timestamp: '2023-01-15T12:00:00.500Z', timestampUNIX: 1673784001 },
+      'metadata.created': { timestamp: '2023-01-15T12:00:00.000Z', timestampUNIX: 1673784000 },
       'metadata.updated': { timestamp: '2023-02-01T00:00:00.000Z', timestampUNIX: 1675209600 },
     });
 

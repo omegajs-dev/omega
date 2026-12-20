@@ -228,10 +228,10 @@ function detectOneTimeTransition(eventType, options) {
  * @param {string} options.orderId - The order the transition belongs to
  * @param {string} options.transitionName - e.g., 'new-subscription', 'payment-failed'
  * @param {string} options.eventId - The webhook event making the claim
- * @param {string} options.now - ISO timestamp of this run; `options.nowUNIX` is its UNIX second
+ * @param {{ timestamp: string, timestampUNIX: number }} options.now - This run's stamp
  * @returns {Promise<{ claimed: boolean, eventId: string }>} `eventId` holds the claim either way
  */
-async function claim({ admin, orderId, transitionName, eventId, now, nowUNIX }) {
+async function claim({ admin, orderId, transitionName, eventId, now }) {
   const orderRef = admin.firestore().doc(`payments-orders/${orderId}`);
 
   return admin.firestore().runTransaction(async (transaction) => {
@@ -242,7 +242,7 @@ async function claim({ admin, orderId, transitionName, eventId, now, nowUNIX }) 
     // so is one older than the window: a repeat, not half of a race. Any other
     // refuses whoever asks, the event that holds it included. A claim with no stamp
     // cannot be shown to be fresh.
-    const spent = existing && (nowUNIX - (existing.timestampUNIX || 0)) * 1000 >= CLAIM_WINDOW_MS;
+    const spent = existing && (now.timestampUNIX - (existing.timestampUNIX || 0)) * 1000 >= CLAIM_WINDOW_MS;
 
     if (existing && existing.status !== 'failed' && !spent) {
       return { claimed: false, eventId: existing.eventId || 'unknown' };
@@ -253,8 +253,7 @@ async function claim({ admin, orderId, transitionName, eventId, now, nowUNIX }) 
         [transitionName]: {
           eventId: eventId,
           status: 'claimed',
-          timestamp: now,
-          timestampUNIX: nowUNIX,
+          ...now,
         },
       },
     }, { merge: true });

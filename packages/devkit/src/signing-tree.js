@@ -1,15 +1,12 @@
 /**
- * The signing tree, in TWO tiers: the ONE resolution of where Apple signing
- * material is read from and written to. ONE Apple account signs everything a
- * company ships, so a brand that names a company REUSES that company's material:
- *
- *   READ    the company tree first, then the brand's own. The tier a file came
- *           from is part of the answer, so a walk can say "reused from company".
- *   WRITE   the company tree when there is one, the brand tree otherwise.
+ * The signing tree: the ONE resolution of where each Apple signing file is read
+ * from and written to. Every file is looked up on its own through the cascade
+ * (@omega.js/config's levelFile), the brand's own over its company's, and nothing
+ * checks that the files found belong together. A new file goes to the company
+ * tree when the brand has one, so its sibling brands share it.
  */
 const { join } = require('node:path');
-const jetpack = require('fs-jetpack');
-const { resolveCompany } = require('@omega.js/config');
+const { levelFile, resolveCompanyRoot } = require('@omega.js/config');
 
 const APPLE_REL = join('.omega', 'certificates', 'apple');
 
@@ -24,58 +21,23 @@ function certsSourceDir(root) {
 }
 
 /**
- * The company TREE a brand inherits from (`<parent root>/company`), or null.
- * The manager hands its own `context.companyRoot`; everything else asks here.
- *
- * @param {string|null} brandRoot - The brand root.
- * @param {object} [options]
- * @param {object} [options.env] - The environment the machine's brand registry is found by (default: process.env).
- * @returns {string|null}
- */
-function companyTree(brandRoot, { env = process.env } = {}) {
-  return brandRoot ? (resolveCompany(brandRoot, undefined, { env }).dir || null) : null;
-}
-
-/**
- * Resolve a brand's signing tree.
+ * Resolve a brand's signing tree, its company found once for every file.
  * @param {object} input
- * @param {string|null} input.brandRoot - The brand root (null outside a brand).
+ * @param {string} input.brandRoot - The brand root.
  * @param {string|null} [input.companyRoot] - The company TREE (default: resolved from the brand root).
- * @param {object} [input.env] - The environment that resolution reads, as companyTree takes it.
- * @returns {{ writeDir: string|null, readDirs: string[], companyDir: string|null,
- *   brandDir: string|null, find: Function, path: Function }}
- *   `find(rel)` answers `{ path, source }` for the first tier holding that
- *   relative path (company first), null when neither does; `path(rel)` is where
- *   a WRITE of it goes.
+ * @param {object} [input.env] - The env object that names the machine home (default: process.env).
+ * @returns {{ dirs: string[], find: Function, path: Function }} `dirs` the tree folders, brand
+ *   first, for a message only; `find(rel)` levelFile's `{ path, level }` or null; `path(rel)`
+ *   where that file is written: the place it is held, else the shared tree.
  */
-function signingTree({ brandRoot = null, companyRoot, env = process.env } = {}) {
-  const company = companyRoot === undefined ? companyTree(brandRoot, { env }) : companyRoot;
-  const companyDir = company ? certsSourceDir(company) : null;
-  const brandDir = brandRoot ? certsSourceDir(brandRoot) : null;
-
-  // Company FIRST, always: a brand of a company reuses its material.
-  const tiers = [
-    ...(companyDir ? [{ dir: companyDir, source: 'company' }] : []),
-    ...(brandDir ? [{ dir: brandDir, source: 'brand' }] : []),
-  ];
-  const writeDir = companyDir || brandDir;
+function signingTree({ brandRoot, env, companyRoot = resolveCompanyRoot(brandRoot, { env }) }) {
+  const find = (rel) => levelFile(join(APPLE_REL, rel), { brandRoot, companyRoot });
 
   return {
-    writeDir,
-    readDirs: tiers.map((tier) => tier.dir),
-    companyDir,
-    brandDir,
-    find: (rel) => {
-      for (const tier of tiers) {
-        const candidate = join(tier.dir, rel);
-        if (jetpack.exists(candidate)) {
-          return { path: candidate, source: tier.source };
-        }
-      }
-      return null;
-    },
-    path: (rel) => (writeDir ? join(writeDir, rel) : null),
+    dirs: [brandRoot, companyRoot].filter(Boolean).map(certsSourceDir),
+    find,
+    path: (rel) => find(rel)?.path || join(certsSourceDir(companyRoot || brandRoot), rel),
   };
 }
 
-module.exports = { signingTree, certsSourceDir, companyTree, APPLE_REL };
+module.exports = { signingTree, certsSourceDir, APPLE_REL };

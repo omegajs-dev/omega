@@ -11,6 +11,7 @@ const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
 const { isCustomTargetEntry } = require('@omega.js/config');
+const { isPlainObject } = require('@omega.js/config/merge');
 
 /**
  * The custom target NAMES a brand config declares.
@@ -20,7 +21,7 @@ const { isCustomTargetEntry } = require('@omega.js/config');
  */
 function customTargetNames(brandConfig) {
   const targets = brandConfig?.targets;
-  if (!targets || typeof targets !== 'object') {
+  if (!isPlainObject(targets)) {
     return [];
   }
 
@@ -36,7 +37,7 @@ function customTargetNames(brandConfig) {
  */
 function targetScripts(targetPath) {
   const pkg = jetpack.read(path.join(targetPath, 'package.json'), 'json');
-  return (pkg && typeof pkg.scripts === 'object' && pkg.scripts) || {};
+  return isPlainObject(pkg?.scripts) ? pkg.scripts : {};
 }
 
 module.exports = {

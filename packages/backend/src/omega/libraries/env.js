@@ -11,7 +11,7 @@
  */
 const { envSchemaEntry, baseMissingKeys, missingConfigKeys } = require('@omega.js/config');
 const { getEnvironment } = require('@omega.js/config/environment');
-const { errorWithCode } = require('../helpers/error-with-code.js');
+const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 
 /** How a missing key gets fixed, by who is supposed to provide it. */
 function remedy(entry) {

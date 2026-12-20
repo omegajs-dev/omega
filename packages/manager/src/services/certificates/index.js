@@ -2,19 +2,19 @@
  * Certificates service: Apple signing certificates, bundle IDs and provisioning
  * profiles for brands with a desktop or mobile target.
  *
- * ONE Apple account signs everything a company ships, so the signing tree has
- * TWO tiers (@omega.js/devkit/signing-tree): a READ looks in the company tree
- * first and the brand's own second, and a WRITE lands in the company's when there
- * is one. Never lose a CSR's private key (it pairs with the issued cert), and
- * never rotate CSC_KEY_PASSWORD (it orphans every .p12). The tree's layout and
- * the env keys: docs/manager/certificates.md.
+ * Each signing file is the brand's own, else its company's, and a new one goes to
+ * the company tree when there is one (@omega.js/devkit/signing-tree). Never lose a
+ * CSR's private key (the issued cert needs it), and never rotate CSC_KEY_PASSWORD
+ * (it orphans every .p12). The tree's layout and the env keys:
+ * docs/manager/certificates.md.
  */
-const { join } = require('node:path');
+const { dirname, join } = require('node:path');
 const { randomBytes } = require('node:crypto');
 const jetpack = require('fs-jetpack');
 const chalk = require('chalk').default;
 const { openBrowserAndPoll } = require('@omega.js/devkit/flows');
 const { signingTree } = require('@omega.js/devkit/signing-tree');
+const { authKeyRel } = require('@omega.js/devkit/signing-env');
 const { hasTargetOfType } = require('@omega.js/config');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 
@@ -28,28 +28,6 @@ const { importP12Files } = require('./lib/keychain.js');
 const { downloadsDir } = require('./lib/manual-walkthrough.js');
 
 const APPSTORE_KEYS_URL = 'https://appstoreconnect.apple.com/access/api';
-
-/**
- * Find the user-placed App Store Connect API key (AuthKey_*.p8) in the signing
- * tree, company tier FIRST (one Apple account per company). Auto-detected
- * by prefix so no path config is needed.
- *
- * @param {object} tree - The brand's signing tree
- * @returns {string|null} - Absolute path to the .p8, or null
- */
-function findAuthKey(tree) {
-  for (const dir of tree.readDirs) {
-    if (!jetpack.exists(dir)) {
-      continue;
-    }
-    const p8Files = jetpack.find(dir, { matching: 'AuthKey_*.p8', recursive: false });
-    if (p8Files[0]) {
-      return p8Files[0];
-    }
-  }
-
-  return null;
-}
 
 /**
  * Generate a random CSC_KEY_PASSWORD and persist it to the signing root's .env:
@@ -72,48 +50,42 @@ function ensureCertPassword(signingRoot) {
 /**
  * Interactive rescue for a missing App Store Connect API key. The .p8
  * downloads ONCE (Apple never re-serves it), so the walkthrough opens the
- * keys page Enter-gated and watches Downloads for a fresh AuthKey_*.p8,
- * filing it into the signing tree. Non-interactive runs keep the skip +
- * guidance contract.
+ * keys page Enter-gated and watches Downloads for a fresh file of the one name
+ * APPLE_API_KEY_ID gives it, filing it into the signing tree. Non-interactive
+ * runs keep the skip + guidance contract.
  */
-async function rescueAuthKey(tree, { env }) {
-  const downloads = downloadsDir({ env });
-  const appleDir = tree.writeDir;
+async function rescueAuthKey(tree, keyFile, { env }) {
+  const download = join(downloadsDir({ env }), keyFile);
+  const keyPath = tree.path(keyFile);
   const startedAt = Date.now();
 
   const result = await openBrowserAndPoll({
     url: APPSTORE_KEYS_URL,
     promptMessage: [
       'An App Store Connect API key is needed (Users and Access → Integrations):',
-      `          1. Generate an API key with the ${chalk.bold('Admin')} role, or download an existing one (each .p8 downloads ONCE)`,
-      '          2. I\'ll detect the AuthKey_*.p8 in Downloads and file it into the signing tree',
+      `          1. Download the key APPLE_API_KEY_ID names (each .p8 downloads ONCE), or generate one with the ${chalk.bold('Admin')} role and set APPLE_API_KEY_ID to its id`,
+      `          2. I'll detect ${keyFile} in Downloads and file it into the signing tree`,
     ].join('\n'),
     label: 'the App Store Connect API keys page',
-    waitMessage: 'Waiting for the AuthKey_*.p8 download',
+    waitMessage: `Waiting for the ${keyFile} download`,
     intervalMs: 3000,
     env,
     check: async () => {
-      for (const name of jetpack.list(downloads) || []) {
-        if (!/^AuthKey_[A-Z0-9]+\.p8$/.test(name)) {
-          continue;
-        }
-        const modified = jetpack.inspect(join(downloads, name), { times: true })?.modifyTime;
-        if (!modified || modified.getTime() < startedAt) {
-          continue;
-        }
-        jetpack.move(join(downloads, name), join(appleDir, name));
-        return { done: true, result: name };
+      const modified = jetpack.inspect(download, { times: true })?.modifyTime;
+      if (!modified || modified.getTime() < startedAt) {
+        return { done: false };
       }
-      return { done: false };
+      jetpack.move(download, keyPath);
+      return { done: true, result: keyPath };
     },
   });
 
-  if (result.success) {
-    console.log(`      ${chalk.green('✓')} Filed ${chalk.cyan(result.result)} into ${chalk.gray(appleDir)}`);
-    return findAuthKey(tree);
+  if (!result.success) {
+    return null;
   }
 
-  return null;
+  console.log(`      ${chalk.green('✓')} Filed ${chalk.cyan(keyFile)} into ${chalk.gray(dirname(keyPath))}`);
+  return keyPath;
 }
 
 /**
@@ -136,14 +108,16 @@ async function resolveAppleSecrets(context, tree, signingRoot) {
   const keyId = env.APPLE_API_KEY_ID;
   const teamId = env.APPLE_TEAM_ID;
 
-  let privateKeyPath = findAuthKey(tree);
+  // The ONE file the key id names, as the desktop derivation reads it
+  const keyFile = authKeyRel(keyId);
+  let privateKeyPath = tree.find(keyFile)?.path;
   if (!privateKeyPath && canPrompt(context.options)) {
-    privateKeyPath = await rescueAuthKey(tree, { env });
+    privateKeyPath = await rescueAuthKey(tree, keyFile, { env });
   }
   if (!privateKeyPath) {
     return {
       skip: true,
-      reason: `no App Store Connect API key found: download the .p8 from ${APPSTORE_KEYS_URL} and save it as AuthKey_<KEYID>.p8 in ${tree.writeDir}`,
+      reason: `no App Store Connect API key found for APPLE_API_KEY_ID: download the .p8 from ${APPSTORE_KEYS_URL} and save it as ${tree.path(keyFile)}`,
     };
   }
 
@@ -177,12 +151,8 @@ module.exports.run = createServiceRunner({
       return { skip: true, reason: 'no desktop or mobile target' };
     }
 
-    // One Apple account signs everything a company ships: a brand of a company
-    // READS the company tree first and WRITES into it; standalone brands keep
-    // it brand-local (and the material moves when a company is born)
-    const tree = signingTree({ brandRoot: context.brandRoot, companyRoot: context.companyRoot || null });
+    const tree = signingTree({ brandRoot: context.brandRoot, companyRoot: context.companyRoot });
     const signingRoot = context.companyRoot || context.brandRoot;
-    const appleDir = tree.writeDir;
 
     // Tests inject a fake client + secrets via context
     let appleClient = context.appleClient;
@@ -199,7 +169,6 @@ module.exports.run = createServiceRunner({
     return {
       appleClient,
       appleSecrets,
-      appleDir,
       tree,
       // Tests inject a recorder so the real macOS keychain is never touched
       keychainImport: context.keychainImport || importP12Files,

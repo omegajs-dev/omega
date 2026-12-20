@@ -1,46 +1,40 @@
 /**
- * The ONE cascade: the levels in order, and the lookup that answers which
- * level's file wins. Wherever two levels can hold the same file at one relative
- * path, the strongest level holding it wins, and nothing is ever copied down a
- * level. The config chain and the `.env` folds read the same order.
+ * The ONE cascade: the levels in order, and the two lookups that answer which
+ * level's file or folder wins. Wherever two levels can hold the same thing at one
+ * relative path, the strongest level holding it wins, and nothing is ever copied
+ * down a level. The config chain and the `.env` folds read the same order.
  * The rule: docs/shared/rulings.md.
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { resolveCompany } = require('./company.js');
+const { resolveCompanyRoot } = require('./company.js');
 
 // Weakest first: a later level beats every one before it.
 const LEVELS = ['framework', 'company', 'brand', 'target'];
 
+const badLevelPath = (message) => Object.assign(new Error(message), { code: 'LEVEL_PATH' });
+
 /**
  * Refuse a level path that names no file, is absolute, or climbs out of its level's root.
  * @param {string} relPath
+ * @throws {Error} coded 'LEVEL_PATH', for a caller whose path is typed by a person
  */
 function assertLevelPath(relPath) {
   const normalized = path.normalize(relPath);
   if (normalized === '.') {
-    throw new Error(`Level path ${JSON.stringify(relPath)} names no file`);
+    throw badLevelPath(`Level path ${JSON.stringify(relPath)} names no file`);
   }
   if (path.isAbsolute(normalized) || normalized === '..' || normalized.startsWith(`..${path.sep}`)) {
-    throw new Error(`Level path ${relPath} must be relative and stay inside its level`);
+    throw badLevelPath(`Level path ${relPath} must be relative and stay inside its level`);
   }
 }
 
-/**
- * The file a root holds at a checked path. A folder of that name is no file, so it
- * never hides a weaker level's.
- * @param {string|null} root
- * @param {string} relPath
- * @returns {string|null} The absolute path, or null.
- */
-function heldFile(root, relPath) {
-  if (!root) return null;
-
-  const candidate = path.join(root, relPath);
-  return fs.statSync(candidate, { throwIfNoEntry: false })?.isFile() ? candidate : null;
-}
+// A folder named like a file is no file, and the reverse, so neither ever hides a
+// weaker level's.
+const isFile = (candidate) => Boolean(fs.statSync(candidate, { throwIfNoEntry: false })?.isFile());
+const isFolder = (candidate) => Boolean(fs.statSync(candidate, { throwIfNoEntry: false })?.isDirectory());
 
 /**
  * One level's own file, whatever the other levels hold.
@@ -50,39 +44,65 @@ function heldFile(root, relPath) {
  */
 function fileAt(root, relPath) {
   assertLevelPath(relPath);
-  return heldFile(root, relPath);
+  const candidate = root ? path.join(root, relPath) : null;
+  return candidate && isFile(candidate) ? candidate : null;
 }
 
 /**
- * The strongest level holding a relative path. With a list of paths the first
- * level holding ANY of them wins, and inside one level the list order decides.
- * A level the caller hands no root for, or a company not on this machine, is skipped.
- * @param {string|string[]} relPath - One relative path, or a list of them.
- * @param {object} options
- * @param {string} options.brandRoot - The brand (or standalone-project) root; it names the company.
- * @param {string} [options.frameworkRoot] - The framework's own root for this kind of file.
- * @param {object} [options.env] - The env object that names the machine home (default `process.env`).
+ * The one walk over the levels, strongest first, both lookups below are.
+ * @param {string|string[]} relPath
+ * @param {object} options - levelFile's options
+ * @param {function(string): boolean} isHeld - Whether a candidate path holds the thing looked for.
  * @returns {{ path: string, level: string }|null}
  */
-function levelFile(relPath, { brandRoot, frameworkRoot, env = process.env }) {
+function strongestLevel(relPath, { targetRoot, brandRoot, companyRoot, frameworkRoot, env = process.env }, isHeld) {
   const names = [].concat(relPath);
   names.forEach(assertLevelPath);
 
-  // The levels that can hold such a file: a target holds none of its own. Each root is asked
-  // only when no stronger level answers, because resolving a company loads its brand.
+  // Each root is asked only when no stronger level answers, because resolving a company
+  // loads its brand.
   const roots = {
+    target: () => targetRoot,
     brand: () => brandRoot,
-    company: () => (brandRoot ? resolveCompany(brandRoot, undefined, { env }).dir : null),
+    company: () => (companyRoot === undefined ? resolveCompanyRoot(brandRoot, { env }) : companyRoot),
     framework: () => frameworkRoot,
   };
 
-  for (const level of LEVELS.filter((name) => name in roots).reverse()) {
+  for (const level of [...LEVELS].reverse()) {
     const root = roots[level]();
-    const found = names.map((name) => heldFile(root, name)).find(Boolean);
+    const found = root && names.map((name) => path.join(root, name)).find(isHeld);
     if (found) return { path: found, level };
   }
 
   return null;
 }
 
-module.exports = { LEVELS, levelFile, fileAt };
+/**
+ * The strongest level holding a file. With a list of paths the first level holding
+ * ANY of them wins, and inside one level the list order decides. A level with no root is skipped.
+ * @param {string|string[]} relPath - One relative path, or a list of them.
+ * @param {object} options - Each root is the folder that level keeps this kind of file under.
+ * @param {string} [options.targetRoot]
+ * @param {string} [options.brandRoot] - The brand (or standalone-project) root.
+ * @param {string|null} [options.companyRoot] - Null: no company. Left out: resolved from `brandRoot`.
+ * @param {string} [options.frameworkRoot]
+ * @param {object} [options.env] - The env object that names the machine home (default `process.env`).
+ * @returns {{ path: string, level: string }|null}
+ */
+function levelFile(relPath, options) {
+  return strongestLevel(relPath, options, isFile);
+}
+
+/**
+ * The strongest level holding a folder: won WHOLE, so no weaker level's folder of
+ * that name fills what it lacks.
+ * @param {string|string[]} relPath - One relative path, or a list of them.
+ * @param {object} options - levelFile's, plus `isDir`.
+ * @param {function(string): boolean} [options.isDir] - The check asked of each level's folder, for a caller that records its reads.
+ * @returns {{ path: string, level: string }|null}
+ */
+function levelDir(relPath, { isDir = isFolder, ...options }) {
+  return strongestLevel(relPath, options, isDir);
+}
+
+module.exports = { LEVELS, levelFile, levelDir, fileAt };

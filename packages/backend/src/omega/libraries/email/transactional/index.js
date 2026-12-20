@@ -9,9 +9,10 @@ const _ = require('lodash');
 const moment = require('moment');
 const powertools = require('node-powertools');
 const pushid = require('pushid');
+const { mergeValue } = require('@omega.js/config/merge');
 
 const { SEND_AT_LIMIT } = require('../constants.js');
-const { errorWithCode } = require('../../../helpers/error-with-code.js');
+const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 const prepare = require('../prepare.js');
 const { instanceEnv } = require('../../env.js');
 const { isCapturing } = require('../../capture-gate.js');
@@ -143,7 +144,7 @@ Transactional.prototype.build = async function (settings) {
     utmOptions,
   );
 
-  const templateData = prepare.buildTemplateData({
+  let templateData = prepare.buildTemplateData({
     brand,
     company,
     subject,
@@ -164,10 +165,12 @@ Transactional.prototype.build = async function (settings) {
   // Goes through renderContent so this render honors the same trust decision as the
   // one above — a second html:true renderer here would reopen the escaped lane.
   if (templateData.content?.message && typeof templateData.content.message === 'string' && !templateData.content.message.startsWith('<')) {
-    templateData.content.message = prepare.renderContent(
+    const message = prepare.renderContent(
       { content: templateData.content.message, trusted: settings.trustedContent },
       utmOptions,
     );
+
+    templateData = mergeValue(templateData, { content: { message } });
   }
 
   // Render through MJML template

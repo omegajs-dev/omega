@@ -50,7 +50,7 @@ browser IS that user. Like every subcommand it targets the
 |------|-------------|
 | `--production` | Target the live stack instead of the emulator (every subcommand) |
 | `--emulator` | Accepted for muscle memory — the emulator is already the default |
-| `--force` | Skip confirmation on destructive operations |
+| `--yes` | Approve the question a `--production` delete asks; with no terminal and no `--yes` the delete is refused ([Questions and --yes](../devkit/index.md#questions-and---yes)) |
 | `--raw` | Compact JSON output (for piping to `jq` etc.) |
 
 ## Examples

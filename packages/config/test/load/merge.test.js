@@ -3,13 +3,14 @@
  * merge every config layer composes through.
  */
 const assert = require('node:assert/strict');
+const { runInNewContext } = require('node:vm');
 const { describe, test } = require('@omega.js/devkit/test');
 
 const { deepMerge } = require('../../src/index.js');
 const { isPlainObject, mergeValue, withoutNulls } = require('../../src/merge.js');
 
 describe('isPlainObject', () => {
-  test('an object that is neither null nor an array is plain', () => {
+  test('an object literal, and one with no prototype, is plain', () => {
     assert.strictEqual(isPlainObject({}), true);
     assert.strictEqual(isPlainObject({ a: 1 }), true);
     assert.strictEqual(isPlainObject(Object.create(null)), true);
@@ -122,6 +123,66 @@ describe('mergeValue', () => {
     const args = { section: { theme: 'newsflash', pad: { bottom: null } } };
 
     assert.deepStrictEqual(mergeValue(mergeValue(defaults, data), args), { section: { theme: 'newsflash', pad: { top: 2, bottom: null } } });
+  });
+});
+
+describe('a class instance is one value, never taken apart', () => {
+  class Moment {
+    constructor() {
+      this.seconds = 1;
+    }
+  }
+
+  for (const [name, instance] of [['a Date', new Date(0)], ['a Buffer', Buffer.from('ab')], ['an instance of a class', new Moment()]]) {
+    test(`${name} is no plain object`, () => {
+      assert.strictEqual(isPlainObject(instance), false);
+    });
+
+    test(`${name} replaces and is replaced whole, the instance itself`, () => {
+      for (const merge of [mergeValue, deepMerge]) {
+        assert.strictEqual(merge({ at: { seconds: 2, kept: 1 } }, { at: instance }).at, instance);
+        assert.strictEqual(merge({ at: instance }, { other: 1 }).at, instance);
+        assert.deepStrictEqual(merge({ at: instance }, { at: { seconds: 2 } }).at, { seconds: 2 });
+      }
+    });
+  }
+
+  test('an object of another realm is as plain as one of this', () => {
+    const foreign = runInNewContext('({ a: { b: 1 } })');
+
+    assert.strictEqual(isPlainObject(foreign), true);
+    assert.deepStrictEqual(mergeValue(foreign, { a: { c: 2 } }), { a: { b: 1, c: 2 } });
+  });
+});
+
+describe('a key named __proto__', () => {
+  // JSON.parse answers it as an ordinary key, as a request body carries it
+  const sent = () => JSON.parse('{ "theme": { "__proto__": { "admin": true }, "id": "classy" } }');
+
+  const merges = [
+    ['mergeValue', (...layers) => layers.reduce(mergeValue)],
+    ['deepMerge', deepMerge],
+  ];
+
+  for (const [name, merge] of merges) {
+    test(`${name} keeps it as an own key and leaves the prototype ordinary`, () => {
+      const { theme } = merge({ theme: { id: 'a' } }, sent());
+
+      assert.strictEqual(Object.getPrototypeOf(theme), Object.prototype);
+      assert.deepStrictEqual(Object.entries(theme), [['id', 'classy'], ['__proto__', { admin: true }]]);
+      assert.strictEqual(theme.id, 'classy');
+    });
+
+    test(`${name} merges it key by key, like any other key`, () => {
+      const stored = JSON.parse('{ "theme": { "__proto__": { "kept": 1 } } }');
+      const { theme } = merge(stored, sent());
+
+      assert.deepStrictEqual(Object.entries(theme), [['__proto__', { kept: 1, admin: true }], ['id', 'classy']]);
+    });
+  }
+
+  test('withoutNulls keeps it as an own key', () => {
+    assert.deepStrictEqual(Object.entries(withoutNulls(sent().theme)), [['__proto__', { admin: true }], ['id', 'classy']]);
   });
 });
 

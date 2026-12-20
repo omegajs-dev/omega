@@ -1,7 +1,7 @@
 /**
  * The signing paths, derived ONCE: CSC_LINK and APPLE_API_KEY name FILES in the
  * signing tree, so nobody types them into a `.env`. An explicit env value always
- * wins, then the COMPANY tree, then the BRAND's own; with none, the key stays unset
+ * wins, then the brand's own file, then its company's; with none, the key stays unset
  * and electron-builder's Keychain discovery is the default.
  *
  * A file that exists and cannot be USED (a `.p12` the password does not open) is a
@@ -17,7 +17,7 @@ const { signingTree } = require('./signing-tree.js');
 // Tree-relative paths, the ONE home of both: the certificates walk writes them
 // here and every reader asks this module for them.
 const CERT_REL = join('certificates', 'DEVELOPER_ID_APPLICATION_G2.p12');
-const authKeyRel = (keyId) => `AuthKey_${keyId}.p8`;
+const authKeyRel = (keyId) => `AuthKey_${keyId.trim()}.p8`;
 
 /**
  * Does this password actually open the container? OpenSSL 3 needs `-legacy` for the
@@ -117,7 +117,7 @@ function deriveSigningEnv({ env, values = env, targetDir }) {
   // APPLE_API_KEY: the App Store Connect key, whose FILENAME carries the id,
   // so an unset APPLE_API_KEY_ID means there is no path to look for.
   if (!isSet(values.APPLE_API_KEY) && isSet(values.APPLE_API_KEY_ID)) {
-    const found = tree.find(authKeyRel(values.APPLE_API_KEY_ID.trim()));
+    const found = tree.find(authKeyRel(values.APPLE_API_KEY_ID));
 
     if (found) {
       values.APPLE_API_KEY = found.path;
@@ -137,7 +137,7 @@ function deriveSigningEnv({ env, values = env, targetDir }) {
  * @param {object} [input.values] - The map whose APPLE_API_KEY_ID names the AuthKey file (default: `env` itself).
  * @param {string} input.targetDir - The target root.
  * @returns {Array<{ key: string, paths: string[] }>} Absolute candidate paths,
- *   company tier first. Empty outside a brand.
+ *   the brand's first. Empty outside a brand.
  */
 function signingPathCandidates({ env, values = env, targetDir }) {
   const brandRoot = findBrandRoot(targetDir);
@@ -145,14 +145,14 @@ function signingPathCandidates({ env, values = env, targetDir }) {
     return [];
   }
 
-  const { readDirs } = signingTree({ brandRoot, env });
+  const { dirs } = signingTree({ brandRoot, env });
 
   return [
     { key: 'CSC_LINK', rel: CERT_REL },
-    { key: 'APPLE_API_KEY', rel: isSet(values.APPLE_API_KEY_ID) ? authKeyRel(values.APPLE_API_KEY_ID.trim()) : null },
+    { key: 'APPLE_API_KEY', rel: isSet(values.APPLE_API_KEY_ID) ? authKeyRel(values.APPLE_API_KEY_ID) : null },
   ]
     .filter((candidate) => candidate.rel)
-    .map(({ key, rel }) => ({ key, paths: readDirs.map((dir) => join(dir, rel)) }));
+    .map(({ key, rel }) => ({ key, paths: dirs.map((dir) => join(dir, rel)) }));
 }
 
-module.exports = { deriveSigningEnv, signingPathCandidates, opensWith, CERT_REL };
+module.exports = { deriveSigningEnv, signingPathCandidates, opensWith, authKeyRel, CERT_REL };

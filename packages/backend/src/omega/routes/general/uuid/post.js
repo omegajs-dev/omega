@@ -2,7 +2,7 @@ import * as uuid from 'uuid';
 
 export default async ({ ctx, data, analytics }) => {
 
-  const name = data.name || data.input;
+  const name = data.name;
   const version = `${data.version}`.replace('v', '');
   const namespace = data.namespace;
 

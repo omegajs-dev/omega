@@ -7,7 +7,7 @@
  * contact data (name, country, subscription fields) fresh between sessions.
  */
 import { runAuthHook } from './utils.js';
-import { stamp } from '../../libraries/stamp.js';
+import { stamp } from '@omega.js/client/modules/stamp.js';
 
 export default async ({ ctx, omega, user, context }) => {
   const startTime = Date.now();

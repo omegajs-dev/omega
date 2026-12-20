@@ -105,6 +105,10 @@ class Omega extends EventEmitter {
     // { app, server } once a custom-server backend is listening
     this.server = null;
 
+    // Here, never in initialize(): the stdio MCP server never boots, and a create
+    // route's schema it reads mints its id with `omega.utilities.randomId()`
+    this.utilities = new Utilities(this);
+
     // A consumer's own Cloud Function runs a request through the pipeline as the
     // named route: `https.onRequest((req, res) => omega.routes.run('items', { req, res }))`.
     // `options` are the pipeline options (pipeline.js resolveOptions); a payload
@@ -235,9 +239,7 @@ class Omega extends EventEmitter {
       console.warn(`[@omega.js/backend:index] ${e.message}`);
     }
 
-    // The process services, built once. Utilities first: the Context id and the
-    // User generators read it.
-    this.utilities = new Utilities(this);
+    // The process services, built once
     new UserService(this);
     this.#storage = new Storage(this);
     this.logger = new Context(this, {}, options.ctx);

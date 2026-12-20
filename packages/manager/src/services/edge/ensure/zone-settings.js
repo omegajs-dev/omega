@@ -7,6 +7,7 @@
  *
  * Failures on individual settings don't block the rest.
  */
+const { isDeepStrictEqual } = require('node:util');
 const chalk = require('chalk').default;
 const { DEFAULTS } = require('../../../config.js');
 const { cacheRead } = require('../lib/read-cache.js');
@@ -60,13 +61,10 @@ module.exports = async function ensureZoneSettings(context) {
       continue;
     }
 
-    const isObject = typeof desiredValue === 'object' && desiredValue !== null;
-    const changed = isObject
-      ? JSON.stringify(current.value) !== JSON.stringify(desiredValue)
-      : current.value !== desiredValue;
-    if (!changed) continue;
+    if (isDeepStrictEqual(current.value, desiredValue)) continue;
 
     updates[key] = desiredValue;
+    const isObject = typeof desiredValue === 'object' && desiredValue !== null;
     const currentDisplay = isObject ? '(object)' : String(current.value);
     const desiredDisplay = isObject ? '(object)' : String(desiredValue);
     console.log(`      ${chalk.dim('·')} ${key}: ${chalk.dim(currentDisplay)} => ${chalk.cyan(desiredDisplay)}`);

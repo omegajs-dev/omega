@@ -1,5 +1,5 @@
 // Libraries
-import merge from 'lodash/merge.js';
+import { mergeValue } from '@omega.js/client/modules/merge.js';
 import { event } from '__main_assets__/js/libs/analytics.js';
 
 /**
@@ -109,8 +109,7 @@ export function createExitPopup(omega) {
       return;
     }
 
-    // Deep merge overrides with config (without mutating original)
-    const effectiveConfig = merge({}, config, overrides);
+    const effectiveConfig = mergeValue(config, overrides);
 
     /* @dev-only:start */
     {

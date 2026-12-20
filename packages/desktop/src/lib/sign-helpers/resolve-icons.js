@@ -4,8 +4,8 @@
  *
  * The order is devkit's resolveBrandImage: config/icons/<platform>/, then
  * config/icons/global/, then (Linux only) config/icons/windows/; the app slot
- * then takes the brand's assets/logo/brandmark.svg, rasterized; then the bundled
- * default. Retina slots take the @2x source and derive the @1x sibling, and the
+ * then takes assets/logo/brandmark.svg, the brand's or its company's, rasterized;
+ * then the bundled default. Retina slots take the @2x source and derive the @1x sibling, and the
  * mac tray is written as trayTemplate.png for dark-mode inversion. A missing
  * Windows tray takes the Windows app icon; Linux takes the Windows paths.
  * The full contract: docs/desktop/icons.md.
@@ -14,6 +14,7 @@
 const path    = require('path');
 const jetpack = require('fs-jetpack');
 const sharp   = require('sharp');
+const { resolveCompanyRoot } = require('@omega.js/config');
 const { resolveBrandImage } = require('@omega.js/devkit/brand-image');
 const { rasterizeBrandmark } = require('@omega.js/devkit/brand-image-raster');
 
@@ -51,10 +52,10 @@ function retinaSibling(p) {
 
 // Resolve a slot on a platform through the shared brand-image order: the
 // consumer's own files (platform, then global, then on Linux the Windows dir),
-// then the brand's brandmark for the app slot, then the bundled default (Linux
-// trying the Windows default too). Answers resolveBrandImage's { path, from }.
+// then the brand's or its company's brandmark for the app slot, then the bundled
+// default (Linux trying the Windows default too). Answers resolveBrandImage's shape.
 function resolveSource({ slot, file }, platform, opts) {
-  const { projectRoot, emDefaultsRoot, brandRoot = null } = opts;
+  const { projectRoot, emDefaultsRoot, brandRoot, companyRoot } = opts;
   const iconsDir = path.join(projectRoot, 'config', 'icons');
   const dirs = platform === 'linux' ? [platform, 'windows'] : [platform];
 
@@ -65,7 +66,9 @@ function resolveSource({ slot, file }, platform, opts) {
     .map((dir) => path.join(emDefaultsRoot, 'icons', dir, file))
     .find((candidate) => jetpack.exists(candidate) === 'file') || null;
 
-  return resolveBrandImage({ own, brandRoot: slot === BRANDMARK_SLOT ? brandRoot : null, fallback });
+  const shared = slot === BRANDMARK_SLOT ? { brandRoot, companyRoot } : {};
+
+  return resolveBrandImage({ own, ...shared, fallback });
 }
 
 // Downscale an @2x source to its @1x sibling. Source is written as the @2x output,
@@ -89,25 +92,27 @@ async function emitRetinaPair(src, dest) {
 
 // Resolve all icons, copy into dist/config/icons/, return the wiring object that
 // build-config consumes.
-// `brandRoot` is null for a framework used alone, which skips the brandmark step.
-async function resolveAndCopy({ config, projectRoot, distRoot, emDefaultsRoot, brandRoot = null }) {
+// `brandRoot` is null for a framework used alone, which skips the brandmark step; `env`
+// names the machine home its company is found by.
+async function resolveAndCopy({ config, projectRoot, distRoot, emDefaultsRoot, brandRoot = null, env = process.env }) {
   const distIconsRoot = path.join(distRoot, 'config', 'icons');
   jetpack.dir(distIconsRoot);
 
+  const companyRoot = resolveCompanyRoot(brandRoot, { env });
   const resolved = { mac: {}, windows: {}, linux: {} };
 
   // First pass: resolve each platform/slot. For retina slots, source file is treated as
   // @2x; @omega.js/desktop emits both <slot>.png (downscaled) and <slot>@2x.png (the source) into dist.
   for (const platform of Object.keys(SLOTS)) {
     for (const def of SLOTS[platform]) {
-      const { path: src, from } = resolveSource(def, platform, { projectRoot, emDefaultsRoot, brandRoot });
+      const { path: src, brandmark } = resolveSource(def, platform, { projectRoot, emDefaultsRoot, brandRoot, companyRoot });
       if (!src) continue;
 
       const outFile = def.outFile || def.file;
       const dest = path.join(distIconsRoot, platform, outFile);
       jetpack.dir(path.dirname(dest));
 
-      if (from === 'brand') {
+      if (brandmark) {
         await rasterizeBrandmark({ source: src, outFile: dest, size: BRANDMARK_ICON_SIZE });
         resolved[platform][def.slot] = dest;
       } else if (def.retina) {

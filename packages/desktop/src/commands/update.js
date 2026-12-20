@@ -8,15 +8,12 @@
  */
 const build = require('../build.js');
 const logger = build.logger('update');
-const { runUpdate } = require('@omega.js/devkit/update');
+const { runUpdate, updateFlags } = require('@omega.js/devkit/update');
 
 module.exports = async function (options) {
   await runUpdate({
     dir: process.cwd(),
-    dryRun: options.dryRun,
-    major: options.major,
-    minAge: options.minAge,
-    forceFresh: options.forceFresh,
+    ...updateFlags(options),
     logger,
     env: options.env,
   });

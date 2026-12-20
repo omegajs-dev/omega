@@ -17,10 +17,12 @@ function nameWrittenStamps(value, started) {
   if (isPlain(value)) {
     return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, nameWrittenStamps(item, started)]));
   }
-  if (Number.isInteger(value) && value >= Math.floor(started / 1000) && value <= Math.floor(Date.now() / 1000)) {
+  // Both halves of a written stamp name a whole second, so the first one can be `started`'s own
+  const first = Math.floor(started / 1000);
+  if (Number.isInteger(value) && value >= first && value <= Math.floor(Date.now() / 1000)) {
     return '<written unix>';
   }
-  if (typeof value === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value) && Date.parse(value) >= started && Date.parse(value) <= Date.now()) {
+  if (typeof value === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value) && Date.parse(value) >= first * 1000 && Date.parse(value) <= Date.now()) {
     return '<written iso>';
   }
   return value;

@@ -1,13 +1,12 @@
 /**
- * Watch timeouts for the rebuild-watching suites in commands/dev/watch/: rebuild,
- * live-decisions, server-restart and client-dist poll a built artifact until the
- * watcher rebuilds it. The timeout that makes a solo run fail FAST is the one
- * that flakes under load, so it is DERIVED from this machine's CONTENTION right
- * now, the 1-minute load average per CPU: a run beside other work waits
- * proportionally longer for the watcher. Contention, not a timed build: these
- * fixtures rebuild in the same time idle or loaded, so a timed build says nothing
- * of what makes the WATCHER late. The floor is the solo timeout and the load
- * factor is capped, so a real hang still fails in bounded time.
+ * Watch timeouts for the rebuild-watching suites in commands/dev/watch/: each
+ * polls a built artifact until the watcher rebuilds it. The timeout that makes a
+ * solo run fail FAST is the one that flakes under load, so it is DERIVED from this
+ * machine's CONTENTION right now, the 1-minute load average per CPU: a run beside
+ * other work waits proportionally longer for the watcher. Contention, not a timed
+ * build: these fixtures rebuild in the same time idle or loaded, so a timed build
+ * says nothing of what makes the WATCHER late. The floor is the solo timeout and
+ * the load factor is capped, so a real hang still fails in bounded time.
  */
 const assert = require('node:assert/strict');
 const os = require('node:os');
@@ -108,7 +107,7 @@ function buildRecorder() {
  */
 async function waitForRebuild(options) {
   const {
-    read, // reads the built artifact (a string)
+    read, // reads the built artifact (a string, or a promise of one)
     pattern, // what the rebuild must produce
     message, // what this wait is proving
     builds = null, // a buildRecorder()
@@ -125,7 +124,7 @@ async function waitForRebuild(options) {
   const startedAt = now();
   const startedBuilds = builds ? builds.state.started : 0;
   let lastNudgeAt = startedAt;
-  let rendered = read();
+  let rendered = await read();
 
   while (!pattern.test(rendered) && now() - startedAt < timeoutMs) {
     await sleep(pollMs);
@@ -133,7 +132,7 @@ async function waitForRebuild(options) {
       nudge();
       lastNudgeAt = now();
     }
-    rendered = read();
+    rendered = await read();
   }
 
   if (pattern.test(rendered)) return;

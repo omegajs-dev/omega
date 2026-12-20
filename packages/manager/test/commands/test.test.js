@@ -1078,6 +1078,7 @@ describe('test-command', () => {
     const argv = parse(['manage', '--strict', 'payment']);
     assert.strictEqual(argv.strict, true);
     assert.deepStrictEqual(argv._, ['manage', 'payment']);
+    assert.deepStrictEqual(parse(['--force', 'manage'])._, ['manage'], 'nor the command typed after it');
 
     // --reset-assets is value-TAKING (bare = both kinds, `logos`/`templates`
     // names one), so declaring it boolean would drop the kind.

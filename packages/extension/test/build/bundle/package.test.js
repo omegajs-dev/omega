@@ -253,6 +253,19 @@ describe('package task: the one build.js ships, no build.json sidecar, manifest 
     });
   }));
 
+  test('a manifest key named __proto__ ships as an ordinary key, its empty values dropped', step(async () => {
+    const tmp = stageProject({
+      files: { 'dist/manifest.json': MANIFEST(`storage: { '__proto__': { kept: 'yes', empty: [] } }`) },
+    });
+    await inProject(tmp, async (task) => {
+      const outputDir = path.join(tmp, 'out');
+      await task.compileManifest(outputDir, 'chrome');
+      const { storage } = JSON.parse(fs.readFileSync(path.join(outputDir, 'manifest.json'), 'utf8'));
+
+      assert.deepStrictEqual(Object.entries(storage ?? {}), [['__proto__', { kept: 'yes' }]]);
+    });
+  }));
+
   test('externally_connectable: a consumer array REPLACES the default, absent keeps it', step(async () => {
     const declared = stageProject({
       files: { 'dist/manifest.json': MANIFEST(`externally_connectable: { matches: ['https://example.com/*'] }`) },

@@ -1,4 +1,3 @@
-const powertools = require('node-powertools');
 const fetchFailure = require('../fetch-failure.js');
 const assertRefundLinkage = require('../refund-linkage.js');
 const { toProduct, productById, unresolvedProduct, resolvePrice } = require('../products.js');
@@ -9,8 +8,8 @@ const instance = () => require('../../../index.js');
 const assertLicensedPayments = require('../license.js');
 const { SUBSCRIPTION_CADENCES, cadenceFor } = require('@omega.js/config');
 const { isPlainObject } = require('@omega.js/config/merge');
+const { stamp } = require('@omega.js/client/modules/stamp.js');
 const namingResource = require('../naming-resource.js');
-const { stamp } = require('../../stamp.js');
 
 
 // The config of each env object, built on its first init()
@@ -367,9 +366,6 @@ const Chargebee = {
 
     const meta = parseMetaData(rawSubscription);
 
-    const now = powertools.timestamp(new Date(), { output: 'string' });
-    const nowUNIX = powertools.timestamp(now, { output: 'unix' });
-
     return {
       product: product,
       status: status,
@@ -388,10 +384,7 @@ const Chargebee = {
             name: options.eventName || null,
             id: options.eventId || null,
           },
-          date: {
-            timestamp: now,
-            timestampUNIX: nowUNIX,
-          },
+          date: stamp(),
         },
       },
     };
@@ -408,9 +401,6 @@ const Chargebee = {
   toUnifiedOneTime(rawResource, options) {
     options = options || {};
     const config = options.config || {};
-
-    const now = powertools.timestamp(new Date(), { output: 'string' });
-    const nowUNIX = powertools.timestamp(now, { output: 'unix' });
 
     // Try to resolve product from line items or meta_data
     const meta = parseMetaData(rawResource);
@@ -441,10 +431,7 @@ const Chargebee = {
             name: options.eventName || null,
             id: options.eventId || null,
           },
-          date: {
-            timestamp: now,
-            timestampUNIX: nowUNIX,
-          },
+          date: stamp(),
         },
       },
     };

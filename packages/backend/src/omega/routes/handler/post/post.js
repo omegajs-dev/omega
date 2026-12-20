@@ -4,6 +4,7 @@
  */
 import fetch from 'wonderful-fetch';
 import env from '../../../libraries/env.js';
+import notification from '../../../libraries/notification.js';
 
 export default async ({ ctx, omega, user, data, analytics }) => {
   // Require authentication
@@ -104,33 +105,26 @@ export default async ({ ctx, omega, user, data, analytics }) => {
 
   // Send notification (unless explicitly disabled)
   if (data.sendNotification !== false) {
-    // Use NEW API format
-    await fetch(`${omega.getApiUrl()}/omega/admin/notification`, {
-      method: 'POST',
-      response: 'json',
-      headers: {
-        'Authorization': `Bearer ${env.get('OMEGA_ADMIN_KEY')}`,
-      },
-      body: {
-        notification: {
-          title: data.title,
-          body: `"${data.title}" was just published on our blog. It's a great read and we think you'll enjoy the content!`,
-          click_action: `${omega.project.websiteUrl}/blog`,
-          // brand.images stores site-relative paths — the push icon must be a
-          // fetchable URL, resolved against THIS environment's website origin
-          icon: omega.config.brand.images.brandmark
-            ? new URL(omega.config.brand.images.brandmark, omega.project.websiteUrl).href
-            : undefined,
-        }
-      },
-    }).catch(e => {
-      ctx.error('Failed to send notification:', e);
-    });
+    try {
+      const result = await notification.send(ctx, {
+        title: data.title,
+        body: `"${data.title}" was just published on our blog. It's a great read and we think you'll enjoy the content!`,
+        clickAction: `${omega.project.websiteUrl}/blog`,
+        // brand.images stores site-relative paths: the push icon must be a
+        // fetchable URL, resolved against THIS environment's website origin
+        icon: omega.config.brand.images.brandmark
+          ? new URL(omega.config.brand.images.brandmark, omega.project.websiteUrl).href
+          : undefined,
+      });
 
-    response.notification = {
-      success: true,
-      data: {},
-    };
+      // send() logs its own failure and answers it as `error`
+      response.notification = {
+        success: !result.error,
+        data: result,
+      };
+    } catch (e) {
+      ctx.error('Failed to send notification:', e);
+    }
   }
 
   // Track analytics

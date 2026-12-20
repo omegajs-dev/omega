@@ -8,7 +8,7 @@
  */
 
 const path = require('path');
-const jetpack = require('fs-jetpack');
+const { levelFile } = require('@omega.js/config');
 // Aliased: this file exports its OWN loadProvider (the connection lookup below)
 const loadProviderModule = require('../../../libraries/load-provider.js');
 const providerPath = loadProviderModule.providerPath;
@@ -17,28 +17,9 @@ const env = require('../../../libraries/env.js');
 
 const PROVIDERS_DIR = path.join(__dirname, 'providers');
 
-// A brand's own providers, staged with the rest of its src/. Searched FIRST: a brand may
-// replace a packaged provider by shipping a file with its name.
+// A brand's own providers, staged with the rest of its src/: a file with a packaged
+// provider's name replaces it.
 const BRAND_PROVIDERS_DIR = 'connections';
-
-/**
- * The directories a provider name is looked up in, in order: the brand's own
- * staged `connections/` dir, then the package's.
- *
- * @param {object|null} omega - The Omega instance (its `cwd` is the staged consumer dir)
- * @returns {string[]} Absolute directory paths, brand first
- */
-function providerDirs(omega) {
-  const dirs = [];
-
-  if (omega && omega.cwd) {
-    dirs.push(path.join(omega.cwd, BRAND_PROVIDERS_DIR));
-  }
-
-  dirs.push(PROVIDERS_DIR);
-
-  return dirs;
-}
 
 /**
  * A provider module that cannot run its grant is a PROGRAMMER error, not a
@@ -88,30 +69,30 @@ function assertProviderShape(provider, filePath) {
  *   file is not an ES module whose default export is an object
  */
 function resolveProvider(providerName, omega) {
-  for (const dir of providerDirs(omega)) {
-    let file;
+  let file;
 
-    try {
-      file = providerPath(dir, providerName);
-    } catch (e) {
-      // An invalid name can never name a file: it is an unknown provider, and
-      // the confined loader is what decided that (never a second copy of the rule)
-      return null;
-    }
-
-    if (jetpack.exists(file) !== 'file') {
-      continue;
-    }
-
-    // The package's own providers stay CommonJS
-    const provider = dir === PROVIDERS_DIR
-      ? loadProviderModule(dir, providerName)
-      : loadBrandProvider(file);
-
-    return assertProviderShape(provider, file);
+  try {
+    file = path.basename(providerPath(PROVIDERS_DIR, providerName));
+  } catch (e) {
+    // An invalid name can never name a file: it is an unknown provider, and
+    // the confined loader is what decided that (never a second copy of the rule)
+    return null;
   }
 
-  return null;
+  // No brand root: this runs inside the deployed function, where no company folder exists
+  const targetRoot = omega?.cwd ? path.join(omega.cwd, BRAND_PROVIDERS_DIR) : null;
+  const found = levelFile(file, { targetRoot, frameworkRoot: PROVIDERS_DIR });
+
+  if (!found) {
+    return null;
+  }
+
+  // The package's own providers stay CommonJS
+  const provider = found.level === 'framework'
+    ? loadProviderModule(PROVIDERS_DIR, providerName)
+    : loadBrandProvider(found.path);
+
+  return assertProviderShape(provider, found.path);
 }
 
 /**

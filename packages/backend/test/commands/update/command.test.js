@@ -8,11 +8,11 @@
  */
 
 const path = require('path');
-const table = require('../../dist/cli/command-table.js');
-const { BOOLEAN_FLAGS } = require('../../dist/cli/flags.js');
-const { parseArgv } = require('../../dist/vendor/devkit/argv.js');
-const UpdateCommand = require('../../dist/cli/commands/update.js');
-const devkitUpdate = require('../../dist/vendor/devkit/update.js');
+const table = require('../../../dist/cli/command-table.js');
+const { BOOLEAN_FLAGS } = require('../../../dist/cli/flags.js');
+const { parseArgv } = require('../../../dist/vendor/devkit/argv.js');
+const UpdateCommand = require('../../../dist/cli/commands/update.js');
+const devkitUpdate = require('../../../dist/vendor/devkit/update.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -23,7 +23,7 @@ describe('Update command — devkit-shared verb wired into the @omega.js/backend
   });
 
   test('dry-run-reaches-runUpdate-and-a-bare-run-installs', async () => {
-    const commandFile = path.join(__dirname, '..', '..', 'dist', 'cli', 'commands', 'update.js');
+    const commandFile = path.join(__dirname, '..', '..', '..', 'dist', 'cli', 'commands', 'update.js');
 
     // The command destructures runUpdate at load, so the stub lands before a fresh require
     async function run(args) {

@@ -32,6 +32,23 @@ describe('the renderer instance in its built view', { skip: fixtureOnly() }, () 
     }));
   });
 
+  // A view of its own: the case boots a second instance in the page.
+  inApp('boot', { view: 'main' }, ({ test, waitFor }) => {
+    test('an initialize override changes the keys it names, and the built ones beside them stay', async () => {
+      const first = await waitFor(() => window.__omegaInstance?.shell && window.__omegaInstance);
+      const omega = new first.Omega();
+      await omega.initialize({ brand: { name: 'Probe' } });
+
+      const { id, name, url } = omega.config.brand;
+      return { id, name, url, builtName: window.OMEGA_BUILD_JSON.config.brand.name };
+    }, (value) => assert.deepStrictEqual(value, {
+      id: 'desktop-fixture',
+      name: 'Probe',
+      url: 'https://desktop-fixture.test',
+      builtName: 'Desktop Fixture Consumer',
+    }));
+  });
+
   inApp('boot', ({ test, waitFor, appRoot, require }) => {
     // A window built without the framework's preload has no bridge: a programmer
     // error, loud at load.

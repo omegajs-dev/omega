@@ -500,6 +500,15 @@ function formatReport(report, options = {}) {
 }
 
 /**
+ * The flags `omega update` takes, for a command to spread into its `runUpdate` call.
+ * @param {object} options - The parsed command line.
+ * @returns {{ dryRun: *, major: *, minAge: *, forceFresh: * }} Each as typed, undefined when it was not.
+ */
+function updateFlags({ dryRun, major, minAge, forceFresh }) {
+  return { dryRun, major, minAge, forceFresh };
+}
+
+/**
  * The one verb body every wrapper calls: report, then install.
  * @param {object} [options] - `logger` (log/warn, default console), `env` (what the registry setting is
  *   read from and the install runs in, default process.env), and the seams (tests): `execFn` and `hasNpu`
@@ -577,5 +586,6 @@ module.exports = {
   detectNpu,
   buildInstallCommands,
   formatReport,
+  updateFlags,
   runUpdate,
 };

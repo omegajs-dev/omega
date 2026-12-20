@@ -173,7 +173,7 @@ The brand root's `config/seo.json5` is the brand's `seo` section: the loader rea
 ### Merge rules
 
 - Every object omega builds from levels (a framework default, then each more specific level) is merged by ONE rule with ONE home, `@omega.js/config/merge` ([#1405](https://github.com/omegajs-dev/omega/issues/1405)). The more specific level wins.
-- Plain objects merge key by key. Every other value (an array, a scalar, `null`) REPLACES: a later `payment.products` array wins whole, and a `null` clears the value below it.
+- Plain objects merge key by key. Every other value (an array, a scalar, `null`, a class instance such as a Date or a Firestore timestamp) REPLACES, kept as the value it is: a later `payment.products` array wins whole, and a `null` clears the value below it.
 - An `undefined` value is skipped, so the level below shows through.
 - A writer whose format has no null (a plist, a browser manifest) leaves a null key out (`withoutNulls`): a null in a merged result means "no value" at every level, as an empty `.env` value does.
 - `deepMerge(...layers)` folds whole layers (a falsy layer is skipped) and returns a copy sharing nothing with its inputs: the config chain.
@@ -183,6 +183,9 @@ The brand root's `config/seo.json5` is the brand's `seo` section: the loader rea
   - the browser client: its own defaults under the baked config, whose `client` section lies over the same keys ([docs/client/index.md](../client/index.md));
   - the extension manifest: the framework defaults under the brand's `src/manifest.json`, so `side_panel: null` ships no side panel ([docs/extension/index.md](../extension/index.md));
   - the desktop mac entitlements: the framework defaults under `platforms.mac.entitlements` ([docs/desktop/signing.md](../desktop/signing.md));
+  - a desktop window: the framework defaults, then config `windows.<name>`, then the create call's overrides; and the Windows title bar overlay's defaults under the window's `titleBarOverlay` ([docs/desktop/windows.md](../desktop/windows.md));
+  - a desktop view: its built config under the `omega.initialize(overrides)` call ([docs/client/index.md](../client/index.md));
+  - the desktop remote config: its defaults under the cached or fetched document ([docs/desktop/remote-config.md](../desktop/remote-config.md));
   - the MCP router registry: a bundled server's config under the user's overlay ([docs/mcp-router/index.md](../mcp-router/index.md));
   - the scaffold seed of a target's `config/omega.json5`: the framework's seed under the target's own file, so every value and key the target wrote stays ([docs/devkit/index.md](../devkit/index.md)).
 - Four merges keep a rule of their own, because each is a JOIN, not a shadow:
@@ -461,6 +464,7 @@ targets: {
   key matching `/(secret|privateKey|apiSecret)$/i` in any section of a raw file, before any
   merge. Public credentials (`publishableKey`, `clientId`, `cloud.config.apiKey`) pass by
   design.
+- **A key named `__proto__` throws**, at any depth of any raw file (company, brand, target, an overlay, the `seo.json5` sidecar), naming the file and the path: any code that assigns that name changes the object instead of adding the key ([#1431](https://github.com/omegajs-dev/omega/issues/1431)).
 - **The legacy `targets` ARRAY form throws**: `targets` is an object keyed by target name,
   and a per-target ARRAY (the retired multi-instance form) is a validation error naming its
   replacement, a sibling key.
@@ -495,7 +499,7 @@ company: { id: 'self' },                 // the company brand itself, kept visib
   - One authored in a company file, in the brand file a target's load reads, or in a brand root's own file read as the local layer fails the load naming the key, so the brand root (with a target named or none) and `targets/<name>` refuse alike.
   - The local layer is a brand root's own file when its folder holds a `targets/` tree. A target's staged compose output and a deployed upload carry the facts on purpose and hold no `targets/` tree, so they stay exempt.
 - **The company's shared files live in `company/` inside the company brand's own repo** (`company/config/omega.json5`, `company/.env`, `company/.omega/certificates/apple/`).
-  - The company is one level of the ONE cascade ([the ruling](rulings.md)): a file the brand holds at the same relative path wins, and one it lacks resolves from there through `levelFile(relPath, { brandRoot, env })`. Nothing is copied down a level; [company.md](../manager/company.md) lists every reader.
+  - The company is one level of the ONE cascade ([the ruling](rulings.md)): a file the brand holds at the same relative path wins, and one it lacks resolves from there through `levelFile(relPath, { brandRoot, env })`, a folder through `levelDir`. Nothing is copied down a level; [company.md](../manager/company.md) lists every reader.
   - The manage walk's preflight SENDS an operator there ([#910](https://github.com/omegajs-dev/omega/issues/910)): once a company resolves, every fix line it prints for a missing key names that `company/.env` by path, with the brand `.env` as the override, so a credential every sibling brand needs is pasted once.
 - **The company file is read like any layer.**
   - The loader drops only its `targets` entries the brand never declares; every other key reaches the merged config, so one the schema does not declare fails the load naming `npx omega migrate`.
@@ -508,11 +512,10 @@ company: { id: 'self' },                 // the company brand itself, kept visib
   same test the reader resolves a parent with, lands as one atomic rename, and never rewrites a
   registry file it cannot parse; `OMEGA_DEBUG` prints each write's caller and its kept and
   pruned ids ([#941](https://github.com/omegajs-dev/omega/issues/941)).
-- **Off-laptop, nothing ever reads `company/`**: the machine that dispatches a deploy resolves
-  it and writes `config/company-resolved.json5` beside the brand config (`{ config, company }`,
-  `company` the resolved section, `cloud` included), which the mirror push carries and then
-  removes; the loader reads that generated layer back whole when the registry has no line. The env half needs nothing: the deploy precheck's secrets push sends the COMPOSED target
-  env (company ← brand ← target) as that repo's own secrets.
+- **Off-laptop, nothing ever reads `company/`**: the machine that dispatches a deploy resolves it, and the mirror push carries the answer and then removes it.
+  - `config/company-resolved.json5` beside the brand config is `{ config, company }`, `company` the resolved section, `cloud` included. The loader reads it back whole when the registry has no line.
+  - `config/company-resolved/` holds the shared files a build reads, the company's `themes/` and `assets/logo/brandmark.svg`. There it is the company tree every lookup asks.
+  - The env half needs nothing: the deploy precheck's secrets push sends the COMPOSED target env (company ← brand ← target) as that repo's own secrets.
 
 Full contract, and the `omega company init` half: [../manager/company.md](../manager/company.md).
 
@@ -620,12 +623,14 @@ over it. The `.env` cascade has no framework level: no env-schema entry carries 
 ```
 
 - **ONE fold builds every `.env` result** ([#1402](https://github.com/omegajs-dev/omega/issues/1402)):
-  `foldEnv({ startDir, target, environment, env, shell })` reads the files
-  `envLevelFiles(startDir, { environment, env })` lists, weakest first, and lays each over
-  the last. Its two callers state only their inputs:
+  `foldEnv(files, { target, shell })` reads a list of files, weakest first, and lays each over
+  the last. For a project dir that list is `envLevelFiles(startDir, { environment, env })`.
+  Its callers state only their inputs:
   - `loadEnv` fills a running process: the env object's shell-owned keys are the `shell`,
     the strongest level. A key already in the object stays, whether the shell brought it or
     an earlier load into the same object placed it.
+  - `loadEnvFile` lands ONE file the same way, under the shell: a `.env` that belongs to no brand. No level above it, no overlay, no filter by target, no rename.
+    - The Windows signing box reads its own settings through it ([runner.md](../desktop/runner.md#environment-variables), [#1418](https://github.com/omegajs-dev/omega/issues/1418)).
   - `composeTargetEnv` builds what a target ships or publishes: files only, no shell, so a
     build produces the same artifact under any terminal.
   - Each file is judged at its own level. With a `target`, a shared level (company,
@@ -684,10 +689,11 @@ over it. The `.env` cascade has no framework level: no env-schema entry carries 
   `KEY=""` line in a target `.env` can't shadow the brand root's real value. Only the shell
   can deliberately set a key to empty. `envFileValues(content)` (`src/env.js`) is the one
   home of the values a `.env` file holds, this rule included: the fold, the manager's `.env`
-  converge guard and `scripts/copy-legacy-env.js` read through it. The brand root's `.env` stub ships `# KEY=""` commented
+  converge guard, the signing box's config walk and `scripts/copy-legacy-env.js` read through it. The brand root's `.env` stub ships `# KEY=""` commented
   placeholders in its `Default Values` section, rendered from the env schema (the merge
   protocol keeps set values on their line, converges empties to the placeholder, and keeps
   the `Custom Values` section verbatim); no framework scaffolds a target `.env` at all.
+  - The Windows signing box is the one place an empty SHELL value counts as not set too, for the box's own keys: GitHub hands a job an empty value for every secret a brand did not set.
 - **Every `.env` line the framework writes is double-quoted, and reads back as written.**
   `KEY="value"`, an empty value `KEY=""`, a placeholder `# KEY=""`: no other form, with
   one exception. GitHub's runner-dir `.env`, written by `ensureRunnerDirEnv`
@@ -1256,6 +1262,9 @@ secret line, the strict line, the migrate report) and in the editor's path argum
 bare `.0` step is a key named `0`, never a position. A list with nothing declared below it (`payment.products`,
 `account.admins`) stays one value, as do its items, and an item that is not a plain object
 (a `purgecss.safelist` string) is never walked.
+
+- **A list of text refuses an item that is not text** ([#1416](https://github.com/omegajs-dev/omega/issues/1416)), one line per item at its position: `config.translation.include[0] has wrong type: got number, expected string`.
+  - The rule's `itemType` names the type. It runs only when the value is a list, so a key that also takes one word or a switch (`platforms.mac.arch`, `translation.include`) still does.
 
 The validator knows only the present shape: a retired name fails exactly like a typo, with
 no special message, and the brand-root `omega migrate` is the one code that knows what an
@@ -2371,7 +2380,7 @@ its Phase-3 cutover (enumerating `SHARED_SECTIONS`, per-surface values into
 - **It is handed on** to everything the call runs: under `loadConfig(dir, target, { env })`, the company lookup, the parent's own load and the registry line all use that one object.
 - **Who takes it**:
   - loading: `loadConfig`, `composeTargetConfig`, `resolveHook`, `loadHook`;
-  - the `.env` cascade: `resolveEnvChain`, `envLevelFiles`, `loadEnv`, `reloadEnv`, `composeTargetEnv` (inside `src/env.js`, `foldEnv` takes `env` only for the machine home and the default environment; the values a process holds come in as its `shell`);
+  - the `.env` cascade: `resolveEnvChain`, `envLevelFiles`, `loadEnv`, `loadEnvFile`, `reloadEnv`, `composeTargetEnv` (inside `src/env.js`, `foldEnv` takes no `env`: the values a process holds come in as its `shell`);
   - the environment: `envEnvironment`, `getEnvironment`, `isDevelopment`, `isProduction`, `isTesting`, `setEnvironment`, `buildLaneEnvironment`;
   - the company: `resolveCompany`, `recordBrand`, `readRegistry`, `registryFile`;
   - ports: `envPort`, `envPorts`, and the five functions of `@omega.js/client/modules/dev-ports.js`.
@@ -2394,24 +2403,27 @@ const {
   findBrandConfigPath, // (projectDir) → the BRAND layer's omega.json5 | null — the file a target with no local-layer file rides
   resolveBrandRoot,    // (startDir) → brand root | null — SEARCHES upward from anywhere (standalone → itself), bounded at the nearest .git
   loadEnv,             // (startDir, { target, environment, env }?) → { chain, loaded }: the fold into an env object, its shell on top; a target filters the shared levels to its keys
+  loadEnvFile,         // (file, { env }?) → { loaded }: ONE .env that belongs to no brand, under the shell; no level above it, no overlay, no filter, no rename; a missing file loads nothing
   reloadEnv,           // (startDir, options?) → same: drops the FILE-owned keys, then loads again, so an EDITED value lands and the shell still wins (#724)
   resolveEnvChain,     // (startDir, { env }?) → { local, brand, company } .env paths (no loading)
   envLevelFiles,       // (startDir, { environment, env }?) → [{ level, file }], weakest first: the one list of the chain's .env files (no environment = base files only)
   envFileValues,       // (content) → { KEY: value }: the values one .env file holds, an empty value dropped
   LEVELS,              // ['framework', 'company', 'brand', 'target']: the ONE cascade's levels, weakest first
-  levelFile,           // (relPath | relPath[], { brandRoot, frameworkRoot?, env }) → { path, level } | null: the strongest level holding a FILE at the path, never a folder (docs/shared/rulings.md); an empty path, an absolute one and one that climbs out throw
+  levelFile,           // (relPath | relPath[], { targetRoot?, brandRoot?, companyRoot?, frameworkRoot?, env }) → { path, level } | null: the strongest level holding a FILE at the path, never a folder (docs/shared/rulings.md); `companyRoot` null = no company, left out = resolved from brandRoot; an empty path, an absolute one and one that climbs out throw
+  levelDir,            // (relPath | relPath[], { ...the same, isDir? }) → { path, level } | null: the strongest level holding a FOLDER, won whole; `isDir` is the check asked of each level (the web passes its recorded read)
   resolveCompany,      // (brandRoot, brandConfig?, { env }?) → { id, name, url, images, credit, cloud: { config }, webhooks, root, dir, file(relPath), config }: the ONE company resolver (#677); file() is the company level's own file at a path, or null; a parent on this machine is read through loadConfig
+  resolveCompanyRoot,  // (brandRoot | null, { env }?) → its company's tree | null: the `companyRoot` a caller resolves once and hands to levelFile and levelDir
   companySection,      // (company) → { id, name, url, images, credit, cloud: { config }, webhooks }: the RESOLVED `company` section a config carries, picked from a resolveCompany() answer
   companyDir,          // (root) → the abs company/ folder under root when it is a directory | null: the ONE way to find a company tree (resolveCompany and the migrate config pass both find it through here)
   recordBrand,         // ({ id, root, name, url }, { env }?) → wrote?: the machine registry line every loadConfig refreshes, unless it is passed `record: false` (`omega status`, a parent company's read, the backend's own templates)
   readRegistry,        // ({ env }?) → { <brand.id>: { root, name, url, updatedAt } }: ~/.omega/brands.json (OMEGA_HOME moves it)
   COMPANY_RESOLVED_FILE, // 'config/company-resolved.json5': the generated layer a deploy hands a runner
+  COMPANY_RESOLVED_DIR,  // 'config/company-resolved': the shared files it hands beside it, the runner's company tree
   // The brand's logo names (mint-bridge.js): the committed sources, the manager's mint root, the web's brand-image site paths
   MINT_ROOT,           // '.omega/assets': where the manager's assets service mints, brand-root relative
   LOGO_SOURCES_DIR,    // 'assets/logo': the committed logo sources
   BRANDMARK_SOURCE,    // 'assets/logo/brandmark.svg': the one source every brand image derives from
   FAVICON_DEST, BRANDMARK_SVG_DEST, BRANDMARK_PNG_DEST, SOCIAL_PNG_DEST, // the site paths the web build ships the brand image at, read by name
-  hasLogoSources,      // (brandRoot) → whether BRANDMARK_SOURCE exists: the question the mint asks before it runs
   resolveHook,         // (startRoot, 'account/password', { env }?) → hook file | null (brand → company)
   loadHook,            // (startRoot, hookPath, { env }?) → { fn, file } | null — broken hooks THROW
   validateConfig,      // (config, { target, decorated }?) → { errors, warnings }; an undeclared path is an error (strict, #859); `decorated` declares a baked config's build facts
@@ -2438,8 +2450,9 @@ const {
   setAtPath,           // (object, dotted, value) → sets the value at a dot-path, creating the objects on the way
   defaultComments,     // (target?) → { 'dot.path': description } — the guiding comments a materialized block carries
   deepMerge,           // (...layers) → the one merge rule over whole layers, a fresh copy (Merge rules, above)
-  // `@omega.js/config/merge` alone: isPlainObject(value) → whether it is an object and no array or null: the merge's own test of what merges recursively, and the ONE plain-object test for every package, Node and browser alike (the file requires nothing, so devkit and account load it without config's index)
+  // `@omega.js/config/merge` alone: isPlainObject(value) → whether it is an object literal of any realm, or has no prototype; an array, null and a class instance (a Date, a Buffer) are not: the merge's own test, and the ONE plain-object test for every package, Node and browser alike (the file requires nothing, so devkit and account load it without config's index)
   // also there: mergeValue(base, over) → the same rule on two values, sharing untouched branches; withoutNulls(value) → a copy with every null-valued key left out, for a writer whose format has no null
+  // `@omega.js/config/map-strings`: mapStrings(value, change) → a copy of a nested value with every text in it changed, at any depth; a list or a plain object is copied, a key is never changed, and anything else comes back as it is
   // The targets map (targets.js: every key is a NAME, #886)
   targetEntries,       // (config) → [{ name, type, …entry }] in config order; throws on a missing/unknown type
   targetsOfType,       // (config, 'web') → the same entries, that type only

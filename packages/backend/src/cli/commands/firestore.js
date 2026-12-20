@@ -1,6 +1,6 @@
 const BaseCommand = require('./base-command');
 const chalk = require('chalk').default;
-const { confirm } = require('@inquirer/prompts');
+const { confirm } = require('@omega.js/devkit/prompt');
 const { initFirebase } = require('./firebase-init');
 const { resolveTarget } = require('../utils/target');
 
@@ -40,7 +40,7 @@ class FirestoreCommand extends BaseCommand {
       case 'query':
         return await this.query(admin, args, argv);
       case 'delete':
-        return await this.del(admin, args, argv, isEmulator, target);
+        return await this.del(admin, args, isEmulator, target);
       default:
         this.logError(`Unknown firestore subcommand: ${action}`);
         this.log(chalk.gray('  Available: firestore:get, firestore:set, firestore:query, firestore:delete'));
@@ -49,13 +49,13 @@ class FirestoreCommand extends BaseCommand {
 
   /**
    * Read a document by path.
-   * Usage: npx bm firestore:get users/abc123
+   * Usage: npx omega firestore:get users/abc123
    */
   async get(admin, args, argv) {
     const docPath = args[1];
 
     if (!docPath) {
-      this.logError('Missing document path. Usage: npx bm firestore:get <path>');
+      this.logError('Missing document path. Usage: npx omega firestore:get <path>');
       return;
     }
 
@@ -83,14 +83,14 @@ class FirestoreCommand extends BaseCommand {
 
   /**
    * Write/merge to a document. Emulator unless --production.
-   * Usage: npx bm firestore:set users/abc123 '{"field": "value"}' [--production]
+   * Usage: npx omega firestore:set users/abc123 '{"field": "value"}' [--production]
    */
   async set(admin, args, argv, target) {
     const docPath = args[1];
     const jsonString = args[2];
 
     if (!docPath || !jsonString) {
-      this.logError('Usage: npx bm firestore:set <path> \'<json>\' [--production]');
+      this.logError('Usage: npx omega firestore:set <path> \'<json>\' [--production]');
       return;
     }
 
@@ -115,13 +115,13 @@ class FirestoreCommand extends BaseCommand {
 
   /**
    * Query a collection.
-   * Usage: npx bm firestore:query users --where "plan==premium" --limit 10
+   * Usage: npx omega firestore:query users --where "plan==premium" --limit 10
    */
   async query(admin, args, argv) {
     const collectionPath = args[1];
 
     if (!collectionPath) {
-      this.logError('Usage: npx bm firestore:query <collection> [--where "field==value"] [--limit N]');
+      this.logError('Usage: npx omega firestore:query <collection> [--where "field==value"] [--limit N]');
       return;
     }
 
@@ -166,21 +166,22 @@ class FirestoreCommand extends BaseCommand {
 
   /**
    * Delete a document. Emulator unless --production.
-   * Usage: npx bm firestore:delete users/abc123 [--production] [--force]
+   * Usage: npx omega firestore:delete users/abc123 [--production] [--yes]
    */
-  async del(admin, args, argv, isEmulator, target) {
+  async del(admin, args, isEmulator, target) {
     const docPath = args[1];
 
     if (!docPath) {
-      this.logError('Usage: npx bm firestore:delete <path> [--production] [--force]');
+      this.logError('Usage: npx omega firestore:delete <path> [--production] [--yes]');
       return;
     }
 
-    // Require confirmation for production (skip for emulator or --force)
-    if (!isEmulator && !argv.force) {
+    if (!isEmulator) {
       const confirmed = await confirm({
         message: `Delete document "${docPath}" from PRODUCTION?`,
         default: false,
+        required: true,
+        env: this.env,
       });
 
       if (!confirmed) {

@@ -10,10 +10,10 @@ const chalk = require('chalk').default;
 const { reconcileAssets } = require('../lib/reconcile.js');
 
 module.exports = async function writeReconcile(context) {
-  const { brandRoot, outDir, options } = context;
+  const { brandRoot, companyRoot, outDir, options } = context;
   const dryRun = options?.dryRun || false;
 
-  const { removed } = reconcileAssets({ brandRoot, outDir, dryRun, env: options?.env });
+  const { removed } = reconcileAssets({ brandRoot, companyRoot, outDir, dryRun, env: options?.env });
 
   if (removed.length === 0) {
     console.log(`      ${chalk.green('✓')} No leftovers ${chalk.dim('(.omega/assets/ matches the brand\'s sources)')}`);

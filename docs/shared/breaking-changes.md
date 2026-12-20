@@ -17,6 +17,62 @@ gap tables, not this file. Converter TOOLING is
 input, not its implementation. The legacy repos stay read-only reference
 (AGENTS.md HARD RULE 1): nothing here asks you to change them.
 
+## 2026-12-19: a brand's own Apple signing files win over its company's ([#1406](https://github.com/omegajs-dev/omega/issues/1406))
+
+- Each signing file is the brand's own under `.omega/certificates/apple/`, else its company's; the company's came first before. Nothing checks that a certificate and a key belong together, so a brand holding one half of a pair does not sign.
+- The certificates walk reads only the API key file `APPLE_API_KEY_ID` names, where it took the first `AuthKey_*.p8` of any name.
+- By hand, in a brand of a company that still holds old files under `.omega/certificates/apple/`: it now signs with them. Delete each one that should come from the company.
+
+## 2026-12-19: a company can share a website theme and a default logo ([#1436](https://github.com/omegajs-dev/omega/issues/1436))
+
+- A brand with no `assets/logo/brandmark.svg` of its own now ships its company's in every web, desktop and extension build, where the framework default or no image shipped. A `themes/<id>` folder at the brand root or in the company tree now stands in for the packaged theme of that id.
+- By hand, for a brand that should keep its own mark: add its `assets/logo/brandmark.svg`.
+- A brand with a `brand.font` and no `wordmark.svg` or `combomark.svg` of its own now takes its company's file of that name, where `omega manage` made one from the brand's own name.
+- By hand, for a brand that should carry its own name: add its `assets/logo/wordmark.svg` and `assets/logo/combomark.svg`. Or delete the company's two, and the next manage run makes each brand its own.
+
+## 2026-12-19: `--yes` approves a production delete, `--force` does not ([#1417](https://github.com/omegajs-dev/omega/issues/1417))
+
+- `npx omega firestore:delete` and `npx omega auth:delete` under `--production` ask before they delete. `--force` no longer answers: with no terminal the run is refused naming `--yes`, and nothing is deleted.
+- By hand: in each script that passes `--force` to either one, pass `--yes`.
+- A flag that takes no value now refuses any but `=true`, such as `--dry-run=false` or `--extended=1`. By hand: type the flag alone, or `--no-<flag>` to turn it off.
+
+## 2026-12-19: the image and video tags take `max_width` only ([#1424](https://github.com/omegajs-dev/omega/issues/1424))
+
+- `{% omega_image %}` and `{% omega_video %}` read their width limit as `max_width`. A tag still saying `max-width=` renders with no limit, so a wide screen loads the larger file, and nothing says so.
+- `npx omega migrate` renames an old `uj_image` or `uj_video` tag and leaves its options as written.
+- By hand: rename `max-width=` to `max_width=` in every `omega_image` and `omega_video` tag. Find them with `grep -rnE "max-width *=" src/`.
+
+## 2026-12-19: a brand's route tool takes its inputs from its route's schema ([#1419](https://github.com/omegajs-dev/omega/issues/1419))
+
+- A tool in the backend's `src/mcp.js` that has a `path` and types `inputSchema` stops the whole assistant endpoint: HTTP answers a 500 and `npx omega mcp` exits, each naming the tool. So does a tool with both a `path` and a `handler`, and one whose route has no schema file.
+- By hand, in `src/mcp.js`: delete `inputSchema` from each tool with a `path`. A tool with only a `handler` keeps its own.
+- By hand, in `src/schemas/<route>/<method>.js`: give each field its `description`, which the tool now offers. Write the file where the route has none, such as one that runs with `{ validate: false }`.
+- By hand: give a tool with both a `path` and a `handler` one of them.
+- By hand: a tool whose route is served at another address than its schema's name says `schema: '<name>'`.
+
+## 2026-12-19: a list laid over a list replaces it on the backend ([#1411](https://github.com/omegajs-dev/omega/issues/1411))
+
+- Where the backend lays one object over another, the stronger list wins whole; the two were joined by position, so a shorter list kept the tail of the longer one. This covers a request's query over its body, `POST /user/settings/validate`'s new settings over the stored ones, the validated input of a route with `includeUnknown`, and an email's `data` over omega's defaults.
+- An email whose `data.email.categories` named fewer entries than omega's own kept omega's last ones in the template's data. The categories SendGrid records are the send's own `categories` and did not change.
+- An email's `data.brand` still fills the template's text, logo and links, but no longer changes the email's colors (`data.brand.theme`) or its link tagging (`data.brand.url`, `data.brand.id`): omega's email theme and the configured brand decide both.
+- A request whose whole body is a list or plain text puts none of it in `data`, which holds the query alone; its entries were keyed by position.
+- By hand: where a route or an email sent only the entries to change, send the whole list. A route that takes a list as its whole body reads `ctx.req.body`.
+
+## 2026-12-19: an admin email copies the brand unless it says no ([#1415](https://github.com/omegajs-dev/omega/issues/1415))
+
+- `POST /admin/email`, and the `send_email` assistant tool, with no `copy` now CC `brand.contact.email` and BCC `brand.contact.carbonCopy`, where they copied nobody.
+- By hand: send `copy: false` where no copy is wanted.
+
+## 2026-12-19: `POST /general/uuid` takes its text as `name` only ([#1422](https://github.com/omegajs-dev/omega/issues/1422))
+
+- A version 5 request that sends only `input` is refused with the 400 `You must provide a name to hash for UUID v5.`
+- By hand: rename `input` to `name` in the caller.
+
+## 2026-12-19: a push notification's link is `clickAction` only ([#1423](https://github.com/omegajs-dev/omega/issues/1423))
+
+- A caller of `POST /admin/notification` that sends `notification.click_action` now opens the brand's own address, and nothing says so. By hand: rename it to `clickAction`.
+- `POST /handler/post` now really pushes to every subscriber, where its push was refused every time. By hand: send `sendNotification: false` where no push is wanted.
+
 ## 2026-12-19: `GET /admin/stats` takes `update` as true or false only ([#1389](https://github.com/omegajs-dev/omega/issues/1389))
 
 - The per-stat form (`update[users]=true`, or an object) is refused with a 400 naming `update`.
@@ -48,7 +104,8 @@ input, not its implementation. The legacy repos stay read-only reference
   - By hand: `npx omega manage` registers today's URL with `OMEGA_WEBHOOK_KEY` for Stripe, PayPal and Chargebee and deletes the old one at the same host; re-register any other provider's URL (Chargeblast, Coinbase) with `key=<OMEGA_WEBHOOK_KEY>` in its dashboard.
 - **`config/link-exceptions.json`**: it is no longer named; the link check and the audit checks read no exceptions, so each finding the file excused fails `omega test`. By hand: rename it `config/link-exceptions.json5`.
 - **`page.resolved.<key>` in a frontmatter value**: it renders empty, and nothing says so. By hand: write `resolved.<key>`; find them with `grep -rn "page.resolved" src/`.
-- **`client.sentry` in config**: it no longer switches reporting, so a brand with no DSN at `monitoring.providers.sentry` reports nothing, silently. By hand: move the DSN to `monitoring.providers.sentry.dsn` and delete `client.sentry`.
+- **`client.sentry` in config**: nothing reads any key of it, so a brand with no DSN at `monitoring.providers.sentry` reports nothing, and a rate or switch left there does nothing, both silently.
+  - By hand: move the DSN and each setting of `client.sentry.config` to `monitoring.providers.sentry`, then delete `client.sentry`.
 - **`client.firebase.app.config`**: the client finds no Firebase config, so sign-in does not start and the API address cannot derive from the project id. By hand: move it to `cloud.config`.
 - **`client.firebase.messaging.config.vapidKey`**: the client asks for push tokens with no VAPID key of yours, and nothing says so. By hand: move it to `cloud.messaging.vapidKey`.
 - **`startup.openAtLogin: true` or `false`**, or `omega.startup.setOpenAtLogin(true)`: the app throws at startup, or at the call, naming the object form. By hand: `startup: { openAtLogin: { enabled: true } }` and `setOpenAtLogin({ enabled: true })`.
@@ -70,14 +127,15 @@ input, not its implementation. The legacy repos stay read-only reference
 
 - Every backend route judges a sent field by its schema's declared type before the route runs: a value of another type is answered `400 Invalid settings {<field>}: must be a <type>`, where it was coerced or dropped and answered 200.
 - The legal string forms a query string or a form carries still resolve (`'42'` on a number, `'true'` or `'1'` on a boolean, `'a,b'` on a list); the table is in [schemas.md](../backend/schemas.md#how-a-value-resolves).
+  - A number takes plain decimal text only (`'42'`, `'-1'`, `'2.5'`, `'.5'`): `'1e3'`, `'+5'`, `'5.'` and `'0x10'` are refused ([#1429](https://github.com/omegajs-dev/omega/issues/1429)). By hand: send the digits, or a JSON number.
 - It hits an API caller, a brand page or a brand script that sends, say, `null` to a text field, `'yes'` to a boolean or `''` to a number, to a framework route or to a brand route with a schema.
 - By hand: read the field the 400 names and send that field's declared type, or leave the field out to take its default. Defaults are untouched: a schema's own `default` still coerces and is never judged.
 
 ## 2026-12-19: `@omega.js/backend/lib/email-constants` exports no `errorWithCode` ([#1392](https://github.com/omegajs-dev/omega/issues/1392))
 
-- `errorWithCode(message, code)` has one home inside the backend, `src/omega/helpers/error-with-code.js`, and the public `./lib/email-constants` door no longer carries it.
+- `errorWithCode(message, code)` has one home, `@omega.js/client/modules/error-with-code.js` ([#1420](https://github.com/omegajs-dev/omega/issues/1420)), and the public `./lib/email-constants` door no longer carries it.
 - It hits a brand file that imports `errorWithCode` from `@omega.js/backend/lib/email-constants`: the import answers `undefined`.
-- By hand: build the coded error in the brand's own code (`Object.assign(new Error(message), { code })`).
+- By hand: import it from the client instead, `import { errorWithCode } from '@omega.js/client/modules/error-with-code.js'`.
 
 ## 2026-12-19: `buildSite` takes no `siteAssetsDir` ([#1404](https://github.com/omegajs-dev/omega/issues/1404))
 
@@ -935,11 +993,11 @@ with one loud line. Full contract: [../manager/company.md](../manager/company.md
 | The parent's wordmark in email | `brand.images.companyWordmark` | `company.images.wordmark`, resolved from the parent's own `brand.images.wordmark` | Delete the key; set the wordmark once, in the COMPANY brand's own config |
 | The webhook topology | `parent: 'self'` / `parent: 'https://parent.example.com'` | `company: { id: 'self' }` / `company: { id: '<parent brand.id>' }` | Delete `parent` and name the company. The key itself is a retired-key error now, whatever its value |
 | The webhook OPT-OUT | `parent: false` | `company: { webhooks: false }` ([#677](https://github.com/omegajs-dev/omega/issues/677)) | Move it into the company block. Typed boolean, default `true`, and the only thing it says is "the provider ACCOUNT is shared and its one account-level webhook is owned elsewhere". The campaigns and newsletter services are its only readers, and the resolved `company` section carries it so neither needs a fallback |
-| Signing material in a target | The manager's disperse `certs` operation and every desktop verb COPIED the tree into `targets/<name>/config/certs/`, and `CSC_LINK`/`APPLE_API_KEY` were derived from those copies | The tree is READ IN PLACE, company tier first, and both paths derive ONCE at the desktop env load as ABSOLUTE paths into it ([#891](https://github.com/omegajs-dev/omega/issues/891)) | Delete the copies under `targets/<name>/config/certs/` (a build never reads them again). Nothing else: the derivation finds the tree. On a RUNNER that directory is still the decode target for the pushed secrets |
+| Signing material in a target | The manager's disperse `certs` operation and every desktop verb COPIED the tree into `targets/<name>/config/certs/`, and `CSC_LINK`/`APPLE_API_KEY` were derived from those copies | Each file is READ IN PLACE, the brand's own over its company's, and both paths derive ONCE at the desktop env load as ABSOLUTE paths into it ([#891](https://github.com/omegajs-dev/omega/issues/891)) | Delete the copies under `targets/<name>/config/certs/` (a build never reads them again). Nothing else: the derivation finds the tree. On a RUNNER that directory is still the decode target for the pushed secrets |
 | The company folder | A separate company workspace repo, joined by `omega company adopt` writing `.omega/company.json` | `company/` inside the parent brand's repo, joined by `company: { id }` | Move the workspace's `config/omega.json5`, `.env` and `.omega/certificates/` into `<parent brand>/company/`, then `rm .omega/company.json` in every brand. The stamp is read by nothing (a run that finds one says so once) |
 | Where a brand is, on this machine | The stamp's absolute path | `~/.omega/brands.json`, written by every run | Nothing: run any omega verb inside the parent once and the line appears |
 | The directory push's relationship | `parent` names it | `company: { id }` names it | Delete `parent`; a brand with no company skips the push, exactly as no parent did |
-| Off-laptop | The runner had no company at all | The dispatching machine resolves and writes `config/company-resolved.json5` beside the brand config; the deploy snapshot carries it | Nothing: it is generated per deploy and removed right after the push. No runner ever reads `company/` |
+| Off-laptop | The runner had no company at all | The dispatching machine resolves and writes `config/company-resolved.json5` beside the brand config, and the company's `themes/` and `assets/logo/brandmark.svg` into `config/company-resolved/`; the deploy snapshot carries both | Nothing: both are generated per deploy and removed right after the push. No runner ever reads `company/` |
 
 ## 2026-09-11: targets keyed by name ([#886](https://github.com/omegajs-dev/omega/issues/886))
 
@@ -1067,7 +1125,7 @@ Full contract: [config.md](config.md#the-repo-block-and-the-repos-it-derives-883
 | Package + entries | `require('electron-manager/main' \| '/preload' \| '/renderer' \| '/gulp')` (the scaffold README named a `/test/assert` entry the package never exported) | `require('@omega.js/desktop/main' \| '/preload' \| '/renderer' \| '/gulp')`; no assert entry: a suite checks with Node's own `node:assert/strict` | Swap the dependency and every require path in `src/main.js`, `src/preload.js`, the renderer components, and `gulpfile.js`; in the test files, require `node:assert/strict` in place of the assert entry, and take `describe` and `test` from `@omega.js/desktop/test` ([the 2026-12-11 shape](#2026-12-11-every-suite-takes-describe-and-test-definecases-and-expect-are-gone-1159)) |
 | CLI | `em` / `electron-manager` / `mgr` bins | `omega` / `omg` / `mgr` | Replace the bin name in npm scripts and workflows |
 | Config | `config/electron-manager.json` | `config/omega.json5` | Key-by-key table in [config.md](config.md#electron-manager-configelectron-managerjson--configomegajson5--done-checkpoint-18) — note the per-OS move: `targets.mac` / `.win` / `.linux` → `targets.desktop.platforms.mac` / `.win` / `.linux` |
-| Apple signing material | The legacy company store, `omega-manager/.output/_shared/certificates/apple/` (one set for every brand, on one machine) | The TWO-tier signing tree ([#892](https://github.com/omegajs-dev/omega/issues/892)): `<company brand>/company/.omega/certificates/apple/` read FIRST, the brand's own `.omega/certificates/apple/` second, and every WRITE into the company tree when the brand names a company. The layout is byte-for-byte the legacy one | **By hand, once**: copy `AuthKey_*.p8`, `certificates/*.cer` and `csr/*/{private.key,request.csr}` from the legacy store into the company tree, skipping `_backups` and the legacy `.p12` files (the walk re-exports those with the password it mints). The `csr/*/private.key` half is the load-bearing one: without it the walk ERRORS per type instead of minting a second certificate over a valid one. Step 5 of the [migration playbook](../manager/migration.md) |
+| Apple signing material | The legacy company store, `omega-manager/.output/_shared/certificates/apple/` (one set for every brand, on one machine) | The signing tree ([#892](https://github.com/omegajs-dev/omega/issues/892)): each file is the brand's own under `.omega/certificates/apple/`, else its company's under `<company brand>/company/.omega/certificates/apple/`, and a new file goes to the company tree when the brand names a company. The layout is byte-for-byte the legacy one | **By hand, once**: copy `AuthKey_*.p8`, `certificates/*.cer` and `csr/*/{private.key,request.csr}` from the legacy store into the company tree, skipping `_backups` and the legacy `.p12` files (the walk re-exports those with the password it mints). The `csr/*/private.key` half is the load-bearing one: without it the walk ERRORS per type instead of minting a second certificate over a valid one. Step 5 of the [migration playbook](../manager/migration.md) |
 | Unsigned mac builds | Every rung warned and carried on, so a mac release could publish unsigned and unnotarized on a green run | Each rung is an ERROR that stops the run ([#891](https://github.com/omegajs-dev/omega/issues/891)): the certificates walk, `validate-certs` (strict in the deploy precheck and in `publish`), the precheck's secrets push (`fatal` on all four frameworks), the workflow's mac steps (`exit 1`), and the notarize hooks (which now staple and PROVE with `stapler validate` + `spctl --assess`). There is no per-brand "unsigned mac" switch | Set `CSC_KEY_PASSWORD` and the `APPLE_*` three in the brand or company `.env` and run `omega manage --service certificates`; `CSC_LINK` and `APPLE_API_KEY` are DERIVED from the signing tree, never typed. The env schema marks the set required once `certificates.providers.apple` is declared, and the deploy precheck refuses to publish a half set |
 | Windows signing strategy | `config/electron-manager.json` → `signing.windows.strategy` | `config/omega.json5` → `targets.desktop.platforms.win.signing.strategy` | Move the key; the `.env` credential slots (`CSC_LINK`, signtool path, cloud-provider creds) keep their names |
 | Windows runner logon account | `WIN_RUNNER_LOGON_ACCOUNT` + `WIN_RUNNER_LOGON_PASSWORD`, plus a DPAPI-encrypted `runner-logon.json` and an `omega runner set-credentials` subcommand, named the account the runner's Windows service ran as | GONE ([#337](https://github.com/omegajs-dev/omega/issues/337)). The signing runner is a Startup-folder `.cmd` in the logged-in user's own session: there is no service and no scheduled task, so there is no second account to name. Nothing read either key | `npx omega migrate` names both lines for deletion in every `.env` layer a brand owns. **On the signing box, by hand**: delete `WIN_RUNNER_LOGON_ACCOUNT` and `WIN_RUNNER_LOGON_PASSWORD` from its `.env` (and from GitHub Actions secrets if they were ever pushed), and delete `%APPDATA%\@omega.js/desktop\runner-logon.json`. Nothing replaces them |
@@ -1176,7 +1234,7 @@ replacement, so nothing is silently lost. There is no dual-read.
 | Contract | Old form | New form | Manual migration step |
 |---|---|---|---|
 | Payment providers | `payment.processors.{stripe,paypal,chargebee,coinbase}` | `payment.providers.{stripe,paypal,chargebee,coinbase}` — contents identical | `npx omega migrate --execute` moves the block as it is. The singular `processor` followed one issue later — the whole word is `provider` now, stored data included ([#428](#one-word--provider-everywhere-428) below) |
-| Apple signing | `certificates.apple.{bundleIdPrefix,capabilities,profiles,certificates}` | `certificates.providers.apple.{…}` — contents identical | Nest the `apple` block one level under `providers`. Windows signing will sit beside it rather than adding a second bare vendor key. Nothing on disk moves: the signing tree stays `{companyRoot\|\|brandRoot}/.omega/certificates/apple/` |
+| Apple signing | `certificates.apple.{bundleIdPrefix,capabilities,profiles,certificates}` | `certificates.providers.apple.{…}` — contents identical | Nest the `apple` block one level under `providers`. Windows signing will sit beside it rather than adding a second bare vendor key. Nothing on disk moves: the signing tree stays `.omega/certificates/apple/` |
 | Domain registrar | `domain.provider: 'namecheap' \| 'squarespace' \| null` | `domain.providers.<registrar>` — e.g. `providers: { namecheap: {} }` | Replace the string with a keyed entry. **No entry = none chosen** and the domain service skips, exactly what `null` meant |
 | Mailbox provider | `domain.email.provider: 'cloudflare' \| 'squarespace' \| 'privateemail' \| null` | `domain.email.providers.<provider>` | Same edit one level down. `domain.email.forwarding` stays role-level — it is provider-agnostic |
 | Translation engine | `translation.provider: 'claude' \| 'chatgpt'` | `translation.providers.<name>` — `{ claude: {} }` or `{ chatgpt: {} }` | Replace the string with a keyed entry. An absent block still means `claude` (the no-API-key default), so a brand that never set `provider` needs no edit. `translation.model` stays role-level — it overrides whichever engine is chosen |

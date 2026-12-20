@@ -1,5 +1,5 @@
-import powertools from 'node-powertools';
 import { REMINDER_DELAYS, COLLECTION, STATUS } from '@omega.js/client/modules/abandoned-cart.js';
+import { stamp } from '@omega.js/client/modules/stamp.js';
 import account from '../../../helpers/account.js';
 import products from '../../../libraries/payment/products.js';
 
@@ -50,7 +50,7 @@ export default async ({ ctx, omega, context }) => {
 
       if (dueAfterActivity > nowUNIX) {
         ctx.log(`Cart for uid=${uid} had checkout activity ${nowUNIX - lastActivityAt}s ago, deferring reminder #${reminderIndex + 1} to ${dueAfterActivity}`);
-        await deferTo(ref, dueAfterActivity, nowUNIX);
+        await deferTo(ref, dueAfterActivity);
         skipped++;
         continue;
       }
@@ -60,7 +60,7 @@ export default async ({ ctx, omega, context }) => {
 
       if (!userSnap.exists) {
         ctx.log(`User ${uid} not found, marking cart completed`);
-        await closeCart(ref, STATUS.COMPLETED, nowUNIX);
+        await closeCart(ref, STATUS.COMPLETED);
         skipped++;
         continue;
       }
@@ -70,7 +70,7 @@ export default async ({ ctx, omega, context }) => {
       // Belt-and-suspenders: skip if user already has active paid subscription
       if (new User(userDoc).active) {
         ctx.log(`User ${uid} now has active subscription, marking cart completed`);
-        await closeCart(ref, STATUS.COMPLETED, nowUNIX);
+        await closeCart(ref, STATUS.COMPLETED);
         skipped++;
         continue;
       }
@@ -87,7 +87,7 @@ export default async ({ ctx, omega, context }) => {
         }
 
         ctx.error(e.message);
-        await closeCart(ref, STATUS.COMPLETED, nowUNIX);
+        await closeCart(ref, STATUS.COMPLETED);
         skipped++;
         continue;
       }
@@ -104,25 +104,20 @@ export default async ({ ctx, omega, context }) => {
 
       // The last reminder leaves the cart exhausted, a status no browser write restarts
       if (nextIndex >= REMINDER_DELAYS.length) {
-        await closeCart(ref, STATUS.EXHAUSTED, nowUNIX);
+        await closeCart(ref, STATUS.EXHAUSTED);
         ctx.log(`Last reminder due for uid=${uid}, cart marked exhausted`);
         exhausted++;
       } else {
-        const now = powertools.timestamp(new Date(), { output: 'string' });
-        const updatedNowUNIX = powertools.timestamp(now, { output: 'unix' });
+        const updated = stamp();
+        const nextReminderAt = updated.timestampUNIX + REMINDER_DELAYS[nextIndex];
 
         await ref.set({
           reminderIndex: nextIndex,
-          nextReminderAt: updatedNowUNIX + REMINDER_DELAYS[nextIndex],
-          metadata: {
-            updated: {
-              timestamp: now,
-              timestampUNIX: updatedNowUNIX,
-            },
-          },
+          nextReminderAt: nextReminderAt,
+          metadata: { updated },
         }, { merge: true });
 
-        ctx.log(`Advanced uid=${uid} to reminder index ${nextIndex}, next at ${updatedNowUNIX + REMINDER_DELAYS[nextIndex]}`);
+        ctx.log(`Advanced uid=${uid} to reminder index ${nextIndex}, next at ${nextReminderAt}`);
       }
 
       // Send reminder email
@@ -170,36 +165,21 @@ export default async ({ ctx, omega, context }) => {
  *
  * @param {object} ref - The cart's document ref
  * @param {number} nextReminderAt - The second the reminder becomes due again
- * @param {number} nowUNIX - The second this run took its snapshot
  */
-async function deferTo(ref, nextReminderAt, nowUNIX) {
-  const now = powertools.timestamp(new Date(), { output: 'string' });
-
+async function deferTo(ref, nextReminderAt) {
   await ref.set({
     nextReminderAt: nextReminderAt,
-    metadata: {
-      updated: {
-        timestamp: now,
-        timestampUNIX: nowUNIX,
-      },
-    },
+    metadata: { updated: stamp() },
   }, { merge: true });
 }
 
 /**
  * Close a cart's reminders at `status`: COMPLETED or EXHAUSTED (@omega.js/client/modules/abandoned-cart.js)
  */
-async function closeCart(ref, status, nowUNIX) {
-  const now = powertools.timestamp(new Date(), { output: 'string' });
-
+async function closeCart(ref, status) {
   await ref.set({
     status: status,
-    metadata: {
-      updated: {
-        timestamp: now,
-        timestampUNIX: nowUNIX,
-      },
-    },
+    metadata: { updated: stamp() },
   }, { merge: true });
 }
 

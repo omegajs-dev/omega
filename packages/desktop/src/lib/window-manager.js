@@ -8,7 +8,8 @@
 const path = require('path');
 const LoggerLite = require('./logger-lite.js');
 const externalLinks = require('./_external-links.js');
-const { TITLE_BAR_MODES, titleBarArg } = require('./_title-bar.js');
+const { mergeValue } = require('@omega.js/config/merge');
+const { TITLE_BAR_MODES, titleBarArg, windowsOverlay } = require('./_title-bar.js');
 
 const logger = new LoggerLite('window-manager');
 
@@ -99,7 +100,7 @@ const windowManager = {
       ? { width: 1024, height: 720, view: 'main', hideOnClose: true }
       : { width: 800,  height: 600, view: name,   hideOnClose: false };
     const jsonConfig = omega.config.windows?.[name] || {};
-    const config = { ...defaults, ...jsonConfig, ...overrides };
+    const config = mergeValue(mergeValue(defaults, jsonConfig), overrides);
 
     logger.log(`createNamed: building "${name}" (show=${config.show !== false}, hideOnClose=${config.hideOnClose})`);
 
@@ -151,11 +152,7 @@ const windowManager = {
         }
       } else if (isWin) {
         titleBarOpts.titleBarStyle    = 'hidden';
-        titleBarOpts.titleBarOverlay  = config.titleBarOverlay || {
-          color:        config.backgroundColor || '#ffffff',
-          symbolColor:  '#000000',
-          height:       36,
-        };
+        titleBarOpts.titleBarOverlay  = windowsOverlay(config);
       }
       // Linux → native frame, no override.
     }

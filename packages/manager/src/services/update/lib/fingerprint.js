@@ -2,9 +2,9 @@
  * Update fingerprints: the two input sets that decide whether a target still needs
  * its build, each hashed to one string from stat walks alone.
  *
- * - `files`: the target's own tree, less what a build writes, plus the
- *   merge-chain files ABOVE it: a brand-config edit that left a target
- *   "converged" would serve stale output silently.
+ * - `files`: the target's own tree, less what a build writes, plus what it reads
+ *   off the levels ABOVE it (config, .env, themes, the brandmark): an edit there
+ *   that left a target "converged" would serve stale output silently.
  * - `frameworks`: every declared `@omega.js/*` dependency's version, plus a sweep
  *   of its build output for a LOCAL LINK, whose version stands still.
  */
@@ -98,15 +98,15 @@ function frameworkFingerprint(targetPath) {
  * path-keyed, so the digest survives a brand directory move; an absent file
  * hashes as absent, so growing a .env later dirties it like an edit.
  * @param {string} targetPath - The target root.
- * @param {Array<{ label: string, file: string }>} [chainFiles] - Merge-chain
- *   files outside the target tree that its build reads (brand/company config
- *   and .env).
+ * @param {Array<{ label: string, file: string }>} [chainFiles] - What the build reads
+ *   off the levels above the target tree; a `file` that is a folder is swept whole.
  * @returns {{ files: string, frameworks: string }}
  */
 function fingerprintTarget(targetPath, chainFiles = []) {
   const chain = chainFiles.map(({ label, file }) => {
     const stat = fs.statSync(file, { throwIfNoEntry: false });
-    return stat ? `${label}:${stat.size}:${stat.mtimeMs}` : `${label}:absent`;
+    if (!stat) return `${label}:absent`;
+    return stat.isDirectory() ? `${label}:${sweep(file)}` : `${label}:${stat.size}:${stat.mtimeMs}`;
   });
 
   const files = createHash('sha1')

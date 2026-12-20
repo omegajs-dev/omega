@@ -27,11 +27,11 @@ import {
   unconfirmedSendError,
   sendPushCampaign,
 } from '../helpers/marketing-campaigns.js';
-import { stamp } from '../../../libraries/stamp.js';
+import { stamp } from '@omega.js/client/modules/stamp.js';
 
 export default async ({ ctx, omega }) => {
   const admin = omega.firebase.admin;
-  const now = Math.round(Date.now() / 1000);
+  const now = stamp().timestampUNIX;
   const collection = admin.firestore().collection('marketing-campaigns');
 
   // --- Ensure the recurring campaigns: create the missing, put enforced fields back ---
@@ -320,9 +320,11 @@ function claimCampaign(admin, ref, now) {
  * throws before anything is sent, leaving the campaign to the stale-lease reclaim.
  */
 async function markSendStarted(ref) {
+  const started = stamp();
+
   await ref.set({
-    sendStartedAt: Math.round(Date.now() / 1000),
-    metadata: { updated: stamp() },
+    sendStartedAt: started.timestampUNIX,
+    metadata: { updated: started },
   }, { merge: true });
 }
 
@@ -389,7 +391,7 @@ async function reclaimCampaign(admin, doc, ctx, now) {
 
 /**
  * A coded 400 is the framework's config-fault convention (errorWithCode(..., 400)
- * from helpers/error-with-code.js, and the AI library's invalid-request rejects).
+ * from @omega.js/client, and the AI library's invalid-request rejects).
  * It marks a permanent fault: nothing heals it but a human editing the config or
  * the prompt.
  *

@@ -48,7 +48,7 @@ Two consumption paths (plan §4 A0):
 | `omega_translation_url` | inline | `site.translation` {default, languages, exclude} |
 | `omega_logo` | inline | `options.logos.dir`; per-instance SVG id prefixing (url()/href/xlink:href refs rewritten) |
 | `omega_image` | inline | pure HTML builder (picture + webp sources + lazy placeholders; `max_width`, `webp=false`, external `<img>`) |
-| `omega_video` | inline | pure HTML builder (flag attrs, mime map, lazy sources) |
+| `omega_video` | inline | pure HTML builder (flag attrs, mime map, lazy sources; `max_width`) |
 | `omega_member` | inline | `options.getCollection('team')` — docs `{ id, url, data }` |
 | `omega_post` | inline | `options.getCollection/getCollectionNames` — id / substring / custom `post.id` matching across collections |
 
