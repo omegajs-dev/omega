@@ -12,12 +12,9 @@ const { applyDefaults } = require('@omega.js/devkit/defaults-engine');
 const { renderTokens } = require('@omega.js/devkit/tokens');
 const { scaffoldAgentsMd } = require('@omega.js/devkit/agents-md');
 const { composeTargetWorkflows, renderStandaloneWorkflow } = require('@omega.js/devkit/ci-workflows');
-const { composeTargetEnv, resolveSeedMode } = require('@omega.js/config');
+const { composeTargetEnv, nodeVersions, resolveSeedMode } = require('@omega.js/config');
 const { renderSecretsBlock } = require('@omega.js/config/env-delivery');
 const { PATHS } = require('./paths.js');
-
-// The Node major scaffolded into .nvmrc and the CI workflow (monorepo standard).
-const NODE_VERSION = '24';
 
 // Last-match-wins, matched on the RAW scaffold-tree path (`_.gitignore`, before
 // the `_.` strip). No target .env is scaffolded: the brand root's is the one
@@ -32,8 +29,7 @@ const FILE_MAP = {
   // section from this source on every verb, the project's notes live under Custom.
   'test/README.md': { mergeLines: true },
   // Ruby-free CI: regenerated every setup so workflow fixes roll out
-  '.github/workflows/build.yml': { overwrite: true, template: { versions: { node: NODE_VERSION } } },
-  '.nvmrc': { overwrite: true, template: { versions: { node: NODE_VERSION } } },
+  '.github/workflows/build.yml': { overwrite: true },
   // The walkthrough page is the framework's: a page starts as a copy, `<name>.md`
   'src/pages/example.md.txt': { overwrite: true },
 };
@@ -44,7 +40,7 @@ const FILE_MAP = {
  * @param {string} options.outputDir - consumer project root
  * @param {string} [options.defaultsDir] - override the scaffold tree root (tests)
  * @param {object} [options.logger] - `{ log, warn, error }` passed to the engine
- * @param {object} [options.env] - the environment the workflow's key list is composed in (default: process.env)
+ * @param {object} [options.env] - the environment the workflow's key list and Node version resolve in (default: process.env)
  * @returns {{ written: string[], merged: string[], skipped: string[] }}
  */
 function scaffoldDefaults(options) {
@@ -62,12 +58,11 @@ function scaffoldDefaults(options) {
   // consumer's own production `.env` keys. NAMES only ever reach the workflow
   // file; no value is rendered anywhere.
   const { values: composed } = composeTargetEnv({ targetDir: options.outputDir, target: 'web', environment: 'production', env: options.env });
-  const workflow = FILE_MAP['.github/workflows/build.yml'];
   const workflowTokens = {
-    ...workflow.template,
+    versions: { node: nodeVersions(options.outputDir, 'web', { env: options.env }).toolchain },
     githubSecrets: renderSecretsBlock('web', { indent: '  ', values: composed }),
   };
-  fileMap['.github/workflows/build.yml'] = { ...workflow, template: workflowTokens };
+  fileMap['.github/workflows/build.yml'] = { ...FILE_MAP['.github/workflows/build.yml'], template: workflowTokens };
 
   const seed = resolveSeedMode(options.outputDir);
   const defaultsDir = options.defaultsDir || PATHS.scaffold;
@@ -111,4 +106,4 @@ function scaffoldDefaults(options) {
   return result;
 }
 
-module.exports = { scaffoldDefaults, FILE_MAP, NODE_VERSION };
+module.exports = { scaffoldDefaults, FILE_MAP };

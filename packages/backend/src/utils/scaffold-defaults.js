@@ -10,10 +10,6 @@ const { renderTokens } = require('@omega.js/devkit/tokens');
 const { scaffoldAgentsMd } = require('@omega.js/devkit/agents-md');
 const { composeTargetWorkflows, renderStandaloneWorkflow } = require('@omega.js/devkit/ci-workflows');
 const { renderSecretsBlock, renderEnvFileKeys } = require('@omega.js/config/env-delivery');
-// The framework's own manifest: its pinned Cloud Functions runtime is the Node
-// the deploy workflow runs on, the same one `engines.node` carries into the
-// staged manifest, so the runner can never deploy from a different major.
-const { PACKAGE_JSON } = require('./package-root.js');
 
 const WORKFLOW = '.github/workflows/deploy.yml';
 
@@ -28,8 +24,8 @@ const FILE_MAP = {
   // section from this source on every verb, the project's notes live under Custom.
   'test/README.md': { mergeLines: true },
   // The deploy workflow is FRAMEWORK-owned: re-rendered on every verb so the
-  // generated env block tracks the schema and the pinned node tracks the
-  // framework.
+  // generated env block tracks the schema and its Node tracks the config's
+  // `node.toolchain`.
   [WORKFLOW]: { overwrite: true },
   // The socket-free suite is FRAMEWORK-owned: re-copied on every verb so a
   // brand always runs the shipped check of the connect trap.
@@ -53,7 +49,7 @@ function scaffoldDefaults(options) {
   // docs/ never scaffold, and framework-owned copies are swept (consumer
   // content is kept). Standalone projects keep them.
   const fileMap = { ...FILE_MAP };
-  const { composeTargetEnv, resolveSeedMode } = require('@omega.js/config');
+  const { composeTargetEnv, resolveSeedMode, nodeVersions } = require('@omega.js/config');
   const seed = resolveSeedMode(options.outputDir);
   const defaultsDir = options.defaultsDir || path.resolve(__dirname, '../defaults');
 
@@ -66,7 +62,7 @@ function scaffoldDefaults(options) {
   fileMap[WORKFLOW] = {
     ...fileMap[WORKFLOW],
     template: {
-      versions: { node: String(parseInt(PACKAGE_JSON.omega.functionsRuntime, 10)) },
+      versions: { node: String(nodeVersions(options.outputDir, 'backend', { env: options.env }).toolchain) },
       githubSecrets: renderSecretsBlock('backend', { indent: '  ', values: composed }),
       envFileKeys: renderEnvFileKeys('backend', { values: composed }),
     },

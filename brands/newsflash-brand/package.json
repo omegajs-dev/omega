@@ -14,5 +14,11 @@
   },
   "devDependencies": {
     "@omega.js/manager": "file:../../packages/manager"
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "^24"
+    }
   }
 }

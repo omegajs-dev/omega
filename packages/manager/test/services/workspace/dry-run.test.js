@@ -89,6 +89,7 @@ describe('workspace-dry-run', () => {
     assert.strictEqual(output.agents, 'planned');
     assert.match(JSON.stringify(output.claudeSettings), /planned/);
     assert.strictEqual(output.scripts, 'planned');
+    assert.strictEqual(output.node, 'planned');
     assert.strictEqual(output.envOrder.brand, 'planned');
   });
 });

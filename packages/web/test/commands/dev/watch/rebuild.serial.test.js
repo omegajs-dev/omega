@@ -12,7 +12,6 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { setTimeout: delay } = require('node:timers/promises');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, writeLinkedTree } = require('@omega.js/web/test');
 
@@ -25,9 +24,7 @@ const { refreshLiveManifest } = require('../../../../dist/live-manifest.js');
 // fixture; the timeout is the point at which "the edit never landed" is the
 // only remaining explanation. It scales with the lane's load knob and
 // with this machine's measured contention.
-const { POLL_MS, buildRecorder, caseTimeoutMs, waitForRebuild, waitForWatched } = require('../../../lib/timeouts.js');
-// Consecutive quiet polls (no build running) that mean the watch loop is done.
-const DRAIN_QUIET_POLLS = 20;
+const { buildRecorder, caseTimeoutMs, waitForFileEvents, waitForQuiet, waitForRebuild, waitForWatched } = require('../../../lib/timeouts.js');
 
 const ACTIVE_THEME = 'toy-theme';
 
@@ -171,17 +168,12 @@ async function startWatch(t, fixture, options = {}) {
     },
   });
 
+  await waitForFileEvents();
   await elev.init();
   await elev.watch();
   t.after(async () => {
+    await waitForQuiet({ elev, builds });
     await elev.stopWatch();
-    // The page poll returns on the marker while the rest of the pages are
-    // still being written (and one more rebuild may be queued behind it): the
-    // case ends only once the loop has been QUIET for a stretch.
-    for (let quiet = 0; quiet < DRAIN_QUIET_POLLS;) {
-      await delay(POLL_MS);
-      quiet = elev.watchManager.isBuildRunning() ? 0 : quiet + 1;
-    }
     fixture.cleanup();
   });
   await waitForWatched({ watcher: elev.watcher, files: [...fixture.files, ...(options.watchTargets || [])] });

@@ -19,7 +19,7 @@ const { parseRoot } = require('./edit.js');
 // key that is neither schema-known nor a named manager-owned block: the two drift
 // guards in test/load/order.test.js fail on either.
 const CANONICAL_TOP_LEVEL_ORDER = [
-  'enabled', 'brand', 'url', 'type', 'company', 'socials', 'account', 'local', 'ports',
+  'enabled', 'brand', 'url', 'type', 'company', 'socials', 'account', 'local', 'ports', 'node',
   'repo', 'domain',
   'edge', 'cloud', 'captcha', 'analytics',
   'monitoring', 'advertising', 'features', 'payment', 'connections', 'sponsorships',

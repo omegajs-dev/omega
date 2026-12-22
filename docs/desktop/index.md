@@ -240,16 +240,15 @@ See [docs/desktop/releasing.md](releasing.md) for the end-to-end flow.
 - In this order, and a target that is already whole gets no write:
   1. **A real target.** The framework's own package is skipped, and a workspace root fails loudly.
   2. **`package.json`**: the omega scripts, `private: true`, `main` at `dist/main.bundle.js`, and `license: UNLICENSED` when it states none.
-  3. **`.nvmrc`**: written from the framework's pinned Electron runtime when missing.
-  4. **Node version**: a warning when the running major is not that pin.
-  5. **Peer dependencies** (`gulp`, `electron`, `electron-builder`): installed when missing or behind. A major version behind installs nothing and prints the command to run by hand.
-  6. **The defaults tree** (`src/defaults/`): a missing file is copied, and an existing one stays yours.
+  3. **The Node version**: in a standalone project only, `.nvmrc` and `devEngines.runtime` in `package.json`, both from the config's `node.toolchain`.
+  4. **Peer dependencies** (`gulp`, `electron`, `electron-builder`): installed when missing or behind. A major version behind installs nothing and prints the command to run by hand.
+  5. **The defaults tree** (`src/defaults/`): a missing file is copied, and an existing one stays yours.
      - `.gitignore` and `test/README.md` are merged by section markers.
      - The workflow files and `config/certs/README.md` are rewritten from the framework's copy.
      - Inside a brand no `config/omega.json5`, `CHANGELOG.md` or `docs/` lands in the target, and the workflows go to the brand root.
-  7. **`AGENTS.md`**: in a standalone project only.
-  8. **The framework is a dependency of the target**: it fails when `package.json` does not list it.
-  9. **Hook files**: a warning for each package a file under `hooks/` loads that the target never declared.
+  6. **`AGENTS.md`**: in a standalone project only.
+  7. **The framework is a dependency of the target**: it fails when `package.json` does not list it.
+  8. **Hook files**: a warning for each package a file under `hooks/` loads that the target never declared.
 - What needs the network beyond that install (certificates, repos, secrets) is an `omega deploy` precheck: [releasing.md](releasing.md).
 
 **The desktop leg of the brand root's `omega migrate`** ([#885](https://github.com/omegajs-dev/omega/issues/885)): this CLI carries no `migrate`. `npx omega migrate --target=<name>` at the brand root runs `@omega.js/desktop/migrate` in-process (`src/commands/lib/migrate.js`). It moves one folder: the old mac icon folder `config/icons/macos/` to `config/icons/mac/`, the one the icon resolver reads, through devkit's `migrateMove` (`due` in a bare run, `changed` under `--execute`, refused in both modes when `config/icons/mac/` already exists, nothing moved; [#1376](https://github.com/omegajs-dev/omega/issues/1376)). Only the target's own folder is moved: nothing reads the brand root's or another target's `config/icons/`. Every other legacy electron-manager shape is a by-hand step in the breaking-changes register.
@@ -284,7 +283,7 @@ All `npm install` calls in CLI commands (`npx omega runner`, the peer-dependency
 ## File Conventions
 
 - **CommonJS** (`require()`) throughout. Node 24 runs ESM deps natively via `require()` — no need for dynamic `import()` unless a package is genuinely ESM-only. For ESM-only deps in bundled code, use a STATIC-specifier `await import('pkg')` — esbuild inlines the module into the consumer's bundle so packaged apps need nothing installed (e.g. `electron-store@11` in `lib/storage.js`). NEVER make a dep import unbundlable (a variable specifier, or an ignore comment): it leaves a runtime resolution that fails in packaged consumers (@omega.js/desktop is a devDependency — it never ships in the asar).
-- **Node version auto-synced from Electron.** The consumer's `postinstall` (`scripts/sync-nvmrc.js`) queries `releases.electronjs.org` and writes `.nvmrc` to match — the ONE reader of that feed. `ensureTarget()` only SEEDS `.nvmrc` from the framework's pinned `omega.nodeRuntime` when the file is missing, so the two never fight, and warns when the running Node major is not the pin.
+- **One Node version, the same as every other target.** Installs, verbs, tests and CI run on the config's `node.toolchain` ([docs/shared/config.md](../shared/config.md)). The packaged app runs on Electron's own copy of Node, which the build reads off the installed Electron ([build-system.md](build-system.md#syntax-floor--the-pinned-electron-answers-it)).
 - One `module.exports = ...` per file.
 - **Consumer hooks and integration files are ES modules** (`export default`, `import`, `import.meta.dirname`), read through devkit's `runConsumerHook` and `src/utils/load-consumer-file.js`; the framework's own source stays CommonJS, and so do the notarize hooks electron-builder loads.
 - Logical operators at the **start** of continuation lines.

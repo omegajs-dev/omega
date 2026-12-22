@@ -1,8 +1,8 @@
 // `omega dev` (brand root) — target-selection rules plus the boot SEQUENCE
 // (freshness sweep, manage cycle, then the target legs). The spawn plumbing is composition of
-// tested pieces (discoverTargets, resolveTargetNode, watch-all's forwarding
-// pattern); the SELECTION is the behavior with rules worth pinning: default
-// set, --target=/--all, unknown tokens, backend-first ordering.
+// tested pieces (discoverTargets, watch-all's forwarding pattern); the
+// SELECTION is the behavior with rules worth pinning: default set,
+// --target=/--all, unknown tokens, backend-first ordering.
 const { describe, test, mkTmp, ownEnv, captureConsole, stubModule } = require('@omega.js/devkit/test');
 const { setTimeout: delay } = require('node:timers/promises');
 const assert = require('node:assert/strict');
@@ -980,6 +980,21 @@ describe('dev', () => {
     const envs = await bootWithCaPem({ pem: null, brandRoot: stageBrand() });
 
     assert.strictEqual('NODE_EXTRA_CA_CERTS' in envs[0], false);
+  });
+
+  test("a leg starts on the PATH the boot was given, whatever Node the target's .nvmrc names", async (t) => {
+    resetRecorders();
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const root = stageBrand();
+    jetpack.write(path.join(root, 'targets', 'web', '.nvmrc'), 'v97/*\n');
+    const given = [mkTmp('omega-manager-dev-path-'), process.env.PATH].join(path.delimiter);
+
+    const lines = captureConsole(t);
+    await bootDev(root, { target: 'web', env: ownEnv({ PATH: given, NVM_DIR: mkTmp('omega-manager-dev-nvm-'), OMEGA_NON_INTERACTIVE: undefined }) });
+
+    assert.deepStrictEqual(legCommands, ['web: npm run start']);
+    assert.strictEqual(legEnvs[0].PATH === given, true, 'the leg finds its programs where the boot does');
+    assert.deepStrictEqual(lines.filter((line) => /\bnode v?\d|nvm/i.test(line)), [], 'the boot looks for no other Node');
   });
 
   // ─── Verb log ───────────────────────────────────────────────────

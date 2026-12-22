@@ -18,7 +18,7 @@ npm install @omega.js/backend
 ```
 
 **Requirements:**
-- Node.js 22.22 or newer (Cloud Functions runs the Node 22 runtime)
+- Node.js 24 on your machine (omega writes it into your project's `.nvmrc` and `package.json`; Cloud Functions runs the Node 22 runtime)
 - Firebase project with Firestore and Authentication enabled
 - `service-account.json` - Firebase service account credentials
 - `config/omega.json5` - OMEGA configuration file (in your functions directory)

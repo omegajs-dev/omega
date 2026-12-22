@@ -1,14 +1,14 @@
 /**
- * runCommand's PREFIXED mode:
- * the deploy fan-out's parallel group pipes each child instead of inheriting
- * the terminal, and writes every line behind `[<target>] ` so three concurrent
- * targets read as one log. Real processes, real pipes: the run happens in a
+ * runCommand: the Node a command runs on, and its PREFIXED mode. There the
+ * deploy fan-out's parallel group pipes each child, every line behind
+ * `[<target>] `, so concurrent targets read as one log: the run happens in a
  * driver process of its own, and the assertion is the bytes it emitted.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, run, describeRun } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv, run, describeRun } = require('@omega.js/devkit/test');
+const { runCommand } = require('../../../src/lib/run-command.js');
 
 const RUN_COMMAND = require.resolve('../../../src/lib/run-command.js');
 
@@ -32,6 +32,14 @@ function runDriver(dir, prefix) {
   const result = run(process.execPath, [driver], { cwd: dir });
   assert.strictEqual(result.status, 0, `the driver: ${describeRun(result)}`);
   return { stdout: result.stdout, stderr: result.stderr };
+}
+
+/** An env whose `node` is the one running this suite, with an nvm folder that holds no version. */
+function nodeEnv() {
+  return ownEnv({
+    PATH: [path.dirname(process.execPath), process.env.PATH].join(path.delimiter),
+    NVM_DIR: mkTmp('mgr-run-command-nvm-'),
+  });
 }
 
 describe('run-command', () => {
@@ -63,5 +71,35 @@ describe('run-command', () => {
     const { stdout } = runDriver(dir, 'desktop');
 
     assert.ok(stdout.includes('[desktop] tty=false'), 'the group child sees no terminal to ask in');
+  });
+
+  test("a command runs on the Node it was started with, whatever the folder's .nvmrc names", async () => {
+    const dir = mkTmp('mgr-run-command-node-');
+    fs.writeFileSync(path.join(dir, '.nvmrc'), 'v97/*\n');
+    fs.writeFileSync(path.join(dir, 'child.js'), 'require("node:fs").writeFileSync("version.txt", process.version);\n');
+
+    const result = await runCommand('node', ['child.js'], dir, undefined, { env: nodeEnv() });
+
+    assert.strictEqual(result.success, true, `the command ran: ${result.error}`);
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'version.txt'), 'utf8'), process.version);
+  });
+
+  test('a command that changes its .nvmrc and fails runs once, and its failure is the answer', async () => {
+    const dir = mkTmp('mgr-run-command-once-');
+    const [major] = process.versions.node.split('.');
+    // Both spellings name the running Node, so either one can start the child
+    fs.writeFileSync(path.join(dir, '.nvmrc'), `v${major}/*\n`);
+    fs.writeFileSync(path.join(dir, 'child.js'), [
+      'const fs = require("node:fs");',
+      'fs.appendFileSync("attempts.txt", "ran\\n");',
+      `fs.writeFileSync(".nvmrc", "v${major}\\n");`,
+      'process.exitCode = 3;',
+      '',
+    ].join('\n'));
+
+    const result = await runCommand('node', ['child.js'], dir, undefined, { env: nodeEnv() });
+
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'attempts.txt'), 'utf8'), 'ran\n');
+    assert.deepStrictEqual({ success: result.success, code: result.code }, { success: false, code: 3 });
   });
 });

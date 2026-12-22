@@ -3,9 +3,6 @@
   "version": "0.0.1",
   "description": "Sandbox brand Cloud Functions (emulator-only, demo project) — the Omega monorepo's permanent dogfood consumer",
   "private": true,
-  "engines": {
-    "node": "22"
-  },
   "dependencies": {
     "@omega.js/backend": "file:../../../../packages/backend",
     "firebase-admin": "^13.10.0",

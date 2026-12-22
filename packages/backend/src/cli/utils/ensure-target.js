@@ -15,6 +15,7 @@ const omegaConfig = require('@omega.js/config');
 
 const { assertScaffoldable } = require('@omega.js/devkit/scaffold-guard');
 const { writeJson } = require('@omega.js/devkit/write-json');
+const { ensureStandaloneNodePins } = require('@omega.js/devkit/node-pins');
 const { nudgeBareRequires } = require('@omega.js/devkit/bare-requires');
 const { shownPath } = require('@omega.js/devkit/typed-path');
 // Called through the module object, read at call time, so a suite can swap
@@ -25,10 +26,6 @@ const { scaffoldDefaults } = require('../../utils/scaffold-defaults.js');
 const { isCustomProject, frameworkOwnedScripts, FIREBASE_ONLY_SCAFFOLD, CUSTOM_OWNED_SCRIPTS } = require('./project-type');
 const { safeInstall } = require('./safe-install');
 const { BRAND_RULES_FILE, ensureBrandRulesSource } = require('./compile-rules');
-// The framework's own manifest: its `omega.functionsRuntime` is the pinned
-// Cloud Functions runtime every consumer app inherits, decoupled from
-// `engines.node`, the DEV floor (`>=22.22`): Firebase provides the cloud
-// runtime, the laptop only has to meet the floor.
 const { PACKAGE_ROOT, PACKAGE_JSON, TEMPLATES_DIR } = require('../../utils/package-root.js');
 
 /** Read a JSON5 file, `{}` when it is missing or empty. */
@@ -144,8 +141,6 @@ function scaffoldConfigs(projectDir, result, { env }) {
 
 /**
  * Sync the TARGET manifest; identical content is not a write.
- * - engines.node: the FRAMEWORK's pinned runtime when none is authored, never the
- *   ambient node, which would stamp a version the boot then refuses.
  * - scripts: every key the framework declares is rewritten to its default, any
  *   other key is the consumer's (frameworkOwnedScripts).
  * - license: UNLICENSED, npm's word for closed-source code, when none is stated.
@@ -157,13 +152,6 @@ function scaffoldPackageJson(projectDir, result, { env }) {
   const manifestPath = path.join(projectDir, 'package.json');
   const manifest = loadJSON(manifestPath);
   const changes = [];
-
-  if (!(manifest.engines && manifest.engines.node)) {
-    const nodeVersion = String(parseInt(PACKAGE_JSON.omega.functionsRuntime, 10));
-    manifest.engines = manifest.engines || {};
-    manifest.engines.node = nodeVersion;
-    changes.push(`engines.node = ${nodeVersion}`);
-  }
 
   if (!manifest.license) {
     manifest.license = 'UNLICENSED';
@@ -247,6 +235,7 @@ async function ensureTarget(options) {
 
   scaffoldConfigs(projectDir, result, { env });
   scaffoldPackageJson(projectDir, result, { env });
+  ensureStandaloneNodePins(projectDir, { type: 'backend', changed: result.changed, env });
   copyDefaults(projectDir, result, { warn, env });
 
   await targetDependencies.ensurePeerDependencies({ projectDir, package: PACKAGE_JSON, log, warn, safeInstall, env });

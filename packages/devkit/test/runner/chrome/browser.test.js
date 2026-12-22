@@ -8,6 +8,7 @@
 
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/devkit/test');
+const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -43,13 +44,16 @@ function stageBrand({ manager = true, puppeteer = 'installed', chrome = 'present
 
 /**
  * A Chrome launchBrowser started, closed with the case.
- * @returns {Promise<{page: object, args: string[]}>} A page in it, and the arguments its process was started with
+ * @returns {Promise<{page: object, args: string[], pid: number}>} A page in it, the arguments its process was started with, and its pid
  */
 async function launched(t, options) {
   const browser = await launchBrowser(options);
   t.after(() => closeChrome(browser));
-  return { page: await browser.newPage(), args: browser.process().spawnargs };
+  return { page: await browser.newPage(), args: browser.process().spawnargs, pid: browser.process().pid };
 }
+
+// The skip of a case about what a crashed Chrome writes out: only Linux has the setting.
+const NO_CORE_FILTER = !fs.existsSync('/proc/self/coredump_filter') && 'this system has no /proc/self/coredump_filter';
 
 describe('browser', () => {
   // ---- puppeteerRoot
@@ -159,6 +163,12 @@ describe('browser', () => {
       const { args } = await launched(t, { from: '/nowhere-at-all', puppeteer: resolvePuppeteer(__dirname) });
 
       assert.deepStrictEqual(LAUNCH_ARGS.filter((arg) => !args.includes(arg)), [], args.join(' '));
+    });
+
+    test('a launched Chrome writes no memory to its core, so a crashed page is reported at once', { skip: NO_CORE_FILTER }, async (t) => {
+      const { pid } = await launched(t, { from: __dirname });
+
+      assert.strictEqual(fs.readFileSync(`/proc/${pid}/coredump_filter`, 'utf8').trim(), '00000000');
     });
   });
 });

@@ -15,24 +15,13 @@ const { projectScripts } = require('@omega.js/devkit/verb-scripts');
 const { healPackageScripts, syncTargetScripts } = require('../../../lib/package-scripts.js');
 const { resolveFrameworkPackage, resolveTargetCustomOwned } = require('../../../lib/framework-bin.js');
 const { targetType } = require('@omega.js/config');
+const { readRootManifest } = require('../../../lib/root-manifest.js');
 const { dryRunPlan } = require('../../../lib/run-gates.js');
 const { writeJson } = require('@omega.js/devkit/write-json');
 
 module.exports = async ({ brandRoot, targets = [], options = {} }) => {
-  const pkgPath = join(brandRoot, 'package.json');
-  const raw = jetpack.read(pkgPath);
-  if (!raw) {
-    console.log(`      ${chalk.dim('⊘ no root package.json yet (the structure operation scaffolds it)')}`);
-    return { output: { scripts: 'missing' } };
-  }
-
-  let pkg;
-  try {
-    pkg = JSON.parse(raw);
-  } catch (e) {
-    console.log(`      ${chalk.yellow('⚠')} Root package.json doesn't parse (${e.message}): fix it by hand`);
-    return { status: 'warned', reason: "root package.json doesn't parse", output: { scripts: 'unparseable' } };
-  }
+  const { pkg, stepAside } = readRootManifest(brandRoot, 'scripts');
+  if (stepAside) return stepAside;
 
   const { scripts, changes } = healPackageScripts(pkg);
   // What the walk could not read, carried into the run summary below
@@ -106,7 +95,7 @@ module.exports = async ({ brandRoot, targets = [], options = {} }) => {
 
   if (changes.length) {
     pkg.scripts = scripts;
-    writeJson(pkgPath, pkg);
+    writeJson(join(brandRoot, 'package.json'), pkg);
     console.log(`      ${chalk.green('✓')} Healed root scripts \`${changes.join('`, `')}\``);
     output.scripts = { changed: changes };
   }

@@ -29,6 +29,7 @@ const { MINT_ROOT, LOGO_SOURCES_DIR, BRANDMARK_SOURCE, FAVICON_DEST, BRANDMARK_S
 const { applyConfigEdits, writeConfigValues, writeConfigFileValues, applyConfigRemovals, removeConfigValues, removeConfigFileValues } = require('./edit.js');
 const { schemaDefaults, missingDefaults, defaultComments, planMerge, setAtPath } = require('./defaults.js');
 const { applyCanonicalOrder, CANONICAL_TOP_LEVEL_ORDER } = require('./order.js');
+const { nodeVersions } = require('./node-versions.js');
 const { resolveSeedMode } = require('./seed.js');
 const { resolveHook, loadHook } = require('./hooks.js');
 const { LEVELS, levelFile, levelDir } = require('./levels.js');
@@ -204,6 +205,10 @@ module.exports = {
   planMerge,
   setAtPath,
   defaultComments,
+
+  // The ONE reader of the `node` section: every scaffold, the backend stage and
+  // the root pins take their Node version from it
+  nodeVersions,
 
   // Layer-aware consumer seeding (brand target = no local-layer config at all)
   resolveSeedMode,

@@ -7,8 +7,6 @@ const { isCustomProject, FIREBASE_ONLY_SETUP_CHECKS } = require('../../utils/pro
 
 // Import all test classes in the order they should run
 const IsFirebaseProjectTest = require('./is-firebase-project');
-const NodeVersionTest = require('./node-version');
-const NvmrcVersionTest = require('./nvmrc-version');
 const FirebaseCLITest = require('./firebase-cli');
 const FirebaseAuthTest = require('./firebase-auth');
 const JavaInstalledTest = require('./java-installed');
@@ -54,8 +52,6 @@ const FIREBASE_ONLY_CLASSES = new Set(FIREBASE_ONLY_SETUP_CHECKS.map((name) => r
 function getTests(context) {
   const tests = [
     new IsFirebaseProjectTest(context),
-    new NodeVersionTest(context),
-    new NvmrcVersionTest(context),
     new FirebaseCLITest(context),
     new FirebaseAuthTest(context),
     new JavaInstalledTest(context),

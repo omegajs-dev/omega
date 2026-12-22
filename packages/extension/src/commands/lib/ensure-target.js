@@ -8,16 +8,16 @@
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
-const version = require('wonderful-version');
 const build = require('../../build.js');
 const { ensurePeerDependencies, readProject } = require('./dependencies.js');
+const { findBrandRoot, hasOmegaConfig, loadConfig, targetNameFromDir, writeConfigValues } = require('@omega.js/config');
+const { ensureStandaloneNodePins } = require('@omega.js/devkit/node-pins');
 const { assertScaffoldable } = require('@omega.js/devkit/scaffold-guard');
 const { nudgeBareRequires } = require('@omega.js/devkit/bare-requires');
 const { projectScripts } = require('@omega.js/devkit/verb-scripts');
 const { writeJson, formatJson } = require('@omega.js/devkit/write-json');
 const { listingId, deriveFirefoxId, listingConfigPath } = require('../../lib/listings.js');
 
-const logger = build.logger('ensure-target');
 const package = build.getPackage('main');
 
 /**
@@ -64,8 +64,6 @@ function setupScripts(projectDir, result) {
  * so a write in the precheck would miss the snapshot.
  */
 function pinFirefoxListingId(projectDir, result, log, { env }) {
-  const { findBrandRoot, hasOmegaConfig, loadConfig, targetNameFromDir, writeConfigValues } = require('@omega.js/config');
-
   // A project with no config at all (a fresh dir) has no brand facts to derive from.
   if (!hasOmegaConfig(projectDir)) {
     return;
@@ -98,24 +96,6 @@ function pinFirefoxListingId(projectDir, result, log, { env }) {
 
   result.changed.push(path.relative(projectDir, report.path));
   log(`Pinned ${configPath} = ${id} (the Firefox add-on id must stay stable after the first upload)`);
-}
-
-/**
- * The framework's pinned runtime is a FLOOR here. The verdict rides `warn`, the
- * way web's and desktop's checks report theirs: a scaffold is the one pass the
- * brand-root deploy fan-out runs in-process on every target, so a shell one
- * minor behind must reach the developer as a warning rather than end the run.
- */
-function ensureNodeVersion(log, warn) {
-  const installedVersion = version.clean(process.version);
-  const requiredVersion = version.clean(package.omega.nodeRuntime);
-  const isUpToDate = version.is(installedVersion, '>=', requiredVersion);
-
-  log(`Checking if Node.js is up to date (${logger.format.bold(installedVersion)} >= ${logger.format.bold(requiredVersion)}): ${isUpToDate ? logger.format.green('Yes') : logger.format.red('No')}`);
-
-  if (!isUpToDate) {
-    warn(`Node ${installedVersion} is older than the framework's pinned runtime (v${requiredVersion}): run \`nvm use\` before the next build`);
-  }
 }
 
 /**
@@ -165,8 +145,10 @@ async function ensureTarget(options) {
   assertScaffoldable(projectDir);
 
   setupScripts(projectDir, result);
+
+  ensureStandaloneNodePins(projectDir, { type: 'extension', changed: result.changed, env });
+
   pinFirefoxListingId(projectDir, result, log, { env });
-  ensureNodeVersion(log, warn);
 
   await ensurePeerDependencies({ projectDir, package, log, warn, env });
 

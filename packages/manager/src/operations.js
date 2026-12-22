@@ -12,6 +12,7 @@ const OPERATIONS = {
     { name: 'company', ensure: true },    // The ONE key joining this brand to its company, asked when the file carries none
     { name: 'gitignore', ensure: true },  // brand + company .gitignore marker sections (state and secrets never committed)
     { name: 'scripts', ensure: true },    // Root manage + deploy minted when missing; target scripts fill from framework projectScripts
+    { name: 'node', ensure: true },       // Root .nvmrc + package.json devEngines carry the config's node.toolchain
     { name: 'agents', ensure: true },     // AGENTS.md manager import
     { name: 'claude-settings', ensure: true }, // The brand's .claude settings turn the omega plugin on and declare no marketplace; the machine install is checked
     { name: 'workflows', ensure: true },  // Composed .github/workflows/<target>-*.yml for targets the config does not enable are removed

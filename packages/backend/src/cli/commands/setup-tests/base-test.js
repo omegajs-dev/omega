@@ -25,7 +25,7 @@ class BaseTest {
 
   /**
    * Re-stage functions/ from the authored tree. Fixes that write STAGED
-   * INPUTS (the target manifest, .env, .nvmrc, service-account.json, config)
+   * INPUTS (the target manifest, .env, service-account.json, config)
    * call this so the already-staged tree reflects the fix within the same
    * setup run — idempotent and cheap (src/dist pillar).
    */

@@ -9,9 +9,11 @@
  * the load factor is capped, so a real hang still fails in bounded time.
  */
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { setTimeout } = require('node:timers/promises');
+const { mkTmp } = require('@omega.js/web/test');
 
 // The solo floor. No derived timeout is ever shorter than this.
 const BASE_REBUILD_TIMEOUT_MS = 30000;
@@ -22,6 +24,10 @@ const MAX_LOAD_FACTOR = 6;
 
 // The gap between polls of the built artifact.
 const POLL_MS = 50;
+
+// Consecutive quiet polls (no build running, none started) that mean the
+// watch loop is done.
+const QUIET_POLLS = 20;
 
 /**
  * How oversubscribed this machine is: runnable work per CPU, floored at 1 (an
@@ -188,6 +194,50 @@ async function waitForWatched(options) {
   assert.deepEqual(pending, [], `the watcher never armed these files in ${Date.now() - startedAt}ms (timeout ${timeoutMs}ms)`);
 }
 
+/**
+ * Wait until the platform has reported every file written so far. macOS hands
+ * out file events late on a busy machine, so a watcher armed right after a
+ * suite's setup hears the setup as edits. The events come in one global order:
+ * once a marker written AFTER the setup is reported, a watcher armed next hears
+ * none of it. The marker is rewritten, because a fresh stream can miss one.
+ * @returns {Promise<void>}
+ */
+async function waitForFileEvents() {
+  const dir = mkTmp('omega-file-events-');
+  const timeoutMs = rebuildTimeoutMs();
+  const startedAt = Date.now();
+  let reported = false;
+  const watcher = fs.watch(dir, { recursive: true }, (event, file) => { reported ||= file === 'marker'; });
+
+  while (!reported && Date.now() - startedAt < timeoutMs) {
+    fs.writeFileSync(path.join(dir, 'marker'), String(Date.now()));
+    await setTimeout(POLL_MS);
+  }
+  watcher.close();
+
+  assert.ok(reported, `no file event was reported in ${Date.now() - startedAt}ms (timeout ${timeoutMs}ms)`);
+}
+
+/**
+ * Wait until a watch loop has been quiet for a stretch: the page poll returns on
+ * its marker while the other pages are still being written, and one more
+ * rebuild may be queued behind it.
+ * @param {object} options
+ * @param {object} options.elev - the watching Eleventy instance
+ * @param {object} options.builds - its buildRecorder()
+ * @returns {Promise<void>}
+ */
+async function waitForQuiet(options) {
+  const { elev, builds } = options;
+  let seen = builds.state.started;
+
+  for (let quiet = 0; quiet < QUIET_POLLS;) {
+    await setTimeout(POLL_MS);
+    quiet = elev.watchManager.isBuildRunning() || builds.state.started !== seen ? 0 : quiet + 1;
+    seen = builds.state.started;
+  }
+}
+
 module.exports = {
   BASE_REBUILD_TIMEOUT_MS,
   MAX_LOAD_FACTOR,
@@ -198,4 +248,6 @@ module.exports = {
   buildRecorder,
   waitForRebuild,
   waitForWatched,
+  waitForFileEvents,
+  waitForQuiet,
 };

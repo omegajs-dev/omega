@@ -118,6 +118,26 @@ describe('ensure-target: the local half every verb runs', () => {
     assert.deepStrictEqual(third, { written: [], merged: [], changed: [] });
   });
 
+  test('a project used alone gets the root .nvmrc and devEngines, and no engines', async () => {
+    const tmp = stageConsumer();
+    await ensureTarget({ projectDir: tmp });
+
+    assert.strictEqual(jetpack.read(path.join(tmp, '.nvmrc')).trim(), 'v24');
+    const manifest = jetpack.read(path.join(tmp, 'package.json'), 'json');
+    assert.deepStrictEqual(manifest.devEngines, { runtime: { name: 'node', version: '^24' } });
+    assert.strictEqual('engines' in manifest, false);
+  });
+
+  // The brand root's two files cover every target: one inside it could name another Node.
+  test('a brand target gets no .nvmrc, no engines and no devEngines', async () => {
+    const { target } = stageBrand("{ brand: { id: 'staged-brand', name: 'Staged', url: 'https://staged.example.com' }, targets: { extension: { type: 'extension' } } }\n");
+    await ensureTarget({ projectDir: target });
+
+    assert.strictEqual(jetpack.exists(path.join(target, '.nvmrc')), false);
+    const manifest = jetpack.read(path.join(target, 'package.json'), 'json');
+    assert.deepStrictEqual(Object.keys(manifest).filter((key) => /engines/i.test(key)), []);
+  });
+
   test('refuses a workspace root, loudly, without writing a single file', async () => {
     // A workspace root must never get a whole extension target scaffolded into
     // it (src/, hooks/, workflows, rewritten root scripts). Parity with the

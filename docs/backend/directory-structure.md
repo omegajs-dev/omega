@@ -127,7 +127,8 @@ Consumers are src-first: authored code lives in `src/`, `dist/` is staged output
 ```
 package.json                          # THE target manifest: scripts + runtime deps
 .env                                  # Secrets (gitignored; D15 cascade)
-.nvmrc                                # Node version pin
+.nvmrc                                # Toolchain Node (standalone only, written by omega;
+                                      # a brand has one, at its root)
 config/omega.json5                    # Local config (standalone only — brand targets carry none)
 service-account.json                  # Firebase SA (standalone only — brand targets
                                       # keep it in the brand's .omega/secrets/)

@@ -13,7 +13,8 @@ const { describe, test, mkTmp, verbEnv } = require('@omega.js/web/test');
 const { loadInitHooks } = require('../../dist/vendor/devkit/test/init-hooks.js');
 
 const Main = require('../../dist/cli.js');
-const { scaffoldDefaults, FILE_MAP, NODE_VERSION } = require('../../dist/scaffold.js');
+const { scaffoldDefaults, FILE_MAP } = require('../../dist/scaffold.js');
+const { ensureTarget } = require('../../dist/commands/lib/ensure-target.js');
 const { loadConfig } = require('../../dist/vendor/config/index.js');
 
 const { WEB } = require('../lib/web-target.js');
@@ -21,6 +22,21 @@ const quiet = { log() {}, warn() {}, error() {} };
 
 function tmpConsumer() {
   return mkTmp('omega-cli-');
+}
+
+/**
+ * A brand whose one target, web, every verb's ensureTarget has run on.
+ * @param {string} [node] - The brand config's `node` line, as written
+ * @returns {{brandRoot: string, targetDir: string}}
+ */
+function ensuredBrand(node = '') {
+  const brandRoot = tmpConsumer();
+  const targetDir = path.join(brandRoot, 'targets', 'web');
+  fs.mkdirSync(path.join(brandRoot, 'config'));
+  fs.writeFileSync(path.join(brandRoot, 'config', 'omega.json5'), `{ brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' }, ${node} targets: { web: { type: 'web' } } }\n`);
+  fs.mkdirSync(targetDir, { recursive: true });
+  ensureTarget({ projectDir: targetDir });
+  return { brandRoot, targetDir };
 }
 
 describe('cli', () => {
@@ -98,7 +114,7 @@ describe('cli', () => {
     const result = scaffoldDefaults({ outputDir: root, logger: quiet });
 
     // `_.` renames + templating
-    for (const file of ['.gitignore', 'AGENTS.md', '.nvmrc', '.github/workflows/build.yml', 'config/omega.json5']) {
+    for (const file of ['.gitignore', 'AGENTS.md', '.github/workflows/build.yml', 'config/omega.json5']) {
       assert.ok(fs.existsSync(path.join(root, file)), `${file} scaffolded`);
     }
 
@@ -113,7 +129,6 @@ describe('cli', () => {
     assert.strictEqual(fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8'), '<!-- ========== Default Values ========== -->\n@node_modules/@omega.js/manager/AGENTS.md\n\n<!-- ========== Custom Values ========== -->\n', 'no generated heading');
     assert.deepStrictEqual(result.written.filter((file) => file === 'AGENTS.md'), ['AGENTS.md'], 'the write is recorded');
     assert.ok(!fs.existsSync(path.join(root, 'CLAUDE.md')), 'a fresh scaffold writes no CLAUDE.md');
-    assert.strictEqual(fs.readFileSync(path.join(root, '.nvmrc'), 'utf8').trim(), `v${NODE_VERSION}`, '.nvmrc templated');
 
     // src/ seed dirs exist (via .gitkeep), but NO default pages are copied: the
     // ~60-page default set is virtual, served from the package. The one file
@@ -126,7 +141,7 @@ describe('cli', () => {
     assert.ok(!fs.existsSync(path.join(root, 'src', '_config.yml')), 'no _config.yml');
     const workflow = fs.readFileSync(path.join(root, '.github', 'workflows', 'build.yml'), 'utf8');
     assert.ok(!/setup-ruby|bundle install|gem install|RUBY_VERSION|BUNDLER_VERSION/.test(workflow), 'CI workflow has no Ruby steps');
-    assert.ok(workflow.includes(`NODE_VERSION: '${NODE_VERSION}'`), 'CI workflow node version templated');
+    assert.ok(workflow.includes("NODE_VERSION: '24'"), 'CI workflow node version templated');
     assert.ok(workflow.includes('${{ secrets.GH_TOKEN }}'), 'GitHub secret syntax survived templating');
     assert.ok(workflow.includes('@omega.js/web/bin/omega" deploy --direct'), 'CI builds AND publishes through the framework verb, run by its own bin file: one implementation for both lanes');
     assert.ok(!workflow.includes('--workspace'), 'a standalone target declares no workspaces, so its install names none');
@@ -380,7 +395,7 @@ describe('cli', () => {
     assert.match(composed, /^ {2}group: web-\$\{\{ github\.ref \}\}$/m, 'per-target concurrency: one target never cancels another');
 
     // The scaffold's own token pass still ran: node version + the .env secrets block.
-    assert.ok(composed.includes(`NODE_VERSION: '${NODE_VERSION}'`), 'the node version templated');
+    assert.ok(composed.includes("NODE_VERSION: '24'"), 'the node version templated');
     assert.ok(composed.includes('OMEGA_LICENSE_KEY: ${{ secrets.OMEGA_LICENSE_KEY }}'), "the schema's web delivery set reached the composed env block");
     assert.ok(!composed.includes('{{ githubSecrets }}'), 'no unrendered token survives');
 
@@ -390,6 +405,32 @@ describe('cli', () => {
     assert.strictEqual(fs.readFileSync(composedPath, 'utf8'), composed, 'the rerun composed the same bytes');
 
     fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  test('node version: a project used alone gets the root .nvmrc and devEngines, and no engines', () => {
+    const root = tmpConsumer();
+    ensureTarget({ projectDir: root });
+
+    assert.strictEqual(fs.readFileSync(path.join(root, '.nvmrc'), 'utf8').trim(), 'v24');
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    assert.deepStrictEqual(manifest.devEngines, { runtime: { name: 'node', version: '^24' } });
+    assert.strictEqual('engines' in manifest, false);
+  });
+
+  // The brand root's two files cover every target: one inside it could name another Node.
+  test('node version: a brand target gets no .nvmrc, no engines and no devEngines', () => {
+    const { targetDir } = ensuredBrand();
+
+    assert.strictEqual(fs.existsSync(path.join(targetDir, '.nvmrc')), false);
+    const manifest = JSON.parse(fs.readFileSync(path.join(targetDir, 'package.json'), 'utf8'));
+    assert.deepStrictEqual(Object.keys(manifest).filter((key) => /engines/i.test(key)), []);
+  });
+
+  test("node version: the workflow runs on the brand's own node.toolchain", () => {
+    const { brandRoot } = ensuredBrand('node: { toolchain: 26 },');
+
+    const workflow = fs.readFileSync(path.join(brandRoot, '.github', 'workflows', 'web-build.yml'), 'utf8');
+    assert.strictEqual(/^ {2}NODE_VERSION: '(.*)'$/m.exec(workflow)[1], '26');
   });
 
   test('bin: a bare `omega` prints help and scaffolds nothing (real process, real bin)', () => {

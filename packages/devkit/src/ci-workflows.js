@@ -141,7 +141,7 @@ function composeWorkflow(contents, options) {
 
   // This job installs ONLY the target it belongs to: the composed copy
   // is the one that runs inside a brand, where every other target's workspace
-  // (and its own engines.node pin) sits beside it.
+  // sits beside it.
   composed = renderInstallWorkspace(composed, { composed: true });
 
   // Display name carries the target: two targets' runs are told apart in the

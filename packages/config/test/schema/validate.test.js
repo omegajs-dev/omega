@@ -192,6 +192,15 @@ describe('validate', () => {
     assert.ok(errors.some((e) => e.includes('config.translation.providers has wrong type')));
   });
 
+  test('a section no rule names itself refuses any value but an object, and leaves false to its reader', () => {
+    const errorsOf = (extra) => validateConfig({ ...VALID, ...extra }).errors;
+
+    assert.deepStrictEqual(errorsOf({ node: 24 }), ['config.node has wrong type: got number, expected object']);
+    assert.deepStrictEqual(errorsOf({ theme: 'classy' }), ['config.theme has wrong type: got string, expected object']);
+    assert.deepStrictEqual(errorsOf({ search: { providers: 'searchConsole' } }), ['config.search.providers has wrong type: got string, expected object']);
+    assert.deepStrictEqual(errorsOf({ translation: false }), []);
+  });
+
   test('a list of text refuses an item that is not text, naming its position', () => {
     const include = (value) => validateConfig({ ...VALID, translation: { include: value } }).errors;
 

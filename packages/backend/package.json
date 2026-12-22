@@ -42,7 +42,6 @@
     "node": ">=22.22"
   },
   "omega": {
-    "functionsRuntime": "22",
     "testLanes": [
       "stripe-live"
     ],

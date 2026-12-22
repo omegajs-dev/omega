@@ -25,6 +25,20 @@ function makeTmp() {
   return mkTmp('backend-stage-');
 }
 
+// Stages a brand target that names Node 20 in its own package.json,
+// its config entry carrying `entry`.
+function stageNodeTarget(entry = {}) {
+  const brandRoot = makeTmp();
+  const targetRoot = path.join(brandRoot, 'targets', 'backend');
+  jetpack.write(path.join(brandRoot, 'config', 'omega.json5'), JSON.stringify({
+    brand: { id: 'acme', name: 'Acme Corp', url: 'https://acme.test' },
+    targets: { backend: { type: 'backend', ...entry } },
+  }));
+  jetpack.write(path.join(targetRoot, 'package.json'), JSON.stringify({ name: 'acme-backend', private: true, engines: { node: '20' } }));
+  jetpack.write(path.join(targetRoot, 'src', 'index.js'), 'module.exports = 1;\n');
+  return stageFunctions({ projectDir: targetRoot });
+}
+
 describe('Deploy staging: the functions upload is self-contained', () => {
   // The exit code IS the contract: a run that prints the ✗ must not read as
   // a success. Spawn the real bin; nothing else pins an exit code.
@@ -36,7 +50,6 @@ describe('Deploy staging: the functions upload is self-contained', () => {
       name: 'exit-code-backend',
       version: '0.0.1',
       private: true,
-      engines: { node: '22' },
       // A local dep whose directory carries no package.json: staging fails
       // before npm is ever reached, so the exit code is all this measures
       dependencies: { '@omega.js/brokenpkg': 'file:../brokenpkg' },
@@ -77,7 +90,6 @@ describe('Deploy staging: the functions upload is self-contained', () => {
       name: 'acme-backend',
       private: true,
       license: 'UNLICENSED',
-      engines: { node: '22' },
       // The relative file: dep is spelled from the TARGET ROOT; the staged
       // manifest must respell it one level deeper (dist/)
       dependencies: { 'firebase-admin': '^13.0.0', '@acme/lib': 'file:../../libs/lib' },
@@ -143,6 +155,18 @@ describe('Deploy staging: the functions upload is self-contained', () => {
     assert.strictEqual(restaged.config.brand.name, 'Acme Corp RENAMED', 'brand edit reflected on re-stage');
 
     jetpack.remove(tmp);
+  });
+
+  test('the-staged-engines-node-is-the-default-runtime-whatever-the-target-manifest-says', () => {
+    const { distDir } = stageNodeTarget();
+
+    assert.deepStrictEqual(jetpack.read(path.join(distDir, 'package.json'), 'json').engines, { node: '22' });
+  });
+
+  test('the-staged-engines-node-follows-node-runtime-in-config', () => {
+    const { distDir } = stageNodeTarget({ node: { runtime: 24 } });
+
+    assert.deepStrictEqual(jetpack.read(path.join(distDir, 'package.json'), 'json').engines, { node: '24' });
   });
 
   test('stage-functions-composes-the-artifact-for-ONE-environment', async () => {

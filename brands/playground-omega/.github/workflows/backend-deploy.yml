@@ -21,7 +21,7 @@ env:
   # invalid). Both are backend runtime keys, so both ride into the .env below.
   GH_TOKEN: ${{ secrets.GH_TOKEN }}
   CLOUDFLARE_TOKEN: ${{ secrets.CLOUDFLARE_TOKEN }}
-  NODE_VERSION: '22'
+  NODE_VERSION: '24'
   # No NODE_ENV here, deliberately: npm skips devDependencies under `NODE_ENV=production`,
   # which would leave @omega.js/manager and every framework declared as one off the
   # runner. The deploy never reads it: `ensureStaged` composes the production env from

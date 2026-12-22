@@ -12,6 +12,7 @@ const chalk = require('chalk').default;
 const { isCI } = require('@omega.js/devkit/ci');
 const { chromeArgs } = require('@omega.js/devkit/test/offline-args');
 const { caseLimit } = require('@omega.js/devkit/test/app-engine');
+const { emptyCores } = require('@omega.js/devkit/test/empty-cores');
 
 // Every kit event line starts with it: workkit-core's EVENT_PREFIX, spelled here
 // so an Electron process that requires this file (an e2e app) never loads the kit.
@@ -74,11 +75,13 @@ function appEnv(extra = {}) {
 
 /**
  * Spawn an app child with piped output, ended when this process exits: a file
- * process the kit ends never leaves its app behind.
+ * process the kit ends never leaves its app behind. A page of it that crashes is
+ * reported at once (devkit's empty-cores.js).
  * @param {{bin: string, entry: string, cwd: string, env: object}} options - The binary, the app it loads, its cwd and env.
  * @returns {object} The child.
  */
 function spawnApp({ bin, entry, cwd, env }) {
+  emptyCores();
   const child = spawn(bin, electronArgs(entry, { env }), { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
   const onExit = () => {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');

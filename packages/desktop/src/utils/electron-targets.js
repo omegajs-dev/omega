@@ -1,6 +1,6 @@
 // The esbuild targets the three bundles compile to, read from the PINNED Electron binary
 // itself: a hand-kept Electron to Node/Chromium table drifts on every release, and the
-// releases feed (electron-node-version.js) needs a network a build must never need.
+// Electron releases feed needs a network a build must never need.
 //
 // `ELECTRON_RUN_AS_NODE` runs the binary as plain Node: no window, no dock icon, no focus
 // stolen. One spawn per build, memoized per binary path.

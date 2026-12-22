@@ -3,9 +3,6 @@
   "version": "0.0.5",
   "description": "OMEGA Playground backend (rehearsal brand Cloud Functions)",
   "private": true,
-  "engines": {
-    "node": "22"
-  },
   "dependencies": {
     "@omega.js/backend": "file:../../../../packages/backend",
     "firebase-admin": "^13.10.0",

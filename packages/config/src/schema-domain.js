@@ -1,11 +1,17 @@
 /**
- * Schema rules for `domain`: two roles, each provider-keyed. The registrar
+ * Schema rules for `domain`: the service switch and two provider-keyed roles. The registrar
  * sits at `domain.providers.<id>` and the mailbox provider at
  * `domain.email.providers.<id>`; each accepted id is one row here, matching
  * the manager's domain provider registry (services/domain/lib/providers.js).
  */
 
 const DOMAIN_RULES = [
+  {
+    path:        'domain.enabled',
+    type:        'boolean',
+    required:    false,
+    description: "The domain service's switch: `false` is the permanent opt-out the manage gate's Disable lands, and the registrar credentials are never asked for again. Absence means on, and no default is materialized.",
+  },
   {
     path:        'domain.providers',
     type:        'object',

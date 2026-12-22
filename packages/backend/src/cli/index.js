@@ -107,8 +107,8 @@ Main.prototype.test = async function(name, fn, fix, args) {
 
   const passed = await fn();
 
-  // A check that returns an Error is a hard, unrecoverable failure (e.g. wrong
-  // Node version). Print it cleanly and stop — no auto-fix is possible.
+  // A check that returns an Error is a hard, unrecoverable failure (e.g. rules
+  // kept inside firebase.json). Print it cleanly and stop: no auto-fix is possible.
   if (passed instanceof Error) {
     self.testTotal++;
     printLine(self.testTotal, 'fail', '');

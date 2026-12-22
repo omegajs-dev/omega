@@ -18,6 +18,7 @@ const { CLOUD_CONFIG_RULES } = require('./schema-cloud.js');
 const { DOMAIN_RULES } = require('./schema-domain.js');
 const { EDGE_RULES } = require('./schema-edge.js');
 const { LISTING_RULES } = require('./schema-listings.js');
+const { NODE_RULES } = require('./schema-node.js');
 const { OVERRIDE_RULES } = require('./schema-overrides.js');
 const { TRANSLATION_RULES, TRANSLATION_INCLUDE_DEFAULT } = require('./schema-translation.js');
 const { WINDOWS_SIGNING_STRATEGIES, WINDOWS_CLOUD_PROVIDERS } = require('./windows-signing.js');
@@ -675,12 +676,6 @@ const SHARED_SCHEMA = [
   },
 
   // ── domain (two roles: registrar + mailbox; provider-keyed) ────────────────
-  {
-    path:        'domain.enabled',
-    type:        'boolean',
-    required:    false,
-    description: "The domain service's switch: `false` is the permanent opt-out the manage gate's Disable lands, and the registrar credentials are never asked for again. Absence means on, and no default is materialized.",
-  },
   ...DOMAIN_RULES,
 
   // ── edge (role: CDN/DNS edge; provider-discriminated) ────────────────────
@@ -1108,6 +1103,9 @@ const SHARED_SCHEMA = [
     description: 'Explicit dev-port pins. Unset ports auto-allocate (classic defaults, bump-if-taken); a pinned port never bumps, and a busy pin is a hard error. Keys: auth, functions, firestore, database, hosting, storage, pubsub, ui, website, livereload, cdp. Dev/emulator only; production never reads this.',
   },
 
+  // ── node (the toolchain major every target runs on) ──────────────────────
+  ...NODE_RULES.shared,
+
   // ── theme ────────────────────────────────────────────────────────────────
   {
     path:        'theme.id',
@@ -1245,6 +1243,7 @@ const TARGET_SCHEMAS = {
   // Seeded from the sandbox brand's real @omega.js/backend config.
   backend: [
     ...OVERRIDE_RULES.backend,
+    ...NODE_RULES.backend,
     // reviews, marketing, blog and dataRequest live in SHARED_SCHEMA; a
     // targets.backend block still overrides them through the merge chain.
     {

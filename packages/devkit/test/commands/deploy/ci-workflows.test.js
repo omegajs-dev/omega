@@ -677,9 +677,9 @@ describe('ci-workflows', () => {
       }
 
       // Composed, every install is scoped to its job's own target: at the brand root
-      // npm installs EVERY target's workspace, another target's engines.node pin
-      // included. `.` is the target dir itself: npm resolves --workspace against the
-      // cwd, and every composed run step already runs in targets/<name>.
+      // npm installs EVERY target's workspace. `.` is the target dir itself: npm
+      // resolves --workspace against the cwd, and every composed run step already
+      // runs in targets/<name>.
       const composed = composeWorkflow(template.contents, { targetPath: 'targets/thing', targetName: 'thing' });
       for (const line of installLines(composed)) {
         assert.ok(line.trim().endsWith(INSTALL_WORKSPACE_FLAG), `${template.label}: composed, \`${line.trim()}\` installs the whole brand root`);
