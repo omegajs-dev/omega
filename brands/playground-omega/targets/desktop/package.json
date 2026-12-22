@@ -17,7 +17,6 @@
     "package": "omega package",
     "package:quick": "omega package --quick",
     "release:local": "omega publish --local",
-    "postinstall": "node -e \"try { require('@omega.js/desktop/scripts/sync-nvmrc') } catch (e) {}\"",
     "test": "omega test",
     "electron": "electron .",
     "deploy": "omega deploy",

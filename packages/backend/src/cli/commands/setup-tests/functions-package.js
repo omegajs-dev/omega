@@ -1,6 +1,7 @@
 const { isDeepStrictEqual } = require('node:util');
 const BaseTest = require('./base-test');
 const jetpack = require('fs-jetpack');
+const { nodeVersions } = require('@omega.js/config');
 const { stageDependencies, STAGED_DIR } = require('../../utils/stage-functions');
 
 /**
@@ -20,13 +21,13 @@ class FunctionsPackageTest extends BaseTest {
       return false;
     }
 
-    // The staged derivation: main + engines + the target's runtime deps, nothing
-    // else. An earlier verb's stage wrote it (test and dev run the checks before
-    // their own stage), so a fresh target fails here once and heals by restaging
+    // The staged derivation: main + the configured runtime + the target's runtime
+    // deps, nothing else. An earlier verb's stage wrote it (test and dev run the
+    // checks before their own stage), so a fresh target fails once and heals by restaging
     const staged = jetpack.read(`${this.self.firebaseProjectPath}/${STAGED_DIR}/package.json`, 'json');
     return !!staged
       && staged.main === 'index.js'
-      && !!(staged.engines && staged.engines.node)
+      && staged.engines?.node === String(nodeVersions(this.self.firebaseProjectPath, 'backend', { env: this.env }).runtime)
       && isDeepStrictEqual(staged.dependencies, stageDependencies(manifest.dependencies))
       && staged.scripts === undefined;
   }

@@ -6,14 +6,12 @@
 const path = require('path');
 const jetpack = require('fs-jetpack');
 
-const build = require('../../../dist/build.js');
 const { renderSecretsBlock } = require('../../../dist/vendor/config/env-delivery.js');
 const { copyDefaults } = require('../../../dist/commands/lib/ensure-target.js');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/desktop/test');
 const { ENV_FILE } = require('../../../dist/vendor/devkit/env-file.js');
 const { sectionMarkers } = require('../../../dist/vendor/devkit/merge-line-files.js');
-const package = build.getPackage('main');
 
 const DEFAULT_MARKER = '# ========== Default Values ==========';
 const CUSTOM_MARKER = '# ========== Custom Values ==========';
@@ -38,9 +36,9 @@ describe('defaults scaffold (devkit engine)', () => {
     // `_`-prefixed FILENAMES are not archives: test/_init.js ships.
     assert.ok(jetpack.exists(path.join(tmp, 'test', '_init.js')));
 
-    // Workflow rendered with @omega.js/desktop's pinned nodeRuntime; GitHub's `${{ }}` tokens survive.
+    // Workflow rendered with the default toolchain; GitHub's `${{ }}` tokens survive.
     const workflow = jetpack.read(path.join(tmp, '.github', 'workflows', 'build.yml'));
-    assert.ok(workflow.includes(String(package.omega.nodeRuntime)), `expected ${JSON.stringify(workflow)} to include ${JSON.stringify(String(package.omega.nodeRuntime))}`);
+    assert.strictEqual(/^ {2}NODE_VERSION: '(.*)'$/m.exec(workflow)[1], '24');
     assert.ok(!workflow.includes('{{ versions'), `expected ${JSON.stringify(workflow)} not to include ${JSON.stringify('{{ versions')}`);
   });
 
@@ -69,7 +67,7 @@ describe('defaults scaffold (devkit engine)', () => {
     // only one CI executes, so an unrendered token would break every build.
     assert.ok(contents.includes(renderSecretsBlock('desktop', { indent: '  ' })), `expected ${JSON.stringify(contents)} to include ${JSON.stringify(renderSecretsBlock('desktop', { indent: '  ' }))}`);
     assert.ok(!contents.includes('{{ githubSecrets }}'), `expected ${JSON.stringify(contents)} not to include ${JSON.stringify('{{ githubSecrets }}')}`);
-    assert.ok(contents.includes(String(package.omega.nodeRuntime)), `expected ${JSON.stringify(contents)} to include ${JSON.stringify(String(package.omega.nodeRuntime))}`);
+    assert.strictEqual(/^ {2}NODE_VERSION: '(.*)'$/m.exec(contents)[1], '24');
     assert.ok(!contents.includes('{{ versions'), `expected ${JSON.stringify(contents)} not to include ${JSON.stringify('{{ versions')}`);
 
     // Idempotent: a rerun updates that one file, never adds another.

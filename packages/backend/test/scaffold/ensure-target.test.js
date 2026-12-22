@@ -1,7 +1,7 @@
 /**
- * Test: `ensureTarget()` — the local, idempotent scaffold every verb runs.
+ * Test: `ensureTarget()`, the local, idempotent scaffold every verb runs.
  *
- * The "write it if missing" half (the config artifacts, the engines pin, the
+ * The "write it if missing" half (the config artifacts, the Node version, the
  * defaults tree) is one function that `ensureStaged()` calls, so nobody has to
  * remember a setup command per target. It must heal a fresh target on the first
  * run and go completely quiet on the second.
@@ -101,14 +101,38 @@ describe('ensureTarget(): the verbs scaffold the target, once, then quietly', ()
       assert.strictEqual(jetpack.exists(path.join(dir, 'database.rules.json')), 'file', 'the emulator dies ENOENT without it');
       assert.strictEqual(jetpack.exists(path.join(dir, 'config', 'omega.json5')), 'file', 'a standalone target carries the full config template');
 
-      const manifest = JSON.parse(jetpack.read(path.join(dir, 'package.json')));
-      assert.strictEqual(typeof manifest.engines.node, 'string', 'engines.node is stamped from the framework pin');
-
       assert.strictEqual(first.written.length > 0, true, 'the first run reports what it wrote');
       assert.strictEqual(first.lines.length > 0, true, 'the first run says so');
     } finally {
       jetpack.remove(dir);
     }
+  });
+
+  test('a-project-used-alone-names-the-toolchain-node-at-its-root', async () => {
+    const dir = seedTarget();
+
+    await run(dir);
+
+    const manifest = manifestOf(dir);
+    assert.strictEqual((jetpack.read(path.join(dir, '.nvmrc')) || '').trim(), 'v24');
+    assert.deepStrictEqual(manifest.devEngines, { runtime: { name: 'node', version: '^24' } });
+    assert.strictEqual(manifest.engines, undefined, 'the runtime Node is the staged package\'s to name');
+  });
+
+  test('a-brand-target-names-no-node-version-of-its-own', async () => {
+    const brand = fs.realpathSync(mkTmp('omega-ensure-target-node-'));
+    const targetDir = path.join(brand, 'targets', 'backend');
+    jetpack.write(path.join(brand, 'package.json'), JSON.stringify({ name: 'acme', private: true, workspaces: ['targets/*'] }, null, 2));
+    jetpack.write(path.join(brand, 'config', 'omega.json5'), "{ brand: { id: 'acme', name: 'Acme' }, targets: { backend: { type: 'backend' } } }\n");
+    jetpack.write(path.join(targetDir, 'package.json'), JSON.stringify({ name: 'acme-backend', version: '0.0.0', dependencies: frameworkPackage.peerDependencies }, null, 2));
+
+    await run(targetDir);
+
+    const manifest = manifestOf(targetDir);
+    assert.strictEqual(manifest.license, 'UNLICENSED', 'the scaffold ran on the target manifest');
+    assert.strictEqual(jetpack.exists(path.join(targetDir, '.nvmrc')), false);
+    assert.strictEqual(manifest.engines, undefined);
+    assert.strictEqual(manifest.devEngines, undefined);
   });
 
   test('the-license-is-stated-once-and-never-overwritten', async () => {
@@ -157,12 +181,12 @@ describe('ensureTarget(): the verbs scaffold the target, once, then quietly', ()
 
     try {
       jetpack.write(path.join(dir, 'src', 'index.js'), '// mine\n');
-      jetpack.write(path.join(dir, 'package.json'), JSON.stringify({ name: 'fixture-backend', engines: { node: '20' } }, null, 2));
+      jetpack.write(path.join(dir, 'package.json'), JSON.stringify({ name: 'fixture-backend', description: 'Our own backend' }, null, 2));
 
       await run(dir);
 
       assert.strictEqual(jetpack.read(path.join(dir, 'src', 'index.js')), '// mine\n', 'an authored entry survives');
-      assert.strictEqual(JSON.parse(jetpack.read(path.join(dir, 'package.json'))).engines.node, '20', 'an authored engines.node survives');
+      assert.strictEqual(manifestOf(dir).description, 'Our own backend', 'an authored manifest key survives');
     } finally {
       jetpack.remove(dir);
     }

@@ -1,6 +1,7 @@
 # Defaults System
 
-`src/defaults/` is the starter template that @omega.js/extension copies into consumer projects on the first verb they run (`ensureTarget()`). It mirrors a "fresh @omega.js/extension project" — manifest, views, components, config, .nvmrc, .gitignore, .env, etc.
+- `src/defaults/` is the starter template that @omega.js/extension copies into consumer projects on the first verb they run (`ensureTarget()`).
+- It mirrors a "fresh @omega.js/extension project": manifest, views, components, config, .gitignore, etc.
 
 ## How it works
 
@@ -17,11 +18,14 @@ const FILE_MAP = {
   '_.gitignore':         { mergeLines: true },      // marker-section merge (rename is an engine built-in)
   'test/README.md':      { mergeLines: true },      // generated doc: Default from the source, the project's notes under Custom
   'config/omega.json5':  { overwrite: true, merge: true },  // JSON5 defaults merge
-  '.nvmrc':              { template: cleanVersions },       // `{{ versions.node }}` render
 };
 ```
 
-`AGENTS.md` is not in the tree. After the engine runs, devkit's one AGENTS.md builder gives a standalone project root the same file a brand root carries and keeps a brand target free of one ([agent-docs.md](../shared/agent-docs.md#maintenance)).
+- **`.nvmrc` is not in the tree.**
+  - In a standalone project `ensureTarget()` writes it, and `devEngines.runtime` in `package.json`, from the config's `node.toolchain`.
+  - A brand target gets neither: its brand root carries both.
+  - The publish workflow's `NODE_VERSION` (`[versions.node]`) renders from the same key.
+- **`AGENTS.md` is not in the tree.** After the engine runs, devkit's one AGENTS.md builder gives a standalone project root the same file a brand root carries and keeps a brand target free of one ([agent-docs.md](../shared/agent-docs.md#maintenance)).
 
 ## Rule types
 
@@ -64,7 +68,7 @@ Files like `_.gitignore` are stored with a `_` prefix in `src/defaults/` so they
 
 ## Why this exists
 
-Consumers shouldn't have to hand-author boilerplate (manifest, sample views, sample SCSS, sample background.js, .nvmrc, .gitignore). The defaults system seeds a working extension on the first verb. Same idea as `create-react-app` or `vite create`, just integrated with @omega.js/extension's CLI.
+- Consumers shouldn't have to hand-author boilerplate (manifest, sample views, sample SCSS, sample background.js, .gitignore). The defaults system seeds a working extension on the first verb. Same idea as `create-react-app` or `vite create`, just integrated with @omega.js/extension's CLI.
 
 When @omega.js/extension ships a framework improvement (e.g. a better default popup template), bumping @omega.js/extension in a consumer + running any verb again pulls the improvements WITHOUT overwriting user changes (because most `src/**` entries are `overwrite: false`).
 

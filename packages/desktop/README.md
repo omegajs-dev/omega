@@ -29,11 +29,10 @@
 
 ## Quick start (consumer)
 
-@omega.js/desktop auto-syncs your system Node version to match whatever Node Electron's bundled runtime ships with. The postinstall `sync-nvmrc` step queries the official Electron releases feed using your installed Electron version, then writes the corresponding Node major to `.nvmrc`; every verb seeds a missing `.nvmrc` the same way. Run `nvm use` afterward to switch your shell.
+@omega.js/desktop runs on Node 24, like every OMEGA target. The version is one config key, `node.toolchain`: omega writes it into the project root's `.nvmrc` and `package.json`, and npm refuses any other version. Your app runs on the Node inside Electron, so there is nothing to match by hand.
 
 ```bash
 npm install @omega.js/desktop --save-dev
-nvm use                  # switch to the Node version Electron uses (one-time per shell)
 npm start                # dev: gulp → esbuild → electron .
 OMEGA_CDP_PORT=9222 npm start  # dev + expose Chrome DevTools Protocol for Claude/MCP debugging
 npx omega cdp status       # drive the running dev app over CDP: status|eval|shot|capture|theme|relaunch|quit (docs/desktop/cdp-debugging.md)

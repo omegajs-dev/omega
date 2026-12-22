@@ -1,7 +1,6 @@
 /**
  * The one brand-root `npm install`: npm workspaces cover every target, so a
- * single install at the root brings every target's dependencies. It runs
- * under the directory's own Node (./run-command.js).
+ * single install at the root brings every target's dependencies.
  */
 const { stopError } = require('@omega.js/devkit/stop-signals');
 const commands = require('./run-command.js');

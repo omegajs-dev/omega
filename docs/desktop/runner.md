@@ -36,7 +36,7 @@ The runner is registered against GitHub under the same name as its shortcut: `om
 
 Prerequisites first — none of these are things `omega` can install for you:
 
-1. Node 24+ (`winget install OpenJS.NodeJS.LTS`).
+1. Node 24 (`winget install OpenJS.NodeJS.24`). npm refuses any other version in a brand.
 2. Git for Windows (`winget install Git.Git`).
 3. Windows SDK or Visual Studio Build Tools 2022 with the "Desktop development with C++" workload, which is what provides `signtool.exe` (`winget install Microsoft.VisualStudio.2022.BuildTools`).
 4. The EV USB token plugged in, with its vendor middleware (SafeNet or equivalent) installed.

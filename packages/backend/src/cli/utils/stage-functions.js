@@ -11,16 +11,13 @@
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
-const { composeTargetConfig, composeTargetEnv, artifactEnvValues, serializeEnv, envLevelFiles, findBrandRoot, envLayerFiles, ENV_ENVIRONMENTS } = require('@omega.js/config');
+const { composeTargetConfig, composeTargetEnv, artifactEnvValues, serializeEnv, envLevelFiles, findBrandRoot, envLayerFiles, ENV_ENVIRONMENTS, nodeVersions } = require('@omega.js/config');
 const { ENV_FILE } = require('@omega.js/devkit/env-file');
 const { writeJson, formatJson } = require('@omega.js/devkit/write-json');
 const { shownPath } = require('@omega.js/devkit/typed-path');
 const { resolveServiceAccountPath, SECRETS_DIR } = require('@omega.js/devkit/service-account');
 const { compileFirestoreRules, COMPILED_RULES_FILE, BRAND_RULES_FILE } = require('./compile-rules');
 const { isCustomProject } = require('./project-type');
-// The framework's manifest: its pinned Cloud Functions runtime is the engines fallback
-// when a target manifest carries none (never the ambient node: staging must produce
-// the same artifact under any shell)
 const { PACKAGE_JSON, TEMPLATES_DIR } = require('../../utils/package-root.js');
 
 // The staged tree, under the target root: what firebase.json deploys functions from
@@ -152,7 +149,9 @@ function stageFunctions(options) {
     // UNLICENSED when a manifest states none.
     license: targetPackage.license || 'UNLICENSED',
     main: 'index.js',
-    engines: targetPackage.engines || { node: String(parseInt(PACKAGE_JSON.omega.functionsRuntime, 10)) },
+    // From config, never the target's manifest. A bare major: firebase-tools builds
+    // the runtime name from it (`nodejs22`) and refuses a range.
+    engines: { node: String(nodeVersions(projectDir, 'backend', { env }).runtime) },
     dependencies,
   };
   writeJson(path.join(distDir, 'package.json'), manifest);
@@ -185,13 +184,6 @@ function stageFunctions(options) {
   const delivered = Object.keys(composed.values).map((key) => `${key} (${composed.sources[key]})`);
   staged.push(`.env (composed from the cascade${options.environment ? ` for ${options.environment}` : ''})`);
   log(`Composed ${shownPath(`dist/${ENV_FILE}`, { env })} with ${delivered.length} keys: ${delivered.join(', ') || 'none'}`);
-
-  // ─── Target-root files that ride the artifact ────────────────────────────────
-  const nvmrc = path.join(projectDir, '.nvmrc');
-  if (jetpack.exists(nvmrc)) {
-    jetpack.copy(nvmrc, path.join(distDir, '.nvmrc'), { overwrite: true });
-    staged.push('.nvmrc');
-  }
 
   // ─── Firestore rules: the brand's source + the framework half, compiled ───
   //     Rebuilt on every stage: the wipe above took the last artifact, and
@@ -271,7 +263,7 @@ function watchAndStage(options) {
   // `.env.<environment>` overlays are in, since one watch serves every lane and a
   // re-stage is idempotent.
   const TARGET_ROOT_INPUTS = new Set([
-    'package.json', '.nvmrc', 'service-account.json', BRAND_RULES_FILE,
+    'package.json', 'service-account.json', BRAND_RULES_FILE,
     ...ENV_ENVIRONMENTS.flatMap((environment) => envLayerFiles(ENV_FILE, environment)),
   ]);
   watch(projectDir, (event, filename) => {

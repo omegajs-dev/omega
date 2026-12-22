@@ -60,6 +60,7 @@ JSON5: comments, trailing commas, unquoted keys, single quotes all allowed.
   dataRequest:    { /* GDPR/CCPA data-request query definitions */ },
   directory:      { enabled },                   // opt in to the manager's directory PUSH: this brand's entry into the COMPANY's brands collection (#246/#677); default off, public facts only. docs/manager/directory.md
   sponsorships:   { acceptable: [], unacceptable: [], prices: { 'guest-post': 70, 'link-insertion': 50 } },   // sponsorship terms — the first directory BLOCK; `prices` is an open placement→USD map, not an enum
+  node:           { toolchain: 24 },   // the Node major every machine and every target runs on (see "The Node versions" below); resolution-only, so no brand file gains it
 
   // TARGET-scoped config. EVERY KEY IS A TARGET NAME and key presence =
   // "this brand enables a target by that name" (#886); the name is the folder
@@ -69,7 +70,7 @@ JSON5: comments, trailing commas, unquoted keys, single quotes all allowed.
   // target is a sibling key with `type: 'web'` (see Targets below).
   targets: {
     web:       { type: 'web', hosting: { provider: 'github' }, meta: { index }, imagemin, collections, client: { consent, … }, dev: { limitCollections } },   // `hosting` says who SERVES this target's built site (#883): web targets only, `github` by default, which publishes it to the target's own `<brand.id>-<name>` repo and serves it from Pages at the target's url. `meta` holds SITE-WIDE defaults for page-meta values, spelled exactly as a page spells them (#564; `index` is the only key today). No `redirects` key: #466 retired it; a TEMPLATED redirect is a Cloudflare redirect rule (edge.providers.cloudflare.rules.redirect), an enumerable one is a redirect PAGE (docs/web/index.md). client: the @omega.js/client runtime blob (auth, sentry, exitPopup, …): a settings bag the client normalizes, declared as an OPEN object; only the keys a BRAND authors are typed: `consent` (see "Consent" below), plus `auth.config.policy` ('authenticated' | 'unauthenticated' | 'disabled'; absent = no policy, and the auth/admin layouts set theirs in page frontmatter), `exitPopup.enabled` and `serviceWorker.enabled` (both default true, materialized) ([#650](https://github.com/omegajs-dev/omega/issues/650)). collections: the brand's OWN content collections: name → { field, size, title, description, permalink }; documents live in `_<name>/` and the engine generates the listing + one page per category of `field` (#207). dev.limitCollections: dev-only collection sampling: collection name → max documents ({ posts: 50 }) plus `randomize: true`; development builds only, production always ships the whole site (#190)
-    backend:   { type: 'backend', projectType, auth: { signup: { maxPerIpPerDay } } },   // projectType: 'firebase' (default: Cloud Functions) | 'custom' (the same backend as its own server on PORT, for a container host: no Functions deploy, no emulator lane; see "Backend project type" below). auth.signup.maxPerIpPerDay: signups allowed per client IP per day, positive integer, default 2 (the schema's own `default:`, resolution-only: `materialize: false`, so no brand file gains the key, and the backend's signup guard reads the resolved value). Raise it for audiences behind shared egress (NAT/CGNAT, VPNs, offices)
+    backend:   { type: 'backend', projectType, node: { runtime: 22 }, auth: { signup: { maxPerIpPerDay } } },   // node.runtime: the Node major Google runs the uploaded functions on (see "The Node versions" below). projectType: 'firebase' (default: Cloud Functions) | 'custom' (the same backend as its own server on PORT, for a container host: no Functions deploy, no emulator lane; see "Backend project type" below). auth.signup.maxPerIpPerDay: signups allowed per client IP per day, positive integer, default 2 (the schema's own `default:`, resolution-only: `materialize: false`, so no brand file gains the key, and the backend's signup guard reads the resolved value). Raise it for audiences behind shared egress (NAT/CGNAT, VPNs, offices)
     desktop:   { type: 'desktop', omega: { authPersistence }, app: { appId, productName, copyright, category, languages, darkModeSupport },
                  platforms: { mac, windows, linux },
                  autoUpdate: { enabled, autoDownload, startupDelayMs, feedCheckIntervalMs, idleEvalIntervalMs, maxAgeMs },
@@ -457,6 +458,29 @@ targets: {
   are sibling keys (§ Targets).
 - The brand-root behavior — deploy through the target's own `deploy` script, `omega dev` booting
   the server instead of the emulator: [docs/manager/index.md](../manager/index.md).
+
+## The Node versions (`node`)
+
+- One section holds both Node versions a brand needs. These are the framework defaults, so a brand writes neither:
+
+```json5
+node: { toolchain: 24 },                    // every target, every machine
+targets: { backend: { type: 'backend', node: { runtime: 22 } } },
+```
+
+- **`node.toolchain`** is what installs, omega commands, tests and CI run on, for every target.
+  - It is written to the project root's `.nvmrc` (`v24`) and `package.json` (`devEngines.runtime`, `^24`), and to every target's workflow (`NODE_VERSION`).
+  - npm itself refuses any other major.
+  - It is one version for a whole brand, since one install at the root serves every target: a target that sets a different one is refused.
+- **`node.runtime`** is what Google runs the uploaded functions on. 1st gen functions run on nothing newer than 22.
+  - It is written to `engines.node` of the backend's `dist/package.json` and nowhere else.
+  - It exists on the backend alone: on any other target it is an undeclared key, which the strict schema refuses.
+- **Each is a whole number**, the major version. Both cascade like any key: framework, company, brand, then the target for `node.runtime`.
+  - Both resolve without being written into a brand file (`materialize: false`): a copy there would hold the brand on the old major, so a framework bump reaches every brand.
+- **One reader**: `nodeVersions(projectDir, type, { env })`, for every scaffold, the backend stage and the root files.
+  - It loads the production view, so the same config writes the same committed files on every machine.
+  - It answers the schema defaults where the project has no config yet, and throws on a value that is not a whole number, or a target toolchain that differs from its brand's.
+- **One writer of the root files**: `ensureNodePins` in [`@omega.js/devkit/node-pins`](../devkit/index.md). Nothing is written inside a target.
 
 ## Hard rules
 
@@ -1263,6 +1287,7 @@ bare `.0` step is a key named `0`, never a position. A list with nothing declare
 `account.admins`) stays one value, as do its items, and an item that is not a plain object
 (a `purgecss.safelist` string) is never walked.
 
+- **A section holds an object** ([#1197](https://github.com/omegajs-dev/omega/issues/1197)): `node: 24` answers `config.node has wrong type: got number, expected object`. It covers every section the schema knows only by the keys below it. `false` passes this check, and only a section whose own docs say so reads it as off.
 - **A list of text refuses an item that is not text** ([#1416](https://github.com/omegajs-dev/omega/issues/1416)), one line per item at its position: `config.translation.include[0] has wrong type: got number, expected string`.
   - The rule's `itemType` names the type. It runs only when the value is a list, so a key that also takes one word or a switch (`platforms.mac.arch`, `translation.include`) still does.
 
@@ -1947,8 +1972,10 @@ the first: the framework ships the five packaged providers' `name`, `logo` and `
 brand overrides any key through the ordinary merge chain, and nothing is copied into a brand file to
 go stale ([docs/backend/connections.md](../backend/connections.md)). The Cloudflare engine data
 (`edge.providers.cloudflare.dns`, `settings`, `speedTest`, `cacheRules`, `rules.*`, `webAnalytics.enabled`) and
-`account.admins` are the others: platform answers and a list a company config typically sets once,
+`account.admins` are others: platform answers and a list a company config typically sets once,
 where a copy in every brand file would shadow the company layer (arrays replace whole).
+
+- `node.toolchain` and `node.runtime` are two more ([The Node versions](#the-node-versions-node)).
 
 ## Writeback (comment-preserving edits)
 
@@ -2379,7 +2406,7 @@ its Phase-3 cutover (enumerating `SHARED_SECTIONS`, per-surface values into
 - **The rule**: every function here that reads or writes an environment variable takes the env object to use as `env`, a key of its last argument, its options object. The default is `process.env`.
 - **It is handed on** to everything the call runs: under `loadConfig(dir, target, { env })`, the company lookup, the parent's own load and the registry line all use that one object.
 - **Who takes it**:
-  - loading: `loadConfig`, `composeTargetConfig`, `resolveHook`, `loadHook`;
+  - loading: `loadConfig`, `composeTargetConfig`, `nodeVersions`, `resolveHook`, `loadHook`;
   - the `.env` cascade: `resolveEnvChain`, `envLevelFiles`, `loadEnv`, `loadEnvFile`, `reloadEnv`, `composeTargetEnv` (inside `src/env.js`, `foldEnv` takes no `env`: the values a process holds come in as its `shell`);
   - the environment: `envEnvironment`, `getEnvironment`, `isDevelopment`, `isProduction`, `isTesting`, `setEnvironment`, `buildLaneEnvironment`;
   - the company: `resolveCompany`, `recordBrand`, `readRegistry`, `registryFile`;
@@ -2395,6 +2422,7 @@ const {
   loadConfig,          // (projectDir, target?, { defaults, environment, record, env }?) → { config, errors, warnings, enabled, name, files }
   composeTargetConfig, // (projectDir, target, { environment, env }?) → { config, files } — company+brand+local frozen into ONE self-contained file (deploy upload boundary, #31)
   hasOmegaConfig,      // (projectDir) → boolean — "is this project migrated?"
+  nodeVersions,        // (projectDir, type?, { env }?) → { toolchain, runtime? }: the resolved `node` section, `runtime` on a backend alone; the schema defaults with no config yet
   resolveConfigPath,   // (projectDir) → abs path | null
   overlayPath,         // (basePath, environment) → the abs omega.<environment>.json5 beside that base, existing or not: the ONE spelling of an overlay file (the loader and the migrate config pass both name it through here)
   seoSidecarPath,      // (basePath) → the abs seo.json5 beside that base, existing or not: the ONE spelling of the sidecar (the loader and the migrate config pass both name it through here)

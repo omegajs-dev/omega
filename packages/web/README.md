@@ -132,7 +132,7 @@ in ~20 s total.
 | [cli.js](src/cli.js) + [commands/](src/commands) | The `omega` CLI: devkit's shared router (bin/omega → cli.js → commands/<name>.js), with dotenv from the consumer root |
 | [index.js](src/index.js) | The package export: the engine entry points plus the build-side environment surface, `getEnvironment()` → `'development' \| 'testing' \| 'production'` (mutually exclusive) and `isDevelopment()` / `isProduction()` / `isTesting()` deriving from it, re-exported from `@omega.js/config/environment`: the same four calls `@omega.js/backend`, `@omega.js/desktop`, `@omega.js/extension` and the browser runtime instance answer. The verbs name the environment (`omega build` → production, `omega dev` → development, `omega test` → testing) and the build lanes read it back |
 | [consumer.js](src/consumer.js) | Consumer layout (`src/`, `dist/`, `.omega/`) + omega.json5 → site data (loadConfig + toSiteGlobal) |
-| [scaffold.js](src/scaffold.js) | `scaffoldDefaults()` — devkit defaults engine + the web FILE_MAP over `scaffold/` (marker merges, JSON5 config merge, CI/nvmrc templating) |
+| [scaffold.js](src/scaffold.js) | `scaffoldDefaults()` — devkit defaults engine + the web FILE_MAP over `scaffold/` (marker merges, JSON5 config merge, CI templating) |
 | [migrate/](src/migrate) | `migrateTarget()` (the `@omega.js/web/migrate` entry the brand root's `omega migrate` runs) over `runMigration()`: [config-convert.js](src/migrate/config-convert.js) (_config.yml + ultimate-jekyll-manager.json → omega.json5, mapping in [docs/shared/config.md](../../docs/shared/config.md)), [brand-config.js](src/migrate/brand-config.js) (inside a brand, the merge into the root `config/omega.json5`: the root value wins, web-only sections under `targets.<name>`, and a target's own config file, its override layer, is never touched), [rules.js](src/migrate/rules.js) (the DECISION.md codemod table as pure text transforms), [codemod.js](src/migrate/codemod.js) (src/** walker), [lint.js](src/migrate/lint.js) (liquid-lint — known names derived from the REAL registration path: registerLiquid plus the framework's own `{% section %}`/`{% component %}`/`{% composition %}` tags, so a fully converted tree lints clean), [consumer-assets.js](src/migrate/consumer-assets.js) (seed main.js removal, `omega:main` scss rewrite, page-css self-@use drop) |
 | [runtime/](runtime) | The BROWSER boot runtime (ESM, bundled into every build): `boot.js` bootMain/bootPage/bootLayout/bootSections handshake, `omega.js` the web runtime instance (`import omega from '@omega.js/web/runtime'`: the `@omega.js/client` base class plus `appearance`, `shell`, `motion` and `exitPopup`), `icons.js` the icon watcher's transport (`/assets/icons/<style>/<name>.svg`, flags one namespace over): loud on a miss in development, silent in production |
 
@@ -435,8 +435,10 @@ example, and the four questions to read a page against them:
 - **Scaffolding (`ensureTarget()`, every verb)** — devkit's defaults engine over
   `scaffold/`: marker-section merges live-sync .gitignore and .gitattributes
   (Custom sections preserved verbatim, a pre-marker file converging once), config/omega.json5 seeds then
-  JSON5-defaults-merges (consumer values win), the Ruby-free CI workflow +
-  .nvmrc re-template every run, `src/**` is consumer-owned after seeding.
+  JSON5-defaults-merges (consumer values win), the Ruby-free CI workflow
+  re-templates every run, `src/**` is consumer-owned after seeding. A project
+  used alone also gets `.nvmrc` and `devEngines.runtime` in `package.json`,
+  from the config's `node.toolchain`.
   Inside a brand monorepo that CI workflow is composed into the BRAND ROOT
   as `.github/workflows/<app>-build.yml` — scoped to the app's dir, its own
   concurrency group — because GitHub runs workflows from the repo root only.

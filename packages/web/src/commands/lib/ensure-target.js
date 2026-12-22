@@ -2,17 +2,18 @@
  * ensure-target: the LOCAL, idempotent scaffold every verb runs first, so every
  * verb heals the tree on the way past. It guarantees:
  *
- *   node version         a WARNING when the shell is older than the standard
  *   scaffold defaults    the framework tree (marker merges, the AGENTS.md
  *                        builder, the omega.json5 seed, the CI workflow)
- *   package.json         the omega verb scripts + the engines.node floor
+ *   package.json         the omega verb scripts + the license
+ *   node pins            .nvmrc + devEngines, in a project used alone
  *
  * Copy-if-missing, marker-merge or write-if-changed: nothing is clobbered, and
  * nothing needing the network runs here (secrets publish in deploy-precheck.js).
  */
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
-const { scaffoldDefaults, NODE_VERSION } = require('../../scaffold.js');
+const { scaffoldDefaults } = require('../../scaffold.js');
+const { ensureStandaloneNodePins } = require('@omega.js/devkit/node-pins');
 const { assertScaffoldable } = require('@omega.js/devkit/scaffold-guard');
 const { writeJson } = require('@omega.js/devkit/write-json');
 const { projectScripts } = require('@omega.js/devkit/verb-scripts');
@@ -25,9 +26,9 @@ const { PACKAGE_JSON } = require('../../utils/package-root.js');
 const PROJECT_SCRIPTS = projectScripts(PACKAGE_JSON);
 
 /**
- * Sync the consumer manifest's omega scripts, engines floor + license (the
- * license seeded only when the manifest states none). A manifest that
- * already says all of it is not rewritten (identical content is not a write).
+ * Sync the consumer manifest's omega scripts + license (the license seeded only
+ * when the manifest states none). A manifest that already says all of it is not
+ * rewritten (identical content is not a write).
  *
  * @param {string} projectDir - The target root.
  * @param {{ changed: string[] }} result - Collector.
@@ -41,7 +42,6 @@ function scaffoldPackageJson(projectDir, result) {
 
   const before = JSON.stringify(manifest);
   manifest.scripts = { ...manifest.scripts, ...PROJECT_SCRIPTS };
-  manifest.engines = { ...manifest.engines, node: `>=${NODE_VERSION}` };
   // The license every OMEGA target states when it states none of its own:
   // UNLICENSED is
   // npm's word for closed-source commercial code. A brand's own license stands.
@@ -50,7 +50,7 @@ function scaffoldPackageJson(projectDir, result) {
   if (JSON.stringify(manifest) === before && exists) return;
 
   writeJson(manifestPath, manifest);
-  result.changed.push('package.json (scripts + engines.node + license)');
+  result.changed.push('package.json (scripts + license)');
 }
 
 /**
@@ -84,12 +84,6 @@ function ensureTarget(options) {
   // there is an accident (a verb run from the wrong cwd), so it fails LOUD.
   assertScaffoldable(projectDir);
 
-  // ---- Node version check (warn only — the .nvmrc scaffolded below is the pin)
-  const nodeMajor = Number(process.versions.node.split('.')[0]);
-  if (nodeMajor < Number(NODE_VERSION)) {
-    warn(`Node ${process.versions.node} is older than the framework standard (v${NODE_VERSION}) — update .nvmrc/nvm`);
-  }
-
   // ---- Scaffold defaults (copy-if-missing + marker merges)
   const scaffolded = scaffoldDefaults({
     outputDir: projectDir,
@@ -101,6 +95,9 @@ function ensureTarget(options) {
 
   // ---- Sync package.json scripts
   scaffoldPackageJson(projectDir, result);
+
+  // ---- Pin the toolchain Node at a project root of its own
+  ensureStandaloneNodePins(projectDir, { type: 'web', changed: result.changed, env });
 
   for (const [label, files] of [['Created', result.written], ['Merged', result.merged], ['Synced', result.changed]]) {
     if (files.length > 0) log(`${label} ${files.join(', ')}`);

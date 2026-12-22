@@ -12,7 +12,6 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { setTimeout: delay } = require('node:timers/promises');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');
 const { resolvePorts } = require('../../../../dist/vendor/config/index.js');
@@ -24,11 +23,7 @@ const { registerTemplateWatchTargets, devServerOptions } = require('../../../../
 // fixture; the timeout is the point at which "the edit never landed" is the
 // only remaining explanation. It scales with the lane's load knob and
 // with this machine's measured contention.
-const { POLL_MS, buildRecorder, caseTimeoutMs, waitForRebuild, waitForWatched } = require('../../../lib/timeouts.js');
-// Consecutive quiet polls (no build running) that mean the watch loop is done
-// — the restart, if one is coming, rides the END of the rebuild (Eleventy
-// reloads the server after write), so the assertions wait for silence first.
-const SETTLE_QUIET_POLLS = 20;
+const { buildRecorder, caseTimeoutMs, waitForFileEvents, waitForQuiet, waitForRebuild, waitForWatched } = require('../../../lib/timeouts.js');
 
 // Away from the classic 4000/4001 a live brand stack sits on; the allocator
 // bumps from here until it finds a free one.
@@ -131,6 +126,7 @@ async function startDevServer(t, fixture) {
     },
   });
 
+  await waitForFileEvents();
   await elev.init();
   await elev.watch();
   await elev.serve(ports.website);
@@ -149,14 +145,13 @@ async function startDevServer(t, fixture) {
     configRuns,
     serve: elev.eleventyServe,
     page,
-    /** Wait for the rebuild to land, then for the watch loop to go quiet. */
+    /**
+     * Wait for the rebuild to land, then for the watch loop to go quiet: a
+     * restart rides the END of a rebuild (Eleventy reloads the server after write).
+     */
     async settleAfter(pattern) {
       await waitForRebuild({ read: page, pattern, message: 'the edit landed in the rendered page', builds });
-
-      for (let quiet = 0; quiet < SETTLE_QUIET_POLLS;) {
-        await delay(POLL_MS);
-        quiet = elev.watchManager.isBuildRunning() ? 0 : quiet + 1;
-      }
+      await waitForQuiet({ elev, builds });
     },
   };
 }

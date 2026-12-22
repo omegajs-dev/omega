@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - [#1159](../../issues/1159) - Every test door loads both ways: `import { describe, test } from '@omega.js/<framework>/test'` takes its words by name, each the same function `require()` gives. A desktop or extension `*.test.mjs` or `*.test.cjs` suite may call `inApp`.
 
 ### Changed
+- [#1197](../../issues/1197) - One config key sets the Node version of every target: `node.toolchain` (24), written to the project root's `.nvmrc` and `package.json`, where npm refuses any other, and to each workflow. `targets.backend.node.runtime` (22) is what Google runs the functions on. Targets hold no `.nvmrc` or `engines`. By-hand step in breaking-changes.
 - [#1406](../../issues/1406) - A brand's own Apple signing file wins over its company's, each file on its own, and nothing checks that a certificate and a key belong together. The walk uses only the API key file `APPLE_API_KEY_ID` names. By-hand step in breaking-changes.
 - [#1430](../../issues/1430) - `omega manage` finds a brand's company once and hands its folder to the assets, edge and update services, which looked it up again, the first two for every image template, font and worker script.
 - [#1417](../../issues/1417) - `--yes` approves every yes/no question omega asks, on every command. A typed value, a pick, a step done by hand and firebase's own questions are still asked. `--force` answers none. A flag that takes no value refuses any but `=true`. By-hand step in breaking-changes.
@@ -123,6 +124,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - [#1159](../../issues/1159) - The root `test:*` scripts (`test:packages`, `test:corpus`, `test:e2e`, `test:e2e-desktop`, `test:e2e-extension`, `test:verts`, `test:auth`, `test:flows`, `test:journey`, `test:plugin`) and the `OMEGA_TEST_DEADLINE_SCALE` knob are gone: root `npm test` runs every suite, and one root suite runs alone with `npm test -- <file>`.
 
 ### Fixed
+- [#1197](../../issues/1197) - A config section given a plain value, such as `node: 24`, fails the load by name with the type it takes. It passed, and every key below it was dropped without a word.
+- [#1141](../../issues/1141) - Every command omega starts in a target (`omega test`, `omega dev`, deploys, updates and its npm installs) runs on the Node omega was started with. It looked for another version in nvm's folder alone, so `omega test` failed on a machine or GitHub runner without nvm.
+- [#1447](../../issues/1447) - A desktop test run whose page crashes ends at once on Linux, saying the page's renderer is gone. On a machine that collects crash memory, GitHub's included, it waited until a time limit ended it.
+- [#1446](../../issues/1446) - A Chrome a test run starts on Linux reports a crashed page at once. The system first wrote the page's whole memory to its crash collector, 21 GB on Ubuntu 26.04, and the crash was reported only after that.
 - [#1441](../../issues/1441) - `POST /admin/cron` and the `run_cron` MCP tool take only the id of one of the framework's schedules or jobs: one that climbs out of their folder answers a 400, where the file ran, and an unknown one a 404. A job returning nothing answers `{ success: true }`.
 - [#1440](../../issues/1440) - A screen reader says which box opened for the website's exit popup and the styleguide's sample box: each is named by its own title.
 - [#1439](../../issues/1439) - Every app a desktop test run launches on macOS uses Chromium's pretend keychain, so no test reads the real one or raises its "Keychain Not Found" window.

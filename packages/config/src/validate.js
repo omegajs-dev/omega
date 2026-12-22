@@ -1,14 +1,13 @@
 /**
  * Schema-driven validation for resolved omega.json5 configs. runSchema walks
- * the rules (required/type/itemType/match/enum/itemEnum, the value checks only on a
- * PRESENT value; schema.js has the rule format). validateConfig() adds the
- * target's refinements, the `targets` sanity (each key a dir-safe NAME, each
- * entry a known `type`), the `repo` block and web-only `hosting`, the brand's
- * own authDomain, the price and feature shapes, each connection provider's
- * `max`, and secret-shaped keys. The
- * schema is STRICT: a path no rule declares is an error, one line per path,
- * naming `omega migrate`. The validator knows only the present shape; the
- * migrate verb is the one code that knows an old name.
+ * the rules (required/type/itemType/match/enum/itemEnum, the value checks only
+ * on a PRESENT value; schema.js has the rule format). validateConfig() adds the
+ * target's refinements, the sections that must hold an object, the `targets`
+ * sanity (each key a dir-safe NAME, each entry a known `type`), `repo` and
+ * web-only `hosting`, the brand's own authDomain, the price and feature shapes,
+ * each connection provider's `max`, and secret-shaped keys. The schema is
+ * STRICT: a path no rule declares is an error, naming `omega migrate`, the one
+ * code that knows an old name.
  */
 
 const { TARGETS, assertTargetType, SHARED_SCHEMA, TARGET_SCHEMAS, isCustomTargetEntry } = require('./schema.js');
@@ -162,6 +161,29 @@ function runSchema(config, schema) {
   }
 
   return errors;
+}
+
+/**
+ * A section no rule names itself, only its keys (`node`, with a rule for
+ * `node.toolchain`), holds an object. Any other value would drop every key below
+ * it without a word. `false` is left to the section's reader: some take it as off.
+ *
+ * @param {object} config - The resolved config object.
+ * @param {object[]} schema - Rule array in the schema.js entry format.
+ * @returns {string[]} Errors; empty when the config passes.
+ */
+function validateSections(config, schema) {
+  const ruled = new Set(schema.map((rule) => rule.path));
+  const sections = new Set([...ruled].flatMap((path) => {
+    const keys = path.split('.');
+    return keys.slice(1).map((key, index) => keys.slice(0, index + 1).join('.'));
+  }));
+
+  return [...sections]
+    .filter((path) => !ruled.has(path))
+    .map((path) => [path, getAtPath(config, path)])
+    .filter(([, value]) => isPresent(value) && value !== false && !isPlainObject(value))
+    .map(([path, value]) => wrongTypeLine(path, value, 'object'));
 }
 
 /**
@@ -505,7 +527,7 @@ function validateConfig(config, options) {
   options = options || {};
 
   const schema = schemaFor(options.target);
-  const errors = runSchema(config, schema);
+  const errors = [...runSchema(config, schema), ...validateSections(config, schema)];
   const warnings = [];
 
   // ─── targets sanity ────────────────────────────────────────────────────

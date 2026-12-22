@@ -21,8 +21,7 @@ const { registerTemplateWatchTargets, watchRescanTargets } = require('../../../.
 
 // The rebuild timeout scales with the lane's load knob and with this
 // machine's measured contention.
-const { POLL_MS, buildRecorder, caseTimeoutMs, rebuildTimeoutMs, waitForRebuild, waitForWatched } = require('../../../lib/timeouts.js');
-const DRAIN_QUIET_POLLS = 20;
+const { POLL_MS, buildRecorder, caseTimeoutMs, rebuildTimeoutMs, waitForFileEvents, waitForQuiet, waitForRebuild, waitForWatched } = require('../../../lib/timeouts.js');
 
 const ACTIVE_THEME = 'toy-theme';
 
@@ -122,15 +121,13 @@ async function startWatch(t, fixture) {
     },
   });
 
+  await waitForFileEvents();
   await elev.init();
   await elev.watch();
   t.after(async () => {
+    await waitForQuiet({ elev, builds });
     await elev.stopWatch();
     watchers.forEach((watcher) => watcher.close());
-    for (let quiet = 0; quiet < DRAIN_QUIET_POLLS;) {
-      await delay(POLL_MS);
-      quiet = elev.watchManager.isBuildRunning() ? 0 : quiet + 1;
-    }
     fixture.cleanup();
   });
   await waitForWatched({ watcher: elev.watcher, files: [...fixture.files] });
@@ -151,6 +148,7 @@ describe('live-decisions', () => {
     const root = mkTmp('omega-rescan-');
     fs.mkdirSync(path.join(root, 'pages'), { recursive: true });
     fs.mkdirSync(path.join(root, '_team'), { recursive: true });
+    await waitForFileEvents();
     const runs = { pages: 0, team: 0 };
     const watchers = watchRescanTargets([
       { dir: path.join(root, 'pages'), kind: 'rescan', rerun: () => { runs.pages += 1; } },
@@ -177,6 +175,7 @@ describe('live-decisions', () => {
   test('closing a watcher cancels the rescan it had queued', { timeout: caseTimeoutMs() }, async (t) => {
     const root = mkTmp('omega-rescan-');
     fs.mkdirSync(path.join(root, 'pages'), { recursive: true });
+    await waitForFileEvents();
     const runs = { pages: 0 };
     const watchers = watchRescanTargets([
       { dir: path.join(root, 'pages'), kind: 'rescan', rerun: () => { runs.pages += 1; } },
@@ -197,8 +196,12 @@ describe('live-decisions', () => {
 
     fs.writeFileSync(path.join(root, 'pages', 'about.md'), '---\npermalink: /about\n---\nabout');
     const deadline = Date.now() + rebuildTimeoutMs();
-    while (events === seen && Date.now() < deadline) {
+    for (let lastWriteAt = Date.now(); events === seen && Date.now() < deadline;) {
       await delay(1);
+      // A write that predates a stream's own start is never replayed.
+      if (Date.now() - lastWriteAt < 2000) continue;
+      fs.writeFileSync(path.join(root, 'pages', 'about.md'), '---\npermalink: /about\n---\nabout');
+      lastWriteAt = Date.now();
     }
     assert.notStrictEqual(events, seen, 'the write reached the watchers');
 

@@ -53,6 +53,8 @@ npx omega cdp eval "/views/main/" "window.desktop.ipc.invoke('my-app:some-channe
 
 Promises are awaited, each held until its value arrives ([how](../devkit/index.md#test-modules-srctest)); results print as JSON, and expressions run with a user gesture (focus()/clipboard-ish APIs behave like real input).
 
+- An `eval` waiting on a page that crashes fails at once, naming the crash. On a Linux that collects crash memory it can fail at the 15 second command limit instead (`CDP timeout`), since the crash is reported only once that memory is written.
+
 ### shot vs capture — the compositing discriminator
 
 `shot` asks ONE renderer for its own surface; `capture` photographs the window the OS composited (the BrowserWindow document + every WebContentsView stacked). They answer different questions:

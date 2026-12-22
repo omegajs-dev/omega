@@ -3,9 +3,6 @@
   "version": "0.0.1",
   "description": "The Daily Build backend (second-skin brand Cloud Functions, offline demo project)",
   "private": true,
-  "engines": {
-    "node": "22"
-  },
   "dependencies": {
     "@omega.js/backend": "file:../../../../packages/backend",
     "firebase-admin": "^13.10.0",

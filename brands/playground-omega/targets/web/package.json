@@ -18,8 +18,5 @@
     "audit": "omega audit",
     "purge": "omega purge"
   },
-  "engines": {
-    "node": ">=24"
-  },
   "license": "UNLICENSED"
 }

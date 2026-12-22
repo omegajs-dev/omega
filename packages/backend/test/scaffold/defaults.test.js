@@ -6,6 +6,7 @@
 
 const path = require('path');
 const jetpack = require('fs-jetpack');
+const yaml = require('yaml');
 
 const { scaffoldDefaults } = require('../../dist/utils/scaffold-defaults.js');
 const { DEFAULT_MARKER, CUSTOM_MARKER, sectionMarkers } = require('../../dist/utils/merge-line-files.js');
@@ -260,6 +261,18 @@ describe('Defaults scaffold: devkit engine + real @omega.js/backend file map', (
     }
   });
 
+  test('deploy-workflow-runs-on-the-brands-toolchain-node-never-the-runtime', async () => {
+    const tmp = makeTmp();
+    jetpack.write(path.join(tmp, 'config', 'omega.json5'), "{ brand: { id: 'acme', name: 'Acme' }, node: { toolchain: 26 }, targets: { backend: { type: 'backend', node: { runtime: 20 } } } }\n");
+    const targetDir = path.join(tmp, 'targets', 'backend');
+    jetpack.dir(targetDir);
+
+    scaffoldDefaults({ outputDir: targetDir, logger: quiet });
+
+    const workflow = yaml.parse(jetpack.read(path.join(tmp, '.github', 'workflows', 'backend-deploy.yml')));
+    assert.strictEqual(workflow.env.NODE_VERSION, '26');
+  });
+
   test('remerge-preserves-consumer-values-and-custom-sections', async () => {
     const tmp = makeTmp();
     scaffoldDefaults({ outputDir: tmp, logger: quiet });
@@ -331,8 +344,8 @@ describe('Defaults scaffold: devkit engine + real @omega.js/backend file map', (
     assert.ok(composed.includes('working-directory: targets/backend'), 'every run step executes in the target dir');
     assert.ok(composed.includes('node "${{ github.workspace }}/node_modules/@omega.js/backend/bin/omega" deploy --direct'), 'the runner runs the framework verb itself, by path');
 
-    // …and installs only this target's workspace, so the runner's node
-    // never installs another target's engines pin.
+    // And it installs only this target's workspace, so the runner never
+    // installs another target's dependencies.
     assert.ok(composed.includes('sfw npm ci --workspace .'), 'the composed job installs only this target, as `npm ci`');
   });
 

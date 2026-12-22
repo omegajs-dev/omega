@@ -11,8 +11,5 @@
     "test": "omega test",
     "clean": "omega clean",
     "deploy": "omega deploy"
-  },
-  "engines": {
-    "node": ">=24"
   }
 }

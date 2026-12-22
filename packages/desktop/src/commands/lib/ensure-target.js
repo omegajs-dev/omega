@@ -4,18 +4,18 @@
  * marker-merge or write-if-changed.
  *
  * The manifest edits go first, so they land before anything that can throw.
- * .nvmrc is only SEEDED here: the postinstall sync-nvmrc script keeps it current.
  *
  * What needs the remote side is NOT here: certs, repos, secrets and the
  * framework freshness check are `omega deploy` prechecks (deploy-precheck.js).
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
-const version = require('wonderful-version');
 const build = require('../../build.js');
 const { ensurePeerDependencies, readProject } = require('./dependencies.js');
+const { composeTargetEnv, nodeVersions, resolveSeedMode } = require('@omega.js/config');
 const { renderSecretsBlock } = require('@omega.js/config/env-delivery');
 const { composeTargetWorkflows, renderStandaloneWorkflow } = require('@omega.js/devkit/ci-workflows');
+const { ensureStandaloneNodePins } = require('@omega.js/devkit/node-pins');
 const { assertScaffoldable } = require('@omega.js/devkit/scaffold-guard');
 const { nudgeBareRequires } = require('@omega.js/devkit/bare-requires');
 const { scaffoldAgentsMd } = require('@omega.js/devkit/agents-md');
@@ -64,41 +64,6 @@ function setupScripts(projectDir, result) {
 }
 
 /**
- * Seed .nvmrc from the framework's pinned Electron runtime when it is missing.
- * An existing pin is left alone: `scripts/sync-nvmrc.js` (the consumer's
- * postinstall) is the ONE reader of the Electron releases feed and owns keeping
- * it current, so this offline seed can never fight it.
- */
-function ensureNvmrc(projectDir, requiredMajor, result) {
-  const nvmrcPath = path.join(projectDir, '.nvmrc');
-
-  if (jetpack.exists(nvmrcPath)) {
-    return;
-  }
-
-  jetpack.write(nvmrcPath, `v${requiredMajor}/*\n`);
-  result.written.push('.nvmrc');
-}
-
-/**
- * Warn when the running Node major is not the target's pin. Never fatal:
- * the pin is written, the remaining steps complete, and manage runs spawn
- * verbs under the app's own Node anyway.
- */
-function checkNodeVersion(projectDir, requiredMajor, warn) {
-  const installedMajor = version.clean(process.version).split('.')[0];
-
-  if (String(installedMajor) === String(requiredMajor)) {
-    return;
-  }
-
-  warn(
-    `Node version mismatch: running v${installedMajor} but Electron requires v${requiredMajor} (matches Electron's bundled Node). `
-    + `Standalone shells: run \`nvm use\` (the .nvmrc is pinned to v${requiredMajor}/*) before the next build.`,
-  );
-}
-
-/**
  * Apply the framework's defaults tree (src/defaults/**) to the target root via
  * the shared devkit engine.
  *
@@ -117,15 +82,13 @@ async function copyDefaults(projectDir, engineLogger, { env } = {}) {
     return;
   }
 
-  // `versions.node` is the pinned `omega.nodeRuntime`, never `engines.node`,
-  // which is a dev floor (`>=24`) and not a renderable version. `githubSecrets`
-  // is generated from the env schema plus the keys the brand's own PRODUCTION
-  // env names: only NAMES reach the workflow file, no value is rendered.
-  const { composeTargetEnv } = require('@omega.js/config');
+  // `versions.node` is the config's `node.toolchain`. `githubSecrets` is
+  // generated from the env schema plus the keys the brand's own PRODUCTION env
+  // names: only NAMES reach the workflow file, no value is rendered.
   const { values: composed } = composeTargetEnv({ targetDir: projectDir, target: 'desktop', environment: 'production', env });
 
   const templateContext = {
-    versions: { ...(package.engines || {}), node: package.omega.nodeRuntime },
+    versions: { node: nodeVersions(projectDir, 'desktop', { env }).toolchain },
     githubSecrets: renderSecretsBlock('desktop', { indent: '  ', values: composed }),
   };
 
@@ -139,7 +102,6 @@ async function copyDefaults(projectDir, engineLogger, { env } = {}) {
   // its home, and the local file is for a STANDALONE project only. So inside a
   // brand monorepo the template's config must not scaffold at all, or a deleted
   // local file comes back on every run.
-  const { resolveSeedMode } = require('@omega.js/config');
   const seed = resolveSeedMode(projectDir);
   const isBrandTarget = !seed.standalone;
 
@@ -170,7 +132,7 @@ async function copyDefaults(projectDir, engineLogger, { env } = {}) {
         'docs/**/*': { retire: true },
       } : {}),
       // Workflow YAMLs are framework-owned: always re-rendered so they track changes in
-      // @omega.js/desktop's defaults (e.g. engines.node bumping when Electron updates). The
+      // @omega.js/desktop's defaults and the config's `node.toolchain`. The
       // renderer is tolerant — GitHub Actions' `${{ secrets.X }}` survives — and
       // the engine skips the write when the rendered content is byte-identical.
       '**/*.{yml,yaml}': { overwrite: true, template: templateContext },
@@ -252,16 +214,11 @@ async function ensureTarget(options) {
   // there is an accident (a verb run from the wrong cwd), so it fails LOUD.
   assertScaffoldable(projectDir);
 
-  // The Electron-bundled Node major, offline: the framework's pinned runtime.
-  // `engines.node` is the honest dev FLOOR (`>=24`), never a version.
-  const requiredMajor = version.clean(package.omega.nodeRuntime).split('.')[0];
-
-  // Manifest edits FIRST — they don't depend on the Node version or the peer
-  // deps being right, and the consumer needs the postinstall script wired up
-  // regardless of what the steps below find.
+  // Manifest edits FIRST: they don't depend on the peer deps being right, and
+  // they land regardless of what the steps below find.
   setupScripts(projectDir, result);
-  ensureNvmrc(projectDir, requiredMajor, result);
-  checkNodeVersion(projectDir, requiredMajor, warn);
+
+  ensureStandaloneNodePins(projectDir, { type: 'desktop', changed: result.changed, env });
 
   await ensurePeerDependencies({ projectDir, package, log, warn, env });
 

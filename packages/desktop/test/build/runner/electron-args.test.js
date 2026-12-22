@@ -3,12 +3,30 @@
 // pretend keychain, so no test asks the login one; a normal run adds the offline
 // switch, which an extended run leaves off, and the app dir comes last.
 // The launch case starts devkit's recorded stand-in, which notes the args it was given.
+// The last case starts a real Electron on Linux, and reads what it writes out on a crash.
 
+const fs = require('node:fs');
+const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/desktop/test');
-const { electronArgs, driveApp } = require('../../../dist/test/runners/app-child.js');
+const {
+  NO_ELECTRON_REASON, resolveElectron, electronArgs, appEnv, spawnApp, childEnded, driveApp,
+} = require('../../../dist/test/runners/app-child.js');
 const { OFFLINE_ARGS } = require('../../../dist/vendor/devkit/test/offline-args.js');
 const { recordTools, NO_RECORDED_TOOLS } = require('../../../dist/vendor/devkit/test/recorded-tools.js');
+
+const PACKAGE_ROOT = path.join(__dirname, '..', '..', '..');
+const BIN = resolveElectron(PACKAGE_ROOT);
+const CORE_FILTER = '/proc/self/coredump_filter';
+const NO_CORE_FILTER = !fs.existsSync(CORE_FILTER) && `this system has no ${CORE_FILTER}`;
+
+// An Electron main that prints its own core setting, then ends.
+const FILTER_MAIN = `
+const fs = require('node:fs');
+const { endRun } = require(${JSON.stringify(path.join(PACKAGE_ROOT, 'dist', 'utils', 'end-run.js'))});
+process.stdout.write(fs.readFileSync(${JSON.stringify(CORE_FILTER)}, 'utf8'));
+endRun(0);
+`;
 
 describe('electron launch args', () => {
   test('GITHUB_ACTIONS=true on linux launches with --no-sandbox', () => {
@@ -48,5 +66,20 @@ describe('electron launch args', () => {
 
     // What the args are is the cases' above; the launch hands over the same ones.
     assert.deepEqual(calls().map(({ tool, args }) => ({ tool, args })), [{ tool: 'electron', args: electronArgs(root, { env: launchEnv }) }]);
+  });
+
+  test('a launched Electron writes no memory to its core, so a crashed page is reported at once', { skip: NO_CORE_FILTER || (!BIN && NO_ELECTRON_REASON) }, async () => {
+    const root = mkTmp('desktop-core-filter-');
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'core-filter-probe', main: 'main.js' }));
+    fs.writeFileSync(path.join(root, 'main.js'), FILTER_MAIN);
+
+    // CI's args carry `--no-sandbox`, which a container's root user needs.
+    const child = spawnApp({ bin: BIN, entry: root, cwd: root, env: appEnv({ CI: 'true' }) });
+    let stdout = '';
+    child.stdout.on('data', (chunk) => { stdout += chunk.toString(); });
+    const end = await childEnded(child);
+
+    assert.deepEqual(end, { code: 0, signal: null }, 'how the app ended');
+    assert.equal(stdout.trim(), '00000000');
   });
 });

@@ -91,7 +91,7 @@ Every bundle goes through @omega.js/devkit's ONE `bundle()` wrapper ([docs/devki
 
 ### Syntax floor — the pinned Electron answers it
 
-webpack encoded the runtime as `target: 'electron-main' | 'electron-preload' | 'web'`. esbuild splits it into `platform` (above) and `target` (the syntax floor), and the floor is READ from the Electron binary the consumer pinned: [src/utils/electron-targets.js](../../packages/desktop/src/utils/electron-targets.js) runs it once per build with `ELECTRON_RUN_AS_NODE` (no window, no focus) and takes `process.versions.node` → `node<version>` for main/preload and `process.versions.chrome` → `chrome<major>` for the renderer. The binary is resolved from the FRAMEWORK's module context — the same lookup `build-config` pins `electronVersion` with, so the bundles compile for the Electron that will actually run them. A binary that can't be run (a CI job with `ELECTRON_SKIP_BINARY_DOWNLOAD`) warns and drops the floor; it never invents a version.
+webpack encoded the runtime as `target: 'electron-main' | 'electron-preload' | 'web'`. esbuild splits it into `platform` (above) and `target` (the syntax floor), and the floor is READ from the Electron binary the consumer pinned: [src/utils/electron-targets.js](../../packages/desktop/src/utils/electron-targets.js) runs it once per build with `ELECTRON_RUN_AS_NODE` (no window, no focus) and takes `process.versions.node` → `node<version>` for main/preload and `process.versions.chrome` → `chrome<major>` for the renderer. The binary is resolved from the FRAMEWORK's module context — the same lookup `build-config` pins `electronVersion` with, so the bundles compile for the Electron that will actually run them. A binary that can't be run (a CI job with `ELECTRON_SKIP_BINARY_DOWNLOAD`) warns and drops the floor; it never invents a version. The config's `node.toolchain` plays no part here: it is the Node the build itself runs on.
 
 ### Node built-ins in the renderer
 
@@ -159,7 +159,7 @@ The `gulp/build-config` task and `electron-builder.yml`'s `win.sign` hook both h
 Env vars set globally:
 
 ```yaml
-NODE_VERSION:  '22'
+NODE_VERSION:  '24'   # the config's node.toolchain
 OMEGA_BUILD_MODE: 'true'
 OMEGA_IS_PUBLISH: 'true'
 OMEGA_IS_SERVER:  'true'

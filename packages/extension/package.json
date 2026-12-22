@@ -61,7 +61,6 @@
     }
   },
   "omega": {
-    "nodeRuntime": "24",
     "vendorAssets": [
       {
         "package": "@omega.js/web",

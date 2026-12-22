@@ -240,6 +240,7 @@ describe('a forwarded launch exits as a duplicate', () => {
 - Every case event is one kit event line on stdout (the kit's `eventLine`, `__WORKKIT_TEST__`); every other line the app prints passes through.
 - `ELECTRON_RUN_AS_NODE` is stripped from the spawn env (it would make Electron behave as Node).
 - On a Linux CI runner every launch passes `--no-sandbox` (`electronArgs` in `src/test/runners/app-child.js`): Electron's SUID sandbox helper aborts where unprivileged user namespaces are restricted, and the app under test is a fixture.
+- On Linux every launch calls devkit's `emptyCores()` first (`spawnApp`, the same file), so a page that crashes ends its run at once, named ([why](../devkit/index.md#test-modules-srctest)).
 - **Consumer-scheme containment.** The consumer's `main.js` (where the real `protocol.handle('<brand.id>', ...)` lives) never runs in the harness, so a `brand://` load there would be handed to the OS, which could launch an installed copy of the app.
   - The harness registers a stub handler for the brand scheme on the default session, so a `brand://` load commits in-process as a blank page.
   - It denies the `openExternal` permission on the default session and every later one, so no navigation hands any scheme to the OS.

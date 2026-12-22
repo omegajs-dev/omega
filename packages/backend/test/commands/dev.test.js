@@ -12,11 +12,45 @@ const EmulatorCommand = require('../../dist/cli/commands/emulator.js');
 const DevCommand = require('../../dist/cli/commands/dev.js');
 const attachLogFile = require('../../dist/cli/utils/attach-log-file.js');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/backend/test');
+const { describe, test, mkTmp, ownEnv } = require('@omega.js/backend/test');
 const package = require('../../package.json');
 
 /** The command a token dispatches to: the table's first match, the dispatcher's own rule. */
 const dispatched = (token) => COMMANDS.find((command) => matchCommand(command, { [token]: true }));
+
+/**
+ * Run `omega dev` on a bare target root (a manifest, no firebase.json) and say
+ * how far it got. A run that reaches the boot line stops there, so a red run
+ * never spawns an emulator.
+ */
+async function runDev(t, config, main = {}) {
+  const tempDir = mkTmp('omega-dev-checks-');
+  fs.writeFileSync(path.join(tempDir, 'package.json'), JSON.stringify({ name: 'dev-checks-backend', version: '0.0.1', dependencies: { '@omega.js/backend': '*', ...package.peerDependencies } }));
+  fs.mkdirSync(path.join(tempDir, 'config'));
+  fs.writeFileSync(path.join(tempDir, 'config', 'omega.json5'), `${config}\n`);
+  const env = ownEnv({ OMEGA_HOME: mkTmp('omega-dev-checks-home-') });
+  const command = new DevCommand({ firebaseProjectPath: tempDir, default: {}, argv: { _: [] }, options: {}, env, ...main });
+
+  const output = [];
+  const restoreTee = attachLogFile.mark();
+  t.mock.method(console, 'log', (...args) => {
+    const line = args.join(' ');
+    output.push(line);
+    if (line.includes('Starting Firebase emulator')) throw new Error('reached the emulator boot');
+  });
+
+  let error = null;
+  try {
+    await command.execute();
+  } catch (e) {
+    error = e;
+  } finally {
+    t.mock.restoreAll();
+    restoreTee();
+  }
+
+  return { error, scaffolded: fs.existsSync(path.join(tempDir, 'firebase.json')), text: output.join('\n') };
+}
 
 describe('The dev verb runs the emulator suite, and serve stays its own verb', () => {
   test('dev-and-its-aliases-dispatch-to-dev', async () => {
@@ -31,41 +65,21 @@ describe('The dev verb runs the emulator suite, and serve stays its own verb', (
     assert.strictEqual(DevCommand.prototype instanceof EmulatorCommand, true, 'dev boots what `omega emulator` boots');
   });
 
-  test('dev-scaffolds-then-halts-in-the-target-checks-before-any-boot', async (t) => {
-    // A bare target root (a manifest, no firebase.json) whose config carries a
-    // secret-shaped key: the scaffold makes the target whole, then the checks'
-    // own config load refuses it, before any boot
-    const tempDir = mkTmp('omega-dev-checks-');
-    fs.writeFileSync(path.join(tempDir, 'package.json'), JSON.stringify({ name: 'dev-checks-backend', version: '0.0.1', dependencies: { '@omega.js/backend': '*', ...package.peerDependencies } }));
-    fs.mkdirSync(path.join(tempDir, 'config'));
-    fs.writeFileSync(path.join(tempDir, 'config', 'omega.json5'), '{ payment: { secretKey: "sk_test_x" } }\n');
-    const command = new DevCommand({ firebaseProjectPath: tempDir, default: {}, argv: { _: [] }, options: {} });
+  test('dev-scaffolds-then-refuses-a-secret-shaped-config-before-any-boot', async (t) => {
+    const { error, scaffolded, text } = await runDev(t, '{ payment: { secretKey: "sk_test_x" } }');
 
-    const output = [];
-    const restoreTee = attachLogFile.mark();
-    // A run that reaches the boot line stops there, so a red run never spawns an emulator
-    t.mock.method(console, 'log', (...args) => {
-      const line = args.join(' ');
-      output.push(line);
-      if (line.includes('Starting Firebase emulator')) throw new Error('reached the emulator boot');
+    assert.match(error?.message, /Secret-shaped keys/, 'the config load refuses the secret-shaped key');
+    assert.strictEqual(scaffolded, true, 'the scaffold wrote firebase.json before the refusal');
+    assert.strictEqual(text.includes('Starting Firebase emulator'), false, 'no emulator boot line');
+  });
+
+  test('dev-runs-the-target-checks-before-any-boot', async (t) => {
+    // Every check reports through `main.test`, so the first one to report ends the run
+    const { error, text } = await runDev(t, '{ brand: { id: "dev-checks" } }', {
+      test: async () => { throw new Error('reached the target checks'); },
     });
 
-    let error = null;
-    let scaffolded = false;
-    try {
-      await command.execute();
-    } catch (e) {
-      error = e;
-    } finally {
-      scaffolded = fs.existsSync(path.join(tempDir, 'firebase.json'));
-      t.mock.restoreAll();
-      restoreTee();
-    }
-
-    const text = output.join('\n');
-    assert.match(error?.message, /Secret-shaped keys/, 'the checks refuse the secret-shaped config');
-    assert.strictEqual(scaffolded, true, 'the scaffold wrote firebase.json before the checks ran');
-    assert.ok(text.includes('TARGET CHECKS'), 'the checks section opened');
+    assert.strictEqual(error?.message, 'reached the target checks', 'the checks run');
     assert.strictEqual(text.includes('Starting Firebase emulator'), false, 'no emulator boot line');
   });
 });

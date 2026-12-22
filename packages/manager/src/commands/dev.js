@@ -1,11 +1,11 @@
 /**
  * `omega dev` (brand root): ONE command boots the local stack: every selected
  * target's own `start` script (`omega dev` in a framework target: the website
- * dev server, the backend emulator suite), each spawned in its own target with
- * its own Node (web/backend pin different majors), output line-prefixed per
- * target, one Ctrl-C stopping everything. The boot order: one freshness sweep
- * for every lane, a manage cycle's boot lane, then the legs, backend first. The
- * flags and the default set: docs/shared/local-dev.md § Brand-root one command.
+ * dev server, the backend emulator suite), each spawned in its own target on the
+ * Node this command was started with, output line-prefixed per target, one
+ * Ctrl-C stopping everything. The boot order: one freshness sweep for every
+ * lane, a manage cycle's boot lane, then the legs, backend first. The flags and
+ * the default set: docs/shared/local-dev.md § Brand-root one command.
  */
 
 // Libraries
@@ -27,7 +27,6 @@ const { NO_TARGETS_LINE } = require('../lib/default-targets.js');
 const { assertFamilyVersions } = require('../lib/preflight.js');
 const { targetScripts } = require('../lib/custom-target.js');
 const { targetEnv } = require('../lib/target-env.js');
-const { resolveTargetNode, nodeEnvFor } = require('../lib/node-version.js');
 const { PICKER_FLAG, assertPickerFlags, assertKnownTargets, parseTargetTokens, buildForwardedFlags } = require('../lib/target-selection.js');
 
 // Every target's dev leg is its own `start` script: `omega dev` in a framework
@@ -313,22 +312,15 @@ module.exports = async (options = {}) => {
 
   for (const name of selected) {
     const entry = targets.find((item) => item.name === name);
-    const node = resolveTargetNode(entry.path, { env });
-    if (node?.error) {
-      console.log(chalk.yellow(`   ⚠ ${name}: ${node.error}, using the inherited node`));
-    }
+    console.log(chalk.dim(`   ${name.padEnd(pad)} → ${leg.join(' ')} in ${entry.dir}`));
 
-    console.log(chalk.dim(`   ${name.padEnd(pad)} → ${leg.join(' ')} in ${entry.dir}${node ? ` (node ${node.major})` : ''}`));
-
-    const legEnv = targetEnv(entry, 'dev', { shell });
     const { child, closed } = startProgram(leg[0], leg.slice(1), {
       cwd: entry.path,
       stdio: ['ignore', 'pipe', 'pipe'],
       // Legs pipe their output — keep chalk colors when the parent's terminal
       // has them (the log tee strips ANSI either way)
       env: {
-        ...legEnv,
-        ...nodeEnvFor(node, { env: legEnv }),
+        ...targetEnv(entry, 'dev', { shell }),
         FORCE_COLOR: process.stdout.isTTY ? '1' : shell.FORCE_COLOR || '0',
         ...(caPem ? { NODE_EXTRA_CA_CERTS: caPem } : {}),
       },

@@ -14,6 +14,7 @@ const fs = require('fs');
 const path = require('path');
 const { createRequire } = require('module');
 const { clearLockOnExit } = require('../chrome-lock.js');
+const { emptyCores } = require('./empty-cores.js');
 
 // The dependency that identifies a BRAND root — every brand installs it.
 const BRAND_DEPENDENCY = '@omega.js/manager';
@@ -121,7 +122,7 @@ const NO_LOCK_FOLDER = process.platform === 'win32' && 'Chrome makes no lock fol
 
 /**
  * Launch the lane's browser. Its lock folder in the temp folder goes once its process
- * has ended, however it ended.
+ * has ended, however it ended, and a page that crashes is reported at once (empty-cores.js).
  *
  * @param {object} [options]
  * @param {string} [options.from] - Directory to resolve puppeteer from (default: cwd)
@@ -134,6 +135,7 @@ async function launchBrowser(options = {}) {
   const { from, args = [], puppeteer, ...launchOptions } = options;
   const driver = puppeteer || resolvePuppeteer(from);
 
+  emptyCores();
   const browser = await driver.launch({
     headless: true,
     protocolTimeout: PROTOCOL_TIMEOUT,

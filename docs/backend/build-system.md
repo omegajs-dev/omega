@@ -11,7 +11,7 @@
 
 | Stage | Command | What happens |
 |---|---|---|
-| Build | `npx omega build` | Stage `src/` → `dist/` (1:1 copy, derived manifest, composed brand⊕local config, public/ boilerplate, .env/.nvmrc/SA) |
+| Build | `npx omega build` | Stage `src/` → `dist/` (1:1 copy, derived manifest, composed brand⊕local config, public/ boilerplate, .env/SA) |
 | Local dev | `npx omega emulator` / `npx omega serve` | Auto-stages first, then watches `src/` — re-staging IS the hot reload |
 | Test | `npx omega test` | Auto-stages first, runs suites against the emulator |
 | Ship | `npx omega deploy` | Auto-stages first, then `firebase deploy` on the staged tree |
@@ -24,7 +24,6 @@ Environment behavior is governed by emulator vs production, not a build flag. Se
 targets/<brand>/targets/backend/
   package.json              # THE target manifest: scripts + runtime deps
   .env                      # local-layer secrets (D15 cascade)
-  .nvmrc                    # Node version pin
   src/
     index.js                # initialize() entry; exports omega.functions
     routes/** schemas/** hooks/** mcp.js
@@ -42,9 +41,10 @@ targets/<brand>/targets/backend/
 - `src/**` → `dist/**` (1:1 copy, no transforms — CJS as-is; `src/public/` handled separately)
 - `dist/public/` → hosting boilerplate (default `index.html` + `404.html` from templates; consumer `src/public/*` overrides win file-by-file)
 - `package.json` → derived manifest (name/engines/deps only; relative `file:` deps respelled one level deeper for stage-local-packages)
+  - `engines.node` is the config's `node.runtime` (default 22), the Node version Google runs the functions on. The target's own `package.json` is never read for it.
+  - It is a bare major: firebase-tools builds the runtime name from it and refuses a range.
 - `config/omega.json5` → composed via `composeTargetConfig` (brand⊕target flattened for the deploy upload boundary — the runtime cannot walk up past it)
 - `.env` → composed from the company, brand and target `.env` files, each with its `.env.<environment>` overlay ([index.md § The env cascade](index.md#the-env-cascade--678))
-- `.nvmrc` → copied from the target root
 - `service-account.json` → from the target root (standalone) or the brand's `.omega/secrets/` (brand targets — the firebase manage service mints it there)
 - `firestore.rules` → **compiled** into `dist/firestore.rules`: the target root's file is the brand's source half, the framework half ships in `@omega.js/backend/templates/firestore.framework.rules`, and `firebase.json` points the emulator and `firebase deploy` at the artifact ([#255](https://github.com/omegajs-dev/omega/issues/255)). Every stage recompiles, so a brand-rules edit reaches a running emulator through the stage watch. The brand's own file is never written by the build — setup owns that.
 

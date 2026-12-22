@@ -12,14 +12,8 @@ const { scaffoldAgentsMd } = require('@omega.js/devkit/agents-md');
 const { renderSecretsBlock } = require('@omega.js/config/env-delivery');
 const { composeTargetWorkflows, renderStandaloneWorkflow } = require('@omega.js/devkit/ci-workflows');
 
-// Load package
-const package = build.getPackage('main');
+// The framework's own root
 const rootPathPackage = build.getRootPath('main');
-
-// Get clean versions — the pinned consumer Node (omega.nodeRuntime), NOT
-// engines.node: engines is the honest dev floor (>=24), templates need a
-// concrete version to render (.nvmrc etc.)
-const cleanVersions = { versions: { ...package.engines, node: package.omega.nodeRuntime } };
 
 // File MAP — rule vocabulary is the devkit defaults engine's (minimatch patterns,
 // last-match-wins). Engine built-ins, never rules here, cover:
@@ -87,11 +81,6 @@ const FILE_MAP = {
     overwrite: false,
   },
 
-  // Files to run templating on
-  '.nvmrc': {
-    template: cleanVersions,
-  },
-
   // Files to skip
   '**/__temp/**/*': {
     skip: true,
@@ -135,7 +124,7 @@ function escapeSingleQuoted(value) {
   return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\r?\n/g, ' ');
 }
 
-function siteTokenTransform(contents, item, { config, composed }) {
+function siteTokenTransform(contents, item, { config, versions, composed }) {
   const ext = path.extname(item.name).toLowerCase().slice(1);
   if (!TEMPLATE_EXTENSIONS.includes(ext)) {
     return contents;
@@ -144,7 +133,7 @@ function siteTokenTransform(contents, item, { config, composed }) {
   try {
     return template(contents, {
       site: config,
-      versions: cleanVersions.versions,
+      versions,
       extension: {
         name: escapeSingleQuoted((config.brand?.name || '').trim()),
         description: escapeSingleQuoted(resolveAppDescription(config)),
@@ -174,13 +163,17 @@ function scaffoldDefaults(options) {
   // `targets.*` is its home. The template's config scaffolds for a STANDALONE
   // project only, or every verb would bring a deleted local file back.
   const fileMap = { ...FILE_MAP };
-  const { composeTargetEnv, resolveSeedMode } = require('@omega.js/config');
+  const { composeTargetEnv, nodeVersions, resolveSeedMode } = require('@omega.js/config');
   const seed = resolveSeedMode(outputDir);
   // The composed half both lanes render with: the brand's PRODUCTION
   // values, whose NAMES are the consumer's own keys the schema never declared.
   const { values: composed } = composeTargetEnv({ targetDir: outputDir, target: 'extension', environment: 'production', env: options.env });
   // What both lanes' site tokens render from, read per run in the caller's `env`
-  const tokens = { config: build.getConfig({ env: options.env }), composed };
+  const tokens = {
+    config: build.getConfig({ env: options.env }),
+    versions: { node: nodeVersions(outputDir, 'extension', { env: options.env }).toolchain },
+    composed,
+  };
   if (!seed.standalone) {
     fileMap['config/omega.json5'] = { skip: true };
     // In a brand the BRAND ROOT is the one doc home: per-target CHANGELOG.md
