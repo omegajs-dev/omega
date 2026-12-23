@@ -30,11 +30,11 @@ const ROUTES = { [HOUSE_LOGO]: { abort: true } };
 
 // A brand's RESOLVED config: two packaged providers it enabled (nothing else
 // declared, so the defaults are what draw them), one of its own with card
-// fields, and one with nothing to draw
+// fields and no switch written, and one with nothing to draw
 const CONNECTIONS_CONFIG = {
   google: { ...PACKAGED.google, enabled: true },
   twitch: { ...PACKAGED.twitch, enabled: true },
-  'house-sso': { enabled: true, name: 'House SSO', logo: HOUSE_LOGO },
+  'house-sso': { name: 'House SSO', logo: HOUSE_LOGO },
   'no-card': { enabled: true },
 };
 
@@ -175,11 +175,17 @@ describe('connections-cards', () => {
   test('a disabled provider is hidden, and a page with nothing enabled says so', async () => {
     const { cards, empty } = await shownCards({
       google: { ...PACKAGED.google, enabled: false },
-      twitch: { ...PACKAGED.twitch, enabled: false },
+      twitch: false,
     });
 
-    assert.deepStrictEqual(cards, [], 'a disabled provider stays hidden even when its card exists, and never draws a warning');
+    assert.deepStrictEqual(cards, [], 'a disabled provider stays hidden even when its card exists, and never draws a warning, however the brand wrote it off');
     assert.strictEqual(empty, true, 'the empty message is shown instead');
+  });
+
+  test('a provider listed with no entry at all draws no card, not even a warning', async () => {
+    const { cards } = await shownCards({ twitch: null });
+
+    assert.deepStrictEqual(cards, []);
   });
 
   test('a config key that is not a legal provider name never shows a live card', async () => {

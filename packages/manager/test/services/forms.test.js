@@ -7,7 +7,9 @@
  * run over test streams, since they wait for a person at a keyboard.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after, mkTmp, ownEnv, needs } = require('@omega.js/devkit/test');
+const path = require('node:path');
+const { describe, test, before, after, mkTmp, writeTree, ownEnv, needs } = require('@omega.js/devkit/test');
+const jetpack = require('fs-jetpack');
 
 const opener = require('@omega.js/devkit/open');
 const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
@@ -62,17 +64,21 @@ function subscription(planId = 'grandmaster', planName = 'Grandmaster') {
   };
 }
 
-/** One run of the service, the operator credential naming the case's `project` (none: no credential). */
-function runService(config, { project, options = {}, brandRoot = BARE_ROOT } = {}) {
+/**
+ * One run of the service, the operator credential naming the case's `project` (none: no credential)
+ * or the `keyFile` given, as the `.env` line writes it.
+ */
+function runService(config, { project, keyFile = project?.keyFile, options = {}, brandRoot = BARE_ROOT, companyRoot = null } = {}) {
   return service.run({
     brandId: 'fixture-brand',
     brandRoot,
+    companyRoot,
     brandConfig: config,
     brand: { id: 'fixture-brand', config, enabledTargets: Object.keys(config.targets || {}), targets: [] },
     targets: [],
     operations: OPERATIONS.forms,
     options: {
-      env: ownEnv({ SLAPFORM_SERVICE_ACCOUNT: project?.keyFile, SLAPFORM_API_KEY: undefined, OMEGA_ACCOUNT_PASSWORD__SUPPORT_FIXTURE_BRAND_TEST: PASSWORD }),
+      env: ownEnv({ SLAPFORM_SERVICE_ACCOUNT: keyFile, SLAPFORM_API_KEY: undefined, OMEGA_ACCOUNT_PASSWORD__SUPPORT_FIXTURE_BRAND_TEST: PASSWORD }),
       ...options,
     },
     serviceData: {},
@@ -139,6 +145,32 @@ describe('forms', () => {
     assert.match(result.reason, /SLAPFORM_SERVICE_ACCOUNT/);
   });
 
+  // ─── The key file a relative path names ──────────────────────────────────────
+  test('forms: a key file at no level is an error naming each place looked in', async () => {
+    const brandRoot = mkTmp('omega-slapform-brand-');
+    const companyRoot = mkTmp('omega-slapform-company-');
+    const keyFile = path.join('.omega', 'secrets', 'slapform.json');
+
+    await assert.rejects(runService(brandConfig(), { brandRoot, companyRoot, keyFile }), {
+      message: `Service-account file not found: looked in ${path.join(brandRoot, keyFile)} and ${path.join(companyRoot, keyFile)}`,
+    });
+    await assert.rejects(runService(brandConfig(), { brandRoot, keyFile }), {
+      message: `Service-account file not found: looked in ${path.join(brandRoot, keyFile)}`,
+    });
+  });
+
+  test('forms: a key path that climbs out of the brand is refused, and the error names it, though a key file is there', async () => {
+    const root = writeTree({
+      'slapform.json': JSON.stringify({ project_id: 'demo-omega-outside', client_email: 'suite@demo-omega-outside.test', private_key: 'fixture-key' }),
+      'brand/config/omega.json5': '{}',
+    }, 'omega-slapform-outside-');
+
+    await assert.rejects(runService(brandConfig(), { brandRoot: path.join(root, 'brand'), keyFile: '../slapform.json' }), (error) => {
+      assert.ok(error.message.includes('../slapform.json'), error.message);
+      return true;
+    });
+  });
+
   test('setup: interactive Disable writes slapform.enabled: false, keeps the section\'s other keys, and skips the service', async () => {
     const config = brandConfig({ slapform: { formId: null } });
     const brandRoot = rootWith("{ enabled: true, plan: 'grandmaster' }");
@@ -196,6 +228,24 @@ describe('forms', () => {
       assert.strictEqual(result.state.ownerUid, OWNER_UID);
       assert.strictEqual(result.output.form.synced, true);
       assert.strictEqual(result.output.user.synced, true);
+    });
+
+    // One line in the company's `.env` names one path for every brand of it
+    test('forms: a relative key path is the company\'s file when the brand has none, and the brand\'s own when it has one', async () => {
+      const brandRoot = mkTmp('omega-slapform-brand-');
+      const companyRoot = mkTmp('omega-slapform-company-');
+      const keyFile = path.join('.omega', 'secrets', 'slapform.json');
+      const [ofCompany, ofBrand] = [await projectWith(), await projectWith()];
+      const run = () => runService(brandConfig(), { brandRoot, companyRoot, keyFile });
+
+      jetpack.write(path.join(companyRoot, keyFile), ofCompany.serviceAccount);
+      assert.strictEqual((await run()).status, 'success');
+      assert.deepStrictEqual(ofCompany.reads(), [FORM_PATH, FORM_PATH, USER_PATH]);
+
+      jetpack.write(path.join(brandRoot, keyFile), ofBrand.serviceAccount);
+      assert.strictEqual((await run()).status, 'success');
+      assert.deepStrictEqual(ofBrand.reads(), [FORM_PATH, FORM_PATH, USER_PATH]);
+      assert.strictEqual(ofCompany.reads().length, 3, 'the company\'s account is asked nothing more');
     });
 
     test('forms: extra Slapform-written subscription fields do not count as drift', async () => {

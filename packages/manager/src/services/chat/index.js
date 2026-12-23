@@ -46,7 +46,7 @@ module.exports.run = createServiceRunner({
     let db;
     let authAdmin;
     if (env.CHATSY_SERVICE_ACCOUNT) {
-      const serviceAccount = loadServiceAccount(env.CHATSY_SERVICE_ACCOUNT, context.brandRoot);
+      const serviceAccount = loadServiceAccount(env.CHATSY_SERVICE_ACCOUNT, context);
       db = new FirestoreREST(serviceAccount);
       authAdmin = createAuthAdmin(serviceAccount);
     }
@@ -114,7 +114,7 @@ module.exports.run = createServiceRunner({
       // which retires the ask for good.
       const gate = await requestServiceInput(context, serviceInputSpec('chat'));
       if (gate) return gate;
-      db = new FirestoreREST(loadServiceAccount(env.CHATSY_SERVICE_ACCOUNT, context.brandRoot));
+      db = new FirestoreREST(loadServiceAccount(env.CHATSY_SERVICE_ACCOUNT, context));
     }
 
     return { db, agentId };

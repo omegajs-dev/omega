@@ -1,7 +1,7 @@
-// The dispatch lane's run follower: `omega deploy` delegates to `omega release`,
-// which dispatches, then calls the ONE devkit follower with the repo and
-// workflow the dispatch used; its verdict is the verb's exit code. The
-// follower's own behavior is pinned in devkit's `test/commands/deploy/follow.test.js`.
+// The dispatch lane's hand-off: `omega deploy` delegates to `omega release`, which
+// gives devkit's ONE `dispatchAndFollow` the address, the folder and the inputs of
+// this release, and its failure is the verb's exit code. What that function does
+// with them is pinned in devkit's `test/commands/deploy/dispatch.test.js`.
 
 const path = require('path');
 const fs = require('fs');
@@ -12,13 +12,9 @@ const RELEASE = path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands',
 
 // The vendored devkit the command loads, so each patch lands on the instance it calls.
 const devkitDeploy = require('../../../../dist/vendor/devkit/deploy.js');
-const devkitFollow = require('../../../../dist/vendor/devkit/deploy-follow.js');
-const devkitRecord = require('../../../../dist/vendor/devkit/deploy-record.js');
+const devkitDispatch = require('../../../../dist/vendor/devkit/deploy-dispatch.js');
 const attachLogFile = require('../../../../dist/vendor/devkit/attach-log-file.js');
 const { CI_FLAGS } = require('../../../../dist/vendor/devkit/ci.js');
-
-// The dispatch a stub stands in for: accepted, on the ONE lane.
-const LANE = { mode: 'snapshot', ref: 'omega-deploy' };
 
 /**
  * A desktop target inside a brand that names its repo, run as cwd.
@@ -42,45 +38,26 @@ function stageBrand() {
   return targetDir;
 }
 
+/** The function's own answer for a run that ends well: nothing is followed on a dry run. */
+const ends = ({ dryRun }) => ({ dispatched: !dryRun, conclusion: dryRun ? null : 'success' });
+
 /**
- * Run the release verb from a staged target with the network steps swapped out. The verb
+ * Run the release verb from a staged target with the hand-off swapped out. The verb
  * DESTRUCTURES its imports at load, so it is dropped from the cache and re-required inside the patch.
  * @param {import('node:test').TestContext} t - The case, which keeps what the verb prints.
- * @param {object} follower - What `followRun` does for this run.
- * @param {object} [options] - Extra verb options for this run (the fan-out's `--snapshot`).
- * @param {object} [token] - `env`: what `GH_TOKEN` holds (null: never exported); `resolved`: what
- *   devkit's `resolveToken()` chain answers (null: no token anywhere, `gh` included).
- * @returns {Promise<{ sent: object[], followed: object[], error: Error|null, lines: string[], targetDir: string }>} The run's record.
+ * @param {object} [run] - `dispatch`: what `dispatchAndFollow` does; `options`: extra verb options;
+ *   `envToken`: what `GH_TOKEN` holds (null: never exported); `resolved`: what devkit's
+ *   `resolveToken()` chain answers (null: no token anywhere, `gh` included).
+ * @returns {Promise<{ handed: object[], error: Error|null, lines: string[], targetDir: string }>} The run's record.
  */
-async function runRelease(t, follower, options = {}, token = {}) {
-  const envToken = 'env' in token ? token.env : 'tok';
-  const resolvedToken = 'resolved' in token ? token.resolved : 'tok';
+async function runRelease(t, { dispatch = ends, options = {}, envToken = 'tok', resolved = 'tok' } = {}) {
   const targetDir = stageBrand();
-  const followed = [];
-  const sent = [];
+  const handed = [];
   const patched = [
-    [devkitDeploy, 'deployViaDispatch', async (args) => {
-      sent.push(args);
-      // The executor's own answer shape (`buildDispatch`): the verb prints the
-      // plan's runs url, and labels the dispatch with the `sha` and holds the
-      // followed run's head to it, so a stub that dropped it hid both.
-      return {
-        sha: args.snapshot || null,
-        plan: {
-          method: 'POST',
-          url: `https://api.github.com/repos/${args.owner}/${args.repo}/actions/workflows/${args.workflow}/dispatches`,
-          body: { ref: LANE.ref, ...(args.inputs ? { inputs: args.inputs } : {}) },
-          runsUrl: `https://github.com/${args.owner}/${args.repo}/actions/workflows/${args.workflow}`,
-        },
-        dispatched: !args.dryRun,
-        lane: LANE,
-      };
-    }],
-    [devkitDeploy, 'resolveToken', () => resolvedToken],
-    [devkitRecord, 'recordDeploy', () => {}],
-    [devkitFollow, 'followRun', async (args) => {
-      followed.push(args);
-      return follower(args);
+    [devkitDeploy, 'resolveToken', () => resolved],
+    [devkitDispatch, 'dispatchAndFollow', async (args) => {
+      handed.push(args);
+      return dispatch(args);
     }],
   ];
   assertStubsLoaded(RELEASE, patched.map(([module]) => module));
@@ -112,127 +89,76 @@ async function runRelease(t, follower, options = {}, token = {}) {
     delete require.cache[require.resolve(RELEASE)];
   }
 
-  return { sent, followed, error, lines, targetDir };
+  return { handed, error, lines, targetDir };
 }
+
+/** The `Logs:` lines a run printed. */
+const logsLines = (lines) => lines.filter((line) => /\bLogs: /.test(line));
 
 describe('deploy dispatch: the run is followed, and its conclusion is the verb\'s', () => {
   const step = steps();
 
-  test('the dispatched run is followed with the repo and workflow the dispatch used', step(async (t) => {
-    const { sent, followed, error, targetDir } = await runRelease(t, async () => ({ run: {}, conclusion: 'success' }));
+  // The repo is the one the brand's config names, and the workflow is the
+  // per-target name the scaffold composed at the brand root. `--snapshot` is
+  // the brand root's word to the verb, never typed.
+  test('the hand-off carries the brand\'s repo, the composed workflow, the target\'s folder and type, and the snapshot', step(async (t) => {
+    const { handed, error, targetDir } = await runRelease(t, { options: { snapshot: 'abc1234567890' } });
 
-    assert.strictEqual(error, null);
-
-    // The dispatch address is devkit's ONE helper's: the repo the brand's
-    // config names, and the per-target workflow the scaffold composed at
-    // the brand root.
-    assert.strictEqual(sent.length, 1);
-    assert.deepStrictEqual({ owner: sent[0].owner, repo: sent[0].repo, workflow: sent[0].workflow }, { owner: 'Acme-Org', repo: 'acme-omega', workflow: 'desktop-build.yml' });
-    assert.strictEqual(followed.length, 1);
-    assert.strictEqual(followed[0].owner, 'Acme-Org');
-    assert.strictEqual(followed[0].repo, 'acme-omega');
-    // The COMPOSED name, the one the dispatch itself named.
-    assert.strictEqual(followed[0].workflow, 'desktop-build.yml');
-    assert.strictEqual(followed[0].token, 'tok');
-    assert.strictEqual(followed[0].since instanceof Date, true);
+    assert.strictEqual(error, null, error && error.message);
+    assert.strictEqual(handed.length, 1);
+    const [{ type, owner, repo, workflow, dir, snapshot }] = handed;
+    assert.deepStrictEqual({ type, owner, repo, workflow, dir: fs.realpathSync(dir), snapshot }, {
+      type: 'desktop', owner: 'Acme-Org', repo: 'acme-omega', workflow: 'desktop-build.yml', dir: fs.realpathSync(targetDir), snapshot: 'abc1234567890',
+    });
     // And the whole verb went to the target's own deploy log, the name
     // every target's deploy writes, never logs/ci.log.
     assert.strictEqual(fs.existsSync(path.join(targetDir, 'logs', 'deploy.log')), true);
     assert.strictEqual(fs.existsSync(path.join(targetDir, 'logs', 'ci.log')), false);
   }));
 
-  // The brand root pushes the snapshot ONCE and hands every target of the
-  // run the sha, so this verb dispatches against it and pushes nothing.
-  // The flag is the root's word to the verb, never typed.
-  test('--snapshot=<sha> reaches the executor as the run\'s snapshot', step(async (t) => {
-    const { sent, followed, error, lines } = await runRelease(
-      t,
-      async () => ({ run: {}, conclusion: 'success' }),
-      { snapshot: 'abc1234567890' },
-    );
+  test('--platforms and --ref reach the hand-off', step(async (t) => {
+    const { handed, error } = await runRelease(t, { options: { platforms: 'mac', ref: 'release-lane' } });
 
-    assert.strictEqual(error, null);
-    assert.strictEqual(sent.length, 1);
-    assert.strictEqual(sent[0].snapshot, 'abc1234567890');
+    assert.strictEqual(error, null, error && error.message);
+    assert.strictEqual(handed[0].inputs.platforms, 'mac');
+    assert.strictEqual(handed[0].ref, 'release-lane');
+  }));
 
-    // And the sha the executor answers with is what the run is BOTH
-    // labelled with and held to: the dispatch line names it, and the
-    // follower refuses a run whose head is anything else.
-    const said = lines.join('\n');
-    const dispatchLine = 'Dispatched desktop-build.yml (snapshot lane, ref omega-deploy @ abc1234)';
-    assert.ok(said.includes(dispatchLine), `expected ${JSON.stringify(said)} to include ${JSON.stringify(dispatchLine)}`);
-    assert.strictEqual(followed.length, 1);
-    assert.strictEqual(followed[0].headSha, 'abc1234567890');
+  test('a real run ends on the Logs: line, and a dry one, which needs no token, prints none', step(async (t) => {
+    const real = await runRelease(t);
+    const dry = await runRelease(t, { options: { dryRun: true, snapshot: 'abc1234567890' }, envToken: null, resolved: null });
+
+    assert.deepStrictEqual([real.error, dry.error], [null, null]);
+    assert.strictEqual(logsLines(real.lines).length, 1, real.lines.join('\n'));
+    assert.deepStrictEqual(logsLines(dry.lines), []);
+    assert.deepStrictEqual([dry.handed[0].dryRun, dry.handed[0].snapshot], [true, 'abc1234567890'], 'the preview is the same hand-off');
   }));
 
   // The token chain is devkit's ONE resolver, `GH_TOKEN` → `GITHUB_TOKEN` →
-  // `gh auth token`, which every other target and this verb's own follower
-  // already use, so a machine signed in with `gh` and holding no variable
-  // at all still dispatches.
+  // `gh auth token`, which every other target already uses, so a machine signed
+  // in with `gh` and holding no variable at all still dispatches.
   test('a signed-in `gh` and no GH_TOKEN in the env still dispatches: the token chain is the one resolver', step(async (t) => {
-    const { sent, followed, error } = await runRelease(
-      t,
-      async () => ({ run: {}, conclusion: 'success' }),
-      {},
-      { env: null, resolved: 'gh-cli-token' },
-    );
+    const { handed, error } = await runRelease(t, { envToken: null, resolved: 'gh-cli-token' });
 
-    assert.strictEqual(error, null);
-    assert.strictEqual(sent.length, 1);
-    assert.strictEqual(followed[0].token, 'gh-cli-token');
+    assert.strictEqual(error, null, error && error.message);
+    assert.strictEqual(handed.length, 1);
   }));
 
   test('no token anywhere refuses by name, before the dispatch', step(async (t) => {
-    const { sent, error, targetDir } = await runRelease(
-      t,
-      async () => ({ run: {}, conclusion: 'success' }),
-      {},
-      { env: null, resolved: null },
-    );
+    const { handed, error, targetDir } = await runRelease(t, { envToken: null, resolved: null });
 
-    assert.strictEqual(error === null, false);
-    assert.ok(error.message.includes('GH_TOKEN'), `expected ${JSON.stringify(error.message)} to include "GH_TOKEN"`);
-    assert.ok(error.message.includes('gh auth login'), `expected ${JSON.stringify(error.message)} to include "gh auth login"`);
-    assert.strictEqual(sent.length, 0);
+    assert.match(error && error.message, /GH_TOKEN[\s\S]*gh auth login/);
+    assert.strictEqual(handed.length, 0);
     // The tee attached before the token check, so the harness's detach
     // above popped this verb's layer and not the `omega test` log under it.
     assert.strictEqual(fs.existsSync(path.join(targetDir, 'logs', 'deploy.log')), true);
   }));
 
-  // The preview and the dispatch are ONE call, so `--dry-run --snapshot=<sha>`
-  // prints the plan built with the sha the fan-out pushed and its ref.
-  test('a --dry-run threads the snapshot and sends nothing, and the runs url is the PLAN\'s', step(async (t) => {
-    const { sent, followed, error, lines } = await runRelease(
-      t,
-      async () => ({ run: {}, conclusion: 'success' }),
-      { dryRun: true, snapshot: 'abc1234567890', platforms: 'mac' },
-      // A dry run resolves no token: every step under it is a read or a plan.
-      { env: null, resolved: null },
-    );
+  test('a hand-off that throws is the verb throwing, so a red run exits 1', step(async (t) => {
+    const red = new Error('desktop-build.yml concluded failure: https://github.com/Acme-Org/acme-omega/actions/runs/7');
 
-    assert.strictEqual(error, null);
-    assert.strictEqual(sent.length, 1);
-    assert.strictEqual(sent[0].dryRun, true);
-    assert.strictEqual(sent[0].snapshot, 'abc1234567890');
-    assert.strictEqual(followed.length, 0);
+    const { error } = await runRelease(t, { dispatch: async () => { throw red; } });
 
-    const preview = lines.join('\n');
-    // The header names the LANE, the same spelling the other three verbs
-    // print (docs/shared/deploys.md); the sha rides the Dispatched line only.
-    const header = 'DRY RUN (snapshot lane, ref omega-deploy)';
-    const runsUrl = 'https://github.com/Acme-Org/acme-omega/actions/workflows/desktop-build.yml';
-    assert.ok(preview.includes(header), `expected ${JSON.stringify(preview)} to include ${JSON.stringify(header)}`);
-    assert.ok(!preview.includes('abc1234'), `expected ${JSON.stringify(preview)} not to include "abc1234"`);
-    assert.ok(preview.includes(runsUrl), `expected ${JSON.stringify(preview)} to include ${JSON.stringify(runsUrl)}`);
-  }));
-
-  test('a follower that throws is the verb throwing, so a red run exits 1', step(async (t) => {
-    const { error } = await runRelease(t, async () => {
-      throw new Error('desktop-build.yml concluded failure: https://github.com/Acme-Org/acme-omega/actions/runs/7');
-    });
-
-    const message = error && error.message;
-    assert.ok(message.includes('concluded failure'), `expected ${JSON.stringify(message)} to include "concluded failure"`);
-    assert.ok(message.includes('actions/runs/7'), `expected ${JSON.stringify(message)} to include "actions/runs/7"`);
+    assert.strictEqual(error, red);
   }));
 });

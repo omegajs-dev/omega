@@ -1,31 +1,43 @@
 /**
- * the contact blueprint's facts rail. The layout's median-reply
- * default shipped a RAW `<15m` into markup: production minification reads
- * the bogus tag, eats the value's closing `</span>` and the item's `</div>`,
- * the remaining three facts nest inside the first, and visitors read a
- * literal `< span>`. Pinned over a real PRODUCTION build (the minifier is
- * production-only) of the packaged contact page — no consumer data involved,
- * which is exactly how a brand riding the blueprint default meets the bug.
+ * The contact page's facts rail. A fact's number is text, never markup: a raw
+ * `<15m` reads as a tag to the production minifier, which then eats the value's
+ * closing `</span>` and the item's `</div>`. Pinned over a real production build
+ * (the minifier is production-only) of a brand's own contact page.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/web/test');
+const { describe, test, mkTmp } = require('@omega.js/web/test');
 
 const { buildSite, BARE } = require('../../lib/build.js');
 
 const bareData = JSON.parse(fs.readFileSync(path.join(BARE, 'site-data.json'), 'utf8'));
 
-describe('contact-facts', () => {
-  test('the facts rail survives minification: four sibling facts, no literal `< span>`', async () => {
-    const pages = await buildSite(BARE, bareData, { environment: 'production' }, 'contact-facts');
-    const html = pages.get('/contact');
-    assert.ok(html, 'the packaged contact page built');
+/** A brand's /contact on the packaged layout, its own facts in the sidecar. */
+function makeConsumer(numbers) {
+  const consumerDir = path.join(mkTmp('omega-contact-facts-'), 'src');
+  fs.mkdirSync(path.join(consumerDir, 'pages'), { recursive: true });
+  fs.writeFileSync(
+    path.join(consumerDir, 'pages', 'contact.md'),
+    ['---', 'layout: blueprint/contact', 'permalink: /contact', '---', ''].join('\n'),
+  );
+  fs.writeFileSync(
+    path.join(consumerDir, 'pages', 'contact.11tydata.json'),
+    JSON.stringify({ stats: { items: numbers.map((number) => ({ number, label: 'Fact', sublabel: 'Line' })) } }),
+  );
 
-    assert.ok(!html.includes('< span>'), 'no swallowed tag leaks into the copy visitors read');
-    assert.ok(html.includes('&lt;15m'), 'the median-reply fact ships its angle bracket as an entity');
-    assert.strictEqual((html.match(/omega-facts__item/g) || []).length, 4, 'all four facts render');
-    assert.strictEqual((html.match(/data-omega-countup>[^<]*<\/span>/g) || []).length, 4, 'every fact value closes its own span: the four items stay siblings');
-    assert.strictEqual((html.match(/omega-facts__sub/g) || []).length, 4, 'and each keeps its sublabel');
+  return consumerDir;
+}
+
+describe('contact-facts', () => {
+  test('a fact whose number starts with an angle bracket prints it, and the facts stay siblings', async () => {
+    const consumerDir = makeConsumer(['<15m', '&lt;2h', '24/7']);
+    const pages = await buildSite(consumerDir, bareData, { environment: 'production' }, 'contact-facts');
+    const html = pages.get('/contact');
+    assert.ok(html, 'the contact page built');
+
+    const values = [...html.matchAll(/data-omega-countup>([^<]*)<\/span>/g)].map(([, value]) => value);
+    assert.deepStrictEqual(values, ['&lt;15m', '&lt;2h', '24/7'], 'every value prints as text and closes its own span');
+    assert.strictEqual((html.match(/omega-facts__sub/g) || []).length, 3, 'and each keeps its sublabel');
   });
 });

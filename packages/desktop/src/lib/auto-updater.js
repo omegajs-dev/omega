@@ -6,10 +6,13 @@
 // The 30-day timer counts from the FIRST download and no later one resets it; it is
 // cleared only when the app launches at the pending version.
 
+const { onUnlessOff } = require('@omega.js/config/env-when');
 const LoggerLite = require('./logger-lite.js');
 const logger = new LoggerLite('auto-updater');
 
 const STORAGE_KEY = 'autoUpdater';
+
+const updaterOn = onUnlessOff('autoUpdate.enabled');
 
 // How long the user must be idle before a downloaded update installs itself. Hardcoded,
 // not config-shaped: tune here. The test values let a real download, idle wait and
@@ -31,7 +34,6 @@ const SIMULATED_VERSION = '999.0.0';
 // and at the idle evaluator's cadence (in-process arithmetic) it would hammer GitHub at
 // 60 times the necessary rate.
 const DEFAULTS = {
-  enabled:               true,
   startupDelayMs:           10 * 1000,           // 10s after whenReady
   feedCheckIntervalMs:      60 * 60 * 1000,      // 1h — feed poll cadence
   idleEvalIntervalMs:        1 * 60 * 1000,      // 1m — idle-install evaluator cadence
@@ -58,6 +60,7 @@ let updaterEnv = process.env;
 const autoUpdater = {
   _initialized: false,
   _omega:       null,
+  _enabled:     true,
   _library:     null,
   _options:     null,
   _state:       freshState(),
@@ -81,9 +84,25 @@ const autoUpdater = {
 
     const cfg = (omega && omega.config && omega.config.autoUpdate) || {};
     autoUpdater._options = { ...DEFAULTS, ...cfg };
+    autoUpdater._enabled = updaterOn(omega.config);
 
-    if (autoUpdater._options.enabled === false) {
-      logger.log('auto-updater disabled via config.autoUpdate.enabled=false');
+    // IPC: renderer status query + actions, BEFORE the off switch: the preload exposes
+    // these calls whatever the config says, and one with no handler rejects in the page.
+    // Unhandle first so re-init is idempotent.
+    if (omega && omega.ipc) {
+      const channels = [
+        ['desktop:auto-updater:status',     async () => autoUpdater.getStatus()],
+        ['desktop:auto-updater:check-now',  async () => autoUpdater.checkNow({ userInitiated: true })],
+        ['desktop:auto-updater:install-now', async () => autoUpdater.installNow()],
+      ];
+      for (const [chan, fn] of channels) {
+        omega.ipc.unhandle(chan);
+        omega.ipc.handle(chan, fn);
+      }
+    }
+
+    if (!autoUpdater._enabled) {
+      logger.log(`auto-updater disabled (config.${updaterOn.path} is false, or its section is)`);
       return;
     }
 
@@ -98,17 +117,8 @@ const autoUpdater = {
       autoUpdater._wireElectronUpdater();
     }
 
-    // 3. IPC: renderer status query + actions. Unhandle first so re-init is idempotent.
+    // 3. The renderer half of the activity signal the idle install reads.
     if (omega && omega.ipc) {
-      const channels = [
-        ['desktop:auto-updater:status',     async () => autoUpdater.getStatus()],
-        ['desktop:auto-updater:check-now',  async () => autoUpdater.checkNow({ userInitiated: true })],
-        ['desktop:auto-updater:install-now', async () => autoUpdater.installNow()],
-      ];
-      for (const [chan, fn] of channels) {
-        omega.ipc.unhandle(chan);
-        omega.ipc.handle(chan, fn);
-      }
       // Activity ping from preload (debounced renderer-side mouse/keyboard/focus).
       // Listener (not handle) — fire-and-forget, no response needed. Set-backed
       // listener registry deduplicates same-fn re-adds, so re-init is safe.
@@ -170,6 +180,11 @@ const autoUpdater = {
 
   async checkNow(opts) {
     opts = opts || {};
+    // The menu, the tray and the renderer call this whatever the config says
+    if (!autoUpdater._enabled) {
+      logger.log('Skipping check: the updater is off in config');
+      return autoUpdater.getStatus();
+    }
     autoUpdater._state.lastCheckedAt = Date.now();
 
     if (!autoUpdater._readyToCheck()) {
@@ -292,6 +307,7 @@ const autoUpdater = {
     autoUpdater._idleEvalIntervalId  = null;
     autoUpdater._pendingTimers = [];
     autoUpdater._initialized   = false;
+    autoUpdater._enabled       = true;
     autoUpdater._library       = null;
     autoUpdater._userInitiated = false;
     autoUpdater._devSimulating = false;

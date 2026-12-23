@@ -2,50 +2,19 @@
  * PUT /admin/post - Edit blog post
  * Admin/blogger endpoint to edit existing blog posts via GitHub
  */
-import { Octokit } from '@octokit/rest';
 import fetch from 'wonderful-fetch';
 
 import { cleanBody } from './clean-body.js';
 import dispatchDeploy from './dispatch-deploy.js';
 import { uploadPost } from './upload-post.js';
-import { cmsContext } from '../../../helpers/web-target.js';
-import env from '../../../libraries/env.js';
+import { cmsWriteContext } from '../../../helpers/web-target.js';
 
 export default async ({ ctx, omega, user, data, analytics }) => {
-  // Require authentication
-  if (!user.authenticated) {
-    return ctx.respond('Authentication required', { code: 401 });
-  }
-
-  // Require admin or blogger
-  if (!user.roles.admin && !user.roles.blogger) {
-    return ctx.respond('Admin required.', { code: 403 });
-  }
-
-  // Check for GitHub configuration
-  if (!env.has('GH_TOKEN')) {
-    return ctx.respond('GitHub API key not configured.', { code: 500 });
-  }
-
-  // The SOURCE repo this commits to, and WHICH website inside it: the
-  // read below is scoped to that target, so an edit lands in the same folder
-  // the create wrote to
-  let source;
-  let target;
-  try {
-    ({ source, target } = cmsContext(omega.config, data.target));
-  } catch (e) {
-    return ctx.respond(e.message, { code: e.code });
-  }
+  // The brand's own repo. It names the website on `data.target`, and the read below
+  // is scoped to it, so an edit lands in the same folder the create wrote to
+  const { octokit } = cmsWriteContext(omega.config, { user, data });
 
   ctx.log('main(): settings', data);
-
-  const bemRepo = { user: source.owner, name: source.name };
-
-  // Setup Octokit
-  const octokit = new Octokit({
-    auth: env.get('GH_TOKEN'),
-  });
 
   // Check for required values
   if (!data.url) {
@@ -55,21 +24,8 @@ export default async ({ ctx, omega, user, data, analytics }) => {
     return ctx.respond('Missing required parameter: body', { code: 400 });
   }
 
-  // Fix URL
-  data.url = data.url
-    .replace(/blog\//ig, '')
-    .replace(/^\/|\/$/g, '')
-    .trim();
-
   // Fix body
   data.body = cleanBody(data.body, data.title);
-
-  // Fix other values
-  data.target = target.name;
-  // Always the brand's own repo — caller-supplied values would let a blogger-role
-  // user point the shared GH_TOKEN at any repo it can write
-  data.githubUser = bemRepo.user;
-  data.githubRepo = bemRepo.name;
 
   ctx.log('main(): Editing post...', data);
 
@@ -108,7 +64,7 @@ async function fetchPost(ctx, url, target) {
     tries: 1,
     query: {
       url: url,
-      // The read route searches inside THIS target's folder
+      // The read route looks inside THIS target's folder
       target: target,
     },
   });

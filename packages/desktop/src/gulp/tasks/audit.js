@@ -9,7 +9,7 @@ const path    = require('path');
 const jetpack = require('fs-jetpack');
 const build = require('../../build.js');
 const { shownPath } = require('@omega.js/devkit/typed-path');
-const { validateConfig, releasesRepo, repoMissing, hasOmegaConfig, loadConfig } = require('@omega.js/config');
+const { validateConfig, releasesRepo, releasesOn, repoMissing, hasOmegaConfig, loadConfig } = require('@omega.js/config');
 
 const logger = build.logger('audit');
 
@@ -50,7 +50,7 @@ module.exports = function audit(done) {
   // Publishing needs an ADDRESS for the releases repo, and no repo name is ever
   // typed: @omega.js/config's releasesRepo derives `<brand.id>-releases` under
   // the brand's owner, so only a missing owner (or brand.id) leaves it unaddressable.
-  if (build.isPublishMode() && config.releases?.enabled !== false && !releasesRepo(config)) {
+  if (build.isPublishMode() && releasesOn(config) && !releasesRepo(config)) {
     errors.push(`the releases repo is unaddressable. ${repoMissing('releases')}`);
   }
 

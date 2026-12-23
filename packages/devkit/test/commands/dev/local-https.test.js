@@ -12,6 +12,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
 const https = require('node:https');
+const net = require('node:net');
 const tls = require('node:tls');
 const {
   ensureLocalHttpsCerts,
@@ -153,8 +154,7 @@ describe('local-https', () => {
     await once(upstream, 'listening');
     const targetPort = upstream.address().port;
 
-    const proxy = startLocalHttpsProxy({ port: 0, targetPort, certs });
-    await once(proxy, 'listening');
+    const proxy = await startLocalHttpsProxy({ port: 0, targetPort, certs });
     const proxyPort = proxy.address().port;
 
     const body = await new Promise((resolve, reject) => {
@@ -176,14 +176,36 @@ describe('local-https', () => {
     upstream.closeAllConnections?.();
   });
 
+  // On macOS the proxy's own bind succeeds beside a listener on 127.0.0.1 alone, so that holder is a case of its own.
+  for (const [holder, host] of [['another program holds', undefined], ['a program on 127.0.0.1 alone holds', '127.0.0.1']]) {
+    test(`a port ${holder} is refused, naming it, and no proxy is answered`, { skip: needs('mkcert') }, async (t) => {
+      const certs = await ensureLocalHttpsCerts({ certsDir: mkTmp('devkit-https-held-') });
+      assert.ok(certs, 'certs available');
+      const stranger = net.createServer((socket) => socket.destroy()).listen({ port: 0, host });
+      t.after(() => stranger.close());
+      await once(stranger, 'listening');
+      const { port } = stranger.address();
+
+      let refusal = null;
+      try {
+        const proxy = await startLocalHttpsProxy({ port, targetPort: 9, certs });
+        t.after(() => proxy.close());
+      } catch (error) {
+        refusal = error;
+      }
+
+      assert.match(String(refusal?.message), new RegExp(`^Port ${port} \\(https\\) was taken while the server started`));
+      assert.strictEqual(refusal.lostPort, port);
+    });
+  }
+
   test('plain http on the TLS port → 307 redirect to https (same host + path)', { skip: needs('mkcert') }, async () => {
     const dir = mkTmp('devkit-https-redirect-');
     const certs = await ensureLocalHttpsCerts({ certsDir: dir });
     assert.ok(certs, 'certs available');
 
     // No upstream needed — the redirect answers at the front door
-    const proxy = startLocalHttpsProxy({ port: 0, targetPort: 9, certs });
-    await once(proxy, 'listening');
+    const proxy = await startLocalHttpsProxy({ port: 0, targetPort: 9, certs });
     const proxyPort = proxy.address().port;
 
     const res = await new Promise((resolve, reject) => {
@@ -212,8 +234,7 @@ describe('local-https', () => {
     await once(upstream, 'listening');
     const targetPort = upstream.address().port;
 
-    const proxy = startLocalHttpsProxy({ port: 0, targetPort, certs });
-    await once(proxy, 'listening');
+    const proxy = await startLocalHttpsProxy({ port: 0, targetPort, certs });
     const proxyPort = proxy.address().port;
 
     const client = tls.connect({ port: proxyPort, host: 'localhost', rejectUnauthorized: false });

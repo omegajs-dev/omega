@@ -237,7 +237,7 @@ At a brand root, `npx omega <command> --target=<name>` (bins `omega`, `omg`, `mg
 | `version` | print versions |
 | `help` | command listing (router built-in; also `-h`/`--help`) |
 | `test` | run the target's own test suites (`--scope=framework` or `--scope=all` reaches the framework's) |
-| `update` | dependency freshness report (installed/wanted/latest + patch/minor/major, < 7-day releases QUARANTINED, the `@omega.js/*` family exempt); a bare run installs the safe set via npu, `--dry-run` only reports, `--major` explicit. Aliases: `-u`, `--update`. See docs/shared/updates.md in the Omega repo |
+| `update` | dependency freshness report (installed/wanted/latest + patch/minor/major, < 7-day releases QUARANTINED but for the exempt packages); a bare run installs the safe set via npu, `--dry-run` only reports, `--major` explicit. Aliases: `-u`, `--update`. See docs/shared/updates.md in the Omega repo, which lists the exempt packages |
 
 See [docs/extension/cli.md](cli.md).
 
@@ -254,7 +254,7 @@ See [docs/extension/cli.md](cli.md).
 - **🚫 NEVER run `npm start`** (consumer projects): it's the user's long-running dev watcher. Assume it's already running; if it isn't, **instruct the user to run it** rather than running it yourself (running it again kills theirs). To see output, **read the `logs/*.log` files** (`dev.log`, `build.log`, `test.log`), never tail/attach to the process. Running `npx omega test --target=<name>` is fine.
 - **Where the output logs live:** the gulp pipeline tees all stdout/stderr to `<projectRoot>/logs/dev.log` (on `npm start`) or `logs/build.log` (on `npm run build`), truncated fresh each run, ANSI-stripped. `cat logs/dev.log` (or `grep` it) instead of scrolling scrollback, never restart the watcher to see output it already wrote. `npx omega test --target=<name>` writes `logs/test.log`. See [docs/extension/build-system.md](build-system.md#log-files); the cross-framework tee contract and the full path table are [docs/shared/logging.md](../shared/logging.md).
 - **After editing files**, verify the gulp watcher recompiled successfully. Check for esbuild/sass errors in the console output. A change that breaks the build is not a completed change.
-- **Live-test the extension via CDP.** Use the `chrome-devtools-extension` MCP upstream: it launches a per-session Chrome for Testing with the unpacked extension pre-loaded (`OMEGA_CDP_EXTENSION_PATH="$(pwd)/packaged/chrome/raw" claude`, then `router__enable_upstream`; stable Chrome ignores `--load-extension`). Plain web pages (no extension needed): the regular `chrome-devtools` MCP tools; your session auto-launches its own private Chrome on the first tool call. This is the primary way to confirm UI changes: type-checking and test suites verify code correctness, not feature correctness. See [docs/extension/cdp-debugging.md](cdp-debugging.md) + `~/.claude/mcp-server/servers/chrome-devtools-extension/CLAUDE.md`.
+- **Live-test the extension via CDP.** Use the `chrome-devtools-extension` MCP upstream: it launches a per-session Chrome for Testing with the unpacked extension pre-loaded (`OMEGA_EXTENSION_PATH="$(pwd)/packaged/chrome/raw" claude`, then `router__enable_upstream`; stable Chrome ignores `--load-extension`). Plain web pages (no extension needed): the regular `chrome-devtools` MCP tools; your session auto-launches its own private Chrome on the first tool call. This is the primary way to confirm UI changes: type-checking and test suites verify code correctness, not feature correctness. See [docs/extension/cdp-debugging.md](cdp-debugging.md) and [the router's upstreams](../mcp-router/index.md#bundled-upstreams).
 
 ## Supply-Chain Security
 
@@ -269,7 +269,7 @@ All `npm install` calls in CLI commands (the peer-dependency step of every verb'
 - Short-circuit early returns rather than nested ifs.
 - Prefer **`fs-jetpack`** over `fs-extra`.
 - **No backwards compatibility** unless explicitly requested.
-- **No paranoid `?.`** — see [the defensive-coding rule](https://anthropic.com/claude-code) (also enforced in `~/.claude/skills/js:patterns`). Framework internals deref directly; `?.` is for genuinely-uncertain values (user config sub-fields, `chrome.*` APIs that may be absent, regex matches, caught exceptions).
+- **No paranoid `?.`.** Framework internals deref directly; `?.` is for genuinely-uncertain values (user config sub-fields, `chrome.*` APIs that may be absent, regex matches, caught exceptions).
 - **Browser-context modules are ES-module.** esbuild compiles them. Don't try to `require()` them from Node: they reference `window`, `document`, `chrome` at module-load time. Build-layer tests should target `lib/*.js` (Node-safe) or use @omega.js/extension's build module (`require('@omega.js/extension/build').getConfig()`).
 - **Consumer pattern: use the build module in tests.** Don't `require('json5')` or other transitive @omega.js/extension deps directly from consumer test files: they're not in the consumer's `package.json` and resolution is fragile. Use `build.getConfig()` / `build.getManifest()` (`const build = require('@omega.js/extension/build')`).
 

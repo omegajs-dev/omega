@@ -1,9 +1,14 @@
 /**
  * The one reader of a framework manifest's `omega.testLanes`, the opt-in test
- * lanes it serves, with no dependency, so a vendored framework and the manager
- * read it without loading the kit's runner. Its callers: backend's
- * `declaredLanes()` and the manager's `--lane` fan-out.
+ * lanes it serves, and the env var an opened one names itself in, with no
+ * dependency, so a vendored framework and the manager read them without loading
+ * the kit's runner. The reader's callers: backend's `declaredLanes()` and the
+ * manager's `--lane` fan-out.
  */
+
+// The env var an opened lane names itself in for the runner and every suite: a
+// lane suite runs its cases only under its own name, and the connect trap stands down.
+const LANE_ENV = 'OMEGA_TEST_LANE';
 
 /**
  * @param {object} manifest - A parsed framework package.json
@@ -20,4 +25,4 @@ function declaredLanes(manifest) {
   return [...lanes];
 }
 
-module.exports = { declaredLanes };
+module.exports = { declaredLanes, LANE_ENV };

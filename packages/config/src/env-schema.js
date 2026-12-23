@@ -336,7 +336,7 @@ const ENV_SCHEMA = [
     askedWhen:   asks({ forms: SERVICE_SWITCHES.forms }),
     label:       'Slapform\'s service-account JSON path',
     url:         null,
-    hint:        'Operator-only: the Slapform project\'s own service-account JSON, from its Firebase console. Absolute, or relative to the brand root',
+    hint:        'Operator-only: the Slapform project\'s own service-account JSON, from its Firebase console. Absolute, or relative to the brand root or the company\'s folder',
     description: 'Path to the Slapform service-account JSON the forms service authenticates with.',
   },
   {
@@ -349,7 +349,7 @@ const ENV_SCHEMA = [
     askedWhen:   asks({ chat: SERVICE_SWITCHES.chat }),
     label:       'Chatsy\'s service-account JSON path',
     url:         null,
-    hint:        'Operator-only: the Chatsy project\'s own service-account JSON, from its Firebase console. Absolute, or relative to the brand root',
+    hint:        'Operator-only: the Chatsy project\'s own service-account JSON, from its Firebase console. Absolute, or relative to the brand root or the company\'s folder',
     description: 'Path to the Chatsy service-account JSON the chat service authenticates with.',
   },
   {
@@ -362,7 +362,7 @@ const ENV_SCHEMA = [
     askedWhen:   asks({ email: SERVICE_SWITCHES.email }),
     label:       'Replyify\'s service-account JSON path',
     url:         null,
-    hint:        'Operator-only: the Replyify project\'s own service-account JSON, from its Firebase console. Absolute, or relative to the brand root',
+    hint:        'Operator-only: the Replyify project\'s own service-account JSON, from its Firebase console. Absolute, or relative to the brand root or the company\'s folder',
     description: 'Path to the Replyify service-account JSON the email service authenticates with.',
   },
   {
@@ -375,7 +375,7 @@ const ENV_SCHEMA = [
     askedWhen:   asks({ server: SERVICE_SWITCHES.server }),
     label:       'the company server\'s service-account JSON path',
     url:         null,
-    hint:        'Operator-only: the company server project\'s own service-account JSON, from its Firebase console. Absolute, or relative to the brand root',
+    hint:        'Operator-only: the company server project\'s own service-account JSON, from its Firebase console. Absolute, or relative to the brand root or the company\'s folder',
     description: 'Path to the server service-account JSON the server service authenticates with.',
   },
   {
@@ -387,7 +387,7 @@ const ENV_SCHEMA = [
     required:    false,
     label:       'Mr. Logo\'s service-account JSON path',
     url:         null,
-    hint:        'Operator-only: the Mr. Logo project\'s own service-account JSON. Absolute, or relative to the brand root',
+    hint:        'Operator-only: the Mr. Logo project\'s own service-account JSON. Absolute, or relative to the brand root or the company\'s folder',
     description: 'Path to the Mr. Logo service-account JSON the assets service generates brand artwork through.',
   },
   {

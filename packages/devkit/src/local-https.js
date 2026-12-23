@@ -16,6 +16,7 @@ const http = require('http');
 const https = require('https');
 const { execSync } = require('child_process');
 const jetpack = require('fs-jetpack');
+const { isPortFree, lostPortError } = require('@omega.js/config');
 const { commandOnPath } = require('./command-path.js');
 
 const NOOP = () => {};
@@ -228,9 +229,9 @@ function generateMkcertCerts(certsDir, log = NOOP, { env = process.env } = {}) {
  * @param {number} options.targetPort - Internal plain-http port
  * @param {{ key: string, cert: string }} options.certs - Cert file paths
  * @param {function} [options.log] - Line logger
- * @returns {import('net').Server}
+ * @returns {Promise<import('net').Server>} The server, listening. Rejects with lostPortError when another program holds the port.
  */
-function startLocalHttpsProxy({ port, targetPort, certs, log = NOOP }) {
+async function startLocalHttpsProxy({ port, targetPort, certs, log = NOOP }) {
   const options = {
     key: fs.readFileSync(certs.key),
     cert: fs.readFileSync(certs.cert),
@@ -313,14 +314,20 @@ function startLocalHttpsProxy({ port, targetPort, certs, log = NOOP }) {
     });
   });
 
-  front.listen(port, () => {
-    log(`HTTPS proxy listening on https://localhost:${port}`);
-    log(`Forwarding to http://localhost:${targetPort} (plain http redirects to https)`);
+  // The check covers what the listen cannot show: on macOS a program on 127.0.0.1 alone and this server
+  // share a port with no error
+  if (!(await isPortFree(port))) throw lostPortError(port, 'https');
+  await new Promise((resolve, reject) => {
+    front.once('error', () => reject(lostPortError(port, 'https')));
+    front.listen(port, resolve);
   });
 
   front.on('error', (err) => {
     log(`HTTPS proxy error: ${err.message}`);
   });
+
+  log(`HTTPS proxy listening on https://localhost:${port}`);
+  log(`Forwarding to http://localhost:${targetPort} (plain http redirects to https)`);
 
   return front;
 }

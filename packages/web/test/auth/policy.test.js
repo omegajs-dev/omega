@@ -47,8 +47,11 @@ const REDIRECTS = { authenticated: '/dashboard/account', unauthenticated: '/sign
 
 const SIGNIN_WITH_RETURN = 'https://brand.test/signin?returnUrl=https%3A%2F%2Fbrand.test%2Fdashboard%2Faccount';
 
-/** Open one page of the brand, its client ready to boot over `policy`; `pagePath` is what the build stamps on it. */
-async function openPage(t, { href, policy, roles = null, pagePath = '/dashboard/account', html = '', routes = {} }) {
+/**
+ * Open one page of the brand, its client ready to boot over `policy`; `pagePath` is what the build
+ * stamps on it, and `authConfig` is what else the brand set beside the policy.
+ */
+async function openPage(t, { href, policy, roles = null, pagePath = '/dashboard/account', html = '', routes = {}, brandUrl = 'https://brand.test', authConfig = {} }) {
   const own = new URL(href).pathname;
   const page = await brandPage({
     modules: MODULES,
@@ -64,9 +67,9 @@ async function openPage(t, { href, policy, roles = null, pagePath = '/dashboard/
   const config = {
     ...PAGE_CONFIG,
     environment: 'production',
-    brand: { id: 'brand', url: 'https://brand.test' },
+    brand: { id: 'brand', url: brandUrl },
     cloud: CLOUD,
-    auth: { config: { policy, roles, redirects: REDIRECTS } },
+    auth: { config: { policy, roles, redirects: REDIRECTS, ...authConfig } },
   };
 
   return {
@@ -289,6 +292,76 @@ describe('auth-policy', () => {
     const reported = JSON.stringify({ printed, notifications, reports });
     assert.ok(!reported.includes('pk-live-revoked'), 'the key must never reach a log, a notification, or Sentry');
     assert.ok(!reports[0].url.includes('authPrivateKey'), 'the strip runs BEFORE the capture: the url Sentry attaches carries no key');
+  });
+
+  // `allowSubdomainAuth: false` keeps sign-in on the brand's own host, `brand.url`'s.
+  // The answer is true when the page sends the visitor away.
+  const NO_SUBDOMAINS = { allowSubdomainAuth: false };
+
+  async function checkSubdomain(t, options) {
+    const { call, config, watched } = await openPage(t, { ...ON_SIGNIN, ...options });
+    const sentAway = await call(async ({ visit, sessionParams }, settings) => {
+      await visit.boot(settings);
+      return sessionParams.checkSubdomainAuth();
+    }, config);
+    return { sentAway, sentTo: (await watched()).sentTo };
+  }
+
+  test('auth policy: a brand on a suffix of two labels signs in on its own host', async (t) => {
+    const seen = await checkSubdomain(t, {
+      href: 'https://example.co.uk/signin', brandUrl: 'https://example.co.uk', authConfig: NO_SUBDOMAINS,
+    });
+
+    assert.deepStrictEqual(seen, { sentAway: false, sentTo: [] });
+  });
+
+  test('auth policy: a subdomain of the brand\'s host is sent to that host, path and query kept', async (t) => {
+    const query = '?returnUrl=https%3A%2F%2Fwww.example.co.uk%2Fpricing';
+    const seen = await checkSubdomain(t, {
+      href: `https://www.example.co.uk/signin${query}`,
+      brandUrl: 'https://example.co.uk',
+      authConfig: NO_SUBDOMAINS,
+      routes: { 'GET https://example.co.uk/signin': { abort: true } },
+    });
+
+    assert.deepStrictEqual(seen, { sentAway: true, sentTo: [`https://example.co.uk/signin${query}`] });
+  });
+
+  test('auth policy: a brand that lives on a subdomain signs in there, never on the parent site', async (t) => {
+    const seen = await checkSubdomain(t, {
+      href: 'https://app.brand.test/signin', brandUrl: 'https://app.brand.test', authConfig: NO_SUBDOMAINS,
+    });
+
+    assert.deepStrictEqual(seen, { sentAway: false, sentTo: [] });
+  });
+
+  test('auth policy: a page on localhost, an IP address or a preview host stays where it is', async (t) => {
+    const seen = {};
+    for (const origin of ['https://localhost', 'https://192.168.1.20', 'https://example-preview.pages.dev']) {
+      seen[origin] = await checkSubdomain(t, {
+        href: `${origin}/signin`, brandUrl: 'https://example.co.uk', authConfig: NO_SUBDOMAINS,
+      });
+    }
+
+    assert.deepStrictEqual(seen, {
+      'https://localhost': { sentAway: false, sentTo: [] },
+      'https://192.168.1.20': { sentAway: false, sentTo: [] },
+      'https://example-preview.pages.dev': { sentAway: false, sentTo: [] },
+    });
+  });
+
+  test('auth policy: a host whose name only ends like the brand\'s is another site, and its page stays', async (t) => {
+    const seen = await checkSubdomain(t, {
+      href: 'https://notexample.co.uk/signin', brandUrl: 'https://example.co.uk', authConfig: NO_SUBDOMAINS,
+    });
+
+    assert.deepStrictEqual(seen, { sentAway: false, sentTo: [] });
+  });
+
+  test('auth policy: a subdomain signs its visitor in when the brand sets no allowSubdomainAuth', async (t) => {
+    const seen = await checkSubdomain(t, { href: 'https://www.brand.test/signin' });
+
+    assert.deepStrictEqual(seen, { sentAway: false, sentTo: [] });
   });
 
   test('auth policy: policy disabled registers no listener and never navigates', async (t) => {

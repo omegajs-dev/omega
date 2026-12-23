@@ -117,6 +117,13 @@ describe('gulp/audit: config + filesystem validation', () => {
     assert.ok(err.message.includes('Set repo.owner and brand.id in config/omega.json5: the releases repo is <brand.id>-releases under that owner.'), `expected ${JSON.stringify(err.message)} to include ${JSON.stringify('Set repo.owner and brand.id in config/omega.json5: the releases repo is <brand.id>-releases under that owner.')}`);
   }));
 
+  test('publish mode: `releases: false` publishes nowhere, so a brand with no repo owner passes', step(async () => {
+    const tmp = stageConsumer({ brand: { id: 'acme', name: 'Acme', images: { icon: 'icon.png' } } }, { releases: false });
+    jetpack.write(path.join(tmp, 'icon.png'), 'stub');
+    const err = await runAudit(tmp, { OMEGA_BUILD_MODE: 'true', OMEGA_IS_PUBLISH: 'true' });
+    assert.strictEqual(err, null);
+  }));
+
   test('fails when src/main.js is missing', step(async () => {
     const tmp = stageConsumer();
     fs.unlinkSync(path.join(tmp, 'src', 'main.js'));

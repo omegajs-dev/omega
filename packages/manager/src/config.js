@@ -177,7 +177,7 @@ const MANAGER_DEFAULTS = {
   },
 
   // Slapform contact form, for a Slapform operator only: it needs
-  // SLAPFORM_SERVICE_ACCOUNT in the brand .env. formId comes from the Slapform
+  // SLAPFORM_SERVICE_ACCOUNT in the .env. formId comes from the Slapform
   // dashboard; a terminal run asks for it and lands it here (docs/manager/forms.md).
   forms: {
     providers: {
@@ -191,7 +191,7 @@ const MANAGER_DEFAULTS = {
   // inside it.
   inbound: {
     // Chatsy support chat, for a Chatsy operator only (CHATSY_SERVICE_ACCOUNT in
-    // the brand .env). agentId is pasted from the dashboard; sponsorshipsUrl
+    // the .env). agentId is pasted from the dashboard; sponsorshipsUrl
     // fills the baseline knowledge's sponsorship line, null meaning
     // {website}/contact (docs/manager/chat.md).
     chat: {
@@ -204,7 +204,7 @@ const MANAGER_DEFAULTS = {
     },
 
     // Replyify email agent, for a Replyify operator only (REPLYIFY_SERVICE_ACCOUNT
-    // in the brand .env). agentId is pasted from the dashboard; discount
+    // in the .env). agentId is pasted from the dashboard; discount
     // ({ code, label }) renders the baseline's discount section only when set.
     // Brand prose belongs in config/replyify.md (docs/manager/email.md).
     email: {
@@ -219,17 +219,17 @@ const MANAGER_DEFAULTS = {
 
   // Company-server brand registry: no entry, since its switch (`server.enabled`,
   // on by default) is a schema default. It needs SERVER_SERVICE_ACCOUNT in the
-  // brand .env (docs/manager/server.md).
+  // .env (docs/manager/server.md).
 
   // Parent-project brand directory: no entry either. Its switch
   // (`directory.enabled`) is a schema default, off because the entry is
   // world-readable. It also needs `company: { id }` and
-  // DIRECTORY_SERVICE_ACCOUNT in the brand .env (docs/manager/directory.md).
+  // DIRECTORY_SERVICE_ACCOUNT in the .env (docs/manager/directory.md).
 
   // Derived visual collateral, made locally and mtime-diffed from the brand's logo sources
   // (assets/logo/*.svg → .omega/assets/): wordmark/combomark from brand.font, logo variants +
   // PNG ladders, app icons, social icons; no brandmark → the AI flow when MrLogo credentials
-  // are in the brand .env. Its switch (`assets.enabled`, on by default) is a schema default.
+  // are in the .env. Its switch (`assets.enabled`, on by default) is a schema default.
 
   // Apple signing for brands with desktop/mobile targets. The credentials are
   // the brand .env's APPLE_* keys plus the AuthKey_<APPLE_API_KEY_ID>.p8 in

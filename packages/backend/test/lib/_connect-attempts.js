@@ -5,7 +5,7 @@
  */
 const net = require('node:net');
 const dns = require('node:dns');
-const connectTrap = require('../../dist/test/connect-trap.js');
+const connectTrap = require('../../dist/vendor/devkit/test/connect-trap.js');
 
 /**
  * Arm the connect trap, and record every connect and lookup this process makes

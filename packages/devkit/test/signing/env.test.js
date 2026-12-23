@@ -14,7 +14,8 @@ const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
 const { deriveSigningEnv, signingPathCandidates, CERT_REL } = require('../../src/signing-env.js');
-const { certsSourceDir } = require('../../src/signing-tree.js');
+
+const appleTree = (root) => path.join(root, '.omega', 'certificates', 'apple');
 
 const PASSWORD = 'fixture-password';
 const KEY_ID = 'FIXKEY1234';
@@ -70,10 +71,10 @@ function stage(t, { company = false, config = {} } = {}) {
       company: { id: 'parent-brand' },
     }));
 
-    companyTree = certsSourceDir(path.join(parentRoot, 'company'));
+    companyTree = appleTree(path.join(parentRoot, 'company'));
   }
 
-  return { root, targetDir, brandTree: certsSourceDir(root), companyTree, envWith: (vars) => signingEnv(home, vars) };
+  return { root, targetDir, brandTree: appleTree(root), companyTree, envWith: (vars) => signingEnv(home, vars) };
 }
 
 describe('signing-env', () => {

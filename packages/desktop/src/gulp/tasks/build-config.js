@@ -8,7 +8,7 @@
 const path    = require('path');
 const jetpack = require('fs-jetpack');
 const yaml    = require('js-yaml');
-const { deepMerge, FORMATS, enabledFormats, desktopArtifactName, sanitizeProductName, snapName, formatKeysSet, releasesRepo, repoMissing, findBrandRoot } = require('@omega.js/config');
+const { deepMerge, FORMATS, enabledFormats, desktopArtifactName, sanitizeProductName, snapName, formatKeysSet, releasesRepo, releasesOn, repoMissing, findBrandRoot } = require('@omega.js/config');
 const { isPlainObject } = require('@omega.js/config/merge');
 const { PUBLISHING_WALK } = require('@omega.js/devkit/ship-plan');
 const build = require('../../build.js');
@@ -66,14 +66,14 @@ module.exports = function buildConfig(done) {
       logger.log(`${startupMode === 'hidden' ? 'startup.mode' : 'startup.openAtLogin.mode'}=hidden → injected mac.extendInfo.LSUIElement=true`);
     }
 
-    // Inject `publish` from config. This is the feed URL electron-updater bakes
-    // into the shipped app, so it comes from the config alone.
+    // Inject `publish` from config, null included. This is the feed URL
+    // electron-updater bakes into the shipped app, so it comes from the config alone.
     const publish = publishConfig(config);
+    builderConfig.publish = publish;
     if (publish) {
-      builderConfig.publish = publish;
       logger.log(`releases → publish block: github ${publish.owner}/${publish.repo}`);
-    } else if (config.releases?.enabled !== false) {
-      logger.warn(`Could not address the releases repo; leaving publish block off. ${repoMissing('releases')}`);
+    } else if (releasesOn(config)) {
+      logger.warn(`Could not address the releases repo; writing publish: null, so nothing publishes. ${repoMissing('releases')}`);
     }
 
     // Inject the two notarize hooks (the .app, then each .dmg).
@@ -477,12 +477,17 @@ function assertStoreLogins(config, { platform: hostPlatform, env = process.env }
     + `Run \`${PUBLISHING_WALK}\` (it asks for the key and writes the brand .env), or set the format to \`false\`.`);
 }
 
-// The electron-builder `publish` block. Config-only on purpose: the address is
-// baked into the app and polled by every installed copy forever, and a git
-// remote can name the repo the target is NESTED in, a feed that 404s. An
-// unaddressable repo emits no block at all, never half an address.
+/**
+ * The electron-builder `publish` value. Config-only on purpose: the address is
+ * baked into the app and polled by every installed copy forever, and a git
+ * remote can name the repo the target is NESTED in, a feed that 404s.
+ * @param {object} config - The resolved desktop config.
+ * @returns {object|null} Null with releases off or no address, never half of one:
+ *   electron-builder's word for "publish nowhere". A MISSING key makes it guess a
+ *   repo from the token and the git remote, so the caller always writes this.
+ */
 function publishConfig(config) {
-  if (config?.releases?.enabled === false) {
+  if (!releasesOn(config)) {
     return null;
   }
 

@@ -30,13 +30,17 @@ const { answer, createGh } = require('../../lib/fake-gh.js');
 const SOURCE = 'fixture-org/fixture-brand-omega';
 const WEBSITE = 'fixture-org/fixture-brand-web';
 
+// What the walk writes as each repo's description.
+const SOURCE_DESCRIPTION = 'A fixture brand';
+const WEBSITE_DESCRIPTION = 'Fixture Brand website (web)';
+
 function brandConfig(extra = {}) {
   return {
     brand: {
       id: 'fixture-brand',
       name: 'Fixture Brand',
       url: 'https://fixture-brand.test',
-      description: 'A fixture brand',
+      description: SOURCE_DESCRIPTION,
     },
     repo: { provider: 'github', owner: 'fixture-org' },
     targets: { web: { type: 'web' } },
@@ -133,8 +137,8 @@ function run(config, api, { root, options = {} } = {}) {
 function convergedWorld() {
   return {
     repos: {
-      [SOURCE]: { private: true, homepage: '' },
-      [WEBSITE]: { private: false, homepage: 'https://fixture-brand.test' },
+      [SOURCE]: { private: true, homepage: '', description: SOURCE_DESCRIPTION },
+      [WEBSITE]: { private: false, homepage: 'https://fixture-brand.test', description: WEBSITE_DESCRIPTION },
     },
     branches: { [WEBSITE]: ['gh-pages'] },
     pages: { [WEBSITE]: { source: { branch: 'gh-pages' }, cname: 'fixture-brand.test' } },
@@ -153,7 +157,7 @@ function desktopBrand(desktop = {}) {
 
 function publicWorld() {
   const world = convergedWorld();
-  world.repos[SOURCE] = { private: false, homepage: '' };
+  world.repos[SOURCE].private = false;
   return world;
 }
 
@@ -371,9 +375,7 @@ describe('repo', () => {
   });
 
   test('source: visibility drift is patched back to what the brand root states', async () => {
-    const world = convergedWorld();
-    world.repos[SOURCE] = { private: false, homepage: '' };
-    const execFn = ghWorld(world);
+    const execFn = ghWorld(publicWorld());
 
     const result = await run(brandConfig(), client(execFn));
 
@@ -381,6 +383,16 @@ describe('repo', () => {
     assert.deepStrictEqual(result.output.repo.planned, [`${SOURCE}: public -> private`]);
     const patch = execFn.calls.find((args) => args.includes('-X') && args[1] === `repos/${SOURCE}`);
     assert.deepStrictEqual(patch, ['api', `repos/${SOURCE}`, '-X', 'PATCH', '-F', 'private=true']);
+  });
+
+  test('source: a description that is not the brand\'s is replaced with it, and the plan names the new one', async () => {
+    const world = convergedWorld();
+    world.repos[SOURCE].description = 'Typed by hand on GitHub';
+
+    const result = await run(brandConfig(), client(ghWorld(world)));
+
+    assert.strictEqual(result.output.repo.changed, true);
+    assert.deepStrictEqual(result.output.repo.planned, [`${SOURCE}: description -> ${SOURCE_DESCRIPTION}`]);
   });
 
   test('source: Pages still serving the source repo is a warning with the by-hand steps, never a delete', async () => {
@@ -419,7 +431,7 @@ describe('repo', () => {
       '--description', 'Fixture Brand website (web)',
       '--homepage', 'https://fixture-brand.test',
     ]);
-    assert.ok(!create.includes('--add-readme'), 'a repo the deploy force-pushes never starts with a commit');
+    assert.ok(!create.includes('--add-readme'), 'a repo that holds the built site alone never starts with a commit');
 
     assert.strictEqual(result.output.website.repos[0].pagesPending, true);
     assert.deepStrictEqual(endpoints(execFn).filter((endpoint) => endpoint === `repos/${WEBSITE}/pages`), []);
@@ -427,7 +439,7 @@ describe('repo', () => {
 
   test('website: once gh-pages exists, Pages is pointed at it and at the target host', async () => {
     const execFn = ghWorld({
-      repos: { [SOURCE]: { private: true }, [WEBSITE]: { private: false, homepage: 'https://fixture-brand.test' } },
+      repos: { [SOURCE]: { private: true }, [WEBSITE]: { private: false, homepage: 'https://fixture-brand.test', description: WEBSITE_DESCRIPTION } },
       branches: { [WEBSITE]: ['gh-pages'] },
     });
     const result = await run(brandConfig(), client(execFn));
@@ -479,7 +491,7 @@ describe('repo', () => {
     const config = brandConfig();
     config.brand.url = 'https://fixture-org.github.io/fixture-brand-web/';
     const execFn = ghWorld({
-      repos: { [SOURCE]: { private: true }, [WEBSITE]: { private: false, homepage: 'https://fixture-org.github.io/fixture-brand-web/' } },
+      repos: { [SOURCE]: { private: true }, [WEBSITE]: { private: false, homepage: 'https://fixture-org.github.io/fixture-brand-web/', description: WEBSITE_DESCRIPTION } },
       branches: { [WEBSITE]: ['gh-pages'] },
     });
 

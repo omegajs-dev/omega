@@ -96,7 +96,7 @@ describe('Defaults scaffold: devkit engine + real @omega.js/backend file map', (
       assert.strictEqual(jetpack.exists(path.join(tmp, 'test', retired)), false, `test/${retired}/ is no longer scaffolded`);
     }
 
-    const trap = require('../../dist/test/connect-trap.js');
+    const trap = require('../../dist/vendor/devkit/test/connect-trap.js');
     assert.strictEqual(typeof trap.install, 'function', 'the runner installs the trap from the framework');
     const manifest = require('../../package.json');
     assert.strictEqual((manifest.projectScripts || {})['test:static'], undefined, 'no static lane script: `omega test` is the one entry');

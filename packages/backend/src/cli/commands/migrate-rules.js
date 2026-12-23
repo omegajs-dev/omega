@@ -2,7 +2,8 @@ const chalk = require('chalk').default;
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const BaseCommand = require('./base-command');
-const { writeJson } = require('@omega.js/devkit/write-json');
+const { loadJSON, hasContent } = require('./setup-tests/helpers');
+const { applyConfigEdits } = require('@omega.js/config');
 const { shownPath } = require('@omega.js/devkit/typed-path');
 const { BRAND_RULES_FILE, COMPILED_RULES_FILE, compileFirestoreRules } = require('../utils/compile-rules');
 const { MARKER_MIGRATION_COMMAND, deferredRulesTarget, migrateBrandRulesSource } = require('../utils/rules-migration');
@@ -15,13 +16,13 @@ class MigrateRulesCommand extends BaseCommand {
   async execute() {
     const projectDir = this.main.firebaseProjectPath;
     const firebaseJSONPath = path.join(projectDir, 'firebase.json');
-    const firebaseJSON = jetpack.read(firebaseJSONPath, 'json');
+    const firebaseJSON = loadJSON(firebaseJSONPath);
     // Each file as every line below prints it
     const [brandRules, compiledRules, firebaseFile] = [BRAND_RULES_FILE, COMPILED_RULES_FILE, 'firebase.json'].map((file) => shownPath(file, { env: this.env }));
 
     this.ui.header('Firestore rules migration', { subtitle: projectDir, subtitleColor: chalk.dim });
 
-    if (!firebaseJSON) {
+    if (!hasContent(firebaseJSON)) {
       this.ui.status('fail', chalk.red(`No firebase.json at ${projectDir} — run this from the target root.`));
       return 1;
     }
@@ -61,9 +62,8 @@ class MigrateRulesCommand extends BaseCommand {
     }
 
     // Half two: firebase.json, repointed at the artifact both the emulator and
-    // `firebase deploy` read.
-    firebaseJSON.firestore = { ...firebaseJSON.firestore, rules: COMPILED_RULES_FILE };
-    writeJson(firebaseJSONPath, firebaseJSON);
+    // `firebase deploy` read. An edit of its text, which keeps the brand's comments.
+    jetpack.write(firebaseJSONPath, applyConfigEdits(jetpack.read(firebaseJSONPath), { 'firestore.rules': COMPILED_RULES_FILE }));
     this.ui.status('change', `${firebaseFile} now points firestore.rules at ${chalk.bold(compiledRules)} (was "${shownPath(deferred, { env: this.env })}").`);
 
     compileFirestoreRules({ projectDir: projectDir });

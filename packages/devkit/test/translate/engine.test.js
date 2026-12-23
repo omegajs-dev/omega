@@ -219,6 +219,19 @@ describe('translate', () => {
     assert.deepStrictEqual(result, ['x']);
   });
 
+  test('translateStrings: a sentence before and after the array is accepted on the first request', async () => {
+    const calls = [];
+    const wellBehaved = fakeSend(calls);
+    const send = async (request) => {
+      const { text, usage } = await wellBehaved(request);
+      return { text: `Here are the translations:\n${text}\nTell me if one reads wrong.`, usage };
+    };
+
+    const { result } = await translateStrings({ strings: ['x'], language: 'es', languageName: 'Spanish', send });
+    assert.deepStrictEqual(result, ['x·XX']);
+    assert.strictEqual(calls.length, 1, 'no retry');
+  });
+
   test('translateStrings: empty input short-circuits without calling the provider', async () => {
     const { result } = await translateStrings({
       strings: [],
@@ -418,8 +431,9 @@ describe('translate', () => {
     const empty = resolveTranslationSettings({ translation: { languages: ['es'], providers: {} } });
     assert.strictEqual(empty.provider, 'claude');
 
-    const disabled = resolveTranslationSettings({ translation: { enabled: false, languages: ['es'] } });
-    assert.strictEqual(disabled.enabled, false);
+    for (const translation of [{ enabled: false, languages: ['es'] }, false]) {
+      assert.strictEqual(resolveTranslationSettings({ translation }).enabled, false, `translation: ${JSON.stringify(translation)}`);
+    }
 
     assert.throws(() => resolveTranslationSettings({ translation: { languages: ['nope'] } }), { message: /nope/ });
   });

@@ -12,7 +12,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {
-  describe, test, before, mkTmp, writeTree, alive, marked, fileBlock, SPAWN_TIMEOUT, VERB_TIMEOUT, VERB_CASE_TIMEOUT,
+  describe, test, before, mkTmp, writeTree, alive, ownEnv, marked, fileBlock, SPAWN_TIMEOUT, VERB_TIMEOUT, VERB_CASE_TIMEOUT,
 } = require('@omega.js/extension/test');
 const { launchChrome, loadPuppeteer } = require('../../../dist/test/runners/helpers.js');
 const { OFFLINE_ARGS } = require('../../../dist/vendor/devkit/test/offline-args.js');
@@ -59,13 +59,37 @@ test(${JSON.stringify(FRONT_CASE)}, async (t) => {
 });
 `;
 
+/**
+ * The real puppeteer, every Chrome it starts ended with the case. The case's signal does it:
+ * a launch that is refused, or that a Chrome stuck at its start never answers, hands no browser to close.
+ * @param {object} t - The case
+ * @returns {{puppeteer: object, running: () => boolean[]}} What launchChrome takes, and whether each Chrome it started still runs
+ */
+function casePuppeteer(t) {
+  const { launch, executablePath } = loadPuppeteer();
+  const started = [];
+  return {
+    puppeteer: {
+      executablePath,
+      launch: async (options) => {
+        // The launch's own signal is its start limit's
+        const signal = AbortSignal.any([t.signal, options.signal].filter(Boolean));
+        const browser = await launch({ ...options, signal });
+        started.push(browser);
+        return browser;
+      },
+    },
+    running: () => started.map((browser) => alive(browser.process().pid)),
+  };
+}
+
 describe('the Chrome every layer launches', { skip: chromeMissing(__dirname) }, () => {
   test('is launchBrowser\'s: its lane args, the unpacked extension loaded, and no command limit of puppeteer\'s own', async (t) => {
     const dir = writeTree({
       'manifest.json': JSON.stringify({ manifest_version: 3, name: 'Launch probe', version: '1.0.0', background: { service_worker: 'worker.js' } }),
       'worker.js': '',
     }, 'extension-chrome-launch-');
-    const browser = await launchChrome(loadPuppeteer(), dir);
+    const browser = await launchChrome(casePuppeteer(t).puppeteer, dir);
     t.after(() => closeChrome(browser));
 
     const args = browser.process().spawnargs;
@@ -76,12 +100,34 @@ describe('the Chrome every layer launches', { skip: chromeMissing(__dirname) }, 
     assert.strictEqual(session.connection().timeout, 0, 'puppeteer ends no command of its own, so a case ends at its own limit');
   });
 
+  test('an extension Chrome refuses fails the launch with its folder and Chrome\'s reason, and its Chrome is closed', async (t) => {
+    const dir = writeTree({
+      'manifest.json': JSON.stringify({ manifest_version: 3, name: 'Refused probe', version: '1.0.0', background: { service_worker: 'no-such-worker.js' } }),
+    }, 'extension-chrome-refused-');
+    const { puppeteer, running } = casePuppeteer(t);
+
+    await assert.rejects(launchChrome(puppeteer, dir), ({ message }) => {
+      assert.ok(message.startsWith(`Chrome did not load the extension at ${dir}: `), message);
+      // Chrome's own words for a worker it cannot read, which name no file
+      assert.match(message, /background script/);
+      return true;
+    });
+    assert.deepStrictEqual(running(), [false]);
+  });
+
   test('the harness Chrome of a normal run launches with the offline switch', async (t) => {
-    const { browser } = await launchHarness(loadPuppeteer(), { dir: HARNESS_DIR, args: OFFLINE_ARGS });
+    const { browser } = await launchHarness(casePuppeteer(t).puppeteer, { dir: HARNESS_DIR, args: OFFLINE_ARGS });
     t.after(() => closeChrome(browser));
 
     const args = browser.process().spawnargs;
     assert.ok(args.includes('--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost'), args.join(' '));
+  });
+});
+
+describe('the Chrome a run names', () => {
+  test('launchChrome refuses a CHROME_PATH that names no file, and starts no other Chrome', async (t) => {
+    const env = ownEnv({ CHROME_PATH: '/no/such/chrome' });
+    await assert.rejects(launchChrome(casePuppeteer(t).puppeteer, mkTmp('extension-chrome-named-'), [], { env }), { message: 'CHROME_PATH names no file: /no/such/chrome' });
   });
 });
 

@@ -30,7 +30,7 @@ interop.
 | `consent.js` | The consent seam — `createConsentGate(providerFn)`, categories, `GRANT_ALL` |
 | `attribution.js` | The campaign URL parameters: `UTM_KEYS`, `CLICK_ID_KEYS`, `CAMPAIGN_PARAMS` (GA4's name to its utm key) and `campaignParams(tags)` |
 | `core.js` | GA4 Measurement Protocol semantics (device_id/client_id/user_id derivation, payload shape) |
-| `logger.js` | This package's `[@omega.js/analytics:<module>]` tag ([logging.md](logging.md)) |
+| `logger.js` | This package's binding of the one runtime logger, `[@omega.js/analytics:<module>]` ([logging.md](logging.md#the-two-surfaces)) |
 
 Every provider's facts live in ONE row, in `@omega.js/config`'s
 `analytics-providers` (below), and every reader derives from it.

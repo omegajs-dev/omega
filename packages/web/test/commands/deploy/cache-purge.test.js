@@ -6,7 +6,7 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
-const { purgeZoneCache, apexOf } = require('../../../dist/purge.js');
+const { purgeZoneCache } = require('../../../dist/purge.js');
 
 /** Recording fetcher: scripted responses in call order. */
 function recorder(responses) {
@@ -19,14 +19,6 @@ function recorder(responses) {
 }
 
 describe('purge', () => {
-  test('apexOf: derives the zone apex from a site url', () => {
-    assert.strictEqual(apexOf('https://playground.omegajs.dev'), 'omegajs.dev');
-    assert.strictEqual(apexOf('https://www.somiibo.com/path'), 'somiibo.com');
-    assert.strictEqual(apexOf('somiibo.com'), 'somiibo.com');
-    assert.strictEqual(apexOf('localhost'), null);
-    assert.strictEqual(apexOf(''), null);
-  });
-
   test('purge: explicit edge.providers.cloudflare.zone purges directly: one POST, bearer token, purge_everything', async () => {
     const { calls, fetcher } = recorder([{ success: true }]);
     const result = await purgeZoneCache({
@@ -58,7 +50,25 @@ describe('purge', () => {
     assert.strictEqual(calls[1].url, 'https://api.cloudflare.com/client/v4/zones/zone-abc/purge_cache');
   });
 
-  test('purge: skips cleanly: no token, invisible zone, underivable apex; zero writes', async () => {
+  test('purge: a brand on a suffix of two labels purges its own zone, never one named by the suffix', async () => {
+    const { calls, fetcher } = recorder([
+      { result: [{ id: 'zone-uk', name: 'example.co.uk' }] },
+      { success: true },
+    ]);
+    const result = await purgeZoneCache({
+      config: { brand: { url: 'https://www.example.co.uk' } },
+      token: 'tok-3',
+      fetcher,
+    });
+
+    assert.deepStrictEqual(calls.map(({ url }) => url), [
+      'https://api.cloudflare.com/client/v4/zones?name=example.co.uk',
+      'https://api.cloudflare.com/client/v4/zones/zone-uk/purge_cache',
+    ]);
+    assert.deepStrictEqual(result, { status: 'purged', zone: 'zone-uk', zoneName: 'example.co.uk' });
+  });
+
+  test('purge: skips cleanly: no token, invisible zone, no brand.url; zero writes', async () => {
     const none = await purgeZoneCache({ config: { brand: { url: 'https://x.dev' } }, token: '', fetcher: () => { throw new Error('must not fetch'); } });
     assert.strictEqual(none.status, 'skipped');
     assert.match(none.reason, /CLOUDFLARE_TOKEN/);
@@ -69,8 +79,9 @@ describe('purge', () => {
     assert.match(invisible.reason, /no Cloudflare zone named example.com/);
     assert.strictEqual(calls.length, 1, 'lookup only, never a purge');
 
-    const noApex = await purgeZoneCache({ config: { brand: {} }, token: 't', fetcher: () => { throw new Error('must not fetch'); } });
-    assert.strictEqual(noApex.status, 'skipped');
+    const noUrl = await purgeZoneCache({ config: { brand: {} }, token: 't', fetcher: () => { throw new Error('must not fetch'); } });
+    assert.strictEqual(noUrl.status, 'skipped');
+    assert.match(noUrl.reason, /no brand\.url to derive the zone from/);
   });
 
   test('purge: a default Pages brand.url with no zone id skips with the one reason and sends no request', async () => {

@@ -22,6 +22,9 @@ const PACKAGES_DIR = path.join(ROOT, 'packages');
 // character class before the method name keeps `blog(`/`catalog(` out.
 const LOG_CALL = /(?:^|[^\w$.])((?:[A-Za-z_$][\w$]*\.)*)(log|info|warn|error|debug)\(\s*(?:`\$\{\s*)?(?:chalk\.[a-z]+\(\s*)?(['"`])(?:%c)?\[([^\]\n]*)\]/g;
 
+// The same tag ahead of the arguments it is spread with, `['[Tag]', ...args]`, which a call through `apply` takes.
+const TAGGED_ARGUMENTS = /\[\s*(['"`])(?:%c)?\[([^\]\n]*)\]\1\s*,\s*\.\.\./g;
+
 // The tag that IS allowed, `@omega.js/<package>:<module>` with any `:<sub>`
 // after it, plus the one surviving mode marker.
 const IDENTITY_TAG = /^@omega\.js\/[a-z0-9-]+(?::[a-z0-9-]+)+$/;
@@ -44,16 +47,9 @@ const SHIPPED_TREES = ['src', 'servers'];
 
 // Scan one source string; returns [{ tag, method }] for every hand-written tag.
 function findHandWrittenTags(source) {
-  const found = [];
-  for (const match of source.matchAll(LOG_CALL)) {
-    const [, receiver, method, , tag] = match;
-    if (tag.includes('${')) { continue; }
-    if (!STATIC_TAG.test(tag)) { continue; }
-    if (isIdentityTag(tag)) { continue; }
-    if (tag === DRY_RUN_MARKER) { continue; }
-    found.push({ receiver, method, tag });
-  }
-  return found;
+  const calls = [...source.matchAll(LOG_CALL)].map(([, receiver, method, , tag]) => ({ receiver, method, tag }));
+  const applied = [...source.matchAll(TAGGED_ARGUMENTS)].map(([, , tag]) => ({ receiver: 'console', method: 'apply', tag }));
+  return [...calls, ...applied].filter(({ tag }) => !tag.includes('${') && STATIC_TAG.test(tag) && !isIdentityTag(tag) && tag !== DRY_RUN_MARKER);
 }
 
 // A raw stream write whose literal opens with a bracket: a sink that bypasses
@@ -142,6 +138,17 @@ describe('log-tags', () => {
     ].join('\n');
 
     assert.deepStrictEqual(findHandWrittenTags(source).map((f) => f.tag), ['sections', 'Migrate']);
+  });
+
+  test('fixture: a tag held in the array a call is applied to is caught; the identity tag and a list of selectors pass', () => {
+    const source = [
+      "const args = ['[omega]', ...Array.from(arguments)];",
+      'const args = [`[@omega.js/desktop:${scope}]`, ...Array.from(arguments)];',
+      "const args = ['[@omega.js/desktop:renderer]', ...Array.from(arguments)];",
+      "const SELECTORS = ['[data-omega-show]', '[data-omega-hide]'];",
+    ].join('\n');
+
+    assert.deepStrictEqual(findHandWrittenTags(source).map((f) => f.tag), ['omega']);
   });
 
   test('fixture: the identity tag, the DRY RUN marker, and interpolated brackets pass', () => {

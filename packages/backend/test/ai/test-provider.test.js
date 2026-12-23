@@ -130,6 +130,39 @@ describe('AI test provider (scripted sequences)', () => {
     assert.strictEqual(result.stopReason, 'end', 'final turn');
   });
 
+  test('scripted-plain-text-to-a-json-request-fails-as-a-real-provider-does', async () => {
+    const request = makeProvider().request({
+      response: 'json',
+      messages: [{ role: 'user', content: '[[reply:your order has shipped]]' }],
+    });
+
+    await assert.rejects(request, { message: 'test sent no readable JSON: no object or array in it. The reply starts: "your order has shipped"' });
+  });
+
+  test('scripted-tool-call-with-unreadable-arguments-fails-naming-the-provider-and-the-tool', async () => {
+    const request = makeProvider().request({
+      messages: [{ role: 'user', content: '[[tool:check_order {"orderNumber":]]' }],
+    });
+
+    await assert.rejects(request, { message: /^test: the arguments of the tool "check_order" cannot be read: / });
+  });
+
+  test('scripted-parallel-calls-with-unreadable-arguments-fail-naming-the-provider-and-the-tool', async () => {
+    const request = makeProvider().request({
+      messages: [{ role: 'user', content: '[[tools:[{"name":"list_orders","arguments":{}},{"name":"check_order","arguments":"{\\"orderNumber\\":"}]]]' }],
+    });
+
+    await assert.rejects(request, { message: /^test: the arguments of the tool "check_order" cannot be read: / });
+  });
+
+  test('scripted-parallel-calls-in-a-broken-list-fail-naming-the-provider', async () => {
+    const request = makeProvider().request({
+      messages: [{ role: 'user', content: '[[tools:[{"name":"check_order",]]]' }],
+    });
+
+    await assert.rejects(request, { message: /^test\b/ });
+  });
+
   // ─── Tool loop sequence ───
   test('tool-then-reply-sequence-across-turns', async function () {
     const provider = makeProvider();

@@ -47,7 +47,7 @@ module.exports.run = createServiceRunner({
     let db;
     let authAdmin;
     if (env.SLAPFORM_SERVICE_ACCOUNT) {
-      const serviceAccount = loadServiceAccount(env.SLAPFORM_SERVICE_ACCOUNT, context.brandRoot);
+      const serviceAccount = loadServiceAccount(env.SLAPFORM_SERVICE_ACCOUNT, context);
       db = new FirestoreREST(serviceAccount);
       authAdmin = createAuthAdmin(serviceAccount);
     }
@@ -115,7 +115,7 @@ module.exports.run = createServiceRunner({
       // which retires the ask for good.
       const gate = await requestServiceInput(context, serviceInputSpec('forms'));
       if (gate) return gate;
-      db = new FirestoreREST(loadServiceAccount(env.SLAPFORM_SERVICE_ACCOUNT, context.brandRoot));
+      db = new FirestoreREST(loadServiceAccount(env.SLAPFORM_SERVICE_ACCOUNT, context));
     }
 
     return { db, formId };

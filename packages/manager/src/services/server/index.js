@@ -3,8 +3,8 @@
  * Firestore at brands/{brand.id}, the registry its parent backend reads for
  * webhook fan-out and cross-brand features.
  *
- * SERVER_SERVICE_ACCOUNT in the brand .env is a path to that server's
- * service-account JSON, absolute or relative to the brand root.
+ * SERVER_SERVICE_ACCOUNT in the .env is a path to that server's service-account
+ * JSON, absolute, or relative to the brand root or the company's folder.
  */
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 
@@ -23,6 +23,6 @@ module.exports.run = createServiceRunner({
     if (gate) return gate;
 
     const { env = process.env } = context.options || {};
-    return { db: new FirestoreREST(loadServiceAccount(env.SERVER_SERVICE_ACCOUNT, context.brandRoot)) };
+    return { db: new FirestoreREST(loadServiceAccount(env.SERVER_SERVICE_ACCOUNT, context)) };
   },
 });

@@ -13,6 +13,7 @@
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const chalk = require('chalk').default;
+const { loadJSON, hasContent } = require('../commands/setup-tests/helpers.js');
 const { TEMPLATES_DIR } = require('../../utils/package-root.js');
 
 // The rules SCHEMA version: the stamp in the compiled artifact's header and in
@@ -562,9 +563,9 @@ function compileFirestoreRules(options) {
   // A firebase.json that names the brand SOURCE boots and deploys the brand half
   // alone, every framework rule silently gone. The build never rewrites authored
   // config, so it warns.
-  const firebaseJSON = jetpack.read(path.join(projectDir, 'firebase.json'), 'json');
-  const target = firebaseJSON?.firestore?.rules;
-  if (firebaseJSON && target !== COMPILED_RULES_FILE) {
+  const firebaseJSON = loadJSON(path.join(projectDir, 'firebase.json'));
+  const target = firebaseJSON.firestore?.rules;
+  if (hasContent(firebaseJSON) && target !== COMPILED_RULES_FILE) {
     onWarn(`firebase.json points firestore.rules at "${target}": it must be "${COMPILED_RULES_FILE}" or the framework rules never load.`);
   }
 

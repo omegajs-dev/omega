@@ -1,53 +1,27 @@
-// Unit tests for src/test/browser.js: where a lane's puppeteer comes from,
-// and what it is launched with.
+// Unit tests for src/test/browser.js: what a lane's Chrome is launched with, and
+// why a lane has none. Which puppeteer and which Chrome it gets is chrome.test.js.
 //
-// The resolution runs for REAL against staged trees (a brand root declaring
-// @omega.js/manager, a fixture puppeteer in its node_modules), because the
-// whole point of the module is which directory node resolves from. The launch
-// cases start a real headless Chrome, and skip where none is installed.
+// The reasons run for REAL against staged brand roots. The launch cases start a
+// real headless Chrome, and skip where none is installed.
 
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
-const jetpack = require('fs-jetpack');
 
-const { resolvePackageDir } = require('../../../src/local.js');
-const { launchBrowser, closeChrome, resolvePuppeteer, chromeMissing, puppeteerRoot, LAUNCH_ARGS } = require('../../../src/test/browser.js');
-
-/**
- * A brand root: package.json declaring @omega.js/manager, a target dir a lane
- * could run from, and in its node_modules a fixture puppeteer ('installed'),
- * this repo's own ('real') or none ('absent').
- */
-function stageBrand({ manager = true, puppeteer = 'installed', chrome = 'present' } = {}) {
-  const root = path.join(mkTmp('devkit-browser-'), 'brand');
-  jetpack.write(path.join(root, 'package.json'), JSON.stringify({
-    name: 'fixture-brand',
-    private: true,
-    ...(manager ? { devDependencies: { '@omega.js/manager': '*' } } : {}),
-  }));
-  jetpack.write(path.join(root, 'test', 'e2e', 'run.js'), '');
-
-  if (puppeteer === 'installed') {
-    const chromePath = chrome === 'present' ? process.execPath : path.join(root, 'no-such-chrome');
-    jetpack.write(path.join(root, 'node_modules', 'puppeteer', 'package.json'), JSON.stringify({ name: 'puppeteer', version: '24.0.0', main: 'index.js' }));
-    jetpack.write(path.join(root, 'node_modules', 'puppeteer', 'index.js'),
-      `module.exports = { executablePath: () => ${JSON.stringify(chromePath)}, launch() {} };\n`);
-  }
-  if (puppeteer === 'real') {
-    jetpack.symlink(resolvePackageDir('puppeteer', __dirname), path.join(root, 'node_modules', 'puppeteer'));
-  }
-
-  return root;
-}
+const { resolveChrome, resolvePuppeteer } = require('../../../src/chrome.js');
+const { readProcessTable } = require('../../../src/process-tree.js');
+const { launchBrowser, closeChrome, chromeMissing, LAUNCH_ARGS } = require('../../../src/test/browser.js');
+const { NO_RECORDED_TOOLS } = require('../../../src/test/recorded-tools.js');
+const { stageBrand } = require('../../lib/_stage-brand.js');
 
 /**
- * A Chrome launchBrowser started, closed with the case.
+ * A Chrome launchBrowser started, closed with the case. The case's signal ends
+ * one whose launch never answers, which hands no browser to close.
  * @returns {Promise<{page: object, args: string[], pid: number}>} A page in it, the arguments its process was started with, and its pid
  */
 async function launched(t, options) {
-  const browser = await launchBrowser(options);
+  const browser = await launchBrowser({ ...options, signal: t.signal });
   t.after(() => closeChrome(browser));
   return { page: await browser.newPage(), args: browser.process().spawnargs, pid: browser.process().pid };
 }
@@ -56,82 +30,48 @@ async function launched(t, options) {
 const NO_CORE_FILTER = !fs.existsSync('/proc/self/coredump_filter') && 'this system has no /proc/self/coredump_filter';
 
 describe('browser', () => {
-  // ---- puppeteerRoot
-  test('the walk stops at the nearest manifest declaring @omega.js/manager', () => {
-    const root = stageBrand();
-    // A target sits between the lane and the brand root, with its own manifest
-    jetpack.write(path.join(root, 'targets', 'web', 'package.json'), JSON.stringify({ name: 'web' }));
-    jetpack.write(path.join(root, 'targets', 'web', 'test', 'e2e', 'run.js'), '');
-
-    assert.strictEqual(puppeteerRoot(path.join(root, 'test', 'e2e')), root);
-    assert.strictEqual(puppeteerRoot(path.join(root, 'targets', 'web', 'test', 'e2e')), root, 'a target target-root manifest is not the brand root');
-  });
-
-  test('with no manager declared anywhere, the NEAREST manifest answers, never the outermost', () => {
-    const dir = mkTmp('devkit-browser-');
-    jetpack.write(path.join(dir, 'package.json'), JSON.stringify({ name: 'monorepo', workspaces: ['packages/*'] }));
-    const pkgDir = path.join(dir, 'packages', 'devkit');
-    jetpack.write(path.join(pkgDir, 'package.json'), JSON.stringify({ name: '@omega.js/devkit' }));
-
-    // Resolution only needs a starting point node can climb FROM: the nearest
-    // manifest reaches every install above it, while the outermost would skip a
-    // nearer copy a nested install deliberately put there.
-    assert.strictEqual(puppeteerRoot(pkgDir), pkgDir);
-    assert.strictEqual(puppeteerRoot(path.join(pkgDir, 'test', 'deep')), pkgDir, 'a dir with no manifest of its own climbs to it');
-    assert.strictEqual(puppeteerRoot(dir), dir, 'at the outermost, the outermost IS the nearest');
-  });
-
-  test('a DECLARING ancestor still wins over the nearer non-declaring one', () => {
-    const root = stageBrand();
-    const targetDir = path.join(root, 'targets', 'web');
-    jetpack.write(path.join(targetDir, 'package.json'), JSON.stringify({ name: 'web' }));
-
-    // The brand root declares the manager; the target manifest between them does
-    // not, and must not capture the walk.
-    assert.strictEqual(puppeteerRoot(targetDir), root);
-  });
-
-  test('an unreadable manifest is walked past, never read as a brand root', () => {
-    const root = stageBrand();
-    jetpack.write(path.join(root, 'targets', 'web', 'package.json'), '{ not json');
-
-    assert.strictEqual(puppeteerRoot(path.join(root, 'targets', 'web')), root);
-  });
-
-  test('inside this monorepo the walk stops at the nearest package (no brand above it)', () => {
-    // No manifest here declares @omega.js/manager, so the fallback answers: this
-    // package. Node climbs from there to the root install that hoisted puppeteer.
-    assert.strictEqual(puppeteerRoot(__dirname), path.resolve(__dirname, '..', '..', '..'));
-  });
-
-  // ---- resolvePuppeteer
-  test('resolvePuppeteer loads the brand root\'s puppeteer from a lane deep inside it', () => {
-    const root = stageBrand();
-    const puppeteer = resolvePuppeteer(path.join(root, 'test', 'e2e'));
-    assert.strictEqual(typeof puppeteer.launch, 'function');
-    assert.strictEqual(puppeteer.executablePath(), process.execPath);
-  });
-
-  test('a brand root with no puppeteer installed throws, naming the root and the carrier', () => {
-    const root = stageBrand({ puppeteer: 'absent' });
-    assert.throws(() => resolvePuppeteer(root), { message: new RegExp(`puppeteer is not installed at ${root}`) });
-    assert.throws(() => resolvePuppeteer(root), { message: /@omega\.js\/manager carries it/ });
-  });
-
-  test('an installed puppeteer whose Chrome is missing throws the install line', () => {
-    const root = stageBrand({ chrome: 'absent' });
-    assert.throws(() => resolvePuppeteer(root), { message: /Chrome is not installed at .*no-such-chrome/ });
-    assert.throws(() => resolvePuppeteer(root), { message: /puppeteer browsers install chrome/ });
-  });
-
   // ---- chromeMissing
-  test('chromeMissing is false where Chrome resolves, and the reason where it does not', () => {
-    assert.strictEqual(chromeMissing(stageBrand()), false);
-    assert.match(chromeMissing(stageBrand({ chrome: 'absent' })), /Chrome is not installed at .*no-such-chrome/);
+  test('chromeMissing is false where a Chrome resolves, and the reason where none does', () => {
+    const env = { PUPPETEER_CACHE_DIR: mkTmp('devkit-browser-downloads-') };
+    assert.strictEqual(chromeMissing(stageBrand(), { env }), false);
+    assert.match(chromeMissing(stageBrand({ chrome: 'absent' }), { env }), /no Chrome is installed/);
+  });
+
+  test('chromeMissing names a missing puppeteer even where a Chrome is named, since a lane drives it through puppeteer', () => {
+    const root = stageBrand({ puppeteer: 'absent' });
+    assert.match(chromeMissing(root, { env: { CHROME_PATH: process.execPath } }), /puppeteer is not installed at /);
   });
 
   // ---- launchBrowser
+  test('launchBrowser starts the Chrome CHROME_PATH names in its env, so one that names no file is refused', async (t) => {
+    await assert.rejects(launched(t, { from: __dirname, env: ownEnv({ CHROME_PATH: '/no/such/chrome' }) }), { message: /CHROME_PATH names no file: \/no\/such\/chrome/ });
+  });
+
+  test('a Chrome that never answers over a pipe is ended at the start limit, naming it', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    // A program that starts and says nothing, as a Chrome stuck at its own start does
+    const stuck = path.join(mkTmp('devkit-browser-stuck-'), 'stuck-chrome');
+    fs.writeFileSync(stuck, `#!${process.execPath}\nsetInterval(() => {}, 1000);\n`, { mode: 0o755 });
+
+    await assert.rejects(launched(t, { from: __dirname, executablePath: stuck, pipe: true, timeout: 2000 }), ({ message }) => {
+      assert.match(message, /did not start within 2/);
+      assert.ok(message.includes(stuck), message);
+      return true;
+    });
+    await t.waitFor(() => assert.deepStrictEqual(readProcessTable().filter(({ command }) => command.includes(stuck)), []), { timeout: SPAWN_TIMEOUT });
+  });
+
   describe('launchBrowser', { skip: chromeMissing(__dirname) }, () => {
+    test('a Chrome that started over a pipe is still running and answering once the start limit has passed', async (t) => {
+      const timeout = 30000;
+      // The case moves the clock past the limit: only a timer the launch left behind can end this Chrome
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const { page } = await launched(t, { from: __dirname, pipe: true, timeout });
+      t.mock.timers.tick(timeout + 1);
+      t.mock.timers.reset();
+
+      assert.strictEqual(await page.evaluate(() => 6 * 7), 42);
+    });
+
     test('runs headless with the lane args, resolved from the brand root', async (t) => {
       // A scratch brand has no install above it, so the Chrome that starts is the brand's own puppeteer's
       const { page, args } = await launched(t, { from: path.join(stageBrand({ puppeteer: 'real' }), 'test', 'e2e') });
@@ -149,8 +89,9 @@ describe('browser', () => {
         from: root,
         args: [extra],
         headless: 'shell',
-        // puppeteer looks for a Chrome of its own for this mode, so the case names the one installed
-        executablePath: resolvePuppeteer(root).executablePath(),
+        // The caller's own Chrome is started whatever CHROME_PATH names
+        executablePath: resolveChrome({ from: root }),
+        env: ownEnv({ CHROME_PATH: '/no/such/chrome' }),
         defaultViewport: { width: 321, height: 200 },
       });
 

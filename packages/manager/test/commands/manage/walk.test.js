@@ -5,7 +5,7 @@
  * an unloadable brand config (secret-shaped keys).
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, ownEnv, applyEnv, changedEnvNames, captureConsole, escapeRegex, stubModule } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, writeTree, ownEnv, applyEnv, changedEnvNames, captureConsole, escapeRegex, stubModule } = require('@omega.js/devkit/test');
 const { replaceEnv } = require('@omega.js/devkit/test/replace-env');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -20,7 +20,7 @@ require('../../lib/machine-floor.js');
 
 const { resolveBrandRoot, loadBrand, discoverTargets } = require('../../../src/lib/brand.js');
 const { runManage } = require('../../../src/manage.js');
-const { CONSENT_REQUIRED } = require('../../../src/lib/google-auth.js');
+const { CONSENT_REQUIRED, GOOGLE_SCOPES } = require('../../../src/lib/google-auth.js');
 const { SERVICE_ORDER, BOOT_SERVICES } = require('../../../src/config.js');
 const { installedMachine } = require('../../lib/fake-claude.js');
 const { liveSite } = require('../../lib/live-site.js');
@@ -266,6 +266,31 @@ require('node:fs').writeFileSync('held.json', JSON.stringify([process.env.${GA} 
     assert.strictEqual(report.hasErrors, false);
     assert.strictEqual(env.CHROME_CLIENT_ID, 'chrome-made-up', "the walk's load landed in its own env");
     assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(web, 'held.json'), 'utf8')), ['brand-made-up', null]);
+  });
+
+  // Google's own client and the sign-in made with it both sit in the company's folder, and the brand has neither
+  test('runManage: a brand of a company asks Google with the company\'s sign-in, and holds none itself', async (t) => {
+    captureConsole(t);
+    const { mock } = t.mock.method(global, 'fetch', async () => Response.json({
+      siteEntry: [{ siteUrl: 'sc-domain:fixture-brand.test', permissionLevel: 'siteOwner' }],
+      sitemap: [{ path: 'https://fixture-brand.test/sitemap.xml' }],
+    }));
+    const root = stageBrand({
+      config: BRAND_CONFIG.replace('targets:', "company: { id: 'sign-in-co' },\n  cloud: { provider: 'firebase', config: { projectId: 'fixture-live' } },\n  targets:"),
+    });
+    const parentRoot = writeTree({
+      'config/omega.json5': "{ brand: { id: 'sign-in-co' }, company: { id: 'self' } }",
+      'company/.env': 'GOOGLE_CLIENT_ID="made-up-id"\nGOOGLE_CLIENT_SECRET="made-up-secret"\n',
+      'company/.omega/auth/google-tokens.json': JSON.stringify({ access_token: 'company-token', refresh_token: 'r', expiry: Date.now() + 3_600_000, scopes: GOOGLE_SCOPES }),
+    }, 'omega-manager-walk-company-');
+    const env = ownEnv({ OMEGA_HOME: mkTmp('omega-manager-walk-home-'), OMEGA_NON_INTERACTIVE: '1' });
+    recordBrand({ id: 'sign-in-co', root: parentRoot, name: 'Sign In Co', url: 'https://sign-in-co.test' }, { env });
+
+    await runManage(root, { service: 'search', env, execFn: toolProbe() });
+
+    const askedWith = new Set(mock.calls.map(({ arguments: [, init] }) => init.headers.Authorization));
+    assert.deepStrictEqual([...askedWith], ['Bearer company-token']);
+    assert.ok(!fs.existsSync(path.join(root, '.omega', 'auth')), 'nothing of the sign-in is written in the brand');
   });
 
   test('runManage: a key the workspace service mints is in env for the later update service and in the brand .env, never in process.env', async (t) => {

@@ -287,6 +287,38 @@ describe('tags', () => {
     assert.strictEqual(await render('{% omega_post "ghost" %}'), '');
   });
 
+  test('omega_post takes the post whose id is exactly the one named, before one that only contains it', async () => {
+    const render = rendererOf({ page: {} }, blogOf([
+      { id: '/blog/10-ideas', url: '/blog/10-ideas', data: { post: { id: 1714033627, title: 'Ten ideas' } } },
+      { id: '/blog/hello-world', url: '/blog/hello-world', data: { post: { id: 11, title: 'Hello world' } } },
+      { id: '/blog/hello', url: '/blog/hello', data: { post: { id: 10, title: 'Hello' } } },
+    ]));
+
+    assert.strictEqual(await render('{% omega_post "10", "image" %}'), '/assets/images/blog/post-10/hello.jpg');
+    assert.strictEqual(await render('{% omega_post "hello", "path" %}'), '/blog/hello');
+    assert.strictEqual(await render('{% omega_post "ideas", "path" %}'), '/blog/10-ideas', 'a part of an id finds nothing any more');
+  });
+
+  test('omega_post takes an exact id in another collection before a partial one in the posts', async () => {
+    const collections = {
+      posts: [{ id: '/blog/10-ideas', url: '/blog/10-ideas', data: { post: { id: 1714033627, title: 'Ten ideas' } } }],
+      guides: [{ id: '/guides/start', url: '/guides/start', data: { post: { id: 10, title: 'Start here' } } }],
+    };
+    const render = rendererOf({ page: {} }, {
+      getCollection: (name) => collections[name],
+      getCollectionNames: () => Object.keys(collections),
+    });
+
+    assert.strictEqual(await render('{% omega_post "10" %}'), 'Start here');
+  });
+
+  test('omega_member takes the person whose id is exactly the one named', async () => {
+    const team = ['brian', 'ian'].map((id) => ({ id: `/team/${id}`, url: `/team/${id}`, data: { member: { name: id } } }));
+    const render = rendererOf({ page: {} }, { getCollection: (name) => (name === 'team' ? team : []) });
+
+    assert.strictEqual(await render('{% omega_member "ian" %}'), 'ian');
+  });
+
   // The contract lives in the tag, mirroring memberImagePath, so every layout
   // that renders a post's image honors it
   test('omega_post media contract: explicit post.image wins, image:false renders nothing', async () => {

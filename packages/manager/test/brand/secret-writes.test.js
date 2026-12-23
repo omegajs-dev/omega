@@ -91,6 +91,20 @@ describe('security-fixes', () => {
     assert.ok(redacted.includes('provider=stripe'), redacted);
   });
 
+  // The open handle stands for a save cut short: whatever the save wrote by then, the old file has none of it
+  test('saveTokens puts a whole new file in the old one\'s place and never writes into the old one', { skip: process.platform === 'win32' && 'Windows refuses to replace an open file' }, (t) => {
+    const storePath = path.join(mkTmp('omega-secfix-'), 'google-tokens.json');
+    const old = '{ "refresh_token": "fake", "access_token": "old" }';
+    fs.writeFileSync(storePath, old);
+    const reader = fs.openSync(storePath, 'r');
+    t.after(() => fs.closeSync(reader));
+
+    new GoogleOAuth2Client({ tokenStorePath: storePath, scopes: ['a'] }).saveTokens({ access_token: 'new' });
+
+    assert.strictEqual(fs.readFileSync(reader, 'utf8'), old);
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(storePath, 'utf8')), { refresh_token: 'fake', access_token: 'new', scopes: ['a'] });
+  });
+
   test('saveTokens writes the token store 0600 in a 0700 dir', { skip: process.platform === 'win32' }, () => {
     const root = mkTmp('omega-secfix-');
     const storePath = path.join(root, 'auth', 'google-tokens.json');

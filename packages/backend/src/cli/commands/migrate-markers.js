@@ -3,7 +3,7 @@ const path = require('path');
 const jetpack = require('fs-jetpack');
 const { shownPath } = require('@omega.js/devkit/typed-path');
 const BaseCommand = require('./base-command');
-const { omegaAllRulesRegex } = require('./setup-tests/helpers');
+const { omegaAllRulesRegex, loadJSON, hasContent } = require('./setup-tests/helpers');
 const { BRAND_RULES_FILE } = require('../utils/compile-rules');
 const {
   deferredRulesTarget,
@@ -43,11 +43,11 @@ const PRE_FAMILY_VERSION_LINE = /\/\/\/---version=(.*?)---\/\/\//;
 class MigrateMarkersCommand extends BaseCommand {
   async execute() {
     const projectDir = this.main.firebaseProjectPath;
-    const firebaseJSON = jetpack.read(path.join(projectDir, 'firebase.json'), 'json');
+    const firebaseJSON = loadJSON(path.join(projectDir, 'firebase.json'));
 
     this.ui.header('Pre-family marker migration', { subtitle: projectDir, subtitleColor: chalk.dim });
 
-    if (!firebaseJSON) {
+    if (!hasContent(firebaseJSON)) {
       this.ui.status('fail', chalk.red(`No firebase.json at ${projectDir} — run this from the target root.`));
       return 1;
     }

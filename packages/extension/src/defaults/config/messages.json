@@ -1,20 +1,20 @@
 {
   appName: {
-    message: '[ extension.name ]',
+    message: '{{ extension.name }}',
     description: 'The name of the extension.',
   },
   appNameShort: {
-    message: '[ extension.name ]',
+    message: '{{ extension.name }}',
     description: 'The short name of the extension.',
   },
   appDescription: {
     // Seeded from brand.description when it fits the 200-character store cap,
     // otherwise 'The official <brand> browser extension.'
-    message: '[ extension.description ]',
+    message: '{{ extension.description }}',
     description: 'The description of the extension.',
   },
   btnTooltip: {
-    message: '[ extension.name ]',
+    message: '{{ extension.name }}',
     description: 'Tooltip for the button.',
   },
 }

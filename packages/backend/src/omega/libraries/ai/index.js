@@ -4,7 +4,7 @@
  * Usage:
  *   const ai = ctx.ai;
  *   const result = await ai.request({ provider: 'openai', model: 'gpt-5.4-mini', ... });
- *   const result = await ai.request({ provider: 'anthropic', model: 'claude-sonnet-4-6', ... });
+ *   const result = await ai.request({ provider: 'anthropic', model: 'claude-opus-5-6', ... });
  *
  * Each provider returns { content, output, tokens, raw } with a consistent shape.
  *
@@ -100,6 +100,15 @@ AI.prototype.image = async function (options) {
   }
 
   return client.image(opts);
+};
+
+/**
+ * The model a provider asks for when a request names none, so a caller can report it.
+ * @param {string} provider - openai | anthropic | claude-code
+ * @returns {string|undefined} Undefined for `test`, and for a name request() refuses.
+ */
+AI.prototype.defaultModel = function (provider) {
+  return PROVIDERS[provider]?.DEFAULT_MODEL;
 };
 
 AI.prototype._getProvider = function (provider, apiKey) {

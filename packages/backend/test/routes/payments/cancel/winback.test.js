@@ -167,13 +167,15 @@ describe('Payment winback endpoint: the save offer apply path', () => {
     const product = paidProduct(t, config);
     if (!product) return;
 
-    await withOffer(omega, { enabled: false }, async () => {
-      const user = subscriber(omega, { uid: '_test-winback-disabled', product });
-      const { sent, properties } = await acceptOfferReadingProperties(omega, user);
+    for (const winbackConfig of [{ enabled: false }, false]) {
+      await withOffer(omega, winbackConfig, async () => {
+        const user = subscriber(omega, { uid: '_test-winback-disabled', product });
+        const { sent, properties } = await acceptOfferReadingProperties(omega, user);
 
-      assert.strictEqual(sent.code, 400, 'Should refuse an offer the brand turned off');
-      assert.strictEqual(properties?.additional?.code, 'offer-disabled', 'the refusal carries a code the billing card can branch on');
-    });
+        assert.strictEqual(sent.code, 400, `Should refuse an offer the brand turned off with ${JSON.stringify(winbackConfig)}`);
+        assert.strictEqual(properties?.additional?.code, 'offer-disabled', 'the refusal carries a code the billing card can branch on');
+      });
+    }
   });
 
   test('refuses-an-unconfirmed-request', async (t) => {

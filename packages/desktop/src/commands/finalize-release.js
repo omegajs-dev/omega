@@ -4,15 +4,15 @@
 //   --publish             flip the draft to published, so electron-updater can
 //                         read its feed (the finalize CI job)
 //
-// The repo is `releasesRepo` from config/omega.json5 alone, the address baked
-// into the app's update feed, never the git remote the target sits in.
+// The repo is config's `releasesRepo` alone, the address baked into the app's
+// update feed, never a git remote. With releases off both modes end at once.
 
 const path    = require('path');
 const fs      = require('fs');
 const jetpack = require('fs-jetpack');
 
 const { getOctokit } = require('../utils/github.js');
-const { releasesRepo, repoMissing } = require('@omega.js/config');
+const { releasesRepo, releasesOn, repoMissing } = require('@omega.js/config');
 const build = require('../build.js');
 
 const logger = build.logger('finalize-release');
@@ -29,6 +29,12 @@ module.exports = async function finalizeRelease(options = {}) {
 
   const projectRoot = process.cwd();
   const config      = build.getConfig({ env }) || {};
+
+  if (!releasesOn(config)) {
+    logger.log(`Releases are off (config.${releasesOn.path} is false, or its section is): nothing to upload or publish.`);
+    return;
+  }
+
   const pkgVersion  = (build.getPackage('project') || {}).version;
 
   if (!pkgVersion) {

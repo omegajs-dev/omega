@@ -78,7 +78,9 @@ OMEGA_TEST_BOOT_TIMEOUT_MS=120000 npx omega test   # an app launch's idle budget
 - **A normal run's Electron resolves no host but this machine.** Every launch, the `main` and `renderer` drives, the `boot` layer and `secondLaunch()` alike, takes devkit's `chromeArgs(env)` (`@omega.js/devkit/test/offline-args`, the switch every extension run's Chrome takes too) through `electronArgs` in `src/test/runners/app-child.js`.
   - Its one switch, `--host-resolver-rules`, refuses every host but `127.0.0.1` and `localhost`: a page's `fetch`, Electron's `net` module and a session's requests reach no live site, and a local server a case starts still answers.
   - An `--extended` run's Electron takes none, and reaches out.
-  - Node's own sockets in the main process (`http`, Node's `fetch`) do not go through Chromium's resolver, so the switch does not cover them.
+- **The main process's own sockets are refused too.** Node's `http` and `fetch` do not go through Chromium's resolver, so every launch also loads the [connect trap](../backend/test-framework.md#the-connect-trap) (`-r`, `@omega.js/devkit/test/connect-trap-preload`) before the app's first line.
+  - A Node call to any host but this machine fails with the code `CONNECT_TRAP`; a `fetch` rejects with that error as its `cause`. A local server or an emulator still answers.
+  - An `--extended` run's app reaches out: the trap reads `TEST_EXTENDED_MODE` and stays off.
 - So a plain `npx omega test` is fast and green offline; a warning prints when extended mode is on.
 - Anything an extended suite creates externally is torn down in its own `after` hook: the harness only resets local Electron state between runs, never external systems.
 

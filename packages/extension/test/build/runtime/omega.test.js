@@ -62,7 +62,7 @@ describe('Omega in the real contexts: one instance per context, the context memb
     const facts = () => ({
       own: omega instanceof Omega,
       context: omega.context,
-      logger: omega.logger.name,
+      logger: omega.logger.tag,
       sender: omega.messenger.sender,
       runtime: omega.extension.runtime.id === chrome.runtime.id,
       version: omega.version,
@@ -71,7 +71,7 @@ describe('Omega in the real contexts: one instance per context, the context memb
     for (const name of PAGES) seen.push(await (await extension.openPage(t, name)).run(facts));
 
     assert.deepStrictEqual(seen, ['background', ...PAGES].map((name) => ({
-      own: true, context: name, logger: name, sender: name, runtime: true, version: '1.2.3',
+      own: true, context: name, logger: `[@omega.js/extension:${name}]`, sender: name, runtime: true, version: '1.2.3',
     })));
     assert.deepStrictEqual(['background', ...PAGES].sort(), [...ALL_CONTEXTS].sort());
   });
@@ -209,7 +209,9 @@ describe('Omega in the real contexts: one instance per context, the context memb
       const active = async () => (await chrome.tabs.get(sourceId)).active;
       const lines = { log: [], error: [] };
       const auth = new omega.auth.constructor(omega);
-      for (const level of ['log', 'error']) auth.logger[level] = (...args) => lines[level].push(args.map(String));
+      // A logger's methods only read, so the case hands this auth one of its own.
+      const keep = (level) => (...args) => lines[level].push(args.map(String));
+      auth.logger = { ...auth.logger, log: keep('log'), error: keep('error') };
       const before = await active();
       await auth.closeAuthTab(goneId, sourceId);
       return { before, after: await active(), lines };
@@ -231,7 +233,7 @@ describe('Omega in the real contexts: one instance per context, the context memb
       };
       const auth = new omega.auth.constructor(Object.assign(Object.create(omega), { extension: { tabs: tabsApi } }));
       const lines = [];
-      auth.logger.error = (...args) => lines.push(args.map(String));
+      auth.logger = { ...auth.logger, error: (...args) => lines.push(args.map(String)) };
       await auth.closeAuthTab(goneId, sourceId);
       return lines;
     }, gone, source);

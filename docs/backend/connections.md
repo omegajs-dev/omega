@@ -34,7 +34,11 @@ The one-time authorize session lives at `usage/{uid}.connections.{provider}` —
 
 **Admin** in that last column means an admin may pass `uid` to act on another user: `status`, `refresh` and the delete each act AT THE PROVIDER on that user's behalf — checking a connection (and dropping a dead one), refreshing, revoking — which a trusted server does with no browser in the loop. **Refused** means the action takes no `uid` at all: `authorize` and `tokenize` are the connecting user's own legs (the authorization URL their browser opens, the code it comes back with), so a passed `uid` answers 400 naming the argument and a stale caller fails loudly instead of acting on the wrong user ([#782](https://github.com/omegajs-dev/omega/issues/782)). Anyone who is not an admin may only act on themselves.
 
-**`authorize`, `tokenize` and `refresh` refuse a provider only when its resolved `connections.<name>.enabled` is exactly `false`**, with ONE **400** that names the key to set. The five packaged providers resolve `false` until the brand sets it true, and a brand's own provider is on unless its entry sets `false`, so a brand provider with no entry at all runs. `tokenize` asks once the provider is read out of the state, before any exchange. `status` and `DELETE` never ask, so a user can still see and remove a connection to a provider the brand later turned off. The rule has one home, `disabledProviderError()` in [_providers.js](../../packages/backend/src/omega/routes/user/connections/_providers.js).
+- **`authorize`, `tokenize` and `refresh` refuse a provider the resolved config turns off**, with ONE **400** that names the key to set, `connections.<name>.enabled`. It is off when that key is `false`, when `connections.<name>` itself is `false` or `null`, or when the whole `connections` section is `null`.
+  - The five packaged providers resolve `false` until the brand sets `enabled: true`. A brand's own provider is on unless its entry turns it off, so one with no entry at all runs.
+  - `tokenize` asks once the provider is read out of the state, before any exchange.
+  - `status` and `DELETE` never ask, so a user can still see and remove a connection to a provider the brand later turned off.
+  - The rule has one home, `disabledProviderError()` in [_providers.js](../../packages/backend/src/omega/routes/user/connections/_providers.js).
 
 ## Coming back where you started
 

@@ -1,7 +1,7 @@
 /**
- * The ONE argv parse behind every OMEGA CLI: node's `util.parseArgs` under the
- * value rule. A value-less flag (`--yes`, one a CLI declares, a path-taking verb's
- * `paths.switches`, a `--no-<x>`) reads `=true` as given and refuses any other value;
+ * The ONE argv parse behind every OMEGA CLI: node's `util.parseArgs` under the value
+ * rule. A value-less flag (`--yes`, SHARED_SWITCHES, one a CLI declares, a path-taking
+ * verb's `paths.switches`, a `--no-<x>`) reads `=true` as given and refuses any other value;
  * every other flag takes its `=value`, else the next token not led by `-`, else `true`.
  * A kebab flag lands under its camel spelling too, `--no-<x>` is `<x>` set
  * false, and a repeated flag overwrites unless declared a multiple, one
@@ -17,6 +17,10 @@ const { camelCase } = require('./camel-case.js');
 // The value-less flags of every verb that takes paths, declared for every CLI:
 // one read as taking a value would swallow the path after it.
 const PATH_SWITCHES = VERBS.flatMap((row) => (row.paths === null ? [] : row.paths.switches));
+
+// The other value-less flags more than one CLI reads, declared for every CLI: a flag two
+// of them would declare belongs here, so a brand root and a target read one line alike.
+const SHARED_SWITCHES = ['dry-run', 'major', 'force-fresh', 'direct', 'secrets', 'local', 'https', 'strict'];
 
 // What `--yes` sets on a run's environment, so every command the run starts inherits it.
 const YES_ENV = 'OMEGA_YES';
@@ -75,7 +79,7 @@ function declarationsFor(args, booleans, multiples) {
  *
  * @param {string[]} args - The argv tail (`process.argv.slice(2)`).
  * @param {object} [declarations]
- * @param {string[]} [declarations.booleans] - The CLI's own value-less flags (`--major`), the only list it owes
+ * @param {string[]} [declarations.booleans] - The value-less flags the CLI alone reads (`--seed`), the only list it owes
  * @param {string[]} [declarations.multiples] - Value flags that accumulate when repeated (`--where`).
  * @returns {object} `{ _: positionals, ...flags }`, each kebab flag under both spellings
  * @throws {Error} When `--env`, or a value on a value-less flag, is typed ahead of a bare `--`: a refusal, so no verb runs.
@@ -84,7 +88,7 @@ function parseArgv(args, declarations = {}) {
   const { booleans = [], multiples = [] } = declarations;
   const row = args.length > 0 && args[0].startsWith('-') ? findVerb(args[0]) : null;
   const line = row !== null && row.paths !== null ? [row.name, ...args.slice(1)] : args;
-  const options = declarationsFor(line, [...PATH_SWITCHES, ...booleans], multiples);
+  const options = declarationsFor(line, [...SHARED_SWITCHES, ...PATH_SWITCHES, ...booleans], multiples);
 
   const { values, positionals, tokens } = parseArgs({ args: line, options, strict: false, allowPositionals: true, tokens: true });
   const parsed = { _: positionals };
@@ -118,4 +122,4 @@ function parseArgv(args, declarations = {}) {
   return parsed;
 }
 
-module.exports = { parseArgv, declarationsFor, approveQuestions, YES_ENV };
+module.exports = { parseArgv, declarationsFor, approveQuestions, SHARED_SWITCHES, YES_ENV };

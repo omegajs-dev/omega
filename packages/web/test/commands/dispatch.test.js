@@ -40,19 +40,16 @@ function ensuredBrand(node = '') {
 }
 
 describe('cli', () => {
-  test('the value-LESS flags are declared, so none of them eats the next token', () => {
+  test('a value-LESS flag is true and never eats the next token', () => {
     const { BOOLEAN_FLAGS } = require('../../dist/cli-run.js');
     const { parseArgv } = require('../../dist/vendor/devkit/argv.js');
     const parse = (args) => parseArgv(args, { booleans: BOOLEAN_FLAGS });
 
     for (const flag of ['dry-run', 'major', 'force-fresh', 'https']) {
-      assert.ok(BOOLEAN_FLAGS.includes(flag), `--${flag} takes no value, so it must be declared boolean`);
+      const argv = parse(['update', `--${flag}`, 'extra']);
+      assert.strictEqual(argv[flag], true, `--${flag}`);
+      assert.deepStrictEqual(argv._, ['update', 'extra'], `--${flag}`);
     }
-
-    // The pin: the flag is true and the positional survives.
-    const argv = parse(['update', '--dry-run', 'extra']);
-    assert.strictEqual(argv.dryRun, true);
-    assert.deepStrictEqual(argv._, ['update', 'extra']);
 
     // --https is the negation lane the dev server reads (`options.https !== false`).
     assert.strictEqual(parse(['dev', '--no-https']).https, false);

@@ -42,11 +42,11 @@ function shortScope(scope) {
  * before scope tracking (no `scopes` array) count as granting nothing —
  * the same rule google-auth's getAccessToken applies.
  *
- * @param {string} brandRoot - Brand monorepo root
+ * @param {object} roots - googleTokenStorePath's: `brandRoot` and `companyRoot`
  * @returns {{ exists: boolean, scopes: string[], accountEmail: string|null, storePath: string }}
  */
-function readTokenStore(brandRoot) {
-  const storePath = googleTokenStorePath(brandRoot);
+function readTokenStore({ brandRoot, companyRoot }) {
+  const storePath = googleTokenStorePath({ brandRoot, companyRoot });
 
   try {
     const stored = JSON.parse(fs.readFileSync(storePath, 'utf8'));
@@ -221,7 +221,7 @@ function printWalkthrough(findings, gates, tokenStore, strict, company) {
     } else if (finding.missingScopes.length > 0) {
       console.log(`      ${chalk.dim('acting identity:')} ${tokenStore.accountEmail || 'unknown'} ${chalk.dim(`(token store: ${tokenStore.storePath})`)}`);
       console.log(`      ${chalk.dim('fix:')}    rerun interactively; one re-consent upgrades the cached token with the new scopes`);
-      console.log(`              ${chalk.dim('→ or delete the token store to consent as a different account')}`);
+      console.log(`              ${chalk.dim('→ or delete the token store to consent as a different account, for every brand that uses that file')}`);
     }
 
     if (gate.action === 'run') {
@@ -246,7 +246,7 @@ function printWalkthrough(findings, gates, tokenStore, strict, company) {
 function runPreflight({ services, brandConfig, brandRoot, company = null, options = {} }) {
   const interactive = canPrompt(options);
   const strict = Boolean(options.strict);
-  const tokenStore = readTokenStore(brandRoot);
+  const tokenStore = readTokenStore({ brandRoot, companyRoot: company?.dir });
 
   const findings = [];
   for (const serviceName of services) {

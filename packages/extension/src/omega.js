@@ -6,7 +6,7 @@
 
 // Libraries
 import extension from './lib/extension.js';
-import LoggerLite from './lib/logger-lite.js';
+import { createLogger } from './lib/logger-lite.js';
 import Messaging from './lib/messaging.js';
 import { getEnvironment, isDevelopment, isProduction, isTesting, getVersion } from './utils/mode-helpers.js';
 import { getApiUrl } from './utils/url-helpers.js';
@@ -14,13 +14,13 @@ import { getApiUrl } from './utils/url-helpers.js';
 /**
  * The members every extension context carries, built for one context name.
  * @param {string} name - the context: background, popup, options, sidepanel, page, content or offscreen.
- * @returns {{ context: string, extension: object, logger: LoggerLite, messenger: Messaging }} the context members.
+ * @returns {{ context: string, extension: object, logger: object, messenger: Messaging }} the context members.
  */
 export function contextMembers(name) {
   return {
     context: name,
     extension,
-    logger: new LoggerLite(name),
+    logger: createLogger(name),
     messenger: new Messaging({ sender: name }),
   };
 }

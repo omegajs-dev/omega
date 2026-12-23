@@ -10,7 +10,7 @@ hero:
 # Contact Methods Section (the channels rail)
 contact_methods:
   - title: "Email support"
-    description: "Get help within 24 hours"
+    description: "We'll get back to you soon"
     icon: "fa-solid fa-envelope"
     value: "Email us"
     link: "#form"
@@ -25,16 +25,14 @@ contact_form:
   superheadline:
     text: "Email"
   headline: "Send us a <em>message</em>"
-  subheadline: "Fill out the form below and we'll get back to you within 24 hours."
+  subheadline: "Fill out the form below and we'll get back to you soon."
 
-# Response facts — the rail footer. Copy lands in markup UNESCAPED, so an
-# angle bracket ships as an entity: a raw `<` opens a bogus tag the
-# production minifier resolves by eating the value's closing tags.
+# Response facts: the rail footer. A number is TEXT, never markup.
 stats:
   items:
-    - number: "&lt;15m"
+    - number: "Soon"
       label: "Response time"
-      sublabel: "Median first reply"
+      sublabel: "We read every request"
     - number: "24/7"
       label: "Live chat support"
       sublabel: "Every day of the year"
@@ -53,7 +51,7 @@ faqs:
   subheadline: "Everything you need to know about our support experience."
   items:
   - question: "How quickly do you respond to support requests?"
-    answer: "We aim to respond to all support requests within 24 hours during business days. For urgent issues, our live chat is available 24/7."
+    answer: "We read every support request and get back to you soon. For urgent issues, our live chat is available 24/7."
   - question: "Do you offer phone support?"
     answer: "Yes! Phone support is available for premium customers. Contact us to schedule a call with our support team."
   - question: "Can you help with technical integration?"
@@ -97,7 +95,7 @@ the masthead cluster on its first_paint switch. Later bands keep the reveal lane
             {% for stat in resolved.stats.items %}
               <div class="omega-facts__item">
                 <span class="omega-micro omega-facts__label">{{ stat.label }}</span>
-                <span class="omega-facts__value omega-facts__value--num" data-omega-countup>{{ stat.number }}</span>
+                <span class="omega-facts__value omega-facts__value--num" data-omega-countup>{{ stat.number | escape_once }}</span>
                 {% iftruthy stat.sublabel %}
                   <span class="omega-facts__sub">{{ stat.sublabel }}</span>
                 {% endiftruthy %}

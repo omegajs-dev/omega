@@ -8,6 +8,7 @@
  */
 const chalk = require('chalk').default;
 const psl = require('psl');
+const { getApexDomain } = require('@omega.js/config/apex-domain');
 const { pollWithSpinner } = require('@omega.js/devkit/flows');
 const { canPrompt, dryRunPlan } = require('../../../lib/run-gates.js');
 const { isWhitelistError } = require('../lib/namecheap-api.js');
@@ -43,7 +44,7 @@ module.exports = async function ensureNameservers(context) {
   // Nameservers live at the REGISTRABLE domain — for subdomain projects
   // (playground.omegajs.dev) that's the parent (omegajs.dev): the zone the
   // cloudflare service manages, and the domain the registrar actually holds.
-  const zoneName = psl.get(domain) || domain;
+  const zoneName = getApexDomain(domain);
   if (zoneName !== domain) {
     console.log(`      ${chalk.dim(`Subdomain project: managing nameservers for parent ${zoneName}`)}`);
   }

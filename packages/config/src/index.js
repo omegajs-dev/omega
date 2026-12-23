@@ -32,7 +32,7 @@ const { applyCanonicalOrder, CANONICAL_TOP_LEVEL_ORDER } = require('./order.js')
 const { nodeVersions } = require('./node-versions.js');
 const { resolveSeedMode } = require('./seed.js');
 const { resolveHook, loadHook } = require('./hooks.js');
-const { LEVELS, levelFile, levelDir } = require('./levels.js');
+const { LEVELS, levelFile, levelDir, levelTree } = require('./levels.js');
 const { toSiteGlobal } = require('./site-global.js');
 const { PLATFORMS, FORMATS, enabledFormats, formatKeys, windowsCloudProviderKeys, snapName, snapNameError, formatKeysSet, desktopProductName, sanitizeProductName, desktopArtifactName, desktopArtifactNames } = require('./platforms.js');
 const { WINDOWS_SIGNING_STRATEGIES, DEFAULT_WINDOWS_SIGNING_STRATEGY, WINDOWS_CLOUD_PROVIDERS, windowsSigningStrategy } = require('./windows-signing.js');
@@ -41,12 +41,12 @@ const { PAYMENT_PROVIDERS, paymentProvider, STRIPE_API_VERSION } = require('./pa
 const { EMAIL_PROVIDERS, emailProvider, emailProviderForRole } = require('./email-providers.js');
 const { ANALYTICS_PROVIDERS, analyticsProvider } = require('./analytics-providers.js');
 const { SUBSCRIPTION_CADENCES, MONTHS_PER_CADENCE, INTERVAL_PER_CADENCE, intervalFor, paypalIntervalFor, intervalFromPaypal, cadenceFor, daysFor, addInterval, soldCadences } = require('./payment-cadences.js');
-const { REPO_PROVIDERS, HOSTING_PROVIDERS, repoBlock, sourceRepo, repoDrift, repoMissing, releasesRepo, websiteRepo, hostingProvider, pagesHost, pagesAddress, defaultAddressReason, brandVisibility } = require('./repo.js');
+const { REPO_PROVIDERS, HOSTING_PROVIDERS, repoBlock, sourceRepo, repoDrift, repoMissing, releasesRepo, releasesOn, websiteRepo, hostingProvider, pagesHost, pagesAddress, defaultAddressReason, brandVisibility } = require('./repo.js');
 const { FUNCTIONS_REGION, isDefaultPagesHost, apiAddress } = require('./api-address.js');
 const { isDemoProject } = require('./demo.js');
 const { deriveBundleIdPrefix, composeBundleId } = require('./bundle-id.js');
 const { DEV_FACT_CHANNEL, devFactMissing } = require('./dev-facts.js');
-const { CLASSIC_PORTS, CLASSIC_DEV_ORIGIN, FAMILY_UNAVAILABLE, isPortFree, resolvePorts, writePortsFile, readPortsFile, clearPortsFile, readSiblingPorts, readSiblingOrigin, envName, portsToEnv, envPort, envPorts } = require('./ports.js');
+const { CLASSIC_PORTS, CLASSIC_DEV_ORIGIN, FAMILY_UNAVAILABLE, isPortFree, lostPortError, NO_HOSTING_PORT, noHostingPortError, resolvePorts, writePortsFile, readPortsFile, clearPortsFile, readSiblingPorts, readSiblingOrigin, envName, portsToEnv, envPort, envPorts } = require('./ports.js');
 const { TARGET_NAME_PATTERN, TARGET_TYPES, targetEntries, targetsOfType, hasTargetOfType, targetPath, targetNameFromDir, targetUrl, targetPortOffset, brandHost } = require('./targets.js');
 const { TARGET_TYPE_ROWS, targetType } = require('./target-types.js');
 
@@ -152,6 +152,9 @@ module.exports = {
   LEVELS,
   levelFile,
   levelDir,
+  // One folder a brand and its company both hold: `find` a file in it, and the
+  // `path` a new one is written to (the company's folder when there is one)
+  levelTree,
 
   // The ONE company resolver: `company: { id }` in, the company's public
   // facts plus its tree on this machine out; `file()` reads the company level alone
@@ -302,6 +305,8 @@ module.exports = {
   // The brand's ONE public releases repo `<brand.id>-releases`, always public:
   // the one home every release reader takes its address from
   releasesRepo,
+  // The switch over it (`releases: false`, or `enabled: false` in it, is off)
+  releasesOn,
   // A web target's own repo `<brand.id>-<name>`, holding the BUILT site so the
   // source monorepo can stay private, plus where that target is served from
   websiteRepo,
@@ -368,6 +373,9 @@ module.exports = {
   CLASSIC_DEV_ORIGIN,
   FAMILY_UNAVAILABLE,
   isPortFree,
+  lostPortError,
+  NO_HOSTING_PORT,
+  noHostingPortError,
   resolvePorts,
   writePortsFile,
   readPortsFile,

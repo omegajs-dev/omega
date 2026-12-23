@@ -8,12 +8,12 @@
 // - Every auth message rides the context's messenger (lib/messaging.js), the one lane between contexts
 
 import { WAKEUP_ROUTE } from '@omega.js/client/modules/request.js';
-import LoggerLite from './logger-lite.js';
+import { createLogger } from './logger-lite.js';
 
 // The auth sub-modules of the identity tag: these lines are about auth, not
 // about whichever surface (popup/options/sidepanel/page) called in.
-const syncLogger = new LoggerLite('auth:sync');
-const broadcastLogger = new LoggerLite('auth:broadcast');
+const syncLogger = createLogger('auth:sync');
+const broadcastLogger = createLogger('auth:broadcast');
 
 /**
  * What a page pushes to background: the sign-in identity plus the WHOLE stored

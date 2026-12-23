@@ -12,8 +12,8 @@
 
 const { execFileSync } = require('node:child_process');
 
-// GitHub Pages serves the built site from one orphan branch, the same one
-// every OMEGA web deploy force-pushes.
+// GitHub Pages serves the built site from one branch, the same one every OMEGA
+// web deploy pushes to.
 const DEFAULT_PAGES_BRANCH = 'gh-pages';
 
 // The plan name GitHub reports for a free org, and the answer for an owner
@@ -152,9 +152,9 @@ function getRepo(owner, name, options = {}) {
 }
 
 /**
- * Create a repo when it is missing, else reconcile the two facts a brand
- * declares about it: its visibility and its homepage.
- * @param {object} repo - `owner` (org or user), `name`, `description` (set at create only), `homepage`.
+ * Create a repo when it is missing, else reconcile the three facts a brand declares
+ * about it: its visibility, its description and its homepage.
+ * @param {object} repo - `owner` (org or user), `name`, `description` and `homepage` (an empty one is left as GitHub has it).
  * @param {boolean} [repo.private] - Visibility (default private).
  * @param {string} [repo.reason] - Why this visibility, stated on the create line the plan prints.
  * @param {boolean} [repo.autoInit] - Create with a first commit: a releases repo needs one (a tag needs
@@ -188,6 +188,11 @@ function ensureRepo(repo, options = {}) {
   if (existing.private !== isPrivate) {
     fields.push('-F', `private=${isPrivate}`);
     planned.push(`${slug}: ${isPrivate ? 'public -> private' : 'private -> public'}`);
+  }
+
+  if (repo.description && existing.description !== repo.description) {
+    fields.push('-f', `description=${repo.description}`);
+    planned.push(`${slug}: description -> ${repo.description}`);
   }
 
   if (repo.homepage && existing.homepage !== repo.homepage) {

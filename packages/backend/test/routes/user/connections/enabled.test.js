@@ -1,9 +1,10 @@
 /**
  * Test: routes/user/connections, a provider the brand turned off.
  *
- * With `connections.<provider>.enabled` false, `authorize`, `tokenize` and
- * `refresh` answer one 400 naming that key and run no grant step, while
- * `status` and `delete` still answer, so a user can remove the connection.
+ * With `connections.<provider>.enabled` false, the whole entry `false` or `null`, or
+ * the whole section `null`, `authorize`, `tokenize` and `refresh` answer one 400
+ * naming that key and run no grant step, while `status` and `delete` still answer,
+ * so a user can remove the connection.
  *
  * The routes are called directly in a lane of the case's own (_connections-lane.js),
  * whose provider's steps are overrides that record their calls.
@@ -73,14 +74,18 @@ function storedConnections() {
   };
 }
 
-/** The lane, wired with the provider switched to `enabled`. */
-function lane(enabled, docs) {
+// The `connections` section, in each way a brand writes the provider off, and on.
+const OFF = [{ [PROVIDER_ID]: { enabled: false } }, { [PROVIDER_ID]: false }, { [PROVIDER_ID]: null }, null];
+const ON = { [PROVIDER_ID]: { enabled: true } };
+
+/** The lane, wired with the config's `connections` section. */
+function lane(connections, docs) {
   resetSteps();
 
   return connectionsLane({
     providers: { [PROVIDER_ID]: PROVIDER_SOURCE },
     docs,
-    config: { brand: { name: 'Test Brand' }, connections: { [PROVIDER_ID]: { enabled } } },
+    config: { brand: { name: 'Test Brand' }, connections },
   });
 }
 
@@ -115,9 +120,9 @@ function assertRefused(response) {
   return message;
 }
 
-/** Each refused action run once against an off provider, answering its last response. */
-async function refusedResponses() {
-  const authorizeLane = await lane(false);
+/** Each refused action run once with the section `connections`, answering its last response. */
+async function refusedResponses(connections) {
+  const authorizeLane = await lane(connections);
 
   await getRoute({
     ctx: authorizeLane.ctx,
@@ -126,11 +131,11 @@ async function refusedResponses() {
   });
 
   const { docs, data } = tokenizeInput();
-  const tokenizeLane = await lane(false, docs);
+  const tokenizeLane = await lane(connections, docs);
 
   await postRoute({ ctx: tokenizeLane.ctx, user: userFor(false), data });
 
-  const refreshLane = await lane(false, { [`users/${USER_UID}`]: { connections: storedConnections() } });
+  const refreshLane = await lane(connections, { [`users/${USER_UID}`]: { connections: storedConnections() } });
 
   await postRoute({
     ctx: refreshLane.ctx,
@@ -147,91 +152,104 @@ describe('Connections: a provider the brand turned off', () => {
   });
 
   test('authorize-refuses-an-off-provider-and-returns-no-url', async () => {
-    const { ctx, answered, redirects } = await lane(false);
+    for (const connections of OFF) {
+      const { ctx, answered, redirects } = await lane(connections);
 
-    await getRoute({
-      ctx,
-      user: userFor(false),
-      data: { provider: PROVIDER_ID, action: 'authorize', redirect: false },
-    });
+      await getRoute({
+        ctx,
+        user: userFor(false),
+        data: { provider: PROVIDER_ID, action: 'authorize', redirect: false },
+      });
 
-    const response = answered();
+      const response = answered();
 
-    assertRefused(response);
-    assert.strictEqual(response.message?.url, undefined, 'no authorization URL comes back');
-    assert.strictEqual(redirects.length, 0, 'and nobody is redirected to one');
-    assert.deepStrictEqual(stepsRun(), [], 'the authorize step never ran');
+      assertRefused(response);
+      assert.strictEqual(response.message?.url, undefined, 'no authorization URL comes back');
+      assert.strictEqual(redirects.length, 0, 'and nobody is redirected to one');
+      assert.deepStrictEqual(stepsRun(), [], 'the authorize step never ran');
+    }
   });
 
   test('tokenize-refuses-an-off-provider-before-any-exchange', async () => {
-    const { docs, data } = tokenizeInput();
-    const { ctx, changed, answered } = await lane(false, docs);
+    for (const connections of OFF) {
+      const { docs, data } = tokenizeInput();
+      const { ctx, changed, answered } = await lane(connections, docs);
 
-    await postRoute({ ctx, user: userFor(false), data });
+      await postRoute({ ctx, user: userFor(false), data });
 
-    assertRefused(answered());
-    assert.deepStrictEqual(stepsRun(), [], 'no token exchange was attempted');
-    assert.deepStrictEqual(await changed(), [], 'and no connection was recorded');
+      assertRefused(answered());
+      assert.deepStrictEqual(stepsRun(), [], 'no token exchange was attempted');
+      assert.deepStrictEqual(await changed(), [], 'and no connection was recorded');
+    }
   });
 
   test('refresh-refuses-an-off-provider-and-calls-no-refresh', async () => {
-    const { ctx, changed, answered } = await lane(false, { [`users/${USER_UID}`]: { connections: storedConnections() } });
+    for (const connections of OFF) {
+      const { ctx, changed, answered } = await lane(connections, { [`users/${USER_UID}`]: { connections: storedConnections() } });
 
-    await postRoute({
-      ctx,
-      user: userFor(true),
-      data: { provider: PROVIDER_ID, action: 'refresh' },
-    });
+      await postRoute({
+        ctx,
+        user: userFor(true),
+        data: { provider: PROVIDER_ID, action: 'refresh' },
+      });
 
-    assertRefused(answered());
-    assert.deepStrictEqual(stepsRun(), [], 'no refresh call reached the provider');
-    assert.deepStrictEqual(await changed(), [], 'and no token was stored');
+      assertRefused(answered());
+      assert.deepStrictEqual(stepsRun(), [], 'no refresh call reached the provider');
+      assert.deepStrictEqual(await changed(), [], 'and no token was stored');
+    }
   });
 
-  test('the-three-refused-actions-answer-one-and-the-same-error', async () => {
-    const [authorize, tokenize, refresh] = (await refusedResponses()).map((response) => assertRefused(response));
+  test('the-refused-actions-answer-one-and-the-same-error-however-the-brand-wrote-it-off', async () => {
+    const messages = [];
 
-    assert.strictEqual(tokenize, authorize, 'tokenize answers the same message as authorize');
-    assert.strictEqual(refresh, authorize, 'and so does refresh');
+    for (const connections of OFF) {
+      messages.push(...(await refusedResponses(connections)).map((response) => assertRefused(response)));
+    }
+
+    assert.deepStrictEqual(messages, messages.map(() => messages[0]), 'authorize, tokenize and refresh all answer the one message');
   });
 
   test('status-still-answers-for-an-off-provider', async () => {
-    const { ctx, answered } = await lane(false);
+    for (const connections of OFF) {
+      const { ctx, answered } = await lane(connections);
 
-    await getRoute({
-      ctx,
-      user: userFor(true),
-      data: { provider: PROVIDER_ID, action: 'status' },
-    });
+      await getRoute({
+        ctx,
+        user: userFor(true),
+        data: { provider: PROVIDER_ID, action: 'status' },
+      });
 
-    const response = answered();
+      const response = answered();
 
-    assert.strictEqual(response.options.code, undefined, `status is not refused: ${JSON.stringify(response.message)}`);
-    assert.strictEqual(response.message.status, 'connected', 'and it reads the stored record');
+      assert.strictEqual(response.options.code, undefined, `status is not refused: ${JSON.stringify(response.message)}`);
+      assert.strictEqual(response.message.status, 'connected', 'and it reads the stored record');
+    }
   });
 
   test('delete-still-removes-an-off-providers-connection', async () => {
-    const other = { 'other-provider': storedConnections()[PROVIDER_ID] };
-    const { ctx, read, answered } = await lane(false, { [`users/${USER_UID}`]: { connections: { ...storedConnections(), ...other } } });
+    for (const connections of OFF) {
+      const other = { 'other-provider': storedConnections()[PROVIDER_ID] };
+      const { ctx, read, answered } = await lane(connections, { [`users/${USER_UID}`]: { connections: { ...storedConnections(), ...other } } });
 
-    await deleteRoute({
-      ctx,
-      user: userFor(true),
-      data: { provider: PROVIDER_ID },
-    });
+      await deleteRoute({
+        ctx,
+        user: userFor(true),
+        data: { provider: PROVIDER_ID },
+      });
 
-    const response = answered();
+      const response = answered();
 
-    assert.strictEqual(response.options.code, undefined, `delete is not refused: ${JSON.stringify(response.message)}`);
-    assert.strictEqual(response.message.success, true, 'the disconnect succeeds');
+      assert.strictEqual(response.options.code, undefined, `delete is not refused: ${JSON.stringify(response.message)}`);
+      assert.strictEqual(response.message.success, true, 'the disconnect succeeds');
 
-    const { connections } = await read(`users/${USER_UID}`);
+      const { connections: kept } = await read(`users/${USER_UID}`);
 
-    assert.deepStrictEqual(connections, { [PROVIDER_ID]: {}, ...other }, "the one account's record is gone, and nothing else");
+      assert.deepStrictEqual(kept, { [PROVIDER_ID]: {}, ...other }, "the one account's record is gone, and nothing else");
+    }
   });
 
   test('authorize-tokenize-and-refresh-run-when-the-provider-is-on', async () => {
-    const authorizeLane = await lane(true);
+    const authorizeLane = await lane(ON);
 
     await getRoute({
       ctx: authorizeLane.ctx,
@@ -245,7 +263,7 @@ describe('Connections: a provider the brand turned off', () => {
     assert.strictEqual(authorized.message.url, 'https://provider.test/a?state=x', "the provider's authorization URL comes back");
 
     const { docs, data } = tokenizeInput();
-    const tokenizeLane = await lane(true, docs);
+    const tokenizeLane = await lane(ON, docs);
 
     await postRoute({ ctx: tokenizeLane.ctx, user: userFor(false), data });
 
@@ -254,7 +272,7 @@ describe('Connections: a provider the brand turned off', () => {
     assert.strictEqual(tokenized.options.code, undefined, `tokenize is not refused: ${JSON.stringify(tokenized.message)}`);
     assert.strictEqual(stepsRun().includes('exchange'), true, 'and the exchange ran');
 
-    const refreshLane = await lane(true, { [`users/${USER_UID}`]: { connections: storedConnections() } });
+    const refreshLane = await lane(ON, { [`users/${USER_UID}`]: { connections: storedConnections() } });
 
     await postRoute({
       ctx: refreshLane.ctx,

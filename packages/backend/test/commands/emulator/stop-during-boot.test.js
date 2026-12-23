@@ -1,18 +1,16 @@
 /**
- * Test: a stop that lands while the emulator still boots, and an emulator that
- * ends by itself. The real verb in a
- * process of its own, `omega test` or `omega emulator`, over a scratch target
- * whose ports are its own and a stand-in `firebase` on PATH that never reports
- * ready. The spawn, the process groups, the pid record, the sweep and the ports
- * are real. What reaches past the target stands down: the machine-wide orphan
- * reap, the framework watch and the shared ports' half of the sweep.
+ * Test: a stop that lands while the emulator still boots, a boot that loses a
+ * port or dies, and an emulator that ends by itself. The real verb in a process
+ * of its own over a scratch target, its ports its own and `firebase` a stand-in.
+ * The spawn, the process groups, the pid record, the sweep and the ports are
+ * real; the machine-wide orphan reap, the framework watch and the shared ports'
+ * half of the sweep, which reach past the target, stand down.
  */
 const fs = require('node:fs');
-const net = require('node:net');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, start, alive, mkTmp, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
-const { backendTarget, freePins, emulatorsOn, childEnv, MARK_SUITE } = require('../../lib/_backend-target.js');
+const { backendTarget, freePins, holdPort, emulatorsOn, childEnv, MARK_SUITE } = require('../../lib/_backend-target.js');
 const { isPortFree } = require('../../../dist/vendor/config/index.js');
 const { STOP_GRACE_MS } = require('../../../dist/vendor/devkit/process-tree.js');
 
@@ -61,6 +59,25 @@ const withJar = (next) => `exec node -e '
   }, 20);'`;
 const HOLDS_A_JAR = withJar('');
 
+// `omega emulator` with nothing beside the stack
+const IDLE = ['emulator', '--no-https', '--no-seed'];
+
+// What a java emulator writes to its own log when it dies of `exception`, as Firestore's v1.22.0 prints it
+const jarLog = (exception) => `Dec 13, 2026 10:27:00 PM com.google.cloud.datastore.emulator.firestore.CloudFirestore main
+SEVERE: Exiting due to unexpected exception.
+${exception}
+\tat com.google.cloud.datastore.emulator.firestore.CloudFirestore.main(CloudFirestore.java:101)
+`;
+const BIND_LOST = 'java.net.BindException: Address already in use';
+
+// A firebase whose first boot does what `first` says ahead of its ready line, and whose next one comes up
+const firstBoot = (first) => `echo 'the stand-in is booting'
+if [ "$(wc -l < boots)" -eq 1 ]; then
+  ${first}
+fi
+echo 'All emulators ready!'
+while :; do sleep 0.05; done`;
+
 /**
  * Start a verb over a fresh target and wait until its first firebase is booting.
  * @param {object} t - The case; its end ends whatever of the run is left
@@ -102,13 +119,6 @@ async function bootingVerb(t, argv, { firebase, sweepMs = 0, files = {} }) {
   return { run, boots, jars, at, wrote: (name) => fs.existsSync(at(name)), ports: () => JSON.parse(fs.readFileSync(at('.temp/ports.json'), 'utf8')).ports };
 }
 
-/** Hold `port` as another stack would, from here to the case's end. */
-async function holdPort(t, port) {
-  const stranger = net.createServer((socket) => socket.destroy());
-  await new Promise((resolve, reject) => stranger.once('error', reject).listen(port, '127.0.0.1', resolve));
-  t.after(() => new Promise((resolve) => { stranger.close(resolve); }));
-}
-
 describe('a stop while the emulator still boots', { skip: process.platform === 'win32' && 'no process groups on Windows' }, () => {
   test('omega test waits its whole sweep out, and every port of the boot is free when it exits', { timeout: SPAWN_TIMEOUT * 4 }, async (t) => {
     // A sweep longer than the two graces a step a stop cut short is given
@@ -131,7 +141,7 @@ describe('a stop while the emulator still boots', { skip: process.platform === '
       firebase: `echo 'the stand-in is booting'\nwhile [ ! -s lost ]; do sleep 0.05; done\necho "Port $(cat lost) is not open on localhost (127.0.0.1), could not start Authentication Emulator."\nexit 1`,
     });
     const { auth } = ports();
-    await holdPort(t, auth);
+    t.after(await holdPort(auth));
     fs.writeFileSync(at('lost'), String(auth));
     await t.waitFor(() => assert.ok(wrote('port-wait'), run.output()), { timeout: SPAWN_TIMEOUT, interval: 20 });
 
@@ -145,7 +155,7 @@ describe('a stop while the emulator still boots', { skip: process.platform === '
     const { run, boots, ports } = await bootingVerb(t, ['emulator', '--no-https', '--no-seed'], {
       firebase: "trap 'exit 1' TERM\necho 'the stand-in is booting'\nwhile :; do sleep 0.05; done",
     });
-    await holdPort(t, ports().firestore);
+    t.after(await holdPort(ports().firestore));
 
     run.child.kill('SIGTERM');
     await run.done;
@@ -155,29 +165,12 @@ describe('a stop while the emulator still boots', { skip: process.platform === '
 });
 
 describe('a firebase that dies before it is ready', { skip: process.platform === 'win32' && 'no process groups on Windows' }, () => {
-  const IDLE = ['emulator', '--no-https', '--no-seed'];
   // What firebase-tools logs when an emulator whose port it picked itself, Eventarc's say, loses that port to another stack
   const LOST_TO_A_STACK = '[debug] Error: listen EADDRINUSE: address already in use 127.0.0.1:9300\n    at Server.setupListenHandle [as _listen2] (node:net:2390:16)\n';
-
-  // What the Firestore jar writes to its own log when it dies of `exception`, as its v1.22.0 prints it
-  const jarLog = (exception) => `Dec 13, 2026 10:27:00 PM com.google.cloud.datastore.emulator.firestore.CloudFirestore main
-SEVERE: Exiting due to unexpected exception.
-${exception}
-\tat com.google.cloud.datastore.emulator.firestore.CloudFirestore.main(CloudFirestore.java:101)
-`;
-  const BIND_LOST = 'java.net.BindException: Address already in use';
   // What java prints at every start while its options variables are set, here with an option that names an error class
   const JAVA_OPTIONS_LINES = `NOTE: Picked up JDK_JAVA_OPTIONS: -XX:+ExitOnOutOfMemoryError
 Picked up JAVA_TOOL_OPTIONS: -XX:+ExitOnOutOfMemoryError
 `;
-
-  // A firebase whose first boot ends as `death` says, and whose next one comes up
-  const diesOnce = (death) => `echo 'the stand-in is booting'
-if [ "$(wc -l < boots)" -eq 1 ]; then
-  ${death}
-fi
-echo 'All emulators ready!'
-while :; do sleep 0.05; done`;
 
   test('leaves no jar it had started, and is not booted again around that jar', { timeout: SPAWN_TIMEOUT * 4 }, async (t) => {
     const { run, boots, jars } = await bootingVerb(t, IDLE, { firebase: withJar('process.exit(1);') });
@@ -191,7 +184,7 @@ while :; do sleep 0.05; done`;
 
   test('on a port another stack bound first, that only its debug log names, is booted once more', { timeout: SPAWN_TIMEOUT * 4 }, async (t) => {
     const { run, boots } = await bootingVerb(t, IDLE, {
-      firebase: diesOnce(`echo 'Error: An unexpected error has occurred.'
+      firebase: firstBoot(`echo 'Error: An unexpected error has occurred.'
   printf '%s' '${LOST_TO_A_STACK}' >> firebase-debug.log
   exit 2`),
     });
@@ -203,7 +196,7 @@ while :; do sleep 0.05; done`;
 
   test('on a port its Firestore jar could not bind, that only the jar\'s log says, is booted once more off it', { timeout: SPAWN_TIMEOUT * 4 }, async (t) => {
     const { run, boots, ports } = await bootingVerb(t, IDLE, {
-      firebase: diesOnce(`printf '%s' '${jarLog(BIND_LOST)}' > firestore-debug.log\n  exit 1`),
+      firebase: firstBoot(`printf '%s' '${jarLog(BIND_LOST)}' > firestore-debug.log\n  exit 1`),
     });
     await t.waitFor(() => assert.match(run.output(), /Emulator ready/), { timeout: SPAWN_TIMEOUT, interval: 50 });
 
@@ -215,7 +208,7 @@ while :; do sleep 0.05; done`;
   test('on a port its Firestore jar could not bind, more faults logged after that one, is booted once more', { timeout: SPAWN_TIMEOUT * 4 }, async (t) => {
     const later = 'java.lang.IllegalStateException: the server never started\n'.repeat(5);
     const { run, boots } = await bootingVerb(t, IDLE, {
-      firebase: diesOnce(`printf '%s' '${jarLog(BIND_LOST)}${later}' > firestore-debug.log\n  exit 1`),
+      firebase: firstBoot(`printf '%s' '${jarLog(BIND_LOST)}${later}' > firestore-debug.log\n  exit 1`),
     });
     // Either the second boot comes up, or the verb gives the first one up and ends
     await t.waitFor(() => assert.match(run.output(), /Emulator ready|Emulator boot failed|emulator logged:/), { timeout: SPAWN_TIMEOUT, interval: 50 });
@@ -226,12 +219,12 @@ while :; do sleep 0.05; done`;
 
   test('on a port a stranger holds, its Firestore log naming only the java options it picked up, is booted once more', { timeout: SPAWN_TIMEOUT * 4 }, async (t) => {
     const { run, boots, at, ports } = await bootingVerb(t, IDLE, {
-      firebase: diesOnce(`while [ ! -e held ]; do sleep 0.05; done
+      firebase: firstBoot(`while [ ! -e held ]; do sleep 0.05; done
   printf '%s' '${JAVA_OPTIONS_LINES}' > firestore-debug.log
   exit 1`),
     });
     const lost = ports().firestore;
-    await holdPort(t, lost);
+    t.after(await holdPort(lost));
     fs.writeFileSync(at('held'), '');
     // Either the second boot comes up, or the verb gives the first one up and ends
     await t.waitFor(() => assert.match(run.output(), /Emulator ready|Emulator boot failed|emulator logged:/), { timeout: SPAWN_TIMEOUT, interval: 50 });
@@ -263,6 +256,29 @@ while :; do sleep 0.05; done`;
     assert.strictEqual(boots().length, 1, run.output());
     assert.strictEqual(status, 1, run.output());
   });
+});
+
+describe('a firebase that says it is ready on a port it lost', { skip: process.platform === 'win32' && 'no process groups on Windows' }, () => {
+  const LOSSES = {
+    // Its Pub/Sub jar could not bind, which the jar's own log alone says
+    pubsub: `printf '%s' '${jarLog(BIND_LOST)}' > pubsub-debug.log`,
+    // Hosting took the port after its own, which it says in one piece with the ready line. The boot turns colour on,
+    // and `node -p` would colour the number.
+    hosting: `given=$(node -e 'process.stdout.write(String(JSON.parse(require("node:fs").readFileSync(".temp/ports.json", "utf8")).ports.hosting))')
+  printf '✔  hosting[demo-runner]: Local server: http://127.0.0.1:%s\\n✔  All emulators ready!\\n' "$((given + 1))"`,
+  };
+
+  for (const [name, loss] of Object.entries(LOSSES)) {
+    test(`is taken down and booted once more off its ${name} port`, { timeout: SPAWN_TIMEOUT * 4 }, async (t) => {
+      const { run, boots, ports } = await bootingVerb(t, IDLE, { firebase: firstBoot(loss) });
+      await t.waitFor(() => assert.match(run.output(), /Emulator ready/), { timeout: SPAWN_TIMEOUT, interval: 50 });
+
+      const [, lost] = new RegExp(`Port (\\d+) \\(${name}\\) was taken while the stack came up`).exec(run.output()) ?? assert.fail(run.output());
+      assert.notStrictEqual(ports()[name], Number(lost), 'the stack that came up is off the lost port');
+      assert.strictEqual(boots().length, 2, run.output());
+      assert.strictEqual(alive(boots()[0]), false, 'the first firebase is gone');
+    });
+  }
 });
 
 describe('an emulator that ends by itself once it is up', { skip: process.platform === 'win32' && 'no process groups on Windows' }, () => {

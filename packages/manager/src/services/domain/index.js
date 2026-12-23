@@ -8,13 +8,13 @@
  */
 const chalk = require('chalk').default;
 const { serviceAskedKeys, envSchemaEntry, chosenProvider, defaultAddressReason } = require('@omega.js/config');
+const { getApexDomain } = require('@omega.js/config/apex-domain');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
 const { requestServiceInput } = require('../../lib/service-input.js');
 const { resolveConfigValue } = require('../../lib/config-flow.js');
 const { CloudflareAPI } = require('../edge/lib/cloudflare-api.js');
-const { getApexDomain } = require('../../lib/domain-utils.js');
 const { DOMAIN_PROVIDERS, presencePick, resolveRegistrar } = require('./lib/providers.js');
 
 module.exports.run = createServiceRunner({

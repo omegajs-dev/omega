@@ -15,7 +15,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const JSON5 = require('json5');
 const Logger = require('@omega.js/devkit/logger');
-const { writeJson } = require('@omega.js/devkit/write-json');
+const { replaceJson } = require('@omega.js/devkit/write-json');
 const { omegaHome } = require('@omega.js/devkit/omega-home');
 const { isPlainObject } = require('./merge.js');
 const { setAtPath } = require('./defaults.js');
@@ -118,7 +118,7 @@ function liveRoot(line) {
  * Record (or refresh) ONE brand's line in the machine registry, and PRUNE the lines whose
  * root is gone. It NEVER throws: a registry that misses is inheritance-off, never a
  * failed load. A file that is THERE but will not parse is never rewritten, because that
- * would drop every other brand, and the rename keeps a racing reader off half a file.
+ * would drop every other brand, and `replaceJson` keeps a racing reader off half a file.
  * @param {object} entry - The brand's own facts: `id` (`brand.id`, the key), `root` (its
  *   root on this machine), `name` and `url` (`brand.name`, `brand.url`).
  * @param {object} [options]
@@ -152,9 +152,7 @@ function recordBrand({ id, root, name, url }, { env = process.env } = {}) {
     const live = Object.fromEntries(Object.entries(registry).filter(([, entry]) => liveRoot(entry)));
     const pruned = Object.keys(registry).filter((key) => !(key in live));
 
-    const temp = `${file}.${process.pid}.tmp`;
-    writeJson(temp, live);
-    fs.renameSync(temp, file);
+    replaceJson(file, live);
 
     new Logger('company', { env }).debug(`Registry write by ${process.argv[1] || process.argv0} (pid ${process.pid}): kept [${Object.keys(live).join(', ')}], pruned [${pruned.join(', ')}]`);
     return true;

@@ -4,9 +4,12 @@
 
 // Libraries
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
+import { onUnlessOff } from '@omega.js/client/modules/switches.js';
 import fetch from 'wonderful-fetch';
 import omega from '@omega.js/web/runtime';
 import { event } from '__main_assets__/js/libs/analytics.js';
+
+const formOn = onUnlessOff('forms.providers.slapform.enabled');
 
 // Module
 export default () => {
@@ -35,7 +38,8 @@ function setupForm() {
   });
 
   formManager.on('submit', async ({ data }) => {
-    const slapformId = omega.config.forms?.providers?.slapform?.formId;
+    // A form switched off is a form with no id: the visitor gets the same answer
+    const slapformId = formOn(omega.config) ? omega.config.forms?.providers?.slapform?.formId : null;
 
     console.log('Contact form submission:', data);
 
@@ -73,7 +77,7 @@ function setupForm() {
 
       console.log('Contact form submitted successfully:', response);
 
-      formManager.showSuccess('Thank you for your message! We\'ll get back to you within 24 hours.');
+      formManager.showSuccess('Thank you for your message! We\'ll get back to you soon.');
     } catch (error) {
       console.error('Contact form submission failed:', error);
 

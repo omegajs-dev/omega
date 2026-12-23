@@ -104,6 +104,11 @@ relative path wins over the one here, and one the brand lacks resolves from here
 - \`.omega/certificates/apple/\`: the shared Apple signing tree, each file used by
   every brand that holds none of its own there. Gitignored; drop the App Store
   Connect \`AuthKey_<APPLE_API_KEY_ID>.p8\` here.
+- \`.omega/auth/google-tokens.json\`: the one Google sign-in, saved here by the first
+  brand that signs in and used by every brand that holds none of its own. Gitignored.
+- A key file \`.env\` names by a relative path (\`SLAPFORM_SERVICE_ACCOUNT\` and the
+  other \`*_SERVICE_ACCOUNT\` keys): keep it at that path here, under the gitignored
+  \`.omega/secrets/\`. The Firebase key of a brand is never read from here.
 - \`assets/templates/\`: the shared PSD templates, resolved for a brand that
   holds none of that name (the brand's own wins).
 - \`assets/logo/*.svg\`: the default logos. A brand with no \`brandmark.svg\` of its
@@ -113,6 +118,8 @@ relative path wins over the one here, and one the brand lacks resolves from here
 - \`themes/<id>/\`: a shared website theme, won whole: a brand's own folder of that
   id stands in for it.
 - \`config/hooks/<point>.js\`: company-wide owner hooks (the brand's own wins).
+- \`config/chatsy.md\` and \`config/replyify.md\`: what the support chat and the support
+  mailbox know of the company, for a brand that holds none of its own.
 
 Resolved, never copied: nothing here is written into a brand.
 `;

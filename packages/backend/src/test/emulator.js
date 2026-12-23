@@ -15,7 +15,7 @@ const { after } = require('@omega.js/devkit/test');
 
 const HttpClient = require('./utils/http-client.js');
 const rulesClient = require('./utils/firestore-rules-client.js');
-const connectTrap = require('./connect-trap.js');
+const connectTrap = require('@omega.js/devkit/test/connect-trap');
 const { readRunFacts } = require('@omega.js/devkit/test/run-facts');
 const { bootRunnerHost } = require('./runner-host.js');
 const { createFirestoreHelper } = require('./firestore-helper.js');

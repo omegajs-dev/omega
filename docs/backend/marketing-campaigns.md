@@ -328,7 +328,7 @@ marketing.newsletter = {
 
 - **The AI provider of the filter, structure and SVG steps**: `openai`, unless the brand names another in `marketing.newsletter.content`.
   - `provider.filter`, `provider.structure` and `provider.svg` each take `openai`, `anthropic` or `claude-code`.
-  - `model.filter`, `model.structure` and `model.svg` name the model. Unset, each step uses its own default for that provider.
+  - `model.filter`, `model.structure` and `model.svg` name the model. Unset, each step asks for the provider's own default ([ai-library.md](ai-library.md)), but for the SVG step on `openai`, which asks for `gpt-5.3-codex`.
   - `provider.svg` is read only when `method.image` is `'svg'`. The default PNG illustrator always uses `openai`.
   - The env vars `NEWSLETTER_PROVIDER_STRUCTURE` and `NEWSLETTER_PROVIDER_SVG` set the same keys for one run of the iteration test. No production run reads them.
 

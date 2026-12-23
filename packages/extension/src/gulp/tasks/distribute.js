@@ -89,7 +89,7 @@ function distribute() {
       encoding: false
     })
       .pipe(customTransform())
-      .pipe(createTemplateTransform({site: config}))
+      .pipe(createTemplateTransform(config, { warn: (line) => logger.warn(line) }))
       .pipe(dest(output, { encoding: false }))
       .on('finish', () => {
         // Log

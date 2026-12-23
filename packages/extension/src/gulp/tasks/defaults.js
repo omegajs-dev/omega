@@ -6,8 +6,8 @@ const workflowLogger = build.logger('defaults:workflows');
 const { watch, series } = require('gulp');
 const jetpack = require('fs-jetpack');
 const path = require('path');
-const { template } = require('node-powertools');
 const { applyDefaults } = require('@omega.js/devkit/defaults-engine');
+const { renderTokens } = require('@omega.js/devkit/tokens');
 const { scaffoldAgentsMd } = require('@omega.js/devkit/agents-md');
 const { renderSecretsBlock } = require('@omega.js/config/env-delivery');
 const { composeTargetWorkflows, renderStandaloneWorkflow } = require('@omega.js/devkit/ci-workflows');
@@ -94,11 +94,6 @@ const input = [
 ];
 const delay = 250;
 
-// Extensions the global site-token pass applies to — same list (and same
-// `[ site.x ]` bracket syntax) as utils/template-transform.js, which the
-// distribute task still uses as a gulp stream.
-const TEMPLATE_EXTENSIONS = ['html', 'md', 'liquid', 'json', 'yml', 'yaml'];
-
 // The Chrome Web Store caps a listing description at 200 characters.
 const STORE_DESCRIPTION_CAP = 200;
 
@@ -124,34 +119,6 @@ function escapeSingleQuoted(value) {
   return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\r?\n/g, ' ');
 }
 
-function siteTokenTransform(contents, item, { config, versions, composed }) {
-  const ext = path.extname(item.name).toLowerCase().slice(1);
-  if (!TEMPLATE_EXTENSIONS.includes(ext)) {
-    return contents;
-  }
-
-  try {
-    return template(contents, {
-      site: config,
-      versions,
-      extension: {
-        name: escapeSingleQuoted((config.brand?.name || '').trim()),
-        description: escapeSingleQuoted(resolveAppDescription(config)),
-      },
-      // The publish workflow's env block: one `KEY: ${{ secrets.KEY }}` line per
-      // key the env schema delivers to the extension, at the token's two-space
-      // indent. `composed` adds the consumer's own `.env` keys, which the schema
-      // cannot name. NAMES only, never a value.
-      githubSecrets: renderSecretsBlock('extension', { indent: '  ', values: composed }),
-    }, {
-      brackets: ['[', ']'],
-    });
-  } catch (error) {
-    logger.error(`Error processing templates in ${item.name}:`, error);
-    return contents;
-  }
-}
-
 // Core scaffold — shared devkit engine. Exported for the build-layer scaffold
 // test and the setup command (consumers scaffold at setup, and
 // the build's defaults task keeps them synced).
@@ -165,15 +132,27 @@ function scaffoldDefaults(options) {
   const fileMap = { ...FILE_MAP };
   const { composeTargetEnv, nodeVersions, resolveSeedMode } = require('@omega.js/config');
   const seed = resolveSeedMode(outputDir);
-  // The composed half both lanes render with: the brand's PRODUCTION
-  // values, whose NAMES are the consumer's own keys the schema never declared.
+  // The brand's PRODUCTION values, whose NAMES are the consumer's own keys the
+  // schema never declared.
   const { values: composed } = composeTargetEnv({ targetDir: outputDir, target: 'extension', environment: 'production', env: options.env });
-  // What both lanes' site tokens render from, read per run in the caller's `env`
+  const config = build.getConfig({ env: options.env });
+  // What the template rules and the brand root's composed workflow render from,
+  // read per run in the caller's `env`
   const tokens = {
-    config: build.getConfig({ env: options.env }),
     versions: { node: nodeVersions(outputDir, 'extension', { env: options.env }).toolchain },
-    composed,
+    extension: {
+      name: escapeSingleQuoted((config.brand?.name || '').trim()),
+      description: escapeSingleQuoted(resolveAppDescription(config)),
+    },
+    // The publish workflow's env block: one `KEY: ${{ secrets.KEY }}` line per
+    // key the env schema delivers to the extension, at the token's two-space
+    // indent, plus the `composed` keys. NAMES only, never a value.
+    githubSecrets: renderSecretsBlock('extension', { indent: '  ', values: composed }),
   };
+  // config/description.md is NOT rendered here: the package task resolves its
+  // tokens at build time, so the listing follows a later change of the config.
+  fileMap['config/messages.json'] = { ...FILE_MAP['config/messages.json'], template: tokens };
+  fileMap['.github/workflows/*'] = { template: tokens };
   if (!seed.standalone) {
     fileMap['config/omega.json5'] = { skip: true };
     // In a brand the BRAND ROOT is the one doc home: per-target CHANGELOG.md
@@ -192,10 +171,9 @@ function scaffoldDefaults(options) {
     outputDir,
     files: options.files || null,
     fileMap,
-    // Both lanes share siteTokenTransform, so a STANDALONE workflow's mark, firewall
-    // step and empty workspace flag are devkit's pass here; composeWorkflow renders
-    // the brand-root copy's own.
-    transform: (contents, item) => renderStandaloneWorkflow(siteTokenTransform(contents, item, tokens), item),
+    // A STANDALONE workflow's mark, firewall step and empty workspace flag are
+    // devkit's pass here; composeWorkflow renders the brand-root copy's own.
+    transform: renderStandaloneWorkflow,
     logger,
   });
 
@@ -209,7 +187,7 @@ function scaffoldDefaults(options) {
       sourceDir: path.join(rootPathPackage, 'dist', 'defaults', '.github', 'workflows'),
       targetDir: outputDir,
       brandRoot: seed.brandRoot,
-      transform: (contents, name) => siteTokenTransform(contents, { name }, tokens),
+      transform: (contents) => renderTokens(contents, tokens),
       logger: workflowLogger,
     });
   }

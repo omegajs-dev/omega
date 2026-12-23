@@ -106,9 +106,9 @@ describe('config', () => {
 
   test('Configuration & Initialization > should deep-merge defaults for missing keys', async () => {
     const { call } = await clientPage({ config: PAGE_CONFIG });
-    const config = await call(({ omega }) => ({ buildTime: omega.config.buildTime, auth: omega.config.auth.enabled }));
+    const config = await call(({ omega }) => ({ buildTime: omega.config.buildTime, lazyLoading: omega.config.lazyLoading.enabled }));
     assert.strictEqual(typeof config.buildTime, 'number');
-    assert.strictEqual(config.auth, true);
+    assert.strictEqual(config.lazyLoading, true);
   });
 
   test('Configuration & Initialization > a page\'s config lies over the defaults by the config chain\'s one rule', async () => {

@@ -97,7 +97,9 @@ schema defaults ← framework defaults ← company ← company.<environment> ←
 - A target's own file is the target level under a brand; a brand root's own load or a standalone project's file IS the brand level, so its `brand.url` beats the company's.
 - `loadConfig` and `composeTargetConfig` build the layers through one function and fold them through one more, so a deployed upload composes the same levels in the same order.
 
-The brand root's `config/seo.json5` is the brand's `seo` section: the loader reads it with the same merge and the same two checks as the brand root's `omega.json5`, right after it. From a target it is the brand layer's; at the brand root, or in a standalone project, it is the local layer's. A target's own `config/seo.json5` is not a layer and is never read.
+- **The brand root's `config/seo.json5` is the brand's `seo` section**: the loader reads it with the same merge and the same two checks as the brand root's `omega.json5`, right after it.
+  - From a target it is the brand layer's; at the brand root, or in a standalone project, it is the local layer's. A target's own `config/seo.json5` is not a layer and is never read.
+  - `seo: false` in that `omega.json5` wins: the sidecar is never opened. With `seo: { enabled: false }` it is still read, and the seo service is off all the same.
 
 - **The bottom layer is the SCHEMA's own defaults** ([#478](https://github.com/omegajs-dev/omega/issues/478)) —
   see [Defaults & self-healing](#defaults--self-healing) below. `options.defaults` sits directly
@@ -481,6 +483,9 @@ targets: { backend: { type: 'backend', node: { runtime: 22 } } },
   - It loads the production view, so the same config writes the same committed files on every machine.
   - It answers the schema defaults where the project has no config yet, and throws on a value that is not a whole number, or a target toolchain that differs from its brand's.
 - **One writer of the root files**: `ensureNodePins` in [`@omega.js/devkit/node-pins`](../devkit/index.md). Nothing is written inside a target.
+- **Two copies stand outside the config**, each held to the framework default by a test:
+  - The [brand template](https://github.com/omegajs-dev/brand-template) names it in `engines.node` and one README line. The journey clones the template and fails naming what to change ([testing.md](testing.md#the-wizard-journey-lane-cp195)). A new default goes to the template first.
+  - Omega's own `README.md` says the same line, held by `scripts/engines-floor.test.js`.
 
 ## Hard rules
 
@@ -913,7 +918,7 @@ own list derives from it, so a new key is **one entry**, never four edits.
   | Rule | Holds when |
   |---|---|
   | `holds(path)` | the config path holds a value |
-  | `onUnlessOff(path)` | the switch is not `false`, at the path or any section above it: absent means on |
+  | `onUnlessOff(path)` | the switch is not `false`, at the path or any section above it: absent means on. Its home is `src/switches.js` (`@omega.js/config/switches`), which loads nothing else, so a web page can carry it: browser code imports it from `@omega.js/client/modules/switches.js`, and every other reader from `@omega.js/config/env-when`, which hands it on |
   | `marketingOn(key)` | `onUnlessOff('marketing.<key>.enabled')`: the one read of a marketing switch (`campaigns`, `newsletter`, `prune`) for the env schema, the manager and the backend |
   | `SERVICE_SWITCHES.<service>` | each manager service's own switch rule (`onUnlessOff`, or `marketingOn` for `campaigns` and `newsletter`), keyed by service: the one home of its path. The service's runner skips on it, and the manager's `REQUIRES` row reads its `.path` as the `disablePath` "Disable permanently" lands `false` at |
   | `chosen(path, name)` | the provider is the chosen one: a `providers` map picks by presence, a plain value by equality (`chosen('monitoring.providers', 'sentry')`) |
@@ -1143,9 +1148,9 @@ byte-identical to the pre-N7 behavior (no bumping, no artifacts).
   anywhere assumes a port again. Nothing identity-checks what answers on a
   classic port, which is why an assumed one failed as an auth mystery or a silent
   connection refusal rather than as a port problem.
-- **`resolvePorts({ wanted, pins, claimed })`** — each wanted port keeps its value when
+- **`resolvePorts({ wanted, pins, claimed, hosting })`**: each wanted port keeps its value when
   free, bumps +1 until free when taken (shared `claimed` set prevents two names landing
-  on one port). `pins` (the config `ports` section) never bump — a busy pin throws.
+  on one port). `pins` (the config `ports` section) never bump: a busy pin throws.
   The free-check is a SIX-bind probe. Four are TCP (127.0.0.1, ::1 when the host has
   IPv6, the IPv4 wildcard 0.0.0.0, and the `::` wildcard): on macOS/BSD, wildcard and
   specific-address listeners COEXIST on one port, and the two wildcard FAMILIES
@@ -1232,6 +1237,8 @@ byte-identical to the pre-N7 behavior (no bumping, no artifacts).
   **4000** (pre-N7 it defaulted to 8080, colliding with the SAME brand's firestore
   emulator), bump when taken, `--port` flag or config `ports.website` pins; publishes
   its own ports file in the website target dir.
+  - It publishes the file, and prints its `Dev server:` line, only once its servers listen on that port. One lost in between ends the command (the lost port, below).
+  - With HTTPS on, the inner port Eleventy sits on is picked right before Eleventy starts and never lands on the public port. Nobody else is told it, so it cannot be lost: the HTTPS server forwards to the port Eleventy really took.
 - **Serve + per-target ports (cp90)** — `mgr serve` allocates through the same model
   (`--port` pins, taken bumps — the old kill-the-incumbent check is gone) and PUBLISHES
   its map: `https` (the mkcert proxy) + `hosting` (the internal plain-http
@@ -1253,6 +1260,16 @@ byte-identical to the pre-N7 behavior (no bumping, no artifacts).
   extension/desktop artifacts keep BUILD-TIME-BAKED ports by design (a shipped
   extension can't probe); the extension manifest's dev-website origin documents that
   inline.
+- **A lost port is named, never published.** A port is picked first and taken seconds later, so another program can take it in between.
+  - `omega emulator` and `omega test` print `Port <n> (<name>) was taken while the stack came up`, and start once more on a free port. A second loss ends the run, naming the port and who holds it ([backend/index.md](../backend/index.md#cli)).
+  - `omega serve` and a website's `omega dev` have no second start. They take down what they started, end with exit code 1 and leave no ports file of their own: `Port <n> (<name>) was taken while the server started, so nothing here answers on it. Run the command again.`
+  - That error is `lostPortError(port, name)`, for `website`, `https` or `hosting`. It carries the port as `lostPort` and prints as its message alone.
+  - A pinned port never moves. Lost, it is an error that says so.
+- **Port 5001 is never hosting's.** Firebase serves hosting on the next port when it is given 5001, free or not, so `resolvePorts` keeps the names in its `hosting` option (`hosting` unless given) off it. `omega emulator`, `omega test` and `omega serve` all go through that.
+  - A port that may move passes over it, one `firebase.json` asks for included.
+  - A pin on it is refused: `Port 5001 (pinned via config ports.hosting) is one firebase never serves hosting on: pick another`.
+  - With HTTPS on, the public port may be 5001, since omega's own HTTPS server holds it. `ports.hosting` then pins the inner port, so a pinned 5001 is refused either way.
+  - So `omega serve --port=5001` works behind the HTTPS server alone. With `--no-https`, or no certificate, it is refused the same way, naming `--port`.
 - **Config `ports` section** (schema, optional object) — explicit pins for any port name;
   unset = auto-allocate.
 - When a boot bumps emulator ports, the backend CLI materializes
@@ -1287,7 +1304,11 @@ bare `.0` step is a key named `0`, never a position. A list with nothing declare
 `account.admins`) stays one value, as do its items, and an item that is not a plain object
 (a `purgecss.safelist` string) is never walked.
 
-- **A section holds an object** ([#1197](https://github.com/omegajs-dev/omega/issues/1197)): `node: 24` answers `config.node has wrong type: got number, expected object`. It covers every section the schema knows only by the keys below it. `false` passes this check, and only a section whose own docs say so reads it as off.
+- **A section holds an object** ([#1197](https://github.com/omegajs-dev/omega/issues/1197)): `node: 24` answers `config.node has wrong type: got number, expected object`. It covers every section the schema knows only by the keys below it.
+  - `false` passes this check. On a section whose own `enabled` the schema declares, `false` is the short form of `enabled: false`: the part is off on every surface. A default-on switch is read by the one rule `onUnlessOff` ([The env schema](#the-env-schema-srcenv-schemajs--581)).
+  - A section with a type rule of its own takes `false` only when it has that switch: `seo: false`, `blog: false` and `targets.web.imagemin: false` pass, and `marketing: false` or `client: false` fails as a wrong type. `true`, a number or text fails on all of them. `releases` alone is an object or a boolean.
+  - `startup: false` has no switch of its own and still turns off opening at login ([desktop/config-schema.md](../desktop/config-schema.md#presence-driven-feature-flags-omegajsbackend-convention)).
+  - `client.auth` has no `enabled` either, and `client.auth: false` is the short form of its policy `disabled`.
 - **A list of text refuses an item that is not text** ([#1416](https://github.com/omegajs-dev/omega/issues/1416)), one line per item at its position: `config.translation.include[0] has wrong type: got number, expected string`.
   - The rule's `itemType` names the type. It runs only when the value is a list, so a key that also takes one word or a switch (`platforms.mac.arch`, `translation.include`) still does.
 
@@ -1301,9 +1322,8 @@ A key the code reads owes a rule; a key nothing reads is dead and goes. What sta
   `payment.products`, `blog.providers`, `devlog.providers.ghostii`. A section
   with typed keys (`cloud.config`, `devlog`, `marketing`, `repo`, `seo.github`, `targets.web.meta`,
   `targets.desktop.platforms`, `releases`) is CLOSED, so a retired path or a typo inside it
-  fails. `cloud.config` types every key the Firebase web SDK takes. Two bags are open
-  beside typed keys on purpose, marked `open: true` on their rule: the @omega.js/client
-  `client` settings bag and the manager's `edge.providers.cloudflare` engine data.
+  fails. `cloud.config` types every key the Firebase web SDK takes.
+  - Four sections are open beside typed keys on purpose, marked `open: true` on their rule: the @omega.js/client `client` settings bag, the manager's `edge.providers.cloudflare` engine data, `reviews` and `targets.web.imagemin`.
 - **The documented override blocks** a brand hands a framework verbatim, each an open rule:
   `targets.desktop.electronBuilder` (merged over the generated electron-builder config),
   `targets.desktop.windows` (per-window BrowserWindow options), `targets.desktop.cdp`,
@@ -1464,7 +1484,7 @@ nothing here is required, and these are the keys an entry may carry:
 
 | Key | What it does |
 |---|---|
-| `enabled` | Whether the connection is offered on the account page; the backend also refuses `authorize`, `tokenize` and `refresh` for a provider whose resolved value is `false`. The five PACKAGED providers are `false` in the framework defaults — turning one on is the brand's act, since a card with no `CONNECTIONS_<PROVIDER>_CLIENT_ID` behind it could connect nothing. A brand's OWN provider is on unless this is `false` |
+| `enabled` | Whether the connection is offered on the account page; the backend also refuses `authorize`, `tokenize` and `refresh` for a provider that is off. `connections.<name>: false` is the short form, and `null` takes the provider out the same way. The five PACKAGED providers are off in the framework defaults, since a card with no `CONNECTIONS_<PROVIDER>_CLIENT_ID` could connect nothing. A brand's OWN provider is on by default |
 | `max` | The most accounts of this provider one user may link, a positive whole number (default `1`, which a brand's own provider reads too). A NEW account past it is refused at `tokenize` with a 400 naming the key; the same account reconnecting replaces its own record. The validator refuses `0` and a fraction, naming the key |
 | `scope` | An array that WINS over the provider module's default scope |
 | `name` | The card's title on the account page |
@@ -1535,7 +1555,7 @@ the next cycle, that cycle only.
 
 | Key | Type | Default | What it does |
 |-----|------|---------|--------------|
-| `payment.winback.enabled` | boolean | `true` | The whole off switch. `false` skips the pitch, and the cancel meets the data-retention warning instead (#341) |
+| `payment.winback.enabled` | boolean | `true` | The whole off switch, and `payment.winback: false` is its short form. Off, the pitch is skipped and the cancel meets the data-retention warning instead (#341), and the backend refuses an accept with `offer-disabled` |
 | `payment.winback.percent` | integer 1-100 | `50` | Whole percentage off. Mutually exclusive with `amount` |
 | `payment.winback.amount` | number > 0 | — | Flat amount off in `payment.currency`'s major unit (`10` = $10). Mutually exclusive with `percent` |
 | `payment.winback.duration` | `'once'` \| `'forever'` | `'once'` | `once` discounts the next cycle only; `forever` is a permanent price cut |
@@ -1568,7 +1588,7 @@ targets: {
   web: {
     client: {
       consent: {
-        enabled: true,                    // default true; false ships NO banner
+        enabled: true,                    // default true; false ships NO banner (`consent: false` is the short form)
         config: {
           position: 'bottom-left',        // bottom-left | bottom-right | bottom
           content: {
@@ -1599,8 +1619,8 @@ Two things are deliberately NOT config:
 - **The colors.** The panel paints itself from the `--omega-*` token sheet, which is the
   only way it is correct in both color modes. The old `palette`/`theme` keys are gone.
 
-`enabled: false` is legal only for a site that loads no analytics or marketing provider
-at all — the gate and the banner are the same switch.
+- `client.consent: false` is the short form of `enabled: false` in it.
+- Off is legal only for a site that loads no analytics or marketing provider at all: the gate and the banner are the same switch.
 
 ## Feature gating polarity (#527)
 
@@ -1611,7 +1631,7 @@ site. Three cases:
 | Case | The switch | The read | Examples |
 |------|-----------|----------|----------|
 | **1. Data-bearing** — the feature cannot run without a value only the brand can supply | that DATA's presence | `if (value)` | `advertising.providers.adsense.client`, `monitoring.providers.sentry.dsn`, `analytics.providers.*.id`, `edge.providers.cloudflare.zone`, `advertising.providers.inhouse.source` |
-| **2. Zero-data**: the framework can run it for every brand with no input | `enabled`, default ON | `value !== false` | `forms.providers.slapform.enabled`, `inbound.chat.providers.chatsy.enabled`, `search.providers.searchConsole.enabled`, `edge.providers.cloudflare.enabled`, `targets.web.meta.index`, the manager's own `enabled`, `server.enabled`, `assets.enabled`, `payment.enabled`, `seo.enabled`, `certificates.enabled`, `account.enabled` |
+| **2. Zero-data**: the framework can run it for every brand with no input | `enabled`, default ON | `onUnlessOff(path)`: a `false` at the switch or at any section above it is off, anything else is on | `forms.providers.slapform.enabled`, `inbound.chat.providers.chatsy.enabled`, `search.providers.searchConsole.enabled`, `edge.providers.cloudflare.enabled`, `targets.web.meta.index`, the manager's own `enabled`, `server.enabled`, `assets.enabled`, `payment.enabled`, `seo.enabled`, `certificates.enabled`, `account.enabled` |
 | **3. Consequential** — it costs money, publishes to the world, or is irreversible | `enabled`, default OFF | `value === true` | `directory.enabled`, `devlog.enabled`, `targets.desktop.platforms.mac.mas.enabled` |
 
 - **A block by itself NEVER enables.** Authoring `providers: { adsense: {} }` is an opt-IN
@@ -1669,12 +1689,11 @@ the strict load, and `omega migrate` names the block it derives from and drops i
 
 - **The desktop derivation is OPT-IN (#124)**: `releasesUrl` appears only when
   `targets.desktop.releases` is present (its
-  `enabled` defaults true when the block exists); `releases.enabled: false` always
-  suppresses, and a bare desktop target with no `releases` block derives nothing —
-  declaring the target does not mean a release exists yet. `releases.enabled` is ONE
-  switch for the whole release surface: the desktop build also reads it
-  (electron-builder publish config), so `false` turns off desktop publishing too — and
-  there it defaults true even with no `releases` block.
+  `enabled` defaults true when the block exists); `releases: false` or `releases.enabled: false`
+  always suppresses, and a bare desktop target with no `releases` block derives nothing:
+  declaring the target does not mean a release exists yet.
+  - The switch is ONE for the whole release surface, and `releasesOn(config)` its one reader: the desktop build config, `omega publish`, `finalize-release` and the release workflow all ask it. There it is on even with no `releases` block.
+  - Off, a desktop run builds and signs the installers and publishes nothing, not even to the Snap Store ([desktop/releasing.md](../desktop/releasing.md)).
 - **Desktop releases URL**: `https://github.com/<owner>/<name>/releases/latest`, where
   owner and name come from `releasesRepo(config)` in
   [repo.js](../../packages/config/src/repo.js): the brand's ONE public releases repo
@@ -1728,7 +1747,7 @@ Three surfaces hand a config to a browser: web's pages and its service worker, d
 renderer windows, and every extension page plus its service worker. What may go in is ONE
 decision, declared once and made once, and it is DELIVERED one way:
 
-- **The declaration** is `CLIENT_SECTIONS` in [src/schema.js](../../packages/config/src/schema.js):
+- **The declaration** is `CLIENT_SECTIONS` in [src/schema-client.js](../../packages/config/src/schema-client.js):
   a per-SECTION `client` flag. `true` ships the whole section (its keys are public by
   design, and a secret-shaped key can never be in the file at all); an ARRAY of dot-paths
   ships only that section's public half, for a section whose other keys are
@@ -1736,9 +1755,9 @@ decision, declared once and made once, and it is DELIVERED one way:
   `analytics`, `app`, `brand`, `captcha`, `client`, `company`, `connections`, `features`,
   `listings`, `monitoring`, `payment`, `theme` ride whole; `cloud` rides
   `['config', 'messaging.vapidKey']` (the Firebase WEB config is public, the GCP account
-  facts beside it are not); `forms` rides `['providers.slapform.formId']` and `inbound`
-  the three chatsy leaves the widget reads. A NEW section defaults to invisible, which
-  fails as a missing feature rather than as a leak.
+  facts beside it are not).
+  - `forms` rides `['providers.slapform.enabled', 'providers.slapform.formId']`, the contact form's switch and its id, and `inbound` the three chatsy leaves the widget reads.
+  - A NEW section defaults to invisible, which fails as a missing feature rather than as a leak.
 - **The function** is `clientConfig(resolved)`
   ([src/client-config.js](../../packages/config/src/client-config.js)): the flagged
   sections, plus the build FACTS a surface composes onto the config before baking it
@@ -1755,7 +1774,7 @@ decision, declared once and made once, and it is DELIVERED one way:
   `self.OMEGA_BUILD_JSON` in a window and in a worker alike. `config` is the subset; the
   rest are facts about the BUILD and never part of the client contract. `mode` is the same
   THREE keys everywhere, `{ environment, build, publish }`: the build's verdict, whether it
-  was a build rather than a dev/watch run, and whether it publishes. A surface's own extra
+  was a build rather than a dev/watch run, and whether the run is a publish. A surface's own extra
   verdicts (desktop's `server`) stay inside that surface's build module.
 - **The delivery** is ONE FILE, `build.js` at the artifact's web root
   ([#743](https://github.com/omegajs-dev/omega/issues/743), Ian 2026-09-12: "make it
@@ -1841,7 +1860,7 @@ of any kind exists: a repo name that must differ is a brand id that must differ.
 |---|---|---|---|
 | Source monorepo | `sourceRepo(config)` → `<repo.owner>/<brand.id>-omega` | the brand root package.json `private` field | the brand's code, its scaffolded workflows and their Actions secrets, and the CMS's content commits. Every dispatch addresses this one |
 | Releases | `releasesRepo(config)` → `<repo.owner>/<brand.id>-releases` | always public (the desktop updater polls it with no token) | every target's built artifacts: desktop installers, the extension's zips, tagged per target |
-| Website, one per GitHub-hosted web target | `websiteRepo(config, name)` → `<repo.owner>/<brand.id>-<target name>` | private only when the brand is private AND the owner's plan allows Pages from a private repo, else public, and the manage walk says which | the BUILT site only, one force-orphan commit on `gh-pages`, served by Pages at the target's url |
+| Website, one per GitHub-hosted web target | `websiteRepo(config, name)` → `<repo.owner>/<brand.id>-<target name>` | private only when the brand is private AND the owner's plan allows Pages from a private repo, else public, and the manage walk says which | the BUILT site only, on `gh-pages` (the last deploy and the one before it), served by Pages at the target's url |
 
 **`repoDrift(originSlug, config)`** is the one comparison of a checkout's `origin` with
 the source repo ([#934](https://github.com/omegajs-dev/omega/issues/934)): the whole
@@ -2383,7 +2402,7 @@ brand config itself: the brand-root config pass is the one place that does
 | `cloudflare` (the purge `zone`) | **`edge.providers.cloudflare`** — one cloudflare home, shared with the manager's zone reconciliation (#23) |
 | `advertising.google-adsense` (flat or under `providers`) | **`advertising.providers.adsense`** with camelCase slots (`displaySlot`, `inArticleSlot`, `inFeedSlot`, `multiplexSlot`) — provider ids drop the vendor prefix (#23). An `enabled` or `units` gate beside them is DROPPED with a note ([#628](https://github.com/omegajs-dev/omega/issues/628)): `client` presence is the one switch, so carrying the gate forward would validate as retired while the id turned the account and the units back on |
 | `permalink`, `pagination`, `defaults`, `generators`, and any other unrecognized section | **DROPPED with a note per path**: no omega.json5 key reads them, and the schema is strict ([#859](https://github.com/omegajs-dev/omega/issues/859)), so the converter emits only declared keys. Carry a setting that still matters by hand. (`collections` is its own row: dropped with its manual step, [#589](https://github.com/omegajs-dev/omega/issues/589)) |
-| UJM-json `distribute`, `sass.purgecss`, `imagemin`, `github.workflows` | `targets.web.{purgecss,imagemin}`; `distribute` and `workflows` are DROPPED with a note (undeclared, nothing reads them). `imagemin` is LIVE (schema-known; `enabled: false` ships images verbatim, otherwise the build-time 320/640/1024 + webp matrix runs), and `purgecss.safelist` is LIVE too ([#250](https://github.com/omegajs-dev/omega/issues/250)): schema-known (`{ standard, deep, greedy, keyframes }` arrays, or a bare array for `standard`), it merges over the framework's built-in safelist in the purge pass |
+| UJM-json `distribute`, `sass.purgecss`, `imagemin`, `github.workflows` | `targets.web.{purgecss,imagemin}`; `distribute` and `workflows` are DROPPED with a note (undeclared, nothing reads them). `imagemin` is LIVE (schema-known; `imagemin: false` or `enabled: false` in it ships images verbatim, otherwise the build-time 320/640/1024 + webp matrix runs), and `purgecss.safelist` is LIVE too ([#250](https://github.com/omegajs-dev/omega/issues/250)): schema-known (`{ standard, deep, greedy, keyframes }` arrays, or a bare array for `standard`), it merges over the framework's built-in safelist in the purge pass |
 | UJM-json `webpack`, `gems`; `_config.yml` Jekyll machinery (`plugins`, `exclude`, …) | dropped, noted in the report |
 | secret-shaped keys anywhere | dropped + warned — move to `.env` |
 
@@ -2439,8 +2458,9 @@ const {
   LEVELS,              // ['framework', 'company', 'brand', 'target']: the ONE cascade's levels, weakest first
   levelFile,           // (relPath | relPath[], { targetRoot?, brandRoot?, companyRoot?, frameworkRoot?, env }) → { path, level } | null: the strongest level holding a FILE at the path, never a folder (docs/shared/rulings.md); `companyRoot` null = no company, left out = resolved from brandRoot; an empty path, an absolute one and one that climbs out throw
   levelDir,            // (relPath | relPath[], { ...the same, isDir? }) → { path, level } | null: the strongest level holding a FOLDER, won whole; `isDir` is the check asked of each level (the web passes its recorded read)
+  levelTree,           // (folder, { brandRoot, companyRoot?, env }) → { dirs, find(rel), path(rel) }: one folder a brand and its company both hold. `find` is levelFile's answer; `path` is where that file is written: the place it is held, else the company's folder, else the brand's when it has no company here; `dirs` is for a message only
   resolveCompany,      // (brandRoot, brandConfig?, { env }?) → { id, name, url, images, credit, cloud: { config }, webhooks, root, dir, file(relPath), config }: the ONE company resolver (#677); file() is the company level's own file at a path, or null; a parent on this machine is read through loadConfig
-  resolveCompanyRoot,  // (brandRoot | null, { env }?) → its company's tree | null: the `companyRoot` a caller resolves once and hands to levelFile and levelDir
+  resolveCompanyRoot,  // (brandRoot | null, { env }?) → its company's tree | null: the `companyRoot` a caller resolves once and hands to levelFile, levelDir and levelTree
   companySection,      // (company) → { id, name, url, images, credit, cloud: { config }, webhooks }: the RESOLVED `company` section a config carries, picked from a resolveCompany() answer
   companyDir,          // (root) → the abs company/ folder under root when it is a directory | null: the ONE way to find a company tree (resolveCompany and the migrate config pass both find it through here)
   recordBrand,         // ({ id, root, name, url }, { env }?) → wrote?: the machine registry line every loadConfig refreshes, unless it is passed `record: false` (`omega status`, a parent company's read, the backend's own templates)
@@ -2481,6 +2501,8 @@ const {
   // `@omega.js/config/merge` alone: isPlainObject(value) → whether it is an object literal of any realm, or has no prototype; an array, null and a class instance (a Date, a Buffer) are not: the merge's own test, and the ONE plain-object test for every package, Node and browser alike (the file requires nothing, so devkit and account load it without config's index)
   // also there: mergeValue(base, over) → the same rule on two values, sharing untouched branches; withoutNulls(value) → a copy with every null-valued key left out, for a writer whose format has no null
   // `@omega.js/config/map-strings`: mapStrings(value, change) → a copy of a nested value with every text in it changed, at any depth; a list or a plain object is copied, a key is never changed, and anything else comes back as it is
+  // `@omega.js/config/apex-domain`: getApexDomain(domain) → the registrable domain by the public suffix list (`www.example.co.uk` → `example.co.uk`), the name as given when it has none (`localhost`): the ONE apex reader, for the web purge and the manager. Its own subpath, so only a package that loads it lists `psl`
+  // `@omega.js/config/runtime-logger`: runtimeLogger(package) → that package's `createLogger(module)`, the ONE browser-side logger (docs/shared/logging.md § The two surfaces)
   // The targets map (targets.js: every key is a NAME, #886)
   targetEntries,       // (config) → [{ name, type, …entry }] in config order; throws on a missing/unknown type
   targetsOfType,       // (config, 'web') → the same entries, that type only

@@ -108,10 +108,10 @@ A failed `refreshNow()` *throws* (so callers can react). The internal periodic p
 ## Disabling
 
 ```jsonc
-remoteConfig: { enabled: false }
+remoteConfig: false,   // or { enabled: false }
 ```
 
-Skips the fetch + the polling timer entirely. `get()` returns `undefined`.
+- No fetch and no polling timer. `get()` answers the [defaults](#defaults--get-always-returns-something-usable), in main and in a page.
 
 ## Tests
 

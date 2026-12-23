@@ -104,7 +104,7 @@ Browser work runs through the **`chrome-devtools` MCP** (via mcp-router). There 
 - **Self-signed HTTPS is pre-accepted** (`--acceptInsecureCerts` in the upstream) — dev servers load without certificate interstitials.
 - **NEVER quit/kill Chrome by app name** (`killall "Google Chrome"`, osascript) — that's the user's personal browser, not yours.
 
-Humans: the agent's Chrome window is visible — you can watch it drive. Full reference: `~/.claude/mcp-server/servers/chrome-devtools/CLAUDE.md`.
+Humans: the agent's Chrome window is visible, so you can watch it drive. The router behind it: [mcp-router/index.md](../mcp-router/index.md#bundled-upstreams).
 
 @omega.js/desktop specifics:
 
@@ -119,13 +119,13 @@ Humans: the agent's Chrome window is visible — you can watch it drive. Full re
 
 ## MCP setup (Claude ↔ Electron)
 
-A `chrome-devtools-electron` MCP upstream is configured at `~/.claude/mcp-server/servers/chrome-devtools-electron/config.json`. It reads `OMEGA_CDP_PORT` from the environment at spawn time (defaults to 9222), so the same upstream works for any Electron app — just set the env var **BEFORE launching `claude`** (it's expanded once, when the session's router spawns the upstream; mid-session changes do nothing).
+A `chrome-devtools-electron` MCP upstream ships with the router, in [its config.json](../../packages/mcp-router/servers/chrome-devtools-electron/config.json). It reads `OMEGA_CDP_PORT` from the environment at spawn time (defaults to 9222), so the same upstream works for any Electron app: just set the env var **BEFORE launching `claude`** (it's expanded once, when the session's router spawns the upstream; mid-session changes do nothing).
 
 ```json
 {
   "enabled": true,
-  "command": "sh",
-  "args": ["-c", "exec /Users/ian/.nvm/default-bin/npx -y chrome-devtools-mcp@latest --browserUrl=http://127.0.0.1:${OMEGA_CDP_PORT:-9222} --usage-statistics=false"]
+  "command": "npx",
+  "args": ["-y", "chrome-devtools-mcp@1.4.0", "--browserUrl=http://127.0.0.1:${OMEGA_CDP_PORT:-9222}", "--usage-statistics=false"]
 }
 ```
 
@@ -133,7 +133,7 @@ This runs alongside the regular `chrome-devtools` upstream (which launches its o
 - `chrome-devtools__take_screenshot` → the session's own Chrome browser
 - `chrome-devtools-electron__take_screenshot` → the running Electron app
 
-Multiple Claude sessions can debug different apps simultaneously — each terminal sets its own `OMEGA_CDP_PORT`. See `~/.claude/mcp-server/README.md`.
+Multiple Claude sessions can debug different apps simultaneously: each terminal sets its own `OMEGA_CDP_PORT`. See [mcp-router/index.md](../mcp-router/index.md).
 
 ### Available MCP tools (29)
 
@@ -145,7 +145,7 @@ If the upstream was added/enabled after a Claude session started, its tools won'
 
 ```
 # From shell
-mcp enable chrome-devtools-electron
+omega-mcp enable chrome-devtools-electron
 
 # From inside Claude (if upstream is enabled on disk but not in session)
 router__enable_upstream { name: "chrome-devtools-electron" }

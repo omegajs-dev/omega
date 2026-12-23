@@ -28,6 +28,13 @@ A token nothing resolves (a typo, a variable the table below does not carry) fai
 
 Every key of `brand` resolves the same way (`{{ brand.<key> }}`). Nothing else is in scope: the package version and the environment are not page variables.
 
+## Static files
+
+- A text file under `src/` that no other task owns takes the same `{{ brand.name }}` on its way to `dist/`: `.html` outside `src/views/`, `.md`, `.liquid`, `.json`, `.yml` and `.yaml`. Its tokens resolve against the whole `config/omega.json5`.
+- `src/manifest.json` passes through as written, since the package task renders it value by value.
+- A token nothing resolves ships as written, because the file may hold another template engine's own `{{ }}`. The build warns, naming the file and the token, on every rebuild of an `omega dev` too.
+- Text in square brackets ships as written.
+
 ## Example usage
 
 ```html

@@ -61,7 +61,7 @@ module.exports.run = createServiceRunner({
       return { skip: true, reason: `no service account at ${SERVICE_ACCOUNT_REL} (run the cloud service first)` };
     }
 
-    const serviceAccount = loadServiceAccount(SERVICE_ACCOUNT_REL, context.brandRoot);
+    const serviceAccount = loadServiceAccount(SERVICE_ACCOUNT_REL, { brandRoot: context.brandRoot, companyRoot: null });
     const authAdmin = createAuthAdmin(serviceAccount);
     const firestore = new FirestoreREST(serviceAccount);
     const accountBackend = createBackendClient({ authAdmin, apiKey, apiBaseUrl });

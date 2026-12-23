@@ -1,35 +1,15 @@
 /**
- * The client's runtime log tag — the ONE identity tag every OMEGA surface
- * prints: `[@omega.js/client:<module>]`.
+ * The client's runtime log tag, `[@omega.js/client:<module>]`: this package's
+ * binding of @omega.js/config's one runtime logger factory. Every client
+ * module logs through it; no module hand-writes a tag.
  *
- * No timestamp on purpose: devtools already stamps runtime lines. The
- * build-time twin (`@omega.js/devkit/logger`) is the one that prefixes
- * `[HH:MM:SS]` before the same tag.
- *
- * Every client module logs through this factory — no module hand-writes a tag,
- * so the shape can never drift again.
+ * It passes the factory on for @omega.js/web's core js, which ships as source
+ * and has no @omega.js/config of its own to import from.
  */
+import { runtimeLogger } from '@omega.js/config/runtime-logger';
 
-// The package segment — this file IS @omega.js/client, so it is a literal.
-const PACKAGE = '@omega.js/client';
+export { runtimeLogger };
 
-// Create a tagged console for one module, e.g. createLogger('push').
-export function createLogger(module) {
-  const tag = `[${PACKAGE}:${module}]`;
-
-  // GETTERS returning a BOUND console method, not wrapper arrows: devtools names
-  // the frame that called console, so a wrapper would make every line read as
-  // coming from this file. Resolved at ACCESS time, so a test that swaps
-  // console[method] still sees its own stub.
-  const logger = { tag };
-  for (const method of ['log', 'info', 'warn', 'error', 'debug']) {
-    Object.defineProperty(logger, method, {
-      get: () => console[method].bind(console, tag),
-      enumerable: true,
-    });
-  }
-
-  return logger;
-}
+export const createLogger = runtimeLogger('@omega.js/client');
 
 export default createLogger;

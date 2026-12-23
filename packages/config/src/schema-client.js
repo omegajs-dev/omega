@@ -1,8 +1,38 @@
 /**
- * Schema rules for the `client` blob: the @omega.js/client settings bag a web
- * target carries. The bag is OPEN (the client normalizes it against its own
- * defaults); only the keys a brand authors, and consent, are typed.
+ * What a browser gets: the sections it may see (CLIENT_SECTIONS), and the rules
+ * for the `client` blob, the @omega.js/client settings bag a web target carries.
+ * The bag is OPEN (the client normalizes it against its own defaults); only the
+ * keys a brand authors, and consent, are typed.
  */
+
+// Which config sections a BROWSER may see: the ONE declaration behind clientConfig(), so a
+// value goes public by gaining a row HERE, never by a per-framework list. `true` ships the
+// whole section, an array only those sub-paths, and no row means the browser never sees
+// it. The contract: docs/shared/config.md § The browser subset.
+const CLIENT_SECTIONS = {
+  advertising: true,
+  analytics: true,
+  app:         true,
+  brand:       true,
+  captcha:     true,
+  client:      true,
+  // The Firebase WEB config is public by design (the api key included) and is
+  // what boots @omega.js/client on all three surfaces; the GCP account facts
+  // beside it (billingAccount, organizationId, apiSubdomain) are provisioning.
+  cloud:       ['config', 'messaging.vapidKey'],
+  company:     true,
+  connections: true,
+  features:    true,
+  // The contact page's endpoint and its switch, and nothing else the slapform
+  // service keeps beside them (template ids, plan, update flags).
+  forms:       ['providers.slapform.enabled', 'providers.slapform.formId'],
+  // The chat widget's agent and its presentation, same rule.
+  inbound:     ['chat.providers.chatsy.enabled', 'chat.providers.chatsy.agentId', 'chat.providers.chatsy.settings'],
+  listings:    true,
+  monitoring:  true,
+  payment:     true,
+  theme:       true,
+};
 
 const CLIENT_RULES = [
   {
@@ -43,7 +73,7 @@ const CLIENT_RULES = [
     type:        'string',
     required:    false,
     enum:        ['authenticated', 'unauthenticated', 'disabled'],
-    description: "Who a page is FOR: 'authenticated' redirects a signed-out visitor to the signin route, 'unauthenticated' redirects a signed-in one away, 'disabled' skips the auth module entirely (a vert iframe). Absent = no policy, which is the site-wide answer: the auth/admin layouts set theirs in page frontmatter, so a brand only sets this to blanket a whole site.",
+    description: "Who a page is FOR: 'authenticated' redirects a signed-out visitor to the signin route, 'unauthenticated' redirects a signed-in one away, 'disabled' skips the auth module entirely (a vert iframe), and `client.auth: false` is its short form. Absent = no policy, which is the site-wide answer: the auth/admin layouts set theirs in page frontmatter, so a brand only sets this to blanket a whole site.",
   },
   {
     path:        'client.exitPopup.enabled',
@@ -61,4 +91,4 @@ const CLIENT_RULES = [
   },
 ];
 
-module.exports = { CLIENT_RULES };
+module.exports = { CLIENT_SECTIONS, CLIENT_RULES };

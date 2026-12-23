@@ -6,7 +6,21 @@
  * results for an assistant turn in a single following user message. The message
  * conventions: docs/backend/ai-library.md.
  */
+const { parseJsonReply } = require('@omega.js/devkit/parse-json-reply');
 const { normalizePrompt, loadContent } = require('../prompt.js');
+const { parseToolArguments } = require('../tool-arguments.js');
+
+const DEFAULT_MAX_TOKENS = 2048;
+const DEFAULT_TEMPERATURE = 0.7;
+
+// The milliseconds a call may take, the SDK's own default. Each client is built with it:
+// given none, the SDK refuses a `max_tokens` over MAX_UNSTREAMED_TOKENS before it sends.
+const DEFAULT_TIMEOUT = 600000;
+
+// What a model that thinks gets on top of the caller's limit, which is sized for the
+// answer alone, and the most the SDK counts on an unstreamed call to finish in its default
+const THINKING_ROOM = 8000;
+const MAX_UNSTREAMED_TOKENS = 21333;
 
 // loadContent logs each prompt-file read through the caller's logger; the
 // formatters are pure and carry none
@@ -77,8 +91,10 @@ function buildToolChoice(choice) {
  * Accepts either:
  *   - options.messages: unified turns (see module header)
  *   - options.prompt (object OR multi-role array form) + options.message.content
+ *
+ * `provider` is the calling provider's name, for the error an unreadable tool call throws.
  */
-function buildMessages(options) {
+function buildMessages(options, provider) {
   if (!Array.isArray(options.messages) || !options.messages.length) {
     return buildFromPrompt(options);
   }
@@ -139,7 +155,7 @@ function buildMessages(options) {
           type: 'tool_use',
           id: call.id,
           name: call.name,
-          input: parseArguments(call.arguments),
+          input: parseToolArguments(call.arguments, provider, call.name),
         });
       }
 
@@ -242,22 +258,6 @@ function mapStopReason(stopReason) {
   return 'end';
 }
 
-function parseArguments(args) {
-  if (args && typeof args === 'object') {
-    return args;
-  }
-
-  if (typeof args === 'string' && args.trim()) {
-    try {
-      return JSON.parse(args);
-    } catch (e) {
-      return {};
-    }
-  }
-
-  return {};
-}
-
 function stringifyContent(content) {
   if (!content) {
     return '';
@@ -278,10 +278,103 @@ function stringifyContent(content) {
   return String(content);
 }
 
+/**
+ * The Messages API body of a call, for either Claude provider: only what its model takes.
+ *
+ * @param {object} options - The unified request options.
+ * @param {object} model - The model's entry, from resolveModel().
+ * @param {string} provider - The calling provider's name.
+ * @returns {object} The body the SDK sends.
+ */
+function buildRequestBody(options, model, provider) {
+  const { system, messages } = buildMessages(options, provider);
+  const maxTokens = options.maxTokens || DEFAULT_MAX_TOKENS;
+  const body = {
+    model: model.name,
+    max_tokens: model.features.thinking ? withThinkingRoom(maxTokens) : maxTokens,
+    messages,
+  };
+
+  // Claude takes no JSON flag: the system prompt asks for it
+  const systemText = options.response === 'json' ? `${system}\n\n${jsonInstruction(options.schema)}`.trim() : system;
+
+  if (systemText) {
+    body.system = systemText;
+  }
+
+  if (model.features.temperature) {
+    body.temperature = options.temperature === undefined ? DEFAULT_TEMPERATURE : options.temperature;
+  }
+
+  // Normalized function tools only ({ name, description, parameters }): a
+  // provider-specific hosted tool throws in buildToolDefs
+  const tools = buildToolDefs(options.tools?.list);
+
+  if (tools.length) {
+    body.tools = tools;
+
+    const toolChoice = buildToolChoice(options.tools.choice);
+
+    if (toolChoice) {
+      body.tool_choice = toolChoice;
+    }
+  }
+
+  return body;
+}
+
+// The room stops at the cap, and a caller's own higher number is sent as written
+function withThinkingRoom(maxTokens) {
+  return Math.max(maxTokens, Math.min(maxTokens + THINKING_ROOM, MAX_UNSTREAMED_TOKENS));
+}
+
+function jsonInstruction(schema) {
+  const instruction = 'You MUST respond with valid JSON only. No prose, no markdown fences, no explanation, just the JSON object.';
+
+  return schema ? `${instruction}\n\nThe JSON must conform to this schema:\n${JSON.stringify(schema)}` : instruction;
+}
+
+/**
+ * A Messages API reply in the unified shape, the token report aside.
+ *
+ * @param {object} raw - The reply.
+ * @param {object} request - `{ model, response }`: the model's name, and the caller's `options.response`.
+ * @param {string} provider - The calling provider's name, for the errors.
+ * @returns {{ output: Array, content: *, raw: object, toolCalls: Array, stopReason: string }}
+ * @throws {Error} When the model declined the request, or a JSON reply cannot be read.
+ */
+function readReply(raw, { model, response }, provider) {
+  // A declined request answers with nothing, which would read as an empty answer
+  if (raw.stop_reason === 'refusal') {
+    throw new Error(`${provider}: ${model} refused the request (category: ${raw.stop_details?.category || 'none given'})`);
+  }
+
+  const output = raw.content || [];
+  const text = output
+    .filter((c) => c.type === 'text')
+    .map((c) => c.text.trim())
+    .join('\n')
+    .trim();
+  const toolCalls = extractToolCalls(output);
+
+  return {
+    output,
+    // JSON is never parsed on a tool-call turn, where empty or partial text is the
+    // normal intermediate state (the caller continues the loop)
+    content: response === 'json' && !toolCalls.length ? parseJsonReply(text, provider) : text,
+    raw,
+    toolCalls,
+    stopReason: mapStopReason(raw.stop_reason),
+  };
+}
+
 module.exports = {
+  DEFAULT_TIMEOUT,
   buildToolDefs,
   buildToolChoice,
   buildMessages,
+  buildRequestBody,
+  readReply,
   extractToolCalls,
   mapStopReason,
   stringifyContent,

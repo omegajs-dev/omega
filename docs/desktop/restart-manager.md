@@ -78,7 +78,7 @@ The update relaunch is safe by construction: RM's registrations are **storage-pe
 
 - **`omega.isTesting()`**: nothing fires on its own: no timers, no before-quit hook (a preventDefault would wedge the harness quit), and the root is isolated under the testing userData. Tests drive `register()`/`ensureInstalled()` explicitly against fixture servers; the network and spawn paths stay dead (`ensureInstalled` refuses network without `TEST_EXTENDED_MODE`, `ensureRunning` never spawns in testing).
 - `omega.config.brand.id === 'restart-manager'`: RM doesn't manage itself.
-- `config.restartManager.enabled === false` — explicit opt-out.
+- `restartManager: false`, or `enabled: false` in it: explicit opt-out.
 - Non-production without `OMEGA_RESTART_MANAGER_DEV=1` — dev noise guard.
 
 ## Config

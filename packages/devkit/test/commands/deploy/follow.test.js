@@ -103,11 +103,40 @@ describe('deploy-follow', () => {
       logs: [missing()],
     });
 
-    await assert.rejects(followRun({ ...base(fetchFn, recorder()), lookupMs: 0 }), (error) => {
+    await assert.rejects(followRun({ ...base(fetchFn, recorder()), lookupAttempts: 1 }), (error) => {
         assert.match(error.message, /desktop-build\.yml was dispatched/, 'names the workflow');
         assert.match(error.message, /actions\/workflows\/desktop-build\.yml/, 'and the runs page');
         return true;
       });
+  });
+
+  test('followRun: the listing is read once per lookup attempt before the run is given up', async () => {
+    const fetchFn = scriptedFetch({
+      lookup: [json({ workflow_runs: [] })],
+      run: [missing()],
+      jobs: [missing()],
+      logs: [missing()],
+    });
+
+    await assert.rejects(followRun({ ...base(fetchFn, recorder()), lookupAttempts: 3 }), { message: /desktop-build\.yml[\s\S]*https:\/\/github\.com\/acme\/acme-omega\/actions\/workflows\/desktop-build\.yml/ });
+
+    assert.strictEqual(fetchFn.calls.length, 3, 'three looks at the listing, and nothing else');
+  });
+
+  test('followRun: a listing that fails once is looked at again, and the run it then holds is followed', async () => {
+    const fetchFn = scriptedFetch({
+      lookup: [
+        () => { throw new Error('Connect Timeout Error'); },
+        json({ workflow_runs: [{ id: 2, created_at: '2026-09-13T00:00:04.000Z', html_url: 'https://x/2' }] }),
+      ],
+      run: [json({ id: 2, status: 'completed', conclusion: 'success', html_url: 'https://x/2' })],
+      jobs: [json({ jobs: [] })],
+      logs: [missing()],
+    });
+
+    const result = await followRun({ ...base(fetchFn, recorder()), lookupAttempts: 2 });
+
+    assert.strictEqual(result.run.id, 2);
   });
 
   test('followRun: a job log 404s, then arrives in chunks, and every byte prints exactly once', async () => {

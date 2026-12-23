@@ -13,8 +13,9 @@
 const net = require('net');
 const os = require('os');
 const EmulatorCommand = require('../../../dist/cli/commands/emulator.js');
+const { loadEmulatorPorts } = require('../../../dist/cli/commands/setup-tests/emulator-config.js');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/backend/test');
+const { describe, test, mkTmp, captureConsole } = require('@omega.js/backend/test');
 
 // A command instance needs nothing from the project to sweep ports.
 function makeCommand() {
@@ -89,6 +90,15 @@ describe('Emulator port preflight and the gated port sweep', () => {
     }
 
     assert.strictEqual(threw, null, 'nothing holds a planned port, so the boot proceeds');
+  });
+
+  test('a-folder-with-no-firebase-json-plans-the-classic-ports-and-warns-about-nothing', (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
+
+    const { auth, functions, firestore } = loadEmulatorPorts(mkTmp('omega-no-firebase-json-'));
+
+    assert.deepStrictEqual({ auth, functions, firestore }, { auth: 9099, functions: 5001, firestore: 8080 });
+    assert.deepStrictEqual(lines, []);
   });
 
   test('the-emulator-running-check-reads-a-real-listener-without-shelling-out', async () => {

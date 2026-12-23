@@ -8,21 +8,12 @@
  * path is undocumented and may change (docs/backend/ai-library.md).
  */
 const _ = require('lodash');
-const JSON5 = require('json5');
 const format = require('./anthropic-format.js');
+const { DEFAULT_MODEL, MODEL_TABLE, resolveModel } = require('../claude-models.js');
 const { emptyTokens, buildTokens, addTokens } = require('../tokens.js');
 const env = require('../../env.js');
 
-const DEFAULT_MODEL = 'claude-opus-4-7';
 const OAUTH_BETA = 'oauth-2025-04-20';
-
-// Pricing per 1M tokens (USD) — informational only; subscription billing is flat.
-const MODEL_TABLE = {
-  'claude-opus-4-7':   { input: 15.00, output: 75.00 },
-  'claude-opus-4-6':   { input: 15.00, output: 75.00 },
-  'claude-sonnet-4-6': { input: 3.00,  output: 15.00 },
-  'claude-haiku-4-5':  { input: 1.00,  output: 5.00  },
-};
 
 function ClaudeCode(ctx, key) {
   const self = this;
@@ -46,9 +37,6 @@ ClaudeCode.prototype.request = async function (options) {
   const ctx = self.ctx;
 
   options = _.merge({}, options);
-  options.model = options.model || DEFAULT_MODEL;
-  options.maxTokens = options.maxTokens || 2048;
-  options.temperature = typeof options.temperature === 'undefined' ? 0.7 : options.temperature;
 
   const token = options.apiKey || self.token;
 
@@ -63,43 +51,14 @@ ClaudeCode.prototype.request = async function (options) {
   const SDK = require('@anthropic-ai/sdk');
   const client = new SDK({
     authToken: token,
+    // Left undefined, the SDK reads ANTHROPIC_API_KEY by itself and sends that login too
+    apiKey: null,
+    timeout: options.timeout || format.DEFAULT_TIMEOUT,
     defaultHeaders: { 'anthropic-beta': OAUTH_BETA },
   });
 
-  const { system, messages } = format.buildMessages(options);
-
-  let systemFinal = system;
-
-  if (options.response === 'json') {
-    systemFinal = `${systemFinal || ''}\n\nYou MUST respond with valid JSON only. No prose, no markdown fences, no explanation — just the JSON object.${options.schema ? `\n\nThe JSON must conform to this schema:\n${JSON.stringify(options.schema)}` : ''}`.trim();
-  }
-
-  const requestBody = {
-    model: options.model,
-    max_tokens: options.maxTokens,
-    messages,
-  };
-
-  if (systemFinal) {
-    requestBody.system = systemFinal;
-  }
-
-  if (options.temperature !== undefined) {
-    requestBody.temperature = options.temperature;
-  }
-
-  // Native tool calling — same normalized interface as the anthropic provider
-  const toolDefs = format.buildToolDefs(options.tools?.list);
-
-  if (toolDefs.length) {
-    requestBody.tools = toolDefs;
-
-    const toolChoice = format.buildToolChoice(options.tools?.choice);
-
-    if (toolChoice) {
-      requestBody.tool_choice = toolChoice;
-    }
-  }
+  const model = resolveModel(options, ctx);
+  const requestBody = format.buildRequestBody(options, model, 'claude-code');
 
   let raw;
 
@@ -110,59 +69,22 @@ ClaudeCode.prototype.request = async function (options) {
     throw e;
   }
 
-  const outputText = (raw.content || [])
-    .filter((c) => c.type === 'text')
-    .map((c) => c.text.trim())
-    .join('\n')
-    .trim();
-
-  const toolCalls = format.extractToolCalls(raw.content);
-  const stopReason = format.mapStopReason(raw.stop_reason);
-
-  const modelConfig = MODEL_TABLE[options.model] || MODEL_TABLE[DEFAULT_MODEL];
-
-  // Usage for THIS response, then rolled into the instance counter — the caller
-  // gets its own usage, never a running total
-  const tokens = buildTokens(raw.usage?.input_tokens, raw.usage?.output_tokens, modelConfig);
+  // Usage for THIS response, then rolled into the instance counter: the caller gets
+  // its own usage, never a running total. The price is informational, since a
+  // subscription bills flat.
+  const tokens = buildTokens(raw.usage?.input_tokens, raw.usage?.output_tokens, model);
 
   addTokens(self.tokens, tokens);
 
-  let parsed = outputText;
-
-  if (options.response === 'json' && !toolCalls.length) {
-    parsed = parseJsonLoose(outputText);
-  }
-
-  return {
-    output: raw.content || [],
-    content: parsed,
-    tokens: tokens,
-    raw,
-    toolCalls,
-    stopReason,
-  };
+  return { ...format.readReply(raw, { model: model.name, response: options.response }, 'claude-code'), tokens };
 };
 
-function parseJsonLoose(text) {
-  let cleaned = (text || '').trim();
-
-  cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
-
-  const candidates = [cleaned.indexOf('{'), cleaned.indexOf('[')].filter((i) => i >= 0);
-
-  if (candidates.length) {
-    const firstBrace = Math.min(...candidates);
-
-    if (firstBrace > 0) {
-      cleaned = cleaned.slice(firstBrace);
-    }
-  }
-
-  try {
-    return JSON5.parse(cleaned);
-  } catch {
-    return text;
-  }
-}
+// The model a request with none set asks for
+ClaudeCode.DEFAULT_MODEL = DEFAULT_MODEL;
 
 module.exports = ClaudeCode;
+
+// Exposed for unit tests. Not part of the public API.
+module.exports._internals = {
+  MODEL_TABLE,
+};

@@ -429,22 +429,22 @@ describe('ci-workflows', () => {
     assert.strictEqual(composedWorkflowName({ targetDir: '/brand/targets/community', brandRoot: '/brand', workflow: 'build.yml' }), composedWorkflowNameFor('community', 'build.yml'), 'the path form is the name form plus a basename, never a second spelling');
   });
 
-  test('a transform hook renders the template before composing (site tokens)', () => {
+  test('a transform hook renders the template before composing (its tokens)', () => {
     const { brandRoot, targets } = stageBrand({
-      extension: { 'publish.yml': TEMPLATE.replace(`'22'`, `'[versions.node]'`) },
+      extension: { 'publish.yml': TEMPLATE.replace(`'22'`, `'{{ versions.node }}'`) },
     });
 
     composeTargetWorkflows({
       sourceDir: targets.extension.sourceDir,
       targetDir: targets.extension.targetDir,
       brandRoot,
-      transform: (contents) => contents.replace('[versions.node]', '22'),
+      transform: (contents) => contents.replace('{{ versions.node }}', '22'),
       logger: quiet,
     });
 
     const composed = jetpack.read(rootWorkflow(brandRoot, 'extension-publish.yml'));
     assert.match(composed, /NODE_VERSION: '22'/);
-    assert.strictEqual(composed.includes('[versions.node]'), false);
+    assert.strictEqual(composed.includes('{{ versions.node }}'), false);
   });
 
   // ─── Reconcile: a dropped target's composed files go ──────────────────

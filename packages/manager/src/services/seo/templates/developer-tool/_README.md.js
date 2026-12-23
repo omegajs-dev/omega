@@ -3,6 +3,8 @@
  * platform download buttons, features, star-history chart, contributing.
  */
 
+const { repoUrl } = require('@omega.js/devkit/git-remote');
+
 // Windows brand icon as a base64 SVG — shields.io renders macOS/Linux from
 // its built-in logo set but has no working Windows logo, so it's inlined.
 const ICON_WINDOWS = 'PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0NDggNTEyIj48cGF0aCBmaWxsPSJ3aGl0ZSIgZD0iTTAgOTMuN2wxODMuNi0yNS4zIDAgMTc3LjQtMTgzLjYgMCAwLTE1Mi4xek0wIDQxOC4zbDE4My42IDI1LjMgMC0xNzUuMi0xODMuNiAwIDAgMTQ5Ljl6bTIwMy44IDI4bDI0NC4yIDMzLjcgMC0yMTEuNi0yNDQuMiAwIDAgMTc3Ljl6bTAtMzgwLjZsMCAxODAuMSAyNDQuMiAwIDAtMjEzLjgtMjQ0LjIgMzMuN3oiLz48L3N2Zz4=';
@@ -75,7 +77,7 @@ module.exports = function generateReadme(data) {
   lines.push('Requires [Node.js](https://nodejs.org) and [Git](https://git-scm.com).');
   lines.push('');
   lines.push('```bash');
-  lines.push(`git clone https://github.com/${owner}/${name}.git`);
+  lines.push(`git clone ${repoUrl(owner, name)}`);
   lines.push(`cd ${name}`);
   lines.push('npm install');
   lines.push('npm start');

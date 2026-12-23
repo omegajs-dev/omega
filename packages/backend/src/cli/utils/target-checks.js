@@ -13,31 +13,20 @@
 const path = require('path');
 const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
-const JSON5 = require('json5');
 const omegaConfig = require('@omega.js/config');
 const { escapeRegex } = require('@omega.js/devkit/escape-regex');
 
 const ui = require('./ui');
 const { TEMPLATES_DIR } = require('../../utils/package-root.js');
 
-// Rules-marker regex shared with the rules checks (used by getRulesFile)
-const { omegaAllRulesRegex } = require('../commands/setup-tests/helpers.js');
+// The rules-marker regex is shared with the rules checks (used by getRulesFile)
+const { omegaAllRulesRegex, loadJSON, hasContent } = require('../commands/setup-tests/helpers.js');
 
 // The rules SCHEMA version — the stamp in `database.rules.json`'s open marker
 // and in the compiled firestore artifact's header. Owned by the rules compiler
 // (src/cli/utils/compile-rules.js) and re-exported here, the address every
 // caller already knows.
 const { RULES_VERSION } = require('./compile-rules');
-
-/** Read a JSON5 file, `{}` when it is missing or empty. */
-function loadJSON(filePath) {
-  const contents = jetpack.read(filePath);
-  return contents ? JSON5.parse(contents) : {};
-}
-
-function hasContent(object) {
-  return Object.keys(object).length > 0;
-}
 
 /**
  * Load the target files every check reads onto `main`.
@@ -97,7 +86,6 @@ function getRulesFile(main) {
  */
 async function runTargetChecks(main) {
   const testRegistry = require('../commands/setup-tests');
-  const helpers = require('../commands/setup-tests/helpers');
 
   // Fresh state for this run (the check runner records into the summary and
   // prints it on a hard failure; we print it here on success).
@@ -130,8 +118,6 @@ async function runTargetChecks(main) {
     package: main.package,
     packageJSON: main.packageJSON,
     gitignore: main.gitignore,
-    hasContent: helpers.hasContent,
-    loadJSON: helpers.loadJSON,
   });
 
   // Expose the total count so the per-check `[N]` prefix can right-align its

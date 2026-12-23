@@ -73,7 +73,7 @@ describe('extension boots end to end', () => {
 <dir>/manifest.json is not strict JSON (Chrome refuses comments, trailing commas and single quotes: <parser error>). OMEGA_TEST_BOOT_DIR names this directory: point it at a packaged/<browser>/raw/ output, or unset it and run `npm run build`.
 ```
 
-- The facts' `boot` entry carries `args`, Chrome switches the launch adds after the load's own.
+- How the Chrome starts, and how long it gets, is devkit's `launchBrowser` ([devkit/index.md](../devkit/index.md#test-modules-srctest)). The facts' `boot` entry carries `args`, the Chrome switches this launch adds.
   - On a normal run they are `OFFLINE_ARGS`: one `--host-resolver-rules` switch that refuses every host but `127.0.0.1` and `localhost`. So the Chrome reaches no live site whatever the build points at, a production build's install page included, and a local server the case starts still answers.
   - `OFFLINE_ARGS` and `chromeArgs(env)`, which picks them, are devkit's (`@omega.js/devkit/test/offline-args`), the switch every desktop run's Electron takes too.
   - Under `--extended` (`TEST_EXTENDED_MODE`) they are empty: that mode is for real services.
@@ -90,11 +90,8 @@ describe('extension boots end to end', () => {
 
 ## What happens when the extension can't load
 
-- Chromium silently rejects an extension with a malformed manifest (no `chrome-extension://` target ever appears, no console error). The launch detects this and fails with the likely causes:
-
-```
-Chrome loaded but no chrome-extension target appeared: the extension failed to load. Common reasons: manifest.json misses a required field (manifest_version: 3); default_locale is set but _locales/<locale>/messages.json is missing; __MSG_*__ placeholders are used without default_locale and _locales/; a referenced file (background.service_worker, content_scripts) is not on disk.
-```
+- An extension Chrome refuses, such as one with a malformed manifest or a missing file, fails at the launch with Chrome's own reason: `Chrome did not load the extension at <dir>: <Chrome's reason>`.
+- An extension Chrome accepts can still show no `chrome-extension://` target. That fails too, naming the two causes: its manifest names no `background.service_worker` and it opened no page, or its worker was slow to start.
 
 ## Skipping before a build
 

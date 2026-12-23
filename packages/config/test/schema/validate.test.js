@@ -201,6 +201,43 @@ describe('validate', () => {
     assert.deepStrictEqual(errorsOf({ translation: false }), []);
   });
 
+  test('a desktop target takes `releases: false`, its off switch, and refuses a number naming the key', () => {
+    const errorsOf = (releases) => validateConfig({ ...VALID, releases }, { target: 'desktop' }).errors;
+
+    assert.deepStrictEqual(errorsOf(false), []);
+    const refused = errorsOf(24);
+    assert.strictEqual(refused.length, 1);
+    assert.match(refused[0], /^config\.releases has wrong type: got number/);
+  });
+
+  test('a section with an on/off switch takes `false` and no other bare value, and one with no switch refuses it', () => {
+    const under = (key, value) => ({ ...VALID, ...key.split('.').reduceRight((inner, name) => ({ [name]: inner }), value) });
+    const errorsOf = (key, value) => validateConfig(under(key, value), { target: 'web' }).errors;
+
+    for (const key of ['account', 'seo', 'blog', 'devlog', 'directory', 'reviews', 'edge.providers.cloudflare', 'imagemin']) {
+      assert.deepStrictEqual(errorsOf(key, false), [], `${key}: false`);
+
+      for (const value of [true, 24, 'off']) {
+        const refused = errorsOf(key, value);
+        assert.strictEqual(refused.length, 1, `${key}: ${JSON.stringify(value)} is one finding, got ${JSON.stringify(refused)}`);
+        assert.ok(refused[0].startsWith(`config.${key} has wrong type: got ${typeof value}`), refused[0]);
+      }
+    }
+
+    for (const key of ['marketing', 'client']) {
+      assert.ok(errorsOf(key, false).some((e) => e.startsWith(`config.${key} has wrong type: got boolean`)), `${key}: false is refused by name`);
+    }
+  });
+
+  test('imagemin and reviews hold a boolean switch and stay open to their other keys', () => {
+    for (const key of ['imagemin', 'reviews']) {
+      const errorsOf = (section) => validateConfig({ ...VALID, [key]: section }, { target: 'web' }).errors;
+
+      assert.deepStrictEqual(errorsOf({ enabled: false, anything: { of: 'its own' } }), []);
+      assert.ok(errorsOf({ enabled: 'no' }).some((e) => e.startsWith(`config.${key}.enabled has wrong type: got string`)), `${key}.enabled is typed`);
+    }
+  });
+
   test('a list of text refuses an item that is not text, naming its position', () => {
     const include = (value) => validateConfig({ ...VALID, translation: { include: value } }).errors;
 

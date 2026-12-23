@@ -4,11 +4,13 @@
  * encoding is internal.
  *
  * A service that writes into another product's Firestore names the account by
- * an env var holding a file path, absolute or relative to the brand root.
+ * an env var holding a file path, absolute, or relative to the brand root or the
+ * company's folder.
  */
 const { isAbsolute, join } = require('node:path');
 const fs = require('node:fs');
 
+const { levelTree } = require('@omega.js/config');
 const { encodeFields, decodeFields } = require('@omega.js/devkit/firestore-values');
 const { createTokenProvider } = require('./google-token.js');
 
@@ -29,17 +31,22 @@ function quoteFieldPath(path) {
 }
 
 /**
- * Load and validate a service-account JSON from an env-provided path.
+ * Load and validate a service-account JSON. An absolute path is read as it is; a
+ * relative one is the brand's own file, else its company's, and never climbs out.
  *
- * @param {string} envValue - Path from the env var (absolute or brand-root-relative)
- * @param {string} brandRoot - Brand-monorepo root for resolving relative paths
+ * @param {string} file - Path to the JSON, from an env var or a constant
+ * @param {Object} roots
+ * @param {string} roots.brandRoot - Brand monorepo root
+ * @param {string|null} [roots.companyRoot] - The company tree, as levelTree takes it (null: the brand's alone)
  * @returns {Object} Parsed service-account credentials
  */
-function loadServiceAccount(envValue, brandRoot) {
-  const path = isAbsolute(envValue) ? envValue : join(brandRoot, envValue);
+function loadServiceAccount(file, { brandRoot, companyRoot }) {
+  const { dirs, find } = levelTree('.', { brandRoot, companyRoot });
+  const path = isAbsolute(file) ? file : find(file)?.path;
 
-  if (!fs.existsSync(path)) {
-    throw new Error(`Service-account file not found at ${path}`);
+  if (!path || !fs.existsSync(path)) {
+    const places = path ? [path] : dirs.map((dir) => join(dir, file));
+    throw new Error(`Service-account file not found: looked in ${places.join(' and ')}`);
   }
 
   let serviceAccount;

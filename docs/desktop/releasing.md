@@ -15,17 +15,27 @@ Why: auto-update feeds and marketing downloads MUST be publicly accessible (no a
 
 ONE public repo answers both ([#620](https://github.com/omegajs-dev/omega/issues/620)), because the assets carry no version — see [Versionless assets](#versionless-assets-and-direct-download-links) below.
 
-**Its address has ONE home** ([#799](https://github.com/omegajs-dev/omega/issues/799)): `@omega.js/config`'s `releasesRepo`, which defaults the name to `<brand.id>-releases` and the owner to the brand repo's own owner. Every reader takes it from there: the electron-builder publish block the build bakes into `app-update.yml`, the deploy precheck's repo provisioning, `finalize-release`'s uploads, and the website's download buttons. Nothing reads a git remote, so a target inside a brand monorepo (and a brand nested in another repo) addresses its own repo rather than the enclosing one.
+**Its address has ONE home** ([#799](https://github.com/omegajs-dev/omega/issues/799)): `@omega.js/config`'s `releasesRepo`, which answers `<brand.id>-releases` under the brand repo's own owner. Every reader takes it from there: the electron-builder publish block the build bakes into `app-update.yml`, the deploy precheck's repo provisioning, `finalize-release`'s uploads, and the website's download buttons. Nothing reads a git remote, so a target inside a brand monorepo (and a brand nested in another repo) addresses its own repo rather than the enclosing one.
 
-`npx omega deploy`'s precheck auto-creates the public repo if it doesn't exist (uses `GH_TOKEN`). Override the defaults in `config/omega.json5` only if you need to:
+`npx omega deploy`'s precheck auto-creates the public repo if it doesn't exist (with `GH_TOKEN`, or the `gh` sign-in). Nobody types its address: it is always `<brand.id>-releases` under the brand's `repo.owner`. The `releases` block is the switch alone:
 
 ```jsonc
 releases: {
   enabled: true,
-  // owner: null,             // null = the brand repo's owner
-  // repo:  'myapp-releases', // default: `<brand.id>-releases`
 },
 ```
+
+### With releases off
+
+- `releases: false`, or `enabled: false` in it, turns off the whole release surface: no releases repo is made, omega writes no update address into the app, and the website shows no download links. With no `releases` block the desktop side is on.
+- **A desktop run still builds, signs and notarizes every installer, and publishes nothing**: not to the Snap Store, and not to a `publish` block of the brand's own in `electronBuilder`. It says so in its log and ends green.
+  - `omega publish` runs the package pipeline (`gulp packageBuild`) in place of `gulp publish`, so `hooks/release/pre.js` and `hooks/release/post.js` do not run.
+  - `omega finalize-release` ends at once, before it asks for a version or a token.
+- **The GitHub run keeps the installers for 7 days**, on its own page: `installers-macOS`, `installers-Linux` and `installers-Windows` (the signed ones).
+  - The unsigned Windows build keeps its own one-day artifact, `windows-unsigned`; only the signing job uploads `installers-Windows`.
+  - With the `local` Windows signing strategy the signing job is skipped, so the run keeps `windows-unsigned` alone, for one day.
+- The signing certificates and the snap login are still asked for: a brand that ships no snap sets `platforms.linux.formats.snap: false`.
+- The app's updater has no feed to read, so its check ends in `error`: set `autoUpdate: false` too ([auto-updater.md](auto-updater.md)).
 
 ## Versionless assets and direct-download links
 
@@ -88,7 +98,8 @@ npx omega build
 
 `npx omega deploy` adds the network half as a precheck (`--no-secrets` opts out):
 
-- Validates signing prereqs (warns if missing — non-fatal).
+- Validates signing prereqs (`validate-certs`, fatal): an error, such as an expired or unreadable certificate, stops the deploy. A warning does not.
+- Creates the public releases repo, or brings its visibility and description up to date, in one `provision-repos:` line: `created <slug>`, `<slug> already exists`, `<slug> updated: <changes>`, or `DRY RUN, planned: <changes>` on a dry run that would write.
 - Pushes the composed `.env` → GitHub Actions secrets over the `gh` CLI (`gh auth login`; a CI run, an empty cascade, or no GitHub remote skips loudly, and a checkout whose `origin` is not the derived source repo refuses on the one drift line, `origin is <slug> but config derives <derived>: fix repo.owner in config/omega.json5 or move the repo`, [#934](https://github.com/omegajs-dev/omega/issues/934)).
 
 Now drop your cert files:
@@ -137,6 +148,8 @@ npm run release:local                        # inside targets/<name>/
    - Stapling + final `.dmg` / `.zip` packaging
    - Uploads to GitHub Releases (using `GH_TOKEN`)
 
+- With [releases off](#with-releases-off) the gulp task is `packageBuild`: the same build, signing and notarizing, with no upload and no release hook.
+
 The pipeline performs **one** sign+notarize cycle per architecture. (`npm run build` separately runs build + electron-builder package only — no publish, no GH upload — for local smoke-test artifacts.)
 
 A successful release on macOS prints something like:
@@ -173,18 +186,20 @@ build             needs setup; matrix over the resolved OSes: npm ci, then
                   electron-builder publishes the DRAFT release in the brand's releases
                   repo), and `npm run package` on windows, whose unsigned output uploads
                   as the `windows-unsigned` artifact, a one-day intermediate that
-                  windows-sign consumes in the same run (the releases repo is the
-                  durable home)
-windows-strategy  needs [setup, build]; reads platforms.windows.signing.strategy from config
-                  (only when windows is in the matrix)
+                  windows-sign consumes in the same run. With releases off, mac and
+                  linux keep their installers on the run for 7 days
+windows-strategy  needs [setup, build]; reads platforms.windows.signing.strategy and the
+                  releases switch from config (only when windows is in the matrix)
 windows-sign      the self-hosted EV-token box, hosted windows-latest for the cloud
                   strategy, skipped for local: `omega sign-windows`, then
                   `omega finalize-release --signed-dir` attaches the signed installers
-                  to that same draft
+                  to that same draft. With releases off that step ends at once and the
+                  signed installers stay on the run for 7 days
 finalize          needs [setup, build, windows-sign] under always(), gated on the build
                   having succeeded: `omega finalize-release --publish` flips the draft to
-                  published, and only on an all-platforms run (a partial run leaves the
-                  draft standing for the next one to fill in)
+                  published, and only on an all-platforms run (a partial run says that
+                  nothing is published, and leaves the draft standing for the next one
+                  to fill in). With releases off it ends at once
 ```
 
 The macOS step decodes `secrets.CSC_LINK` and `secrets.APPLE_API_KEY` (uploaded by `omega deploy`'s precheck as base64-encoded file contents) back to disk before running `npm run release:local`.
@@ -228,7 +243,7 @@ For details see [`docs/desktop/signing.md`](signing.md#windows-setup).
 
 ### CI: GitHub Releases upload fails
 - Verify `GH_TOKEN` secret is set. The auto-injected `GITHUB_TOKEN` won't work for cross-repo writes.
-- Confirm the config addresses the right repo: `repo.owner` + `brand.id` derive both the source repo (`<brand.id>-omega`) and the artifacts' repo (`<brand.id>-releases`), and `targets.desktop.releases` is the presence switch alone.
+- Confirm the config addresses the right repo: `repo.owner` + `brand.id` derive both the source repo (`<brand.id>-omega`) and the artifacts' repo (`<brand.id>-releases`), and `targets.desktop.releases` is the on/off switch alone.
 
 ## Related docs
 

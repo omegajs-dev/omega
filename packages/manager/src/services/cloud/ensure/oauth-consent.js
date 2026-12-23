@@ -14,6 +14,7 @@ const chalk = require('chalk').default;
 const { openBrowserAndPoll } = require('@omega.js/devkit/flows');
 const { canPrompt, dryRunPlan } = require('../../../lib/run-gates.js');
 const { confirmSetup, readTriState } = require('../../../lib/config-flow.js');
+const { googleTokenStorePath } = require('../../../lib/google-auth.js');
 
 // Where the gate's disable outcome lands the tri-state `false`.
 // The AUDIENCE opts out on its own — a brand that accepts an org-only sign-in
@@ -170,7 +171,7 @@ module.exports = async function ensureOAuthConsent(context) {
 
   if (!supportEmail) {
     console.log(`      ${chalk.yellow('⚠')} No usable support email: Google only accepts one the authorizing user OWNS`);
-    console.log(`      ${chalk.dim('→')} Re-auth to grant the email scope (delete .omega/auth/google-tokens.json and rerun), or set cloud.supportEmail to a Google Group you own`);
+    console.log(`      ${chalk.dim('→')} Re-auth to grant the email scope (delete ${googleTokenStorePath(context)} and rerun), or set cloud.supportEmail to a Google Group you own`);
     return { status: 'warned', reason: 'no ownable support email: re-auth for the email scope or set cloud.supportEmail', output: { oauthConsent: { note: 'no ownable supportEmail available' } } };
   }
 

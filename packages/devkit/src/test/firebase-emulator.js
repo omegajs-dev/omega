@@ -361,9 +361,38 @@ async function stopProcessGroup(child, { hardKillAfterMs = HARD_KILL_AFTER_MS, c
   return collectStrayEmulators(collect);
 }
 
-// How the CLI words a port that was free when `freePort` looked and taken by its own bind. A java
-// emulator's failed bind names no port in this output, so that boot is not tried again.
-const LOST_PORT = /EADDRINUSE|Port \d+ is not open/;
+// How a port that was free when `freePort` looked and taken by the boot's own bind is worded: by the
+// CLI's look at it before the boot, and by a bind that failed.
+const LOST_PORT = /Port \d+ is not open|address already in use/i;
+
+// All the CLI prints for a bind of its own that failed. Only the logs in the boot's dir name the bind:
+// the CLI's debug log one of its own, the java emulator's log Firestore's.
+const CLI_ERROR = 'An unexpected error has occurred';
+const BIND_LOGS = ['firebase-debug.log', 'firestore-debug.log'];
+
+/** The lines of a dead boot's logs that name a bind that failed. */
+function failedBinds(dir) {
+  return BIND_LOGS.flatMap((name) => (jetpack.read(join(dir, name)) || '').split('\n')).filter((line) => LOST_PORT.test(line));
+}
+
+/**
+ * Whether another program holds a port of a boot the CLI calls ready. The CLI takes whatever answers on
+ * a port for its own emulator, and exits a moment later. It prints a failed bind of its own ahead of its
+ * ready line; the java emulator's fails after it, so Firestore is asked for the answer only it gives.
+ * @param {string} printed - What the CLI printed, its ready line included.
+ * @param {number} firestorePort
+ * @returns {Promise<boolean>}
+ */
+async function lostPort(printed, firestorePort) {
+  if (printed.includes(CLI_ERROR)) return true;
+  try {
+    const { text } = await send(`http://127.0.0.1:${firestorePort}/`, { method: 'GET', headers: {} });
+    return text.trim() !== 'Ok';
+  } catch (error) {
+    // A refused connection is a port nobody holds; any other fault is some program's
+    return error.code !== 'ECONNREFUSED';
+  }
+}
 
 /**
  * Boot Firestore and Auth emulators in a throwaway project dir of their own. A boot that
@@ -417,36 +446,36 @@ async function boot({ projectId, prefix }) {
     { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'], detached: true },
   );
 
-  const output = [];
-  const ready = new Promise((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error(`The emulators never reported ready in ${READY_TIMEOUT_MS}ms:\n${output.join('')}`)),
-      READY_TIMEOUT_MS,
-    );
-
+  let printed = '';
+  const ready = new Promise((resolve) => {
     const watch = (chunk) => {
-      output.push(String(chunk));
-      if (output.join('').includes('All emulators ready')) {
-        clearTimeout(timer);
-        resolve();
-      }
+      printed += chunk;
+      if (printed.includes('All emulators ready')) resolve();
     };
-
     child.stdout.on('data', watch);
     child.stderr.on('data', watch);
-    child.on('exit', (code) => {
-      clearTimeout(timer);
-      reject(new Error(`The emulators exited with code ${code}:\n${output.join('')}`));
-    });
+  });
+
+  let timer;
+  const failed = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`The emulators never reported ready in ${READY_TIMEOUT_MS}ms:\n${printed}`)),
+      READY_TIMEOUT_MS,
+    );
+    child.on('exit', (code) => reject(new Error(`The emulators exited with code ${code}:\n${[printed, ...failedBinds(dir)].join('\n')}`)));
   });
 
   const stop = () => stopProcessGroup(child, { collect: { projectId, dir } });
   try {
-    await ready;
+    const lost = await Promise.race([failed, ready.then(() => lostPort(printed, firestorePort))]);
+    // The CLI's exit rejects, with the port it lost
+    if (lost) await failed;
   } catch (error) {
     // The caller gets no `stop` from a boot that failed
     await stop();
     throw error;
+  } finally {
+    clearTimeout(timer);
   }
 
   const documentsUrl = (id) => `http://${host}:${firestorePort}/v1/projects/${id}/databases/(default)/documents`;

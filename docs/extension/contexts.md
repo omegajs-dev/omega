@@ -28,7 +28,7 @@ await omega.initialize();
 // omega now carries:
 //   omega.context     'popup'
 //   omega.extension   cross-browser chrome.*/browser.* API wrapper (see docs/extension/extension.md)
-//   omega.logger      LoggerLite('popup'); prints [@omega.js/extension:popup] (no timestamp: devtools stamps runtime lines)
+//   omega.logger      createLogger('popup'); prints [@omega.js/extension:popup] (no timestamp: devtools stamps runtime lines)
 //   omega.messenger   the one lane between contexts: send({ destination, command, payload }), onMessage(handler), holdUntil(promise)
 //   omega.config      the OMEGA_BUILD_JSON.config snapshot
 //   omega.version     the manifest version

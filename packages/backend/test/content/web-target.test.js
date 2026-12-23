@@ -1,21 +1,32 @@
 /**
- * Test: `resolveWebTarget()`, the one-or-many rule the CMS routes address a
- * website by.
+ * Test: how a CMS request reaches the brand's repo (helpers/web-target.js).
  *
- * ONE backend serves every website the brand runs. The name is optional when the
- * brand has exactly one web target, REQUIRED when it has several, and a missing or
- * unknown name fails with the declared list rather than guessing.
+ * `resolveWebTarget()` is the one-or-many rule: the website's name is optional when
+ * the brand has one, REQUIRED when it has several, and never guessed. `cmsContext()`
+ * and `cmsWriteContext()` are the two doors every CMS route opens the repo through.
  *
  * The configs are written to disk and read back through the backend loader, so the
  * target map is the one a deployed backend reads.
  */
-const { resolveWebTarget, cmsContext } = require('../../dist/omega/helpers/web-target.js');
-const { brandConfig } = require('../lib/_cms-target-harness.js');
+const { resolveWebTarget, cmsContext, cmsWriteContext } = require('../../dist/omega/helpers/web-target.js');
+const { ADMIN_USER, BLOGGER_USER, ONE_WEBSITE, TWO_WEBSITES, brandConfig } = require('../lib/_cms-target-harness.js');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/backend/test');
+const { describe, test, withEnv } = require('@omega.js/backend/test');
 
-const ONE_WEBSITE = { web: { type: 'web' }, backend: { type: 'backend' } };
-const TWO_WEBSITES = { web: { type: 'web' }, community: { type: 'web' }, backend: { type: 'backend' } };
+// The brand's own repo and its one website, as both doors answer them
+const SOURCE = { owner: 'Acme-Org', name: 'acme-omega', slug: 'Acme-Org/acme-omega' };
+const TARGET = { name: 'web', path: 'targets/web' };
+
+/** Request data that names another repo, as if a schema had let it through. */
+const otherRepo = () => ({ githubUser: 'attacker-org', githubRepo: 'attacker-repo' });
+
+/** The config of a brand that declares no `repo` block. */
+function configWithNoRepo() {
+  const config = { ...brandConfig(ONE_WEBSITE) };
+  delete config.repo;
+
+  return config;
+}
 
 // What a route does with the throw: the message is the response body.
 function refusal(config, requested) {
@@ -70,50 +81,6 @@ describe('resolveWebTarget: which website a CMS request writes into', () => {
     assert.match(error.message, /Unknown target "backend"/);
   });
 
-  // The other half of what a CMS route needs before it touches content: the
-  // SOURCE repo it commits to. One call answers both, and both failures
-  // arrive response-shaped, so a route is one respond either way.
-  test('cms-context-answers-the-source-repo-and-the-target', async () => {
-    const { source, target } = cmsContext(brandConfig(ONE_WEBSITE), undefined);
-
-    assert.deepStrictEqual(source, { owner: 'Acme-Org', name: 'acme-omega', slug: 'Acme-Org/acme-omega' }, 'the content repo is <brand.id>-omega under repo.owner');
-    assert.deepStrictEqual(target, { name: 'web', path: 'targets/web' });
-  });
-
-  test('cms-context-with-no-repo-block-is-a-500-naming-the-key', async () => {
-    // A brand that declares no `repo` block: the BACKEND is misconfigured,
-    // not the caller, so this is a 500 and not one of the 400s a bad
-    // `target` earns.
-    const config = { ...brandConfig(ONE_WEBSITE) };
-    delete config.repo;
-
-    let error = null;
-    try {
-      cmsContext(config, undefined);
-    } catch (e) {
-      error = e;
-    }
-
-    assert.ok(error, 'half an address commits nowhere');
-    assert.strictEqual(error.code, 500, 'the route answers with e.code, with no `|| 400` to fall back on');
-    assert.match(error.message, /GitHub repo not configured/);
-    assert.match(error.message, /repo\.owner/, 'and it names the key to set');
-    assert.ok(error.message.includes('Set repo.owner and brand.id in config/omega.json5: the source repo is <brand.id>-omega under that owner.'), 'the content repo IS the source repo, so the shared line names the source role');
-  });
-
-  test('cms-context-passes-the-target-400-through', async () => {
-    let error = null;
-    try {
-      cmsContext(brandConfig(TWO_WEBSITES), undefined);
-    } catch (e) {
-      error = e;
-    }
-
-    assert.ok(error, 'several websites, no name: nothing is guessed');
-    assert.strictEqual(error.code, 400, 'a request problem stays a request problem');
-    assert.match(error.message, /Missing required parameter: target/);
-  });
-
   test('no-web-target-at-all-fails-loudly', async () => {
     const error = refusal(brandConfig({ backend: { type: 'backend' } }), undefined);
 
@@ -121,4 +88,61 @@ describe('resolveWebTarget: which website a CMS request writes into', () => {
     assert.strictEqual(error.code, 400);
     assert.match(error.message, /declares no web target/);
   });
+});
+
+describe('cmsContext: the brand\'s repo, whatever repo the request names', () => {
+  test('answers-the-source-repo-and-the-target-and-pins-both-onto-the-data', async () => {
+    const data = otherRepo();
+    const { source, target } = cmsContext(brandConfig(ONE_WEBSITE), data);
+
+    assert.deepStrictEqual(source, SOURCE, 'the content repo is <brand.id>-omega under repo.owner');
+    assert.deepStrictEqual(target, TARGET);
+    assert.deepStrictEqual(data, { githubUser: 'Acme-Org', githubRepo: 'acme-omega', target: 'web' }, 'the writers read the repo from here');
+  });
+
+  test('no-github-token-is-a-500-naming-the-missing-key', async () => {
+    // The helper takes no env, so the case clears the token in the process and puts it back
+    withEnv({ GH_TOKEN: undefined }, () => {
+      assert.throws(() => cmsContext(brandConfig(ONE_WEBSITE), {}), { code: 500, message: 'GitHub API key not configured.' });
+    });
+  });
+
+  test('no-repo-block-is-a-500-naming-the-key-to-set', async () => {
+    // The BACKEND is misconfigured, not the caller, so it is none of the 400s a bad `target` earns
+    assert.throws(() => cmsContext(configWithNoRepo(), {}), {
+      code: 500,
+      message: /GitHub repo not configured.*Set repo\.owner and brand\.id in config\/omega\.json5: the source repo is <brand\.id>-omega under that owner\./s,
+    });
+  });
+
+  test('several-websites-and-no-target-is-a-400', async () => {
+    assert.throws(() => cmsContext(brandConfig(TWO_WEBSITES), {}), { code: 400, message: /Missing required parameter: target/ });
+  });
+});
+
+describe('cmsWriteContext: the caller is checked first', () => {
+  test('a-signed-out-caller-is-a-401-before-anything-else-is-read', async () => {
+    const user = { authenticated: false, roles: { admin: false, blogger: false } };
+
+    assert.throws(() => cmsWriteContext(configWithNoRepo(), { user, data: {} }), { code: 401, message: 'Authentication required' });
+  });
+
+  test('a-caller-with-neither-role-is-a-403-and-the-data-stays-as-it-was', async () => {
+    const user = { authenticated: true, roles: { admin: false, blogger: false } };
+    const data = otherRepo();
+
+    assert.throws(() => cmsWriteContext(brandConfig(ONE_WEBSITE), { user, data }), { code: 403, message: 'Admin required.' });
+    assert.deepStrictEqual(data, otherRepo());
+  });
+
+  for (const [role, user] of [['an-admin', ADMIN_USER], ['a-blogger', BLOGGER_USER]]) {
+    test(`${role}-gets-the-brand-repo-and-the-target`, async () => {
+      const data = otherRepo();
+      const { source, target } = cmsWriteContext(brandConfig(ONE_WEBSITE), { user, data });
+
+      assert.deepStrictEqual(source, SOURCE);
+      assert.deepStrictEqual(target, TARGET);
+      assert.deepStrictEqual(data, { githubUser: 'Acme-Org', githubRepo: 'acme-omega', target: 'web' });
+    });
+  }
 });

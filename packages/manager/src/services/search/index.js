@@ -7,13 +7,13 @@
  * after analytics (the GA property is what ga-link associates with).
  */
 const { defaultAddressReason } = require('@omega.js/config');
+const { getApexDomain } = require('@omega.js/config/apex-domain');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 const { serviceInputSpec } = require('../../config.js');
 const { googleTokenStorePath } = require('../../lib/google-auth.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
 const { requestServiceInput } = require('../../lib/service-input.js');
 const { CloudflareAPI } = require('../edge/lib/cloudflare-api.js');
-const { getApexDomain } = require('../../lib/domain-utils.js');
 const { GoogleSearchConsoleAPI } = require('./lib/search-console-api.js');
 
 module.exports.run = createServiceRunner({
@@ -43,7 +43,8 @@ module.exports.run = createServiceRunner({
     // without a token the property operation prints the record to add manually.
     return {
       searchConsoleApi: context.searchConsoleApi || new GoogleSearchConsoleAPI({
-        tokenStorePath: googleTokenStorePath(context.brandRoot),
+        tokenStorePath: googleTokenStorePath(context),
+        companyRoot: context.companyRoot,
         env,
       }),
       cloudflareApi: context.cloudflareApi

@@ -17,7 +17,8 @@ const build   = require(path.join(commandsDir, 'build.js'));
 const pkg     = require(path.join(commandsDir, 'package.js'));
 const publish = require(path.join(commandsDir, 'publish.js'));
 const assert = require('node:assert/strict');
-const { describe, test, steps, ownEnv } = require('@omega.js/desktop/test');
+const { describe, test, steps, ownEnv, captureConsole, writeTree } = require('@omega.js/desktop/test');
+const { SRC, inProject } = require('../../lib/_in-project.js');
 
 // Record the steps a plan runs, in order, without executing anything real. The step
 // implementations are the seam the pipeline takes as an argument: nothing is faked,
@@ -30,6 +31,33 @@ function recorder(log) {
     'validate-certs': record('validate-certs'),
     gulp: record('gulp'),
   };
+}
+
+/**
+ * Run `omega publish --local` in a project with this releases switch, each pipeline step
+ * recorded in place of run: the real ones build, sign and upload for minutes.
+ * @param {object} t - The case's context.
+ * @param {object|boolean} [releases] - The desktop target's `releases`; none leaves the key out.
+ * @returns {Promise<{ ran: string[], said: string }>} Each step in order, and every line printed.
+ */
+async function publishLocal(t, releases) {
+  const dir = writeTree({
+    'package.json': JSON.stringify({ name: 'acme-desktop', version: '1.0.0' }),
+    'config/omega.json5': JSON.stringify({
+      brand: { id: 'acme', name: 'Acme' },
+      repo: { provider: 'github', owner: 'Acme-Org' },
+      targets: { desktop: { type: 'desktop', releases } },
+    }),
+  }, 'desktop-publish-');
+  const ran = [];
+  const lines = captureConsole(t, ['log', 'info', 'warn']);
+
+  await inProject(dir, async (publishVerb) => {
+    Object.assign(require(path.join(SRC, 'utils', 'build-pipeline.js')).RUNNERS, recorder(ran));
+    await publishVerb({ local: true });
+  }, 'commands/publish.js', { env: ownEnv(['OMEGA_BUILD_MODE', 'OMEGA_IS_PUBLISH']) });
+
+  return { ran, said: lines.join('\n') };
 }
 
 describe('build verbs: the CLI owns the pipeline and its env flags', () => {
@@ -155,4 +183,24 @@ describe('build verbs: the CLI owns the pipeline and its env flags', () => {
       }
     }
   }));
+});
+
+describe('omega publish --local follows the releases switch', () => {
+  for (const releases of [false, { enabled: false }]) {
+    test(`releases: ${JSON.stringify(releases)} packages under the same credential checks, and says releases are off`, async (t) => {
+      const { ran, said } = await publishLocal(t, releases);
+
+      assert.deepStrictEqual(ran, ['clean', 'ship-keys', 'validate-certs', 'gulp:packageBuild']);
+      assert.match(said, /Releases are off/);
+    });
+  }
+
+  for (const [world, releases] of [['no releases block', undefined], ['releases: {}', {}]]) {
+    test(`${world} publishes, and never says releases are off`, async (t) => {
+      const { ran, said } = await publishLocal(t, releases);
+
+      assert.strictEqual(ran.at(-1), 'gulp:publish');
+      assert.doesNotMatch(said, /Releases are off/);
+    });
+  }
 });

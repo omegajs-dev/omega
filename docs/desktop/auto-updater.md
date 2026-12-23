@@ -39,6 +39,9 @@ autoUpdate: {
 }
 ```
 
+- `autoUpdate: false`, or `enabled: false` in it, turns the updater off: no timer runs, and nothing is checked, downloaded or installed.
+- The calls still answer, in main and in a page: `getStatus()` is `idle`, `checkNow()` checks nothing, not even a simulated update, and `installNow()` installs nothing.
+
 ## 30-day max-age gate
 
 The problem: if a user keeps their app open for weeks, an update may download but never apply. Eventually their version is dangerously stale (e.g. an unpatched security issue).
@@ -232,9 +235,10 @@ So your private app repo and your public release repo are completely decoupled �
 
 ## Failure modes
 
+- **Built with [releases off](releasing.md#with-releases-off)** → the app holds no `app-update.yml`, so the updater has no feed and its check ends in `error`. A brand with releases off sets `autoUpdate: false` too.
 - **Update repo isn't public** → `electron-updater` gets 404 or 401 against a private repo. Fix: ensure the releases repo (`<repo.owner>/<brand.id>-releases`) is public; `omega deploy`'s precheck creates it that way.
 - **Token rotates / expires for `releases` repo** — `electron-updater` doesn't authenticate downloads (anonymous public reads). So tokens don't apply on the consumer side.
-- **`app-update.yml` missing in the packaged app** → look at the build log for `electron-builder`'s "creating updates yml" line. If it's skipped, your `publish` block didn't materialize correctly into `dist/electron-builder.yml`.
+- **`app-update.yml` missing in the packaged app** → look at the build log for `electron-builder`'s "creating updates yml" line. If it's skipped, `dist/electron-builder.yml` holds `publish: null`: releases are off, or the releases repo has no address.
 - **`error` status with code `ERR_UPDATER_CHANNEL_FILE_NOT_FOUND`** → there's no `latest-mac.yml` (or `latest.yml` / `latest-linux.yml`) on the release feed. Run a release first.
 
 ## Tests

@@ -14,9 +14,9 @@ For each dependency of the target's `package.json` (prod + dev, grouped):
 | Installed | the physical `node_modules` copy (nearest, climbing — npm hoists in brand monorepos) |
 | Wanted | highest published version satisfying the range (npm-outdated semantics) |
 | Latest | the registry `dist-tags.latest` |
-| Bump | `patch` / `minor` / `major` — Current → Latest classification |
+| Bump | `patch` / `minor` / `major`, from Current to Latest. `major` is any [breaking release](#installing-a-bare-run), so a 0.x minor counts |
 | Released | Latest's publish date + age in days |
-| Status | `QUARANTINED` when Latest is younger than `--min-age` days (default **7**), not already installed, and not on the allowlist |
+| Status | `QUARANTINED` when the newest release this run may take, or Latest, is younger than `--min-age` days (default **7**), is not already installed and is not on the allowlist. `QUARANTINED, takes <version>` names the release the run installs all the same |
 
 Only rows needing attention print; a fully-current tree reports one line. Rows sort prod-first.
 
@@ -24,15 +24,30 @@ Only rows needing attention print; a fully-current tree reports one line. Rows s
 
 **Quarantine (supply-chain caution, npu's `--min-age` semantics):** a release published < 7 days ago may be a compromised publish, so it is flagged and **excluded from the install**. `--min-age N` changes the window; `--min-age 0` or `--force-fresh` disables it for every package in the run.
 
-**The allowlist:** one list names the packages the quarantine never holds, `QUARANTINE_EXEMPT` in `packages/devkit/src/update.js`, and it is the only place a package is named as exempt. An entry is an exact package name or a `<scope>/*` pattern; today it holds `@omega.js/*`. An exempt package is never `QUARANTINED` in the report and never held at install, whatever its age, while every other package keeps the hold in the same run. One helper, `isHeld`, is the age rule: the report row and the install selection both call it. The report's legend names the exempt set. Unpublished packages (the pre-publish `@omega.js/*` set) report `not on the registry (unpublished?)` instead of a version row.
+- When the newest release the run may take is too young, the run takes the highest older one that is newer than the installed copy. With none, the package is held.
+- One function, `pickTarget`, makes that pick, so the report, a dry run and an install give the same answer.
 
-**`file:`/`link:`/git specs are SKIPPED** with a dim note — they have no registry story. In the local era every brand's `@omega.js/*` dep is a `file:` spec, so the verb never touches the linked frameworks.
+**The allowlist:** one list names the packages the quarantine never holds, `QUARANTINE_EXEMPT` in `packages/devkit/src/update.js`, and it is the only place a package is named as exempt. An entry is an exact package name or a `<scope>/*` pattern; today it holds `@omega.js/*` and `workkit-core`, the test runner the framework packages depend on. An exempt package is never `QUARANTINED` in the report and never held at install, whatever its age, while every other package keeps the hold in the same run. One helper, `isHeld`, is the age rule: the report row and the install selection both call it. The report's legend names the exempt set. Unpublished packages (the pre-publish `@omega.js/*` set) report `not on the registry (unpublished?)` instead of a version row.
+
+**`file:`/`link:`/git specs are SKIPPED** with a dim note: they have no registry story. In the local era every brand's `@omega.js/*` dep is a `file:` spec, so the verb never touches the linked frameworks.
 
 ## Installing (a bare run)
 
-- Default tier is **non-breaking**: each dep rides to its highest same-major version (npu's minor tier) — quarantined targets are held and listed.
-- **Majors are never auto-applied**: breaking jumps are listed as held; `--major` opts in explicitly.
-- Installs run through **`npu install`** when npu is on the machine (Socket supply-chain firewall); otherwise plain `npm install` with a loud warning. Dev deps install with `--save-dev` in their own pass.
+- Default tier is **non-breaking**: each dep rides to its highest non-breaking version, and what is held is listed.
+- **What breaks** has one rule, `isBreaking`: the first number that is not 0 moved. So 1.4 to 2.0, 0.16 to 0.18 and 0.0.1 to 0.0.2 all break. In the `@omega.js/*` family only a new first number does, since `omega update` is that family's one mover (below).
+- **Breaking releases are never auto-applied**: they are listed as held; `--major` opts in explicitly, up to the registry's `latest` tag.
+- **A dependency is written back in the shape its manifest held**: an exact pin stays exact, `~` stays `~`, `^` stays `^`. Any other shape (`1.x`, `>=1.2.0`, `*`) takes npm's own prefix.
+- Installs run through **`npu install`** when npu is on the machine (Socket supply-chain firewall); otherwise plain `npm install` with a loud warning. npm applies a save flag to a whole command, so each group (dev deps take `--save-dev`) and each shape installs in its own pass.
+
+## The lock refresh waits too
+
+- A lock that omega writes takes no release younger than the 7 days either, except one on the allowlist, so a dependency of a dependency cannot land minutes after its publish.
+- `releaseAgeFlags()` in `packages/devkit/src/update.js` turns the window and the allowlist into npm's flags: `--before=<7 days ago>`, then one `--min-release-age-exclude=` per entry.
+- `omega i local` and `omega i live` pass them to their install and to the lock refresh ([local-dev.md](local-dev.md)), and a deploy's pack step to its lock refresh ([deploys.md](deploys.md#the-pack-step)).
+- A version the lock already names stays, whatever its age.
+- npm before 11.17 ignores the exclude list, so its install fails in the week after a release of an exempt package, naming the package and the date.
+- A brand that took a young release with `--force-fresh` and is linked cannot deploy until that release has aged: the pack step starts with no lock, and npm names the package. The way out is `omega i live`, since an unlinked brand ships its own lock.
+- A first install, `omega update`'s own installs and the manager's brand-root `npm install` pass no such flag.
 
 ## The @omega.js family is pinned, and `omega update` is its ONE mover ([#794](https://github.com/omegajs-dev/omega/issues/794))
 
@@ -46,10 +61,9 @@ copies of `@omega.js/client` and validating one omega.json5 with two validators.
 Pinned, the only thing that moves a brand is `omega update` at the brand
 ROOT (`--dry-run` reports and installs nothing), and it moves every target — and
 the root's own manager pin — together. The install writes an `@omega.js/*` dep with
-`--save-exact`, in its own command per dep group, so the mover never un-pins
-what it just moved (npm's default save-prefix would write `^<version>` back);
-every other dependency keeps npm's default prefix, because the pin is the
-FAMILY's rule and not a rule for the whole tree.
+`--save-exact` by name, so the mover never un-pins what it just moved, and a
+family range somebody typed by hand heals to the exact pin. Every other
+dependency keeps the shape it had ([above](#installing-a-bare-run)).
 
 The family is on the quarantine allowlist (`QUARANTINE_EXEMPT`, above), so a
 brand moves to a family release the day it ships, without `--force-fresh`, and
@@ -77,9 +91,17 @@ Each entry's step is in: <brandRoot>/node_modules/@omega.js/manager/docs/shared/
 
 Entries print newest first, each title without its issue link. When the old version's publish day is unknown, the block is one line, `By-hand steps for every shape OMEGA changed since <from>: <file>`. A dry run, a run that did not move the manager pin, or a move with no due entry prints no block. The parse, the block and the register path `omega migrate` also ends on live in the manager's `src/lib/breaking-changes.js`.
 
+## Monorepo root
+
+- `npx omega update` at the omega monorepo root updates omega's own packages: every workspace package under `packages/`, then the root's own `package.json`. No package has an `update` script; each one runs `runUpdate` in process on its folder, with the same flags.
+- `--target=<name>[,<name>]` picks packages, by folder or by full name, and skips the root. A name that is no package is refused before anything runs.
+- A dependency that is itself a package of the monorepo gets no lookup and no row.
+- One failing package never stops the rest, and any failure exits 1. A stop ends the run.
+- Inside a package the verb refuses, naming `npx omega update --target=<package>` at the root.
+
 ## Testing
 
 - The devkit suite (`packages/devkit/test/commands/update.test.js`) reads a real registry on a loopback port, `startRegistry` from `@omega.js/devkit/test/loopback-registry`, set through `env` as npm's own is. `install/npm-registry.test.js` beside it proves an `.npmrc` through a real `npm run`.
 - Its publish dates are set relative to now, so the age rule runs on the real clock.
-- Only the install is recorded (`execFn`, `hasNpu`): a real one takes minutes and the network.
+- The install is recorded (`execFn`, `hasNpu`), since a real one takes minutes and the network. One case runs real npm, against tarballs the loopback registry serves, and holds the pin to its shape.
 - The manager's fan-out test spawns fixture framework bins, and each framework's own test pins its wiring.

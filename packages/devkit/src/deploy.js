@@ -23,15 +23,14 @@ const {
   healDefaultBranch,
   waitForWorkflow,
   waitForRef,
-  ghHeaders,
-  shortSha,
 } = require('./deploy-snapshot.js');
+// NO_TOKEN lives in that leaf, where the push helper reads it too, and is
+// re-exported here beside `resolveToken`.
+const { API_BASE, NO_TOKEN, ghHeaders, shortSha } = require('./github-api.js');
 // The remote-url parse lives in the remote boundary, which the boot prelude
 // reads too, and is re-exported here unchanged. The origin gate lives there
 // too, beside the one origin read.
 const { parseRemoteUrl, assertOriginMatches } = require('./git-remote.js');
-
-const API_BASE = 'https://api.github.com';
 
 // The ONE branch a deploy ever builds from: every brand's snapshot lands here, so
 // a brand's real history never carries packed tarballs. Exported, so the backend's
@@ -168,7 +167,7 @@ function buildDispatch(options) {
  */
 async function dispatchWorkflow(plan, options = {}) {
   if (!options.token) {
-    throw new Error('No GitHub token — set GH_TOKEN in .env or sign in with `gh auth login`');
+    throw new Error(NO_TOKEN);
   }
   const fetchFn = options.fetchFn || fetch;
   const response = await fetchFn(plan.url, {
@@ -283,9 +282,9 @@ async function deliverLane(options) {
   });
 
   // The gh-pages HEAL, on the name just read and before anything is written to
-  // it: published output is where the next web deploy's force-push wipes
-  // whatever the compose step put there, so the default branch moves back to
-  // main first and the rest of the lane uses the healed name.
+  // it: published output is where the next web deploy's push wipes whatever
+  // the compose step put there, so the default branch moves back to main
+  // first and the rest of the lane uses the healed name.
   const branch = await steps.heal({
     owner: options.owner,
     repo: options.repo,
@@ -596,6 +595,7 @@ module.exports = {
   dispatchTarget,
   resolveRepo,
   resolveToken,
+  NO_TOKEN,
   buildDispatch,
   dispatchWorkflow,
   deployViaDispatch,

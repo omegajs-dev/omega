@@ -57,8 +57,14 @@ everything that depends on a backend.
   lands the answer there either way; a headless or dry run prints the one line naming
   `cloud.shared` instead.
 
-**Credentials**: `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` in the brand `.env` (OAuth2;
-tokens cache to `.omega/auth/google-tokens.json`, and the first run prints an auth URL).
+**Credentials**: `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` in the brand's or its company's `.env`. The first run prints an auth URL.
+
+- **One Google sign-in serves every brand of a company.** It is `.omega/auth/google-tokens.json`: the brand's own file when it has one, else its company's ([company.md](company.md)).
+  - A new sign-in is saved in the company's folder, or in the brand's when it has no company on this machine. A refreshed one goes back to the file it was read from.
+  - The file is written whole or not at all, `0600` in a `0700` folder. A folder of that name counts as no sign-in.
+  - A brand's own copy wins even when it lacks an access omega needs, so that brand is asked again. Delete the copy to use the company's.
+  - When Google refuses to refresh a sign-in, the run names its file, and says that deleting the brand's own copy uses the company's when the company holds one.
+- **A sign-in works only with the Google app that made it.** A brand with a `GOOGLE_CLIENT_ID` of its own keeps a sign-in of its own: put an empty file at `.omega/auth/google-tokens.json` in that brand before its first one, or it is saved over the company's.
 
 ## The consent screen's audience — a manage-time STOPPER
 

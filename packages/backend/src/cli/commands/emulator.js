@@ -4,9 +4,9 @@ const fs = require('fs');
 const { spawnShell } = require('../utils/spawn-shell');
 const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
-const JSON5 = require('json5');
 const WatchCommand = require('./watch');
 const { loadEmulatorPorts } = require('./setup-tests/emulator-config');
+const { loadJSON } = require('./setup-tests/helpers');
 const { resolvePorts, writePortsFile, clearPortsFile, portsToEnv, isPortFree, CLASSIC_PORTS } = require('@omega.js/config');
 const { isPlainObject } = require('@omega.js/config/merge');
 const { EXTENDED_MODE_WARNING } = require('../../test/extended-mode-lines.js');
@@ -20,7 +20,7 @@ const { EMULATED_SERVICES } = require('../utils/emulator-hosts.js');
 const { stackEnv } = require('../utils/stack-env.js');
 const { endStack } = require('../utils/stack-processes.js');
 const emulatorOrphans = require('./emulator-orphans');
-const { addressInUsePort, crashReader, bootPastLostPort, tagLostPort } = require('./emulator-lost-port');
+const { addressInUsePort, hostingPortReader, unboundJarPort, crashReader, bootPastLostPort, tagLostPort } = require('./emulator-lost-port');
 const { writeJson } = require('@omega.js/devkit/write-json');
 const { readPortHolders } = require('@omega.js/devkit/port-holders');
 const { signalExitCode, hearStop } = require('@omega.js/devkit/stop-signals');
@@ -81,6 +81,9 @@ function commandProjectId(command) {
 // partial stack down. High enough for a slow port sweep: lsof stalling on a
 // network mount takes a real boot past 60 seconds.
 const DEFAULT_READY_TIMEOUT_MS = 180000;
+
+// How often a boot still waiting for ready reads the java emulators' logs for a port one of them lost.
+const JAR_LOG_POLL_MS = 500;
 
 /**
  * Resolve the emulator ready timeout from the environment.
@@ -606,20 +609,33 @@ class EmulatorCommand extends BaseCommand {
     // The allocator has relocated around every busy port it owns, so one still
     // held is a port this run cannot move off. Named now, instead of a stack that
     // never comes up and burns the whole ready timeout.
+    let httpsProxy = null;
     try {
       await this.preflightEmulatorPorts(projectDir, emulatorPorts);
+
+      // The TLS terminator, ahead of the ports file and firebase, so a port it lost is never published.
+      // Requests get a 502 until hosting is up, then https://localhost:<https> serves the whole surface.
+      if (httpsCerts) {
+        const { startLocalHttpsProxy } = require('@omega.js/devkit/local-https');
+        httpsProxy = await startLocalHttpsProxy({
+          port: emulatorPorts.https,
+          targetPort: emulatorPorts.hosting,
+          certs: httpsCerts,
+          log: (line) => this.log(chalk.green(`  ${line}`)),
+        });
+      }
     } catch (error) {
       // Nothing is spawned yet, but the stage watcher is: it is normally torn
       // down with the emulator child, and this boot will never have one.
       stageWatch.close();
-      throw error;
+      throw error.lostPort ? tagLostPort(error, emulatorPorts, error.lostPort) : error;
     }
 
     // A resolved port firebase.json does not carry (a bump or a config pin) needs a
     // patched copy NEXT TO it (same dir, so relative paths keep resolving), booted
     // with --config; so does the https flip (hosting moves to the internal port).
     let configFlag = '';
-    const firebaseConfig = JSON5.parse(jetpack.read(path.join(projectDir, 'firebase.json')));
+    const firebaseConfig = loadJSON(path.join(projectDir, 'firebase.json'));
     if (httpsCerts || Object.entries(emulatorPorts).some(([name, port]) => firebaseConfig.emulators?.[name] && firebaseConfig.emulators[name].port !== port)) {
       const resolvedName = 'firebase.resolved.json';
       for (const [name, port] of Object.entries(emulatorPorts)) {
@@ -644,20 +660,6 @@ class EmulatorCommand extends BaseCommand {
     Object.assign(this.env, portsToEnv(emulatorPorts));
     writePortsFile(projectDir, emulatorPorts);
 
-    // Start the TLS terminator now — requests 502 until hosting is up, then
-    // https://localhost:<https> serves the whole surface. Torn down with the
-    // emulator child (close handler below).
-    let httpsProxy = null;
-    if (httpsCerts) {
-      const { startLocalHttpsProxy } = require('@omega.js/devkit/local-https');
-      httpsProxy = startLocalHttpsProxy({
-        port: emulatorPorts.https,
-        targetPort: emulatorPorts.hosting,
-        certs: httpsCerts,
-        log: (line) => this.log(chalk.green(`  ${line}`)),
-      });
-    }
-
     // Wipe stale firebase-tools debug logs + any leftover @omega.js/backend logs from older versions.
     this.sweepStaleLogs();
 
@@ -680,6 +682,7 @@ class EmulatorCommand extends BaseCommand {
 
     const { env, removeTemp } = stackEnv(emulatorPorts, { https: Boolean(httpsCerts), warn: (line) => this.logWarning(`  ${line}`), env: this.env });
     const readCrash = crashReader(projectDir, emulatorPorts);
+    const readUnbound = unboundJarPort(projectDir, emulatorPorts);
 
     // Through the host's own shell, so its PATH resolves `firebase` the way the interactive shell does.
     // A group of its own is what shutdown() signals whole (sh, firebase and its direct children), and a
@@ -707,38 +710,28 @@ class EmulatorCommand extends BaseCommand {
     const READY_MARKER = /All emulators ready/i;
 
     // The other end of a boot: something took a port between the allocator's probe
-    // and the bind. Read here, so the retry need not wait out the ready timeout,
-    // and TAGGED, so the caller retries this failure and no other.
-    let inUsePort = null;
-    const noteAddressInUse = (text) => {
-      if (ready || inUsePort) return;
-
-      inUsePort = addressInUsePort(text, Object.values(emulatorPorts));
-      if (inUsePort) readyReject(tagLostPort(new Error(`Emulator could not bind port ${inUsePort}: something took it between the port probe and the bind`), emulatorPorts, inUsePort));
+    // and the bind. The first one lost ahead of ready ends the wait, so the retry need not
+    // wait out the ready timeout, and is TAGGED, so the caller retries this failure and no other.
+    const losePort = (port) => {
+      if (port && !ready) readyReject(tagLostPort(new Error(`Emulator could not bind port ${port}: something took it between the port probe and the bind`), emulatorPorts, port));
     };
 
-    child.stdout.on('data', (data) => {
-      const text = data.toString();
-      process.stdout.write(data);
+    // Both streams alike: firebase-tools prints the ready line to stderr sometimes. One chunk can hold a
+    // lost port and the ready line, so it is read for the port first.
+    const readOutput = (stream, out, readHostingPort) => stream.on('data', (data) => {
+      out.write(data);
       childLog.write(data);
-      if (!ready && READY_MARKER.test(text)) {
-        ready = true;
-        readyResolve();
-      }
-      noteAddressInUse(text);
-    });
+      if (ready) return;
 
-    child.stderr.on('data', (data) => {
       const text = data.toString();
-      process.stderr.write(data);
-      childLog.write(data);
-      // firebase-tools prints the ready line to stderr sometimes — watch both.
-      if (!ready && READY_MARKER.test(text)) {
-        ready = true;
-        readyResolve();
-      }
-      noteAddressInUse(text);
+      losePort(addressInUsePort(text, Object.values(emulatorPorts)) ?? readHostingPort(text));
+      if (!READY_MARKER.test(text)) return;
+      losePort(readUnbound());
+      ready = true;
+      readyResolve();
     });
+    readOutput(child.stdout, process.stdout, hostingPortReader(emulatorPorts.hosting));
+    readOutput(child.stderr, process.stderr, hostingPortReader(emulatorPorts.hosting));
 
     // Track exit state so shutdown() can resolve when the process is gone
     let exitPromiseResolve;
@@ -831,8 +824,9 @@ class EmulatorCommand extends BaseCommand {
     // a jar, and the caller has no handle on them yet. So a failed boot takes the
     // normal stop path before its error propagates.
     const readyTimeoutMs = resolveReadyTimeout(this.env.OMEGA_EMULATOR_READY_TIMEOUT);
+    const jarLogPoll = setInterval(() => losePort(readUnbound()), JAR_LOG_POLL_MS);
     try {
-      if (!await settlesWithin(readyPromise, readyTimeoutMs)) {
+      if (!await settlesWithin(readyPromise, readyTimeoutMs).finally(() => clearInterval(jarLogPoll))) {
         throw new Error(`Emulator did not print "All emulators ready" within ${readyTimeoutMs}ms`);
       }
     } catch (error) {
@@ -866,7 +860,7 @@ class EmulatorCommand extends BaseCommand {
     let declared = {};
 
     try {
-      declared = declaredEmulatorPorts(JSON5.parse(jetpack.read(path.join(projectDir, 'firebase.json'))));
+      declared = declaredEmulatorPorts(loadJSON(path.join(projectDir, 'firebase.json')));
     } catch (error) { /* no readable config, so the resolved map is the whole plan */ }
 
     const planned = plannedEmulatorPorts(declared, emulatorPorts);

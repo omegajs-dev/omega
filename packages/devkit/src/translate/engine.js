@@ -8,6 +8,7 @@
  */
 
 const { mapLimited } = require('../map-limited.js');
+const { parseJsonReply } = require('../parse-json-reply.js');
 
 // Alignment sentinel — appended to every batch, must return unchanged
 const CONTROL = 'OMEGA-TRANSLATION-CONTROL';
@@ -49,22 +50,6 @@ Output: ["Bienvenido a {brand}", "Comienza hoy", "${CONTROL}"]
 </example>`;
 
 /**
- * Parse the provider's response into a JSON array (strips accidental fences).
- * @param {string} text - raw provider response
- * @returns {Array} parsed array
- */
-function parseArrayResponse(text) {
-  const cleaned = (text || '').trim().replace(/^```json?\n?|\n?```$/g, '');
-  const parsed = JSON.parse(cleaned);
-
-  if (!Array.isArray(parsed)) {
-    throw new Error(`translation result is not an array (got ${typeof parsed})`);
-  }
-
-  return parsed;
-}
-
-/**
  * Re-apply the original string's leading/trailing whitespace to a translation
  * (models trim despite instructions; surrounding markup relies on it).
  * @param {string} original - source string
@@ -104,7 +89,11 @@ async function translateBatch(ctx, batch, attempt) {
   const { text, usage } = await ctx.send({ system: ctx.system, user });
 
   try {
-    const parsed = parseArrayResponse(text);
+    const parsed = parseJsonReply(text, 'the translation provider');
+
+    if (!Array.isArray(parsed)) {
+      throw new Error(`translation result is not an array (got ${typeof parsed})`);
+    }
 
     if (parsed.length !== payload.length) {
       throw alignmentError(`length mismatch: expected ${payload.length}, got ${parsed.length}`);

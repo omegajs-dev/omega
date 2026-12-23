@@ -19,9 +19,10 @@ const { describe, test, mkTmp, writeLinkedTree } = require('@omega.js/web/test')
 const { configureOmega } = require('../../../../dist/index.js');
 const { registerTemplateWatchTargets, watchRescanTargets } = require('../../../../dist/commands/dev.js');
 
-// The rebuild timeout scales with the lane's load knob and with this
-// machine's measured contention.
-const { POLL_MS, buildRecorder, caseTimeoutMs, rebuildTimeoutMs, waitForFileEvents, waitForQuiet, waitForRebuild, waitForWatched } = require('../../../lib/timeouts.js');
+const { caseTimeoutMs, rebuildTimeoutMs, saveUntilHeard, waitForFileEvents, watchEleventy } = require('../../../lib/timeouts.js');
+
+// Well past the rescan lane's own debounce: a re-run queued before a stretch this long has run.
+const SETTLE_MS = 500;
 
 const ACTIVE_THEME = 'toy-theme';
 
@@ -46,6 +47,7 @@ function target() {
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     fs.writeFileSync(abs, contents);
     files.add(abs);
+    return abs;
   };
   const write = writer(src);
   const writePackaged = writer(packaged);
@@ -91,19 +93,17 @@ function target() {
   };
 }
 
-async function startWatch(t, fixture) {
-  const Eleventy = require('@11ty/eleventy').default;
-  const configRuns = { count: 0 };
-  // What the watcher actually did, for a timeout's failure message.
-  const builds = buildRecorder();
+function startWatch(t, fixture) {
   const watchers = [];
-  const elev = new Eleventy(fixture.src, fixture.out, {
-    quietMode: true,
-    configPath: false,
+  return watchEleventy(t, {
+    src: fixture.src,
+    out: fixture.out,
+    files: [...fixture.files],
+    cleanup: () => {
+      watchers.forEach((watcher) => watcher.close());
+      fixture.cleanup();
+    },
     config: (eleventyConfig) => {
-      configRuns.count += 1;
-      eleventyConfig.on('eleventy.before', builds.onStart);
-      eleventyConfig.on('eleventy.after', builds.onFinish);
       registerTemplateWatchTargets(eleventyConfig, {
         onRescans: (targets) => watchers.push(...watchRescanTargets(targets)),
       });
@@ -120,28 +120,46 @@ async function startWatch(t, fixture) {
       });
     },
   });
-
-  await waitForFileEvents();
-  await elev.init();
-  await elev.watch();
-  t.after(async () => {
-    await waitForQuiet({ elev, builds });
-    await elev.stopWatch();
-    watchers.forEach((watcher) => watcher.close());
-    fixture.cleanup();
-  });
-  await waitForWatched({ watcher: elev.watcher, files: [...fixture.files] });
-
-  const page = (file = 'blog.html') => fs.readFileSync(path.join(fixture.out, file), 'utf8');
-
-  return {
-    page,
-    configRuns,
-    pageBecomes(pattern, message, file, nudge) {
-      return waitForRebuild({ read: () => page(file), pattern, message, builds, nudge });
-    },
-  };
 }
+
+/**
+ * What a bare recursive watch over a dir hears, file by file. Armed after the rescan
+ * watcher of the same dir, it hears each event right behind it: an event the probe
+ * holds has already queued that watcher's debounced re-run.
+ * @param {object} t - the case's context
+ * @param {string} dir
+ * @returns {string[]} the names heard, filled as they come
+ */
+function probeDir(t, dir) {
+  const heard = [];
+  const probe = fs.watch(dir, { recursive: true }, (event, file) => { heard.push(file); });
+  t.after(() => probe.close());
+  return heard;
+}
+
+/**
+ * Empty the probes once they have heard nothing for a whole stretch. Arming a recursive
+ * watcher on macOS costs an event on the dir itself, seconds late on a busy machine,
+ * so a baseline taken on a bare delay can have a re-run still to come.
+ * @param {string[][]} probes
+ * @returns {Promise<void>}
+ */
+async function settle(...probes) {
+  const deadline = Date.now() + rebuildTimeoutMs();
+  do {
+    probes.forEach((heard) => { heard.length = 0; });
+    await delay(SETTLE_MS);
+  } while (probes.some((heard) => heard.length) && Date.now() < deadline);
+  assert.deepStrictEqual(probes.flat(), [], 'the watched dirs went still');
+}
+
+/** Save the page both rescan cases write, until `heard()`. A look every millisecond stays inside the debounce. */
+const saveAbout = (root, heard) => saveUntilHeard({
+  save: () => fs.writeFileSync(path.join(root, 'pages', 'about.md'), '---\npermalink: /about\n---\nabout'),
+  heard,
+  message: 'the write reached the watchers',
+  pollMs: 1,
+});
 
 describe('live-decisions', () => {
   test('the rescan watcher re-runs the affected capture when its dir changes', { timeout: caseTimeoutMs() }, async (t) => {
@@ -155,19 +173,21 @@ describe('live-decisions', () => {
       { dir: path.join(root, '_team'), kind: 'rescan', rerun: () => { runs.team += 1; } },
     ]);
     t.after(() => watchers.forEach((watcher) => watcher.close()));
+    const pages = probeDir(t, path.join(root, 'pages'));
+    const team = probeDir(t, path.join(root, '_team'));
 
-    // Arming a recursive watcher costs one platform event on macOS (a `change`
-    // on the dir itself), so the baseline is whatever the watchers have settled
-    // at: the DELTA is what the file edit caused.
-    await delay(500);
-    const baseline = { ...runs };
-
-    fs.writeFileSync(path.join(root, 'pages', 'about.md'), '---\npermalink: /about\n---\nabout');
-
+    // The DELTA from a settled baseline is what the save caused, once a round heard the save and
+    // nothing else: an event late on either dir re-runs that dir's capture by its own right.
     const deadline = Date.now() + rebuildTimeoutMs();
-    while (runs.pages === baseline.pages && Date.now() < deadline) {
-      await delay(POLL_MS);
-    }
+    let baseline;
+    let others;
+    do {
+      await settle(pages, team);
+      baseline = { ...runs };
+      await saveAbout(root, () => runs.pages !== baseline.pages);
+      others = [...pages.filter((file) => file !== 'about.md'), ...team];
+    } while (others.length && Date.now() < deadline);
+    assert.deepStrictEqual(others, [], 'a round heard the save alone');
     assert.strictEqual(runs.pages, baseline.pages + 1, 'the pages capture re-ran');
     assert.strictEqual(runs.team, baseline.team, 'only the AFFECTED scan re-runs: a rescan is not a rebuild of everything');
   });
@@ -182,35 +202,19 @@ describe('live-decisions', () => {
     ]);
     t.after(() => watchers.forEach((watcher) => watcher.close()));
 
-    // A bare probe over the same dir, armed AFTER the rescan watcher: one file
-    // event reaches every handle on the dir in arming order, so the probe firing
-    // says the rescan watcher has already queued its debounced re-run. Both are
-    // armed before the settle window: a recursive watcher is not listening at once.
-    let events = 0;
-    const probe = fs.watch(path.join(root, 'pages'), { recursive: true }, () => { events += 1; });
-    t.after(() => probe.close());
+    const pages = probeDir(t, path.join(root, 'pages'));
 
-    await delay(500);
+    await settle(pages);
     const baseline = runs.pages;
-    const seen = events;
-
-    fs.writeFileSync(path.join(root, 'pages', 'about.md'), '---\npermalink: /about\n---\nabout');
-    const deadline = Date.now() + rebuildTimeoutMs();
-    for (let lastWriteAt = Date.now(); events === seen && Date.now() < deadline;) {
-      await delay(1);
-      // A write that predates a stream's own start is never replayed.
-      if (Date.now() - lastWriteAt < 2000) continue;
-      fs.writeFileSync(path.join(root, 'pages', 'about.md'), '---\npermalink: /about\n---\nabout');
-      lastWriteAt = Date.now();
-    }
-    assert.notStrictEqual(events, seen, 'the write reached the watchers');
+    // Whatever the probe hears first has queued a re-run, which is all this case needs
+    await saveAbout(root, () => pages.length > 0);
 
     // The dev loop closes these on every config reset and reopens the new union
     // (src/commands/dev.js). A queued re-run surviving the close would fire a
     // capture belonging to a config build that is gone.
     watchers.forEach((watcher) => watcher.close());
 
-    await delay(500);
+    await delay(SETTLE_MS);
     assert.strictEqual(runs.pages, baseline, 'a closed watcher never re-runs an orphaned capture');
   });
 
@@ -228,18 +232,16 @@ describe('live-decisions', () => {
     const fixture = target();
     const watch = await startWatch(t, fixture);
 
-    assert.match(watch.page(), /data-post="Sample Post"/, 'a content-less brand blogs the sample corpus');
-    const runsAfterFirstBuild = watch.configRuns.count;
+    assert.match(watch.page('blog.html'), /data-post="Sample Post"/, 'a content-less brand blogs the sample corpus');
 
-    // The first edit after the watch starts gets the re-save nudge: the fresh
-    // root's FSEvents stream can still be initializing when this save lands,
-    // and a save that predates the stream is never replayed. The nudge stops on
-    // the first build event, so a woken-but-stale rebuild still fails.
-    const writePost = () => fixture.write('_posts/2026-07-20-first.md', '---\ntitle: My First Post\ntags: posts\n---\nreal words');
-    writePost();
-    await watch.pageBecomes(/data-post="My First Post"/, 'the real post lands', undefined, writePost);
+    const { batches } = await watch.edit({
+      save: (mark) => [fixture.write('_posts/2026-07-20-first.md', `---\ntitle: ${mark}\ntags: posts\n---\nreal words`)],
+      shows: (mark) => new RegExp(`data-post="${mark}"`),
+      file: 'blog.html',
+      message: 'the real post lands',
+    });
 
-    assert.doesNotMatch(watch.page(), /data-post="Sample Post"/, 'the sample corpus steps aside the moment the brand owns the collection: the gate is asked at render time');
-    assert.strictEqual(watch.configRuns.count, runsAfterFirstBuild, 'the rescan lane NEVER resets the config: content edits stay on the incremental path');
+    assert.doesNotMatch(watch.page('blog.html'), /data-post="Sample Post"/, 'the sample corpus steps aside the moment the brand owns the collection: the gate is asked at render time');
+    assert.deepStrictEqual(batches.filter((batch) => batch.configRuns), [], 'the rescan lane NEVER resets the config: content edits stay on the incremental path');
   });
 });

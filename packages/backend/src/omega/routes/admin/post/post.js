@@ -8,7 +8,6 @@ import jetpack from 'fs-jetpack';
 import powertools from 'node-powertools';
 import { v4 as uuidv4 } from 'uuid';
 import path from 'path';
-import { Octokit } from '@octokit/rest';
 import lodash from 'lodash';
 import fetch from 'wonderful-fetch';
 
@@ -17,8 +16,7 @@ import deduplicateImageAlts from './deduplicate-image-alts.js';
 import dispatchDeploy from './dispatch-deploy.js';
 import { applyImageCDNParams, formatImageDownloadError, convertToJpeg, resizeImage } from './images.js';
 import { commitAll } from './commit-all.js';
-import { cmsContext } from '../../../helpers/web-target.js';
-import env from '../../../libraries/env.js';
+import { cmsWriteContext } from '../../../helpers/web-target.js';
 
 const { get, set } = lodash;
 
@@ -34,41 +32,13 @@ const IMAGE_REGEX = /(?:!\[(.*?)\]\((.*?)\))/img;
 const CONVERTIBLE_IMAGE_EXTS = ['.png', '.webp'];
 
 export default async ({ ctx, omega, user, data, analytics }) => {
-
-  // Require authentication
-  if (!user.authenticated) {
-    return ctx.respond('Authentication required', { code: 401 });
-  }
-
-  // Require admin or blogger
-  if (!user.roles.admin && !user.roles.blogger) {
-    return ctx.respond('Admin required.', { code: 403 });
-  }
-
-  // Check for GitHub configuration
-  if (!env.has('GH_TOKEN')) {
-    return ctx.respond('GitHub API key not configured.', { code: 500 });
-  }
-
-  // The SOURCE repo this commits to, and WHICH website inside it: the
-  // brand's one web target by default, the named one when it runs several
-  let source;
-  let target;
-  try {
-    ({ source, target } = cmsContext(omega.config, data.target));
-  } catch (e) {
-    return ctx.respond(e.message, { code: e.code });
-  }
+  // The brand's own repo, and WHICH website inside it: the one web target by
+  // default, the named one when the brand runs several
+  const { octokit, target } = cmsWriteContext(omega.config, { user, data });
 
   ctx.log('main(): settings', data);
 
   const now = ctx.meta.startTime.timestamp;
-  const bemRepo = { user: source.owner, name: source.name };
-
-  // Setup Octokit
-  const octokit = new Octokit({
-    auth: env.get('GH_TOKEN'),
-  });
 
   // Check for required values
   if (!data.title) {
@@ -87,8 +57,8 @@ export default async ({ ctx, omega, user, data, analytics }) => {
     return ctx.respond('Missing required parameter: body', { code: 400 });
   }
 
-  // Fix URL — strip blog/ prefix then slugify (slugify handles slashes/special chars)
-  data.url = omega.utilities.slugify(data.url.replace(/blog\//ig, ''));
+  // Fix URL: drop a leading blog/, then slugify (which handles slashes and special characters)
+  data.url = omega.utilities.slugify(data.url.replace(/^\/*blog\//i, ''));
 
   // Fix body
   data.body = cleanBody(data.body, data.title);
@@ -98,12 +68,7 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   data.source = data.source || null;
   data.date = moment.utc(data.date || now).subtract(1, 'days').format('YYYY-MM-DD');
   data.id = data.id || Math.round(new Date(now).getTime() / 1000);
-  data.target = target.name;
   data.directory = `${target.path}/src/_posts/${moment.utc(now).format('YYYY')}/${data.postPath}`;
-  // Always the brand's own repo — caller-supplied values would let a blogger-role
-  // user point the shared GH_TOKEN at any repo it can write
-  data.githubUser = bemRepo.user;
-  data.githubRepo = bemRepo.name;
 
   ctx.log('main(): Creating post...', data);
 

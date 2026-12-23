@@ -11,13 +11,13 @@
  * key, which the setup MINTS through the shared contract. No API key: a clean skip.
  */
 const { chosenProvider, defaultAddressReason, emailProviderForRole } = require('@omega.js/config');
+const { getApexDomain } = require('@omega.js/config/apex-domain');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
 const { requestServiceInput } = require('../../lib/service-input.js');
 const { CloudflareAPI } = require('../edge/lib/cloudflare-api.js');
-const { getApexDomain } = require('../../lib/domain-utils.js');
 const { SendGridAPI } = require('./lib/sendgrid-api.js');
 
 module.exports.run = createServiceRunner({

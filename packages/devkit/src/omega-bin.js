@@ -1,13 +1,7 @@
-/**
- * omega-bin: the context-aware dispatcher behind every framework's `omega`/`omg`/`mgr`
- * bin. npm links one arbitrary winner of those bins, so this resolves the ROOT that owns
- * the cwd (a brand root, a standalone target, the monorepo root) and runs THAT root's CLI.
- * Below a root, a verb runs only inside a target of one of its owner frameworks, at that
- * target's root; any other verb refuses and prints the root form. A verb that needs no
- * brand and that only the manager owns runs the manager wherever it is typed. Stdlib plus
- * its siblings, loading the test runner's only to run one: it is vendored into every
- * framework dist. The contract: docs/devkit/index.md.
- */
+// omega-bin: the dispatcher behind every framework's `omega`/`omg`/`mgr` bin, whichever one npm linked.
+// It runs the CLI of the root or the target that owns the cwd, and refuses a verb that does not run there,
+// naming the command that does when there is one. It starts on the standard library and its siblings, and
+// loads what `test` or `update` needs beyond that only to run one. The contract: docs/devkit/index.md.
 
 const fs = require('fs');
 const path = require('path');
@@ -247,7 +241,9 @@ function refuseOutsideRoot(verb, argv, root, row) {
   const form = root.kind === 'monorepo'
     ? monorepoForm(root.dir, verb, rest, root.target)
     : [`npx omega ${verb}${picker}`, ...rest].join(' ');
-  console.error(`omega: refusing to run "${verb}" in ${from}: this verb runs at the ${root.kind} root. Run: cd ${root.dir} && ${form}`);
+  console.error(`omega: refusing to run "${verb}" in ${from}: ${form === null
+    ? `framework source is never a target; ${elsewhere(verb)}`
+    : `this verb runs at the ${root.kind} root. Run: cd ${root.dir} && ${form}`}`);
   process.exit(1);
 }
 
@@ -297,6 +293,17 @@ function workspacePackages(root) {
     .filter((pkg) => pkg.manifest);
 }
 
+/** Whether a `--target=` word picks a monorepo package: its folder's name, or its full one. */
+const picks = (token, pkg) => token === pkg.dirName || token === pkg.manifest.name;
+
+/** Whether a `--target=` word names none of the packages a verb runs, each such word named with the packages it could be. */
+function hasUnknown(tokens, packages) {
+  const unknown = tokens.filter((token) => !packages.some((pkg) => picks(token, pkg)));
+  if (unknown.length === 0) return false;
+  console.error(`omega: unknown --${PICKER_FLAG} ${unknown.map((token) => `"${token}"`).join(', ')}: the monorepo's packages are ${packages.map((pkg) => pkg.dirName).join(', ')}. Nothing ran.`);
+  return true;
+}
+
 /**
  * The framework packages whose own `test` script runs their `./cli`, so that CLI's
  * `test` in the package dir is their own suite, in the registry's target order. Any
@@ -311,16 +318,15 @@ function monorepoPackages(root) {
 }
 
 /**
- * The ONE command the monorepo root accepts for a verb, shared by the root's own
- * refusal and the in-package refusal so the two cannot drift: `test` picks a
- * framework package (any other package's suite is its own workspace's npm test),
- * `dev` is the root watch, and every other verb is a workspace script.
+ * The ONE command the monorepo root accepts for a verb, shared by both refusals so they
+ * cannot drift: `test` picks a framework package (any other's suite is its workspace's npm
+ * test), `update` picks any, `dev` is the root watch, any other verb is a workspace script.
  *
  * @param {string} root - The monorepo root.
  * @param {string} verb - The verb as typed.
  * @param {string[]} rest - The args after the verb, their paths from the root.
  * @param {string|null} pkg - The package dir name the cwd sits in, if any.
- * @returns {string}
+ * @returns {string|null} Null when the monorepo runs the verb nowhere.
  */
 function monorepoForm(root, verb, rest, pkg) {
   const entry = findVerb(verb);
@@ -332,8 +338,17 @@ function monorepoForm(root, verb, rest, pkg) {
     }
     return [`npx omega test --${PICKER_FLAG}=${pkg || '<package>'}`, ...rest].join(' ');
   }
+  if (entry && entry.name === 'update') return [`npx omega update${pkg ? ` --${PICKER_FLAG}=${pkg}` : ''}`, ...rest].join(' ');
   if (entry && entry.name === 'dev') return 'npm start';
-  return `npm run ${entry ? entry.name : verb} --workspaces --if-present`;
+
+  const script = entry ? entry.name : verb;
+  const scripted = workspacePackages(root).some((each) => Object.hasOwn(each.manifest.scripts || {}, script));
+  return scripted ? `npm run ${script} --workspaces --if-present` : null;
+}
+
+/** Where a verb the monorepo has no command for does run, the end of both refusals. */
+function elsewhere(verb) {
+  return `"${verb}" runs in a brand or a project.`;
 }
 
 /** A package `npx omega test` does not run, named with the command that does. */
@@ -375,24 +390,72 @@ function monorepoRuns({ root, picked, npmOnly, rest, typed, paths }) {
 }
 
 /**
- * The monorepo root: `test` runs each package a typed path or `--target=` picks
- * through its own CLI file, never the dispatcher (which refuses inside a package),
- * in the package dir, stopping at the first failure; every other verb is a root npm
- * script and refuses naming it.
- * @returns {Promise<number>} The exit code: the first failing package's, else 0
+ * The monorepo root runs `test` and `update` over its packages; every other verb refuses,
+ * naming the root npm script that stands for it when there is one.
+ * @returns {Promise<number>} The exit code
  */
 async function runMonorepoRoot({ root, argv, verb }) {
   const entry = findVerb(verb);
-  if (!entry || entry.name !== 'test') {
-    console.error(`omega: the monorepo root runs only \`npx omega test [--${PICKER_FLAG}=<package>] [paths]\`; for "${verb}" run the root npm script: ${monorepoForm(root, verb, [])}`);
-    return 1;
-  }
+  const args = argv.filter((arg, index) => index !== argv.indexOf(verb));
+  if (entry && entry.name === 'test') return testMonorepo({ root, args, paths: entry.paths });
+  if (entry && entry.name === 'update') return updateMonorepo({ root, args });
 
+  const form = monorepoForm(root, verb, [], null);
+  console.error(`omega: the monorepo root runs only \`npx omega test\` and \`npx omega update\`; ${form === null ? elsewhere(verb) : `for "${verb}" run the root npm script: ${form}`}`);
+  return 1;
+}
+
+/**
+ * `omega update` at the monorepo root: devkit's own update in each package `--target=`
+ * picks, else in every one and then at the root. A failing package never stops the rest,
+ * and a stop ends the run.
+ * @param {object} run - The monorepo `root`, and the `args` after the verb.
+ * @returns {Promise<number>} The exit code: the stop's, 1 when a package failed, else 0
+ */
+async function updateMonorepo({ root, args }) {
+  const packages = workspacePackages(root);
+  const { tokens, rest } = takePicker(args);
+  if (hasUnknown(tokens, packages)) return 1;
+
+  // Loaded here alone: no other verb the dispatcher routes needs them
+  const { parseArgv } = require('./argv.js');
+  const { runUpdate, updateFlags } = require('./update.js');
+  const { collectManifests } = require('./workspaces.js');
+  const flags = updateFlags(parseArgv(rest));
+  const manifest = readPackage(root);
+  // A workspace is source here, never a release to look up
+  const skip = collectManifests(root, manifest).filter((member) => !member.root).map((member) => member.pkg.name);
+  const picked = tokens.length === 0
+    ? [...packages, { dirName: path.basename(root), dir: root, manifest }]
+    : packages.filter((pkg) => tokens.some((token) => picks(token, pkg)));
+
+  let code = 0;
+  for (const { dirName, dir, manifest: { name = dirName } } of picked) {
+    console.error(`omega: ${name}: omega update ${rest.join(' ')}`.trimEnd());
+    try {
+      await runUpdate({ dir, skip, ...flags });
+    } catch (error) {
+      if (error.stopped) return error.exitCode;
+      console.error(`omega: ${name}: ${error.message}`);
+      code = 1;
+    }
+  }
+  return code;
+}
+
+/**
+ * `omega test` at the monorepo root: each package a typed path or `--target=` picks
+ * through its own CLI file, never the dispatcher (which refuses inside a package),
+ * in the package dir, stopping at the first failure.
+ * @param {object} run - The monorepo `root`, the `args` after the verb, and the test row's `paths`.
+ * @returns {Promise<number>} The exit code: the first failing package's, else 0
+ */
+async function testMonorepo({ root, args: after, paths }) {
   const packages = monorepoPackages(root);
   const known = packages.map((pkg) => pkg.dirName).join(', ');
-  const { tokens, rest } = takePicker(argv.filter((arg, index) => index !== argv.indexOf(verb)));
+  const { tokens, rest } = takePicker(after);
   const typed = [];
-  mapPathArgs(rest, entry.paths, (one) => {
+  mapPathArgs(rest, paths, (one) => {
     typed.push(one);
     return one;
   });
@@ -403,23 +466,18 @@ async function runMonorepoRoot({ root, argv, verb }) {
     return 1;
   }
 
-  const matches = (pkg, token) => token === pkg.dirName || token === pkg.manifest.name;
   // A package the picker does not run names its own form
   const npmOnly = workspacePackages(root).filter((pkg) => !packages.some((each) => each.dir === pkg.dir));
-  const unpicked = npmOnly.filter((pkg) => tokens.some((token) => matches(pkg, token)));
+  const unpicked = npmOnly.filter((pkg) => tokens.some((token) => picks(token, pkg)));
   if (unpicked.length > 0) {
     console.error(`omega: ${unpicked.map((pkg) => npmSuite(root, pkg)).join('; ')}, never --${PICKER_FLAG}=. Nothing ran.`);
     return 1;
   }
 
-  const unknown = tokens.filter((token) => !packages.some((pkg) => matches(pkg, token)));
-  if (unknown.length > 0) {
-    console.error(`omega: unknown --${PICKER_FLAG} ${unknown.map((token) => `"${token}"`).join(', ')}: the monorepo's packages are ${known}. Nothing ran.`);
-    return 1;
-  }
+  if (hasUnknown(tokens, packages)) return 1;
 
-  const picked = packages.filter((pkg) => tokens.length === 0 || tokens.some((token) => matches(pkg, token)));
-  const runs = monorepoRuns({ root, picked, npmOnly: tokens.length === 0 ? npmOnly : [], rest, typed, paths: entry.paths });
+  const picked = packages.filter((pkg) => tokens.length === 0 || tokens.some((token) => picks(token, pkg)));
+  const runs = monorepoRuns({ root, picked, npmOnly: tokens.length === 0 ? npmOnly : [], rest, typed, paths });
   if (runs === null) return 1;
 
   // Loaded here alone: no other verb the dispatcher routes starts a program itself
@@ -504,7 +562,7 @@ async function run({ hostName, hostRun, argv = process.argv.slice(2) }) {
     return hostRun();
   }
 
-  // Below the monorepo root every verb refused above, so this is the root, which runs `test` over its packages
+  // Below the monorepo root every verb refused above, so this is the root, which runs `test` and `update` over its packages
   if (target.kind === 'monorepo') return runMonorepoRoot({ root: target.dir, argv, verb });
 
   // A brand root — the manager owns brand-level commands (`omega test` fans

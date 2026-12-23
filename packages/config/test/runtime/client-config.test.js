@@ -36,7 +36,7 @@ const RESOLVED = () => ({
     organizationId: '123456789',
     apiSubdomain: true,
   },
-  forms: { providers: { slapform: { formId: 'form-1', plan: 'pro', templateId: 'tpl-1' } } },
+  forms: { providers: { slapform: { enabled: false, formId: 'form-1', plan: 'pro', templateId: 'tpl-1' } } },
   inbound: {
     chat: { providers: { chatsy: { enabled: true, agentId: 'agent-1', settings: { button: {} }, plan: 'pro' } } },
     email: { providers: { postmark: { serverId: 'srv-1' } } },
@@ -142,7 +142,8 @@ describe('client-config', () => {
   test('forms and inbound ride the LEAVES the runtime reads, never their provisioning siblings', () => {
     const client = clientConfig(RESOLVED());
 
-    assert.deepStrictEqual(client.forms, { providers: { slapform: { formId: 'form-1' } } });
+    // A form's switch rides beside its id: the page itself decides an off form
+    assert.deepStrictEqual(client.forms, { providers: { slapform: { enabled: false, formId: 'form-1' } } });
     assert.deepStrictEqual(client.inbound, {
       chat: { providers: { chatsy: { enabled: true, agentId: 'agent-1', settings: { button: {} } } } },
     });
@@ -189,6 +190,9 @@ describe('client-config', () => {
     assert.strictEqual(client.payment.winback.enabled, true);
     assert.strictEqual(client.payment.winback.percent, 50);
     assert.strictEqual(client.payment.winback.duration, 'once');
+
+    const off = clientConfig({ ...RESOLVED(), payment: { ...RESOLVED().payment, winback: false } });
+    assert.deepStrictEqual(off.payment.winback, { enabled: false, percent: 50, duration: 'once' }, 'an offer switched off with `false` reaches the page off');
   });
 
   test('an empty resolved config answers the provider capabilities alone, never a throw', () => {

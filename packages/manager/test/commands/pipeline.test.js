@@ -139,17 +139,20 @@ describe('pipeline', () => {
     assert.deepStrictEqual(buildChildArgs({ service: 'payment', dryRun: true }), ['manage', '--continue-on-error', '--service=payment', '--dry-run'], 'the verb leads; the run flags follow unchanged');
   });
 
-  test('pipeline: the value-less flags are declared, and its value flags keep their values undeclared', () => {
+  test('pipeline: a value-less flag is true and never eats the next token, and its value flags keep their values undeclared', () => {
     const { BOOLEAN_FLAGS } = require('../../src/cli-run.js');
     const { parseArgv } = require('@omega.js/devkit/argv');
+    const parse = (args) => parseArgv(args, { booleans: BOOLEAN_FLAGS });
 
     for (const flag of ['dry-run', 'verify', 'publish']) {
-      assert.ok(BOOLEAN_FLAGS.includes(flag), `--${flag} takes no value, so it must be declared boolean`);
+      const argv = parse(['pipeline', `--${flag}`, 'extra']);
+      assert.strictEqual(argv[flag], true, `--${flag}`);
+      assert.deepStrictEqual(argv._, ['pipeline', 'extra'], `--${flag}`);
     }
 
     // The value flags need no list: the parse's rule carries them, in the space
     // form and the `=` form alike.
-    const argv = parseArgv(['pipeline', '--service', 'payment', '--require=sendgrid,captcha', '--verify'], { booleans: BOOLEAN_FLAGS });
+    const argv = parse(['pipeline', '--service', 'payment', '--require=sendgrid,captcha', '--verify']);
     assert.strictEqual(argv.service, 'payment');
     assert.strictEqual(argv.require, 'sendgrid,captcha');
     assert.strictEqual(argv.verify, true);

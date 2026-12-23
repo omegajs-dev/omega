@@ -45,6 +45,8 @@ its company has an `assets/logo/brandmark.svg` yet; the new one is written to th
 consent to spend the call. Interactive runs ask for optional art direction; dry runs never
 mint. With no credentials the service skips with guidance.
 
+- `MRLOGO_SERVICE_ACCOUNT` is a path: a relative one is the brand's own file, else the one in its company's folder ([server.md](server.md#config-and-credentials)).
+
 ## The force refresh
 
 The `assets` service is mtime-diffed, so a converged brand rebuilds nothing; `omega manage --reset-assets` ([#214](https://github.com/omegajs-dev/omega/issues/214)) is the force refresh for the cases no timestamp records. It clears the derived cache under `.omega/assets/` before the walk, then the same operations regenerate it and the run names what was cleared. Bare resets both kinds; `--reset-assets=logos` takes the logo variants, app icons and social icons, `--reset-assets=templates` the PSD exports. The brand's committed `assets/logo/*.svg` and `assets/templates/*.psd` are sources, never cache, so they are never touched (the port of omega-manager's `--reset-logos` / `--reset-templates`).

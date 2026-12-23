@@ -256,8 +256,8 @@ class Omega {
         },
         address: {}
       },
+      // No `enabled` key: the policy is this module's one switch
       auth: {
-        enabled: true,
         config: {
           policy: null,
           redirects: {

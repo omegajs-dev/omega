@@ -17,7 +17,9 @@ migrate → 2,556 pages, ~3.2× the whole Jekyll pipeline).**
 # In a consumer project (scaffolded scripts call these):
 npx omega dev       # dev server: Eleventy watch/serve + in-place asset rebuilds
                     #   port: website convention 4000, auto-bumps +1 when taken (N7);
-                    #   --port=N or config ports.website PINS it (busy = hard error)
+                    #   --port=N or config ports.website PINS it (busy = hard error);
+                    #   one another program takes while the site builds ends the
+                    #   command, naming the port: run it again
                     #   HTTPS by default via mkcert (https://localhost:4000; Eleventy
                     #   serves an internal port behind the TLS proxy, live-reload WS
                     #   tunneled; plain http://localhost:4000 307s to https) —
@@ -610,7 +612,7 @@ every variant name always exists (`hero.jpg` → `hero-320px.jpg`,
 NAME survives (re-encoded, so URL contracts hold), svg/gif/webp pass through
 verbatim, the `favicon/` dir is exempt (its file names are the contract), and
 an undecodable file warns and ships verbatim — never a failed build.
-`targets.web.imagemin.enabled: false` opts a brand out.
+`targets.web.imagemin: false`, or `enabled: false` in it, opts a brand out.
 
 Outputs are reproducible binaries and NEVER commit: the content-addressed
 cache lives at the brand's `.omega/cache/imagemin` (source or settings

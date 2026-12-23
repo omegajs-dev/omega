@@ -44,9 +44,9 @@ const COMPANY_LINES = [
   ENV_FILE,
   '.env.*',
   '',
-  '# The SHARED SIGNING TREE: .omega/certificates/apple/ holds Apple private key',
-  '# material (.p8, .p12, CSR keys). It never goes in git; move it between',
-  '# machines out of band.',
+  '# The SHARED KEYS: Apple private key material (.omega/certificates/apple/), the',
+  '# Google sign-in (.omega/auth/) and the key files a .env line names. None of it',
+  '# goes in git; move it between machines out of band.',
   '.omega/',
 ];
 

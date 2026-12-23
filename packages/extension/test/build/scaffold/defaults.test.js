@@ -1,6 +1,6 @@
 // Build-layer tests for the defaults scaffold: the gulp task's guts run through
 // the shared devkit defaults engine; these tests run the REAL scaffold (the extension's actual
-// FILE_MAP + site-token transform) into a temp consumer dir and verify the wiring:
+// FILE_MAP and this run's tokens) into a temp consumer dir and verify the wiring:
 // `_.` renames, omega.json5 defaults merge (consumer keys survive), preserve-if-exists
 // rules, workflow templating, convergence.
 
@@ -230,8 +230,9 @@ describe('defaults scaffold (devkit engine)', () => {
     const contents = jetpack.read(composed);
     // Runs from the repo root, scoped to this target
     assert.ok(contents.includes('working-directory: targets/extension'), `expected ${JSON.stringify(contents)} to include ${JSON.stringify('working-directory: targets/extension')}`);
-    // The site-token pass still renders (the default toolchain)
+    // The composed copy renders this run's tokens too (the default toolchain)
     assert.strictEqual(/^ {2}NODE_VERSION: '(.*)'$/m.exec(contents)[1], '24');
+    assert.strictEqual(contents.includes('{{ versions.node }}'), false);
 
     // Idempotent: a setup rerun updates that one file, never adds another
     scaffoldDefaults({ outputDir: targetDir });
@@ -296,14 +297,23 @@ describe('defaults scaffold (devkit engine)', () => {
   });
 
   test('every seeded message escapes the brand name: an apostrophe keeps the file parseable', async () => {
-    // appName/appNameShort/btnTooltip render `[ site.brand.name ]` into the same
+    // appName/appNameShort/btnTooltip render `{{ extension.name }}` into the same
     // single-quoted JSON5 as the description, so each is escaped too.
     const name = `Ian's Clipper`;
-    const messages = readMessages(await scaffoldWithBrand({ id: 'acme', name }));
+    const tmp = await scaffoldWithBrand({ id: 'acme', name });
+    const messages = readMessages(tmp);
 
     assert.strictEqual(messages.appName.message, name);
     assert.strictEqual(messages.appNameShort.message, name);
     assert.strictEqual(messages.btnTooltip.message, name);
     assert.strictEqual(messages.appDescription.message, `The official ${name} browser extension.`);
+    assert.strictEqual(jetpack.read(path.join(tmp, 'config', 'messages.json')).includes('{{'), false);
+  });
+
+  test('the store listing keeps its brand token, so it follows a later change of the config', async () => {
+    const tmp = await scaffoldWithBrand({ id: 'acme', name: 'Acme' });
+    const listing = jetpack.read(path.join(tmp, 'config', 'description.md'));
+
+    assert.ok(listing.includes('{{ brand.name }}'), `expected ${JSON.stringify(listing)} to include "{{ brand.name }}"`);
   });
 });

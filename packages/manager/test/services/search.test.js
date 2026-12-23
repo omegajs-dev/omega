@@ -7,9 +7,12 @@
  * (omega-manager resubmitted every run), and the dry-run guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test, ownEnv, applyEnv } = require('@omega.js/devkit/test');
+const path = require('node:path');
+const { describe, test, mkTmp, ownEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
+const jetpack = require('fs-jetpack');
 
 const { OPERATIONS, DEFAULTS } = require('../../src/config.js');
+const { GOOGLE_SCOPES } = require('../../src/lib/google-auth.js');
 const service = require('../../src/services/search/index.js');
 const { makeBrandRoot, readConfigSource } = require('../lib/config-fixture.js');
 const { openTtyPrompt } = require('../lib/interactive.js');
@@ -91,10 +94,11 @@ function fakeCf({ zone = { id: 'zone-1', name: DOMAIN }, txtRecords = [] } = {})
   return api;
 }
 
-function runService(config, { gsc, cloudflare = null, options = {}, brandRoot } = {}) {
+function runService(config, { gsc, cloudflare = null, options = {}, brandRoot, companyRoot = null } = {}) {
   return service.run({
     brandId: 'fixture-brand',
     brandRoot: brandRoot || makeBrandRoot(FIXTURE_CONFIG), // the ga-link confirm writes here
+    companyRoot,
     brandConfig: config,
     brand: { id: 'fixture-brand', config, enabledTargets: Object.keys(config.targets || {}), targets: [] },
     targets: [],
@@ -135,6 +139,33 @@ describe('search', () => {
     assert.strictEqual(result.status, 'skipped');
     assert.strictEqual(result.reason, 'brand.url is the hosting provider\'s default address (dreamr-design.github.io): no domain to manage');
     assert.deepStrictEqual(gsc.calls, []);
+  });
+
+  // ─── Whose sign-in Google is asked with ──────────────────────────────────────
+  test('search: Google is asked with the company\'s sign-in when the brand has none, and with the brand\'s own when it has one', async (t) => {
+    captureConsole(t);
+    const { mock } = t.mock.method(global, 'fetch', async () => Response.json({
+      siteEntry: [{ siteUrl: PROPERTY_URL, permissionLevel: 'siteOwner' }],
+      sitemap: [{ path: SITEMAP_URL }],
+    }));
+    const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
+    const companyRoot = mkTmp('omega-search-company-');
+    const env = ownEnv({ GOOGLE_CLIENT_ID: 'x', GOOGLE_CLIENT_SECRET: 'y', OMEGA_NON_INTERACTIVE: '1' });
+
+    const signIn = (root, token) => jetpack.write(path.join(root, '.omega', 'auth', 'google-tokens.json'), {
+      access_token: token, refresh_token: 'r', expiry: Date.now() + 3_600_000, scopes: GOOGLE_SCOPES,
+    });
+    const askedWith = async () => {
+      mock.resetCalls();
+      await runService(brandConfig({ gaLinked: true }), { brandRoot, companyRoot, options: { env } });
+      return [...new Set(mock.calls.map(({ arguments: [, init] }) => init.headers.Authorization))];
+    };
+
+    signIn(companyRoot, 'company-token');
+    assert.deepStrictEqual(await askedWith(), ['Bearer company-token']);
+
+    signIn(brandRoot, 'brand-token');
+    assert.deepStrictEqual(await askedWith(), ['Bearer brand-token']);
   });
 
   // ─── Converged no-op ─────────────────────────────────────────────────────────

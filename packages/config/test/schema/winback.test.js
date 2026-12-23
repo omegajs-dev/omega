@@ -38,11 +38,10 @@ describe('winback', () => {
     assert.deepStrictEqual(resolveWinbackOffer({ winback: {} }), { enabled: true, percent: 50, duration: 'once' });
   });
 
-  test('enabled: false is the whole off switch, and keeps the numbers readable', () => {
-    const offer = resolveWinbackOffer({ winback: { enabled: false } });
-
-    assert.strictEqual(offer.enabled, false);
-    assert.strictEqual(offer.percent, 50, 'one shape, one switch — the offer still resolves, it is just not made');
+  test('a false at the switch, the section or payment itself turns the offer off, and keeps the numbers readable', () => {
+    for (const payment of [{ winback: { enabled: false } }, { winback: false }, false]) {
+      assert.deepStrictEqual(resolveWinbackOffer(payment), { enabled: false, percent: 50, duration: 'once' }, `payment: ${JSON.stringify(payment)}`);
+    }
   });
 
   test('a brand percent overrides the default', () => {

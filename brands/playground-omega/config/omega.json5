@@ -47,9 +47,9 @@
 
   // The COMPANY this brand belongs to: the parent's brand.id; the rest RESOLVES at load
   // (docs/shared/brands.md). webhooks: false is CORRECT: the SendGrid account is SHARED
-  // with the real ITW brands and its ONE per-account event webhook points at ITW's
+  // with the real brands of the company and its ONE per-account event webhook points at ITW's
   // production forwarder, so the walk must leave it alone until ITW runs on OMEGA.
-  company: { id: "itw-creative-works", webhooks: false },
+  company: { id: "oddmono", webhooks: false },
 
   // Socials (the footer's test surface: the main popular ones, github
   // included). github is the real org; the rest are ITW-named

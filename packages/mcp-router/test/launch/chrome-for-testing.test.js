@@ -1,90 +1,18 @@
 /**
- * launch-cft tests — the launcher replaces a mac-arm64-only shell glob, so
- * the platform shapes and the newest-version pick are the behavior under
- * test. The spawn is an injected seam: no Chrome is ever started here.
+ * launch-cft tests: the arguments the chrome-devtools-extension upstream's
+ * server starts with, and what happens when no Chrome is found. Which Chrome
+ * that is belongs to devkit's `resolveChrome` and its own suite. The spawn is an
+ * injected seam: no Chrome is ever started here.
  */
 
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, captureWrites } = require('@omega.js/devkit/test');
-const fs = require('node:fs');
+const { describe, test, mkTmp, writeTree, captureWrites } = require('@omega.js/devkit/test');
 const path = require('node:path');
 
-const { findChromeForTesting, buildArgs, byVersionDesc, main } = require('../../src/launch-cft.js');
+const { buildArgs, main } = require('../../src/launch-cft.js');
 const { resolveBin } = require('../../src/lib/env.js');
 
-// One version directory per platform shape, exactly as puppeteer lays it out.
-const SHAPES = {
-  'darwin-arm64': () => ['chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'],
-  'darwin-x64': () => ['chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'],
-  linux: () => ['chrome-linux64/chrome'],
-  win32: () => ['chrome-win64/chrome.exe'],
-};
-
-/**
- * Build a puppeteer-shaped cache dir.
- *
- * @param {object} versions - version dir name → array of relative executable paths
- * @returns {string} The cache dir
- */
-function cacheFixture(versions) {
-  const cacheDir = mkTmp('mcp-router-cft-');
-  for (const [version, files] of Object.entries(versions)) {
-    for (const file of files) {
-      const full = path.join(cacheDir, version, file);
-      fs.mkdirSync(path.dirname(full), { recursive: true });
-      fs.writeFileSync(full, '');
-    }
-  }
-  return cacheDir;
-}
-
 describe('launch-cft', () => {
-  test('macOS arm64 finds the binary inside the .app bundle', () => {
-    const cacheDir = cacheFixture({ 'mac_arm-150.0.7871.24': SHAPES['darwin-arm64']() });
-    const found = findChromeForTesting({ cacheDir, platform: 'darwin', arch: 'arm64' });
-    assert.strictEqual(found, path.join(cacheDir, 'mac_arm-150.0.7871.24', 'chrome-mac-arm64', 'Google Chrome for Testing.app', 'Contents', 'MacOS', 'Google Chrome for Testing'));
-  });
-
-  test('macOS x64 reads the intel bundle dir, not the arm one', () => {
-    const cacheDir = cacheFixture({ 'mac-150.0.7871.24': SHAPES['darwin-x64']() });
-    assert.ok(findChromeForTesting({ cacheDir, platform: 'darwin', arch: 'x64' }).includes('chrome-mac-x64'));
-    assert.strictEqual(findChromeForTesting({ cacheDir, platform: 'darwin', arch: 'arm64' }), null);
-  });
-
-  test('linux and windows each find their fixed executable', () => {
-    const linux = cacheFixture({ 'linux-150.0.7871.24': SHAPES.linux() });
-    assert.strictEqual(findChromeForTesting({ cacheDir: linux, platform: 'linux', arch: 'x64' }), path.join(linux, 'linux-150.0.7871.24', 'chrome-linux64', 'chrome'));
-
-    const win = cacheFixture({ 'win64-150.0.7871.24': SHAPES.win32() });
-    assert.strictEqual(findChromeForTesting({ cacheDir: win, platform: 'win32', arch: 'x64' }), path.join(win, 'win64-150.0.7871.24', 'chrome-win64', 'chrome.exe'));
-  });
-
-  test('the highest version wins, numerically — not by string sort', () => {
-    const cacheDir = cacheFixture({
-      'mac_arm-99.0.1234.5': SHAPES['darwin-arm64'](),
-      'mac_arm-150.0.7871.24': SHAPES['darwin-arm64'](),
-      'mac_arm-150.0.7871.9': SHAPES['darwin-arm64'](),
-    });
-    assert.ok(findChromeForTesting({ cacheDir, platform: 'darwin', arch: 'arm64' }).includes('mac_arm-150.0.7871.24'));
-  });
-
-  test('a version dir that holds no executable for this platform is skipped', () => {
-    const cacheDir = cacheFixture({
-      'mac_arm-150.0.7871.24': ['chrome-mac-arm64/Google Chrome for Testing.app/Contents/Info.plist'],
-      'mac_arm-149.0.7827.22': SHAPES['darwin-arm64'](),
-    });
-    assert.ok(findChromeForTesting({ cacheDir, platform: 'darwin', arch: 'arm64' }).includes('mac_arm-149.0.7827.22'));
-  });
-
-  test('an empty or absent cache resolves to nothing', () => {
-    assert.strictEqual(findChromeForTesting({ cacheDir: cacheFixture({}), platform: 'darwin', arch: 'arm64' }), null);
-    assert.strictEqual(findChromeForTesting({ cacheDir: '/no/such/cache', platform: 'linux', arch: 'x64' }), null);
-  });
-
-  test('byVersionDesc orders newest first', () => {
-    assert.deepStrictEqual(['mac_arm-9.0.0.0', 'mac_arm-150.0.7871.24', 'mac_arm-115.0.5790.98'].sort(byVersionDesc), ['mac_arm-150.0.7871.24', 'mac_arm-115.0.5790.98', 'mac_arm-9.0.0.0']);
-  });
-
   test('the base argv drives an isolated throwaway Chrome at the found executable', () => {
     assert.deepStrictEqual(buildArgs('/cft/chrome', {}), [
       '-y',
@@ -106,12 +34,13 @@ describe('launch-cft', () => {
     ]);
   });
 
-  test('main spawns the resolved npx with the built argv and forwards the child exit code', () => {
+  test('main starts the server on the Chrome CHROME_PATH names, through the resolved npx, and forwards its exit code', () => {
+    const chrome = path.join(writeTree({ 'my-chrome': '' }, 'mcp-router-chrome-'), 'my-chrome');
+    const env = { CHROME_PATH: chrome, OMEGA_EXTENSION_PATH: '/ext' };
     const calls = [];
     const exits = [];
     main({
-      find: () => '/cft/chrome',
-      env: { OMEGA_EXTENSION_PATH: '/ext' },
+      env,
       exit: (code) => exits.push(code),
       spawn: (command, args, options) => {
         calls.push({ command, args, options });
@@ -122,16 +51,20 @@ describe('launch-cft', () => {
     // win32 spawns through a shell, where the absolute path needs its quotes.
     assert.strictEqual(calls[0].command, process.platform === 'win32' ? `"${resolveBin('npx')}"` : resolveBin('npx'));
     assert.strictEqual(calls[0].options.stdio, 'inherit');
-    assert.deepStrictEqual(calls[0].args, buildArgs('/cft/chrome', { OMEGA_EXTENSION_PATH: '/ext' }));
+    assert.ok(calls[0].args.includes(`--executablePath=${chrome}`), calls[0].args.join(' '));
+    assert.deepStrictEqual(calls[0].args, buildArgs(chrome, env));
     assert.deepStrictEqual(exits, [3]);
   });
 
-  test('no Chrome for Testing fails loudly with the install hint and never spawns', (t) => {
+  test('no Chrome fails loudly with the install hint and never spawns', (t) => {
+    // The launcher looks for puppeteer from the working folder, and this repo's has one
+    const cwd = process.cwd();
+    process.chdir(mkTmp('mcp-router-no-puppeteer-'));
+    t.after(() => process.chdir(cwd));
     const exits = [];
     const writes = captureWrites(t);
     main({
-      find: () => null,
-      env: {},
+      env: { PUPPETEER_CACHE_DIR: mkTmp('mcp-router-no-chrome-') },
       exit: (code) => exits.push(code),
       spawn: () => assert.fail('must not spawn without an executable'),
     });

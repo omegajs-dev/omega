@@ -198,6 +198,36 @@ describe('github-repo', () => {
     ]);
   });
 
+  test('ensureRepo: a declared description that differs rides the one PATCH beside the homepage, and the plan names it', () => {
+    const calls = [];
+    const execFn = (file, args) => {
+      calls.push(args);
+      return args.includes('PATCH') ? '{}' : JSON.stringify({ ...JSON.parse(REPO), description: 'Typed by hand' });
+    };
+
+    const result = ensureRepo(
+      { owner: 'acme', name: 'acme-web', private: true, description: 'Acme website', homepage: 'https://acme.com' },
+      { execFn },
+    );
+
+    assert.strictEqual(result.changed, true);
+    assert.deepStrictEqual([...result.planned].sort(), ['acme/acme-web: description -> Acme website', 'acme/acme-web: homepage -> https://acme.com']);
+    const patches = calls.filter((args) => args.includes('PATCH'));
+    assert.strictEqual(patches.length, 1, 'both facts in one write');
+    assert.ok(patches[0].includes('description=Acme website') && patches[0].includes('homepage=https://acme.com'), patches[0].join(' '));
+  });
+
+  test('ensureRepo: a brand that declares no description, or an empty one, leaves GitHub\'s alone', () => {
+    for (const declared of [{}, { description: '' }]) {
+      const { calls, execFn } = ghStub({ 'api repos/acme/acme-web': JSON.stringify({ ...JSON.parse(REPO), description: 'Typed by hand' }) });
+
+      const result = ensureRepo({ owner: 'acme', name: 'acme-web', private: true, ...declared }, { execFn });
+
+      assert.deepStrictEqual(result, { created: false, changed: false, planned: [] });
+      assert.strictEqual(calls.length, 1, 'the read alone');
+    }
+  });
+
   test('ensureRepo: a converged repo is left alone (idempotent)', () => {
     const { calls, execFn } = ghStub({ 'api repos/acme/acme-web': REPO });
 

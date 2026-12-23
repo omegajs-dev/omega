@@ -17,6 +17,116 @@ gap tables, not this file. Converter TOOLING is
 input, not its implementation. The legacy repos stay read-only reference
 (AGENTS.md HARD RULE 1): nothing here asks you to change them.
 
+## 2026-12-22: `false` turns a config section off everywhere ([#1486](https://github.com/omegajs-dev/omega/issues/1486))
+
+- `payment.winback: false`, `connections.<name>: false`, `client.consent: false`, `client.lazyLoading: false`, `edge.providers.cloudflare.webAnalytics: false`, and `seo: false` beside a `config/seo.json5` now do what `enabled: false` in the section does. They passed the config check, and the part stayed on or the page broke.
+- `forms.providers.slapform.enabled: false` now stops the website's contact form too: a send shows the notice of a form that is not set up. It sent as long as `formId` was there.
+- `connections.<name>: null`, or `connections: null`, refuses a new connection too. It hid the card alone.
+- By hand, for a brand that holds one of these lines and wants the part on: delete the line. Google, Discord, Spotify, Twitch and Kick are off by default, so they need `connections.<name>.enabled: true`.
+- `client.auth.enabled` does nothing, `true` or `false`. By hand: delete it. To switch the auth module off, write `client.auth: false` or `client.auth.config.policy: 'disabled'`.
+- `reviews.enabled` and `targets.web.imagemin.enabled` take `true` or `false` alone. By hand: change any other value, which now fails the load.
+
+## 2026-12-22: a post read or edit opens only the post at that address ([#1285](https://github.com/omegajs-dev/omega/issues/1285))
+
+- `GET /omega/content/post` and `PUT /omega/admin/post` take the last part of the address as the post's whole name, capitals included. Any other address answers 404, where part of a name found a post.
+- By hand, for a caller of your own that sends part of a name: send the post's own address.
+- The edit answers `url` as it was sent. It answered without `blog/` and the outer slashes. By hand, for a caller that reads it: take the last part of the address.
+- `POST /omega/admin/post` drops a leading `blog/` only, so `seo-blog/tips` creates `seo-blog-tips`, where it created `seo-tips`. By hand: send the slug you want.
+
+## 2026-12-22: with releases off, a desktop run publishes nothing ([#1487](https://github.com/omegajs-dev/omega/issues/1487))
+
+- With `releases: false`, or `enabled: false` in it, a release run builds and signs the installers and sends them nowhere. It leaves the snap out of the Snap Store and skips a `publish` block of your own in `electronBuilder`, and `hooks/release/*` do not run.
+- The GitHub run keeps the installers for 7 days. By hand: download them from the run's page ([releasing.md](../desktop/releasing.md#with-releases-off)).
+- By hand, for a brand that wants the store or its own publish address: turn releases on.
+- An app built this way has no update feed, so its update check ends in `error`. By hand: set `autoUpdate: false`.
+
+## 2026-12-22: a local server ends on a port it lost, and hosting never takes 5001 ([#1488](https://github.com/omegajs-dev/omega/issues/1488))
+
+- `omega serve` and a website's `omega dev` end with exit code 1 when another program takes their port while they start, where they went on with the wrong port. By hand: run the command again.
+- `ports.hosting: 5001` in the config, and `omega serve --port=5001` without the local HTTPS server in front, are refused. Firebase never serves hosting on that port, and moved to the next one without a word. By hand: pick another port ([config.md](config.md#port-auto-allocation-n7)).
+
+## 2026-12-22: one Google sign-in serves every brand of a company ([#1495](https://github.com/omegajs-dev/omega/issues/1495))
+
+- omega looks for its Google sign-in in the brand, then in `company/.omega/auth/google-tokens.json`, and saves a new one in the company. An old copy in a brand still wins, until it is removed.
+- By hand, to keep a sign-in you have: move one from a brand, or from the company brand's own root, to `company/.omega/auth/google-tokens.json` in the company brand. Then delete `.omega/auth/google-tokens.json` in every brand that should use it.
+- By hand, for a brand with a `GOOGLE_CLIENT_ID` of its own: keep its copy. A new brand like that needs an empty file at `.omega/auth/google-tokens.json` before its first sign-in, or it signs in over the company's.
+- A sign-in file that is a symlink becomes a plain file at its next refresh. By hand: remove the link and let the brand use its company's sign-in.
+- A relative `*_SERVICE_ACCOUNT` path is looked for in the brand, then in the company's folder. By hand, for one that starts with `../`: write the full path.
+
+## 2026-12-22: Claude calls ask for Opus 5.6 by default ([#1467](https://github.com/omegajs-dev/omega/issues/1467), [#1448](https://github.com/omegajs-dev/omega/issues/1448))
+
+- A call on `anthropic` or `claude-code` that names no model asks for `claude-opus-5-6`, where `anthropic` asked for `claude-sonnet-4-6` and `claude-code` for `claude-opus-4-7`. So does a newsletter step on either with no model set ([ai-library.md](../backend/ai-library.md#claude-models)).
+- On `anthropic` the default's price moved from $3 and $15 to $4 and $20 per million tokens, input and output. The model also thinks before it answers, and that thinking is billed as output.
+- By hand, before the first deploy: check that your Anthropic organization keeps data for 30 days, which Opus 5.6 needs. Where it does not, name another model in each call and newsletter step, such as `claude-sonnet-4-6`.
+- Opus 5.6 refuses a forced tool. By hand, in a call with `tools.choice: 'required'` or `{ name }` and no `model`: use `'auto'`, or name a model that takes one, such as `claude-sonnet-4-6`.
+- Opus 5.6 takes no `temperature`, so omega leaves yours out. By hand, where the setting matters: name a model that takes one, such as `claude-sonnet-4-6`.
+- A `timeout` passed to a Claude call now takes effect, where it was ignored and 10 minutes applied. By hand: raise or drop one set too short.
+
+## 2026-12-22: a JSON reply that cannot be read is an error on every AI provider ([#1212](https://github.com/omegajs-dev/omega/issues/1212))
+
+- `response: 'json'` answers an object or a list, or throws naming the provider. On `claude-code` an unreadable reply came back as text.
+- By hand, for a `claude-code` call that asks for JSON and reads `content` as text: handle the thrown error, or ask for `response: 'text'`.
+- By hand, in a suite: a plain-text `[[reply:...]]` for a JSON request is now an error, so script JSON.
+
+## 2026-12-22: a tool call whose arguments cannot be read is an error ([#1449](https://github.com/omegajs-dev/omega/issues/1449))
+
+- Arguments a model cut off midway reached the caller as `{}`. The request now fails, naming the provider and the tool. A call with no arguments still answers `{}`.
+- By hand, for a brand that passes `tools` to `ctx.ai.request()`: handle the thrown error.
+
+## 2026-12-22: `omega deploy --direct` needs a GitHub token on a website ([#1198](https://github.com/omegajs-dev/omega/issues/1198))
+
+- Without one it refuses before it builds, where it let git ask for a sign-in. The runner of a normal deploy always has one.
+- By hand: set `GH_TOKEN` in the brand's `.env`, or sign in with `gh auth login`.
+
+## 2026-12-22: omega keeps a repo's description as the config says it ([#1198](https://github.com/omegajs-dev/omega/issues/1198))
+
+- `omega manage` replaces the description of the brand's source and website repos when it differs, one typed on GitHub by hand included. A desktop deploy does the same for the releases repo. Each was set only when the repo was made.
+- By hand: put the text you want for the source repo in `brand.description`. An empty one leaves GitHub's alone.
+
+## 2026-12-22: an extension's static files take `{{ }}` tokens ([#1158](https://github.com/omegajs-dev/omega/issues/1158))
+
+- A static text file under an extension's `src/` takes `{{ brand.name }}`, as a view does: `.html` outside `src/views/`, `.md`, `.liquid`, `.json`, `.yml` and `.yaml`. A `[ site.brand.name ]` left behind ships as written, and nothing says so.
+- By hand: write `[ site.<path> ]` as `{{ <path> }}` in those files. Find them with `grep -rnE "\[ *site\." src/`.
+- Any `{{ <path> }}` in such a file that matches a config key is now filled, one meant for another template engine included. By hand: rename the variable where that engine should fill it.
+
+## 2026-12-22: the extension's `logger-lite` exports `createLogger` ([#1205](https://github.com/omegajs-dev/omega/issues/1205))
+
+- `@omega.js/extension/lib/logger-lite` exports `createLogger(name)` in place of a class. `omega.logger` in an extension has a `tag`, such as `[@omega.js/extension:popup]`, and no `name`.
+- By hand: `const { createLogger } = require('@omega.js/extension/lib/logger-lite')`, drop `new`, and read `logger.tag`.
+- A logger's methods can no longer be assigned. By hand, to capture its lines: swap the `console` method, or give the object a new `logger`.
+
+## 2026-12-22: `allowSubdomainAuth: false` sends a visitor to `brand.url`'s host ([#1207](https://github.com/omegajs-dev/omega/issues/1207))
+
+- A page on a subdomain of the brand's own host is sent to that host. Every other host stays where it is: `localhost`, a preview address, another site. It was the last two parts of the address, so `example.co.uk` was sent to `co.uk`.
+- By hand, for a brand with that setting whose `brand.url` is itself a subdomain: it now signs in on that subdomain. To sign in on the parent site, set `brand.url` to it.
+
+## 2026-12-22: every omega command that starts Chrome finds it one way ([#1214](https://github.com/omegajs-dev/omega/issues/1214))
+
+- `omega audit` no longer finds a system Chrome by itself. By hand, on a machine with no puppeteer Chrome: run `npx puppeteer browsers install chrome`, or set `CHROME_PATH`.
+- `CHROME_PATH`, where it is set, now picks the Chrome of every test lane too, and a path that names no file fails. By hand: unset it, or point it at the Chrome the tests should use.
+- The MCP router's `chrome-devtools-extension` upstream reads it as well. By hand, for that one: name a Chromium or a Chrome for Testing, since Google's own Chrome loads no extension there.
+
+## 2026-12-22: a desktop test's main process reaches this machine alone ([#1360](https://github.com/omegajs-dev/omega/issues/1360))
+
+- On a normal run a `main` or `boot` case that calls a real host from the main process, through Node's `fetch` or `https`, fails with the code `CONNECT_TRAP`. A local server and the emulators still answer.
+- By hand: start a local server in the case, answer the call in the test, or run that case under `--extended`.
+
+## 2026-12-22: `false` turns a desktop section off ([#1469](https://github.com/omegajs-dev/omega/issues/1469))
+
+- `autoUpdate: false`, `remoteConfig: false`, `restartManager: false` and `startup: false` now do what `enabled: false` in the section does, where they passed the config check and changed nothing. `releases: false` is accepted too, and turns off publishing and the site's download links.
+- By hand, for a brand that holds one of them and wants the feature on: delete the line.
+
+## 2026-12-22: a backend's own unit suites and a comment in `firebase.json` ([#1211](https://github.com/omegajs-dev/omega/issues/1211))
+
+- Every backend verb reads past a comment in `firebase.json`. A target's own `test/unit/registration.test.js` and `test/unit/rules-posture.test.js` still fail on one: omega copies the two once and never rewrites them.
+- By hand, for a brand with comments in it, in both files: add `const JSON5 = require('@omega.js/backend').require('json5');` at the top, and read `firebase.json` with `JSON5.parse` in place of `JSON.parse`.
+
+## 2026-12-22: `omega update` holds a 0.x minor, and a lock omega writes waits 7 days ([#977](https://github.com/omegajs-dev/omega/issues/977), [#979](https://github.com/omegajs-dev/omega/issues/979))
+
+- In 0.x the second number is the breaking one, so 0.16 to 0.18 is held as a major is. Omega's own packages are the exception. By hand: read the release notes, then run `npx omega update --major`.
+- `omega i local`, `omega i live` and the deploy of a linked brand take no release younger than 7 days, omega's own packages and `workkit-core` aside. By hand: use npm 11.17 or later, since an older one fails there in the week of an omega release.
+- By hand, for a linked brand that took a young release with `--force-fresh`: its deploy fails until that release has aged, so run `npx omega i live` first.
+
 ## 2026-12-20: one Node version for a whole brand, set in config ([#1197](https://github.com/omegajs-dev/omega/issues/1197), [#1141](https://github.com/omegajs-dev/omega/issues/1141))
 
 - Every target installs, tests and deploys on one Node version, the config's `node.toolchain` (24). Only the functions uploaded to Google run on another, `targets.backend.node.runtime` (22). Both are framework defaults, so a brand writes neither ([config.md](config.md#the-node-versions-node)).
@@ -125,7 +235,7 @@ input, not its implementation. The legacy repos stay read-only reference
   - By hand: move the DSN and each setting of `client.sentry.config` to `monitoring.providers.sentry`, then delete `client.sentry`.
 - **`client.firebase.app.config`**: the client finds no Firebase config, so sign-in does not start and the API address cannot derive from the project id. By hand: move it to `cloud.config`.
 - **`client.firebase.messaging.config.vapidKey`**: the client asks for push tokens with no VAPID key of yours, and nothing says so. By hand: move it to `cloud.messaging.vapidKey`.
-- **`startup.openAtLogin: true` or `false`**, or `omega.startup.setOpenAtLogin(true)`: the app throws at startup, or at the call, naming the object form. By hand: `startup: { openAtLogin: { enabled: true } }` and `setOpenAtLogin({ enabled: true })`.
+- **`startup.openAtLogin: true`**, or a boolean handed to `omega.startup.setOpenAtLogin()`: the app throws at startup, or at the call, naming the object form. By hand: `startup: { openAtLogin: { enabled: true } }` and `setOpenAtLogin({ enabled: true })`.
 - **An older runner install on the Windows signing box** (`%LOCALAPPDATA%\em-runner`, an `em-runner`-registered `C:\actions-runners`, `em-runner-*.cmd` Startup shortcuts, the `omega-runner-watcher` service, `omega-runner-*` scheduled tasks, `actions.runner.*` services under a runner home): `omega runner` no longer names or removes it, and a live `em-runner` listener keeps picking up signing jobs.
   - By hand, on the box: delete the `em-runner-*.cmd` shortcuts; in each old runner folder run `config.cmd remove --token <a removal token>` (or delete the runner under the org's Settings, Actions, Runners), end its `Runner.Listener.exe` and delete the folder.
   - Then `sc delete omega-runner-watcher`; `schtasks /Delete /TN <name> /F` for each `omega-runner-*` task; `sc delete <name>` for each `actions.runner.*` service whose program sits in a runner home; then `npx omega runner install`.
@@ -1075,7 +1185,7 @@ Full contract: [config.md](config.md#the-repo-block-and-the-repos-it-derives-883
 | The releases repo | `targets.desktop.releases: { owner, repo }` | nothing | Delete both keys. `releases: {}` stays the presence switch for the site's download links |
 | Repo visibility | `repo.providers.github.private` | the brand root `package.json` `private` field | Make sure the brand root says `private: true` (or `false` on purpose): the manage walk reconciles the repo to it in both directions |
 | Where a web target is served from | implicit (Pages on the source repo) | `targets.<name>.hosting.provider`, default `github`, web targets only | Nothing to write unless a target is hosted elsewhere later; a non-web target carrying `hosting` is a validation error |
-| The website's home | the source repo's `gh-pages` branch + its custom domain | the target's own `<brand.id>-<name>` repo, `gh-pages` force-orphan, Pages with the target's url as the custom domain | 1) `omega manage`: it creates `<brand.id>-<name>` and reports that Pages is still on the home repo. 2) On the HOME repo, remove the custom domain and disable Pages (`gh api -X DELETE repos/<org>/<brand.id>-omega/pages`), then delete its `gh-pages` branch. ORDER MATTERS: a custom domain can be claimed by only one repo, so the home repo has to let go before the website repo can take it. 3) `omega deploy --direct` in `targets/<name>` (or dispatch) so the new repo gets its `gh-pages` branch. 4) `omega manage` again to set the Pages source and the domain |
+| The website's home | the source repo's `gh-pages` branch + its custom domain | the target's own `<brand.id>-<name>` repo, `gh-pages` at most two commits long, Pages with the target's url as the custom domain | 1) `omega manage`: it creates `<brand.id>-<name>` and reports that Pages is still on the home repo. 2) On the HOME repo, remove the custom domain and disable Pages (`gh api -X DELETE repos/<org>/<brand.id>-omega/pages`), then delete its `gh-pages` branch. ORDER MATTERS: a custom domain can be claimed by only one repo, so the home repo has to let go before the website repo can take it. 3) `omega deploy --direct` in `targets/<name>` (or dispatch) so the new repo gets its `gh-pages` branch. 4) `omega manage` again to set the Pages source and the domain |
 | The cross-repo token | `GH_TOKEN` on the source repo | unchanged | Rotate nothing: the same secret already has the scope the website and releases pushes need |
 | The backend resolved repo (`config.resolved.github`) | `{ owner, name, repo }` with empty strings when unset | `sourceRepo(config)`: `{ owner, name, slug }` or `null` | A consumer reading `.repo` reads `.slug`; a brand with no `repo` block gets `null`, so a route that needs the repo guards on it and names `repo.org` |
 | The extension release channel | a release on the SOURCE repo, uploaded with the same-repo Actions token | `<brand.id>-releases`, tag `<target name>-v<version>`, uploaded with `GH_TOKEN` | Nothing to write. The composed `publish.yml` regenerates on the next deploy dry run; delete the old `extension-v*` releases on the home repo when convenient |
@@ -1156,7 +1266,7 @@ Full contract: [config.md](config.md#the-repo-block-and-the-repos-it-derives-883
 | Bundler overrides | `config.em.webpack.externals`: an array of extra module names the desktop webpack build marked `commonjs2` external | GONE ([#737](https://github.com/omegajs-dev/omega/issues/737)): the bundler is esbuild and there is no consumer-facing override key. The externals set is the framework's native-module list plus what the consumer's own `package.json` declares from it | Delete the key. Nothing replaces it: ESM-only dependencies BUNDLE (a CommonJS bundle keeps `import.meta.url`, [#906](https://github.com/omegajs-dev/omega/issues/906)), and native modules stay external through the framework's own list. A consumer with a genuinely native module the list does not name raises it upstream: the list lives in `src/gulp/tasks/bundle.js` (`nativeExternals`) and grows there, so every brand gets the fix |
 | Gulp task name | `webpack` — `npm run gulp -- webpack`, and `[@omega.js/desktop:webpack]` in the logs | `bundle` — `npm run gulp -- bundle`, `[@omega.js/desktop:bundle]` ([#737](https://github.com/omegajs-dev/omega/issues/737)) | Nothing for a normal consumer: the `build` / `package` / `publish` verbs are unchanged and nobody's npm scripts name the sub-task. Rename it in anything that invokes the gulp task directly, or greps `build.log` for the old tag |
 | Downloads mirror | `targets.desktop.downloads: { enabled, owner, repo, tag }`: a second public repo (`download-server`) holding one `installer` tag of fixed-name copies of every artifact, written by the `mirror-downloads` gulp task and by `finalize-release` | GONE ([#799](https://github.com/omegajs-dev/omega/issues/799)): ONE public releases repo per brand, `<brand.id>-releases` by default, whose assets already carry no version ([#620](https://github.com/omegajs-dev/omega/issues/620)), so `/releases/latest/download/<asset>` is the permanent link the mirror existed to provide. All four `downloads.*` keys are retired keys a carrying config now fails validation on | Delete the `downloads` block. Nothing replaces it: the site already links the releases repo, and `targets.desktop.releases` (both keys optional) addresses it. If a published link points at the old mirror repo, redirect it or re-point it at `https://github.com/<owner>/<brand.id>-releases/releases/latest/download/<asset>` |
-| Startup config | `startup.openAtLogin: true\|false`, a bare boolean | `startup: { openAtLogin: { enabled, mode } }` (`startup.mode` is a SEPARATE knob: the user-launch mode) | Rewrite the boolean as the object under the same `openAtLogin` key. A boolean throws at startup, naming the object form ([the 2026-12-19 section](#2026-12-19-omega-stops-reading-the-old-shapes-left-outside-migrate-1395)) |
+| Startup config | `startup.openAtLogin: true\|false`, a bare boolean | `startup: { openAtLogin: { enabled, mode } }` (`startup.mode` is a SEPARATE knob: the user-launch mode) | Rewrite `true` as the object under the same key: it throws at startup. A `false` still reads as off ([the 2026-12-19 section](#2026-12-19-omega-stops-reading-the-old-shapes-left-outside-migrate-1395)) |
 
 ## `browser-extension-manager` → `@omega.js/extension`
 

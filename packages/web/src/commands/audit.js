@@ -15,6 +15,7 @@ const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const Logger = require('@omega.js/devkit/logger');
 const { isInside } = require('@omega.js/devkit/typed-path');
+const { resolveChrome } = require('@omega.js/devkit/chrome');
 const { clearLockOnExit } = require('@omega.js/devkit/chrome-lock');
 const { camelCase } = require('@omega.js/client/modules/text-case.js');
 const { consumerPaths } = require('../consumer.js');
@@ -267,50 +268,29 @@ function serveDist(outDir) {
 }
 
 /**
- * Headless Chrome, found the way every browser lane in this repo finds it:
- * puppeteer's downloaded Chrome for Testing (test/e2e/flows.serial.test.js,
- * packages/extension's chromium runner), with CHROME_PATH (chrome-launcher's
- * own convention) winning when set. Null means "let chrome-launcher find a
- * system Chrome"; nothing here hardcodes a path.
- * @param {object} [options]
- * @param {object} [options.env] - the environment holding CHROME_PATH (default: process.env)
- * @returns {string|null} absolute Chrome executable path
- */
-function resolveChromePath({ env = process.env } = {}) {
-  if (env.CHROME_PATH) {
-    return env.CHROME_PATH;
-  }
-
-  // puppeteer is not a dependency of this framework — it is the repo's test
-  // browser, present in dev and absent in a consumer install. Missing is an
-  // expected external condition, not a bug: fall through to system Chrome.
-  try {
-    const executable = require('puppeteer').executablePath();
-    return jetpack.exists(executable) === 'file' ? executable : null;
-  } catch (e) {
-    return null;
-  }
-}
-
-/**
- * Launch headless Chrome for Lighthouse to drive. chrome-launcher always kills it, so its
- * lock folder in the temp folder goes once the process has ended (devkit's chrome-lock).
+ * Launch headless Chrome for Lighthouse to drive, the one devkit's chrome.js names.
+ * Its `kill()` ends it by force, so its lock folder in the temp folder goes once
+ * the process has ended (devkit's chrome-lock).
  * @param {object} [options]
  * @param {object} [options.env] - the environment Chrome is found by and runs in (default: process.env)
  * @returns {Promise<object>} the chrome-launcher instance (`.port`, `.process`, `.kill()`)
  */
 async function launchChrome({ env = process.env } = {}) {
-  const { launch } = await import('chrome-launcher');
+  const chromePath = resolveChrome({ env });
+  const { launch, killAll } = await import('chrome-launcher');
 
   let chrome;
   try {
     chrome = await launch({
-      chromePath: resolveChromePath({ env }) || undefined,
+      chromePath,
       chromeFlags: ['--headless', '--disable-gpu', '--no-sandbox'],
       envVars: env,
     });
   } catch (error) {
-    throw new Error(`Could not launch headless Chrome (${error.message}). Install one with \`npx puppeteer browsers install chrome\`, or point CHROME_PATH at an executable`);
+    // chrome-launcher leaves a Chrome that never answered running and hands back no way to
+    // end it. Nothing else in this process starts one through it.
+    killAll();
+    throw new Error(`Could not launch headless Chrome at ${chromePath} (${error.message})`);
   }
   clearLockOnExit(chrome.process);
   return chrome;
@@ -465,6 +445,5 @@ module.exports.pageMetrics = pageMetrics;
 module.exports.formatSummary = formatSummary;
 module.exports.resolveFile = resolveFile;
 module.exports.serveDist = serveDist;
-module.exports.resolveChromePath = resolveChromePath;
 module.exports.launchChrome = launchChrome;
 module.exports.auditPage = auditPage;

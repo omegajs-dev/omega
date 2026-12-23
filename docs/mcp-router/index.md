@@ -24,7 +24,7 @@ client ──stdio──> router ──┬──> chrome-devtools           (npx
                            └──> …your overlay upstreams
 ```
 
-The package RUNS from `dist/`: its prepare copies `src/` there and vendors the devkit modules the code requires (`env-file`, `process-tree`, `stop-signals`, `write-json`) into `dist/vendor/`, the frameworks' prepare guard and vendor hook, so the published tarball ships `bin/`, `dist/` and `servers/` and never `src/`. The table names the sources.
+The package RUNS from `dist/`: its prepare copies `src/` there and vendors the devkit modules the code requires (`chrome`, `env-file`, `omega-home`, `process-tree`, `stop-signals`, `write-json`) into `dist/vendor/`, the frameworks' prepare guard and vendor hook, so the published tarball ships `bin/`, `dist/` and `servers/` and never `src/`. The table names the sources.
 
 | File | Concern |
 |---|---|
@@ -35,7 +35,7 @@ The package RUNS from `dist/`: its prepare copies `src/` there and vendors the d
 | [src/lib/registry.js](../../packages/mcp-router/src/lib/registry.js) | The layered registry: bundled + overlay, merged by the one config merge, the overlay-only write path |
 | [src/lib/env.js](../../packages/mcp-router/src/lib/env.js) | `.env` loading, `${NAME}` / `${NAME:-default}` interpolation including the reserved `${MCP_ROUTER_ROOT}`, and the bare `node`/`npm`/`npx` bin resolution every spawn shape goes through |
 | [src/lib/paths.js](../../packages/mcp-router/src/lib/paths.js) | Where the layers are, plus the two `MCP_ROUTER_*` settings that move them |
-| [src/launch-cft.js](../../packages/mcp-router/src/launch-cft.js) | Finds the newest Chrome for Testing in puppeteer's cache (platform-aware) and execs the MCP server against it |
+| [src/launch-cft.js](../../packages/mcp-router/src/launch-cft.js) | Execs the MCP server against the Chrome devkit names ([which Chrome](../devkit/index.md#which-chrome)), or exits 1 saying why there is none |
 | [src/launch-omega-extension.js](../../packages/mcp-router/src/launch-omega-extension.js) | Runs the extension MCP server this package ships, beside it at `servers/omega-extension/index.js` |
 | [servers/omega-extension/](../../packages/mcp-router/servers/omega-extension/) | That server: the MCP-to-WebSocket bridge to the OMEGA Companion extension, its tool list, and the upstream's bundled `config.json` |
 
@@ -74,14 +74,15 @@ A tool-list-changed notification follows each of them, so the client re-lists.
 |---|---|---|---|
 | `chrome-devtools` | `npx -y chrome-devtools-mcp@1.4.0 --isolated --acceptInsecureCerts --usage-statistics=false` | auto | The session's private Chrome, throwaway profile |
 | `chrome-devtools-electron` | `npx -y chrome-devtools-mcp@1.4.0 --browserUrl=http://127.0.0.1:${OMEGA_CDP_PORT:-9222} --usage-statistics=false` | auto | Attaches to a running omega desktop dev app. No shell: the router expands the `${NAME:-default}` itself, so the command still goes through bin resolution |
-| `chrome-devtools-extension` | `node ${MCP_ROUTER_ROOT}/dist/launch-cft.js` | on-demand | Chrome for Testing + the unpacked extension at `$OMEGA_EXTENSION_PATH`; 34 tools, hence on-demand |
+| `chrome-devtools-extension` | `node ${MCP_ROUTER_ROOT}/dist/launch-cft.js` | on-demand | Puppeteer's Chrome for Testing, or the one `CHROME_PATH` names, + the unpacked extension at `$OMEGA_EXTENSION_PATH`; 34 tools, hence on-demand |
 | `omega-extension` | `node ${MCP_ROUTER_ROOT}/dist/launch-omega-extension.js` | auto | The OMEGA companion extension's automation bridge. Needs nothing installed: the server ships here ([#927](https://github.com/omegajs-dev/omega/issues/927)) |
 
 Each ships with its tool schemas cached, so a fresh install lists tools without spawning anything.
 
 `omega-extension` needs the extension itself at the other end of its socket, and that is the ONE thing to install: the OMEGA Companion on the Chrome Web Store for use, or, to develop it, `omega-omega/targets/extension/packaged/chrome/raw/` loaded unpacked at `chrome://extensions` (Developer mode on; `npx omega build --target=extension` at the `omega-omega` brand root writes it, and a brand still on a pre-[#867](https://github.com/omegajs-dev/omega/issues/867) framework writes `packaged/chromium/raw/` under the old browser vocabulary). The extension is the brand's own target, not the router's and not the manager's: whichever side holds the socket, the port is 9876 and `OMEGA_EXTENSION_PORT` moves the server half of it.
 
-`launch-cft.js` replaces a mac-arm64-only shell glob with a real lookup over `~/.cache/puppeteer/chrome/`: it knows each platform's shape (`chrome-mac-arm64`/`chrome-mac-x64` → `*.app/Contents/MacOS/*`, `chrome-linux64/chrome`, `chrome-win64/chrome.exe`), picks the highest version numerically, and fails loudly with the `npx puppeteer browsers install chrome` hint rather than falling back to the user's own Chrome.
+- `launch-cft.js` starts the Chrome devkit's one lookup names: `CHROME_PATH`, else the Chrome of a puppeteer found from the folder the router was started in, else the newest in puppeteer's download folder ([which Chrome](../devkit/index.md#which-chrome)). With none it fails loudly with the `npx puppeteer browsers install chrome` hint, never falling back to the user's own Chrome.
+- chrome-devtools-mcp loads the unpacked extension with `--load-extension`, which Google's own Chrome ignores. So for this upstream `CHROME_PATH` names a Chromium or a Chrome for Testing, or is unset.
 
 ## Config layering
 

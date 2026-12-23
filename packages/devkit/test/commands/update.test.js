@@ -2,7 +2,7 @@
  * `omega update` core: classification, wanted-resolution, quarantine math,
  * file:-spec skipping, install selection, and install-command routing (npu vs
  * npm). Every lookup reads a real registry on a loopback port, set through the
- * env as npm's own is; only the install itself is recorded and never run.
+ * env as npm's own is; the install is recorded, but for one through real npm.
  */
 const assert = require('node:assert/strict');
 const { describe, test, before, after, mkTmp } = require('@omega.js/devkit/test');
@@ -11,11 +11,9 @@ const path = require('node:path');
 
 const update = require('../../src/update.js');
 const { startRegistry } = require('@omega.js/devkit/test/loopback-registry');
+const { day, agedPackage, npmEnv } = require('../lib/_aged-package.js');
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
-
-// A publish time <daysAgo> whole days before this run
-const day = (daysAgo) => new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000).toISOString();
 
 // What the registry holds
 const REGISTRY = {
@@ -48,6 +46,35 @@ const REGISTRY = {
     latest: '1.1.0',
     versions: ['1.0.0', '1.1.0'],
     time: { '1.1.0': day(1), '1.0.0': day(60) },
+  },
+  // 0.x, where the second number is the breaking one
+  'alpha-pkg': {
+    latest: '0.18.0',
+    versions: ['0.16.0', '0.16.2', '0.18.0'],
+    time: { '0.18.0': day(40), '0.16.2': day(80) },
+  },
+  // `latest` is old and breaking, and the one release in range is too young
+  'patched-pkg': {
+    latest: '0.18.0',
+    versions: ['0.16.0', '0.16.2', '0.18.0'],
+    time: { '0.18.0': day(40), '0.16.2': day(1), '0.16.0': day(90) },
+  },
+  // A release too young to take, over one that has waited long enough
+  'weekly-pkg': {
+    latest: '0.35.5',
+    versions: ['0.35.2', '0.35.4', '0.35.5'],
+    time: { '0.35.5': day(0), '0.35.4': day(32), '0.35.2': day(90) },
+  },
+  // `latest` is too young, and an old release past it sits under another tag
+  'tagged-pkg': {
+    latest: '3.1.0',
+    versions: ['2.0.0', '3.0.0', '3.1.0', '4.0.0'],
+    time: { '4.0.0': day(200), '3.1.0': day(1), '3.0.0': day(30), '2.0.0': day(400) },
+  },
+  'workkit-core': {
+    latest: '0.119.1',
+    versions: ['0.119.0', '0.119.1'],
+    time: { '0.119.1': day(1), '0.119.0': day(3) },
   },
 };
 
@@ -85,6 +112,21 @@ function collectLogger() {
   return { lines, log: (line) => lines.push(String(line)), warn: (line) => lines.push(`WARN ${line}`) };
 }
 
+/**
+ * `omega update` over one dependency at its manifest version, its installs recorded.
+ * @param {string} name
+ * @param {string} spec - What the manifest holds
+ * @param {object} [flags] - The run's flags
+ * @returns {Promise<{ commands: string[], lines: string[], selection: object|null }>}
+ */
+async function runOver(name, spec, flags = {}) {
+  const dir = stageTarget({ name: 'one', dependencies: { [name]: spec } }, { [name]: spec.replace(/^[~^]/, '') });
+  const logger = collectLogger();
+  const commands = [];
+  const { selection } = await update.runUpdate({ dir, logger, env, hasNpu: false, execFn: (command) => commands.push(command), ...flags });
+  return { commands, lines: logger.lines, selection };
+}
+
 // ─── The quarantine allowlist ────────────────────────────────────────────────
 
 /** One run holding a family release and a third-party release, both 1 day old. */
@@ -107,12 +149,24 @@ describe('update', () => {
 
   // ─── Version math ────────────────────────────────────────────────────────────
   test('classifyBump: patch / minor / major / equal', () => {
-    assert.strictEqual(update.classifyBump('1.2.3', '1.2.9'), 'patch');
-    assert.strictEqual(update.classifyBump('1.2.3', '1.5.0'), 'minor');
-    assert.strictEqual(update.classifyBump('1.2.3', '2.0.0'), 'major');
-    assert.strictEqual(update.classifyBump('0.1.0', '0.2.0'), 'minor');
-    assert.strictEqual(update.classifyBump('1.2.3', '1.2.3'), null);
-    assert.strictEqual(update.classifyBump('nonsense', '1.0.0'), null);
+    const bump = (from, to) => update.classifyBump(from, to, 'stable-pkg');
+    assert.strictEqual(bump('1.2.3', '1.2.9'), 'patch');
+    assert.strictEqual(bump('1.2.3', '1.5.0'), 'minor');
+    assert.strictEqual(bump('1.2.3', '2.0.0'), 'major');
+    assert.strictEqual(bump('1.2.3', '1.2.3'), null);
+    assert.strictEqual(bump('nonsense', '1.0.0'), null);
+  });
+
+  test('classifyBump: a 0.x minor and a 0.0.x patch are breaking', () => {
+    const bump = (from, to) => update.classifyBump(from, to, 'alpha-pkg');
+    assert.strictEqual(bump('0.1.0', '0.2.0'), 'major');
+    assert.strictEqual(bump('0.1.0', '0.1.5'), 'patch');
+    assert.strictEqual(bump('0.0.1', '0.0.2'), 'major');
+  });
+
+  test('classifyBump: in the @omega.js family only a new first number is breaking', () => {
+    assert.strictEqual(update.classifyBump('0.54.1', '0.55.0', '@omega.js/web'), 'minor');
+    assert.strictEqual(update.classifyBump('0.55.0', '1.0.0', '@omega.js/web'), 'major');
   });
 
   test('compareVersions: ordering incl. prerelease-before-release', () => {
@@ -131,16 +185,10 @@ describe('update', () => {
     assert.strictEqual(update.resolveWanted('1', versions), '1.4.2');
   });
 
-  test('resolveWanted: 0.x caret pins the minor', () => {
-    const versions = ['0.2.0', '0.2.9', '0.3.0'];
+  test('resolveWanted: 0.x caret pins the minor, 0.0.x the patch', () => {
+    const versions = ['0.0.1', '0.0.2', '0.2.0', '0.2.9', '0.3.0'];
     assert.strictEqual(update.resolveWanted('^0.2.0', versions), '0.2.9');
-  });
-
-  test('highestWithin: patch / minor / latest tiers', () => {
-    const versions = REGISTRY['breaking-pkg'].versions;
-    assert.strictEqual(update.highestWithin(versions, '1.0.0', 'patch'), '1.0.0');
-    assert.strictEqual(update.highestWithin(versions, '1.0.0', 'minor'), '1.9.4');
-    assert.strictEqual(update.highestWithin(versions, '1.0.0', 'latest'), '3.0.0');
+    assert.strictEqual(update.resolveWanted('^0.0.1', versions), '0.0.1');
   });
 
   test('isRegistrySpec: file/link/git/url/shorthand specs are non-registry', () => {
@@ -190,7 +238,7 @@ describe('update', () => {
 
     const breaking = report.rows.find((row) => row.name === 'breaking-pkg');
     assert.strictEqual(breaking.bump, 'major');
-    assert.strictEqual(breaking.minorTarget, '1.9.4');
+    assert.deepStrictEqual(breaking.versions, ['1.0.0', '1.1.0', '1.9.4', '3.0.0'], 'every published version');
     assert.strictEqual(breaking.group, 'dev');
 
     // prod rows sort before dev rows
@@ -218,22 +266,39 @@ describe('update', () => {
     const selection = update.selectUpdates(rows, { minAge: 7 });
 
     assert.deepStrictEqual(selection.updates, [
-      { name: 'stable-pkg', group: 'prod', from: '1.2.3', to: '1.4.2', bump: 'minor' },
-      { name: 'breaking-pkg', group: 'dev', from: '1.0.0', to: '1.9.4', bump: 'minor' },
+      { name: 'stable-pkg', group: 'prod', spec: '^1.2.3', from: '1.2.3', to: '1.4.2', bump: 'minor' },
+      { name: 'breaking-pkg', group: 'dev', spec: '^1.0.0', from: '1.0.0', to: '1.9.4', bump: 'minor' },
     ], 'minor tier applies; breaking-pkg rides to its same-major top, never 3.0.0');
 
     assert.strictEqual(selection.quarantined.length, 1);
     assert.strictEqual(selection.quarantined[0].name, 'fresh-pkg');
     assert.strictEqual(selection.quarantined[0].ageDays, 2);
+    assert.strictEqual(selection.quarantined[0].instead, null, '2.0.5 is above the manifest\'s 2.0.0, and is the copy installed already');
 
     assert.deepStrictEqual(selection.majorsHeld, [{ name: 'breaking-pkg', from: '1.0.0', to: '3.0.0' }]);
+  });
+
+  test('selectUpdates: with --major the fallback under a young latest stops at latest, never a release past it under another tag', async () => {
+    const { selection } = await runOver('tagged-pkg', '^2.0.0', { major: true });
+
+    assert.deepStrictEqual(selection.updates.map(({ from, to }) => ({ from, to })), [{ from: '2.0.0', to: '3.0.0' }]);
+    assert.deepStrictEqual(selection.quarantined.map(({ to, instead }) => ({ to, instead })), [{ to: '3.1.0', instead: '3.0.0' }]);
+  });
+
+  test('selectUpdates: a young version already installed is the one taken, and nothing is held', async () => {
+    const dir = stageTarget({ name: 'in', dependencies: { 'weekly-pkg': '^0.35.2' } }, { 'weekly-pkg': '0.35.5' });
+    const { rows } = await update.buildUpdateReport({ dir, env, minAge: 7 });
+    const selection = update.selectUpdates(rows, { minAge: 7 });
+
+    assert.deepStrictEqual(selection.updates.map(({ to }) => to), ['0.35.5']);
+    assert.deepStrictEqual(selection.quarantined, []);
   });
 
   test('selectUpdates: --major unlocks latest; --min-age 0 releases the quarantine', async () => {
     const rows = await fixtureRows();
     const withMajor = update.selectUpdates(rows, { major: true, minAge: 7 });
     const breaking = withMajor.updates.find((entry) => entry.name === 'breaking-pkg');
-    assert.deepStrictEqual(breaking, { name: 'breaking-pkg', group: 'dev', from: '1.0.0', to: '3.0.0', bump: 'major' });
+    assert.deepStrictEqual(breaking, { name: 'breaking-pkg', group: 'dev', spec: '^1.0.0', from: '1.0.0', to: '3.0.0', bump: 'major' });
     assert.strictEqual(withMajor.majorsHeld.length, 0);
 
     const forced = update.selectUpdates(rows, { minAge: 0 });
@@ -244,8 +309,8 @@ describe('update', () => {
   // ─── Install command routing ─────────────────────────────────────────────────
   test('buildInstallCommands: npu when present, npm otherwise; dev group gets --save-dev', () => {
     const updates = [
-      { name: 'a', group: 'prod', from: '1.0.0', to: '1.1.0' },
-      { name: 'b', group: 'dev', from: '2.0.0', to: '2.0.1' },
+      { name: 'a', group: 'prod', spec: '^1.0.0', from: '1.0.0', to: '1.1.0' },
+      { name: 'b', group: 'dev', spec: '^2.0.0', from: '2.0.0', to: '2.0.1' },
     ];
     assert.deepStrictEqual(update.buildInstallCommands(updates, { hasNpu: true }), [
       { command: 'npu install a@1.1.0', group: 'prod' },
@@ -254,11 +319,25 @@ describe('update', () => {
     assert.deepStrictEqual(update.buildInstallCommands(updates, { hasNpu: false })[0].command, 'npm install a@1.1.0');
   });
 
-  test('buildInstallCommands: an @omega.js dep installs --save-exact — the family pin survives its own mover', () => {
+  test('buildInstallCommands: a range keeps its shape: ^ bare, ~ and an exact pin by their own save flag', () => {
     const updates = [
-      { name: 'a', group: 'prod', from: '1.0.0', to: '1.1.0' },
-      { name: '@omega.js/web', group: 'prod', from: '0.4.0', to: '0.5.0' },
-      { name: '@omega.js/manager', group: 'dev', from: '0.4.0', to: '0.5.0' },
+      { name: 'a', group: 'prod', spec: '1.0.0', from: '1.0.0', to: '1.1.0' },
+      { name: 'b', group: 'prod', spec: '~1.0.0', from: '1.0.0', to: '1.0.4' },
+      { name: 'c', group: 'prod', spec: '^1.0.0', from: '1.0.0', to: '1.2.0' },
+    ];
+
+    assert.deepStrictEqual(update.buildInstallCommands(updates, { hasNpu: false }), [
+      { command: 'npm install c@1.2.0', group: 'prod' },
+      { command: 'npm install b@1.0.4 --save-prefix="~"', group: 'prod' },
+      { command: 'npm install a@1.1.0 --save-exact', group: 'prod' },
+    ]);
+  });
+
+  test('buildInstallCommands: an @omega.js dep installs --save-exact whatever its spec, so a hand-typed range heals to the family pin', () => {
+    const updates = [
+      { name: 'a', group: 'prod', spec: '^1.0.0', from: '1.0.0', to: '1.1.0' },
+      { name: '@omega.js/web', group: 'prod', spec: '^0.4.0', from: '0.4.0', to: '0.5.0' },
+      { name: '@omega.js/manager', group: 'dev', spec: '0.4.0', from: '0.4.0', to: '0.5.0' },
     ];
 
     assert.deepStrictEqual(update.buildInstallCommands(updates, { hasNpu: false }), [
@@ -331,6 +410,52 @@ describe('update', () => {
     assert.deepStrictEqual(calls, ['npu install fresh-pkg@2.1.0']);
   });
 
+  test('runUpdate bare: an exact 0.x pin takes the patch and holds the next minor as breaking', async () => {
+    const { commands, selection } = await runOver('alpha-pkg', '0.16.0');
+
+    assert.deepStrictEqual(commands, ['npm install alpha-pkg@0.16.2 --save-exact']);
+    assert.deepStrictEqual(selection.majorsHeld, [{ name: 'alpha-pkg', from: '0.16.0', to: '0.18.0' }]);
+  });
+
+  test('runUpdate --major: the same pin moves to the next 0.x minor, still exact', async () => {
+    const { commands } = await runOver('alpha-pkg', '0.16.0', { major: true });
+    assert.deepStrictEqual(commands, ['npm install alpha-pkg@0.18.0 --save-exact']);
+  });
+
+  test('runUpdate through real npm: the manifest holds the moved pin with no prefix', async (t) => {
+    const own = await startRegistry({ 'pinned-pkg': agedPackage('pinned-pkg', { '1.0.0': 90, '1.0.1': 30 }) });
+    t.after(own.close);
+    const dir = stageTarget({ name: 'pinned', version: '1.0.0', private: true, dependencies: { 'pinned-pkg': '1.0.0' } });
+    const logger = collectLogger();
+
+    await update.runUpdate({ dir, logger, env: npmEnv(own), hasNpu: false });
+
+    const { dependencies } = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+    assert.deepStrictEqual(dependencies, { 'pinned-pkg': '1.0.1' }, logger.lines.join('\n'));
+  });
+
+  test('runUpdate bare: a release too young never blocks the older one under it, and the held line names both', async () => {
+    const { commands, lines, selection } = await runOver('weekly-pkg', '^0.35.2');
+
+    assert.deepStrictEqual(commands, ['npm install weekly-pkg@0.35.4']);
+    assert.deepStrictEqual(selection.quarantined.map(({ name, to, ageDays, instead }) => ({ name, to, ageDays, instead })), [
+      { name: 'weekly-pkg', to: '0.35.5', ageDays: 0, instead: '0.35.4' },
+    ]);
+    assert.ok(lines.some((line) => line.startsWith('WARN held weekly-pkg@0.35.5') && line.includes('installing 0.35.4 instead')), lines.join('\n'));
+  });
+
+  test('runUpdate --dry-run: the row of a release too young names the version a run takes, and nothing installs', async () => {
+    const { commands, lines } = await runOver('weekly-pkg', '^0.35.2', { dryRun: true });
+
+    assert.deepStrictEqual(commands, []);
+    assert.match(lines.join('\n'), /weekly-pkg.*QUARANTINED, takes 0\.35\.4/);
+  });
+
+  test('runUpdate --dry-run: a row reads QUARANTINED when the release in range is the young one, though latest is old', async () => {
+    const { lines } = await runOver('patched-pkg', '^0.16.0', { dryRun: true });
+    assert.match(lines.join('\n'), /patched-pkg.*QUARANTINED/);
+  });
+
   test('updateFlags: the four flags of a command line, and nothing else it holds', () => {
     assert.deepStrictEqual(
       update.updateFlags({ _: ['update'], 'dry-run': true, dryRun: true, major: true, 'min-age': '3', minAge: '3', 'force-fresh': true, forceFresh: true, only: ['x'] }),
@@ -347,13 +472,24 @@ describe('update', () => {
     const lines = update.formatReport(report, { minAge: 7 });
 
     assert.ok(lines.some((line) => line.includes('fresh-pkg') && line.includes('QUARANTINED')));
-    assert.ok(lines.some((line) => line.includes('QUARANTINED = latest published < 7 days ago')));
+    // The legend names the run's own number of days
+    for (const minAge of [7, 30]) {
+      const legend = update.formatReport(report, { minAge }).find((line) => line.startsWith('QUARANTINED ='));
+      assert.match(legend ?? '', new RegExp(`\\b${minAge}\\b`));
+    }
     assert.ok(lines.some((line) => line.includes('major = breaking')));
     assert.ok(lines.some((line) => line.includes('skipped @omega.js/web (file:../x)')));
   });
 
-  test('QUARANTINE_EXEMPT: the one allowlist holds the @omega.js family alone', () => {
-    assert.deepStrictEqual(update.QUARANTINE_EXEMPT, ['@omega.js/*']);
+  test('QUARANTINE_EXEMPT: the one allowlist holds the @omega.js family and workkit-core', () => {
+    assert.deepStrictEqual(update.QUARANTINE_EXEMPT, ['@omega.js/*', 'workkit-core']);
+  });
+
+  test('a 1-day-old workkit-core release in the same range is taken, never held', async () => {
+    const { commands, selection } = await runOver('workkit-core', '^0.119.0');
+
+    assert.deepStrictEqual(commands, ['npm install workkit-core@0.119.1']);
+    assert.deepStrictEqual(selection.quarantined, []);
   });
 
   test('isQuarantineExempt: a name under the scope matches; a look-alike scope or bare name does not', () => {

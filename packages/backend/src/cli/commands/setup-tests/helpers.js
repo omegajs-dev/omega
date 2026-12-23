@@ -5,12 +5,10 @@ const JSON5 = require('json5');
 // carries the rules schema stamp (RULES_VERSION), never a package version.
 const omegaAllRulesRegex = /(\/\/ ========== OMEGA Rules \(v.*?\) ==========)(.*?)(\/\/ ========== End OMEGA Rules ==========)/sgm;
 
-function loadJSON(path) {
-  const contents = jetpack.read(path);
-  if (!contents) {
-    return {};
-  }
-  return JSON5.parse(contents);
+/** Read a JSON5 file, `{}` when it is missing or empty. Throws on one it cannot parse. */
+function loadJSON(filePath) {
+  const contents = jetpack.read(filePath);
+  return contents ? JSON5.parse(contents) : {};
 }
 
 function saveJSON5(filePath, data) {

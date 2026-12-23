@@ -4,31 +4,31 @@
  * Edits blog post content in a GitHub repository
  * Requires admin/blogger role, GitHub API key, and a resolvable source repo (repo.owner + brand.id -> <brand.id>-omega)
  *
- * This is a suite because we need to:
- * 1. Create a test post file via Octokit
- * 2. Wait for GitHub to index it (for code search)
- * 3. Edit it via the API
- * 4. Clean up the test file
+ * The GitHub cases are one group because we need to:
+ * 1. Create a test post file via Octokit, in the website's posts folder
+ * 2. Edit it via the API
+ * 3. Clean up the test file
  */
 const { Octokit } = require('@octokit/rest');
 const assert = require('node:assert/strict');
-const { describe, test, emulator, assertSuccess, assertError, steps } = require('@omega.js/backend/test');
+const { describe, test, after, emulator, assertSuccess, assertError, steps } = require('@omega.js/backend/test');
+const { removeLivePost } = require('../../../lib/_live-post.js');
 
-// Test post configuration
-const TEST_POST_SLUG = 'backend-test-post';
+// Test post configuration. The slug is the run's own, so no other run's leftover answers for it
 const TEST_POST_ID = Date.now();
+const TEST_POST_SLUG = `backend-test-post-${TEST_POST_ID}`;
 
 // Generate frontmatter for the test post
 function generatePostContent(body) {
   const frontmatter = `layout: blueprint/blog/post
 
 meta:
-  title: @omega.js/backend Test Post
+  title: "@omega.js/backend Test Post"
   description: This is a test post created by @omega.js/backend test suite.
   og:image: ''
 
 post:
-  title: @omega.js/backend Test Post
+  title: "@omega.js/backend Test Post"
   id: ${TEST_POST_ID}
   description: This is a test post created by @omega.js/backend test suite.
   author: guest
@@ -91,12 +91,16 @@ describe('Admin edit post on GitHub', { skip: !process.env.TEST_EXTENDED_MODE ? 
   // Test 5: Create a test post via Octokit
   test('create-test-post', { skip: !process.env.GH_TOKEN ? 'GH_TOKEN env var not set' : false }, step(async () => {
     const { config } = await emulator();
-    const { sourceRepo } = require('../../../lib/_shared-config.js');
+    const { sourceRepo, targetsOfType, targetPath } = require('../../../lib/_shared-config.js');
     const source = sourceRepo(config);
     if (!source) {
       assert.fail('source repo not resolvable (set repo.owner + brand.id)');
       return;
     }
+
+    const [website] = targetsOfType(config, 'web');
+    assert.ok(website, 'the brand declares a web target');
+    state.target = website.name;
 
     const octokit = new Octokit({ auth: process.env.GH_TOKEN });
 
@@ -106,10 +110,10 @@ describe('Admin edit post on GitHub', { skip: !process.env.TEST_EXTENDED_MODE ? 
     state.owner = repoMatch[1];
     state.repo = repoMatch[2];
 
-    // Build the post path (matches the structure expected by fetch-post)
+    // Build the post path, inside the website's posts folder: the one folder the edit reads
     const date = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
     const year = date.split('-')[0];
-    state.postPath = `src/_posts/${year}/guest/${date}-${TEST_POST_SLUG}.md`;
+    state.postPath = `${targetPath(config, state.target)}/src/_posts/${year}/guest/${date}-${TEST_POST_SLUG}.md`;
     state.postSlug = TEST_POST_SLUG;
 
     // Create the post content
@@ -117,27 +121,13 @@ describe('Admin edit post on GitHub', { skip: !process.env.TEST_EXTENDED_MODE ? 
     state.originalBody = originalBody;
     const content = generatePostContent(originalBody);
 
-    // Check if the file already exists (from a previous failed run)
-    let existingSha;
-    try {
-      const existing = await octokit.rest.repos.getContent({
-        owner: state.owner,
-        repo: state.repo,
-        path: state.postPath,
-      });
-      existingSha = existing.data.sha;
-    } catch (e) {
-      // File doesn't exist, that's fine
-    }
-
-    // Create or update the file via Octokit
+    // Create the file via Octokit
     const createResult = await octokit.rest.repos.createOrUpdateFileContents({
       owner: state.owner,
       repo: state.repo,
       path: state.postPath,
       message: `🧪 @omega.js/backend test: create test post for edit-post test`,
       content: Buffer.from(content).toString('base64'),
-      sha: existingSha, // Include SHA if file exists
     }).catch(e => e);
 
     if (createResult instanceof Error) {
@@ -149,7 +139,7 @@ describe('Admin edit post on GitHub', { skip: !process.env.TEST_EXTENDED_MODE ? 
     state.postSha = createResult.data.content.sha;
   }));
 
-  // Test 6: Verify the file exists via GitHub API (not code search)
+  // Test 6: Verify the file exists via GitHub API
   test('verify-file-exists', { skip: !process.env.GH_TOKEN ? 'GH_TOKEN env var not set' : false }, step(async () => {
     const { config } = await emulator();
     if (!state.postPath) {
@@ -160,7 +150,6 @@ describe('Admin edit post on GitHub', { skip: !process.env.TEST_EXTENDED_MODE ? 
 
     const octokit = new Octokit({ auth: process.env.GH_TOKEN });
 
-    // Verify the file exists via direct API (not code search)
     const { data: fileData } = await octokit.rest.repos.getContent({
       owner: state.owner,
       repo: state.repo,
@@ -172,8 +161,6 @@ describe('Admin edit post on GitHub', { skip: !process.env.TEST_EXTENDED_MODE ? 
   }));
 
   // Test 7: Edit the test post via PUT /admin/post
-  // NOTE: This may fail if GitHub's code search hasn't indexed the file yet
-  // The edit-post API uses fetch-post which relies on code search
   test('edit-test-post', { skip: !process.env.GH_TOKEN ? 'GH_TOKEN env var not set' : false }, step(async () => {
     const http = (await emulator()).http.as('admin');
     if (!state.postUrl) {
@@ -183,29 +170,23 @@ describe('Admin edit post on GitHub', { skip: !process.env.TEST_EXTENDED_MODE ? 
     const newBody = 'This content was EDITED by the @omega.js/backend test suite.\n\nThe edit was successful!';
     state.editedBody = newBody;
 
+    // deploy: false, since the test post must never build onto the live site
     const response = await http.put('omega/admin/post', {
       url: state.postUrl,
+      target: state.target,
       body: newBody,
+      deploy: false,
     });
 
-    // If fetch-post can't find the file (not indexed yet), it returns 404
-    // This is a known limitation - the file exists but code search hasn't indexed it
-    if (response.status === 404 && response.error?.includes('not found')) {
-      state.editSkipped = true;
-      assert.ok(true, 'Edit skipped - GitHub code search has not indexed the file yet (this is expected for new files)');
-      return;
-    }
-
     assertSuccess(response, 'Edit post should succeed');
-    assert.notStrictEqual(response.data.url, undefined, 'Response should have url');
+    assert.strictEqual(response.data.url, state.postUrl, 'Response should carry the address it was sent');
   }));
 
   // Test 8: Verify the edit was applied (using Octokit directly)
   // waitFor polls up to 60s for GitHub content propagation
   test('verify-edit', { skip: !process.env.GH_TOKEN ? 'GH_TOKEN env var not set' : false }, step(async (t) => {
-    if (!state.postPath || state.editSkipped) {
-      assert.ok(true, 'Skipping verify - edit was not performed');
-      return;
+    if (!state.postPath) {
+      return; // Previous tests didn't run
     }
 
     const octokit = new Octokit({ auth: process.env.GH_TOKEN });
@@ -228,8 +209,19 @@ describe('Admin edit post on GitHub', { skip: !process.env.TEST_EXTENDED_MODE ? 
     assert.ok(content.includes('EDITED by the @omega.js/backend test suite'), 'Post content should contain the edited text');
   }));
 
-  // --- Auth rejection tests (at end per convention) ---
-  test('unauthenticated-rejected', step(async () => {
+  // Cleanup - delete test post and cancel workflows. A hook, since a step after a failed one never runs
+  after(async () => {
+    if (!process.env.GH_TOKEN || !state.postPath) {
+      return;
+    }
+
+    await removeLivePost({ owner: state.owner, repo: state.repo, paths: [state.postPath] });
+  });
+});
+
+// Refused before anything reaches GitHub, so these run in every mode
+describe('Admin edit post: who may call it', () => {
+  test('unauthenticated-rejected', async () => {
     const { http } = await emulator();
     const response = await http.put('omega/admin/post', {
       url: 'https://example.com/blog/test-post',
@@ -237,9 +229,9 @@ describe('Admin edit post on GitHub', { skip: !process.env.TEST_EXTENDED_MODE ? 
     });
 
     assertError(response, 401, 'Edit post should fail without authentication');
-  }));
+  });
 
-  test('non-admin-rejected', step(async () => {
+  test('non-admin-rejected', async () => {
     const http = (await emulator()).http.as('basic');
     const response = await http.put('omega/admin/post', {
       url: 'https://example.com/blog/test-post',
@@ -247,60 +239,5 @@ describe('Admin edit post on GitHub', { skip: !process.env.TEST_EXTENDED_MODE ? 
     });
 
     assertError(response, 403, 'Edit post should fail for non-admin user');
-  }));
-
-  // Cleanup - delete test post and cancel workflows
-  test('cleanup', step(async () => {
-    if (!process.env.GH_TOKEN || !state.postPath) {
-      return;
-    }
-
-    const octokit = new Octokit({ auth: process.env.GH_TOKEN });
-
-    // Get the current SHA (may have changed after edit)
-    try {
-      const { data: fileData } = await octokit.rest.repos.getContent({
-        owner: state.owner,
-        repo: state.repo,
-        path: state.postPath,
-      });
-
-      // Delete the test post
-      await octokit.rest.repos.deleteFile({
-        owner: state.owner,
-        repo: state.repo,
-        path: state.postPath,
-        message: `🧹 @omega.js/backend test cleanup: delete test post`,
-        sha: fileData.sha,
-      });
-    } catch (e) {
-      // File might not exist, ignore
-    }
-
-    // Cancel any running workflows triggered by our test commits
-    try {
-      const { data: runs } = await octokit.rest.actions.listWorkflowRunsForRepo({
-        owner: state.owner,
-        repo: state.repo,
-        status: 'in_progress',
-        per_page: 10,
-      });
-
-      for (const run of runs.workflow_runs) {
-        if (run.head_commit?.message?.includes('@omega.js/backend test')) {
-          try {
-            await octokit.rest.actions.cancelWorkflowRun({
-              owner: state.owner,
-              repo: state.repo,
-              run_id: run.id,
-            });
-          } catch (e) {
-            // May already be completed, ignore
-          }
-        }
-      }
-    } catch (e) {
-      // Workflow cancellation failed, not critical
-    }
-  }));
+  });
 });

@@ -11,6 +11,7 @@ const path = require('node:path');
 const { loadConfig, composeTargetConfig, hasOmegaConfig, resolveConfigPath, getEnabledTargets, findBrandRoot, resolveBrandRoot, overlayPath, COMPANY_RESOLVED_FILE } = require('../../src/index.js');
 const { ownHome } = require('../lib/_machine-home.js');
 const { TARGETS } = require('../../src/schema.js');
+const { SERVICE_SWITCHES } = require('../../src/env-when.js');
 
 const unknownTarget = (word) => `Unknown target "${word}": must be one of [${TARGETS.join(', ')}]`;
 
@@ -1413,6 +1414,18 @@ describe('load', () => {
     assert.deepStrictEqual(errors, []);
     assert.strictEqual(config.seo.enabled, false);
     assert.deepStrictEqual(config.seo.github.content, [{ name: 'fixture-tool', owner: 'Acme-Org' }]);
+  });
+
+  test('`seo: false` in the base file wins over the sidecar beside it: the section stays false and the seo service reads off', () => {
+    const root = writeTree({
+      'config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' }, seo: false, targets: { web: { type: 'web' } } }`,
+      'config/seo.json5': `{ github: { content: [{ name: 'fixture-tool', owner: 'Acme-Org' }] } }`,
+    }, 'omega-config-sidecar-off-');
+
+    const { config, errors } = loadConfig(root);
+    assert.deepStrictEqual(errors, []);
+    assert.strictEqual(config.seo, false);
+    assert.strictEqual(SERVICE_SWITCHES.seo(config), false);
   });
 
   test('a target\'s own config/seo.json5 is not a layer: from the target only the brand root\'s sidecar lands', () => {

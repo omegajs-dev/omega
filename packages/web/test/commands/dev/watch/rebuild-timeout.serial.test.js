@@ -1,14 +1,13 @@
 /**
- * The watch lane's rebuild timeout. The rebuild-watching suites poll a built
- * artifact until the watcher rewrites it; a fixed ceiling passes alone and times
- * out under load, so the timeout is the solo floor times this machine's
- * measured contention.
+ * The watch lane's rebuild timeout, and the save it makes again. The rebuild-watching
+ * suites poll a built artifact until the watcher rewrites it; a fixed ceiling passes
+ * alone and times out under load, so the timeout is the solo floor times this
+ * machine's measured contention.
  *
- * Both measurements are INJECTED here (`load`/`cpus`, and a virtual clock
- * through waitForRebuild's `now`/`sleep` seam): a suite proving how a timeout
- * behaves at 45 seconds on a 5×-oversubscribed machine must not spend 45
- * seconds proving it, nor itself fail when the machine is busy. Everything else
- * is real: the derivation, the poll loop, the assertion.
+ * Every wait runs on a virtual clock, through the `now`/`sleep` seam of waitForRebuild
+ * and saveUntilHeard: a case about 45 seconds must not take 45 seconds. A case about
+ * one load hands it in (`load`/`cpus`), so a busy machine never fails it; the rest read
+ * this machine's own load and hold at any. The poll loops and the derivation are real.
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
@@ -20,6 +19,7 @@ const {
   caseTimeoutMs,
   loadFactor,
   rebuildTimeoutMs,
+  saveUntilHeard,
   waitForRebuild,
 } = require('../../../lib/timeouts.js');
 
@@ -136,67 +136,37 @@ describe('rebuild-timeout', () => {
     assert.ok(rebuildTimeoutMs() >= BASE_REBUILD_TIMEOUT_MS, 'and never buys less than the solo floor');
   });
 
-  // ─── The first-edit nudge ────────────────────────────────────────────────────
-  // A fresh watch root's FSEvents stream can still be initializing when the first
-  // edit lands, and that save is never replayed. The nudge re-fires the SAME save
-  // until a build starts, so a rebuild that woke but served stale content still fails.
-  test('a lost first edit is re-fired until the watcher wakes, then the nudging stops', { timeout: caseTimeoutMs() }, async () => {
+  // ─── The save made again ─────────────────────────────────────────────────────
+  // The platform loses some saves for good, so one nothing was heard of is made again. One that was
+  // heard never is: a rebuild that then serves stale content must fail as the staleness it is.
+  test('a save the watch never heard is made again until it is heard', { timeout: caseTimeoutMs() }, async () => {
     const clock = virtualClock();
-    const builds = buildRecorder();
-    let nudges = 0;
-    let content = 'BEFORE';
+    let saves = 0;
 
-    await waitForRebuild({
-      read: () => content,
-      pattern: /AFTER/,
-      message: 'the re-fired edit lands',
-      builds,
-      nudge: () => {
-        nudges += 1;
-        // The second re-save is finally heard: the watcher wakes and rebuilds
-        if (nudges === 2) {
-          builds.onStart();
-          builds.onFinish();
-          content = 'AFTER';
-        }
-      },
-      nudgeMs: 2000,
-      load: 0,
-      cpus: 8,
+    await saveUntilHeard({
+      save: () => { saves += 1; },
+      heard: () => saves === 3,
+      message: 'the save lands',
       now: clock.now,
       sleep: clock.sleep,
     });
 
-    assert.strictEqual(nudges, 2, 'the edit was re-fired until delivery, never after');
+    assert.strictEqual(saves, 3, 'it was made again until it was heard, and no more');
   });
 
-  test('a rebuild that woke but served stale content is never nudged: it fails as the staleness it is', { timeout: caseTimeoutMs() }, async () => {
+  test('a save heard late is never made again', { timeout: caseTimeoutMs() }, async () => {
     const clock = virtualClock();
-    const builds = buildRecorder();
-    let nudges = 0;
-    let woken = false;
+    let saves = 0;
 
-    await assert.rejects((() => waitForRebuild({
-        read: () => 'BEFORE',
-        pattern: /AFTER/,
-        message: 'a stale rebuild must fail',
-        builds,
-        nudge: () => { nudges += 1; },
-        nudgeMs: 2000,
-        load: 0,
-        cpus: 8,
-        now: clock.now,
-        sleep: async (ms) => {
-          // The watcher woke on its own right away, and served stale bytes
-          if (!woken) {
-            woken = true;
-            builds.onStart();
-            builds.onFinish();
-          }
-          await clock.sleep(ms);
-        },
-      }))(), { message: /a stale rebuild must fail/ });
+    // Heard a second in, short of the gap between two saves
+    await saveUntilHeard({
+      save: () => { saves += 1; },
+      heard: () => clock.now() >= 1000,
+      message: 'the save lands',
+      now: clock.now,
+      sleep: clock.sleep,
+    });
 
-    assert.strictEqual(nudges, 0, 'a woken watcher is never re-nudged: the failure stays a staleness failure');
+    assert.strictEqual(saves, 1);
   });
 });

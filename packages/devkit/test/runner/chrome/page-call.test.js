@@ -76,7 +76,11 @@ describe('page-call', { skip: chromeMissing(__dirname) }, () => {
     test('a page function that navigates still answers its value', async () => {
       const leaving = await browser.newPage();
       for (let visit = 0; visit < 20; visit++) {
-        const answer = await callPage(leaving, (next) => { location.href = `about:blank?${next}`; return next; }, visit);
+        // Each visit waits for the page to arrive: a call sent while it still leaves never runs in it.
+        const [, answer] = await Promise.all([
+          leaving.waitForNavigation(),
+          callPage(leaving, (next) => { location.href = `about:blank?${next}`; return next; }, visit),
+        ]);
         assert.strictEqual(answer, visit);
       }
       await leaving.close();

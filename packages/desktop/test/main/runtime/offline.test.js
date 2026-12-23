@@ -1,7 +1,8 @@
-// The test app's main process on a normal run resolves no host but this machine
-// through Chromium's network stack, as every Electron of the run does. Chromium
-// resolves a `.localhost` name to this machine by itself, so a refused one can only
-// be the run's switch. An extended run's reaches out, so the case skips there.
+// The test app's main process on a normal run reaches no host but this machine,
+// through Chromium's network stack or through Node's, as every Electron of the run.
+// Chromium resolves a `.localhost` name to this machine by itself, so a refused one
+// can only be the run's switch; `CONNECT_TRAP` can only be the run's connect trap,
+// where an unresolved name would say so. An extended run reaches out: the cases skip there.
 
 const assert = require('node:assert/strict');
 const { describe, inApp } = require('@omega.js/desktop/test');
@@ -33,5 +34,24 @@ describe('main: no host but this machine on a normal run', { skip: process.env.T
       machine: 200,
       heard: ['/from-machine'],
     }));
+
+    test('Node\'s own fetch and https refuse a real host, and reach a local server', async () => {
+      const http = require('node:http');
+      const https = require('node:https');
+      const server = http.createServer((request, response) => response.end('ok'));
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      try {
+        const viaFetch = await fetch('https://brand.invalid').then((response) => response.status, (error) => error.cause?.code);
+        const viaHttps = await new Promise((resolve, reject) => {
+          https.get('https://brand.invalid', (response) => resolve(response.statusCode)).on('error', reject);
+        }).catch((error) => error.code);
+        const machine = await fetch(`http://127.0.0.1:${server.address().port}/`);
+        await machine.text();
+        return { viaFetch, viaHttps, machine: machine.status };
+      } finally {
+        server.close();
+        server.closeAllConnections();
+      }
+    }, (value) => assert.deepStrictEqual(value, { viaFetch: 'CONNECT_TRAP', viaHttps: 'CONNECT_TRAP', machine: 200 }));
   });
 });

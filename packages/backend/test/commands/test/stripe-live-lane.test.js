@@ -182,7 +182,8 @@ describe('The stripe-live lane: the gate that keeps it shut, and the fixtures it
     // directory against the lanes the manifest declares. Drift the two
     // apart and the lane either vanishes from every run or joins the
     // default one, a suite hitting a real payment API.
-    const { declaredLanes, LANE_ENV } = require('../../../dist/utils/test-lanes.js');
+    const { declaredLanes } = require('../../../dist/utils/test-lanes.js');
+    const { LANE_ENV } = require('../../../dist/vendor/devkit/test/declared-lanes.js');
 
     assert.ok(declaredLanes().includes(lane.LANE), `the runner must skip test/${lane.LANE}/ by default; the declared lanes are ${declaredLanes().join(', ')}`);
     assert.strictEqual(LANE_ENV, 'OMEGA_TEST_LANE', 'and the runner reads the open lane off exactly this env var');

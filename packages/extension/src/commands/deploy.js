@@ -13,7 +13,8 @@ const build = require('../build.js');
 const logger = build.logger('deploy');
 const { stopError } = require('@omega.js/devkit/stop-signals');
 const { startProgram, assertEnded } = require('@omega.js/devkit/start-program');
-const { deployViaDispatch, dispatchTarget, laneLabel, resolveToken } = require('@omega.js/devkit/deploy');
+const { dispatchTarget } = require('@omega.js/devkit/deploy');
+const { dispatchAndFollow } = require('@omega.js/devkit/deploy-dispatch');
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
 const { assertBrandVersion } = require('@omega.js/devkit/brand-version');
 const { runConsumerHook } = require('@omega.js/devkit/run-consumer-hook');
@@ -72,53 +73,26 @@ module.exports = async function (options) {
   // the repo the brand's CONFIG names (never the git remote, which inside a
   // brand nested in another repo is the enclosing one), and the workflow the
   // target's scaffold actually composed at the brand root.
-  const { owner, repo, workflow: WORKFLOW } = dispatchTarget({
+  const { owner, repo, workflow } = dispatchTarget({
     projectRoot: process.cwd(),
     config: build.getConfig({ env }),
     workflow: 'publish.yml',
   });
 
   // One lane for every target, resolved by the executor from the brand (`dir`):
-  // docs/shared/deploys.md. `since` is read BEFORE the dispatch: it tells the
-  // follower this run from the one before it.
-  const since = new Date();
-  const { plan, dispatched, lane, sha } = await deployViaDispatch({
-    workflow: WORKFLOW,
+  // docs/shared/deploys.md.
+  await dispatchAndFollow({
+    type: 'extension',
+    does: 'CI builds, publishes to stores, and attaches the zip to a GitHub release.',
+    workflow,
     owner,
     repo,
     dir: process.cwd(),
-    dryRun,
-    // The brand root's one snapshot for the whole fan-out, when a brand-root
-    // deploy spawned this verb: the push is done, so this run
-    // dispatches against that sha instead of pushing over it. Nobody types it.
     snapshot: options.snapshot,
+    dryRun,
     logger,
     env,
   });
-
-  if (dispatched) {
-    require('@omega.js/devkit/deploy-record').recordDeploy({ dir: process.cwd(), target: targetNameFromDir(process.cwd()) || 'extension', detail: { method: 'dispatch' } });
-    logger.log(`Dispatched ${WORKFLOW} (${laneLabel(lane, sha)}): CI builds, publishes to stores, and attaches the zip to a GitHub release.`);
-    logger.log(`Watch: ${plan.runsUrl}`);
-
-    // Follow the run to its verdict: a red run throws, so the verb's exit code
-    // is the run's conclusion. `headSha` holds the run to the tree this deploy
-    // pushed; a brand with no repo snapshots nothing, so that check is off.
-    await require('@omega.js/devkit/deploy-follow').followRun({
-      owner,
-      repo,
-      workflow: WORKFLOW,
-      since,
-      headSha: sha,
-      token: resolveToken({ env }),
-      logger,
-    });
-  } else {
-    logger.log(`DRY RUN (${laneLabel(lane)}), would send:`);
-    logger.log(`  ${plan.method} ${plan.url}`);
-    logger.log(`  body: ${JSON.stringify(plan.body)}`);
-    logger.log(`  then watch: ${plan.runsUrl}`);
-  }
 };
 
 /**

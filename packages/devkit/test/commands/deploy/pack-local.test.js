@@ -1,14 +1,16 @@
 // src/pack-local.js: the ONE pack step every snapshot deploy rides. Real npm in throwaway dirs,
 // since only it can answer for its own resolution of the staged shape; every fixture is offline
-// (file: specs and local tarballs). The first four cases are a backend target's shape, the
-// workspace-root and two-hop ones what a BRAND root and the runner's second stage need.
+// (file: specs, local tarballs, a registry on a loopback port). The first cases are a backend target's
+// shape, the workspace-root and two-hop ones what a BRAND root and the runner's second stage need.
 
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/devkit/test');
+const { startRegistry } = require('@omega.js/devkit/test/loopback-registry');
 const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const { stageLocalPackages } = require('../../../src/pack-local.js');
+const { agedPackage, npmEnv } = require('../../lib/_aged-package.js');
 
 /** Write a package.json, the trailing newline npm writes included. */
 function writeManifest(dir, manifest) {
@@ -156,6 +158,19 @@ describe('pack-local', () => {
     await staging.restore();
     assert.strictEqual(read(path.join(dir, 'package.json')).overrides, undefined, 'staging overrides never survive the restore');
     assert.strictEqual(jetpack.exists(path.join(dir, 'omega_modules')), false, 'staging dir removed');
+  });
+
+  test('a dependency of a packed package is locked at the release past the age window, never the day-old one', async (t) => {
+    const registry = await startRegistry({ dep: agedPackage('dep', { '1.0.0': 60, '1.1.0': 1 }) });
+    t.after(registry.close);
+    const tmp = mkTmp('omega-pack-local-');
+    writePackage(path.join(tmp, 'fakepkg'), { name: '@omega.js/fakepkg', version: '1.0.0', dependencies: { dep: '^1.0.0' } });
+    const dir = path.join(tmp, 'functions');
+    writeManifest(dir, { name: 'test-functions', version: '0.0.1', private: true, dependencies: { '@omega.js/fakepkg': 'file:../fakepkg' } });
+
+    await stageLocalPackages({ dir, env: npmEnv(registry) });
+
+    assert.strictEqual(read(path.join(dir, 'package-lock.json')).packages['node_modules/dep'].version, '1.0.0');
   });
 
   test('a failing stage restores first and throws, so nothing deploys from a half-staged folder', async () => {

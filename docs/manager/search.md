@@ -33,8 +33,8 @@ association points at).
 | `analytics.providers.google.propertyId` | Read (not written) by `ga-link` — no property, nothing to associate. |
 
 **Credentials**: `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET`, scopes `webmasters` and
-`siteverification`, on the ONE shared token store (`.omega/auth/google-tokens.json`) beside
-the cloud grant. `CLOUDFLARE_TOKEN` is optional: without it the property operation prints the
+`siteverification`, on the ONE shared Google sign-in, the brand's own file or its company's
+([cloud.md § Config](cloud.md#config)). `CLOUDFLARE_TOKEN` is optional: without it the property operation prints the
 TXT record to add by hand.
 
 ## Gotchas

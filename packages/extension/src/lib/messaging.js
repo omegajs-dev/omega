@@ -1,9 +1,9 @@
 // Libraries
 // import ext from './ext';
 const ext = require('./extension.js');
-const LoggerLite = require('./logger-lite.js');
+const { createLogger } = require('./logger-lite.js');
 
-const logger = new LoggerLite('messaging');
+const logger = createLogger('messaging');
 
 // The destination that addresses every context at once: background's auth
 // broadcasts (a sign-in token, a sign-out) reach every open page without

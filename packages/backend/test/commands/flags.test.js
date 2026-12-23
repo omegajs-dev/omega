@@ -1,10 +1,10 @@
 /**
- * Test: the universal CLI flags are DECLARED to the parse.
+ * Test: every flag of the backend CLI reaches its command as typed.
  *
  * The parse's rule is that every flag NOT declared value-less takes the next
  * token as its value, so a value flag needs no declaration at all and an
- * undeclared BOOLEAN eats the next positional. The list of value-less flags
- * and this test share one home (src/cli/flags.js).
+ * undeclared BOOLEAN eats the next positional. The backend's own value-less
+ * flags are src/cli/flags.js; devkit's argv.js declares the shared ones.
  *
  * Run (from packages/backend): npm test -- test/commands/flags.test.js
  */
@@ -13,7 +13,7 @@ const { BOOLEAN_FLAGS, MULTIPLE_FLAGS } = require('../../dist/cli/flags.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
-// The same parse shape src/cli/index.js builds.
+// The same parse the CLI's boot makes.
 function parse(argvLine) {
   return parseArgv(argvLine, { booleans: BOOLEAN_FLAGS, multiples: MULTIPLE_FLAGS });
 }
@@ -57,11 +57,10 @@ describe('CLI flag declarations: flags never swallow positionals, values never f
     // `--dry-run`, `--major` and `--force-fresh` take no value (devkit's
     // runUpdate reads all three as booleans), so none may eat a positional.
     for (const flag of ['dry-run', 'major', 'force-fresh']) {
-      assert.strictEqual(BOOLEAN_FLAGS.includes(flag), true, `--${flag} must be declared boolean`);
+      const argv = parse(['update', `--${flag}`, 'extra']);
+      assert.strictEqual(argv[flag], true, `--${flag}`);
+      assert.deepStrictEqual(argv._, ['update', 'extra'], `--${flag}`);
     }
-    const argv = parse(['update', '--dry-run', 'extra']);
-    assert.strictEqual(argv.dryRun, true);
-    assert.deepStrictEqual(argv._, ['update', 'extra']);
   });
 
   test('a-declared-boolean-before-a-value-flag-keeps-both', async () => {

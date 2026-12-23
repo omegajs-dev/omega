@@ -24,11 +24,14 @@ const ANSI = /\x1b\[[0-9;]*m/g;
 // A site the account holds for a zone that is not this brand's
 const OTHER_ZONE_SITE = { siteTag: 'site-other', zoneTag: 'zone-other', zoneName: 'other.test' };
 
-function configWith(enabled) {
+/** The brand's config with `webAnalytics` as it writes it, the short form `false` included. */
+function configWriting(webAnalytics) {
   const config = brandConfig();
-  config.edge.providers.cloudflare.webAnalytics = { enabled };
+  config.edge.providers.cloudflare.webAnalytics = webAnalytics;
   return config;
 }
+
+const configWith = (enabled) => configWriting({ enabled });
 
 /** The whole edge walk over a converged zone, the case <t>'s console.log captured. */
 async function walk(t, config, rum) {
@@ -75,14 +78,16 @@ describe('edge-web-analytics', () => {
     assert.strictEqual(api.mutations()[0].body.enabled, true);
   });
 
-  test('web-analytics: a site present and enabled with the key false gets one update to disabled', async (t) => {
-    const { api, result } = await walk(t, configWith(false), {
-      sites: [rumSite({ ...OTHER_ZONE_SITE, enabled: false }), rumSite({ siteTag: 'site-1', enabled: true })],
-    });
+  test('web-analytics: a site present and enabled gets one update to disabled, the key false or the whole section false', async (t) => {
+    for (const written of [{ enabled: false }, false]) {
+      const { api, result } = await walk(t, configWriting(written), {
+        sites: [rumSite({ ...OTHER_ZONE_SITE, enabled: false }), rumSite({ siteTag: 'site-1', enabled: true })],
+      });
 
-    assert.strictEqual(result.status, 'success');
-    assert.deepStrictEqual(writes(api), [`PUT ${RUM_SITES}/site-1`]);
-    assert.strictEqual(api.mutations()[0].body.enabled, false);
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(writes(api), [`PUT ${RUM_SITES}/site-1`], `webAnalytics: ${JSON.stringify(written)}`);
+      assert.strictEqual(api.mutations()[0].body.enabled, false);
+    }
   });
 
   test('web-analytics: no site for the zone and the key false writes nothing', async (t) => {

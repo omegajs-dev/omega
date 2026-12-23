@@ -243,7 +243,7 @@ function targetView(brandRoot, { name, type }) {
  * @returns {Object<string, string[]>} Only the services that miss a key.
  */
 function preflightAnswer(brandRoot, config, env) {
-  const tokenStore = readTokenStore(brandRoot);
+  const tokenStore = readTokenStore({ brandRoot, companyRoot: null });
   const answer = {};
 
   for (const service of SERVICE_ORDER) {

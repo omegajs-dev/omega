@@ -4,8 +4,10 @@ const _ = require('lodash');
 const JSON5 = require('json5');
 const path = require('path');
 const mimeTypes = require('mime-types');
+const { parseJsonReply } = require('@omega.js/devkit/parse-json-reply');
 const { emptyTokens, buildTokens, addTokens } = require('../tokens.js');
 const { VALID_PROMPT_ROLES, normalizePrompt, loadContent } = require('../prompt.js');
+const { parseToolArguments } = require('../tool-arguments.js');
 const env = require('../../env.js');
 
 // Constants
@@ -887,22 +889,6 @@ function normalizeToolChoice(choice) {
   return choice;
 }
 
-function parseArguments(args) {
-  if (args && typeof args === 'object') {
-    return args;
-  }
-
-  if (typeof args === 'string' && args.trim()) {
-    try {
-      return JSON5.parse(args);
-    } catch (e) {
-      return {};
-    }
-  }
-
-  return {};
-}
-
 function attemptRequest(options, self, promptSegments, message, user, moderation, attempt, ctx, resolve, reject, _log) {
   const retries = options.retries;
   const triggers = options.retryTriggers;
@@ -930,26 +916,14 @@ function attemptRequest(options, self, promptSegments, message, user, moderation
     const outputText = content
       .filter((c) => c.type === 'output_text')
       .map((c) => c.text.trim())
-      .join('\n')
-      .trim();
-
-    // Normalized tool calls (Responses API function_call items) + stop reason
-    const toolCalls = output
-      .filter((o) => o.type === 'function_call')
-      .map((o) => ({ id: o.call_id, name: o.name, arguments: parseArguments(o.arguments) }));
-    const stopReason = toolCalls.length
-      ? 'tool_use'
-      : (r.status === 'incomplete' && r.incomplete_details?.reason === 'max_output_tokens' ? 'max_tokens' : 'end');
-
-    // Get model configuration
-    const modelConfig = getModelConfig(options.model);
+      .join('\n').trim();
 
     // Set token counts + prices from THIS response, then roll them into the
     // instance counter — the caller gets its own usage, never a running total
     const tokens = buildTokens(
       (r.usage.input_tokens || 0) - (r.usage.input_tokens_details.cached_tokens || 0),
       r.usage.output_tokens || 0,
-      modelConfig,
+      getModelConfig(options.model),
     );
 
     addTokens(self.tokens, tokens);
@@ -958,10 +932,25 @@ function attemptRequest(options, self, promptSegments, message, user, moderation
     _log('Response', outputText.length, typeof outputText, outputText);
     _log('Tokens', tokens);
 
-    // Try to parse JSON response if needed — never on a tool-call turn, where
-    // empty text is the normal intermediate state (the caller continues the loop)
+    // A declined request would read as an empty answer. Rejected ahead of every retry:
+    // the same request is declined again
+    const refusal = content.find((c) => c.type === 'refusal');
+    if (refusal) return reject(new Error(`openai: ${options.model} refused the request (reason: ${refusal.refusal || 'none given'})`));
+
+    // Tool arguments and a JSON reply are both read in here, so either one failing
+    // is a `parse` failure, with the tokens already counted
     try {
-      const parsed = options.response === 'json' && !toolCalls.length ? JSON5.parse(outputText) : outputText;
+      // Normalized tool calls (Responses API function_call items) + stop reason
+      const toolCalls = output
+        .filter((o) => o.type === 'function_call')
+        .map((o) => ({ id: o.call_id, name: o.name, arguments: parseToolArguments(o.arguments, 'openai', o.name) }));
+      const stopReason = toolCalls.length
+        ? 'tool_use'
+        : (r.status === 'incomplete' && r.incomplete_details?.reason === 'max_output_tokens' ? 'max_tokens' : 'end');
+
+      // Parse a JSON response if needed, never on a tool-call turn, where empty
+      // text is the normal intermediate state (the caller continues the loop)
+      const parsed = options.response === 'json' && !toolCalls.length ? parseJsonReply(outputText, 'openai') : outputText;
 
       // Return
       return resolve({
@@ -974,7 +963,8 @@ function attemptRequest(options, self, promptSegments, message, user, moderation
         stopReason: stopReason,
       })
     } catch (e) {
-      ctx.error('Error parsing response', r, e);
+      // Never the response itself: a tool call's arguments can hold a customer's details
+      ctx.error(`Error parsing response (id=${r.id}, status=${r.status})`, e);
 
       // Retry
       if (attempt.count < retries && triggers.includes('parse')) {
@@ -1165,11 +1155,15 @@ function resolveReasoning(options) {
   };
 }
 
+// The model a request with none set asks for
+OpenAI.DEFAULT_MODEL = DEFAULT_MODEL;
+
 module.exports = OpenAI;
 
 // Exposed for unit tests. Not part of the public API — do not rely on these
 // from consumer code.
 module.exports._internals = {
+  MODEL_TABLE,
   normalizePrompt,
   loadContent,
   formatHistory,

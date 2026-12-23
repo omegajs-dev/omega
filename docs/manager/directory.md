@@ -51,9 +51,9 @@ Both keys are schema-known in `@omega.js/config`. **Public facts only**: the ent
 a collection the parent declares world-readable (the one operator step below), and the
 validator's secret-shape guard is the hard floor on what can go in them. Credentials never
 appear here — the service authenticates with
-`DIRECTORY_SERVICE_ACCOUNT` in the brand `.env`, a path to the PARENT project's Firebase
-service-account JSON (absolute, or relative to the brand root), the `server` service's
-mechanism exactly. The service account names the target project.
+`DIRECTORY_SERVICE_ACCOUNT` in the brand's or its company's `.env`, a path to the PARENT project's
+Firebase service-account JSON, read as the `server` service reads its own
+([server.md](server.md#config-and-credentials)). The service account names the target project.
 
 ## What lands in the entry
 
@@ -96,7 +96,7 @@ point of the collection.
 
 ## The gates and the diff
 
-Three gates, each a clean skip, in order: `directory.enabled: true`, a `company: { id }` to
+Three gates, each a clean skip, in order: `directory.enabled: true` (`directory: false` is the short form of off), a `company: { id }` to
 push into (#677), and not a `demo-*` (emulator-only) brand, the cloud service's gate, for the same
 reason: an offline fixture must never reach a live project. A missing
 `DIRECTORY_SERVICE_ACCOUNT` skips too.

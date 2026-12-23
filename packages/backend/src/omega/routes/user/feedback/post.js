@@ -1,5 +1,8 @@
 import pushid from 'pushid';
 import powertools from 'node-powertools';
+import { onUnlessOff } from '@omega.js/config/env-when';
+
+const reviewsOn = onUnlessOff('reviews.enabled');
 
 /**
  * POST /user/feedback - Submit user feedback
@@ -32,7 +35,7 @@ export default async ({ ctx, omega, user, data }) => {
 
   // Get review config from local config
   const reviews = { ...(omega.config.reviews || {}) };
-  reviews.enabled = typeof reviews.enabled === 'undefined' ? true : reviews.enabled;
+  reviews.enabled = reviewsOn(omega.config);
   reviews.sites = reviews.sites || [];
 
   // If reviews are enabled and there are review sites, build the full review URL

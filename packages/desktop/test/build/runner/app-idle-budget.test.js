@@ -29,7 +29,8 @@ setInterval(() => {}, 1000);
 
 /**
  * The program standing in for Electron: Node, run on the last arg alone. Windows runs no
- * shell script, and its launch adds no switch under the extended env `launch` passes.
+ * shell script, and under the extended env `launch` passes its launch adds only `-r` and
+ * the connect trap's preload file, which Node takes too.
  * @param {string} root - The folder the script is written to.
  * @returns {string} Its path.
  */

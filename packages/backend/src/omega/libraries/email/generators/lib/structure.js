@@ -10,12 +10,6 @@
  */
 const { resolveNewsletterTemplate: resolveTemplate } = require('./templates/index.js');
 
-const DEFAULT_MODELS = {
-  openai: 'gpt-5.4-mini',
-  anthropic: 'claude-opus',
-  'claude-code': 'claude-opus-4-7',
-};
-
 /**
  * BASE_SCHEMA — the universal contract that EVERY newsletter must satisfy
  * regardless of template. These are the fields the shell uses unconditionally
@@ -123,7 +117,7 @@ async function generateStructure({ sources, brand, newsletterConfig, ai, ctx }) 
   const template = resolveTemplate(templateName);
 
   const provider = newsletterConfig?.provider?.structure || 'openai';
-  const model = newsletterConfig?.model?.structure || DEFAULT_MODELS[provider];
+  const model = newsletterConfig?.model?.structure || ai.defaultModel(provider);
   const startTime = Date.now();
 
   // Build the schema: BASE + template-specific fields

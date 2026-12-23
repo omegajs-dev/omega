@@ -2,22 +2,18 @@
  * write-json tests: the family's ONE JSON writer. Its bytes are the contract
  * every manifest, lock and config file on disk shares (two-space JSON, exactly
  * one trailing newline), and the production trees reach disk through it alone.
+ * `replaceJson` puts a whole file in the old one's place, or leaves the old one as it is.
  */
 
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
-// acorn resolves from the monorepo root's devDependencies only; devkit declares it nowhere.
-const acorn = require('acorn');
 
-const { writeJson } = require('@omega.js/devkit/write-json');
+const { writeJson, replaceJson } = require('@omega.js/devkit/write-json');
+const { PACKAGES_DIR, productionFiles, parse, visit } = require('../lib/_production-source.js');
 
-const PACKAGES_DIR = path.join(__dirname, '..', '..', '..');
 const WRITER = path.join(PACKAGES_DIR, 'devkit', 'src', 'write-json.js');
-
-// Tests and fixtures stand in for consumer code; build output and installs are not source.
-const EXEMPT_PATH = /(^|\/)(test|tests|fixtures|__fixtures__|node_modules|dist|vendor)(\/|$)/;
 
 // Writers of files that are not JSON documents, so writeJson is not theirs.
 const NOT_JSON_DOCUMENTS = new Set([
@@ -29,44 +25,9 @@ const NOT_JSON_DOCUMENTS = new Set([
 const FS_WRITERS = new Set(['writeFileSync', 'writeFile', 'appendFileSync', 'appendFile']);
 const JETPACK_WRITERS = new Set(['write', 'writeAsync', 'append', 'appendAsync']);
 
-// Every production source file: packages/*/src and web's browser runtime under core/.
-function productionFiles() {
-  const files = [];
-  const walk = (dir) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (EXEMPT_PATH.test(path.relative(PACKAGES_DIR, full))) continue;
-      if (entry.isDirectory()) walk(full);
-      else if (/\.[cm]?js$/.test(entry.name)) files.push(full);
-    }
-  };
-  for (const pkg of fs.readdirSync(PACKAGES_DIR)) {
-    for (const tree of ['src', 'core']) {
-      const dir = path.join(PACKAGES_DIR, pkg, tree);
-      if (fs.existsSync(dir)) walk(dir);
-    }
-  }
-  return files;
-}
-
-// Module syntax first; a CommonJS file using `package` as a name parses as a script.
-function parse(source) {
-  const options = { ecmaVersion: 'latest', allowHashBang: true, allowReturnOutsideFunction: true, allowAwaitOutsideFunction: true, locations: true };
-  try {
-    return acorn.parse(source, { ...options, sourceType: 'module' });
-  } catch {
-    return acorn.parse(source, { ...options, sourceType: 'script' });
-  }
-}
-
-function visit(node, see) {
-  if (!node || typeof node.type !== 'string') return;
-  see(node);
-  for (const value of Object.values(node)) {
-    if (Array.isArray(value)) value.forEach((child) => visit(child, see));
-    else if (value && typeof value.type === 'string') visit(value, see);
-  }
-}
+// The reason a case that needs a folder nobody may write into skips
+const EVERY_FOLDER_OPEN = (process.platform === 'win32' && 'no folder mode refuses a write on Windows')
+  || (process.getuid() === 0 && 'root writes into any folder');
 
 const isStringify = (node) => node.type === 'CallExpression'
   && node.callee.type === 'MemberExpression'
@@ -110,6 +71,34 @@ describe('write-json', () => {
       '}',
       '',
     ].join('\n'));
+  });
+
+  // The open handle is the other run, reading while this one saves
+  test('replaceJson: a run already reading the file reads the old one to its end, and the next reader gets the new one', { skip: process.platform === 'win32' && 'Windows refuses to replace an open file' }, (t) => {
+    const dir = mkTmp('devkit-replace-json-');
+    const file = path.join(dir, 'tokens.json');
+    fs.writeFileSync(file, 'the old file\n');
+    const reader = fs.openSync(file, 'r');
+    t.after(() => fs.closeSync(reader));
+
+    replaceJson(file, { token: 'new' }, { mode: 0o600 });
+
+    assert.strictEqual(fs.readFileSync(reader, 'utf8'), 'the old file\n');
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), '{\n  "token": "new"\n}\n');
+    // A copy left beside it would hold the same secret
+    assert.deepStrictEqual(fs.readdirSync(dir), ['tokens.json']);
+  });
+
+  test('replaceJson: a save that fails before its last step leaves the old file byte for byte', { skip: EVERY_FOLDER_OPEN }, (t) => {
+    const dir = mkTmp('devkit-replace-json-');
+    const file = path.join(dir, 'tokens.json');
+    fs.writeFileSync(file, 'the old file\n');
+    // The file itself stays writable: only the new file beside it is refused
+    fs.chmodSync(dir, 0o500);
+    t.after(() => fs.chmodSync(dir, 0o700));
+
+    assert.throws(() => replaceJson(file, { token: 'new' }), { code: 'EACCES' });
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), 'the old file\n');
   });
 
   test('no production file writes JSON.stringify to disk but write-json.js', () => {

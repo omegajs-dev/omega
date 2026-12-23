@@ -6,11 +6,14 @@
  *   { enabled, default, languages, providers: { claude|chatgpt: {} }, model }
  */
 const { chosenProvider } = require('@omega.js/config');
+const { onUnlessOff } = require('@omega.js/config/env-when');
 const { LANGUAGE_NAMES, LANGUAGE_LOCALES, RTL_LANGUAGES, isRTL, languageName, ogLocale, assertKnownLanguages } = require('./languages.js');
 const { PROVIDERS, DEFAULT_MODELS, resolveProvider } = require('./providers.js');
 const { translateStrings, preserveWhitespace, CONTROL, BATCH_SIZE, CONCURRENCY } = require('./engine.js');
 const { hashKey, cachePath, loadCache, saveCache } = require('./cache.js');
 const { translateCached, isCachedOnly } = require('./cached.js');
+
+const translationOn = onUnlessOff('translation.enabled');
 
 /**
  * Read + validate the `translation` section of a resolved config.
@@ -25,7 +28,7 @@ function resolveTranslationSettings(config) {
   assertKnownLanguages(languages);
 
   return {
-    enabled: section.enabled !== false && languages.length > 0,
+    enabled: translationOn(config) && languages.length > 0,
     default: section.default || 'en',
     languages,
     // The engine is a KEY under translation.providers; no block at all

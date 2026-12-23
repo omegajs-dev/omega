@@ -11,7 +11,7 @@
  */
 
 const { FORMATS, enabledFormats, desktopProductName, desktopArtifactNames, snapName } = require('./platforms.js');
-const { releasesRepo } = require('./repo.js');
+const { releasesRepo, releasesOn } = require('./repo.js');
 const { isPlainObject } = require('./merge.js');
 
 // Keys that are resolution machinery, not site content
@@ -21,7 +21,7 @@ const MACHINERY_KEYS = ['targets', 'enabled'];
  * Whether the brand OPTED IN to derived desktop download links:
  * declaring a desktop target is not enough — a `targets.desktop.releases`
  * block must be present (`enabled` defaults true when it is), and
- * `releases.enabled: false` always suppresses. On the pipeline's second
+ * `releases: false` or `releases.enabled: false` always suppresses. On the pipeline's second
  * toSiteGlobal pass the raw block is gone, so a curated `releasesUrl` is
  * itself the opt-in (idempotence).
  * @param {object} desktop - the desktop target's entry
@@ -29,9 +29,8 @@ const MACHINERY_KEYS = ['targets', 'enabled'];
  */
 function desktopReleasesEnabled(desktop) {
   if (!desktop) return false;
-  if (desktop.releases) return desktop.releases.enabled !== false;
 
-  return Boolean(desktop.releasesUrl);
+  return releasesOn(desktop) && Boolean(desktop.releases || desktop.releasesUrl);
 }
 
 /**

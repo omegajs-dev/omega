@@ -24,7 +24,11 @@ const FILE_MAP = {
 - **`.nvmrc` is not in the tree.**
   - In a standalone project `ensureTarget()` writes it, and `devEngines.runtime` in `package.json`, from the config's `node.toolchain`.
   - A brand target gets neither: its brand root carries both.
-  - The publish workflow's `NODE_VERSION` (`[versions.node]`) renders from the same key.
+  - The publish workflow's `NODE_VERSION` (`{{ versions.node }}`) renders from the same key.
+- **Two kinds of file render at scaffold time**, through the `template` rule with this run's values:
+  - the workflow files take `{{ versions.node }}` and `{{ githubSecrets }}`, in the brand root's composed copy too;
+  - `config/messages.json` takes `{{ extension.name }}` and `{{ extension.description }}`, once: after that the file is the project's.
+  - `config/description.md` keeps its `{{ brand.name }}` in the project. The package task resolves it at build time, so the store listing follows a later change of the config.
 - **`AGENTS.md` is not in the tree.** After the engine runs, devkit's one AGENTS.md builder gives a standalone project root the same file a brand root carries and keeps a brand target free of one ([agent-docs.md](../shared/agent-docs.md#maintenance)).
 
 ## Rule types
@@ -39,7 +43,7 @@ const FILE_MAP = {
 | `mergeLines: true` | OMEGA marker-section merge (`Default Values` framework-owned / `Custom Values` consumer-owned). |
 | `name`/`path: function` | Rename / re-destination on copy. |
 
-Engine built-ins (no rule needed): `_.foo` → `.foo` renames, `.gitkeep` creates the directory without copying the file, `.DS_Store` never copies, archive dirs (non-final `_x` segments) never ship, and every write is skipped when the content is unchanged. On top of the per-rule handling, the task's site-token pass (`[ site.x ]` brackets) runs on `html/md/liquid/json/yml/yaml` files via the engine's `transform` hook.
+Engine built-ins (no rule needed): `_.foo` → `.foo` renames, `.gitkeep` creates the directory without copying the file, `.DS_Store` never copies, archive dirs (non-final `_x` segments) never ship, and every write is skipped when the content is unchanged.
 
 ## Brand monorepos
 

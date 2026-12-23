@@ -16,6 +16,7 @@ const attachLogFile = require('@omega.js/devkit/attach-log-file');
 const { resolveLicenseStamp } = require('@omega.js/devkit/license');
 const { readPortsFile, pagesHost, targetNameFromDir } = require('@omega.js/config');
 const { setEnvironment, ENVIRONMENT_VAR } = require('@omega.js/config/environment');
+const { onUnlessOff } = require('@omega.js/config/env-when');
 const { ensureTarget } = require('./lib/ensure-target.js');
 const { buildSite } = require('../build.js');
 const { consumerPaths, loadSiteData, brandLevels } = require('../consumer.js');
@@ -27,6 +28,8 @@ const { fetchFirebaseAuthHelpers } = require('../firebase-auth-helpers.js');
 const { visibleProducts } = require('../pricing.js');
 
 const logger = new Logger('build');
+
+const imageSizesOn = onUnlessOff('imagemin.enabled');
 
 /**
  * payment.products is the only pricing source: surface the honest empty
@@ -148,20 +151,19 @@ async function build(options) {
       name: siteData.brand.name,
       log: (message) => logger.log(message),
     }),
-    // Responsive image matrix — on unless the
-    // brand opts out via `web.imagemin.enabled: false`. The cache is
-    // machine-owned at the brand's .omega (never committed); CI restores it
-    // via actions/cache in the scaffolded build workflow.
-    imagemin: siteData.imagemin && siteData.imagemin.enabled === false ? null : {
+    // Responsive image matrix, on unless the brand turns `imagemin` off. The
+    // cache is machine-owned at the brand's .omega (never committed); CI
+    // restores it via actions/cache in the scaffolded build workflow.
+    imagemin: imageSizesOn(siteData) ? {
       cacheDir: path.join(brandRoot || paths.root, '.omega', 'cache', 'imagemin'),
       log: (message) => logger.log(message),
-    },
+    } : null,
     onPhase: (name, seconds) => logger.log(`${name}: ${seconds.toFixed(2)}s`),
   });
 
   if (result.imagemin) {
     result.imagemin.warnings.forEach((warning) => logger.warn(`imagemin: ${warning} — shipped verbatim`));
-  } else if (siteData.imagemin && siteData.imagemin.enabled === false) {
+  } else if (!imageSizesOn(siteData)) {
     logger.log('imagemin: disabled via web.imagemin.enabled — images ship verbatim');
   }
 

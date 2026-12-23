@@ -41,8 +41,9 @@ module.exports = function packageQuick(done) {
   baseConfig.linux = baseConfig.linux || {};
   baseConfig.linux.target = ['dir'];
 
-  // Strip the publish block — we never want this build leaking to GitHub.
-  delete baseConfig.publish;
+  // Null, never a missing key: with no key electron-builder guesses a repo from the
+  // token and the git remote. This build publishes nowhere and holds no update feed.
+  baseConfig.publish = null;
 
   // Strip afterSign — no notarization on quick builds.
   delete baseConfig.afterSign;

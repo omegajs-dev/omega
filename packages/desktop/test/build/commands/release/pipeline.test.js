@@ -42,14 +42,31 @@ function stageBrand(config) {
  * Provision the releases repo from a staged brand's desktop target, on an env whose `gh` is a stand-in.
  * @param {object} config - The brand's config, written to disk
  * @param {object} [answers] - What that `gh` answers, as `recordTools` takes it
+ * @param {{dryRun?: boolean}} [options] - The precheck's own options for this run
  * @returns {Promise<{ran: string[], said: string}>} Each `gh` call, and every line logged
  */
-async function provision(config, answers = {}) {
+async function provision(config, answers = {}, options = {}) {
   const { env, ran } = recordTools({ gh: answers });
   const lines = [];
   const note = (line) => lines.push(line);
-  await inProject(stageBrand(config), ({ provisionReleaseRepos }) => provisionReleaseRepos({ log: note, warn: note, env }), 'commands/lib/deploy-precheck.js', { env });
+  await inProject(stageBrand(config), ({ provisionReleaseRepos }) => provisionReleaseRepos({ log: note, warn: note, env, ...options }), 'commands/lib/deploy-precheck.js', { env });
   return { ran: ran(), said: lines.join('\n') };
+}
+
+// The releases repo of the brand below, and the read of it that finds none.
+const RELEASES = 'Acme-Org/acme-releases';
+const MISSING = { status: 1, stderr: 'gh: Not Found (HTTP 404)' };
+
+/** The read of a releases repo that holds this description. */
+const holding = (description) => ({ stdout: JSON.stringify({ full_name: RELEASES, private: false, description }) });
+
+/** Provision that brand's releases repo over a `gh` that answers `read` for it, and takes each write. */
+function provisionOver(read, options) {
+  return provision({
+    brand: { id: 'acme' },
+    repo: { provider: 'github', owner: 'Acme-Org' },
+    targets: { desktop: { type: 'desktop' } },
+  }, { [`api repos/${RELEASES} -X`]: { stdout: '{}' }, [`api repos/${RELEASES}`]: read }, options);
 }
 
 describe('release pipeline: package / release / sign-windows / notarize hook', () => {
@@ -70,12 +87,48 @@ describe('release pipeline: package / release / sign-windows / notarize hook', (
     assert.ok(said.includes('created Acme-Org/acme-releases'), said);
   }));
 
+  // An existing repo is held to the description a fresh one is created with, so the case reads it off that create
+  test('deploy-precheck: an existing releases repo says it was updated when its description had changed, and only then', { skip: NO_RECORDED_TOOLS }, step(async () => {
+    const fresh = await provisionOver(MISSING);
+    const [, declared] = fresh.ran.find((call) => call.startsWith('gh repo create ')).match(/ --description (.+) --add-readme$/);
+
+    const changed = await provisionOver(holding('Typed by hand on GitHub'));
+    const equal = await provisionOver(holding(declared));
+
+    assert.match(changed.said, /updated.*Acme-Org\/acme-releases|Acme-Org\/acme-releases.*updated/);
+    assert.doesNotMatch(equal.said, /updated/);
+    assert.deepStrictEqual(equal.ran, [`gh api repos/${RELEASES}`], 'the read alone: nothing to write');
+  }));
+
+  for (const [state, read, planned] of [
+    ['is missing', MISSING, /DRY RUN, planned: create Acme-Org\/acme-releases/],
+    ['has another description', holding('Typed by hand on GitHub'), /DRY RUN, planned: Acme-Org\/acme-releases: description -> /],
+  ]) {
+    test(`deploy-precheck: a dry run over a releases repo that ${state} prints the plan and writes nothing`, { skip: NO_RECORDED_TOOLS }, step(async () => {
+      const { ran, said } = await provisionOver(read, { dryRun: true });
+
+      assert.match(said, planned);
+      assert.doesNotMatch(said, /created|updated/);
+      assert.deepStrictEqual(ran, [`gh api repos/${RELEASES}`], 'the read alone');
+    }));
+  }
+
   test('deploy-precheck: a config that names no owner warns and creates nothing', step(async () => {
     const { ran, said } = await provision({ brand: { id: 'acme' }, targets: { desktop: { type: 'desktop' } } });
 
     assert.deepStrictEqual(ran, []);
     assert.ok(said.includes('repo.owner'), `expected ${JSON.stringify(said)} to include ${JSON.stringify('repo.owner')}`);
     assert.ok(said.includes('Set repo.owner and brand.id in config/omega.json5: the releases repo is <brand.id>-releases under that owner.'), `expected ${JSON.stringify(said)} to include ${JSON.stringify('Set repo.owner and brand.id in config/omega.json5: the releases repo is <brand.id>-releases under that owner.')}`);
+  }));
+
+  test('deploy-precheck: `releases: false` never asks GitHub for a releases repo', { skip: NO_RECORDED_TOOLS }, step(async () => {
+    const { ran } = await provision({
+      brand: { id: 'acme' },
+      repo: { provider: 'github', owner: 'Acme-Org' },
+      targets: { desktop: { type: 'desktop', releases: false } },
+    });
+
+    assert.deepStrictEqual(ran, []);
   }));
 
   test('finalize-release: --publish flips the release in the config\'s releases repo', step(async () => {

@@ -103,7 +103,7 @@ Behavior, since the snap became a declared FORMAT (#867):
 - **The name is `brand.id`** (`@omega.js/config`'s `snapName`). The build pins it as electron-builder's `linux.executableName` (electron-builder names the snap after the Linux executable), the `publishing` walk registers it on the Snap Store, and the site's `/download/linux/snap` link ends in it, so the three cannot disagree.
 - **Shipped (written or defaulted) + no `SNAPCRAFT_STORE_CREDENTIALS`** → the tasks that make installers, `package` and `release`, FAIL first thing on Linux, naming `platforms.linux.formats.snap` and `SNAPCRAFT_STORE_CREDENTIALS`. A plain build, a dev run, `package-quick` (`--dir`, no snap) and a test boot make no installer, so they neither refuse nor warn. A mac or Windows package or release goes on: electron-builder builds the host platform only. `omega publish` REFUSES in its first step on every platform, naming the credential, `platforms.linux.formats.snap` (on by default until set to `false`) and `omega manage --service publishing`. Each store format is checked against its own keys (`formatKeysSet` in `@omega.js/config`).
 - **A `brand.id` with `.` or `+`** cannot name a snap (lowercase letters, digits and single hyphens, with a letter, at most 40 characters), so a brand that ships the snap with one fails validation, naming the id and the snap. Change the id or set `platforms.linux.formats.snap: false`.
-- **Shipped + `SNAPCRAFT_STORE_CREDENTIALS` set** → the snap target emits and publishes on release.
+- **Shipped + `SNAPCRAFT_STORE_CREDENTIALS` set** → the snap target emits and publishes on release. With [releases off](releasing.md#with-releases-off) the snap is built and stays out of the Snap Store.
 - **`platforms.linux.formats.snap: false`** → off, regardless of credentials: no snap target, no login check, no name registered. The explicit opt-out.
 
 To turn snap publishing on for a project that ships the format:
@@ -114,7 +114,7 @@ To turn snap publishing on for a project that ships the format:
    ```
 2. Paste the entire blob (multi-line) into `.env` as `SNAPCRAFT_STORE_CREDENTIALS=...`, or let `npx omega manage --service publishing` ask for it. The same walk registers the name (`brand.id`) with `snapcraft`, which it expects on the machine: the step prints the install line when it is missing. No target needs `snapcraft` to run, so `omega dev` and `omega status` never ask for it.
 3. Run `npx omega deploy` (its precheck flows the secret to GitHub Actions).
-4. The next `npx omega release --target=<name>` at the brand root builds + uploads the snap automatically. No config flip needed.
+4. The next `npx omega release --target=<name>` at the brand root builds + uploads the snap automatically, with releases on. No config flip needed.
 
 Reference: the workflow's Linux step installs `snapcraft` (`sudo snap install snapcraft --classic`) whenever the brand ships the snap format, read through `@omega.js/config`'s own `enabledFormats` so the check cannot drift from the build's. It never checks the secret: a missing `SNAPCRAFT_STORE_CREDENTIALS` fails the build step by name.
 

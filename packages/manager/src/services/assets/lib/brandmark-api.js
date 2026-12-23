@@ -33,14 +33,15 @@ function apiUrl({ env = process.env } = {}) {
  * @param {object} spec
  * @param {object} spec.brandConfig - Merged brand config
  * @param {string} spec.brandRoot - Brand root (SA paths + password channels)
+ * @param {string|null} [spec.companyRoot] - The company tree, which a relative SA path is looked up in too
  * @param {function} spec.log - line logger
  * @param {object} [spec.env] - The env object the credentials are read from (default `process.env`)
  * @returns {Promise<{ token: string, source: string }|null>}
  */
-async function resolveLogoAuth({ brandConfig, brandRoot, log, env = process.env }) {
+async function resolveLogoAuth({ brandConfig, brandRoot, companyRoot, log, env = process.env }) {
   // Tier 1, operator SA: mint/reuse the brand's own product user
   if (env.MRLOGO_SERVICE_ACCOUNT) {
-    const serviceAccount = loadServiceAccount(env.MRLOGO_SERVICE_ACCOUNT, brandRoot);
+    const serviceAccount = loadServiceAccount(env.MRLOGO_SERVICE_ACCOUNT, { brandRoot, companyRoot });
     const db = new FirestoreREST(serviceAccount);
     const authAdmin = createAuthAdmin(serviceAccount);
     const brand = brandConfig.brand || {};

@@ -111,6 +111,9 @@ function runSchema(config, schema) {
       continue;
     }
 
+    // ─── Short form: `false` turns off a section with its own `enabled` rule ─
+    if (value === false && schema.some((other) => other.path === `${rule.path}.enabled`)) continue;
+
     // ─── Type check ─────────────────────────────────────────────────────────
     if (rule.type && !hasType(value, rule.type)) {
       errors.push(wrongTypeLine(rule.path, value, rule.type));

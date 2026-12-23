@@ -10,9 +10,10 @@
 const path = require('path');
 const fs   = require('fs');
 const assert = require('node:assert/strict');
-const { describe, test, steps, mkTmp, ownEnv } = require('@omega.js/desktop/test');
+const { describe, test, steps, mkTmp, ownEnv, captureConsole } = require('@omega.js/desktop/test');
 
 const { findRelease } = require('../../../../dist/commands/finalize-release.js');
+const { inProject } = require('../../../lib/_in-project.js');
 
 // The releases repo as GitHub returns it: drafts and published releases across
 // several tags, in the API's own order (newest created first is NOT guaranteed).
@@ -130,4 +131,31 @@ describe('finalize-release: the release lookup sees drafts, and same-name assets
     ]);
     assert.deepStrictEqual(uploadTo, [384558163, 384558163]);
   }));
+});
+
+describe('finalize-release with releases off', () => {
+  for (const [call, options] of [['--signed-dir release/signed', { signedDir: 'release/signed' }], ['--publish', { publish: true }]]) {
+    test(`${call} ends with no version and no token, asks GitHub nothing, and says releases are off`, async (t) => {
+      const targetDir = stageBrand({
+        brand: { id: 'acme' },
+        repo: { provider: 'github', owner: 'Acme-Org' },
+        targets: { desktop: { type: 'desktop', releases: false } },
+      });
+      fs.writeFileSync(path.join(targetDir, 'package.json'), JSON.stringify({ name: 'acme-desktop' }));
+      // A signed installer is there to upload, as on the signing job
+      fs.mkdirSync(path.join(targetDir, 'release', 'signed'), { recursive: true });
+      fs.writeFileSync(path.join(targetDir, 'release', 'signed', 'Acme-windows-nsis.exe'), 'signed-installer-bytes');
+
+      const asked = [];
+      const note = (name) => async () => { asked.push(name); return { data: [] }; };
+      const octokit = { paginate: note('paginate'), rest: { repos: new Proxy({}, { get: (repos, name) => note(name) }) } };
+      const env = ownEnv(['GH_TOKEN', 'GITHUB_TOKEN']);
+      const lines = captureConsole(t, ['log', 'info', 'warn']);
+
+      await inProject(targetDir, (finalizeRelease) => finalizeRelease({ ...options, octokit, env }), 'commands/finalize-release.js', { env });
+
+      assert.deepStrictEqual(asked, []);
+      assert.match(lines.join('\n'), /Releases are off/);
+    });
+  }
 });

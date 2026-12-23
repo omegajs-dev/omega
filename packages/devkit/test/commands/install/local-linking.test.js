@@ -5,7 +5,7 @@
 // tree-wide link, and the brand lockfile inside an outer workspace). Offline by
 // construction: file: specs, and a registry stub on an ephemeral 127.0.0.1 port.
 
-const { describe, test, mkTmp, writeLinkedTree, runOk, ownEnv } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, writeLinkedTree, start, ownEnv } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -16,6 +16,7 @@ const { startRegistry } = require('@omega.js/devkit/test/loopback-registry');
 const local = require('../../../src/local');
 const { assertBrandLockfile } = require('../../../src/brand-version');
 const { regenerateLockfile } = require('../../../src/lockfile');
+const { agedPackage, npmEnv } = require('../../lib/_aged-package.js');
 
 const MONOREPO_ROOT = fs.realpathSync(path.resolve(__dirname, '..', '..', '..', '..', '..'));
 const FIXTURES = path.join(__dirname, '..', '..', 'fixtures', 'local');
@@ -98,27 +99,42 @@ function makeNestedBrand(dependencies) {
 }
 
 /**
- * The loopback registry holding `@omega.js/client@0.1.0` packed from a real
- * directory, up while `fn` runs. The `env` it hands `fn` points npm at it, on a
- * cache of its own.
+ * The loopback registry holding `@omega.js/client@0.1.0` and any package a case
+ * adds, up while `fn` runs. The `env` it hands `fn` points npm at it, on a cache
+ * of its own.
  *
- * @param {string} scratch - Where the package and the cache live.
  * @param {function} fn - async ({ url, requests, env }) => void
+ * @param {object} [extra] - More packages, as `agedPackage` answers one, by name; one of the client's name takes its place.
  */
-async function withRegistry(scratch, fn) {
-  const source = path.join(scratch, 'registry-src');
-  fs.mkdirSync(source, { recursive: true });
-  fs.writeFileSync(path.join(source, 'package.json'), JSON.stringify({ name: '@omega.js/client', version: '0.1.0' }));
-  runOk('npm', ['pack', '--pack-destination', scratch], { cwd: source });
-  const tarball = fs.readFileSync(path.join(scratch, 'omega.js-client-0.1.0.tgz'));
-
-  const { url, requests, env, close } = await startRegistry({ '@omega.js/client': { latest: '0.1.0', versions: ['0.1.0'], tarball } });
+async function withRegistry(fn, extra = {}) {
+  const registry = await startRegistry({ '@omega.js/client': agedPackage('@omega.js/client', { '0.1.0': 60 }), ...extra });
   try {
-    await fn({ url, requests, env: { ...env, npm_config_cache: path.join(scratch, 'npm-cache'), npm_config_update_notifier: 'false' } });
+    await fn({ url: registry.url, requests: registry.requests, env: npmEnv(registry) });
   } finally {
-    await close();
+    await registry.close();
   }
 }
+
+// ---- A lock omega writes, and the release age window
+
+/**
+ * A brand of its own, under no outer workspace, so npm installs into it.
+ * @param {{ outer: string }} nested - What makeNestedBrand or makeLinkedBrand answered.
+ * @returns {object} The same brand.
+ */
+function standalone(nested) {
+  fs.rmSync(path.join(nested.outer, 'package.json'));
+  return nested;
+}
+
+/** `dep` as its registry holds it: one release long past the window, and one a day old. */
+const agedDep = () => ({ dep: agedPackage('dep', { '1.0.0': 60, '1.1.0': 1 }) });
+
+/** The version of `name` a lock names: the brand's own, or npm's record of the copies it installed. */
+const lockedVersion = (brand, name, lock = 'package-lock.json') => (
+  JSON.parse(fs.readFileSync(path.join(brand, lock), 'utf8')).packages[`node_modules/${name}`].version
+);
+const installedVersion = (brand, name) => lockedVersion(brand, name, path.join('node_modules', '.package-lock.json'));
 
 /** The lock the local era left behind: @omega.js/client a LINK into a checkout. */
 function writeStaleLinkLock(brand, linkTarget) {
@@ -142,15 +158,16 @@ function writeStaleLinkLock(brand, linkTarget) {
  * link lock. npm alone would accept the old link as satisfying `0.1.0` and keep
  * it.
  *
+ * @param {object} [dependencies] - More of target-a's dependencies.
  * @returns {{ scratch: string, outer: string, brand: string, targetA: string, linked: string }}
  */
-function makeLinkedBrand() {
+function makeLinkedBrand(dependencies = {}) {
   const { scratch, outer, brand, targetA } = makeNestedBrand({});
   const linked = path.join(scratch, 'linked-client');
   fs.mkdirSync(linked, { recursive: true });
   fs.writeFileSync(path.join(linked, 'package.json'), JSON.stringify({ name: '@omega.js/client', version: '0.1.0' }));
   fs.writeFileSync(path.join(targetA, 'package.json'), JSON.stringify({
-    name: 'nested-target-a', private: true, dependencies: { '@omega.js/client': 'file:../../../../linked-client' },
+    name: 'nested-target-a', private: true, dependencies: { '@omega.js/client': 'file:../../../../linked-client', ...dependencies },
   }));
   writeStaleLinkLock(brand, '../../linked-client');
   return { scratch, outer, brand, targetA, linked };
@@ -663,9 +680,9 @@ describe('local', () => {
   });
 
   test('restoreRegistrySpecs regenerates the BRAND\'s lockfile, dropping the stale link npm would otherwise keep', async () => {
-    const { scratch, brand, targetA } = makeLinkedBrand();
+    const { brand, targetA } = makeLinkedBrand();
 
-    await withRegistry(scratch, async ({ url, env }) => {
+    await withRegistry(async ({ url, env }) => {
       const actions = await local.restoreRegistrySpecs({ dir: targetA, env });
       assert.deepStrictEqual(actions.map(({ name, spec, action }) => ({ name, spec, action })), [
         { name: '@omega.js/client', spec: '0.1.0', action: 'flip' },
@@ -684,10 +701,9 @@ describe('local', () => {
   test('restoreRegistrySpecs prunes the lock BEFORE the install, so no @omega.js package stays linked', async () => {
     // A STANDALONE brand (the real consumer topology): nested, npm's tree install
     // climbs to the outer root and never writes the brand's node_modules at all.
-    const { scratch, outer, brand, targetA } = makeLinkedBrand();
-    fs.rmSync(path.join(outer, 'package.json'));
+    const { brand, targetA } = standalone(makeLinkedBrand());
 
-    await withRegistry(scratch, async ({ env }) => {
+    await withRegistry(async ({ env }) => {
       await local.restoreRegistrySpecs({ dir: targetA, env });
 
       const installed = path.join(brand, 'node_modules/@omega.js/client');
@@ -699,10 +715,9 @@ describe('local', () => {
   test('restoreRegistrySpecs with nothing to flip fails loudly on a tree that is still linked', async () => {
     // The playground's real failure shape: registry specs, a registry lock, and
     // a node_modules copy that is still a symlink into the checkout.
-    const { scratch, outer, brand, targetA, linked } = makeLinkedBrand();
-    fs.rmSync(path.join(outer, 'package.json'));
+    const { brand, targetA, linked } = standalone(makeLinkedBrand());
 
-    await withRegistry(scratch, async ({ env }) => {
+    await withRegistry(async ({ env }) => {
       await local.restoreRegistrySpecs({ dir: targetA, env });
 
       const installed = path.join(brand, 'node_modules/@omega.js/client');
@@ -725,7 +740,7 @@ describe('local', () => {
     fs.writeFileSync(path.join(linked, 'package.json'), JSON.stringify({ name: '@omega.js/client', version: '0.1.0' }));
     writeStaleLinkLock(brand, '../../linked-client');
 
-    await withRegistry(scratch, async ({ url, requests, env }) => {
+    await withRegistry(async ({ url, requests, env }) => {
       const actions = await local.restoreRegistrySpecs({ dir: targetA, env });
       assert.deepStrictEqual(actions.map(({ action }) => action), ['skip']);
       const lock = JSON.parse(fs.readFileSync(path.join(brand, 'package-lock.json'), 'utf8'));
@@ -764,7 +779,7 @@ describe('local', () => {
       },
     }, null, 2));
 
-    await withRegistry(scratch, async ({ url, env }) => {
+    await withRegistry(async ({ url, env }) => {
       const lines = [];
       await regenerateLockfile({ root: brand, env, log: (line) => lines.push(line) });
 
@@ -778,5 +793,72 @@ describe('local', () => {
       assert.ok(lines.some((line) => line.includes('targets/website')), `the prune is logged (got ${JSON.stringify(lines)})`);
       assert.doesNotThrow(() => assertBrandLockfile({ root: brand }));
     });
+  });
+
+  // ---- A lock omega writes never takes a release inside the age window
+  test('regenerateLockfile locks the release past the window, never the day-old one', async () => {
+    const { brand } = standalone(makeNestedBrand({ dep: '^1.0.0' }));
+
+    await withRegistry(async ({ env }) => {
+      await regenerateLockfile({ root: brand, env });
+      assert.strictEqual(lockedVersion(brand, 'dep'), '1.0.0');
+    }, agedDep());
+  });
+
+  test('restoreRegistrySpecs installs and locks the release past the window, never the day-old one', async () => {
+    const { brand, targetA } = standalone(makeLinkedBrand({ dep: '^1.0.0' }));
+
+    await withRegistry(async ({ env }) => {
+      await local.restoreRegistrySpecs({ dir: targetA, env });
+      assert.strictEqual(installedVersion(brand, 'dep'), '1.0.0', 'the installed copy');
+      assert.strictEqual(lockedVersion(brand, 'dep'), '1.0.0', 'the lock');
+    }, agedDep());
+  });
+
+  test('linkLocalPackages installs and locks the release past the window, never the day-old one', async () => {
+    const { brand, targetA } = standalone(makeNestedBrand({ '@omega.js/client': '*', dep: '^1.0.0' }));
+
+    await withRegistry(async ({ env }) => {
+      await local.linkLocalPackages({ dir: targetA, monorepoRoot: FAKE_MONOREPO, env });
+      assert.strictEqual(installedVersion(brand, 'dep'), '1.0.0', 'the installed copy');
+      assert.strictEqual(lockedVersion(brand, 'dep'), '1.0.0', 'the lock');
+    }, agedDep());
+  });
+
+  test('restoreRegistrySpecs flips to a family release published yesterday: the window never holds the exact pin', async () => {
+    const { brand, targetA } = standalone(makeLinkedBrand());
+
+    await withRegistry(async ({ env }) => {
+      await local.restoreRegistrySpecs({ dir: targetA, env });
+      assert.strictEqual(installedVersion(brand, '@omega.js/client'), '0.1.0');
+      assert.strictEqual(lockedVersion(brand, '@omega.js/client'), '0.1.0');
+    }, { '@omega.js/client': agedPackage('@omega.js/client', { '0.1.0': 1 }) });
+  });
+
+  test('regenerateLockfile keeps a day-old release the lock already names', async () => {
+    const { brand } = standalone(makeNestedBrand({ dep: '^1.0.0' }));
+
+    await withRegistry(async ({ env }) => {
+      // Awaited, never a sync run: the registry npm reads is in this process
+      const npm = start('npm', ['install', '--package-lock-only'], { cwd: brand, env });
+      assert.strictEqual((await npm.done).status, 0, npm.output());
+      assert.strictEqual(lockedVersion(brand, 'dep'), '1.1.0', 'the lock a plain npm wrote');
+
+      await regenerateLockfile({ root: brand, env });
+      assert.strictEqual(lockedVersion(brand, 'dep'), '1.1.0');
+    }, agedDep());
+  });
+
+  test('regenerateLockfile refuses a range only a day-old release satisfies, naming it, and puts the old lock back as it was', async () => {
+    const { brand } = standalone(makeNestedBrand({ dep: '^1.1.0' }));
+    const lockFile = path.join(brand, 'package-lock.json');
+    // The spacing no npm writes: a lock npm rewrote would lose it
+    const old = `${JSON.stringify({ name: 'nested-brand', lockfileVersion: 3, requires: true, packages: { '': { name: 'nested-brand', workspaces: ['targets/*'] } } }, null, 5)}\n\n`;
+    fs.writeFileSync(lockFile, old);
+
+    await withRegistry(async ({ env }) => {
+      await assert.rejects(regenerateLockfile({ root: brand, env }), { message: /\bdep@\^1\.1\.0/ });
+      assert.strictEqual(fs.readFileSync(lockFile, 'utf8'), old);
+    }, agedDep());
   });
 });

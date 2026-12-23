@@ -295,6 +295,23 @@ describe('Compiled Firestore rules: two sources, one artifact, merged by match',
     assert.strictEqual(jetpack.exists(path.join(targetPath, COMPILED_RULES_FILE)), 'file', 'the artifact is written all the same');
   });
 
+  // The Firebase CLI reads a firebase.json with comments, so a build does too
+  for (const [names, rules, warned] of [
+    ['the compiled artifact warns about nothing', 'dist/firestore.rules', 0],
+    ['the brand source gives the one warning', 'firestore.rules', 1],
+  ]) {
+    test(`a-firebase-json-with-a-comment-compiles, and one that names ${names}`, () => {
+      const targetPath = seedTarget('omega-rules-comment-', jetpack.read(BRAND_RULES_SEED));
+      jetpack.write(path.join(targetPath, 'firebase.json'), `{\n  // where the rules come from\n  "firestore": { "rules": "${rules}" }\n}\n`);
+      const warnings = [];
+
+      compileFirestoreRules({ projectDir: targetPath, onWarn: (message) => warnings.push(message) });
+
+      assert.strictEqual(jetpack.read(path.join(targetPath, COMPILED_RULES_FILE)), compileSeed());
+      assert.strictEqual(warnings.length, warned, warnings.join('\n'));
+    });
+  }
+
   // The brand source is a teaching surface: it has to tell a brand how the
   // merge works and which helpers it may call.
   test('the-seeded-brand-source-teaches-the-merge-and-the-helpers', async () => {

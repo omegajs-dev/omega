@@ -1,10 +1,9 @@
 const BaseTest = require('./base-test');
-const jetpack = require('fs-jetpack');
-const JSON5 = require('json5');
 const chalk = require('chalk').default;
 const { hasOmegaConfig, loadConfig, writeConfigValues, findBrandRoot } = require('@omega.js/config');
 const { resolveServiceAccountPath } = require('@omega.js/devkit/service-account');
 const { writeJson } = require('@omega.js/devkit/write-json');
+const { loadJSON, hasContent } = require('./helpers');
 const { buildDemoServiceAccount } = require('./service-account');
 
 /**
@@ -31,7 +30,7 @@ class ProjectIdConsistencyTest extends BaseTest {
 
     const mismatches = [];
 
-    if (!sources.firebaserc.exists || !sources.firebaserc.projectId) {
+    if (!sources.firebaserc.projectId) {
       mismatches.push({
         file: '.firebaserc',
         field: 'projects.default',
@@ -88,10 +87,7 @@ class ProjectIdConsistencyTest extends BaseTest {
   getProjectIdSources() {
     const projectPath = this.self.firebaseProjectPath;
 
-    // .firebaserc
-    const firebasercPath = `${projectPath}/.firebaserc`;
-    const firebasercContent = jetpack.read(firebasercPath);
-    const firebasercData = firebasercContent ? JSON5.parse(firebasercContent) : null;
+    const firebasercData = loadJSON(`${projectPath}/.firebaserc`);
 
     // config/omega.json5 — resolved through the loader so the projectId is
     // found wherever the hierarchy puts it (local file or brand file; a brand
@@ -110,21 +106,19 @@ class ProjectIdConsistencyTest extends BaseTest {
     // secrets), the same chain the stage reads; the target root when neither
     // exists, which is where a fix writes
     const serviceAccountPath = resolveServiceAccountPath(projectPath) || `${projectPath}/service-account.json`;
-    const serviceAccountContent = jetpack.read(serviceAccountPath);
-    const serviceAccountData = serviceAccountContent ? JSON5.parse(serviceAccountContent) : null;
+    const serviceAccountData = loadJSON(serviceAccountPath);
 
     return {
       firebaserc: {
-        exists: !!firebasercContent,
-        projectId: firebasercData?.projects?.default || null,
+        projectId: firebasercData.projects?.default || null,
       },
       bemConfig: {
         exists: omegaExists,
         projectId: omegaProjectId,
       },
       serviceAccount: {
-        exists: !!serviceAccountContent,
-        projectId: serviceAccountData?.project_id || null,
+        exists: hasContent(serviceAccountData),
+        projectId: serviceAccountData.project_id || null,
       },
     };
   }
@@ -153,7 +147,7 @@ class ProjectIdConsistencyTest extends BaseTest {
     // .firebaserc is DERIVED — rewrite it from config
     if (sources.firebaserc.projectId !== expectedProjectId) {
       const firebasercPath = `${projectPath}/.firebaserc`;
-      const firebasercData = sources.firebaserc.exists ? JSON5.parse(jetpack.read(firebasercPath)) : {};
+      const firebasercData = loadJSON(firebasercPath);
       firebasercData.projects = firebasercData.projects || {};
       firebasercData.projects.default = expectedProjectId;
       writeJson(firebasercPath, firebasercData);

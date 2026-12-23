@@ -13,7 +13,7 @@
 
 // Rule sets kept in their own files, one concern each.
 const { MANAGER_RULES } = require('./schema-manager.js');
-const { CLIENT_RULES } = require('./schema-client.js');
+const { CLIENT_SECTIONS, CLIENT_RULES } = require('./schema-client.js');
 const { CLOUD_CONFIG_RULES } = require('./schema-cloud.js');
 const { DOMAIN_RULES } = require('./schema-domain.js');
 const { EDGE_RULES } = require('./schema-edge.js');
@@ -90,35 +90,6 @@ function backendProjectType(entry) {
 // per-target mapping blocks. (`targets` itself is the scoping key, not a
 // shared section; `theme` is project-owned but shared-shaped.)
 const SHARED_SECTIONS = ['brand', 'cloud', 'repo', 'edge', 'captcha', 'search', 'forms', 'inbound', 'analytics', 'advertising', 'features', 'payment', 'monitoring', 'connections', 'theme', 'translation'];
-
-// Which config sections a BROWSER may see: the ONE declaration behind clientConfig(), so a
-// value goes public by gaining a row HERE, never by a per-framework list. `true` ships the
-// whole section, an array only those sub-paths, and no row means the browser never sees
-// it. The contract: docs/shared/config.md § The browser subset.
-const CLIENT_SECTIONS = {
-  advertising: true,
-  analytics: true,
-  app:         true,
-  brand:       true,
-  captcha:     true,
-  client:      true,
-  // The Firebase WEB config is public by design (the api key included) and is
-  // what boots @omega.js/client on all three surfaces; the GCP account facts
-  // beside it (billingAccount, organizationId, apiSubdomain) are provisioning.
-  cloud:       ['config', 'messaging.vapidKey'],
-  company:     true,
-  connections: true,
-  features:    true,
-  // The contact page's endpoint, and nothing else the slapform service keeps
-  // beside it (template ids, plan, update flags).
-  forms:       ['providers.slapform.formId'],
-  // The chat widget's agent and its presentation, same rule.
-  inbound:     ['chat.providers.chatsy.enabled', 'chat.providers.chatsy.agentId', 'chat.providers.chatsy.settings'],
-  listings:    true,
-  monitoring:  true,
-  payment:     true,
-  theme:       true,
-};
 
 // brand.id's slug rule — the ONE home for the pattern. Anything that gates a
 // caller-supplied brand id (the backend verts routes' normalizeBrandId) imports
@@ -938,8 +909,15 @@ const SHARED_SCHEMA = [
   {
     path:        'reviews',
     type:        'object',
+    open:        true,
     required:    false,
     description: 'Review-collection settings (enabled, sites).',
+  },
+  {
+    path:        'reviews.enabled',
+    type:        'boolean',
+    required:    false,
+    description: 'false (or `reviews: false`) never asks a user for a public review after good feedback. Absent = on, and only a brand with `sites` asks.',
   },
 
   // ── marketing (two roles: campaigns + newsletter, provider-keyed) ────────
@@ -1182,8 +1160,15 @@ const TARGET_SCHEMAS = {
     {
       path:        'imagemin',
       type:        'object',
+      open:        true,
       required:    false,
-      description: 'Responsive image matrix (build-time 320/640/1024 + webp, quality 80). `enabled: false` ships images verbatim.',
+      description: 'Responsive image matrix (build-time 320/640/1024 + webp, quality 80).',
+    },
+    {
+      path:        'imagemin.enabled',
+      type:        'boolean',
+      required:    false,
+      description: 'false (or `imagemin: false`) ships images verbatim, with no resized copy. Absent = on.',
     },
     {
       path:        'dev.limitCollections',
@@ -1525,9 +1510,9 @@ const TARGET_SCHEMAS = {
     },
     {
       path:        'releases',
-      type:        'object',
+      type:        'object|boolean',
       required:    false,
-      description: "Presence opts the brand into the release surface (the site's download links, desktop publishing). WHICH repo is not configurable: it is the brand's one public `<brand.id>-releases`.",
+      description: "Presence opts the brand into the release surface (the site's download links, desktop publishing); `false` turns it off, the same as `enabled: false` in it. WHICH repo is not configurable: it is the brand's one public `<brand.id>-releases`.",
     },
     {
       path:        'restartManager.enabled',

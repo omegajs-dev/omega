@@ -7,7 +7,7 @@
  * require cache, not a stub.
  */
 const assert = require('node:assert/strict');
-const { describe, test, applyEnv, ownEnv, silenceConsole, stubModule } = require('@omega.js/devkit/test');
+const { describe, test, applyEnv, ownEnv, captureConsole, silenceConsole, stubModule } = require('@omega.js/devkit/test');
 
 const node = require('../src/node.js');
 const main = require('../src/main.js');
@@ -78,6 +78,14 @@ describe('entries', () => {
     main.setUser({ uid: 'abc' });
     preload.shutdown();
     preload.captureException(new Error('never reported'));
+  });
+
+  test('the line a disabled main logs opens with its own tag', (t) => {
+    const lines = captureConsole(t, ['log', 'info', 'warn', 'error', 'debug']);
+    main.initialize({ config: { environment: 'testing', monitoring: { providers: { sentry: { dsn: '' } } } }, getVersion: () => '1.0.0' }, { env: ownEnv(SWITCHES) });
+
+    assert.strictEqual(lines.length, 1);
+    assert.match(lines[0], /^\[@omega\.js\/monitoring:main\] /);
   });
 
   test('the node entry runs its host gates: a test run reports nothing', (t) => {

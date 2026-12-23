@@ -7,8 +7,8 @@
  * Every call handlers make is a named method here (nothing reaches into the
  * auth layer directly) — tests fake this surface method-for-method.
  *
- * Auth: GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET in the brand .env; tokens
- * cache to the brand's .omega/auth/google-tokens.json.
+ * Auth: GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET in the .env; tokens cache to
+ * .omega/auth/google-tokens.json, the brand's own file or its company's.
  */
 const { GoogleOAuth2Client, GOOGLE_SCOPES } = require('../../../lib/google-auth.js');
 
@@ -33,6 +33,7 @@ class FirebaseAPI {
       clientId: options.clientId || env.GOOGLE_CLIENT_ID,
       clientSecret: options.clientSecret || env.GOOGLE_CLIENT_SECRET,
       tokenStorePath: options.tokenStorePath || null,
+      companyRoot: options.companyRoot,
       scopes: GOOGLE_SCOPES,
       env,
     });
